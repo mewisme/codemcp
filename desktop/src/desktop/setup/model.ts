@@ -1,9 +1,11 @@
 import type { RuntimeTargetView } from "../native"
+import type { SettingResult } from "@/lib/api"
 import type {
   LauncherOnboardingState,
   OnboardingStepId,
   SetupInventory,
   SetupStep,
+  WizardConfigSection,
 } from "./types"
 
 export const onboardingSteps: Array<{
@@ -24,7 +26,17 @@ export const onboardingSteps: Array<{
   {
     id: "runtime",
     title: "Runtime",
-    description: "Provision the required CodeMCP runtime.",
+    description: "Provision CodeMCP and review runtime configuration.",
+  },
+  {
+    id: "access",
+    title: "Access",
+    description: "Review authentication, authorization, and approval settings.",
+  },
+  {
+    id: "shell",
+    title: "Shell",
+    description: "Review local shell and execution settings.",
   },
   {
     id: "chatgpt",
@@ -39,7 +51,12 @@ export const onboardingSteps: Array<{
   {
     id: "integrations",
     title: "Integrations",
-    description: "Configure recommended and optional integrations.",
+    description: "Review integration settings and optional integration setup.",
+  },
+  {
+    id: "tunnel",
+    title: "Tunnel",
+    description: "Review secure tunnel and managed tunnel settings.",
   },
   {
     id: "preferences",
@@ -63,6 +80,40 @@ export function defaultOnboardingState(): LauncherOnboardingState {
     completion_version: 0,
   }
 }
+
+export const wizardConfigScopes = {
+  runtime: "runtime",
+  access: "access",
+  shell: "shell",
+  integrations: "integrations",
+  tunnel: "tunnel",
+} as const satisfies Record<WizardConfigSection, OnboardingStepId>
+
+export function isConfigReviewStep(
+  step: OnboardingStepId
+): step is WizardConfigSection {
+  return Object.hasOwn(wizardConfigScopes, step)
+}
+
+export function settingsForStep(
+  settings: SettingResult[],
+  step: OnboardingStepId
+) {
+  if (!isConfigReviewStep(step)) return []
+  return settings.filter((item) => item.Spec.Section === step)
+}
+
+export function unsupportedConfigSections(settings: SettingResult[]) {
+  return Array.from(
+    new Set(
+      settings
+        .map((item) => item.Spec.Section?.trim() || "(missing)")
+        .filter((section) => !Object.hasOwn(wizardConfigScopes, section))
+    )
+  ).sort()
+}
+
+export const requiredConfigReviewSteps = Object.values(wizardConfigScopes)
 
 export function setupStep(
   inventory: SetupInventory | null,

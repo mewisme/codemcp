@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useState } from "react"
 
+import type { SettingResult } from "@/lib/api"
+
 import type { RuntimeTargetView } from "../native"
 import type { DesktopSetupClient } from "./client"
 import {
   chooseInitialTarget,
   defaultOnboardingState,
+  isConfigReviewStep,
+  requiredConfigReviewSteps,
   requiredSetupReady,
+  setupStep,
+  unsupportedConfigSections,
 } from "./model"
 import type {
   LauncherOnboardingState,
@@ -21,6 +27,11 @@ export function useDesktopSetupController(client: DesktopSetupClient) {
   const [targets, setTargets] = useState<RuntimeTargetView[]>([])
   const [inventory, setInventory] = useState<SetupInventory | null>(null)
   const [progress, setProgress] = useState<SetupProgress[]>([])
+  const [settings, setSettings] = useState<SettingResult[]>([])
+  const [settingsTargetId, setSettingsTargetId] = useState("")
+  const [settingsLoading, setSettingsLoading] = useState(false)
+  const [settingsError, setSettingsError] = useState("")
+  const [settingBusy, setSettingBusy] = useState("")
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState("")
   const [error, setError] = useState("")
@@ -58,6 +69,56 @@ export function useDesktopSetupController(client: DesktopSetupClient) {
       await inspect(targetId)
     return snapshot
   }, [client, inspect, onboarding.selected_target_id])
+
+  const loadSettings = useCallback(
+    async (targetId = onboarding.selected_target_id ?? "") => {
+      if (!targetId) {
+        setSettings([])
+        setSettingsTargetId("")
+        return false
+      }
+      const core = setupStep(inventory, "core.runtime")
+      if (!core?.ready) {
+        setSettings([])
+        setSettingsTargetId("")
+        return false
+      }
+      setSettingsLoading(true)
+      setSettingsError("")
+      try {
+        let currentTargets = targets
+        const active = currentTargets.find(
+          (target) => target.target_id === targetId && target.active
+        )
+        if (!active) {
+          await client.activateTarget(targetId)
+          const snapshot = await client.targets()
+          currentTargets = snapshot.targets
+          setTargets(currentTargets)
+        }
+        const next = await client.settings()
+        setSettings(next)
+        setSettingsTargetId(targetId)
+        const unsupported = unsupportedConfigSections(next)
+        if (unsupported.length) {
+          setSettingsError(
+            "Desktop setup does not yet define a wizard scope for: " +
+              unsupported.join(", ")
+          )
+          return false
+        }
+        return true
+      } catch (value) {
+        setSettings([])
+        setSettingsTargetId("")
+        setSettingsError(errorText(value))
+        return false
+      } finally {
+        setSettingsLoading(false)
+      }
+    },
+    [client, inventory, onboarding.selected_target_id, targets]
+  )
 
   useEffect(() => {
     let active = true
@@ -98,11 +159,41 @@ export function useDesktopSetupController(client: DesktopSetupClient) {
     }
   }, [client])
 
+  useEffect(() => {
+    const targetId = onboarding.selected_target_id
+    const core = setupStep(inventory, "core.runtime")
+    const needsCatalog =
+      onboarding.completed || isConfigReviewStep(onboarding.last_step)
+    if (
+      !targetId ||
+      !core?.ready ||
+      !needsCatalog ||
+      settingsLoading ||
+      settingsTargetId === targetId
+    ) {
+      return
+    }
+    queueMicrotask(() => {
+      void loadSettings(targetId)
+    })
+  }, [
+    inventory,
+    loadSettings,
+    onboarding.completed,
+    onboarding.last_step,
+    onboarding.selected_target_id,
+    settingsLoading,
+    settingsTargetId,
+  ])
+
   const selectTarget = useCallback(
     async (targetId: string) => {
       setBusy("target")
       setError("")
       setProgress([])
+      setSettings([])
+      setSettingsTargetId("")
+      setSettingsError("")
       try {
         await persist({
           ...onboarding,
@@ -168,6 +259,47 @@ export function useDesktopSetupController(client: DesktopSetupClient) {
       }
     },
     [client, inspect, onboarding.selected_target_id]
+  )
+
+  const saveSetting = useCallback(
+    async (
+      item: SettingResult,
+      value: string,
+      action: "set" | "unset" | "rotate" | "verify" = "set"
+    ) => {
+      const targetId = onboarding.selected_target_id
+      if (!targetId) return false
+      setSettingBusy(item.Spec.Key)
+      setSettingsError("")
+      try {
+        await client.setSetting(item.Spec.Key, value, {
+          action,
+          expectedValue:
+            action === "set" && !item.Spec.Secret ? item.Value : undefined,
+          secretSource: item.Spec.Secret
+            ? "desktop-protected-input"
+            : undefined,
+        })
+        const next = await client.settings()
+        setSettings(next)
+        setSettingsTargetId(targetId)
+        const unsupported = unsupportedConfigSections(next)
+        if (unsupported.length) {
+          setSettingsError(
+            "Desktop setup does not yet define a wizard scope for: " +
+              unsupported.join(", ")
+          )
+          return false
+        }
+        return true
+      } catch (value) {
+        setSettingsError(errorText(value))
+        return false
+      } finally {
+        setSettingBusy("")
+      }
+    },
+    [client, onboarding.selected_target_id]
   )
 
   const moveTo = useCallback(
@@ -249,7 +381,38 @@ export function useDesktopSetupController(client: DesktopSetupClient) {
         setError("Required setup is not healthy yet")
         return false
       }
-      await client.activateTarget(targetId)
+      let latestSettings = settings
+      if (settingsTargetId !== targetId) {
+        if (!(await loadSettings(targetId))) return false
+        latestSettings = await client.settings()
+        setSettings(latestSettings)
+        setSettingsTargetId(targetId)
+      }
+      const unsupported = unsupportedConfigSections(latestSettings)
+      if (unsupported.length) {
+        setError(
+          "Desktop setup update required for config scopes: " +
+            unsupported.join(", ")
+        )
+        return false
+      }
+      const unreviewed = requiredConfigReviewSteps.filter(
+        (step) => !onboarding.completed_ui_steps.includes(step)
+      )
+      if (unreviewed.length) {
+        setError(
+          "Review every canonical config scope before finishing: " +
+            unreviewed.join(", ")
+        )
+        return false
+      }
+      if (
+        !targets.some(
+          (target) => target.target_id === targetId && target.active
+        )
+      ) {
+        await client.activateTarget(targetId)
+      }
       const completedUiSteps = Array.from(
         new Set([...onboarding.completed_ui_steps, "finish" as const])
       )
@@ -267,13 +430,36 @@ export function useDesktopSetupController(client: DesktopSetupClient) {
     } finally {
       setBusy("")
     }
-  }, [client, inventory, onboarding, persist])
+  }, [
+    client,
+    inventory,
+    loadSettings,
+    onboarding,
+    persist,
+    settings,
+    settingsTargetId,
+    targets,
+  ])
+
+  const unsupportedSections = unsupportedConfigSections(settings)
+  const configCatalogReady =
+    Boolean(onboarding.selected_target_id) &&
+    settingsTargetId === onboarding.selected_target_id &&
+    !settingsLoading &&
+    !settingsError &&
+    unsupportedSections.length === 0
 
   return {
     onboarding,
     targets,
     inventory,
     progress,
+    settings,
+    settingsLoading,
+    settingsError,
+    settingBusy,
+    unsupportedSections,
+    configCatalogReady,
     loading,
     busy,
     error,
@@ -282,6 +468,8 @@ export function useDesktopSetupController(client: DesktopSetupClient) {
     selectTarget,
     executeStep,
     verifyStep,
+    loadSettings,
+    saveSetting,
     moveTo,
     navigateTo,
     skip,

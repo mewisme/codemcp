@@ -14,13 +14,16 @@ use super::model::SelectedRuntimeTarget;
 const PREFERENCES_SCHEMA_VERSION: u32 = 1;
 const ONBOARDING_SCHEMA_VERSION: u32 = 1;
 const ONBOARDING_COMPLETION_VERSION: u32 = 1;
-const ONBOARDING_STEPS: [&str; 8] = [
+const ONBOARDING_STEPS: [&str; 11] = [
     "welcome",
     "system",
     "runtime",
+    "access",
+    "shell",
     "chatgpt",
     "clients",
     "integrations",
+    "tunnel",
     "preferences",
     "finish",
 ];

@@ -47,6 +47,24 @@ export class AdminHTTPTransport implements RuntimeOperationTransport {
         return this.request("/api/tools", { method: "GET" }) as Promise<
           RuntimeOperationOutput<K>
         >
+      case "config.list": {
+        const configInput = input as RuntimeOperationInput<"config.list">
+        const query = new URLSearchParams()
+        if (configInput.Prefix) query.set("prefix", configInput.Prefix)
+        if (configInput.Query) query.set("query", configInput.Query)
+        if (configInput.IncludeCatalog) query.set("catalog", "true")
+        return this.request(`/api/settings${query.size ? `?${query}` : ""}`, {
+          method: "GET",
+        }) as Promise<RuntimeOperationOutput<K>>
+      }
+      case "config.set": {
+        const configInput = input as RuntimeOperationInput<"config.set">
+        const { Key, ...body } = configInput
+        return this.request(`/api/settings/${encodeURIComponent(Key)}`, {
+          method: "PUT",
+          body: JSON.stringify(body),
+        }) as Promise<RuntimeOperationOutput<K>>
+      }
     }
   }
 }

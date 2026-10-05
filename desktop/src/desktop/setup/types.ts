@@ -77,14 +77,20 @@ export const onboardingStepIds = [
   "welcome",
   "system",
   "runtime",
+  "access",
+  "shell",
   "chatgpt",
   "clients",
   "integrations",
+  "tunnel",
   "preferences",
   "finish",
 ] as const
 
 export type OnboardingStepId = (typeof onboardingStepIds)[number]
+
+export type WizardConfigSection =
+  "runtime" | "access" | "shell" | "integrations" | "tunnel"
 
 export type LauncherOnboardingState = {
   schema_version: number

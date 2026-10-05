@@ -11,8 +11,9 @@ import (
 )
 
 type ConfigListInput struct {
-	Prefix string
-	Query  string
+	Prefix         string
+	Query          string
+	IncludeCatalog bool
 }
 
 type ConfigGetInput struct {
@@ -69,6 +70,9 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 		}},
 		{capability.ConfigList, typedOperation[ConfigListInput](capability.ConfigList, func(ctx context.Context, input ConfigListInput) (any, error) {
 			items, err := service.List(ctx, input.Prefix)
+			if input.IncludeCatalog {
+				items, err = service.ListCatalog(ctx, input.Prefix)
+			}
 			if err != nil {
 				return nil, err
 			}

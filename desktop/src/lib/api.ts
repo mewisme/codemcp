@@ -539,8 +539,23 @@ export type LLMModel = {
     parameter_count?: number
     quantization_level?: string
   }
-  rank?: { position: number; kind: string; source: string; basis: string; window?: string; freshness?: string; value?: string }
-  recommendation?: { position: number; task: string; source: string; basis: string; freshness?: string; share?: number }
+  rank?: {
+    position: number
+    kind: string
+    source: string
+    basis: string
+    window?: string
+    freshness?: string
+    value?: string
+  }
+  recommendation?: {
+    position: number
+    task: string
+    source: string
+    basis: string
+    freshness?: string
+    share?: number
+  }
 }
 
 export type LLMModelSort = { field: string; direction: string }
@@ -576,12 +591,15 @@ export type LLMModelCatalog = {
   access_unavailable?: number
   access_unknown?: number
   access_error?: string
-  model_access?: Record<string, {
-    state: "available" | "unavailable" | "unknown" | string
-    error_category?: string
-    reason?: string
-    checked_at: string
-  }>
+  model_access?: Record<
+    string,
+    {
+      state: "available" | "unavailable" | "unknown" | string
+      error_category?: string
+      reason?: string
+      checked_at: string
+    }
+  >
   query_capabilities: LLMModelQueryCapabilities
 }
 
@@ -699,13 +717,36 @@ export type AuthRotationResult = {
 export type SettingFieldSpec = {
   Key: string
   Label: string
+  Section?: string
   Description: string
+  Details?: string
   Kind: string
   Editable: boolean
   Sensitive: boolean
+  Readable?: boolean
   Writable: boolean
   Secret: boolean
+  Derived?: boolean
   Clearable: boolean
+  DefaultReset?: boolean
+  Rotatable?: boolean
+  Revealable?: boolean
+  Verifiable?: boolean
+  Guidance?: string
+  ApplicationOwner?: string
+  InternalOnly?: boolean
+  Virtual?: boolean
+  ValueRole?: string
+  Presentation?: string
+  ConfiguredStateKey?: string
+  Selector?: {
+    Template?: string
+    Resource?: string
+    InventoryOwner?: string
+    CompletionOwner?: string
+    IDValidator?: string
+    IDEncoding?: string
+  }
   Options?: string[]
   Values?: { value: string; description?: string }[]
   Input?: {
@@ -924,7 +965,9 @@ export const adminApi = {
     const values = new URLSearchParams()
     if (prefix.trim()) values.set("prefix", prefix.trim())
     if (query.trim()) values.set("query", query.trim())
-    return api<SettingResult[]>(`/api/settings${values.size ? `?${values}` : ""}`)
+    return api<SettingResult[]>(
+      `/api/settings${values.size ? `?${values}` : ""}`
+    )
   },
   setting: (key: string) =>
     api<SettingResult>(`/api/settings/${encodeURIComponent(key)}`),
@@ -938,8 +981,7 @@ export const adminApi = {
       }),
     }),
   exportSettings: () => api<ConfigExportDocument>("/api/settings/export"),
-  notificationStatus: () =>
-    api<Record<string, unknown>>("/api/notifications"),
+  notificationStatus: () => api<Record<string, unknown>>("/api/notifications"),
   telegramSetup: (token: string, userID: number) =>
     api<TelegramSetupResult>("/api/telegram/setup", {
       method: "PUT",
@@ -950,13 +992,15 @@ export const adminApi = {
     api<IntegrationStatus>(`/api/integrations/rtk/${action}`, {
       method: "POST",
     }),
-  rtkGlobal: () => api<GlobalExecutableResolution>("/api/integrations/rtk/global"),
+  rtkGlobal: () =>
+    api<GlobalExecutableResolution>("/api/integrations/rtk/global"),
   codeGraphStatus: () => api<IntegrationStatus>("/api/integrations/codegraph"),
   codeGraphAction: (action: "probe" | "install") =>
     api<IntegrationStatus>(`/api/integrations/codegraph/${action}`, {
       method: "POST",
     }),
-  codeGraphGlobal: () => api<GlobalExecutableResolution>("/api/integrations/codegraph/global"),
+  codeGraphGlobal: () =>
+    api<GlobalExecutableResolution>("/api/integrations/codegraph/global"),
   typeSafeStatus: () => api<TypeSafeStatus>("/api/integrations/typesafe"),
   typeSafeAction: (action: "enable" | "disable" | "probe") =>
     api<TypeSafeStatus | Record<string, unknown>>(
@@ -1159,19 +1203,23 @@ export const adminApi = {
       method: "DELETE",
     }),
   tunnel: () => api<TunnelStatus>("/api/tunnel"),
-  syncTunnel: () =>
-    api<TunnelStatus>("/api/tunnel/sync", { method: "POST" }),
+  syncTunnel: () => api<TunnelStatus>("/api/tunnel/sync", { method: "POST" }),
   cfTunnel: () => api<CFTunnelStatus>("/api/integrations/cf"),
   probeCFTunnel: () =>
     api<CFTunnelProbeResult>("/api/integrations/cf/probe", { method: "POST" }),
   installCFTunnel: () =>
-    api<CFTunnelInstallResult>("/api/integrations/cf/install", { method: "POST" }),
+    api<CFTunnelInstallResult>("/api/integrations/cf/install", {
+      method: "POST",
+    }),
   updateCFTunnel: () =>
-    api<CFTunnelInstallResult>("/api/integrations/cf/update", { method: "POST" }),
+    api<CFTunnelInstallResult>("/api/integrations/cf/update", {
+      method: "POST",
+    }),
   removeCFTunnel: () =>
     api<CFTunnelRemoveResult>("/api/integrations/cf", { method: "DELETE" }),
   tunnelConfig: () => api<TunnelConfig>("/api/tunnel/config"),
-  clearTunnelRuntimeKey: () => api<unknown>("/api/tunnel/runtime/key", { method: "DELETE" }),
+  clearTunnelRuntimeKey: () =>
+    api<unknown>("/api/tunnel/runtime/key", { method: "DELETE" }),
   configureTunnel: (config: TunnelConfig) =>
     api<TunnelStatus>("/api/tunnel", {
       method: "PUT",
@@ -1283,11 +1331,14 @@ export const adminApi = {
     const values = new URLSearchParams()
     for (const [key, value] of Object.entries(query)) {
       if (value === undefined || value === "" || value === false) continue
-      if (Array.isArray(value)) value.forEach((item) => values.append(key, String(item)))
+      if (Array.isArray(value))
+        value.forEach((item) => values.append(key, String(item)))
       else values.set(key, String(value))
     }
     const suffix = values.size ? `?${values.toString()}` : ""
-    return api<LLMModelCatalog>(`/api/llm/providers/${encodeURIComponent(id)}/models${suffix}`)
+    return api<LLMModelCatalog>(
+      `/api/llm/providers/${encodeURIComponent(id)}/models${suffix}`
+    )
   },
   probeLLMProvider: (id: string) =>
     api<LLMProbeResult>(`/api/llm/providers/${encodeURIComponent(id)}/probe`, {

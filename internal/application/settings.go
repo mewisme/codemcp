@@ -51,6 +51,14 @@ func NewSettingService(llmServices ...*LLMService) *SettingService {
 }
 
 func (s *SettingService) List(ctx context.Context, prefix string) ([]SettingResult, error) {
+	return s.list(ctx, prefix, false)
+}
+
+func (s *SettingService) ListCatalog(ctx context.Context, prefix string) ([]SettingResult, error) {
+	return s.list(ctx, prefix, true)
+}
+
+func (s *SettingService) list(ctx context.Context, prefix string, includeCatalog bool) ([]SettingResult, error) {
 	ctx = settingContext(ctx)
 	prefix = strings.TrimSpace(prefix)
 	if _, ok := config.MatchSettingSelector(prefix); ok {
@@ -61,9 +69,19 @@ func (s *SettingService) List(ctx context.Context, prefix string) ([]SettingResu
 		return []SettingResult{value}, nil
 	}
 	specs := presentationSettingSpecs(prefix)
+	if includeCatalog {
+		specs = catalogSettingSpecs(prefix)
+	}
 	results := make([]SettingResult, 0, len(specs))
 	for _, spec := range specs {
 		if spec.Selector != nil {
+			if includeCatalog {
+				results = append(results, SettingResult{Spec: spec})
+			}
+			continue
+		}
+		if includeCatalog && !spec.Readable && !spec.Secret {
+			results = append(results, SettingResult{Spec: spec})
 			continue
 		}
 		result, err := s.Present(ctx, spec.Key)
@@ -681,6 +699,30 @@ func presentationSettingSpecs(prefix string) []config.FieldSpec {
 			continue
 		}
 		if !spec.Readable && !spec.Secret {
+			continue
+		}
+		if prefix != "" && spec.Key != prefix && !strings.HasPrefix(spec.Key, prefix+".") && !strings.HasPrefix(spec.Key, prefix+"[") {
+			continue
+		}
+		result = append(result, spec)
+	}
+	return result
+}
+
+func catalogSettingSpecs(prefix string) []config.FieldSpec {
+	prefix = strings.TrimSpace(prefix)
+	configuredKeys := map[string]struct{}{}
+	for _, spec := range config.Settings() {
+		if spec.Secret && spec.ConfiguredStateKey != "" {
+			configuredKeys[spec.ConfiguredStateKey] = struct{}{}
+		}
+	}
+	result := make([]config.FieldSpec, 0)
+	for _, spec := range config.Settings() {
+		if spec.InternalOnly {
+			continue
+		}
+		if _, surrogate := configuredKeys[spec.Key]; surrogate {
 			continue
 		}
 		if prefix != "" && spec.Key != prefix && !strings.HasPrefix(spec.Key, prefix+".") && !strings.HasPrefix(spec.Key, prefix+"[") {

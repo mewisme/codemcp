@@ -56,8 +56,10 @@ import {
 } from "@/components/ui/sidebar"
 
 import type { DesktopSetupClient } from "./client"
+import { ConfigScopeStep } from "./config-scope"
 import { useDesktopSetupController } from "./controller"
 import {
+  isConfigReviewStep,
   isPresentationSkipped,
   onboardingSteps,
   requiredSetupReady,
@@ -112,6 +114,7 @@ export function DesktopSetupWizard({
   const nextDisabled =
     !setup.onboarding.selected_target_id ||
     (current === "runtime" && !core?.ready) ||
+    (isConfigReviewStep(current) && !setup.configCatalogReady) ||
     (current === "finish" && !requiredSetupReady(setup.inventory))
 
   return (
@@ -239,19 +242,53 @@ export function DesktopSetupWizard({
             ) : null}
 
             {current === "runtime" ? (
-              core ? (
-                <SetupStepCard
-                  busy={setup.busy}
-                  progress={setup.progress.filter(
-                    (item) => item.step_id === core.id
-                  )}
-                  step={core}
-                  onExecute={(id) => void setup.executeStep(id)}
-                  onVerify={(id) => void setup.verifyStep(id)}
-                />
-              ) : (
-                <MissingInventory />
-              )
+              <div className="space-y-4">
+                {core ? (
+                  <SetupStepCard
+                    busy={setup.busy}
+                    progress={setup.progress.filter(
+                      (item) => item.step_id === core.id
+                    )}
+                    step={core}
+                    onExecute={(id) => void setup.executeStep(id)}
+                    onVerify={(id) => void setup.verifyStep(id)}
+                  />
+                ) : (
+                  <MissingInventory />
+                )}
+                {core?.ready ? (
+                  <ConfigScopeStep
+                    step="runtime"
+                    settings={setup.settings}
+                    loading={setup.settingsLoading}
+                    error={setup.settingsError}
+                    busyKey={setup.settingBusy}
+                    onSave={setup.saveSetting}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+
+            {current === "access" ? (
+              <ConfigScopeStep
+                step="access"
+                settings={setup.settings}
+                loading={setup.settingsLoading}
+                error={setup.settingsError}
+                busyKey={setup.settingBusy}
+                onSave={setup.saveSetting}
+              />
+            ) : null}
+
+            {current === "shell" ? (
+              <ConfigScopeStep
+                step="shell"
+                settings={setup.settings}
+                loading={setup.settingsLoading}
+                error={setup.settingsError}
+                busyKey={setup.settingBusy}
+                onSave={setup.saveSetting}
+              />
             ) : null}
 
             {current === "chatgpt" ? (
@@ -274,6 +311,14 @@ export function DesktopSetupWizard({
 
             {current === "integrations" ? (
               <div className="space-y-4">
+                <ConfigScopeStep
+                  step="integrations"
+                  settings={setup.settings}
+                  loading={setup.settingsLoading}
+                  error={setup.settingsError}
+                  busyKey={setup.settingBusy}
+                  onSave={setup.saveSetting}
+                />
                 {setup.inventory?.steps
                   .filter((step) => step.importance !== "required")
                   .map((step) => (
@@ -291,6 +336,17 @@ export function DesktopSetupWizard({
                     />
                   ))}
               </div>
+            ) : null}
+
+            {current === "tunnel" ? (
+              <ConfigScopeStep
+                step="tunnel"
+                settings={setup.settings}
+                loading={setup.settingsLoading}
+                error={setup.settingsError}
+                busyKey={setup.settingBusy}
+                onSave={setup.saveSetting}
+              />
             ) : null}
 
             {current === "preferences" ? <PreferencesStep /> : null}

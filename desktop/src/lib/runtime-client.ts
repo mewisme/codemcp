@@ -1,4 +1,5 @@
 import type { StatusOverview, Tool, Workspace } from "@/lib/runtime-domain"
+import type { SettingResult } from "@/lib/api"
 import type { canonicalPresentationContract } from "@/lib/operation-presentation.generated"
 
 type CanonicalOperation = keyof typeof canonicalPresentationContract.operations
@@ -10,6 +11,8 @@ export const sharedRuntimeOperations = [
   "workspace.list",
   "workspace.show",
   "tools.inventory.read",
+  "config.list",
+  "config.set",
 ] as const satisfies readonly CanonicalOperation[]
 
 export type RuntimeOperation = (typeof sharedRuntimeOperations)[number]
@@ -21,6 +24,25 @@ export type RuntimeOperationMap = {
   "workspace.list": { input: undefined; output: Workspace[] }
   "workspace.show": { input: { ID: string }; output: Workspace }
   "tools.inventory.read": { input: undefined; output: Tool[] }
+  "config.list": {
+    input: {
+      Prefix?: string
+      Query?: string
+      IncludeCatalog?: boolean
+    }
+    output: SettingResult[]
+  }
+  "config.set": {
+    input: {
+      Action?: "set" | "unset" | "rotate" | "verify"
+      Key: string
+      Value?: string
+      SecretSource?: string
+      ExpectedValue?: string
+      CheckExpected?: boolean
+    }
+    output: SettingResult
+  }
 }
 
 export type RuntimeOperationInput<K extends RuntimeOperation> =
@@ -45,6 +67,20 @@ export interface RuntimeClient {
   workspaces(): Promise<Workspace[]>
   workspace(id: string): Promise<Workspace>
   tools(): Promise<Tool[]>
+  settings(options?: {
+    prefix?: string
+    query?: string
+    includeCatalog?: boolean
+  }): Promise<SettingResult[]>
+  setSetting(
+    key: string,
+    value: string,
+    options?: {
+      action?: "set" | "unset" | "rotate" | "verify"
+      expectedValue?: string
+      secretSource?: string
+    }
+  ): Promise<SettingResult>
 }
 
 export abstract class CanonicalRuntimeClient implements RuntimeClient {
@@ -72,5 +108,38 @@ export abstract class CanonicalRuntimeClient implements RuntimeClient {
 
   tools() {
     return this.transport.invoke("tools.inventory.read", undefined)
+  }
+
+  settings(
+    options: {
+      prefix?: string
+      query?: string
+      includeCatalog?: boolean
+    } = {}
+  ) {
+    return this.transport.invoke("config.list", {
+      Prefix: options.prefix ?? "",
+      Query: options.query ?? "",
+      IncludeCatalog: options.includeCatalog ?? false,
+    })
+  }
+
+  setSetting(
+    key: string,
+    value: string,
+    options: {
+      action?: "set" | "unset" | "rotate" | "verify"
+      expectedValue?: string
+      secretSource?: string
+    } = {}
+  ) {
+    return this.transport.invoke("config.set", {
+      Action: options.action ?? "set",
+      Key: key,
+      Value: value,
+      SecretSource: options.secretSource ?? "",
+      ExpectedValue: options.expectedValue ?? "",
+      CheckExpected: options.expectedValue !== undefined,
+    })
   }
 }

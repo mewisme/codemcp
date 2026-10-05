@@ -5,6 +5,7 @@ import {
   type DesktopRuntimeInvoke,
 } from "@/desktop/runtime-client"
 import { AdminHTTPClient } from "@/lib/admin-http-client"
+import type { SettingResult } from "@/lib/api"
 import type {
   RuntimeClient,
   RuntimeOperation,
@@ -54,6 +55,22 @@ const tools: Tool[] = [
 ]
 const doctor = { healthy: true }
 const about = { version: "test" }
+const setting: SettingResult = {
+  Spec: {
+    Key: "http.mcp.port",
+    Label: "MCP HTTP port",
+    Section: "runtime",
+    Description: "sets the TCP port for the MCP HTTP server",
+    Kind: "int",
+    Editable: true,
+    Sensitive: false,
+    Writable: true,
+    Secret: false,
+    Clearable: false,
+  },
+  Value: "40125",
+  RuntimeReloaded: true,
+}
 
 const byPath = new Map<string, unknown>([
   ["/api/status", status],
@@ -62,6 +79,8 @@ const byPath = new Map<string, unknown>([
   ["/api/workspaces", [workspace]],
   ["/api/workspaces/ws_contract", workspace],
   ["/api/tools", tools],
+  ["/api/settings?catalog=true", [setting]],
+  ["/api/settings/http.mcp.port", setting],
 ])
 
 const byOperation = new Map<RuntimeOperation, unknown>([
@@ -71,6 +90,8 @@ const byOperation = new Map<RuntimeOperation, unknown>([
   ["workspace.list", [workspace]],
   ["workspace.show", workspace],
   ["tools.inventory.read", tools],
+  ["config.list", [setting]],
+  ["config.set", setting],
 ])
 
 async function expectSharedContract(client: RuntimeClient) {
@@ -80,14 +101,26 @@ async function expectSharedContract(client: RuntimeClient) {
   await expect(client.workspaces()).resolves.toEqual([workspace])
   await expect(client.workspace(workspace.id)).resolves.toEqual(workspace)
   await expect(client.tools()).resolves.toEqual(tools)
+  await expect(client.settings({ includeCatalog: true })).resolves.toEqual([
+    setting,
+  ])
+  await expect(
+    client.setSetting("http.mcp.port", "40125", {
+      expectedValue: "39125",
+    })
+  ).resolves.toEqual(setting)
 }
 
 describe("RuntimeClient cross-adapter contract", () => {
   it("preserves the same shared domain results through Browser Admin HTTP", async () => {
-    const calls: Array<{ path: string; method: string }> = []
+    const calls: Array<{ path: string; method: string; body?: unknown }> = []
     const client = new AdminHTTPClient(
       async <T>(path: string, init?: RequestInit) => {
-        calls.push({ path, method: init?.method ?? "GET" })
+        calls.push({
+          path,
+          method: init?.method ?? "GET",
+          body: init?.body ? JSON.parse(String(init.body)) : undefined,
+        })
         if (!byPath.has(path)) throw new Error(`unexpected Admin path: ${path}`)
         return byPath.get(path) as T
       }
@@ -96,12 +129,32 @@ describe("RuntimeClient cross-adapter contract", () => {
     await expectSharedContract(client)
 
     expect(calls).toEqual([
-      { path: "/api/status", method: "GET" },
-      { path: "/api/doctor", method: "GET" },
-      { path: "/api/about", method: "GET" },
-      { path: "/api/workspaces", method: "GET" },
-      { path: "/api/workspaces/ws_contract", method: "GET" },
-      { path: "/api/tools", method: "GET" },
+      { path: "/api/status", method: "GET", body: undefined },
+      { path: "/api/doctor", method: "GET", body: undefined },
+      { path: "/api/about", method: "GET", body: undefined },
+      { path: "/api/workspaces", method: "GET", body: undefined },
+      {
+        path: "/api/workspaces/ws_contract",
+        method: "GET",
+        body: undefined,
+      },
+      { path: "/api/tools", method: "GET", body: undefined },
+      {
+        path: "/api/settings?catalog=true",
+        method: "GET",
+        body: undefined,
+      },
+      {
+        path: "/api/settings/http.mcp.port",
+        method: "PUT",
+        body: {
+          Action: "set",
+          Value: "40125",
+          SecretSource: "",
+          ExpectedValue: "39125",
+          CheckExpected: true,
+        },
+      },
     ])
   })
 
@@ -136,6 +189,23 @@ describe("RuntimeClient cross-adapter contract", () => {
         confirmed: false,
       },
       { operation: "tools.inventory.read", input: undefined, confirmed: false },
+      {
+        operation: "config.list",
+        input: { Prefix: "", Query: "", IncludeCatalog: true },
+        confirmed: false,
+      },
+      {
+        operation: "config.set",
+        input: {
+          Action: "set",
+          Key: "http.mcp.port",
+          Value: "40125",
+          SecretSource: "",
+          ExpectedValue: "39125",
+          CheckExpected: true,
+        },
+        confirmed: false,
+      },
     ])
   })
 })

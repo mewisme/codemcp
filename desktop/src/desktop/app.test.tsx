@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
 
 import { ThemeProvider } from "@/components/theme-provider"
+import type { SettingResult } from "@/lib/api"
 
 import { DesktopApp } from "./app"
 import type { DesktopSetupClient } from "./setup/client"
@@ -56,9 +57,12 @@ function setupClient(completed: boolean): DesktopSetupClient {
           "welcome",
           "system",
           "runtime",
+          "access",
+          "shell",
           "chatgpt",
           "clients",
           "integrations",
+          "tunnel",
           "preferences",
           "finish",
         ]
@@ -69,6 +73,7 @@ function setupClient(completed: boolean): DesktopSetupClient {
     completed,
     completion_version: completed ? 1 : 0,
   }
+  const settings = configSettingsFixture()
   const inventory: SetupInventory = {
     target_id: targetId,
     target_kind: "native_windows",
@@ -177,5 +182,47 @@ function setupClient(completed: boolean): DesktopSetupClient {
     async activateTarget() {
       throw new Error("not expected")
     },
+    async settings() {
+      return structuredClone(settings)
+    },
+    async setSetting(key, value) {
+      const item = settings.find((candidate) => candidate.Spec.Key === key)
+      if (!item) throw new Error("unknown setting")
+      item.Value = value
+      return structuredClone(item)
+    },
+  }
+}
+
+function configSettingsFixture(): SettingResult[] {
+  return [
+    setting("runtime", "http.mcp.port", "MCP HTTP port"),
+    setting("access", "permissions.mcp_config_read", "MCP agent config reads"),
+    setting("shell", "shell.path", "Executable search paths"),
+    setting(
+      "integrations",
+      "integrations.browser.enabled",
+      "Browser integration enabled"
+    ),
+    setting("tunnel", "tunnel.enabled", "Tunnel"),
+  ]
+}
+
+function setting(section: string, key: string, label: string): SettingResult {
+  return {
+    Spec: {
+      Key: key,
+      Label: label,
+      Section: section,
+      Description: "Canonical setting fixture",
+      Kind: "string",
+      Editable: true,
+      Sensitive: false,
+      Writable: true,
+      Secret: false,
+      Clearable: false,
+    },
+    Value: "fixture",
+    RuntimeReloaded: false,
   }
 }

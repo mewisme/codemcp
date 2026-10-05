@@ -56,8 +56,9 @@ func (api API) handleSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		api.dispatch(w, r, capability.ConfigList, application.ConfigListInput{
-			Prefix: strings.TrimSpace(r.URL.Query().Get("prefix")),
-			Query:  strings.TrimSpace(r.URL.Query().Get("query")),
+			Prefix:         strings.TrimSpace(r.URL.Query().Get("prefix")),
+			Query:          strings.TrimSpace(r.URL.Query().Get("query")),
+			IncludeCatalog: queryBool(r, "catalog", false),
 		})
 		return
 	}

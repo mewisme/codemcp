@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
 import { ThemeProvider } from "@/components/theme-provider"
+import type { SettingResult } from "@/lib/api"
 
 import type {
   RuntimeSwitchResult,
@@ -42,10 +43,20 @@ describe("DesktopSetupWizard", () => {
     await waitFor(() =>
       expect(screen.getAllByText("Ready").length).toBeGreaterThan(0)
     )
+    expect(await screen.findByText("MCP HTTP port")).toBeInTheDocument()
     await clickContinue(user)
 
+    expect(await screen.findByText("MCP config reads")).toBeInTheDocument()
+    await clickContinue(user)
+    expect(
+      await screen.findByText("Executable search paths")
+    ).toBeInTheDocument()
+    await clickContinue(user)
     await user.click(screen.getByRole("button", { name: "Skip for now" }))
     await user.click(screen.getByRole("button", { name: "Skip for now" }))
+    expect(await screen.findByText("Browser integration")).toBeInTheDocument()
+    await clickContinue(user)
+    expect(await screen.findByText("Secure tunnel")).toBeInTheDocument()
     await clickContinue(user)
     await user.click(screen.getByRole("button", { name: "Skip for now" }))
 
@@ -105,6 +116,7 @@ describe("DesktopSetupWizard", () => {
 
     expect(await screen.findByText("CodeMCP runtime")).toBeInTheDocument()
     expect(screen.getAllByText("Existing").length).toBeGreaterThan(0)
+    expect(await screen.findByText("MCP HTTP port")).toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: /set up/i })
     ).not.toBeInTheDocument()
@@ -183,6 +195,23 @@ describe("DesktopSetupWizard", () => {
     expect(client.activateCalls).toHaveLength(0)
     expect(client.onboarding.completed).toBe(false)
   })
+
+  it("fails closed when the canonical catalog introduces an unmapped scope", async () => {
+    const client = fixtureClient({
+      kind: "native_windows",
+      platform: "windows",
+      coreReady: true,
+      lastStep: "runtime",
+      unknownSection: true,
+    })
+
+    renderWizard(client, vi.fn())
+
+    expect(
+      await screen.findByText(/does not yet define a wizard scope for: future/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled()
+  })
 })
 
 function renderWizard(client: FixtureClient, onComplete: () => void) {
@@ -205,6 +234,7 @@ type FixtureOptions = {
   existing?: boolean
   lastStep?: LauncherOnboardingState["last_step"]
   verifyRequired?: boolean
+  unknownSection?: boolean
 }
 
 type FixtureClient = DesktopSetupClient & {
@@ -214,6 +244,7 @@ type FixtureClient = DesktopSetupClient & {
   executeCalls: Array<{ targetId: string; stepId: string }>
   verifyCalls: Array<{ targetId: string; stepId: string }>
   activateCalls: string[]
+  settingItems: SettingResult[]
 }
 
 function fixtureClient(options: FixtureOptions): FixtureClient {
@@ -244,6 +275,10 @@ function fixtureClient(options: FixtureOptions): FixtureClient {
   const executeCalls: Array<{ targetId: string; stepId: string }> = []
   const verifyCalls: Array<{ targetId: string; stepId: string }> = []
   const activateCalls: string[] = []
+  const settingItems = configSettingsFixture()
+  if (options.unknownSection) {
+    settingItems.push(setting("future", "future.setting", "Future setting"))
+  }
 
   const client: FixtureClient = {
     target,
@@ -252,6 +287,7 @@ function fixtureClient(options: FixtureOptions): FixtureClient {
     executeCalls,
     verifyCalls,
     activateCalls,
+    settingItems,
     async targets() {
       return targetSnapshot(target)
     },
@@ -327,8 +363,52 @@ function fixtureClient(options: FixtureOptions): FixtureClient {
         switch_generation: 1,
       } satisfies RuntimeSwitchResult
     },
+    async settings() {
+      return structuredClone(client.settingItems)
+    },
+    async setSetting(key, value) {
+      const item = client.settingItems.find(
+        (candidate) => candidate.Spec.Key === key
+      )
+      if (!item) throw new Error("unknown setting")
+      item.Value = value
+      return structuredClone(item)
+    },
   }
   return client
+}
+
+function configSettingsFixture(): SettingResult[] {
+  return [
+    setting("runtime", "http.mcp.port", "MCP HTTP port"),
+    setting("access", "permissions.mcp_config_read", "MCP config reads"),
+    setting("shell", "shell.path", "Executable search paths"),
+    setting(
+      "integrations",
+      "integrations.browser.enabled",
+      "Browser integration"
+    ),
+    setting("tunnel", "tunnel.enabled", "Secure tunnel"),
+  ]
+}
+
+function setting(section: string, key: string, label: string): SettingResult {
+  return {
+    Spec: {
+      Key: key,
+      Label: label,
+      Section: section,
+      Description: "Canonical setting fixture",
+      Kind: "string",
+      Editable: true,
+      Sensitive: false,
+      Writable: true,
+      Secret: false,
+      Clearable: false,
+    },
+    Value: "fixture",
+    RuntimeReloaded: false,
+  }
 }
 
 function targetFixture(options: FixtureOptions): RuntimeTargetView {

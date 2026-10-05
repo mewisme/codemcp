@@ -73,6 +73,68 @@ func TestSettingOperationsUseCanonicalMetadataSearchAndAtomicApply(t *testing.T)
 	}
 }
 
+func TestConfigListCatalogCoversEveryUserFacingCanonicalSettingAndWizardScope(t *testing.T) {
+	isolateSettingServiceConfig(t)
+	dispatcher := NewDispatcher()
+	if err := BindSettingOperations(dispatcher, NewSettingService()); err != nil {
+		t.Fatal(err)
+	}
+	result, err := dispatcher.Dispatch(t.Context(), DispatchRequest{
+		Operation: capability.ConfigList,
+		Input:     ConfigListInput{IncludeCatalog: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := result.Value.([]SettingResult)
+	actual := make(map[string]config.FieldSpec, len(items))
+	for _, item := range items {
+		if _, exists := actual[item.Spec.Key]; exists {
+			t.Fatalf("catalog returned duplicate setting %q", item.Spec.Key)
+		}
+		actual[item.Spec.Key] = item.Spec
+	}
+
+	configuredStateKeys := map[string]struct{}{}
+	for _, spec := range config.Settings() {
+		if spec.Secret && spec.ConfiguredStateKey != "" {
+			configuredStateKeys[spec.ConfiguredStateKey] = struct{}{}
+		}
+	}
+	wizardSections := map[config.FieldSection]struct{}{
+		config.FieldSectionRuntime:      {},
+		config.FieldSectionAccess:       {},
+		config.FieldSectionShell:        {},
+		config.FieldSectionIntegrations: {},
+		config.FieldSectionTunnel:       {},
+	}
+	expected := map[string]struct{}{}
+	for _, spec := range config.Settings() {
+		if spec.InternalOnly {
+			continue
+		}
+		if _, surrogate := configuredStateKeys[spec.Key]; surrogate {
+			continue
+		}
+		expected[spec.Key] = struct{}{}
+		item, ok := actual[spec.Key]
+		if !ok {
+			t.Fatalf("canonical setting %q missing from config.list catalog", spec.Key)
+		}
+		if _, ok := wizardSections[item.Section]; !ok {
+			t.Fatalf("canonical setting %q has unsupported Desktop wizard section %q", spec.Key, item.Section)
+		}
+	}
+	for key := range actual {
+		if _, ok := expected[key]; !ok {
+			t.Fatalf("config.list catalog exposed unexpected setting %q", key)
+		}
+	}
+	if _, ok := actual["upstream.servers[<id>].enabled"]; !ok {
+		t.Fatal("dynamic selector template missing from config.list catalog")
+	}
+}
+
 func TestConfigExportOperationExcludesManagedSecrets(t *testing.T) {
 	isolateSettingServiceConfig(t)
 	service := NewSettingService()

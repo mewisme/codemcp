@@ -19,8 +19,10 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 import type { DesktopSetupClient } from "./client"
+import { ConfigScopeStep } from "./config-scope"
 import { useDesktopSetupController } from "./controller"
 import {
   isPresentationSkipped,
@@ -160,6 +162,41 @@ export function DesktopSetupDashboard({
           </AlertDescription>
         </Alert>
       ) : null}
+
+      <Separator />
+
+      <div className="space-y-4">
+        <div>
+          <h2 className="text-lg font-semibold">Configuration</h2>
+          <p className="text-sm text-muted-foreground">
+            The same canonical config registry used during first run remains
+            available here after setup.
+          </p>
+        </div>
+        <Tabs defaultValue="runtime">
+          <TabsList className="h-auto flex-wrap justify-start">
+            <TabsTrigger value="runtime">Runtime</TabsTrigger>
+            <TabsTrigger value="access">Access</TabsTrigger>
+            <TabsTrigger value="shell">Shell</TabsTrigger>
+            <TabsTrigger value="integrations">Integrations</TabsTrigger>
+            <TabsTrigger value="tunnel">Tunnel</TabsTrigger>
+          </TabsList>
+          {(
+            ["runtime", "access", "shell", "integrations", "tunnel"] as const
+          ).map((section) => (
+            <TabsContent key={section} value={section} className="mt-4">
+              <ConfigScopeStep
+                step={section}
+                settings={setup.settings}
+                loading={setup.settingsLoading}
+                error={setup.settingsError}
+                busyKey={setup.settingBusy}
+                onSave={setup.saveSetting}
+              />
+            </TabsContent>
+          ))}
+        </Tabs>
+      </div>
     </div>
   )
 }

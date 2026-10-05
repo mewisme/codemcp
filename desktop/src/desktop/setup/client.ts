@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
+import type { SettingResult } from "@/lib/api"
 
+import { desktopRuntimeClient } from "../runtime-client"
 import {
   readRuntimeTargets,
   switchRuntimeTarget,
@@ -23,6 +25,16 @@ export interface DesktopSetupClient {
     state: LauncherOnboardingState
   ): Promise<LauncherOnboardingState>
   activateTarget(targetId: string): Promise<RuntimeSwitchResult>
+  settings(): Promise<SettingResult[]>
+  setSetting(
+    key: string,
+    value: string,
+    options?: {
+      action?: "set" | "unset" | "rotate" | "verify"
+      expectedValue?: string
+      secretSource?: string
+    }
+  ): Promise<SettingResult>
 }
 
 export const desktopSetupClient: DesktopSetupClient = {
@@ -44,4 +56,10 @@ export const desktopSetupClient: DesktopSetupClient = {
   saveOnboarding: (onboarding) =>
     invoke<LauncherOnboardingState>("desktop_onboarding_save", { onboarding }),
   activateTarget: switchRuntimeTarget,
+  settings: () => desktopRuntimeClient.settings({ includeCatalog: true }),
+  setSetting: (key, value, options) =>
+    desktopRuntimeClient.setSetting(key, value, {
+      ...options,
+      secretSource: options?.secretSource ?? "desktop-protected-input",
+    }),
 }

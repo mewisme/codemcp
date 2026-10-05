@@ -13,6 +13,9 @@ const runtimeClient: RuntimeClient = {
   workspaces: () => adminApi.workspaces(),
   workspace: (id) => adminApi.workspace(id),
   tools: () => adminApi.tools(),
+  settings: () => adminApi.settings("", ""),
+  setSetting: (key, value, options) =>
+    adminApi.setSetting(key, value, options?.action ?? "set"),
 }
 
 describe("SystemPage", () => {
