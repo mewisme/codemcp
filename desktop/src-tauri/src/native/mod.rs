@@ -6,13 +6,20 @@ use std::{env, error::Error, fs};
 
 use tauri::{
     webview::WebviewBuilder, window::WindowBuilder, App, LogicalPosition, LogicalSize, Manager,
-    WebviewUrl, WindowEvent,
+    State, WebviewUrl, WindowEvent,
 };
+
+use crate::protocol::ConnectionSnapshot;
 
 use self::{state::NativeState, websurface::TauriChildWebviewAdapter};
 
 const MAIN_WINDOW_LABEL: &str = "main";
 const SHELL_WEBVIEW_LABEL: &str = "shell";
+
+#[tauri::command]
+pub fn desktop_connection_state(state: State<'_, NativeState>) -> ConnectionSnapshot {
+    state.connection_snapshot()
+}
 
 pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     let window = WindowBuilder::new(app, MAIN_WINDOW_LABEL)

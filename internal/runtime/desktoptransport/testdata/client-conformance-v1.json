@@ -1,0 +1,253 @@
+{
+  "version": 1,
+  "frames": [
+    {
+      "name": "hello",
+      "wire": {
+        "auth": "desktop_bootstrap_fixture_secret",
+        "envelope": {
+          "version": 1,
+          "kind": "hello",
+          "channel": "control",
+          "target_id": "target_0123456789abcdef",
+          "payload": {
+            "supported_versions": [1],
+            "target_id": "target_0123456789abcdef",
+            "host": {
+              "engine": "webview2",
+              "profile_id": "profile_0123456789abcdef",
+              "profile_ready": true,
+              "native_notifications": true,
+              "max_surfaces": 8,
+              "surface": {
+                "navigate": true,
+                "evaluate": true,
+                "close": true,
+                "focus": true,
+                "visibility": true,
+                "liveness": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "handshake",
+      "wire": {
+        "auth": "desktop_session_fixture_secret",
+        "envelope": {
+          "version": 1,
+          "kind": "handshake",
+          "channel": "control",
+          "runtime_id": "inst_0123456789abcdef0123456789abcdef",
+          "run_id": "run_0123456789abcdef",
+          "target_id": "target_0123456789abcdef",
+          "session_id": "dsk_0123456789abcdef"
+        }
+      }
+    },
+    {
+      "name": "control_attach",
+      "wire": {
+        "auth": "desktop_session_fixture_secret",
+        "envelope": {
+          "version": 1,
+          "kind": "heartbeat",
+          "channel": "control",
+          "runtime_id": "inst_0123456789abcdef0123456789abcdef",
+          "run_id": "run_0123456789abcdef",
+          "target_id": "target_0123456789abcdef",
+          "session_id": "dsk_0123456789abcdef"
+        }
+      }
+    },
+    {
+      "name": "stream_attach",
+      "wire": {
+        "auth": "desktop_session_fixture_secret",
+        "envelope": {
+          "version": 1,
+          "kind": "heartbeat",
+          "channel": "stream",
+          "runtime_id": "inst_0123456789abcdef0123456789abcdef",
+          "run_id": "run_0123456789abcdef",
+          "target_id": "target_0123456789abcdef",
+          "session_id": "dsk_0123456789abcdef"
+        }
+      }
+    },
+    {
+      "name": "request",
+      "wire": {
+        "envelope": {
+          "version": 1,
+          "kind": "request",
+          "channel": "control",
+          "runtime_id": "inst_0123456789abcdef0123456789abcdef",
+          "run_id": "run_0123456789abcdef",
+          "target_id": "target_0123456789abcdef",
+          "session_id": "dsk_0123456789abcdef",
+          "request_id": "req_0123456789abcdef",
+          "name": "status.overview",
+          "payload": {"scope": "runtime"}
+        }
+      }
+    },
+    {
+      "name": "response",
+      "wire": {
+        "envelope": {
+          "version": 1,
+          "kind": "response",
+          "channel": "control",
+          "runtime_id": "inst_0123456789abcdef0123456789abcdef",
+          "run_id": "run_0123456789abcdef",
+          "target_id": "target_0123456789abcdef",
+          "session_id": "dsk_0123456789abcdef",
+          "request_id": "req_0123456789abcdef",
+          "payload": {"ready": true}
+        }
+      }
+    },
+    {
+      "name": "callback_request",
+      "wire": {
+        "envelope": {
+          "version": 1,
+          "kind": "callback_request",
+          "channel": "control",
+          "runtime_id": "inst_0123456789abcdef0123456789abcdef",
+          "run_id": "run_0123456789abcdef",
+          "target_id": "target_0123456789abcdef",
+          "session_id": "dsk_0123456789abcdef",
+          "request_id": "req_fedcba9876543210",
+          "name": "surface.focus",
+          "payload": {"surface_id": "surface_0123456789abcdef"}
+        }
+      }
+    },
+    {
+      "name": "callback_response",
+      "wire": {
+        "envelope": {
+          "version": 1,
+          "kind": "callback_response",
+          "channel": "control",
+          "runtime_id": "inst_0123456789abcdef0123456789abcdef",
+          "run_id": "run_0123456789abcdef",
+          "target_id": "target_0123456789abcdef",
+          "session_id": "dsk_0123456789abcdef",
+          "request_id": "req_fedcba9876543210",
+          "payload": {"focused": true}
+        }
+      }
+    },
+    {
+      "name": "subscribe",
+      "wire": {
+        "envelope": {
+          "version": 1,
+          "kind": "subscribe",
+          "channel": "stream",
+          "runtime_id": "inst_0123456789abcdef0123456789abcdef",
+          "run_id": "run_0123456789abcdef",
+          "target_id": "target_0123456789abcdef",
+          "session_id": "dsk_0123456789abcdef",
+          "subscription_id": "sub_0123456789abcdef",
+          "name": "runtime.events",
+          "payload": {"cursor": 7, "snapshot_limit": 64, "workspace_id": "ws_fixture"}
+        }
+      }
+    },
+    {
+      "name": "event_batch",
+      "wire": {
+        "envelope": {
+          "version": 1,
+          "kind": "event_batch",
+          "channel": "stream",
+          "runtime_id": "inst_0123456789abcdef0123456789abcdef",
+          "run_id": "run_0123456789abcdef",
+          "target_id": "target_0123456789abcdef",
+          "session_id": "dsk_0123456789abcdef",
+          "subscription_id": "sub_0123456789abcdef",
+          "name": "runtime.events",
+          "payload": {
+            "first_sequence": 8,
+            "last_sequence": 9,
+            "latest_sequence": 9,
+            "events": [{"sequence": 8}, {"sequence": 9}]
+          }
+        }
+      }
+    },
+    {
+      "name": "gap",
+      "wire": {
+        "envelope": {
+          "version": 1,
+          "kind": "gap",
+          "channel": "stream",
+          "runtime_id": "inst_0123456789abcdef0123456789abcdef",
+          "run_id": "run_0123456789abcdef",
+          "target_id": "target_0123456789abcdef",
+          "session_id": "dsk_0123456789abcdef",
+          "subscription_id": "sub_0123456789abcdef",
+          "name": "runtime.events",
+          "payload": {
+            "reason": "cursor_expired",
+            "requested_sequence": 3,
+            "oldest_available_sequence": 8,
+            "latest_sequence": 9,
+            "resync_required": true
+          }
+        }
+      }
+    },
+    {
+      "name": "unsubscribe",
+      "wire": {
+        "envelope": {
+          "version": 1,
+          "kind": "unsubscribe",
+          "channel": "stream",
+          "runtime_id": "inst_0123456789abcdef0123456789abcdef",
+          "run_id": "run_0123456789abcdef",
+          "target_id": "target_0123456789abcdef",
+          "session_id": "dsk_0123456789abcdef",
+          "subscription_id": "sub_0123456789abcdef"
+        }
+      }
+    },
+    {
+      "name": "cancel",
+      "wire": {
+        "envelope": {
+          "version": 1,
+          "kind": "cancel",
+          "channel": "control",
+          "runtime_id": "inst_0123456789abcdef0123456789abcdef",
+          "run_id": "run_0123456789abcdef",
+          "target_id": "target_0123456789abcdef",
+          "session_id": "dsk_0123456789abcdef",
+          "request_id": "req_0123456789abcdef"
+        }
+      }
+    },
+    {
+      "name": "close",
+      "wire": {
+        "envelope": {
+          "version": 1,
+          "kind": "close",
+          "channel": "control",
+          "runtime_id": "inst_0123456789abcdef0123456789abcdef",
+          "run_id": "run_0123456789abcdef",
+          "target_id": "target_0123456789abcdef",
+          "session_id": "dsk_0123456789abcdef"
+        }
+      }
+    }
+  ]
+}

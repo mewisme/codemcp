@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use crate::protocol::{ConnectionSnapshot, ConnectionStateStore};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlatformKind {
     Windows,
@@ -27,6 +29,7 @@ pub struct NativeState {
     platform: PlatformKind,
     openai_profile_root: PathBuf,
     windows_multiwebview_probe_enabled: bool,
+    connection_state: ConnectionStateStore,
 }
 
 impl NativeState {
@@ -35,6 +38,7 @@ impl NativeState {
             platform: PlatformKind::current(),
             openai_profile_root,
             windows_multiwebview_probe_enabled,
+            connection_state: ConnectionStateStore::default(),
         }
     }
 
@@ -48,5 +52,9 @@ impl NativeState {
 
     pub const fn windows_multiwebview_probe_enabled(&self) -> bool {
         self.windows_multiwebview_probe_enabled
+    }
+
+    pub fn connection_snapshot(&self) -> ConnectionSnapshot {
+        self.connection_state.snapshot()
     }
 }
