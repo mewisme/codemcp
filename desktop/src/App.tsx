@@ -15,7 +15,9 @@ import {
   adminDocumentTitle,
   type AdminRouteHandle,
 } from "@/lib/admin-navigation"
+import { adminRuntimeClient } from "@/lib/admin-http-client"
 import { adminApi, adminToken, ApiError } from "@/lib/api"
+import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
 
 const LoginPage = lazy(() =>
   import("@/pages/login").then((module) => ({ default: module.LoginPage }))
@@ -89,31 +91,33 @@ export function App() {
   }
 
   return (
-    <TooltipProvider>
-      <SidebarProvider>
-        <AppSidebar authRequired={authRequired} onSignOut={signOut} />
-        <SidebarInset className="min-w-0">
-          <header
-            aria-label="Admin shell"
-            className="sticky top-0 z-20 flex min-h-14 items-center gap-3 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-4"
-          >
-            <SidebarTrigger />
-            <span className="hidden text-xs font-medium text-muted-foreground sm:inline">
-              CodeMCP Admin
-            </span>
-          </header>
-          <div className="min-w-0 flex-1 bg-muted/20">
-            <div className="mx-auto w-full max-w-[1400px] p-4 sm:p-6">
-              <Suspense fallback={<PageLoading rows={6} />}>
-                <Outlet />
-              </Suspense>
+    <RuntimeClientProvider client={adminRuntimeClient}>
+      <TooltipProvider>
+        <SidebarProvider>
+          <AppSidebar authRequired={authRequired} onSignOut={signOut} />
+          <SidebarInset className="min-w-0">
+            <header
+              aria-label="Admin shell"
+              className="sticky top-0 z-20 flex min-h-14 items-center gap-3 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-4"
+            >
+              <SidebarTrigger />
+              <span className="hidden text-xs font-medium text-muted-foreground sm:inline">
+                CodeMCP Admin
+              </span>
+            </header>
+            <div className="min-w-0 flex-1 bg-muted/20">
+              <div className="mx-auto w-full max-w-[1400px] p-4 sm:p-6">
+                <Suspense fallback={<PageLoading rows={6} />}>
+                  <Outlet />
+                </Suspense>
+              </div>
             </div>
-          </div>
-        </SidebarInset>
-        <RequestApprovalHost />
-        <Toaster />
-      </SidebarProvider>
-    </TooltipProvider>
+          </SidebarInset>
+          <RequestApprovalHost />
+          <Toaster />
+        </SidebarProvider>
+      </TooltipProvider>
+    </RuntimeClientProvider>
   )
 }
 

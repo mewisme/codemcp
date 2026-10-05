@@ -14,8 +14,10 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { adminApi, type StatusOverview, type TelemetryStatus } from "@/lib/api"
+import { useRuntimeClient } from "@/lib/runtime-client-context"
 
 export function SystemPage() {
+  const runtimeClient = useRuntimeClient()
   const [status, setStatus] = useState<StatusOverview | null>(null)
   const [telemetry, setTelemetry] = useState<TelemetryStatus | null>(null)
   const [doctor, setDoctor] = useState<unknown>(null)
@@ -39,10 +41,10 @@ export function SystemPage() {
         nextAbout,
         nextNotifications,
       ] = await Promise.all([
-        adminApi.status(),
+        runtimeClient.status(),
         adminApi.telemetry(),
-        adminApi.doctor(),
-        adminApi.about(),
+        runtimeClient.doctor(),
+        runtimeClient.about(),
         adminApi.notificationStatus(),
       ])
       setStatus(nextStatus)
@@ -61,10 +63,10 @@ export function SystemPage() {
   useEffect(() => {
     let active = true
     void Promise.all([
-      adminApi.status(),
+      runtimeClient.status(),
       adminApi.telemetry(),
-      adminApi.doctor(),
-      adminApi.about(),
+      runtimeClient.doctor(),
+      runtimeClient.about(),
       adminApi.notificationStatus(),
     ])
       .then(
@@ -93,7 +95,7 @@ export function SystemPage() {
     return () => {
       active = false
     }
-  }, [])
+  }, [runtimeClient])
 
   async function runtime(action: "up" | "down" | "restart") {
     setBusy(action)

@@ -144,3 +144,15 @@ export function retryRuntimeTarget(targetId: string) {
     target_id: targetId,
   })
 }
+
+export function invokeDesktopRuntimeOperation<T>(
+  operation: string,
+  input: unknown,
+  confirmed = false
+) {
+  return invoke<T>("desktop_runtime_invoke", {
+    operation,
+    input,
+    confirmed,
+  })
+}

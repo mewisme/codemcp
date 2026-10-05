@@ -24,12 +24,14 @@ import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { RequestsPage } from "@/pages/requests"
-import { adminApi, type Workspace } from "@/lib/api"
+import type { Workspace } from "@/lib/runtime-domain"
+import { useRuntimeClient } from "@/lib/runtime-client-context"
 import { cn } from "@/lib/utils"
 
 type WorkspaceOutletContext = { workspace: Workspace }
 
 export function WorkspaceLayout() {
+  const runtime = useRuntimeClient()
   const { workspaceID = "" } = useParams<{ workspaceID: string }>()
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [loading, setLoading] = useState(true)
@@ -40,7 +42,7 @@ export function WorkspaceLayout() {
     if (!workspaceID) return
     if (refresh) setRefreshing(true)
     try {
-      setWorkspace(await adminApi.workspace(workspaceID))
+      setWorkspace(await runtime.workspace(workspaceID))
       setError("")
     } catch (value) {
       setError(errorText(value))
@@ -53,7 +55,7 @@ export function WorkspaceLayout() {
   useEffect(() => {
     let active = true
     if (!workspaceID) return
-    void adminApi
+    void runtime
       .workspace(workspaceID)
       .then((value) => {
         if (active) {
@@ -70,7 +72,7 @@ export function WorkspaceLayout() {
     return () => {
       active = false
     }
-  }, [workspaceID])
+  }, [runtime, workspaceID])
 
   return (
     <div className="space-y-6">

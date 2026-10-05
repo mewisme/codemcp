@@ -35,7 +35,8 @@ import {
   TabsTrigger,
 } from "@/components/ui/tabs"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { adminApi, type Tool } from "@/lib/api"
+import type { Tool } from "@/lib/runtime-domain"
+import { useRuntimeClient } from "@/lib/runtime-client-context"
 
 const columnHelper = createColumnHelper<DataTableFeatures, Tool>()
 const columns = columnHelper.columns([
@@ -78,6 +79,7 @@ type ToolFilter = "all" | "read" | "write" | "destructive"
 
 export function ToolsPage() {
   const mobile = useIsMobile()
+  const runtime = useRuntimeClient()
   const [tools, setTools] = useState<Tool[]>([])
   const [selected, setSelected] = useState<Tool | null>(null)
   const [query, setQuery] = useState("")
@@ -89,7 +91,7 @@ export function ToolsPage() {
   async function load(manual = false) {
     if (manual) setBusy(true)
     try {
-      setTools(await adminApi.tools())
+      setTools(await runtime.tools())
       setError("")
     } catch (value) {
       setError(errorText(value))
@@ -100,7 +102,7 @@ export function ToolsPage() {
   }
   useEffect(() => {
     let active = true
-    void adminApi
+    void runtime
       .tools()
       .then((next) => {
         if (active) {
@@ -117,7 +119,7 @@ export function ToolsPage() {
     return () => {
       active = false
     }
-  }, [])
+  }, [runtime])
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()

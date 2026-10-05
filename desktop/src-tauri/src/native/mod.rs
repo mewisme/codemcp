@@ -5,6 +5,7 @@ mod websurface;
 
 use std::{env, error::Error, fs, io};
 
+use serde_json::Value;
 use tauri::{
     webview::WebviewBuilder, window::WindowBuilder, App, LogicalPosition, LogicalSize, Manager,
     State, WebviewUrl, WindowEvent,
@@ -52,6 +53,19 @@ pub async fn desktop_runtime_retry(
     target_id: String,
 ) -> Result<RuntimeSwitchResult, String> {
     state.runtime_targets().retry(&target_id).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_runtime_invoke(
+    state: State<'_, NativeState>,
+    operation: String,
+    input: Option<Value>,
+    confirmed: bool,
+) -> Result<Value, String> {
+    state
+        .runtime_targets()
+        .invoke_operation(&operation, input, confirmed)
+        .await
 }
 
 pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {

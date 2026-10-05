@@ -2,7 +2,18 @@ import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { adminApi } from "@/lib/api"
+import type { RuntimeClient } from "@/lib/runtime-client"
+import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
 import { SystemPage } from "@/pages/system"
+
+const runtimeClient: RuntimeClient = {
+  status: () => adminApi.status(),
+  doctor: () => adminApi.doctor(),
+  about: () => adminApi.about(),
+  workspaces: () => adminApi.workspaces(),
+  workspace: (id) => adminApi.workspace(id),
+  tools: () => adminApi.tools(),
+}
 
 describe("SystemPage", () => {
   beforeEach(() => {
@@ -60,7 +71,11 @@ describe("SystemPage", () => {
 
   it("uses canonical runtime and Telegram read models and actions", async () => {
     const user = userEvent.setup()
-    render(<SystemPage />)
+    render(
+      <RuntimeClientProvider client={runtimeClient}>
+        <SystemPage />
+      </RuntimeClientProvider>
+    )
     expect(await screen.findByText("Healthy")).toBeInTheDocument()
     expect(screen.getAllByText("Running").length).toBeGreaterThan(0)
     expect(screen.getByText("Telegram topics")).toBeInTheDocument()

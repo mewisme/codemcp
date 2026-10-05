@@ -9,7 +9,8 @@ pub fn run() {
             native::desktop_runtime_targets,
             native::desktop_runtime_switch,
             native::desktop_runtime_start,
-            native::desktop_runtime_retry
+            native::desktop_runtime_retry,
+            native::desktop_runtime_invoke
         ])
         .setup(native::setup)
         .run(tauri::generate_context!())

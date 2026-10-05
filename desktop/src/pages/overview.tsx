@@ -23,6 +23,8 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { adminApi } from "@/lib/api"
+import type { RuntimeClient } from "@/lib/runtime-client"
+import { useRuntimeClient } from "@/lib/runtime-client-context"
 
 type DashboardData = {
   workspaces: number
@@ -40,6 +42,7 @@ type DashboardData = {
 }
 
 export function OverviewPage() {
+  const runtime = useRuntimeClient()
   const [data, setData] = useState<DashboardData | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -47,7 +50,7 @@ export function OverviewPage() {
   useEffect(() => {
     let active = true
     const update = () =>
-      void loadDashboard()
+      void loadDashboard(runtime)
         .then((next) => {
           if (!active) return
           setData(next)
@@ -62,12 +65,12 @@ export function OverviewPage() {
       active = false
       window.removeEventListener("focus", update)
     }
-  }, [])
+  }, [runtime])
 
   async function refresh() {
     setBusy(true)
     try {
-      setData(await loadDashboard())
+      setData(await loadDashboard(runtime))
       setError("")
     } catch (value) {
       setError(errorText(value))
@@ -274,10 +277,10 @@ function AuthState({ label, enabled }: { label: string; enabled?: boolean }) {
   )
 }
 
-async function loadDashboard(): Promise<DashboardData> {
+async function loadDashboard(runtime: RuntimeClient): Promise<DashboardData> {
   const [workspaces, tools, servers, tunnel, config] = await Promise.all([
-    adminApi.workspaces(),
-    adminApi.tools(),
+    runtime.workspaces(),
+    runtime.tools(),
     adminApi.upstream(),
     adminApi.tunnel(),
     adminApi.config(),

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use serde_json::json;
+use serde_json::{json, Map, Value};
 use tokio::{
     sync::{Mutex, RwLock},
     task::JoinHandle,
@@ -243,6 +243,36 @@ impl RuntimeTargetManager {
         self.switch_to_target(locator, ready).await
     }
 
+    pub async fn invoke_operation(
+        &self,
+        operation: &str,
+        input: Option<Value>,
+        confirmed: bool,
+    ) -> Result<Value, String> {
+        validate_operation_name(operation)?;
+        let _guard = self.switch_lock.lock().await;
+        let client = self
+            .active
+            .lock()
+            .await
+            .as_ref()
+            .map(|active| active.client.clone())
+            .ok_or_else(|| "Desktop runtime is not connected".to_owned())?;
+
+        let mut payload = Map::new();
+        if let Some(input) = input {
+            payload.insert("input".to_owned(), input);
+        }
+        if confirmed {
+            payload.insert("confirmed".to_owned(), Value::Bool(true));
+        }
+        client
+            .request(operation, Some(Value::Object(payload)))
+            .await
+            .map_err(|error| error.to_string())
+            .map(|value| value.unwrap_or(Value::Null))
+    }
+
     async fn update_catalog(&self, discovery: &RuntimeDiscovery) {
         let mut catalog = self.catalog.write().await;
         catalog.clear();
@@ -444,6 +474,20 @@ impl RuntimeTargetManager {
     }
 }
 
+fn validate_operation_name(operation: &str) -> Result<(), String> {
+    if operation != operation.trim()
+        || operation.is_empty()
+        || operation.len() > 128
+        || operation.starts_with("desktop.")
+        || !operation.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
+        })
+    {
+        return Err("canonical runtime operation is invalid".to_owned());
+    }
+    Ok(())
+}
+
 async fn wait_for_candidate(
     observer: &PublishableConnectionObserver,
     inspected: &RuntimeTarget,
@@ -608,5 +652,20 @@ mod tests {
     fn client_error_type_remains_credential_safe() {
         let error = ClientError::Disconnected;
         assert!(!error.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn operation_gateway_rejects_reserved_or_malformed_names() {
+        for value in [
+            "",
+            "desktop.target.prepare",
+            "Status.Overview",
+            "status overview",
+        ] {
+            assert!(validate_operation_name(value).is_err(), "{value}");
+        }
+        for value in ["status.overview", "workspace.show", "tools.inventory.read"] {
+            assert!(validate_operation_name(value).is_ok(), "{value}");
+        }
     }
 }

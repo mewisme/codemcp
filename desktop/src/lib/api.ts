@@ -1,20 +1,7 @@
 import { browserOperationHeaders } from "@/lib/operations"
+import type { StatusOverview, Tool, Workspace } from "@/lib/runtime-domain"
 
-export type Tool = {
-  name: string
-  title?: string
-  description?: string
-  inputSchema?: unknown
-  outputSchema?: unknown
-  annotations?: Record<string, unknown>
-}
-export type Workspace = {
-  id: string
-  path: string
-  allow_dirs?: string[]
-  available?: boolean
-  error?: string
-}
+export type { StatusOverview, Tool, Workspace } from "@/lib/runtime-domain"
 export type WorkspaceContainer = {
   id: string
   name: string
@@ -692,34 +679,6 @@ export type CompletionEvent = {
 export type CompletionSnapshot = {
   latest_sequence: number
   records: CompletionRecord[]
-}
-
-export type StatusOverview = {
-  runtime_running: boolean
-  mcp_http_enabled: boolean
-  admin_enabled: boolean
-  tunnel_enabled: boolean
-  tunnel_configured: boolean
-  tunnel_running: boolean
-  tunnel_ready: boolean
-  telegram_enabled: boolean
-  telegram_configured: boolean
-  telegram_running: boolean
-  telegram_healthy: boolean
-  telegram_topics_enabled: boolean
-  telegram_topics_supported: boolean
-  telegram_topics_effective: boolean
-  telegram_topics_store_healthy: boolean
-  telegram_topics_repairing: boolean
-  telegram_topics_error?: string
-  logs_mini_app_enabled: boolean
-  logs_mini_app_available: boolean
-  logs_mini_app_effective: boolean
-  typesafe_enabled: boolean
-  typesafe_configured: boolean
-  typesafe_available: boolean
-  semantic_approval_enabled: boolean
-  semantic_approval_effective: boolean
 }
 
 export type AuthStatus = {
