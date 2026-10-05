@@ -1,0 +1,421 @@
+//go:build linux
+
+package desktoptransport
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
+)
+
+func TestServerPublishesPrivateDiscoveryAndIndependentChannels(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry := testRegistry(t)
+	server, err := Start(t.Context(), Options{Root: root, Registry: registry, EnableWSLLoopback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+
+	discovery, err := LoadDiscoveryAt(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(discovery.Endpoints) != 2 {
+		t.Fatalf("endpoints=%d want=2", len(discovery.Endpoints))
+	}
+	unixEndpoint := endpointByKind(t, discovery, EndpointUnixSocket)
+	wslEndpoint := endpointByKind(t, discovery, EndpointWSLTCP)
+
+	assertMode(t, filepath.Dir(unixEndpoint.Address), 0700)
+	assertMode(t, unixEndpoint.Address, 0600)
+	assertMode(t, PathAt(root), 0600)
+
+	host, _, err := net.SplitHostPort(wslEndpoint.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip == nil || !ip.IsLoopback() {
+		t.Fatalf("WSL endpoint is not loopback: %s", wslEndpoint.Address)
+	}
+
+	var bootstrap string
+	if err := server.IssueBootstrap(func(secret string, _ time.Time) error {
+		bootstrap = secret
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	control, binding, credential := openControlSession(t, unixEndpoint, registry.RuntimeBinding(), bootstrap)
+	defer control.Close()
+	stream := attachChannel(t, wslEndpoint, binding, credential, desktopprotocol.ChannelStream)
+	defer stream.Close()
+
+	info, err := registry.Authenticate(binding, credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ControlAttached || !info.StreamAttached {
+		t.Fatalf("channel attachment drifted: %#v", info)
+	}
+
+	discoveryBytes, err := os.ReadFile(PathAt(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{bootstrap, credential} {
+		if secret != "" && strings.Contains(string(discoveryBytes), secret) {
+			t.Fatalf("discovery leaked credential %q", secret)
+		}
+	}
+
+	floodDone := make(chan struct{})
+	go func() {
+		defer close(floodDone)
+		for range 4096 {
+			if err := writeWireFrame(stream, wireFrame{Envelope: heartbeatEnvelope(binding, desktopprotocol.ChannelStream)}); err != nil {
+				return
+			}
+		}
+	}()
+
+	controlNet, ok := control.(net.Conn)
+	if !ok {
+		t.Fatal("unix control connection is not a net.Conn")
+	}
+	if err := controlNet.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWireFrame(control, wireFrame{Envelope: heartbeatEnvelope(binding, desktopprotocol.ChannelControl)}); err != nil {
+		t.Fatal(err)
+	}
+	response, err := readWireFrame(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Envelope.Kind != desktopprotocol.KindHeartbeat || response.Envelope.Channel != desktopprotocol.ChannelControl {
+		t.Fatalf("unexpected control heartbeat: %#v", response.Envelope)
+	}
+	_ = controlNet.SetDeadline(time.Time{})
+
+	_ = stream.Close()
+	waitSessionChannels(t, registry, binding, credential, true, false)
+	_ = control.Close()
+	waitSessionChannels(t, registry, binding, credential, false, false)
+
+	select {
+	case <-floodDone:
+	case <-time.After(time.Second):
+		t.Fatal("stream writer did not stop after connection close")
+	}
+}
+
+func TestUnauthenticatedConnectionIsRejected(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry := testRegistry(t)
+	server, err := Start(t.Context(), Options{Root: root, Registry: registry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	endpoint := endpointByKind(t, server.Discovery(), EndpointUnixSocket)
+
+	conn, err := DialEndpoint(t.Context(), endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	hello := testHello(registry.RuntimeBinding().TargetID)
+	payload, err := json.Marshal(hello)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope := desktopprotocol.Envelope{
+		Version:  desktopprotocol.Version,
+		Kind:     desktopprotocol.KindHello,
+		Channel:  desktopprotocol.ChannelControl,
+		TargetID: registry.RuntimeBinding().TargetID,
+		Payload:  payload,
+	}
+	if err := writeWireFrame(conn, wireFrame{Auth: "invalid-bootstrap", Envelope: envelope}); err != nil {
+		t.Fatal(err)
+	}
+	if network, ok := conn.(net.Conn); ok {
+		_ = network.SetReadDeadline(time.Now().Add(time.Second))
+	}
+	if _, err := readWireFrame(conn); err == nil {
+		t.Fatal("unauthenticated desktop connection unexpectedly received a response")
+	}
+	if registry.SessionCount() != 0 {
+		t.Fatalf("unauthenticated connection created sessions: %d", registry.SessionCount())
+	}
+}
+
+func TestUnixSocketStaleRecoveryAndActiveProtection(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	dir := filepath.Join(root, "state", "desktop")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "runtime.sock")
+	address := &net.UnixAddr{Name: path, Net: "unix"}
+
+	stale, err := net.ListenUnix("unix", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.SetUnlinkOnClose(false)
+	if err := stale.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("stale socket artifact missing: %v", err)
+	}
+
+	registry := testRegistry(t)
+	server, err := Start(t.Context(), Options{Root: root, Registry: registry})
+	if err != nil {
+		t.Fatalf("stale socket was not recovered: %v", err)
+	}
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	active, err := net.ListenUnix("unix", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active.SetUnlinkOnClose(false)
+	defer func() {
+		_ = active.Close()
+		_ = os.Remove(path)
+	}()
+	if _, err := Start(t.Context(), Options{Root: root, Registry: registry}); err == nil || !strings.Contains(err.Error(), "already active") {
+		t.Fatalf("active socket was not protected: %v", err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("active socket was removed: %v", err)
+	}
+
+	_ = active.Close()
+	_ = os.Remove(path)
+	if err := os.WriteFile(path, []byte("sentinel"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Start(t.Context(), Options{Root: root, Registry: registry}); err == nil || !strings.Contains(err.Error(), "not a socket") {
+		t.Fatalf("regular file was not protected: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "sentinel" {
+		t.Fatalf("regular file changed: %q", data)
+	}
+}
+
+func TestDiscoveryCleanupPreservesReplacementGeneration(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry := testRegistry(t)
+	server, err := Start(t.Context(), Options{Root: root, Registry: registry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := server.Discovery()
+	replacement.Generation = "replacement-generation"
+	replacement.UpdatedAt = replacement.UpdatedAt.Add(time.Second)
+	if err := writeDiscovery(PathAt(root), replacement); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	current, err := LoadDiscoveryAt(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Generation != replacement.Generation {
+		t.Fatalf("replacement discovery removed or changed: %#v", current)
+	}
+}
+
+func openControlSession(t *testing.T, endpoint Endpoint, runtime desktopprotocol.RuntimeBinding, bootstrap string) (io.ReadWriteCloser, desktopprotocol.SessionBinding, string) {
+	t.Helper()
+	conn, err := DialEndpoint(t.Context(), endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello := testHello(runtime.TargetID)
+	payload, err := json.Marshal(hello)
+	if err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
+	}
+	if err := writeWireFrame(conn, wireFrame{Auth: bootstrap, Envelope: desktopprotocol.Envelope{
+		Version:  desktopprotocol.Version,
+		Kind:     desktopprotocol.KindHello,
+		Channel:  desktopprotocol.ChannelControl,
+		TargetID: runtime.TargetID,
+		Payload:  payload,
+	}}); err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
+	}
+	response, err := readWireFrame(conn)
+	if err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
+	}
+	if response.Envelope.Kind != desktopprotocol.KindHandshake || response.Auth == "" {
+		_ = conn.Close()
+		t.Fatalf("unexpected handshake response: %#v", response)
+	}
+	binding := bindingFromEnvelope(response.Envelope)
+	return conn, binding, response.Auth
+}
+
+func attachChannel(t *testing.T, endpoint Endpoint, binding desktopprotocol.SessionBinding, credential string, role desktopprotocol.ChannelRole) io.ReadWriteCloser {
+	t.Helper()
+	conn, err := DialEndpoint(t.Context(), endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWireFrame(conn, wireFrame{Auth: credential, Envelope: heartbeatEnvelope(binding, role)}); err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
+	}
+	response, err := readWireFrame(conn)
+	if err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
+	}
+	if response.Envelope.Kind != desktopprotocol.KindHeartbeat || response.Envelope.Channel != role {
+		_ = conn.Close()
+		t.Fatalf("unexpected attach response: %#v", response.Envelope)
+	}
+	return conn
+}
+
+func testRegistry(t *testing.T) *desktopprotocol.Registry {
+	t.Helper()
+	runtimeID := desktopprotocol.RuntimeID("inst_0123456789abcdef0123456789abcdef")
+	targetID, err := TargetIDForRuntime(runtimeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := desktopprotocol.NewRegistry(desktopprotocol.RegistryOptions{
+		RuntimeID: runtimeID,
+		RunID:     desktopprotocol.RunID("run_0123456789abcdef"),
+		TargetID:  targetID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(registry.Close)
+	return registry
+}
+
+func testHello(targetID desktopprotocol.TargetID) desktopprotocol.Hello {
+	return desktopprotocol.Hello{
+		SupportedVersions: []int{desktopprotocol.Version},
+		TargetID:          targetID,
+		Host: desktopprotocol.HostCapabilities{
+			Engine:      "test-webview",
+			ProfileID:   desktopprotocol.ProfileID("profile_0123456789abcdef"),
+			MaxSurfaces: 4,
+			Surface: desktopprotocol.SurfaceCapabilities{
+				Navigate: true,
+				Evaluate: true,
+				Close:    true,
+			},
+		},
+	}
+}
+
+func endpointByKind(t *testing.T, discovery Discovery, kind EndpointKind) Endpoint {
+	t.Helper()
+	for _, endpoint := range discovery.Endpoints {
+		if endpoint.Kind == kind {
+			return endpoint
+		}
+	}
+	t.Fatalf("endpoint %s not found in %#v", kind, discovery.Endpoints)
+	return Endpoint{}
+}
+
+func assertMode(t *testing.T, path string, want os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != want {
+		t.Fatalf("%s mode=%#o want=%#o", path, got, want)
+	}
+}
+
+func waitSessionChannels(t *testing.T, registry *desktopprotocol.Registry, binding desktopprotocol.SessionBinding, credential string, control, stream bool) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		info, err := registry.Authenticate(binding, credential)
+		if err == nil && info.ControlAttached == control && info.StreamAttached == stream {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	info, err := registry.Authenticate(binding, credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Fatalf("channel state=%#v want control=%t stream=%t", info, control, stream)
+}
+
+func TestEndpointValidationRejectsPublicWSLAddress(t *testing.T) {
+	endpoint := Endpoint{
+		Kind:     EndpointWSLTCP,
+		Address:  "0.0.0.0:1234",
+		Ready:    true,
+		Channels: []desktopprotocol.ChannelRole{desktopprotocol.ChannelControl, desktopprotocol.ChannelStream},
+	}
+	if err := endpoint.Validate(); err == nil {
+		t.Fatal("public WSL address unexpectedly valid")
+	}
+}
+
+func TestReadWireFrameRejectsOversizedCredential(t *testing.T) {
+	frame := wireFrame{
+		Auth: strings.Repeat("x", desktopprotocol.MaxCredentialBytes+1),
+		Envelope: desktopprotocol.Envelope{
+			Version: desktopprotocol.Version,
+			Kind:    desktopprotocol.KindHello,
+			Channel: desktopprotocol.ChannelControl,
+		},
+	}
+	if err := writeWireFrame(io.Discard, frame); err == nil {
+		t.Fatal("oversized credential unexpectedly encoded")
+	}
+}
+
+func TestDialEndpointRejectsInvalidMetadata(t *testing.T) {
+	_, err := DialEndpoint(context.Background(), Endpoint{})
+	if err == nil {
+		t.Fatal("invalid endpoint unexpectedly dialed")
+	}
+	if errors.Is(err, context.Canceled) {
+		t.Fatalf("unexpected dial error: %v", err)
+	}
+}

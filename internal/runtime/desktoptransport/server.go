@@ -1,0 +1,486 @@
+package desktoptransport
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"go.mewis.me/codemcp/internal/idgen"
+	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
+)
+
+const maxOpenConnections = 64
+
+type transportListener interface {
+	Accept() (io.ReadWriteCloser, error)
+	Close() error
+	Endpoint() Endpoint
+}
+
+type Options struct {
+	Root              string
+	Registry          *desktopprotocol.Registry
+	EnableWSLLoopback bool
+}
+
+type Server struct {
+	registry      *desktopprotocol.Registry
+	discoveryPath string
+	discovery     Discovery
+	listeners     []transportListener
+	ctx           context.Context
+	cancel        context.CancelFunc
+	semaphore     chan struct{}
+	closeOnce     sync.Once
+	wg            sync.WaitGroup
+	connMu        sync.Mutex
+	conns         map[io.ReadWriteCloser]struct{}
+}
+
+func Start(ctx context.Context, options Options) (*Server, error) {
+	if options.Registry == nil {
+		return nil, errors.New("desktop session registry is required")
+	}
+	root := strings.TrimSpace(options.Root)
+	if root == "" {
+		return nil, errors.New("desktop transport root is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	binding := options.Registry.RuntimeBinding()
+	if err := binding.RuntimeID.Validate(); err != nil {
+		return nil, err
+	}
+	if err := binding.RunID.Validate(); err != nil {
+		return nil, err
+	}
+	if err := binding.TargetID.Validate(); err != nil {
+		return nil, err
+	}
+
+	native, err := listenNative(root, binding)
+	if err != nil {
+		return nil, err
+	}
+	listeners := []transportListener{native}
+	cleanup := func() {
+		for _, listener := range listeners {
+			_ = listener.Close()
+		}
+	}
+	if options.EnableWSLLoopback {
+		if !wslLoopbackSupported() {
+			cleanup()
+			return nil, errors.New("WSL desktop loopback transport is only supported on Linux")
+		}
+		bridge, bridgeErr := listenWSLLoopback()
+		if bridgeErr != nil {
+			cleanup()
+			return nil, bridgeErr
+		}
+		listeners = append(listeners, bridge)
+	}
+
+	serverCtx, cancel := context.WithCancel(ctx)
+	server := &Server{
+		registry:      options.Registry,
+		discoveryPath: PathAt(root),
+		listeners:     listeners,
+		ctx:           serverCtx,
+		cancel:        cancel,
+		semaphore:     make(chan struct{}, maxOpenConnections),
+		conns:         map[io.ReadWriteCloser]struct{}{},
+	}
+	server.discovery = Discovery{
+		Version:    DiscoveryVersion,
+		Generation: idgen.Must("desktop", 8),
+		PID:        os.Getpid(),
+		Protocol:   binding.Version,
+		RuntimeID:  binding.RuntimeID,
+		RunID:      binding.RunID,
+		TargetID:   binding.TargetID,
+		Ready:      true,
+		UpdatedAt:  time.Now().UTC(),
+	}
+	for _, listener := range listeners {
+		server.discovery.Endpoints = append(server.discovery.Endpoints, listener.Endpoint())
+	}
+	if err := writeDiscovery(server.discoveryPath, server.discovery); err != nil {
+		cancel()
+		cleanup()
+		return nil, err
+	}
+	for _, listener := range listeners {
+		server.wg.Add(1)
+		go server.acceptLoop(listener)
+	}
+	return server, nil
+}
+
+func (server *Server) Discovery() Discovery {
+	if server == nil {
+		return Discovery{}
+	}
+	return server.discovery
+}
+
+func (server *Server) IssueBootstrap(deliver desktopprotocol.BootstrapDelivery) error {
+	if server == nil || server.registry == nil {
+		return errors.New("desktop transport server is unavailable")
+	}
+	return server.registry.IssueBootstrap(deliver)
+}
+
+func (server *Server) Close() error {
+	if server == nil {
+		return nil
+	}
+	var closeErr error
+	server.closeOnce.Do(func() {
+		server.cancel()
+		for _, listener := range server.listeners {
+			if err := listener.Close(); err != nil && closeErr == nil {
+				closeErr = err
+			}
+		}
+		server.connMu.Lock()
+		connections := make([]io.ReadWriteCloser, 0, len(server.conns))
+		for conn := range server.conns {
+			connections = append(connections, conn)
+		}
+		server.connMu.Unlock()
+		for _, conn := range connections {
+			_ = conn.Close()
+		}
+		server.wg.Wait()
+		if data, err := os.ReadFile(server.discoveryPath); err == nil {
+			var current Discovery
+			if json.Unmarshal(data, &current) == nil && current.Generation == server.discovery.Generation {
+				if err := os.Remove(server.discoveryPath); err != nil && !errors.Is(err, os.ErrNotExist) && closeErr == nil {
+					closeErr = err
+				}
+			}
+		}
+	})
+	return closeErr
+}
+
+func (server *Server) acceptLoop(listener transportListener) {
+	defer server.wg.Done()
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			select {
+			case <-server.ctx.Done():
+				return
+			default:
+				continue
+			}
+		}
+		select {
+		case server.semaphore <- struct{}{}:
+			server.connMu.Lock()
+			server.conns[conn] = struct{}{}
+			server.connMu.Unlock()
+			server.wg.Add(1)
+			go func() {
+				defer server.wg.Done()
+				defer func() { <-server.semaphore }()
+				defer func() {
+					server.connMu.Lock()
+					delete(server.conns, conn)
+					server.connMu.Unlock()
+				}()
+				server.serveConnection(conn)
+			}()
+		default:
+			_ = conn.Close()
+		}
+	}
+}
+
+func (server *Server) serveConnection(conn io.ReadWriteCloser) {
+	defer conn.Close()
+	handshakeDone := make(chan struct{})
+	go func() {
+		select {
+		case <-time.After(desktopprotocol.DefaultHandshakeTimeout):
+			_ = conn.Close()
+		case <-handshakeDone:
+		case <-server.ctx.Done():
+			_ = conn.Close()
+		}
+	}()
+	first, err := readWireFrame(conn)
+	if err != nil {
+		close(handshakeDone)
+		return
+	}
+
+	var (
+		binding    desktopprotocol.SessionBinding
+		credential string
+		role       desktopprotocol.ChannelRole
+		lease      *desktopprotocol.ChannelLease
+	)
+	if first.Envelope.Kind == desktopprotocol.KindHello {
+		if first.Envelope.Channel != desktopprotocol.ChannelControl || strings.TrimSpace(first.Auth) == "" {
+			close(handshakeDone)
+			return
+		}
+		var hello desktopprotocol.Hello
+		if err := json.Unmarshal(first.Envelope.Payload, &hello); err != nil {
+			close(handshakeDone)
+			return
+		}
+		if _, err := server.registry.Handshake(server.ctx, first.Auth, hello, func(value desktopprotocol.SessionBinding, secret string) error {
+			binding = value
+			credential = secret
+			return nil
+		}); err != nil {
+			close(handshakeDone)
+			return
+		}
+		role = desktopprotocol.ChannelControl
+		lease, err = server.registry.AttachChannel(binding, credential, role)
+		if err != nil {
+			_ = server.registry.CloseSession(binding, credential)
+			close(handshakeDone)
+			return
+		}
+		response := desktopprotocol.Envelope{
+			Version:   binding.Version,
+			Kind:      desktopprotocol.KindHandshake,
+			Channel:   desktopprotocol.ChannelControl,
+			RuntimeID: binding.RuntimeID,
+			RunID:     binding.RunID,
+			TargetID:  binding.TargetID,
+			SessionID: binding.SessionID,
+		}
+		if err := writeWireFrame(conn, wireFrame{Auth: credential, Envelope: response}); err != nil {
+			lease.Close()
+			close(handshakeDone)
+			return
+		}
+	} else {
+		if first.Envelope.Kind != desktopprotocol.KindHeartbeat || strings.TrimSpace(first.Auth) == "" {
+			close(handshakeDone)
+			return
+		}
+		binding = bindingFromEnvelope(first.Envelope)
+		credential = first.Auth
+		role = first.Envelope.Channel
+		lease, err = server.registry.AttachChannel(binding, credential, role)
+		if err != nil {
+			close(handshakeDone)
+			return
+		}
+		if err := first.Envelope.ValidateBinding(binding); err != nil {
+			lease.Close()
+			close(handshakeDone)
+			return
+		}
+		if err := server.registry.Heartbeat(binding, credential, role); err != nil {
+			lease.Close()
+			close(handshakeDone)
+			return
+		}
+		if err := writeWireFrame(conn, wireFrame{Envelope: heartbeatEnvelope(binding, role)}); err != nil {
+			lease.Close()
+			close(handshakeDone)
+			return
+		}
+	}
+	close(handshakeDone)
+	defer lease.Close()
+
+	if role == desktopprotocol.ChannelControl {
+		server.serveControl(conn, binding, credential)
+		return
+	}
+	server.serveStream(conn, binding, credential)
+}
+
+func (server *Server) serveControl(conn io.ReadWriteCloser, binding desktopprotocol.SessionBinding, credential string) {
+	for {
+		frame, err := readWireFrame(conn)
+		if err != nil {
+			return
+		}
+		if frame.Auth != "" || frame.Envelope.Channel != desktopprotocol.ChannelControl {
+			return
+		}
+		if err := frame.Envelope.ValidateBinding(binding); err != nil {
+			return
+		}
+		switch frame.Envelope.Kind {
+		case desktopprotocol.KindHeartbeat:
+			if server.registry.Heartbeat(binding, credential, desktopprotocol.ChannelControl) != nil {
+				return
+			}
+			if writeWireFrame(conn, wireFrame{Envelope: heartbeatEnvelope(binding, desktopprotocol.ChannelControl)}) != nil {
+				return
+			}
+		case desktopprotocol.KindCancel:
+			err := server.registry.CancelRequest(binding, credential, frame.Envelope.RequestID)
+			response := responseEnvelope(binding, frame.Envelope.RequestID, err)
+			if writeWireFrame(conn, wireFrame{Envelope: response}) != nil {
+				return
+			}
+		case desktopprotocol.KindRequest:
+			response := responseEnvelope(binding, frame.Envelope.RequestID, errors.New("desktop operation dispatch is unavailable"))
+			if writeWireFrame(conn, wireFrame{Envelope: response}) != nil {
+				return
+			}
+		case desktopprotocol.KindClose:
+			return
+		default:
+			return
+		}
+	}
+}
+
+func (server *Server) serveStream(conn io.ReadWriteCloser, binding desktopprotocol.SessionBinding, credential string) {
+	for {
+		frame, err := readWireFrame(conn)
+		if err != nil {
+			return
+		}
+		if frame.Auth != "" || frame.Envelope.Channel != desktopprotocol.ChannelStream {
+			return
+		}
+		if err := frame.Envelope.ValidateBinding(binding); err != nil {
+			return
+		}
+		if frame.Envelope.Kind != desktopprotocol.KindHeartbeat {
+			return
+		}
+		if server.registry.Heartbeat(binding, credential, desktopprotocol.ChannelStream) != nil {
+			return
+		}
+		if writeWireFrame(conn, wireFrame{Envelope: heartbeatEnvelope(binding, desktopprotocol.ChannelStream)}) != nil {
+			return
+		}
+	}
+}
+
+func bindingFromEnvelope(envelope desktopprotocol.Envelope) desktopprotocol.SessionBinding {
+	return desktopprotocol.SessionBinding{
+		Version:   envelope.Version,
+		RuntimeID: envelope.RuntimeID,
+		RunID:     envelope.RunID,
+		TargetID:  envelope.TargetID,
+		SessionID: envelope.SessionID,
+	}
+}
+
+func heartbeatEnvelope(binding desktopprotocol.SessionBinding, role desktopprotocol.ChannelRole) desktopprotocol.Envelope {
+	return desktopprotocol.Envelope{
+		Version:   binding.Version,
+		Kind:      desktopprotocol.KindHeartbeat,
+		Channel:   role,
+		RuntimeID: binding.RuntimeID,
+		RunID:     binding.RunID,
+		TargetID:  binding.TargetID,
+		SessionID: binding.SessionID,
+	}
+}
+
+func responseEnvelope(binding desktopprotocol.SessionBinding, requestID desktopprotocol.RequestID, err error) desktopprotocol.Envelope {
+	response := desktopprotocol.Envelope{
+		Version:   binding.Version,
+		Kind:      desktopprotocol.KindResponse,
+		Channel:   desktopprotocol.ChannelControl,
+		RuntimeID: binding.RuntimeID,
+		RunID:     binding.RunID,
+		TargetID:  binding.TargetID,
+		SessionID: binding.SessionID,
+		RequestID: requestID,
+	}
+	if err != nil {
+		response.Error = &desktopprotocol.ProtocolError{
+			Code:      desktopprotocol.ErrorUnavailable,
+			Message:   "desktop request is unavailable",
+			Retryable: true,
+		}
+	}
+	return response
+}
+
+type netTransportListener struct {
+	listener net.Listener
+	endpoint Endpoint
+	check    func(net.Conn) error
+}
+
+func (listener *netTransportListener) Accept() (io.ReadWriteCloser, error) {
+	conn, err := listener.listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	if listener.check != nil {
+		if err := listener.check(conn); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+	}
+	return conn, nil
+}
+
+func (listener *netTransportListener) Close() error       { return listener.listener.Close() }
+func (listener *netTransportListener) Endpoint() Endpoint { return listener.endpoint }
+
+func listenWSLLoopback() (transportListener, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	host, _, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil || !ip.IsLoopback() {
+		_ = listener.Close()
+		return nil, errors.New("WSL desktop transport refused non-loopback listener")
+	}
+	return &netTransportListener{
+		listener: listener,
+		endpoint: Endpoint{
+			Kind:     EndpointWSLTCP,
+			Address:  listener.Addr().String(),
+			Ready:    true,
+			Channels: []desktopprotocol.ChannelRole{desktopprotocol.ChannelControl, desktopprotocol.ChannelStream},
+		},
+	}, nil
+}
+
+func DialEndpoint(ctx context.Context, endpoint Endpoint) (io.ReadWriteCloser, error) {
+	if err := endpoint.Validate(); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	switch endpoint.Kind {
+	case EndpointUnixSocket, EndpointWSLTCP:
+		network := "tcp"
+		if endpoint.Kind == EndpointUnixSocket {
+			network = "unix"
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, endpoint.Address)
+	case EndpointNamedPipe:
+		return dialNamedPipe(ctx, endpoint.Address)
+	default:
+		return nil, fmt.Errorf("unsupported desktop endpoint kind %q", endpoint.Kind)
+	}
+}

@@ -87,6 +87,13 @@ type Registry struct {
 	closed   bool
 }
 
+type RuntimeBinding struct {
+	Version   int       `json:"version"`
+	RuntimeID RuntimeID `json:"runtime_id"`
+	RunID     RunID     `json:"run_id"`
+	TargetID  TargetID  `json:"target_id"`
+}
+
 type BootstrapDelivery func(secret string, expiresAt time.Time) error
 type SessionDelivery func(binding SessionBinding, credential string) error
 
@@ -486,6 +493,20 @@ func (registry *Registry) SessionCount() int {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 	return len(registry.sessions)
+}
+
+func (registry *Registry) RuntimeBinding() RuntimeBinding {
+	if registry == nil {
+		return RuntimeBinding{}
+	}
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	return RuntimeBinding{
+		Version:   Version,
+		RuntimeID: registry.options.RuntimeID,
+		RunID:     registry.options.RunID,
+		TargetID:  registry.options.TargetID,
+	}
 }
 
 func (registry *Registry) Close() {

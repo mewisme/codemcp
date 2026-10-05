@@ -184,6 +184,7 @@ func TestPublicWireModelsDoNotExposeSecretOrBrowserImplementationIdentifiers(t *
 	types := []reflect.Type{
 		reflect.TypeOf(Envelope{}),
 		reflect.TypeOf(SessionBinding{}),
+		reflect.TypeOf(RuntimeBinding{}),
 		reflect.TypeOf(Hello{}),
 		reflect.TypeOf(SessionInfo{}),
 		reflect.TypeOf(HostCapabilities{}),

@@ -20,6 +20,8 @@ import (
 	"go.mewis.me/codemcp/internal/idgen"
 	"go.mewis.me/codemcp/internal/logger"
 	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
+	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
+	"go.mewis.me/codemcp/internal/runtime/desktoptransport"
 	runtimeevent "go.mewis.me/codemcp/internal/runtime/event"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 	"go.mewis.me/codemcp/internal/tunnel"
@@ -126,6 +128,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		}
 	}()
 	var control *runtimeControl
+	var desktop *desktoptransport.Server
 	var bindings *httpBindings
 	var operationMu sync.Mutex
 	var stateMu sync.RWMutex
@@ -191,10 +194,41 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 				runtime.Logger.Warning("CONTROL", "runtime.control.close-failed", "Runtime control cleanup failed", err)
 			}
 		}
+		if desktop != nil {
+			if err := desktop.Close(); err != nil {
+				runtime.Logger.Warning("CONTROL", "runtime.desktop.close-failed", "Desktop transport cleanup failed", err)
+			}
+		}
 	}()
 
 	currentCfg, currentPlan := cfg, plan
 	defer bindings.CloseUnstarted()
+	identity, err := runtime.Tools.Workspaces.Instance()
+	if err != nil {
+		return err
+	}
+	runtimeID := desktopprotocol.RuntimeID(identity.ID)
+	targetID, err := desktoptransport.TargetIDForRuntime(runtimeID)
+	if err != nil {
+		return err
+	}
+	desktopRegistry, err := desktopprotocol.NewRegistry(desktopprotocol.RegistryOptions{
+		RuntimeID: runtimeID,
+		RunID:     desktopprotocol.RunID(metadata.RunID),
+		TargetID:  targetID,
+	})
+	if err != nil {
+		return err
+	}
+	defer desktopRegistry.Close()
+	desktop, err = desktoptransport.Start(runtimeCtx, desktoptransport.Options{
+		Root:              config.RootPath(),
+		Registry:          desktopRegistry,
+		EnableWSLLoopback: os.Getenv("WSL_DISTRO_NAME") != "" || os.Getenv("WSL_INTEROP") != "",
+	})
+	if err != nil {
+		return err
+	}
 	errCh := make(chan error, max(1, len(bindings.mcpListeners)+len(bindings.adminListeners)))
 	reload := func(reloadCtx context.Context) (result runtimeReloadResult, reloadErr error) {
 		if reloadCtx == nil {
