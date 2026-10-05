@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-shell",
+  "description": "Local CodeMCP Desktop shell. Native hosting stays in Rust; remote web surfaces receive no Tauri IPC permissions.",
+  "webviews": ["shell"],
+  "permissions": []
+}

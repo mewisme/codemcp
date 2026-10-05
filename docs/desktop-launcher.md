@@ -10,6 +10,8 @@ The shared frontend stack remains React, TypeScript, Vite, Tailwind CSS, shadcn/
 
 The existing Admin baseline is predominantly flat: neutral page surfaces, hairline borders, shared tokens, no page-level gradients, and shadows/blur reserved mainly for overlays or shell chrome. Desktop should reuse those tokens and component primitives where their semantic role matches, without reusing the Admin shell itself.
 
+Desktop React chrome is shadcn-first: use the repository's `radix-nova` primitives and compositions, semantic CSS variables, Lucide icons, and shared light/dark/system theme. Custom CSS is reserved for native WebView geometry, platform constraints, and narrowly scoped behavior that shared components do not own; it must not duplicate canonical controls.
+
 Desktop uses English product copy unless a later localization contract is introduced.
 
 ## Product surfaces and ownership
@@ -117,7 +119,10 @@ Windows is the reference Desktop platform.
 - Tauri v2 is the native framework.
 - WebView2 is the preferred Desktop WebSurface engine.
 - Child WebViews are preferred when they satisfy focus, bounds, visibility, profile sharing, evaluation, keyboard/IME, clipboard, and lifecycle requirements.
-- A Windows-native WebView2 adapter may sit behind Tauri if high-level child WebViews cannot meet those contracts.
+- The current native adapter uses Tauri child WebViews for those primitives. Windows acceptance covers three simultaneous WebView2 children, exact logical-to-physical bounds, parent resize, native hide/show state, focus across all three surfaces, WebView2 keyboard events, IME composition through the native Chromium input protocol, Windows system-clipboard paste, shared/persistent browser state, navigation/evaluation, and coexistence with the React shell.
+- All OpenAI child WebViews use one launcher-owned persistent WebView2 data directory. Same-process session cookies plus persistent cookies/local storage are verified across sibling surfaces, and persistent state is verified across launcher restart without exporting cookie values or browser storage across the native/runtime boundary.
+- React chrome and native child WebViews coexist through reserved, non-overlapping native rectangles. Launcher overlays that intersect a live child rectangle must hide that child while the overlay is active; the product does not rely on arbitrary DOM-over-WebView stacking.
+- A lower-level Windows WebView2 adapter remains an evidence-driven fallback only if a future required native behavior cannot be satisfied through the Tauri child-WebView adapter. The accepted Windows primitive set does not currently require that fallback.
 - Windows-native and each compatible WSL distribution are distinct selectable runtime targets.
 - Runtime-target switching must preserve launcher-owned OpenAI profile identity while rebinding runtime-owned data.
 

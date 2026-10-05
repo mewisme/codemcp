@@ -20,6 +20,16 @@ updates:
     groups:
       frontend-minor-patch:
         update-types: [minor, patch]
+  - package-ecosystem: cargo
+    directory: /desktop/src-tauri
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:20"
+      timezone: Asia/Bangkok
+    groups:
+      desktop-rust-minor-patch:
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:

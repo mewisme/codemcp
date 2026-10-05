@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "CodeMCP Desktop",
+  "version": "0.0.1",
+  "identifier": "com.mewisme.codemcp.desktop",
+  "build": {
+    "beforeDevCommand": "pnpm dev:desktop",
+    "beforeBuildCommand": "pnpm build:desktop",
+    "devUrl": "http://127.0.0.1:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": ["main-shell"]
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

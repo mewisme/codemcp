@@ -20,6 +20,10 @@
     "build:admin": "tsc -b && vite build --config vite.admin-web.config.ts",
     "build:mini-app": "tsc -b && vite build --config vite.mini-app.config.ts",
     "build:embedded": "tsc -b && vite build --config vite.admin-web.config.ts && vite build --config vite.mini-app.config.ts",
+    "native": "tauri",
+    "native:dev": "tauri dev",
+    "native:build": "tauri build --no-bundle",
+    "native:info": "tauri info",
     "lint": "eslint .",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
@@ -57,6 +61,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.63.0",
+    "@tauri-apps/cli": "2.12.1",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.7",

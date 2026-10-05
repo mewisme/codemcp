@@ -1,0 +1,11 @@
+html,
+body,
+#desktop-root,
+[data-codemcp-desktop-root] {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+}

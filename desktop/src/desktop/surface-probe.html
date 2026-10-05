@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CodeMCP WebSurface Probe</title>
+  </head>
+  <body>
+    <main class="probe">
+      <p class="probe__label">Native child WebView</p>
+      <h1>WebSurface probe</h1>
+      <label>
+        Keyboard / IME / clipboard input
+        <textarea
+          data-probe-input
+          rows="5"
+          placeholder="Focus this field and type, compose, copy, or paste"
+        ></textarea>
+      </label>
+      <output data-probe-events>waiting</output>
+    </main>
+    <script type="module" src="/surface-probe.ts"></script>
+  </body>
+</html>

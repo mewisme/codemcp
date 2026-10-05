@@ -1,0 +1,65 @@
+@import "@fontsource-variable/inter";
+
+:root {
+  font-family: InterVariable, Inter, system-ui, sans-serif;
+  color: #e5e7eb;
+  background: #111827;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  padding: 18px;
+}
+
+.probe {
+  display: grid;
+  gap: 14px;
+}
+
+.probe__label {
+  margin: 0;
+  color: #93c5fd;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+label {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+
+textarea {
+  min-height: 112px;
+  resize: none;
+  border: 1px solid #374151;
+  border-radius: 8px;
+  padding: 10px;
+  color: inherit;
+  background: #0f172a;
+  outline: none;
+}
+
+textarea:focus {
+  border-color: #60a5fa;
+}
+
+output {
+  min-height: 38px;
+  border: 1px solid #374151;
+  border-radius: 8px;
+  padding: 10px;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+}

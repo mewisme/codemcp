@@ -6,8 +6,12 @@ The default Vite target is CodeMCP Desktop. Browser Admin and Telegram Mini App 
 
 ## Requirements
 
+Frontend-only workflows require:
+
 - Node.js 24+
 - pnpm 11+
+
+Native Desktop development additionally requires Rust 1.90+ and the Tauri v2 platform prerequisites. Windows uses the installed WebView2 runtime; Linux requires WebKitGTK 4.1 development libraries; macOS requires Xcode command-line tools. Go build/test/run flows do not require Rust or Tauri.
 
 ## Install and checks
 
@@ -56,6 +60,34 @@ The Desktop artifact is never copied into a Go embed directory.
 - `vite.shared.ts` — shared React/Tailwind/alias configuration.
 
 The existing Admin source remains under `src/` until shared transport/view extraction is performed. The Mini App remains under `src/mini-app/`.
+
+## Native Desktop shell
+
+The Tauri v2 crate lives under `src-tauri/`. Rust owns only native window state and WebView hosting. Runtime state, setup, services, workspaces, agents, approvals, integrations, and ChatGPT automation remain Go-owned.
+
+Desktop React chrome is shadcn-first and uses the shared `radix-nova` primitives, semantic CSS variables, Lucide icons, and light/dark/system theme. Custom CSS is kept to native WebView geometry and platform constraints rather than reimplementing shared controls.
+
+```bash
+pnpm --dir desktop native:info
+pnpm --dir desktop native:dev
+pnpm --dir desktop native:build
+cargo fmt --manifest-path desktop/src-tauri/Cargo.toml -- --check
+cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+```
+
+The main React shell has an empty-permission Tauri capability. Native child WebViews are not included in any capability and therefore receive no Tauri IPC access.
+
+On Windows, the native adapter uses Tauri child WebViews backed by WebView2. All OpenAI surfaces use one launcher-owned persistent WebView2 data directory, so login/session state can be shared and retained without exporting cookies or storage to React, Rust application logic, or Go. The deterministic native acceptance is:
+
+```powershell
+.\desktop\scripts\windows-webview-spike.ps1
+```
+
+It exercises three child WebViews, exact bounds and parent resize, native hide/show state, focus across all three surfaces, WebView2 key events and IME composition, Windows system-clipboard paste, shared session and persistent cookies, persistent browser storage across restart, navigation, JavaScript evaluation, and reserved-rectangle coexistence with the React shell. Windows UI Automation independently confirms that all three native child inputs remain exposed. The probe uses a temporary profile and reports only booleans/diagnostics; it does not export cookie values.
+
+For a checkout stored inside WSL, build the Desktop Vite target from WSL first with `pnpm --dir desktop build:desktop`, then invoke the PowerShell acceptance from Windows. The acceptance intentionally avoids Windows `pnpm` on a WSL UNC path and places native Cargo output in the Windows temporary directory.
+
+Linux and macOS keep the same Tauri shell/adapter boundary but must not advertise Windows WebView2 parity unless their native behavior is separately verified. Missing native WebSurface capabilities retain the Go Chromium/CDP fallback.
 
 Full backend/frontend workflow, CI gates, and release notes: [docs/development.md](../docs/development.md).
 

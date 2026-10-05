@@ -1,0 +1,26 @@
+[package]
+name = "codemcp-desktop"
+version = "0.0.1"
+description = "Native CodeMCP Desktop launcher shell"
+authors = ["CodeMCP contributors"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.90"
+
+[lib]
+name = "codemcp_desktop_lib"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.1", features = [] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2.12.1", features = ["unstable"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "=0.39.1"

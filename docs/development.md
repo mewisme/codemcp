@@ -60,6 +60,28 @@ which builds only:
 
 These embed outputs are generated/ignored. CI Go-only jobs create deterministic minimal embed fixtures; the frontend job validates the Desktop build plus both embedded targets. Rust/Tauri is not required for these frontend or Go flows.
 
+## Native Desktop shell
+
+Native launcher work is isolated under `desktop/src-tauri/` and is not part of canonical Go build/test/run/release flows.
+
+```bash
+pnpm --dir desktop native:info
+pnpm --dir desktop native:build
+cargo fmt --manifest-path desktop/src-tauri/Cargo.toml -- --check
+cargo check --manifest-path desktop/src-tauri/Cargo.toml
+cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+```
+
+`native:dev` starts the Tauri shell with the Desktop Vite dev server. `native:build` performs a non-bundled native launcher build; installer/signing/release packaging is a separate release concern.
+
+Windows native WebView2 acceptance is available from a native Windows checkout:
+
+```powershell
+.\desktop\scripts\windows-webview-spike.ps1
+```
+
+The acceptance uses a temporary browser profile and creates three child WebViews in one Tauri window. It verifies exact bounds/resize, native visibility, focus, WebView2 key events and IME composition, Windows system-clipboard paste, session/persistent cookie sharing, storage persistence across restart, navigation/evaluation, and React-shell coexistence without exporting cookie values. Windows UI Automation independently confirms that all three child inputs are exposed. For a WSL-backed checkout, build `pnpm --dir desktop build:desktop` from WSL first; the PowerShell acceptance then compiles/runs the Windows native host with Cargo output on the Windows filesystem instead of invoking Windows `pnpm` on the UNC source path. Linux and macOS share the same native-host abstraction but do not inherit Windows WebView2 capability claims without platform-specific acceptance.
+
 ## Static/security checks
 
 ```bash
