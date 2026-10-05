@@ -41,10 +41,7 @@ func TestLLMCapabilitiesEncodeCanonicalSecurityAndSurfaceContracts(t *testing.T)
 			t.Fatalf("LLM operation %s missing", id)
 		}
 		for _, surface := range ProductSurfaces {
-			contract, ok := spec.Surface(surface)
-			if !ok || contract.State != SurfaceRequired || contract.Exemption != "" {
-				t.Fatalf("LLM operation %s/%s contract=%#v ok=%t", id, surface, contract, ok)
-			}
+			assertRequiredWhenActivePlannedWhenInactive(t, spec, surface)
 		}
 		if len(spec.MCPTools) != 0 || len(spec.PlannedMCPTools) != 0 {
 			t.Fatalf("LLM operator operation %s unexpectedly exposed as MCP agent tool: %#v", id, spec.MCPTools)

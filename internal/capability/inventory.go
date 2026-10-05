@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const InventoryVersion = 4
+const InventoryVersion = 5
 
 type SurfaceLifecycle struct {
 	Surface Surface `json:"surface"`
@@ -52,6 +52,7 @@ var surfaceLifecycles = []SurfaceLifecycle{
 	{Surface: SurfaceCLI, Active: true},
 	{Surface: SurfaceTUI, Active: true},
 	{Surface: SurfaceBrowser, Active: true},
+	{Surface: SurfaceDesktop, Active: false},
 	{Surface: SurfaceTelegram, Active: true},
 }
 

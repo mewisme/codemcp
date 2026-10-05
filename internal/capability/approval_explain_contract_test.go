@@ -16,10 +16,7 @@ func TestApprovalExplainCapabilitiesAreReviewerOnlyAndNeverMCPAgentTools(t *test
 			t.Fatalf("%s exposed to requesting MCP agent: %#v", id, spec.MCPTools)
 		}
 		for _, surface := range ProductSurfaces {
-			contract, ok := spec.Surface(surface)
-			if !ok || contract.State != SurfaceRequired || contract.Exemption != "" {
-				t.Fatalf("%s/%s surface=%#v ok=%t", id, surface, contract, ok)
-			}
+			assertRequiredWhenActivePlannedWhenInactive(t, spec, surface)
 		}
 	}
 	explain, _ := Lookup(RequestExplain)

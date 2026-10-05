@@ -69,15 +69,16 @@ const (
 	SurfaceCLI      Surface = "cli"
 	SurfaceTUI      Surface = "tui"
 	SurfaceBrowser  Surface = "browser"
+	SurfaceDesktop  Surface = "desktop"
 	SurfaceAdminAPI Surface = "admin-api"
 	SurfaceMCP      Surface = "mcp"
 	SurfaceTelegram Surface = "telegram"
 )
 
 // ProductSurfaces is the strict operator/reviewer parity boundary. Admin API is
-// Browser transport and MCP is an agent/protocol projection, not a fifth or
-// sixth product interface.
-var ProductSurfaces = []Surface{SurfaceCLI, SurfaceTUI, SurfaceBrowser, SurfaceTelegram}
+// Browser transport and MCP is an agent/protocol projection rather than a
+// product interface of its own.
+var ProductSurfaces = []Surface{SurfaceCLI, SurfaceTUI, SurfaceBrowser, SurfaceDesktop, SurfaceTelegram}
 
 // AllSurfaces is kept as the canonical product-surface iteration set.
 var AllSurfaces = ProductSurfaces

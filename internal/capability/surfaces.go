@@ -73,6 +73,13 @@ func surfaceContracts(spec Spec) []SurfaceContract {
 			contracts = append(contracts, exemption)
 			continue
 		}
+		if !SurfaceActive(surface) {
+			contracts = append(contracts, SurfaceContract{
+				Surface: surface,
+				State:   SurfacePlanned,
+			})
+			continue
+		}
 		contracts = append(contracts, SurfaceContract{
 			Surface: surface,
 			State:   SurfaceRequired,

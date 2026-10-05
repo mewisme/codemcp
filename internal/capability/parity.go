@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const ProductParityReportVersion = 1
+const ProductParityReportVersion = 2
 
 type SurfaceMapping struct {
 	Surface         Surface               `json:"surface"`
@@ -175,6 +175,12 @@ func reportHasUnclassifiedSurface(report ProductParityReport) bool {
 			switch mapping.State {
 			case SurfaceRequired:
 				if mapping.Exemption != "" || mapping.Reason != "" || mapping.ExemptionOwner != "" || mapping.Guard != "" {
+					return true
+				}
+			case SurfacePlanned:
+				if SurfaceActive(mapping.Surface) || mapping.Exemption != "" || mapping.Reason != "" ||
+					mapping.ExemptionOwner != "" || mapping.Guard != "" || mapping.SafeAlternative != "" ||
+					mapping.Reachable || len(mapping.EntryPoints) != 0 || mapping.Gap != "" {
 					return true
 				}
 			case SurfaceExempt:

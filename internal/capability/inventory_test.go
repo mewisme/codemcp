@@ -45,6 +45,9 @@ func TestSurfaceLifecyclePreventsPlannedStateOnActiveInterfaces(t *testing.T) {
 		}
 		seen[lifecycle.Surface] = true
 	}
+	if !seen[SurfaceDesktop] || SurfaceActive(SurfaceDesktop) {
+		t.Fatalf("desktop lifecycle must be declared inactive before its production adapter is live")
+	}
 	for _, surface := range AllSurfaces {
 		if !seen[surface] {
 			t.Fatalf("surface %s has no lifecycle declaration", surface)
@@ -52,23 +55,31 @@ func TestSurfaceLifecyclePreventsPlannedStateOnActiveInterfaces(t *testing.T) {
 	}
 	for _, spec := range All() {
 		for _, contract := range spec.Surfaces {
-			if contract.State == SurfacePlanned && SurfaceActive(contract.Surface) {
-				t.Fatalf("operation %s keeps planned state on active surface %s", spec.ID, contract.Surface)
-			}
-			if contract.State == SurfaceRequired && !SurfaceActive(contract.Surface) {
-				t.Fatalf("operation %s requires inactive surface %s", spec.ID, contract.Surface)
-			}
-			if contract.State == SurfaceRequired {
+			switch contract.State {
+			case SurfaceRequired:
+				if !SurfaceActive(contract.Surface) {
+					t.Fatalf("operation %s requires inactive surface %s", spec.ID, contract.Surface)
+				}
 				if contract.Exemption != "" || contract.Reason != "" {
 					t.Fatalf("required operation %s surface %s has exemption metadata: %#v", spec.ID, contract.Surface, contract)
 				}
-				continue
-			}
-			if !validSurfaceExemption(contract.Exemption) {
-				t.Fatalf("operation %s surface %s has invalid exemption class %q", spec.ID, contract.Surface, contract.Exemption)
-			}
-			if !validSurfaceReason(contract.Reason) {
-				t.Fatalf("operation %s surface %s has unbounded reason %q", spec.ID, contract.Surface, contract.Reason)
+			case SurfacePlanned:
+				if SurfaceActive(contract.Surface) {
+					t.Fatalf("operation %s keeps planned state on active surface %s", spec.ID, contract.Surface)
+				}
+				if contract.Exemption != "" || contract.Reason != "" || contract.ExemptionOwner != "" ||
+					contract.Guard != "" || contract.SafeAlternative != "" {
+					t.Fatalf("planned operation %s surface %s carries exemption metadata: %#v", spec.ID, contract.Surface, contract)
+				}
+			case SurfaceExempt:
+				if !validSurfaceExemption(contract.Exemption) {
+					t.Fatalf("operation %s surface %s has invalid exemption class %q", spec.ID, contract.Surface, contract.Exemption)
+				}
+				if !validSurfaceReason(contract.Reason) {
+					t.Fatalf("operation %s surface %s has unbounded reason %q", spec.ID, contract.Surface, contract.Reason)
+				}
+			default:
+				t.Fatalf("operation %s surface %s has invalid state %q", spec.ID, contract.Surface, contract.State)
 			}
 		}
 	}
@@ -248,17 +259,27 @@ func TestApprovalReviewAndNotificationCapabilitiesAreDeclared(t *testing.T) {
 	for _, id := range []ID{RequestList, RequestView, RequestApprove, RequestDeny} {
 		spec, _ := Lookup(id)
 		for _, surface := range ProductSurfaces {
-			contract, ok := spec.Surface(surface)
-			if !ok || contract.State != SurfaceRequired {
-				t.Fatalf("approval review %s surface %s contract=%#v", id, surface, contract)
-			}
+			assertRequiredWhenActivePlannedWhenInactive(t, spec, surface)
 		}
 	}
 	status, _ := Lookup(NotificationStatus)
 	for _, surface := range ProductSurfaces {
-		contract, ok := status.Surface(surface)
-		if !ok || contract.State != SurfaceRequired {
-			t.Fatalf("notification status %s contract=%#v", surface, contract)
-		}
+		assertRequiredWhenActivePlannedWhenInactive(t, status, surface)
+	}
+}
+
+func assertRequiredWhenActivePlannedWhenInactive(t *testing.T, spec Spec, surface Surface) {
+	t.Helper()
+	contract, ok := spec.Surface(surface)
+	if !ok {
+		t.Fatalf("operation %s has no contract for surface %s", spec.ID, surface)
+	}
+	want := SurfacePlanned
+	if SurfaceActive(surface) {
+		want = SurfaceRequired
+	}
+	if contract.State != want || contract.Exemption != "" || contract.Reason != "" ||
+		contract.ExemptionOwner != "" || contract.Guard != "" || contract.SafeAlternative != "" {
+		t.Fatalf("operation %s/%s contract=%#v want state=%s without exemption metadata", spec.ID, surface, contract, want)
 	}
 }

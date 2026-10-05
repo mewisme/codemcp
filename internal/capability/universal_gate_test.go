@@ -91,7 +91,14 @@ func TestUniversalOperationAndSurfaceGate(t *testing.T) {
 					t.Fatalf("required operation %s/%s lacks explicit adapter-gap classification", row.Operation, mapping.Surface)
 				}
 			case SurfacePlanned:
-				t.Fatalf("operation %s keeps planned state on active product surface %s", row.Operation, mapping.Surface)
+				if lifecycle.Active {
+					t.Fatalf("operation %s keeps planned state on active product surface %s", row.Operation, mapping.Surface)
+				}
+				if mapping.Exemption != "" || mapping.Reason != "" || mapping.ExemptionOwner != "" ||
+					mapping.Guard != "" || mapping.SafeAlternative != "" || mapping.Reachable ||
+					len(mapping.EntryPoints) != 0 || mapping.Gap != "" {
+					t.Fatalf("planned operation %s/%s carries adapter/exemption evidence: %#v", row.Operation, mapping.Surface, mapping)
+				}
 			case SurfaceExempt:
 				if !validSurfaceExemption(mapping.Exemption) || !validSurfaceReason(mapping.Reason) ||
 					strings.TrimSpace(mapping.ExemptionOwner) == "" || !validSurfaceExemptionGuard(mapping.Guard) {

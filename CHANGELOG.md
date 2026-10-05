@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Added default-on `attribution.commit` and `attribution.pull_request` settings. Commits created through CodeMCP append a deduplicated `Co-authored-by: CodeMCP <verified-email>` trailer when commit attribution is enabled and the build contains the verified attribution email. Official releases inject that email at build time, while source and developer builds remain attribution-free by default.
+- Added the versioned Desktop runtime protocol contract with bounded control/stream envelopes, opaque runtime/session/target/surface identities, redacted bootstrap/session credentials, structured errors, and launcher host capability advertisement.
+
+### Changed
+
+- Added Desktop to the canonical product-surface inventory as an inactive planned surface until its production adapter is available, preserving strict reachability guarantees for the existing live surfaces.
 
 ## [0.3.3] - 2026-10-05
 

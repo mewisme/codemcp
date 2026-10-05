@@ -10,7 +10,7 @@ import (
 	"go.mewis.me/codemcp/internal/doctor"
 )
 
-func TestStrictProductContractDefaultsHumanOperationsRequired(t *testing.T) {
+func TestStrictProductContractFollowsSurfaceLifecycle(t *testing.T) {
 	for _, spec := range All() {
 		if len(spec.Surfaces) != len(ProductSurfaces) {
 			t.Fatalf("operation %s product contracts=%d want=%d", spec.ID, len(spec.Surfaces), len(ProductSurfaces))
@@ -29,8 +29,19 @@ func TestStrictProductContractDefaultsHumanOperationsRequired(t *testing.T) {
 			}
 			switch contract.State {
 			case SurfaceRequired:
+				if !SurfaceActive(contract.Surface) {
+					t.Fatalf("required operation %s/%s uses inactive surface", spec.ID, contract.Surface)
+				}
 				if contract.Exemption != "" || contract.Reason != "" || contract.ExemptionOwner != "" || contract.Guard != "" || contract.SafeAlternative != "" {
 					t.Fatalf("required operation %s/%s carries exemption metadata: %#v", spec.ID, contract.Surface, contract)
+				}
+			case SurfacePlanned:
+				if SurfaceActive(contract.Surface) {
+					t.Fatalf("planned operation %s/%s uses active surface", spec.ID, contract.Surface)
+				}
+				if contract.Exemption != "" || contract.Reason != "" || contract.ExemptionOwner != "" ||
+					contract.Guard != "" || contract.SafeAlternative != "" {
+					t.Fatalf("planned operation %s/%s carries exemption metadata: %#v", spec.ID, contract.Surface, contract)
 				}
 			case SurfaceExempt:
 				assertValidExemption(t, spec, contract)
@@ -46,7 +57,7 @@ func TestStrictProductContractDefaultsHumanOperationsRequired(t *testing.T) {
 	}
 }
 
-func TestNewHumanOperationDefaultsToAllProductSurfacesRequired(t *testing.T) {
+func TestNewHumanOperationFollowsProductSurfaceLifecycle(t *testing.T) {
 	spec := Spec{
 		ID: "test.synthetic.operator", Kind: KindQuery, Audience: AudienceOperator, Authorization: AuthorizationOperator,
 		Risk: RiskNone, Confirmation: ConfirmationPolicy{Mode: ConfirmationNone},
@@ -57,8 +68,13 @@ func TestNewHumanOperationDefaultsToAllProductSurfacesRequired(t *testing.T) {
 		t.Fatalf("contracts=%d want=%d", len(contracts), len(ProductSurfaces))
 	}
 	for _, contract := range contracts {
-		if contract.State != SurfaceRequired || contract.Exemption != "" || contract.Reason != "" {
-			t.Fatalf("new operator operation did not default required on %s: %#v", contract.Surface, contract)
+		want := SurfacePlanned
+		if SurfaceActive(contract.Surface) {
+			want = SurfaceRequired
+		}
+		if contract.State != want || contract.Exemption != "" || contract.Reason != "" ||
+			contract.ExemptionOwner != "" || contract.Guard != "" || contract.SafeAlternative != "" {
+			t.Fatalf("new operator operation lifecycle drift on %s: %#v want=%s", contract.Surface, contract, want)
 		}
 	}
 }
@@ -200,7 +216,7 @@ func TestCanonicalOwnerMetadataMatchesMutationAuthority(t *testing.T) {
 	}
 }
 
-func TestLLMAndApprovalExplainRemainFourSurfaceRequiredBaseline(t *testing.T) {
+func TestLLMAndApprovalExplainFollowProductSurfaceLifecycle(t *testing.T) {
 	ids := []ID{
 		LLMStatus, LLMProviderList, LLMProviderGet, LLMProviderAdd, LLMProviderConfigure,
 		LLMProviderRemove, LLMProviderSelect, LLMProviderModels, LLMProviderProbe,
@@ -213,10 +229,7 @@ func TestLLMAndApprovalExplainRemainFourSurfaceRequiredBaseline(t *testing.T) {
 			t.Fatalf("operation %s missing", id)
 		}
 		for _, surface := range ProductSurfaces {
-			contract, ok := spec.Surface(surface)
-			if !ok || contract.State != SurfaceRequired {
-				t.Fatalf("operation %s/%s contract=%#v ok=%t", id, surface, contract, ok)
-			}
+			assertRequiredWhenActivePlannedWhenInactive(t, spec, surface)
 		}
 	}
 }

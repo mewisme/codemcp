@@ -82,8 +82,17 @@ func TestRepresentativeStrictCrossSurfaceSemanticMatrix(t *testing.T) {
 			}
 			for _, surface := range ProductSurfaces {
 				mapping, ok := parityMapping(report, test.id, surface)
-				if !ok || mapping.State != SurfaceRequired || !mapping.Reachable || mapping.Gap != "" || len(mapping.EntryPoints) == 0 {
-					t.Fatalf("operation %s/%s is not a live required adapter: %#v ok=%t", test.id, surface, mapping, ok)
+				if !ok {
+					t.Fatalf("operation %s/%s mapping missing", test.id, surface)
+				}
+				if !SurfaceActive(surface) {
+					if mapping.State != SurfacePlanned || mapping.Reachable || mapping.Gap != "" || len(mapping.EntryPoints) != 0 {
+						t.Fatalf("operation %s/%s inactive mapping=%#v", test.id, surface, mapping)
+					}
+					continue
+				}
+				if mapping.State != SurfaceRequired || !mapping.Reachable || mapping.Gap != "" || len(mapping.EntryPoints) == 0 {
+					t.Fatalf("operation %s/%s is not a live required adapter: %#v", test.id, surface, mapping)
 				}
 			}
 		})

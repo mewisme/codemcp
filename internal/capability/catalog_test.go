@@ -153,7 +153,13 @@ func assertSurfaceContractComplete(t *testing.T, spec Spec) {
 				t.Fatalf("operation %s required surface %s has exemption reason %q", spec.ID, contract.Surface, contract.Reason)
 			}
 		case SurfacePlanned:
-			t.Fatalf("operation %s keeps planned product-surface state for %s", spec.ID, contract.Surface)
+			if SurfaceActive(contract.Surface) {
+				t.Fatalf("operation %s keeps planned state for active surface %s", spec.ID, contract.Surface)
+			}
+			if contract.Exemption != "" || contract.Reason != "" || contract.ExemptionOwner != "" ||
+				contract.Guard != "" || contract.SafeAlternative != "" {
+				t.Fatalf("operation %s planned surface %s has exemption metadata: %#v", spec.ID, contract.Surface, contract)
+			}
 		case SurfaceExempt:
 			if !validSurfaceExemption(contract.Exemption) || !validSurfaceReason(contract.Reason) ||
 				!validSurfaceExemptionGuard(contract.Guard) || !exemptionGuardMatches(spec, contract) {
