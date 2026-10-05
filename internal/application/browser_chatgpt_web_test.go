@@ -27,6 +27,70 @@ type fakeChatGPTBrowserRuntime struct {
 	released []string
 }
 
+type fakeDesktopChatGPTRuntime struct {
+	*fakeChatGPTBrowserRuntime
+	mu           sync.Mutex
+	profile      chatgptweb.DesktopProfileStatus
+	primary      *fakeChatGPTBrowserTab
+	prepareCalls int
+	verifyCalls  []bool
+	logoutCalls  int
+}
+
+func newFakeDesktopChatGPTRuntime(profile chatgptweb.DesktopProfileStatus) *fakeDesktopChatGPTRuntime {
+	return &fakeDesktopChatGPTRuntime{
+		fakeChatGPTBrowserRuntime: &fakeChatGPTBrowserRuntime{snapshot: browser.ManagerSnapshot{State: browser.ManagerRunning, Running: true, MaxTabs: max(1, profile.Capacity)}},
+		profile:                   profile,
+		primary:                   newFakeChatGPTBrowserTab(),
+	}
+}
+
+func (runtime *fakeDesktopChatGPTRuntime) ProfileStatus() chatgptweb.DesktopProfileStatus {
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	return runtime.profile
+}
+
+func (runtime *fakeDesktopChatGPTRuntime) AcquirePrimary(context.Context) (browser.BrowserTab, error) {
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if !runtime.profile.Available {
+		return nil, errors.New("desktop profile unavailable")
+	}
+	runtime.profile.PrimaryAttached = true
+	return runtime.primary, nil
+}
+
+func (runtime *fakeDesktopChatGPTRuntime) PrepareLogin(context.Context) error {
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	runtime.prepareCalls++
+	return nil
+}
+
+func (runtime *fakeDesktopChatGPTRuntime) VerifyLogin(_ context.Context, authenticated bool) error {
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	runtime.verifyCalls = append(runtime.verifyCalls, authenticated)
+	runtime.profile.Ready = authenticated
+	return nil
+}
+
+func (runtime *fakeDesktopChatGPTRuntime) Logout(context.Context) error {
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	runtime.logoutCalls++
+	runtime.profile.Ready = false
+	runtime.profile.PrimaryAttached = false
+	return nil
+}
+
+func (runtime *fakeDesktopChatGPTRuntime) calls() (int, []bool, int) {
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	return runtime.prepareCalls, append([]bool(nil), runtime.verifyCalls...), runtime.logoutCalls
+}
+
 func (runtime *fakeChatGPTBrowserRuntime) Acquire(_ context.Context, agentID string) (browser.LeaseSnapshot, error) {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
@@ -1174,6 +1238,156 @@ func TestChatGPTWebDisableBlocksNewSpawnsWithoutKillingExistingAgents(t *testing
 	settings, err := service.AgentBackendSettings(context.Background())
 	if err != nil || settings.Available {
 		t.Fatalf("disabled settings=%#v err=%v", settings, err)
+	}
+}
+
+func TestChatGPTWebStatusPrefersReadyDesktopProfileAndAgentRuntime(t *testing.T) {
+	root := t.TempDir()
+	cfg := applicationChatGPTWebConfig()
+	service := NewChatGPTWebService()
+	service.Root = func() string { return root }
+	service.LoadConfig = func() (config.Config, error) { return cfg, nil }
+	service.Detect = func(context.Context, browser.Options) browser.Capability {
+		return browser.Capability{State: browser.StateUnavailable, Enabled: true, Reason: "native browser absent"}
+	}
+	desktop := newFakeDesktopChatGPTRuntime(chatgptweb.DesktopProfileStatus{
+		Available: true, Engine: "webview2", ProfileID: "profile_0123456789abcdef", Ready: true, Capacity: 4,
+	})
+	service.SetDesktopRuntime(desktop)
+
+	status, err := service.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != chatgptweb.StateReady || status.SurfaceProvider != chatgptweb.SurfaceProviderDesktop || !status.Authenticated ||
+		!status.DesktopHostAvailable || !status.DesktopProfileReady || status.DesktopProfileID != "profile_0123456789abcdef" || status.DesktopEngine != "webview2" || status.DesktopCapacity != 4 {
+		t.Fatalf("status=%#v", status)
+	}
+	runtime, err := service.AgentBrowserRuntime(t.Context(), cfg.Integrations.ChatGPTWeb.MaxAgents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime != desktop {
+		t.Fatalf("runtime=%T want desktop runtime", runtime)
+	}
+}
+
+func TestChatGPTWebStatusFallsBackToAuthenticatedBrowserWhenDesktopNeedsLogin(t *testing.T) {
+	root := t.TempDir()
+	profile := applicationTestProfile(root)
+	if err := browser.PrepareProfile(profile); err != nil {
+		t.Fatal(err)
+	}
+	if err := chatgptweb.WriteAuthMarker(root, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := applicationChatGPTWebConfig()
+	service := newApplicationChatGPTWebTestService(root, cfg, profile)
+	service.SetDesktopRuntime(newFakeDesktopChatGPTRuntime(chatgptweb.DesktopProfileStatus{
+		Available: true, Engine: "webview2", ProfileID: "profile_0123456789abcdef", Ready: false, Capacity: 4,
+	}))
+
+	status, err := service.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != chatgptweb.StateReady || status.SurfaceProvider != chatgptweb.SurfaceProviderBrowser || !status.Authenticated || !status.DesktopHostAvailable || status.DesktopProfileReady {
+		t.Fatalf("fallback status=%#v", status)
+	}
+}
+
+func TestChatGPTWebStatusUsesDesktopNeedsLoginWhenNativeBrowserUnavailable(t *testing.T) {
+	root := t.TempDir()
+	cfg := applicationChatGPTWebConfig()
+	service := NewChatGPTWebService()
+	service.Root = func() string { return root }
+	service.LoadConfig = func() (config.Config, error) { return cfg, nil }
+	service.Detect = func(context.Context, browser.Options) browser.Capability {
+		return browser.Capability{State: browser.StateUnavailable, Enabled: true, Reason: "native browser absent"}
+	}
+	service.SetDesktopRuntime(newFakeDesktopChatGPTRuntime(chatgptweb.DesktopProfileStatus{
+		Available: true, Engine: "webview2", ProfileID: "profile_0123456789abcdef", Ready: false, Capacity: 4,
+	}))
+
+	status, err := service.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != chatgptweb.StateNeedsLogin || status.SurfaceProvider != chatgptweb.SurfaceProviderDesktop || status.Authenticated || status.DesktopProfileReady {
+		t.Fatalf("status=%#v", status)
+	}
+}
+
+func TestChatGPTWebDesktopLoginUsesPrimarySurfaceAndDoesNotPersistNativeAuthMarker(t *testing.T) {
+	root := t.TempDir()
+	cfg := applicationChatGPTWebConfig()
+	service := NewChatGPTWebService()
+	service.Root = func() string { return root }
+	service.LoadConfig = func() (config.Config, error) { return cfg, nil }
+	service.Detect = func(context.Context, browser.Options) browser.Capability {
+		return browser.Capability{State: browser.StateUnavailable, Enabled: true, Reason: "native browser absent"}
+	}
+	service.Probe = &sequenceAuthProbe{evidence: []chatgptweb.AuthEvidence{{
+		OriginOK: true, TemporaryChat: true, Authenticated: true, Composer: true,
+		Account: chatgptweb.AccountSummary{Name: "Desktop User", Email: "desktop@example.test"},
+	}}}
+	service.LoginTimeout = 50 * time.Millisecond
+	service.PollInterval = time.Millisecond
+	desktop := newFakeDesktopChatGPTRuntime(chatgptweb.DesktopProfileStatus{
+		Available: true, Engine: "webview2", ProfileID: "profile_0123456789abcdef", Ready: false, Capacity: 4,
+	})
+	service.SetDesktopRuntime(desktop)
+
+	status, err := service.Login(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != chatgptweb.StateReady || status.SurfaceProvider != chatgptweb.SurfaceProviderDesktop || !status.Authenticated || !status.DesktopProfileReady {
+		t.Fatalf("login status=%#v", status)
+	}
+	prepareCalls, verifyCalls, _ := desktop.calls()
+	if prepareCalls != 1 || len(verifyCalls) != 1 || !verifyCalls[0] {
+		t.Fatalf("prepare=%d verify=%v", prepareCalls, verifyCalls)
+	}
+	if navigations := desktop.primary.navigationSnapshot(); len(navigations) != 1 || navigations[0] != chatgptweb.TemporaryChatURL {
+		t.Fatalf("primary navigations=%v", navigations)
+	}
+	if _, exists, err := chatgptweb.LoadAuthMarker(root); err != nil || exists {
+		t.Fatalf("native auth marker exists=%v err=%v", exists, err)
+	}
+}
+
+func TestChatGPTWebDesktopProfileCanMoveBetweenRuntimeTargetsWithoutCredentialTransfer(t *testing.T) {
+	root := t.TempDir()
+	cfg := applicationChatGPTWebConfig()
+	service := NewChatGPTWebService()
+	service.Root = func() string { return root }
+	service.LoadConfig = func() (config.Config, error) { return cfg, nil }
+	service.Detect = func(context.Context, browser.Options) browser.Capability {
+		return browser.Capability{State: browser.StateUnavailable, Enabled: true, Reason: "native browser absent"}
+	}
+	first := newFakeDesktopChatGPTRuntime(chatgptweb.DesktopProfileStatus{
+		Available: true, Engine: "webview2", ProfileID: "profile_0123456789abcdef", Ready: true, Capacity: 4,
+	})
+	second := newFakeDesktopChatGPTRuntime(chatgptweb.DesktopProfileStatus{
+		Available: true, Engine: "webview2", ProfileID: "profile_0123456789abcdef", Ready: true, Capacity: 4,
+	})
+	service.SetDesktopRuntime(first)
+	before, err := service.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.SetDesktopRuntime(second)
+	after, err := service.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.SurfaceProvider != chatgptweb.SurfaceProviderDesktop || after.SurfaceProvider != chatgptweb.SurfaceProviderDesktop ||
+		before.DesktopProfileID != after.DesktopProfileID || before.DesktopProfileID != "profile_0123456789abcdef" || !before.DesktopProfileReady || !after.DesktopProfileReady {
+		t.Fatalf("before=%#v after=%#v", before, after)
+	}
+	if _, exists, err := chatgptweb.LoadAuthMarker(root); err != nil || exists {
+		t.Fatalf("runtime switch created native auth marker exists=%v err=%v", exists, err)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/explain"
 	"go.mewis.me/codemcp/internal/integrations/browser"
+	"go.mewis.me/codemcp/internal/integrations/chatgptweb"
 	"go.mewis.me/codemcp/internal/interface/admin"
 	"go.mewis.me/codemcp/internal/interface/web"
 	"go.mewis.me/codemcp/internal/logger"
@@ -90,6 +91,14 @@ func (a *App) PrepareChatGPTWebLogin(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	return manager.Close(ctx)
+}
+
+func (a *App) BindChatGPTWebDesktopRuntime(runtime chatgptweb.DesktopRuntime) error {
+	if a == nil || a.chatGPTWeb == nil {
+		return errors.New("ChatGPT Web integration service is unavailable")
+	}
+	a.chatGPTWeb.SetDesktopRuntime(runtime)
+	return nil
 }
 
 func New(cfg config.Config) (*App, error) {

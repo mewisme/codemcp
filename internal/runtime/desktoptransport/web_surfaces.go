@@ -13,16 +13,20 @@ import (
 	managedagent "go.mewis.me/codemcp/internal/agent"
 	"go.mewis.me/codemcp/internal/idgen"
 	"go.mewis.me/codemcp/internal/integrations/browser"
+	"go.mewis.me/codemcp/internal/integrations/chatgptweb"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
 )
 
 const (
-	SurfaceCreateCallback     = "surface.create"
-	SurfaceNavigateCallback   = "surface.navigate"
-	SurfaceEvaluateCallback   = "surface.evaluate"
-	SurfaceCloseCallback      = "surface.close"
-	SurfaceFocusCallback      = "surface.focus"
-	SurfaceVisibilityCallback = "surface.visibility"
+	SurfaceCreateCallback       = "surface.create"
+	SurfaceNavigateCallback     = "surface.navigate"
+	SurfaceEvaluateCallback     = "surface.evaluate"
+	SurfaceCloseCallback        = "surface.close"
+	SurfaceFocusCallback        = "surface.focus"
+	SurfaceVisibilityCallback   = "surface.visibility"
+	ProfileLoginPrepareCallback = "profile.login.prepare"
+	ProfileLoginVerifyCallback  = "profile.login.verify"
+	ProfileLogoutCallback       = "profile.logout"
 
 	MaxWebSurfaceURLBytes        = 8 * 1024
 	MaxWebSurfaceExpressionBytes = 32 * 1024
@@ -37,8 +41,8 @@ var (
 type SurfaceCreateRequest struct {
 	SurfaceID   desktopprotocol.SurfaceID `json:"surface_id"`
 	Owner       AgentSurfaceOwner         `json:"owner"`
-	AgentID     managedagent.ID           `json:"agent_id"`
-	WorkspaceID string                    `json:"workspace_id"`
+	AgentID     managedagent.ID           `json:"agent_id,omitempty"`
+	WorkspaceID string                    `json:"workspace_id,omitempty"`
 }
 
 type SurfaceCreateResponse struct {
@@ -72,6 +76,33 @@ type SurfaceVisibilityRequest struct {
 	Visible   bool                      `json:"visible"`
 }
 
+type ProfileLoginPrepareRequest struct {
+	SurfaceID desktopprotocol.SurfaceID `json:"surface_id"`
+	ProfileID desktopprotocol.ProfileID `json:"profile_id"`
+}
+
+type ProfileLoginPrepareResponse struct {
+	Prepared bool `json:"prepared"`
+}
+
+type ProfileLoginVerifyRequest struct {
+	SurfaceID     desktopprotocol.SurfaceID `json:"surface_id"`
+	ProfileID     desktopprotocol.ProfileID `json:"profile_id"`
+	Authenticated bool                      `json:"authenticated"`
+}
+
+type ProfileLoginVerifyResponse struct {
+	Accepted bool `json:"accepted"`
+}
+
+type ProfileLogoutRequest struct {
+	ProfileID desktopprotocol.ProfileID `json:"profile_id"`
+}
+
+type ProfileLogoutResponse struct {
+	Cleared bool `json:"cleared"`
+}
+
 type webSurfaceCaller interface {
 	call(context.Context, desktopprotocol.SessionID, string, json.RawMessage) (json.RawMessage, error)
 }
@@ -92,11 +123,13 @@ type webSurfaceLease struct {
 
 type WebSurfaceBridge struct {
 	mu           sync.Mutex
+	primaryMu    sync.Mutex
 	agents       *managedagent.Manager
 	associations *AgentSurfaceRegistry
 	caller       webSurfaceCaller
 	hosts        map[desktopprotocol.SessionID]*webSurfaceHost
 	leases       map[string]*webSurfaceLease
+	primary      map[desktopprotocol.SessionID]*webSurfaceLease
 	closed       bool
 	now          func() time.Time
 }
@@ -104,7 +137,7 @@ type WebSurfaceBridge struct {
 func newWebSurfaceBridge(agents *managedagent.Manager, associations *AgentSurfaceRegistry, caller webSurfaceCaller) *WebSurfaceBridge {
 	return &WebSurfaceBridge{
 		agents: agents, associations: associations, caller: caller,
-		hosts: map[desktopprotocol.SessionID]*webSurfaceHost{}, leases: map[string]*webSurfaceLease{},
+		hosts: map[desktopprotocol.SessionID]*webSurfaceHost{}, leases: map[string]*webSurfaceLease{}, primary: map[desktopprotocol.SessionID]*webSurfaceLease{},
 		now: time.Now,
 	}
 }
@@ -136,6 +169,17 @@ func (bridge *WebSurfaceBridge) failHost(sessionID desktopprotocol.SessionID, re
 	var tabs []*RemoteWebSurfaceTab
 	bridge.mu.Lock()
 	delete(bridge.hosts, sessionID)
+	if lease := bridge.primary[sessionID]; lease != nil {
+		delete(bridge.primary, sessionID)
+		lease.counted = false
+		if lease.associated {
+			lease.associated = false
+			failed = append(failed, lease.surfaceID)
+		}
+		if lease.tab != nil {
+			tabs = append(tabs, lease.tab)
+		}
+	}
 	for agentID, lease := range bridge.leases {
 		if lease == nil || lease.sessionID != sessionID {
 			continue
@@ -176,11 +220,323 @@ func (bridge *WebSurfaceBridge) Available() (bool, int) {
 	}
 	capacity := 0
 	for _, host := range bridge.hosts {
-		if host != nil && host.info.Host.Surface.SupportsManagedChatGPT() {
+		if host != nil && host.info.Host.ProfileReady && host.info.Host.Surface.SupportsManagedChatGPT() {
 			capacity += max(0, host.info.Host.MaxSurfaces-host.used)
 		}
 	}
 	return capacity > 0, capacity
+}
+
+func (bridge *WebSurfaceBridge) ProfileStatus() chatgptweb.DesktopProfileStatus {
+	if bridge == nil {
+		return chatgptweb.DesktopProfileStatus{}
+	}
+	bridge.mu.Lock()
+	defer bridge.mu.Unlock()
+	if bridge.closed {
+		return chatgptweb.DesktopProfileStatus{}
+	}
+	host := bridge.selectProfileHostLocked(false)
+	if host == nil {
+		return chatgptweb.DesktopProfileStatus{}
+	}
+	_, primaryAttached := bridge.primary[host.info.Binding.SessionID]
+	activeAgents := 0
+	for _, lease := range bridge.leases {
+		if lease != nil && lease.sessionID == host.info.Binding.SessionID && lease.snapshot.State == browser.LeaseActive {
+			activeAgents++
+		}
+	}
+	return chatgptweb.DesktopProfileStatus{
+		Available:       true,
+		Engine:          strings.TrimSpace(host.info.Host.Engine),
+		ProfileID:       string(host.info.Host.ProfileID),
+		Ready:           host.info.Host.ProfileReady,
+		Capacity:        max(0, host.info.Host.MaxSurfaces-host.used),
+		ActiveAgents:    activeAgents,
+		PrimaryAttached: primaryAttached,
+	}
+}
+
+func (bridge *WebSurfaceBridge) AcquirePrimary(ctx context.Context) (browser.BrowserTab, error) {
+	if bridge == nil || bridge.caller == nil {
+		return nil, ErrWebSurfaceHostUnavailable
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	bridge.primaryMu.Lock()
+	defer bridge.primaryMu.Unlock()
+
+	bridge.mu.Lock()
+	if bridge.closed {
+		bridge.mu.Unlock()
+		return nil, ErrWebSurfaceHostUnavailable
+	}
+	host := bridge.selectProfileHostLocked(false)
+	if host == nil {
+		bridge.mu.Unlock()
+		return nil, ErrWebSurfaceHostUnavailable
+	}
+	if lease := bridge.primary[host.info.Binding.SessionID]; lease != nil && lease.tab != nil {
+		tab := lease.tab
+		bridge.mu.Unlock()
+		if err := tab.ensureOpen(); err == nil {
+			return tab, nil
+		}
+		bridge.mu.Lock()
+		if bridge.primary[host.info.Binding.SessionID] == lease {
+			delete(bridge.primary, host.info.Binding.SessionID)
+			if lease.counted && host.used > 0 {
+				host.used--
+			}
+		}
+		bridge.mu.Unlock()
+		bridge.mu.Lock()
+		host = bridge.selectProfileHostLocked(false)
+		if host == nil {
+			bridge.mu.Unlock()
+			return nil, ErrWebSurfaceHostUnavailable
+		}
+	}
+	if host.used >= host.info.Host.MaxSurfaces {
+		bridge.mu.Unlock()
+		return nil, browser.ErrCapacity
+	}
+	surfaceID := desktopprotocol.SurfaceID(idgen.Must("surface", 8))
+	tab := newRemoteWebSurfaceTab(surfaceID, host.info.Binding.SessionID, host.info.Host.Surface, bridge.caller)
+	lease := &webSurfaceLease{
+		snapshot:  browser.LeaseSnapshot{TabID: string(surfaceID), State: browser.LeaseActive, AcquiredAt: bridge.now().UTC(), LastActivity: bridge.now().UTC()},
+		sessionID: host.info.Binding.SessionID,
+		surfaceID: surfaceID,
+		tab:       tab,
+		counted:   true,
+	}
+	host.used++
+	bridge.primary[lease.sessionID] = lease
+	bridge.mu.Unlock()
+
+	payload, err := marshalWebSurfacePayload(SurfaceCreateRequest{SurfaceID: surfaceID, Owner: AgentSurfaceOwnerLauncherPrimary})
+	if err == nil {
+		var response SurfaceCreateResponse
+		var responsePayload json.RawMessage
+		responsePayload, err = bridge.caller.call(ctx, lease.sessionID, SurfaceCreateCallback, payload)
+		if err == nil {
+			err = decodeWebSurfaceResponse(responsePayload, &response)
+		}
+		if err == nil && !response.Created {
+			err = errors.New("desktop WebSurface host did not confirm primary surface creation")
+		}
+	}
+	if err != nil {
+		bridge.rollbackPrimary(lease, err)
+		return nil, err
+	}
+
+	bridge.mu.Lock()
+	current := bridge.primary[lease.sessionID]
+	currentHost := bridge.hosts[lease.sessionID]
+	if bridge.closed || current != lease || currentHost == nil {
+		bridge.mu.Unlock()
+		_ = tab.Close(context.Background())
+		return nil, ErrWebSurfaceHostUnavailable
+	}
+	if bridge.associations != nil {
+		if _, err := bridge.associations.AcquirePrimary(surfaceID); err != nil {
+			delete(bridge.primary, lease.sessionID)
+			if lease.counted && currentHost.used > 0 {
+				currentHost.used--
+			}
+			lease.counted = false
+			bridge.mu.Unlock()
+			_ = tab.Close(context.Background())
+			return nil, err
+		}
+		lease.associated = true
+	}
+	bridge.mu.Unlock()
+	return tab, nil
+}
+
+func (bridge *WebSurfaceBridge) PrepareLogin(ctx context.Context) error {
+	lease, host, err := bridge.primaryLease()
+	if err != nil {
+		return err
+	}
+	payload, err := marshalWebSurfacePayload(ProfileLoginPrepareRequest{SurfaceID: lease.surfaceID, ProfileID: host.info.Host.ProfileID})
+	if err != nil {
+		return err
+	}
+	responsePayload, err := bridge.caller.call(ctx, lease.sessionID, ProfileLoginPrepareCallback, payload)
+	if err != nil {
+		return err
+	}
+	var response ProfileLoginPrepareResponse
+	if err := decodeWebSurfaceResponse(responsePayload, &response); err != nil {
+		return err
+	}
+	if !response.Prepared {
+		return errors.New("desktop host did not prepare the ChatGPT login surface")
+	}
+	return nil
+}
+
+func (bridge *WebSurfaceBridge) VerifyLogin(ctx context.Context, authenticated bool) error {
+	lease, host, err := bridge.primaryLease()
+	if err != nil {
+		return err
+	}
+	payload, err := marshalWebSurfacePayload(ProfileLoginVerifyRequest{SurfaceID: lease.surfaceID, ProfileID: host.info.Host.ProfileID, Authenticated: authenticated})
+	if err != nil {
+		return err
+	}
+	responsePayload, err := bridge.caller.call(ctx, lease.sessionID, ProfileLoginVerifyCallback, payload)
+	if err != nil {
+		return err
+	}
+	var response ProfileLoginVerifyResponse
+	if err := decodeWebSurfaceResponse(responsePayload, &response); err != nil {
+		return err
+	}
+	if !response.Accepted {
+		return errors.New("desktop host rejected ChatGPT profile verification")
+	}
+	bridge.mu.Lock()
+	if current := bridge.hosts[lease.sessionID]; current != nil && current.info.Host.ProfileID == host.info.Host.ProfileID {
+		current.info.Host.ProfileReady = authenticated
+	}
+	bridge.mu.Unlock()
+	return nil
+}
+
+func (bridge *WebSurfaceBridge) Logout(ctx context.Context) error {
+	if bridge == nil || bridge.caller == nil {
+		return ErrWebSurfaceHostUnavailable
+	}
+	bridge.primaryMu.Lock()
+	defer bridge.primaryMu.Unlock()
+	bridge.mu.Lock()
+	host := bridge.selectProfileHostLocked(false)
+	if host == nil {
+		bridge.mu.Unlock()
+		return ErrWebSurfaceHostUnavailable
+	}
+	sessionID := host.info.Binding.SessionID
+	profileID := host.info.Host.ProfileID
+	lease := bridge.primary[sessionID]
+	bridge.mu.Unlock()
+	payload, err := marshalWebSurfacePayload(ProfileLogoutRequest{ProfileID: profileID})
+	if err != nil {
+		return err
+	}
+	responsePayload, err := bridge.caller.call(ctx, sessionID, ProfileLogoutCallback, payload)
+	if err != nil {
+		return err
+	}
+	var response ProfileLogoutResponse
+	if err := decodeWebSurfaceResponse(responsePayload, &response); err != nil {
+		return err
+	}
+	if !response.Cleared {
+		return errors.New("desktop host did not clear the ChatGPT profile")
+	}
+	var (
+		failedAgentTabs []*RemoteWebSurfaceTab
+		failedSurfaces  []desktopprotocol.SurfaceID
+	)
+	bridge.mu.Lock()
+	if current := bridge.hosts[sessionID]; current != nil && current.info.Host.ProfileID == profileID {
+		current.info.Host.ProfileReady = false
+	}
+	for agentID, active := range bridge.leases {
+		if active == nil || active.sessionID != sessionID {
+			continue
+		}
+		delete(bridge.leases, agentID)
+		if active.counted {
+			if current := bridge.hosts[sessionID]; current != nil && current.used > 0 {
+				current.used--
+			}
+			active.counted = false
+		}
+		active.snapshot.State = browser.LeaseFailed
+		active.snapshot.TabID = ""
+		active.snapshot.Failure = "desktop ChatGPT profile logged out"
+		if active.associated {
+			active.associated = false
+			failedSurfaces = append(failedSurfaces, active.surfaceID)
+		}
+		if active.tab != nil {
+			failedAgentTabs = append(failedAgentTabs, active.tab)
+		}
+	}
+	if lease != nil && bridge.primary[sessionID] == lease {
+		delete(bridge.primary, sessionID)
+		if lease.counted {
+			if current := bridge.hosts[sessionID]; current != nil && current.used > 0 {
+				current.used--
+			}
+			lease.counted = false
+		}
+	}
+	bridge.mu.Unlock()
+	for _, tab := range failedAgentTabs {
+		tab.fail(errors.New("desktop ChatGPT profile logged out"))
+	}
+	for _, surfaceID := range failedSurfaces {
+		if bridge.associations != nil {
+			_, _ = bridge.associations.Fail(surfaceID, "profile_logout")
+		}
+	}
+	if lease != nil {
+		if lease.tab != nil {
+			_ = lease.tab.Close(ctx)
+		}
+		if lease.associated && bridge.associations != nil {
+			_, _ = bridge.associations.Release(lease.surfaceID)
+			lease.associated = false
+		}
+	}
+	return nil
+}
+
+func (bridge *WebSurfaceBridge) primaryLease() (*webSurfaceLease, *webSurfaceHost, error) {
+	if bridge == nil {
+		return nil, nil, ErrWebSurfaceHostUnavailable
+	}
+	bridge.mu.Lock()
+	defer bridge.mu.Unlock()
+	if bridge.closed {
+		return nil, nil, ErrWebSurfaceHostUnavailable
+	}
+	host := bridge.selectProfileHostLocked(false)
+	if host == nil {
+		return nil, nil, ErrWebSurfaceHostUnavailable
+	}
+	lease := bridge.primary[host.info.Binding.SessionID]
+	if lease == nil || lease.tab == nil {
+		return nil, nil, errors.New("desktop ChatGPT primary surface is unavailable")
+	}
+	copyHost := *host
+	return lease, &copyHost, nil
+}
+
+func (bridge *WebSurfaceBridge) rollbackPrimary(lease *webSurfaceLease, reason error) {
+	if bridge == nil || lease == nil {
+		return
+	}
+	bridge.mu.Lock()
+	if bridge.primary[lease.sessionID] == lease {
+		delete(bridge.primary, lease.sessionID)
+		if host := bridge.hosts[lease.sessionID]; lease.counted && host != nil && host.used > 0 {
+			host.used--
+		}
+		lease.counted = false
+	}
+	bridge.mu.Unlock()
+	if lease.tab != nil {
+		lease.tab.fail(reason)
+	}
 }
 
 func (bridge *WebSurfaceBridge) Acquire(ctx context.Context, agentID string) (browser.LeaseSnapshot, error) {
@@ -295,7 +651,7 @@ func (bridge *WebSurfaceBridge) rollbackAcquire(agentID string, lease *webSurfac
 func (bridge *WebSurfaceBridge) selectHostLocked() *webSurfaceHost {
 	ids := make([]desktopprotocol.SessionID, 0, len(bridge.hosts))
 	for id, host := range bridge.hosts {
-		if host != nil && host.info.Host.Surface.SupportsManagedChatGPT() && host.used < host.info.Host.MaxSurfaces {
+		if host != nil && host.info.Host.ProfileReady && host.info.Host.Surface.SupportsManagedChatGPT() && host.used < host.info.Host.MaxSurfaces {
 			ids = append(ids, id)
 		}
 	}
@@ -303,6 +659,32 @@ func (bridge *WebSurfaceBridge) selectHostLocked() *webSurfaceHost {
 		return nil
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return bridge.hosts[ids[0]]
+}
+
+func (bridge *WebSurfaceBridge) selectProfileHostLocked(requireReady bool) *webSurfaceHost {
+	ids := make([]desktopprotocol.SessionID, 0, len(bridge.hosts))
+	for id, host := range bridge.hosts {
+		if host == nil || !host.info.Host.Surface.SupportsManagedChatGPT() || (requireReady && !host.info.Host.ProfileReady) {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	sort.Slice(ids, func(i, j int) bool {
+		left, right := bridge.hosts[ids[i]], bridge.hosts[ids[j]]
+		leftPrimary := bridge.primary[ids[i]] != nil
+		rightPrimary := bridge.primary[ids[j]] != nil
+		if leftPrimary != rightPrimary {
+			return leftPrimary
+		}
+		if left.info.Host.ProfileReady != right.info.Host.ProfileReady {
+			return left.info.Host.ProfileReady
+		}
+		return ids[i] < ids[j]
+	})
 	return bridge.hosts[ids[0]]
 }
 

@@ -18,7 +18,7 @@ import (
 
 type webSurfaceTestBackend struct{}
 
-var _ chatgptweb.AgentBackendRuntime = (*WebSurfaceBridge)(nil)
+var _ chatgptweb.DesktopRuntime = (*WebSurfaceBridge)(nil)
 var _ browser.BrowserTab = (*RemoteWebSurfaceTab)(nil)
 
 func (webSurfaceTestBackend) ID() managedagent.BackendID { return "surface-test" }
@@ -91,7 +91,7 @@ func testWebSurfaceSession(maxSurfaces int) desktopprotocol.SessionInfo {
 			SessionID: desktopprotocol.SessionID(idgen.Must("dsk", 8)),
 		},
 		Host: desktopprotocol.HostCapabilities{
-			Engine: "webview2", ProfileID: desktopprotocol.ProfileID(idgen.Must("profile", 8)),
+			Engine: "webview2", ProfileID: desktopprotocol.ProfileID(idgen.Must("profile", 8)), ProfileReady: true,
 			MaxSurfaces: maxSurfaces,
 			Surface: desktopprotocol.SurfaceCapabilities{
 				Navigate: true, Evaluate: true, Close: true, Focus: true, Visibility: true,
@@ -338,5 +338,161 @@ func TestWebSurfaceBridgeIgnoresIncompleteHostContract(t *testing.T) {
 	}
 	if _, err := bridge.Acquire(t.Context(), string(agents[0].ID)); !errors.Is(err, browser.ErrCapacity) {
 		t.Fatalf("incomplete host acquire error=%v", err)
+	}
+}
+
+func TestWebSurfaceBridgePrimaryAndManagedAgentCoexist(t *testing.T) {
+	manager, agents := testManagedAgentManager(t, 1)
+	var (
+		mu      sync.Mutex
+		creates []SurfaceCreateRequest
+	)
+	caller := &fakeWebSurfaceCaller{handler: func(_ context.Context, _ desktopprotocol.SessionID, name string, payload json.RawMessage) (json.RawMessage, error) {
+		switch name {
+		case SurfaceCreateCallback:
+			var request SurfaceCreateRequest
+			if err := json.Unmarshal(payload, &request); err != nil {
+				return nil, err
+			}
+			mu.Lock()
+			creates = append(creates, request)
+			mu.Unlock()
+			return json.Marshal(SurfaceCreateResponse{Created: true})
+		case SurfaceCloseCallback:
+			return json.RawMessage("{}"), nil
+		default:
+			return nil, errors.New("unexpected callback " + name)
+		}
+	}}
+	associations := NewAgentSurfaceRegistry()
+	defer associations.Close()
+	bridge := newWebSurfaceBridge(manager, associations, caller)
+	bridge.registerHost(testWebSurfaceSession(4))
+
+	primary, err := bridge.AcquirePrimary(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := bridge.Acquire(t.Context(), string(agents[0].ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if primary.ID() == lease.TabID {
+		t.Fatal("primary and managed agent reused the same logical surface")
+	}
+	profile := bridge.ProfileStatus()
+	if !profile.Available || !profile.Ready || !profile.PrimaryAttached || profile.ActiveAgents != 1 || profile.Capacity != 2 {
+		t.Fatalf("profile=%#v", profile)
+	}
+	mu.Lock()
+	gotCreates := append([]SurfaceCreateRequest(nil), creates...)
+	mu.Unlock()
+	if len(gotCreates) != 2 || gotCreates[0].Owner != AgentSurfaceOwnerLauncherPrimary || gotCreates[1].Owner != AgentSurfaceOwnerManagedAgent {
+		t.Fatalf("creates=%#v", gotCreates)
+	}
+	if gotCreates[0].AgentID != "" || gotCreates[0].WorkspaceID != "" {
+		t.Fatalf("primary create leaked managed-agent identity: %#v", gotCreates[0])
+	}
+	if gotCreates[1].AgentID != agents[0].ID || gotCreates[1].WorkspaceID != agents[0].WorkspaceID {
+		t.Fatalf("managed create=%#v agent=%#v", gotCreates[1], agents[0])
+	}
+	if err := bridge.Release(context.Background(), lease.AgentID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWebSurfaceBridgeLoginCallbacksKeepProfileStateOpaque(t *testing.T) {
+	manager, _ := testManagedAgentManager(t, 1)
+	var (
+		mu       sync.Mutex
+		captured = map[string]json.RawMessage{}
+	)
+	caller := &fakeWebSurfaceCaller{handler: func(_ context.Context, _ desktopprotocol.SessionID, name string, payload json.RawMessage) (json.RawMessage, error) {
+		mu.Lock()
+		captured[name] = append(json.RawMessage(nil), payload...)
+		mu.Unlock()
+		switch name {
+		case SurfaceCreateCallback:
+			return json.Marshal(SurfaceCreateResponse{Created: true})
+		case ProfileLoginPrepareCallback:
+			return json.Marshal(ProfileLoginPrepareResponse{Prepared: true})
+		case ProfileLoginVerifyCallback:
+			return json.Marshal(ProfileLoginVerifyResponse{Accepted: true})
+		case ProfileLogoutCallback:
+			return json.Marshal(ProfileLogoutResponse{Cleared: true})
+		case SurfaceCloseCallback:
+			return json.RawMessage("{}"), nil
+		default:
+			return nil, errors.New("unexpected callback " + name)
+		}
+	}}
+	associations := NewAgentSurfaceRegistry()
+	defer associations.Close()
+	bridge := newWebSurfaceBridge(manager, associations, caller)
+	host := testWebSurfaceSession(3)
+	host.Host.ProfileReady = false
+	profileID := host.Host.ProfileID
+	bridge.registerHost(host)
+	if _, err := bridge.AcquirePrimary(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.PrepareLogin(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.VerifyLogin(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	status := bridge.ProfileStatus()
+	if !status.Ready || status.ProfileID != string(profileID) || !status.PrimaryAttached {
+		t.Fatalf("verified profile=%#v", status)
+	}
+	if err := bridge.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	status = bridge.ProfileStatus()
+	if status.Ready || status.PrimaryAttached {
+		t.Fatalf("logged-out profile=%#v", status)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, name := range []string{ProfileLoginPrepareCallback, ProfileLoginVerifyCallback, ProfileLogoutCallback} {
+		payload := strings.ToLower(string(captured[name]))
+		if payload == "" {
+			t.Fatalf("missing %s payload", name)
+		}
+		for _, forbidden := range []string{"cookie", "password", "credential", "storage", "local_storage", "session_storage", "token", "secret", "path"} {
+			if strings.Contains(payload, forbidden) {
+				t.Fatalf("%s payload leaked %q: %s", name, forbidden, payload)
+			}
+		}
+	}
+}
+
+func TestWebSurfaceProfileIdentitySurvivesRuntimeTargetSwitch(t *testing.T) {
+	manager, _ := testManagedAgentManager(t, 1)
+	profileID := desktopprotocol.ProfileID(idgen.Must("profile", 8))
+	firstHost := testWebSurfaceSession(3)
+	firstHost.Host.ProfileID = profileID
+	firstHost.Binding.TargetID = desktopprotocol.TargetID(idgen.Must("target", 8))
+	firstHost.Binding.RuntimeID = desktopprotocol.RuntimeID(idgen.Must("inst", 16))
+	first := newWebSurfaceBridge(manager, NewAgentSurfaceRegistry(), &fakeWebSurfaceCaller{})
+	defer first.associations.Close()
+	first.registerHost(firstHost)
+
+	secondHost := testWebSurfaceSession(3)
+	secondHost.Host.ProfileID = profileID
+	secondHost.Binding.TargetID = desktopprotocol.TargetID(idgen.Must("target", 8))
+	secondHost.Binding.RuntimeID = desktopprotocol.RuntimeID(idgen.Must("inst", 16))
+	second := newWebSurfaceBridge(manager, NewAgentSurfaceRegistry(), &fakeWebSurfaceCaller{})
+	defer second.associations.Close()
+	second.registerHost(secondHost)
+
+	firstStatus, secondStatus := first.ProfileStatus(), second.ProfileStatus()
+	if !firstStatus.Ready || !secondStatus.Ready || firstStatus.ProfileID != secondStatus.ProfileID || firstStatus.ProfileID != string(profileID) {
+		t.Fatalf("first=%#v second=%#v", firstStatus, secondStatus)
+	}
+	if firstHost.Binding.TargetID == secondHost.Binding.TargetID || firstHost.Binding.RuntimeID == secondHost.Binding.RuntimeID {
+		t.Fatal("test did not simulate distinct runtime targets")
 	}
 }

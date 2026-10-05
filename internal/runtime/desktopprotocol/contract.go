@@ -330,10 +330,11 @@ func (value SurfaceCapabilities) SupportsManagedChatGPT() bool {
 }
 
 type HostCapabilities struct {
-	Engine      string              `json:"engine"`
-	ProfileID   ProfileID           `json:"profile_id"`
-	MaxSurfaces int                 `json:"max_surfaces"`
-	Surface     SurfaceCapabilities `json:"surface"`
+	Engine       string              `json:"engine"`
+	ProfileID    ProfileID           `json:"profile_id"`
+	ProfileReady bool                `json:"profile_ready"`
+	MaxSurfaces  int                 `json:"max_surfaces"`
+	Surface      SurfaceCapabilities `json:"surface"`
 }
 
 func (value HostCapabilities) Validate() error {

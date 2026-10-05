@@ -24,18 +24,25 @@ const (
 )
 
 type ChatGPTWebStatus struct {
-	Enabled            bool                    `json:"enabled"`
-	State              chatgptweb.State        `json:"state"`
-	BrowserState       BrowserIntegrationState `json:"browser_state"`
-	BrowserFamily      browser.Family          `json:"browser_family,omitempty"`
-	BrowserTransport   browser.Transport       `json:"browser_transport,omitempty"`
-	Authenticated      bool                    `json:"authenticated"`
-	ConnectorName      string                  `json:"connector_name"`
-	ConnectorAvailable bool                    `json:"connector_available"`
-	MaxAgents          int                     `json:"max_agents"`
-	RuntimePending     bool                    `json:"runtime_pending"`
-	Reason             string                  `json:"reason,omitempty"`
-	loginAccount       *chatgptweb.AccountSummary
+	Enabled              bool                    `json:"enabled"`
+	State                chatgptweb.State        `json:"state"`
+	SurfaceProvider      string                  `json:"surface_provider,omitempty"`
+	BrowserState         BrowserIntegrationState `json:"browser_state"`
+	BrowserFamily        browser.Family          `json:"browser_family,omitempty"`
+	BrowserTransport     browser.Transport       `json:"browser_transport,omitempty"`
+	DesktopHostAvailable bool                    `json:"desktop_host_available"`
+	DesktopEngine        string                  `json:"desktop_engine,omitempty"`
+	DesktopProfileID     string                  `json:"desktop_profile_id,omitempty"`
+	DesktopProfileReady  bool                    `json:"desktop_profile_ready"`
+	DesktopCapacity      int                     `json:"desktop_capacity,omitempty"`
+	DesktopPrimary       bool                    `json:"desktop_primary_attached"`
+	Authenticated        bool                    `json:"authenticated"`
+	ConnectorName        string                  `json:"connector_name"`
+	ConnectorAvailable   bool                    `json:"connector_available"`
+	MaxAgents            int                     `json:"max_agents"`
+	RuntimePending       bool                    `json:"runtime_pending"`
+	Reason               string                  `json:"reason,omitempty"`
+	loginAccount         *chatgptweb.AccountSummary
 }
 
 func (status ChatGPTWebStatus) LoginAccount() (chatgptweb.AccountSummary, bool) {
@@ -88,11 +95,16 @@ func (service *ChatGPTWebService) AgentBackendSettings(ctx context.Context) (cha
 		return chatgptweb.AgentBackendSettings{}, err
 	}
 	reason := strings.TrimSpace(status.Reason)
+	available := status.State == chatgptweb.StateReady && !status.RuntimePending
+	if available && status.SurfaceProvider == chatgptweb.SurfaceProviderDesktop && status.DesktopCapacity < 1 {
+		available = false
+		reason = "Desktop ChatGPT surface capacity is exhausted"
+	}
 	if reason == "" && status.State != chatgptweb.StateReady {
 		reason = "ChatGPT Web is " + string(status.State)
 	}
 	return chatgptweb.AgentBackendSettings{
-		Available:     status.State == chatgptweb.StateReady && !status.RuntimePending,
+		Available:     available,
 		Reason:        reason,
 		MaxAgents:     status.MaxAgents,
 		ConnectorName: status.ConnectorName,
@@ -116,6 +128,20 @@ func (service *ChatGPTWebService) AgentBrowserRuntime(ctx context.Context, maxAg
 			reason = "state is " + string(status.State)
 		}
 		return nil, fmt.Errorf("ChatGPT Web backend unavailable: %s", boundedIntegrationReason(reason))
+	}
+	if status.SurfaceProvider == chatgptweb.SurfaceProviderDesktop {
+		runtime := service.desktop()
+		if runtime == nil {
+			return nil, errors.New("desktop ChatGPT runtime is unavailable")
+		}
+		profile := runtime.ProfileStatus()
+		if !profile.Available || !profile.Ready {
+			return nil, errors.New("desktop ChatGPT profile is unavailable")
+		}
+		if profile.Capacity < 1 {
+			return nil, errors.New("desktop ChatGPT surface capacity is exhausted")
+		}
+		return runtime, nil
 	}
 	cfg, capability, err := service.capability(ctx)
 	if err != nil {
@@ -229,6 +255,7 @@ func RegisterChatGPTWebAgentBackend(manager *managedagent.Manager, service *Chat
 
 type ChatGPTWebService struct {
 	browserMu sync.Mutex
+	desktopMu sync.RWMutex
 
 	LoadConfig     func() (config.Config, error)
 	Root           func() string
@@ -246,6 +273,7 @@ type ChatGPTWebService struct {
 	runtimePendingReason string
 
 	ResolveOwnedProfiles func(context.Context, browser.OwnedProfileOptions) ([]browser.ProfileRef, error)
+	desktopRuntime       chatgptweb.DesktopRuntime
 }
 
 func NewChatGPTWebService() *ChatGPTWebService {
@@ -266,6 +294,32 @@ func NewChatGPTWebService() *ChatGPTWebService {
 	}
 }
 
+func (service *ChatGPTWebService) SetDesktopRuntime(runtime chatgptweb.DesktopRuntime) {
+	if service == nil {
+		return
+	}
+	service.desktopMu.Lock()
+	service.desktopRuntime = runtime
+	service.desktopMu.Unlock()
+}
+
+func (service *ChatGPTWebService) desktop() chatgptweb.DesktopRuntime {
+	if service == nil {
+		return nil
+	}
+	service.desktopMu.RLock()
+	defer service.desktopMu.RUnlock()
+	return service.desktopRuntime
+}
+
+func (service *ChatGPTWebService) desktopProfile() chatgptweb.DesktopProfileStatus {
+	runtime := service.desktop()
+	if runtime == nil {
+		return chatgptweb.DesktopProfileStatus{}
+	}
+	return runtime.ProfileStatus()
+}
+
 func (service *ChatGPTWebService) Status(ctx context.Context) (ChatGPTWebStatus, error) {
 	return service.status(ctx, false)
 }
@@ -280,11 +334,51 @@ func (service *ChatGPTWebService) status(ctx context.Context, browserLocked bool
 
 func (service *ChatGPTWebService) statusFromCapability(browserLocked bool, cfg config.Config, capability browser.Capability) (ChatGPTWebStatus, error) {
 	status := service.baseStatus(cfg, capability)
-	status = service.withRuntimePending(status, capability, cfg.Integrations.Browser.Minimized, browserLocked)
 	if !cfg.Integrations.ChatGPTWeb.Enabled {
 		status.State = chatgptweb.StateDisabled
 		return status, nil
 	}
+	desktop := service.desktopProfile()
+	status.DesktopHostAvailable = desktop.Available
+	status.DesktopEngine = strings.TrimSpace(desktop.Engine)
+	status.DesktopProfileID = strings.TrimSpace(desktop.ProfileID)
+	status.DesktopProfileReady = desktop.Ready
+	status.DesktopCapacity = desktop.Capacity
+	status.DesktopPrimary = desktop.PrimaryAttached
+	if desktop.Available && desktop.Ready {
+		status.SurfaceProvider = chatgptweb.SurfaceProviderDesktop
+		status.Authenticated = true
+		status.RuntimePending = false
+		if !status.ConnectorAvailable {
+			status.State = chatgptweb.StateConnectorUnavailable
+			status.Reason = "configured CodeMCP Secure MCP connector route is unavailable"
+			return status, nil
+		}
+		status.State = chatgptweb.StateReady
+		status.Reason = ""
+		return status, nil
+	}
+	native, err := service.nativeStatusFromCapability(status, cfg, capability, browserLocked)
+	if err != nil {
+		return ChatGPTWebStatus{}, err
+	}
+	if native.State == chatgptweb.StateReady || native.State == chatgptweb.StateConnectorUnavailable {
+		native.SurfaceProvider = chatgptweb.SurfaceProviderBrowser
+		return native, nil
+	}
+	if desktop.Available {
+		status.SurfaceProvider = chatgptweb.SurfaceProviderDesktop
+		status.Authenticated = false
+		status.State = chatgptweb.StateNeedsLogin
+		status.Reason = "Desktop ChatGPT profile needs login"
+		return status, nil
+	}
+	return native, nil
+}
+
+func (service *ChatGPTWebService) nativeStatusFromCapability(status ChatGPTWebStatus, cfg config.Config, capability browser.Capability, browserLocked bool) (ChatGPTWebStatus, error) {
+	status = service.withRuntimePending(status, capability, cfg.Integrations.Browser.Minimized, browserLocked)
+	status.SurfaceProvider = chatgptweb.SurfaceProviderBrowser
 	if capability.State != browser.StateAvailable {
 		status.State = chatgptweb.StateBrowserUnavailable
 		status.Reason = boundedIntegrationReason(capability.Reason)
@@ -354,7 +448,7 @@ func (service *ChatGPTWebService) withRuntimePending(status ChatGPTWebStatus, ca
 }
 
 func (service *ChatGPTWebService) Login(ctx context.Context) (ChatGPTWebStatus, error) {
-	if service == nil || service.Probe == nil || service.Now == nil || service.RunInteractive == nil {
+	if service == nil || service.Probe == nil || service.Now == nil {
 		return ChatGPTWebStatus{}, errors.New("ChatGPT Web authentication service is unavailable")
 	}
 	if ctx == nil {
@@ -368,6 +462,12 @@ func (service *ChatGPTWebService) Login(ctx context.Context) (ChatGPTWebStatus, 
 	}
 	if !cfg.Integrations.ChatGPTWeb.Enabled {
 		return ChatGPTWebStatus{}, errors.New("ChatGPT Web integration is disabled")
+	}
+	if desktop := service.desktopProfile(); desktop.Available {
+		return service.loginDesktopLocked(ctx, cfg, capability)
+	}
+	if service.RunInteractive == nil {
+		return ChatGPTWebStatus{}, errors.New("ChatGPT Web interactive browser login is unavailable")
 	}
 	if capability.State != browser.StateAvailable || !capability.Available || !capability.Launchable {
 		return ChatGPTWebStatus{}, fmt.Errorf("ChatGPT Web browser is unavailable: %s", boundedIntegrationReason(capability.Reason))
@@ -472,6 +572,50 @@ func (service *ChatGPTWebService) Login(ctx context.Context) (ChatGPTWebStatus, 
 	return withLoginAccount(status, evidence), nil
 }
 
+func (service *ChatGPTWebService) loginDesktopLocked(ctx context.Context, cfg config.Config, capability browser.Capability) (ChatGPTWebStatus, error) {
+	runtime := service.desktop()
+	if runtime == nil || !runtime.ProfileStatus().Available {
+		return ChatGPTWebStatus{}, errors.New("desktop ChatGPT host is unavailable")
+	}
+	span := tracepkg.Start(ctx, "CHATGPT", "chatgpt.auth.desktop.prepare", "Preparing Desktop ChatGPT profile")
+	tab, err := runtime.AcquirePrimary(ctx)
+	if err != nil {
+		span.Fail(err)
+		return ChatGPTWebStatus{}, fmt.Errorf("acquire Desktop ChatGPT primary surface: %w", err)
+	}
+	if err := tab.Navigate(ctx, chatgptweb.TemporaryChatURL); err != nil {
+		span.Fail(err)
+		return ChatGPTWebStatus{}, fmt.Errorf("open ChatGPT Temporary Chat on Desktop surface: %w", err)
+	}
+	if err := runtime.PrepareLogin(ctx); err != nil {
+		span.Fail(err)
+		return ChatGPTWebStatus{}, fmt.Errorf("prepare Desktop ChatGPT login: %w", err)
+	}
+	span.End()
+
+	verifySpan := tracepkg.Start(ctx, "CHATGPT", "chatgpt.auth.desktop.verify", "Verifying Desktop ChatGPT authentication")
+	evidence, err := service.waitForAuth(ctx, tab, service.loginTimeout())
+	if err != nil {
+		verifySpan.Fail(err)
+		_ = runtime.VerifyLogin(context.Background(), false)
+		status, _ := service.statusFromCapability(true, cfg, capability)
+		status.Authenticated = false
+		status.State = chatgptweb.StateNeedsLogin
+		status.Reason = "Desktop ChatGPT authentication could not be verified"
+		return status, fmt.Errorf("verify Desktop ChatGPT authentication: %w", err)
+	}
+	if err := runtime.VerifyLogin(ctx, true); err != nil {
+		verifySpan.Fail(err)
+		return ChatGPTWebStatus{}, fmt.Errorf("persist Desktop ChatGPT profile readiness: %w", err)
+	}
+	verifySpan.End()
+	status, err := service.statusFromCapability(true, cfg, capability)
+	if err != nil {
+		return ChatGPTWebStatus{}, err
+	}
+	return withLoginAccount(status, evidence), nil
+}
+
 func (service *ChatGPTWebService) prepareInteractiveLoginLocked(ctx context.Context) error {
 	if service.OwnedManager == nil {
 		return nil
@@ -530,6 +674,49 @@ func (service *ChatGPTWebService) Doctor(ctx context.Context) (ChatGPTWebDoctorR
 		return ChatGPTWebDoctorResult{}, err
 	}
 	result := ChatGPTWebDoctorResult{Status: status}
+	if status.SurfaceProvider == chatgptweb.SurfaceProviderDesktop {
+		result.Checks = append(result.Checks,
+			ChatGPTWebDoctorCheck{ID: "desktop_host", OK: status.DesktopHostAvailable, Message: "Desktop WebSurface host contract is available"},
+			ChatGPTWebDoctorCheck{ID: "desktop_profile", OK: status.DesktopProfileReady, Message: "Desktop ChatGPT profile readiness is advertised"},
+			ChatGPTWebDoctorCheck{ID: "connector_route", OK: status.ConnectorAvailable, Message: "CodeMCP Secure MCP connector route is configured"},
+		)
+		if !status.Enabled || !status.DesktopProfileReady {
+			return result, nil
+		}
+		runtime := service.desktop()
+		if runtime == nil {
+			return result, nil
+		}
+		tab, err := runtime.AcquirePrimary(ctx)
+		if err != nil {
+			return ChatGPTWebDoctorResult{}, err
+		}
+		if err := tab.Navigate(ctx, chatgptweb.TemporaryChatURL); err != nil {
+			return ChatGPTWebDoctorResult{}, err
+		}
+		evidence, probeErr := service.waitForAuth(ctx, tab, service.doctorTimeout())
+		result.LiveVerified = probeErr == nil && evidence.Ready()
+		result.Checks = append(result.Checks, ChatGPTWebDoctorCheck{ID: "live_auth", OK: result.LiveVerified, Message: "server-authenticated Desktop Temporary Chat composer is live"})
+		if !result.LiveVerified {
+			_ = runtime.VerifyLogin(context.Background(), false)
+			result.Status.Authenticated = false
+			result.Status.DesktopProfileReady = false
+			result.Status.State = chatgptweb.StateNeedsLogin
+			result.Status.Reason = "live Desktop ChatGPT authentication could not be verified"
+			return result, nil
+		}
+		if err := runtime.VerifyLogin(ctx, true); err != nil {
+			return ChatGPTWebDoctorResult{}, err
+		}
+		result.Status.Authenticated = true
+		result.Status.DesktopProfileReady = true
+		if result.Status.ConnectorAvailable {
+			result.Status.State = chatgptweb.StateReady
+		} else {
+			result.Status.State = chatgptweb.StateConnectorUnavailable
+		}
+		return result, nil
+	}
 	result.Checks = append(result.Checks,
 		ChatGPTWebDoctorCheck{ID: "browser", OK: status.BrowserState == BrowserIntegrationAvailable || status.BrowserState == BrowserIntegrationRunning, Message: "supported isolated browser route is available"},
 		ChatGPTWebDoctorCheck{ID: "authentication_marker", OK: status.Authenticated, Message: "last verified ChatGPT authentication marker is present"},
@@ -591,6 +778,17 @@ func (service *ChatGPTWebService) Logout(ctx context.Context, force bool) (ChatG
 	defer service.browserMu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if runtime := service.desktop(); runtime != nil {
+		profile := runtime.ProfileStatus()
+		if profile.Available {
+			if profile.ActiveAgents > 0 && !force {
+				return ChatGPTWebStatus{}, errors.New("desktop ChatGPT has active agent surfaces; retry with force after acknowledging cancellation")
+			}
+			if err := runtime.Logout(ctx); err != nil {
+				return ChatGPTWebStatus{}, err
+			}
+		}
 	}
 	if service.OwnedManager != nil {
 		snapshot := service.OwnedManager.Snapshot()

@@ -240,6 +240,9 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
+	if err := runtime.BindChatGPTWebDesktopRuntime(desktop.WebSurfaces()); err != nil {
+		return err
+	}
 	errCh := make(chan error, max(1, len(bindings.mcpListeners)+len(bindings.adminListeners)))
 	reload := func(reloadCtx context.Context) (result runtimeReloadResult, reloadErr error) {
 		if reloadCtx == nil {
