@@ -677,10 +677,7 @@ func attachChannel(t *testing.T, endpoint Endpoint, binding desktopprotocol.Sess
 func testRegistry(t *testing.T) *desktopprotocol.Registry {
 	t.Helper()
 	runtimeID := desktopprotocol.RuntimeID("inst_0123456789abcdef0123456789abcdef")
-	targetID, err := TargetIDForRuntime(runtimeID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	targetID := desktopprotocol.TargetID("target_0123456789abcdef")
 	registry, err := desktopprotocol.NewRegistry(desktopprotocol.RegistryOptions{
 		RuntimeID: runtimeID,
 		RunID:     desktopprotocol.RunID("run_0123456789abcdef"),

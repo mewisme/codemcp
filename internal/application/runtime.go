@@ -114,6 +114,9 @@ func loadServiceOverview(scope managed.Scope) ServiceOverview {
 	return overview
 }
 
+// RuntimeServiceOverview exposes canonical service inspection without requiring a running runtime.
+func RuntimeServiceOverview(scope managed.Scope) ServiceOverview { return loadServiceOverview(scope) }
+
 func ManagedRuntimeAction(ctx context.Context, action string, scope managed.Scope) (RuntimeActionResult, error) {
 	return managedRuntimeAction(ctx, action, scope, "")
 }

@@ -208,7 +208,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		return err
 	}
 	runtimeID := desktopprotocol.RuntimeID(identity.ID)
-	targetID, err := desktoptransport.TargetIDForRuntime(runtimeID)
+	targetID, err := desktoptransport.LocalTargetID(config.RootPath())
 	if err != nil {
 		return err
 	}
@@ -222,9 +222,10 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	}
 	defer desktopRegistry.Close()
 	desktop, err = desktoptransport.Start(runtimeCtx, desktoptransport.Options{
-		Root:       config.RootPath(),
-		Registry:   desktopRegistry,
-		Operations: runtime.Operations,
+		TargetInspector: desktoptransport.InspectLocalTarget,
+		Root:            config.RootPath(),
+		Registry:        desktopRegistry,
+		Operations:      runtime.Operations,
 		Streams: desktoptransport.StreamSources{
 			Journal:     recorder.Journal,
 			Events:      recorder.Stream,

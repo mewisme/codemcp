@@ -19,6 +19,7 @@ import (
 func TestPresentationFamilyRepresentativesCoverTopLevelCommands(t *testing.T) {
 	root := newRootCommand()
 	representatives := map[string]string{
+		"_desktop":     "_desktop inspect",
 		"_service":     "_service run",
 		"activity":     "activity view",
 		"agent":        "agent completion list",

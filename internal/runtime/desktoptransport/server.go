@@ -8,12 +8,14 @@ import (
 	"io"
 	"net"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"go.mewis.me/codemcp/internal/idgen"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
+	"go.mewis.me/codemcp/internal/version"
 )
 
 const maxOpenConnections = 64
@@ -25,6 +27,7 @@ type transportListener interface {
 }
 
 type Options struct {
+	TargetInspector   TargetInspector
 	Root              string
 	Registry          *desktopprotocol.Registry
 	Operations        OperationDispatcher
@@ -33,21 +36,22 @@ type Options struct {
 }
 
 type Server struct {
-	registry      *desktopprotocol.Registry
-	operations    OperationDispatcher
-	streams       StreamSources
-	subscriptions *desktopSubscriptionRegistry
-	discoveryPath string
-	discovery     Discovery
-	listeners     []transportListener
-	ctx           context.Context
-	cancel        context.CancelFunc
-	semaphore     chan struct{}
-	closeOnce     sync.Once
-	wg            sync.WaitGroup
-	streamWG      sync.WaitGroup
-	connMu        sync.Mutex
-	conns         map[io.ReadWriteCloser]struct{}
+	targetInspector TargetInspector
+	registry        *desktopprotocol.Registry
+	operations      OperationDispatcher
+	streams         StreamSources
+	subscriptions   *desktopSubscriptionRegistry
+	discoveryPath   string
+	discovery       Discovery
+	listeners       []transportListener
+	ctx             context.Context
+	cancel          context.CancelFunc
+	semaphore       chan struct{}
+	closeOnce       sync.Once
+	wg              sync.WaitGroup
+	streamWG        sync.WaitGroup
+	connMu          sync.Mutex
+	conns           map[io.ReadWriteCloser]struct{}
 }
 
 func Start(ctx context.Context, options Options) (*Server, error) {
@@ -97,27 +101,31 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 
 	serverCtx, cancel := context.WithCancel(ctx)
 	server := &Server{
-		registry:      options.Registry,
-		operations:    options.Operations,
-		streams:       options.Streams,
-		subscriptions: newDesktopSubscriptionRegistry(),
-		discoveryPath: PathAt(root),
-		listeners:     listeners,
-		ctx:           serverCtx,
-		cancel:        cancel,
-		semaphore:     make(chan struct{}, maxOpenConnections),
-		conns:         map[io.ReadWriteCloser]struct{}{},
+		targetInspector: options.TargetInspector,
+		registry:        options.Registry,
+		operations:      options.Operations,
+		streams:         options.Streams,
+		subscriptions:   newDesktopSubscriptionRegistry(),
+		discoveryPath:   PathAt(root),
+		listeners:       listeners,
+		ctx:             serverCtx,
+		cancel:          cancel,
+		semaphore:       make(chan struct{}, maxOpenConnections),
+		conns:           map[io.ReadWriteCloser]struct{}{},
 	}
 	server.discovery = Discovery{
-		Version:    DiscoveryVersion,
-		Generation: idgen.Must("desktop", 8),
-		PID:        os.Getpid(),
-		Protocol:   binding.Version,
-		RuntimeID:  binding.RuntimeID,
-		RunID:      binding.RunID,
-		TargetID:   binding.TargetID,
-		Ready:      true,
-		UpdatedAt:  time.Now().UTC(),
+		RuntimeVersion: version.Version,
+		Platform:       runtime.GOOS,
+		Arch:           runtime.GOARCH,
+		Version:        DiscoveryVersion,
+		Generation:     idgen.Must("desktop", 8),
+		PID:            os.Getpid(),
+		Protocol:       binding.Version,
+		RuntimeID:      binding.RuntimeID,
+		RunID:          binding.RunID,
+		TargetID:       binding.TargetID,
+		Ready:          true,
+		UpdatedAt:      time.Now().UTC(),
 	}
 	for _, listener := range listeners {
 		server.discovery.Endpoints = append(server.discovery.Endpoints, listener.Endpoint())
@@ -374,6 +382,17 @@ func (server *Server) serveControl(conn io.ReadWriteCloser, binding desktopproto
 }
 
 func (server *Server) handleRequest(ctx context.Context, binding desktopprotocol.SessionBinding, request desktopprotocol.Envelope) desktopprotocol.Envelope {
+	if request.Name == TargetInspectRequest || request.Name == TargetPrepareRequest {
+		value, err := server.handleTargetRequest(ctx, binding, request)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromApplication(err), nil)
+		}
+		payload, err := marshalPayload(value)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromDesktopProtocol(err), nil)
+		}
+		return responseEnvelope(binding, request.RequestID, nil, payload)
+	}
 	if request.Name == OperationInventoryRequest {
 		catalogRequest, err := decodeOperationCatalogRequest(request.Payload)
 		if err != nil {

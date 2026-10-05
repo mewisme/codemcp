@@ -32,6 +32,7 @@ func commandTraceContracts() map[string]commandTraceContract {
 		}
 	}
 	add(commandTraceTrivial, nil, "config", "doctor", "health", "network interfaces", "notification status", "tunnel config", "activity view", "logs path", "version")
+	add(commandTraceTrivial, nil, "_desktop inspect")
 	add(commandTraceTrivial, nil,
 		"tools list",
 		"execution list", "execution view", "process list", "process view", "process clear", "workspace context", "workspace container membership list",
@@ -51,6 +52,9 @@ func commandTraceContracts() map[string]commandTraceContract {
 	add(commandTraceInstrumented, []string{"service.backend.start.completed", "service.runtime.ready.wait.completed"}, "up")
 	add(commandTraceInstrumented, []string{"service.backend.stop.completed"}, "down")
 	add(commandTraceInstrumented, []string{"service.backend.stop.completed", "service.backend.start.completed"}, "restart")
+	add(commandTraceInstrumented, []string{"service.backend.start.completed", "service.runtime.ready.wait.completed"}, "_desktop up")
+	add(commandTraceInstrumented, []string{"service.backend.stop.completed"}, "_desktop down")
+	add(commandTraceInstrumented, []string{"service.backend.stop.completed", "service.backend.start.completed"}, "_desktop restart")
 	add(commandTraceInstrumented, []string{"config.initialize.completed", "config.persist.completed"}, "init")
 	add(commandTraceInstrumented, []string{"config.uninitialize.completed", "config.root.remove.completed"}, "uninit")
 	add(commandTraceInstrumented, []string{"install.apply.completed"}, "install")

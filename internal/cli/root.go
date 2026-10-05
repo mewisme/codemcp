@@ -83,6 +83,7 @@ func newRootCommand() *cobra.Command {
 		agentCommand(),
 		completionCommand(),
 		internalServiceCommand(),
+		internalDesktopCommand(),
 		&cobra.Command{Use: "version", Short: "Show the cm version and build information", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, args []string) {
 			if format, _ := commandLogFormat(cmd); format == logger.FormatJSON {
 				commandLogger(cmd).Notice("VERSION", "cli.version", version.String())

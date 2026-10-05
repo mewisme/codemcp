@@ -1,7 +1,6 @@
 package desktoptransport
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,28 +35,23 @@ type Endpoint struct {
 }
 
 type Discovery struct {
-	Version    int                       `json:"version"`
-	Generation string                    `json:"generation"`
-	PID        int                       `json:"pid"`
-	Protocol   int                       `json:"protocol_version"`
-	RuntimeID  desktopprotocol.RuntimeID `json:"runtime_id"`
-	RunID      desktopprotocol.RunID     `json:"run_id"`
-	TargetID   desktopprotocol.TargetID  `json:"target_id"`
-	Ready      bool                      `json:"ready"`
-	Endpoints  []Endpoint                `json:"endpoints"`
-	UpdatedAt  time.Time                 `json:"updated_at"`
+	RuntimeVersion string                    `json:"runtime_version,omitempty"`
+	Platform       string                    `json:"platform,omitempty"`
+	Arch           string                    `json:"arch,omitempty"`
+	Version        int                       `json:"version"`
+	Generation     string                    `json:"generation"`
+	PID            int                       `json:"pid"`
+	Protocol       int                       `json:"protocol_version"`
+	RuntimeID      desktopprotocol.RuntimeID `json:"runtime_id"`
+	RunID          desktopprotocol.RunID     `json:"run_id"`
+	TargetID       desktopprotocol.TargetID  `json:"target_id"`
+	Ready          bool                      `json:"ready"`
+	Endpoints      []Endpoint                `json:"endpoints"`
+	UpdatedAt      time.Time                 `json:"updated_at"`
 }
 
 func PathAt(root string) string {
 	return filepath.Join(filepath.Clean(root), "state", "desktop", DiscoveryFile)
-}
-
-func TargetIDForRuntime(runtimeID desktopprotocol.RuntimeID) (desktopprotocol.TargetID, error) {
-	if err := runtimeID.Validate(); err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256([]byte(runtimeID))
-	return desktopprotocol.TargetID(fmt.Sprintf("target_%x", sum[:8])), nil
 }
 
 func LoadDiscoveryAt(root string) (Discovery, error) {
