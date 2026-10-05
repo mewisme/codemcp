@@ -1,0 +1,342 @@
+package desktoptransport
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	managedagent "go.mewis.me/codemcp/internal/agent"
+	"go.mewis.me/codemcp/internal/idgen"
+	"go.mewis.me/codemcp/internal/integrations/browser"
+	"go.mewis.me/codemcp/internal/integrations/chatgptweb"
+	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
+)
+
+type webSurfaceTestBackend struct{}
+
+var _ chatgptweb.AgentBackendRuntime = (*WebSurfaceBridge)(nil)
+var _ browser.BrowserTab = (*RemoteWebSurfaceTab)(nil)
+
+func (webSurfaceTestBackend) ID() managedagent.BackendID { return "surface-test" }
+func (webSurfaceTestBackend) Ready(context.Context) (managedagent.Readiness, error) {
+	return managedagent.Readiness{Available: true, Capacity: managedagent.Capacity{MaxParallel: 8}}, nil
+}
+func (webSurfaceTestBackend) Spawn(_ context.Context, request managedagent.BackendSpawnRequest) (managedagent.Handle, error) {
+	return request.AgentID, nil
+}
+func (webSurfaceTestBackend) Send(context.Context, managedagent.Handle, managedagent.Message) error {
+	return nil
+}
+func (webSurfaceTestBackend) Snapshot(context.Context, managedagent.Handle) (managedagent.BackendSnapshot, error) {
+	return managedagent.BackendSnapshot{Phase: managedagent.BackendPhaseWorking}, nil
+}
+func (webSurfaceTestBackend) Cancel(context.Context, managedagent.Handle) error { return nil }
+func (webSurfaceTestBackend) Close(context.Context, managedagent.Handle) error  { return nil }
+
+type fakeWebSurfaceCaller struct {
+	mu      sync.Mutex
+	handler func(context.Context, desktopprotocol.SessionID, string, json.RawMessage) (json.RawMessage, error)
+	calls   []string
+}
+
+func (caller *fakeWebSurfaceCaller) call(ctx context.Context, sessionID desktopprotocol.SessionID, name string, payload json.RawMessage) (json.RawMessage, error) {
+	caller.mu.Lock()
+	caller.calls = append(caller.calls, name)
+	handler := caller.handler
+	caller.mu.Unlock()
+	if handler == nil {
+		return nil, errors.New("fake WebSurface host has no callback handler")
+	}
+	return handler(ctx, sessionID, name, payload)
+}
+
+func testManagedAgentManager(t *testing.T, count int) (*managedagent.Manager, []managedagent.Snapshot) {
+	t.Helper()
+	manager, err := managedagent.NewManager(managedagent.ManagerOptions{
+		DefaultBackend: "surface-test",
+		GlobalCapacity: managedagent.Capacity{MaxParallel: max(1, count)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.RegisterBackend(webSurfaceTestBackend{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+	controller := managedagent.OperatorController()
+	agents := make([]managedagent.Snapshot, 0, count)
+	for index := 0; index < count; index++ {
+		snapshot, err := manager.Spawn(t.Context(), controller, managedagent.ManagedSpawnRequest{
+			Input: managedagent.SpawnInput{WorkspaceID: "ws_surface", Prompt: "surface task"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agents = append(agents, snapshot)
+	}
+	return manager, agents
+}
+
+func testWebSurfaceSession(maxSurfaces int) desktopprotocol.SessionInfo {
+	return desktopprotocol.SessionInfo{
+		Binding: desktopprotocol.SessionBinding{
+			Version:   desktopprotocol.Version,
+			RuntimeID: desktopprotocol.RuntimeID(idgen.Must("inst", 16)),
+			RunID:     desktopprotocol.RunID(idgen.Must("run", 8)),
+			TargetID:  desktopprotocol.TargetID(idgen.Must("target", 8)),
+			SessionID: desktopprotocol.SessionID(idgen.Must("dsk", 8)),
+		},
+		Host: desktopprotocol.HostCapabilities{
+			Engine: "webview2", ProfileID: desktopprotocol.ProfileID(idgen.Must("profile", 8)),
+			MaxSurfaces: maxSurfaces,
+			Surface: desktopprotocol.SurfaceCapabilities{
+				Navigate: true, Evaluate: true, Close: true, Focus: true, Visibility: true,
+			},
+		},
+		ControlAttached: true,
+	}
+}
+
+func TestWebSurfaceBridgeEnforcesHostCapacityUnderConcurrentAcquire(t *testing.T) {
+	manager, agents := testManagedAgentManager(t, 3)
+	caller := &fakeWebSurfaceCaller{}
+	caller.handler = func(_ context.Context, _ desktopprotocol.SessionID, name string, _ json.RawMessage) (json.RawMessage, error) {
+		switch name {
+		case SurfaceCreateCallback:
+			time.Sleep(5 * time.Millisecond)
+			return json.Marshal(SurfaceCreateResponse{Created: true})
+		case SurfaceCloseCallback:
+			return json.RawMessage("{}"), nil
+		default:
+			return nil, errors.New("unexpected callback " + name)
+		}
+	}
+	associations := NewAgentSurfaceRegistry()
+	defer associations.Close()
+	bridge := newWebSurfaceBridge(manager, associations, caller)
+	bridge.registerHost(testWebSurfaceSession(2))
+
+	type result struct {
+		index int
+		lease browser.LeaseSnapshot
+		err   error
+	}
+	results := make(chan result, len(agents))
+	for index, snapshot := range agents {
+		go func(index int, id managedagent.ID) {
+			lease, err := bridge.Acquire(context.Background(), string(id))
+			results <- result{index: index, lease: lease, err: err}
+		}(index, snapshot.ID)
+	}
+	var successful []int
+	capacityErrors := 0
+	for range agents {
+		item := <-results
+		switch {
+		case item.err == nil:
+			successful = append(successful, item.index)
+			if !strings.HasPrefix(item.lease.TabID, "surface_") || item.lease.State != browser.LeaseActive {
+				t.Fatalf("lease=%#v", item.lease)
+			}
+		case errors.Is(item.err, browser.ErrCapacity):
+			capacityErrors++
+		default:
+			t.Fatalf("acquire %d: %v", item.index, item.err)
+		}
+	}
+	if len(successful) != 2 || capacityErrors != 1 {
+		t.Fatalf("successful=%v capacity_errors=%d", successful, capacityErrors)
+	}
+	if available, capacity := bridge.Available(); available || capacity != 0 {
+		t.Fatalf("available=%v capacity=%d", available, capacity)
+	}
+	for _, index := range successful {
+		if err := bridge.Release(context.Background(), string(agents[index].ID)); err != nil {
+			t.Fatalf("release %d: %v", index, err)
+		}
+	}
+	if available, capacity := bridge.Available(); !available || capacity != 2 {
+		t.Fatalf("released available=%v capacity=%d", available, capacity)
+	}
+}
+
+func TestWebSurfaceHostLossFailsLeaseAndClosesTab(t *testing.T) {
+	manager, agents := testManagedAgentManager(t, 1)
+	caller := &fakeWebSurfaceCaller{handler: func(_ context.Context, _ desktopprotocol.SessionID, name string, _ json.RawMessage) (json.RawMessage, error) {
+		if name == SurfaceCreateCallback {
+			return json.Marshal(SurfaceCreateResponse{Created: true})
+		}
+		return json.RawMessage("{}"), nil
+	}}
+	associations := NewAgentSurfaceRegistry()
+	defer associations.Close()
+	bridge := newWebSurfaceBridge(manager, associations, caller)
+	host := testWebSurfaceSession(2)
+	bridge.registerHost(host)
+
+	lease, err := bridge.Acquire(t.Context(), string(agents[0].ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab, ok := bridge.Tab(lease.AgentID)
+	if !ok {
+		t.Fatal("remote tab unavailable after acquire")
+	}
+	bridge.detachHost(host.Binding.SessionID, errors.New("launcher crashed"))
+	select {
+	case <-tab.Done():
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("remote tab did not terminate after host loss")
+	}
+	if tab.Err() == nil || !strings.Contains(tab.Err().Error(), "launcher crashed") {
+		t.Fatalf("tab error=%v", tab.Err())
+	}
+	failed, ok := bridge.Lease(lease.AgentID)
+	if !ok || failed.State != browser.LeaseFailed || failed.TabID != "" {
+		t.Fatalf("failed lease=%#v ok=%v", failed, ok)
+	}
+	sub, snapshot := associations.SubscribeSnapshot("ws_surface", 8)
+	defer sub.Close()
+	if len(snapshot.Surfaces) != 0 || len(snapshot.Events) != 2 ||
+		snapshot.Events[0].Surface.State != AgentSurfaceAcquired ||
+		snapshot.Events[1].Surface.State != AgentSurfaceFailed {
+		t.Fatalf("association snapshot=%#v", snapshot)
+	}
+}
+
+func TestChatGPTDriverOperatesAgainstRemoteWebSurface(t *testing.T) {
+	manager, agents := testManagedAgentManager(t, 1)
+	surfaces := []json.RawMessage{
+		json.RawMessage(`{"origin":"https://chatgpt.com","path":"/","temporary_chat":true,"composer_count":1,"send_visible":true,"send_enabled":true}`),
+		json.RawMessage(`{"origin":"https://chatgpt.com","path":"/","temporary_chat":true,"composer_count":1,"send_visible":true,"send_enabled":true}`),
+		json.RawMessage(`{"origin":"https://chatgpt.com","path":"/","temporary_chat":true,"composer_count":1,"user_turns":1,"assistant_turns":1,"generating":true,"send_visible":true,"send_enabled":true}`),
+		json.RawMessage(`{"origin":"https://chatgpt.com","path":"/","temporary_chat":true,"composer_count":1,"user_turns":1,"assistant_turns":1,"generating":true,"tool_active":true,"latest_assistant_text":"Working","send_visible":true,"send_enabled":true}`),
+		json.RawMessage(`{"origin":"https://chatgpt.com","path":"/","temporary_chat":true,"composer_count":1,"user_turns":1,"assistant_turns":1,"latest_assistant_text":"Final answer","completion_action_visible":true,"send_visible":true,"send_enabled":true}`),
+	}
+	var surfaceMu sync.Mutex
+	surfaceAt := 0
+	caller := &fakeWebSurfaceCaller{}
+	caller.handler = func(_ context.Context, _ desktopprotocol.SessionID, name string, payload json.RawMessage) (json.RawMessage, error) {
+		switch name {
+		case SurfaceCreateCallback:
+			return json.Marshal(SurfaceCreateResponse{Created: true})
+		case SurfaceNavigateCallback, SurfaceCloseCallback:
+			return json.RawMessage("{}"), nil
+		case SurfaceEvaluateCallback:
+			var request SurfaceEvaluateRequest
+			if err := json.Unmarshal(payload, &request); err != nil {
+				return nil, err
+			}
+			var value json.RawMessage
+			switch {
+			case strings.Contains(request.Expression, "/*codemcp:auth*/"):
+				value = json.RawMessage(`{"origin_ok":true,"temporary_chat":true,"authenticated":true,"composer":true}`)
+			case strings.Contains(request.Expression, "/*codemcp:onboarding*/"):
+				value = json.RawMessage("false")
+			case strings.Contains(request.Expression, "/*codemcp:surface*/"):
+				surfaceMu.Lock()
+				index := surfaceAt
+				if index >= len(surfaces) {
+					index = len(surfaces) - 1
+				} else {
+					surfaceAt++
+				}
+				value = append(json.RawMessage(nil), surfaces[index]...)
+				surfaceMu.Unlock()
+			case strings.Contains(request.Expression, "/*codemcp:attach*/"):
+				value = json.RawMessage(`{"text":"task","connector_count":0}`)
+			case strings.Contains(request.Expression, "/*codemcp:send*/"):
+				value = json.RawMessage(`{"activated":true}`)
+			case strings.Contains(request.Expression, "/*codemcp:stop*/"):
+				value = json.RawMessage(`{"stopped":true}`)
+			default:
+				return nil, errors.New("unexpected remote expression")
+			}
+			return json.Marshal(SurfaceEvaluateResponse{Value: value})
+		default:
+			return nil, errors.New("unexpected callback " + name)
+		}
+	}
+	bridge := newWebSurfaceBridge(manager, NewAgentSurfaceRegistry(), caller)
+	defer bridge.associations.Close()
+	bridge.registerHost(testWebSurfaceSession(2))
+	lease, err := bridge.Acquire(t.Context(), string(agents[0].ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab, ok := bridge.Tab(lease.AgentID)
+	if !ok {
+		t.Fatal("remote tab unavailable")
+	}
+	driver, err := chatgptweb.NewDriver(tab, chatgptweb.DriverOptions{
+		SurfaceTimeout: 50 * time.Millisecond, ControlTimeout: 50 * time.Millisecond,
+		SubmitTimeout: 50 * time.Millisecond, TurnTimeout: 300 * time.Millisecond,
+		CompletionProofTimeout: 10 * time.Millisecond, StableFinalFor: 2 * time.Millisecond,
+		PollInterval: time.Millisecond, CloseTimeout: 50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := driver.Start(t.Context(), chatgptweb.TurnRequest{Prompt: "task", WorkspaceID: "ws_surface"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.State != chatgptweb.TurnFinal || result.Text != "Final answer" || !result.ToolObserved {
+		t.Fatalf("result=%#v", result)
+	}
+	if err := bridge.Release(context.Background(), lease.AgentID); err != nil {
+		t.Fatal(err)
+	}
+	caller.mu.Lock()
+	calls := append([]string(nil), caller.calls...)
+	caller.mu.Unlock()
+	if len(calls) == 0 || calls[0] != SurfaceCreateCallback {
+		t.Fatalf("callbacks=%v", calls)
+	}
+}
+
+func TestRemoteWebSurfaceBoundsAndOptionalCapabilities(t *testing.T) {
+	caller := &fakeWebSurfaceCaller{handler: func(_ context.Context, _ desktopprotocol.SessionID, name string, _ json.RawMessage) (json.RawMessage, error) {
+		if name == SurfaceEvaluateCallback {
+			return json.Marshal(SurfaceEvaluateResponse{Value: json.RawMessage(`{"ok":true}`)})
+		}
+		return json.RawMessage("{}"), nil
+	}}
+	tab := newRemoteWebSurfaceTab(
+		desktopprotocol.SurfaceID(idgen.Must("surface", 8)),
+		desktopprotocol.SessionID(idgen.Must("dsk", 8)),
+		desktopprotocol.SurfaceCapabilities{Navigate: true, Evaluate: true, Close: true},
+		caller,
+	)
+	if err := tab.Evaluate(t.Context(), strings.Repeat("x", MaxWebSurfaceExpressionBytes+1), &map[string]any{}); err == nil {
+		t.Fatal("oversized evaluation expression was accepted")
+	}
+	if err := tab.Navigate(t.Context(), strings.Repeat("x", MaxWebSurfaceURLBytes+1)); err == nil {
+		t.Fatal("oversized URL was accepted")
+	}
+	if err := tab.Focus(t.Context()); err == nil {
+		t.Fatal("unsupported focus was accepted")
+	}
+	if err := tab.SetVisible(t.Context(), true); err == nil {
+		t.Fatal("unsupported visibility was accepted")
+	}
+}
+
+func TestWebSurfaceBridgeIgnoresIncompleteHostContract(t *testing.T) {
+	manager, agents := testManagedAgentManager(t, 1)
+	bridge := newWebSurfaceBridge(manager, NewAgentSurfaceRegistry(), &fakeWebSurfaceCaller{})
+	defer bridge.associations.Close()
+	host := testWebSurfaceSession(2)
+	host.Host.Surface.Close = false
+	bridge.registerHost(host)
+	if available, capacity := bridge.Available(); available || capacity != 0 {
+		t.Fatalf("incomplete host available=%v capacity=%d", available, capacity)
+	}
+	if _, err := bridge.Acquire(t.Context(), string(agents[0].ID)); !errors.Is(err, browser.ErrCapacity) {
+		t.Fatalf("incomplete host acquire error=%v", err)
+	}
+}

@@ -39,6 +39,8 @@ type Options struct {
 type Server struct {
 	targetInspector TargetInspector
 	agentSurfaces   *AgentSurfaceRegistry
+	callbacks       *desktopCallbackBroker
+	webSurfaces     *WebSurfaceBridge
 	registry        *desktopprotocol.Registry
 	operations      OperationDispatcher
 	streams         StreamSources
@@ -106,9 +108,14 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 	if agentSurfaces == nil {
 		agentSurfaces = NewAgentSurfaceRegistry()
 	}
+	callbacks := newDesktopCallbackBroker(options.Registry)
+	webSurfaces := newWebSurfaceBridge(options.Streams.Agents, agentSurfaces, callbacks)
+	callbacks.setLostHandler(webSurfaces.detachHost)
 	server := &Server{
 		targetInspector: options.TargetInspector,
 		agentSurfaces:   agentSurfaces,
+		callbacks:       callbacks,
+		webSurfaces:     webSurfaces,
 		registry:        options.Registry,
 		operations:      options.Operations,
 		streams:         options.Streams,
@@ -163,6 +170,13 @@ func (server *Server) AgentSurfaces() *AgentSurfaceRegistry {
 	return server.agentSurfaces
 }
 
+func (server *Server) WebSurfaces() *WebSurfaceBridge {
+	if server == nil {
+		return nil
+	}
+	return server.webSurfaces
+}
+
 func (server *Server) IssueBootstrap(deliver desktopprotocol.BootstrapDelivery) error {
 	if server == nil || server.registry == nil {
 		return errors.New("desktop transport server is unavailable")
@@ -192,6 +206,8 @@ func (server *Server) Close() error {
 			_ = conn.Close()
 		}
 		server.subscriptions.closeAll()
+		server.webSurfaces.Close()
+		server.callbacks.close()
 		server.agentSurfaces.Close()
 		server.wg.Wait()
 		server.streamWG.Wait()
@@ -347,8 +363,19 @@ func (server *Server) serveControl(conn io.ReadWriteCloser, binding desktopproto
 	ctx, cancel := context.WithCancel(server.ctx)
 	writer := &lockedWriter{writer: conn}
 	var requests sync.WaitGroup
+	info, err := server.registry.Authenticate(binding, credential)
+	if err != nil {
+		cancel()
+		return
+	}
+	if err := server.callbacks.attach(info, credential, writer, ctx); err != nil {
+		cancel()
+		return
+	}
+	server.webSurfaces.registerHost(info)
 	defer func() {
 		cancel()
+		server.callbacks.detach(binding.SessionID, errors.New("desktop control channel disconnected"))
 		requests.Wait()
 	}()
 	for {
@@ -372,6 +399,10 @@ func (server *Server) serveControl(conn io.ReadWriteCloser, binding desktopproto
 			}
 		case desktopprotocol.KindCancel:
 			_ = server.registry.CancelRequest(binding, credential, frame.Envelope.RequestID)
+		case desktopprotocol.KindCallbackResponse:
+			if server.callbacks.resolve(binding.SessionID, frame.Envelope) != nil {
+				return
+			}
 		case desktopprotocol.KindRequest:
 			requestCtx, finish, err := server.registry.BeginRequest(ctx, binding, credential, frame.Envelope.RequestID)
 			if err != nil {
