@@ -7,9 +7,59 @@ use std::{
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
+use crate::protocol::validate_id;
+
 use super::model::SelectedRuntimeTarget;
 
 const PREFERENCES_SCHEMA_VERSION: u32 = 1;
+const ONBOARDING_SCHEMA_VERSION: u32 = 1;
+const ONBOARDING_COMPLETION_VERSION: u32 = 1;
+const ONBOARDING_STEPS: [&str; 8] = [
+    "welcome",
+    "system",
+    "runtime",
+    "chatgpt",
+    "clients",
+    "integrations",
+    "preferences",
+    "finish",
+];
+const SKIPPABLE_SETUP_IDS: [&str; 6] = [
+    "chatgpt",
+    "clients",
+    "preferences",
+    "integration.rtk",
+    "integration.codegraph",
+    "integration.cf-tunnel",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LauncherOnboardingState {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub completed_ui_steps: Vec<String>,
+    #[serde(default)]
+    pub skipped_optional_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_target_id: Option<String>,
+    pub last_step: String,
+    pub completed: bool,
+    pub completion_version: u32,
+}
+
+impl Default for LauncherOnboardingState {
+    fn default() -> Self {
+        Self {
+            schema_version: ONBOARDING_SCHEMA_VERSION,
+            completed_ui_steps: Vec::new(),
+            skipped_optional_ids: Vec::new(),
+            selected_target_id: None,
+            last_step: "welcome".to_owned(),
+            completed: false,
+            completion_version: 0,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LauncherPreferences {
@@ -17,6 +67,8 @@ struct LauncherPreferences {
     profile_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selected_target: Option<SelectedRuntimeTarget>,
+    #[serde(default)]
+    onboarding: LauncherOnboardingState,
 }
 
 pub struct LauncherPreferencesStore {
@@ -46,12 +98,14 @@ impl LauncherPreferencesStore {
                     ));
                 }
                 validate_profile_id(&value.profile_id)?;
+                validate_onboarding(&value.onboarding)?;
                 value
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => LauncherPreferences {
                 schema_version: PREFERENCES_SCHEMA_VERSION,
                 profile_id: new_profile_id(),
                 selected_target: None,
+                onboarding: LauncherOnboardingState::default(),
             },
             Err(error) => {
                 return Err(format!("read Desktop launcher preferences: {error}"));
@@ -88,6 +142,29 @@ impl LauncherPreferencesStore {
             value.selected_target = Some(selected);
         }
         self.persist()
+    }
+
+    pub fn onboarding(&self) -> LauncherOnboardingState {
+        self.value
+            .lock()
+            .map(|value| value.onboarding.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn save_onboarding(
+        &self,
+        mut onboarding: LauncherOnboardingState,
+    ) -> Result<LauncherOnboardingState, String> {
+        normalize_onboarding(&mut onboarding)?;
+        {
+            let mut value = self
+                .value
+                .lock()
+                .map_err(|_| "Desktop launcher preferences lock is poisoned".to_owned())?;
+            value.onboarding = onboarding.clone();
+        }
+        self.persist()?;
+        Ok(onboarding)
     }
 
     fn persist(&self) -> Result<(), String> {
@@ -139,6 +216,62 @@ fn validate_profile_id(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_onboarding(value: &LauncherOnboardingState) -> Result<(), String> {
+    if value.schema_version != ONBOARDING_SCHEMA_VERSION {
+        return Err(format!(
+            "unsupported Desktop onboarding schema {}",
+            value.schema_version
+        ));
+    }
+    if !ONBOARDING_STEPS.contains(&value.last_step.as_str()) {
+        return Err("Desktop onboarding last step is invalid".to_owned());
+    }
+    if value
+        .completed_ui_steps
+        .iter()
+        .any(|step| !ONBOARDING_STEPS.contains(&step.as_str()))
+    {
+        return Err("Desktop onboarding completed step is invalid".to_owned());
+    }
+    if value
+        .skipped_optional_ids
+        .iter()
+        .any(|step| !SKIPPABLE_SETUP_IDS.contains(&step.as_str()))
+    {
+        return Err("Desktop onboarding skipped step is invalid".to_owned());
+    }
+    if let Some(target_id) = &value.selected_target_id {
+        validate_id("selected_target_id", target_id, "target", 8)
+            .map_err(|error| error.to_string())?;
+    }
+    if value.completed && value.completion_version != ONBOARDING_COMPLETION_VERSION {
+        return Err("Desktop onboarding completion version is invalid".to_owned());
+    }
+    if !value.completed && value.completion_version != 0 {
+        return Err("incomplete Desktop onboarding must not carry a completion version".to_owned());
+    }
+    Ok(())
+}
+
+fn normalize_onboarding(value: &mut LauncherOnboardingState) -> Result<(), String> {
+    value.schema_version = ONBOARDING_SCHEMA_VERSION;
+    value.completed_ui_steps.sort_by_key(|step| {
+        ONBOARDING_STEPS
+            .iter()
+            .position(|candidate| candidate == step)
+            .unwrap_or(usize::MAX)
+    });
+    value.completed_ui_steps.dedup();
+    value.skipped_optional_ids.sort();
+    value.skipped_optional_ids.dedup();
+    value.completion_version = if value.completed {
+        ONBOARDING_COMPLETION_VERSION
+    } else {
+        0
+    };
+    validate_onboarding(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,6 +317,54 @@ mod tests {
             reloaded.selected().and_then(|selected| selected.target_id),
             Some("target_0123456789abcdef".to_owned())
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn onboarding_state_resumes_only_allowlisted_presentation_data() {
+        let root =
+            std::env::temp_dir().join(format!("codemcp-desktop-onboarding-{}", new_profile_id()));
+        let path = root.join("launcher-state.json");
+        let store = LauncherPreferencesStore::load(path.clone()).unwrap();
+        let state = store
+            .save_onboarding(LauncherOnboardingState {
+                schema_version: 99,
+                completed_ui_steps: vec!["welcome".to_owned(), "system".to_owned()],
+                skipped_optional_ids: vec![
+                    "integration.cf-tunnel".to_owned(),
+                    "chatgpt".to_owned(),
+                ],
+                selected_target_id: Some("target_0123456789abcdef".to_owned()),
+                last_step: "integrations".to_owned(),
+                completed: false,
+                completion_version: 42,
+            })
+            .unwrap();
+        assert_eq!(state.schema_version, ONBOARDING_SCHEMA_VERSION);
+        assert_eq!(state.completion_version, 0);
+
+        let reloaded = LauncherPreferencesStore::load(path.clone()).unwrap();
+        assert_eq!(reloaded.onboarding(), state);
+        let encoded = fs::read_to_string(path).unwrap();
+        for forbidden in ["ticket", "credential", "session_id", "runtime_id", "run_id"] {
+            assert!(
+                !encoded.contains(forbidden),
+                "{forbidden} leaked to onboarding state"
+            );
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn onboarding_state_rejects_unbounded_frontend_strings() {
+        let root =
+            std::env::temp_dir().join(format!("codemcp-desktop-onboarding-{}", new_profile_id()));
+        let store = LauncherPreferencesStore::load(root.join("launcher-state.json")).unwrap();
+        let state = LauncherOnboardingState {
+            skipped_optional_ids: vec!["secret_material_should_not_persist".to_owned()],
+            ..LauncherOnboardingState::default()
+        };
+        assert!(store.save_onboarding(state).is_err());
         let _ = fs::remove_dir_all(root);
     }
 }

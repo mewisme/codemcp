@@ -28,9 +28,10 @@ use super::{
     model::{
         RuntimeDiscovery, RuntimeSwitchResult, RuntimeTarget, RuntimeTargetLocator,
         RuntimeTargetState, RuntimeTargetView, RuntimeTargetsSnapshot, SelectedRuntimeTarget,
+        SetupExecutionResponse, SetupInventoryResponse, SetupVerificationResponse,
         SwitchPreparation,
     },
-    persistence::LauncherPreferencesStore,
+    persistence::{LauncherOnboardingState, LauncherPreferencesStore},
 };
 
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -273,12 +274,78 @@ impl RuntimeTargetManager {
             .map(|value| value.unwrap_or(Value::Null))
     }
 
+    pub async fn inspect_setup(&self, target_id: &str) -> Result<SetupInventoryResponse, String> {
+        let _guard = self.switch_lock.lock().await;
+        let (locator, target) = self.resolve_target(target_id).await?;
+        self.launcher
+            .setup_inspect(&locator, &target)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn execute_setup(
+        &self,
+        target_id: &str,
+        step_id: &str,
+    ) -> Result<SetupExecutionResponse, String> {
+        let _guard = self.switch_lock.lock().await;
+        let (locator, target) = self.resolve_target(target_id).await?;
+        let response = self
+            .launcher
+            .setup_execute(&locator, &target, step_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        self.refresh_catalog_target(&locator, target_id).await;
+        Ok(response)
+    }
+
+    pub async fn verify_setup(
+        &self,
+        target_id: &str,
+        step_id: &str,
+    ) -> Result<SetupVerificationResponse, String> {
+        let _guard = self.switch_lock.lock().await;
+        let (locator, target) = self.resolve_target(target_id).await?;
+        self.launcher
+            .setup_verify(&locator, &target, step_id)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn onboarding_state(&self) -> LauncherOnboardingState {
+        self.preferences.onboarding()
+    }
+
+    pub fn save_onboarding_state(
+        &self,
+        state: LauncherOnboardingState,
+    ) -> Result<LauncherOnboardingState, String> {
+        self.preferences.save_onboarding(state)
+    }
+
     async fn update_catalog(&self, discovery: &RuntimeDiscovery) {
         let mut catalog = self.catalog.write().await;
         catalog.clear();
         for target in &discovery.targets {
             catalog.insert(target.target_id.clone(), (target.locator(), target.clone()));
         }
+    }
+
+    async fn refresh_catalog_target(
+        &self,
+        locator: &RuntimeTargetLocator,
+        expected_target_id: &str,
+    ) {
+        let Ok(target) = self.launcher.inspect(locator).await else {
+            return;
+        };
+        if target.target_id != expected_target_id {
+            return;
+        }
+        self.catalog
+            .write()
+            .await
+            .insert(target.target_id.clone(), (locator.clone(), target));
     }
 
     async fn resolve_target(

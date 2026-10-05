@@ -355,6 +355,122 @@ pub struct RuntimeTargetsSnapshot {
     pub switch_generation: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupImportance {
+    Required,
+    Recommended,
+    Optional,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupState {
+    Ready,
+    Unconfigured,
+    NeedsAction,
+    Unavailable,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupAction {
+    Execute,
+    Verify,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupDiagnostic {
+    pub code: String,
+    pub message: String,
+    pub retryable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupComponent {
+    pub id: String,
+    pub state: SetupState,
+    pub configured: bool,
+    pub ready: bool,
+    pub existing: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupStep {
+    pub id: String,
+    pub title: String,
+    pub importance: SetupImportance,
+    pub state: SetupState,
+    pub configured: bool,
+    pub ready: bool,
+    pub existing: bool,
+    #[serde(default)]
+    pub prerequisites: Vec<String>,
+    #[serde(default)]
+    pub actions: Vec<SetupAction>,
+    pub retryable: bool,
+    pub idempotent: bool,
+    pub requires_user_interaction: bool,
+    #[serde(default)]
+    pub components: Vec<SetupComponent>,
+    #[serde(default)]
+    pub diagnostics: Vec<SetupDiagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupProgress {
+    pub sequence: u64,
+    pub step_id: String,
+    pub phase: String,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message: String,
+    #[serde(default)]
+    pub terminal: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupExecution {
+    pub step: SetupStep,
+    #[serde(default)]
+    pub progress: Vec<SetupProgress>,
+    pub succeeded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupVerification {
+    pub step: SetupStep,
+    pub verified: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupInventoryResponse {
+    pub target_id: String,
+    pub target_kind: RuntimeTargetKind,
+    pub platform: String,
+    pub arch: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub distribution: String,
+    pub config_root_id: String,
+    #[serde(default)]
+    pub steps: Vec<SetupStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupExecutionResponse {
+    pub target_id: String,
+    pub execution: SetupExecution,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupVerificationResponse {
+    pub target_id: String,
+    pub verification: SetupVerification,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RuntimeSwitchResult {
     pub target: RuntimeTargetView,

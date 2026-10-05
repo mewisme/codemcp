@@ -1,0 +1,626 @@
+import type { CSSProperties } from "react"
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  Laptop,
+  Network,
+  Settings2,
+  Sparkles,
+  Wrench,
+} from "lucide-react"
+
+import { useTheme } from "@/components/theme-provider"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
+import {
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item"
+import { Progress } from "@/components/ui/progress"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarTrigger,
+} from "@/components/ui/sidebar"
+
+import type { DesktopSetupClient } from "./client"
+import { useDesktopSetupController } from "./controller"
+import {
+  isPresentationSkipped,
+  onboardingSteps,
+  requiredSetupReady,
+  setupStep,
+  stepIndex,
+} from "./model"
+import { SetupStepCard } from "./step-card"
+import type { OnboardingStepId, SetupComponent } from "./types"
+
+const setupSidebarStyle = {
+  "--sidebar-width": "18rem",
+  "--sidebar-width-icon": "3rem",
+} as CSSProperties
+
+export function DesktopSetupWizard({
+  client,
+  onComplete,
+}: {
+  client: DesktopSetupClient
+  onComplete: () => void
+}) {
+  const setup = useDesktopSetupController(client)
+  const current = setup.onboarding.last_step
+  const currentIndex = Math.max(0, stepIndex(current))
+  const currentMeta = onboardingSteps[currentIndex] ?? onboardingSteps[0]
+  const core = setupStep(setup.inventory, "core.runtime")
+  const target = setup.targets.find(
+    (item) => item.target_id === setup.onboarding.selected_target_id
+  )
+
+  async function go(next: OnboardingStepId) {
+    await setup.moveTo(current, next)
+  }
+
+  async function complete() {
+    if (await setup.complete()) onComplete()
+  }
+
+  if (setup.loading)
+    return (
+      <div className="flex h-svh items-center justify-center text-sm text-muted-foreground">
+        Inspecting local setup...
+      </div>
+    )
+
+  const previous =
+    currentIndex > 0 ? onboardingSteps[currentIndex - 1]?.id : undefined
+  const next =
+    currentIndex < onboardingSteps.length - 1
+      ? onboardingSteps[currentIndex + 1]?.id
+      : undefined
+  const nextDisabled =
+    !setup.onboarding.selected_target_id ||
+    (current === "runtime" && !core?.ready) ||
+    (current === "finish" && !requiredSetupReady(setup.inventory))
+
+  return (
+    <SidebarProvider
+      defaultOpen
+      style={setupSidebarStyle}
+      className="h-svh min-h-0 overflow-hidden bg-background"
+    >
+      <Sidebar
+        collapsible="offcanvas"
+        className="border-r border-sidebar-border"
+        aria-label="Setup steps"
+      >
+        <SidebarHeader className="border-b border-sidebar-border p-4">
+          <div className="flex items-center gap-3">
+            <span className="flex size-9 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
+              <Settings2 className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="font-semibold">CodeMCP Desktop</div>
+              <div className="text-xs text-sidebar-foreground/60">
+                First-run setup
+              </div>
+            </div>
+          </div>
+        </SidebarHeader>
+        <SidebarContent>
+          <SidebarGroup>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {onboardingSteps.map((step, index) => {
+                  const completed =
+                    setup.onboarding.completed_ui_steps.includes(step.id) ||
+                    index < currentIndex
+                  const canOpen = completed || index <= currentIndex
+                  return (
+                    <SidebarMenuItem key={step.id}>
+                      <SidebarMenuButton
+                        disabled={!canOpen}
+                        isActive={step.id === current}
+                        onClick={() => {
+                          if (canOpen) void setup.navigateTo(step.id)
+                        }}
+                      >
+                        <span className="flex size-5 items-center justify-center">
+                          {completed ? (
+                            <Check className="size-4" />
+                          ) : (
+                            <Circle className="size-3" />
+                          )}
+                        </span>
+                        <span>{step.title}</span>
+                        {presentationStepSkipped(
+                          setup.onboarding.skipped_optional_ids,
+                          step.id
+                        ) ? (
+                          <Badge
+                            variant="outline"
+                            className="ml-auto text-[10px]"
+                          >
+                            Skipped
+                          </Badge>
+                        ) : null}
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        </SidebarContent>
+      </Sidebar>
+
+      <SidebarInset className="min-w-0 overflow-hidden">
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+          <SidebarTrigger />
+          <Separator orientation="vertical" className="h-5" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-medium">
+              {currentMeta.title}
+            </div>
+            <div className="truncate text-xs text-muted-foreground">
+              {currentMeta.description}
+            </div>
+          </div>
+          <Badge variant="outline">
+            {currentIndex + 1} / {onboardingSteps.length}
+          </Badge>
+        </header>
+
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="mx-auto w-full max-w-4xl space-y-6 p-4 sm:p-6 lg:p-8">
+            <div className="space-y-2">
+              <div className="flex justify-between text-xs text-muted-foreground">
+                <span>Setup progress</span>
+                <span>
+                  {Math.round(
+                    ((currentIndex + 1) / onboardingSteps.length) * 100
+                  )}
+                  %
+                </span>
+              </div>
+              <Progress
+                value={((currentIndex + 1) / onboardingSteps.length) * 100}
+              />
+            </div>
+
+            {setup.error ? (
+              <Alert variant="destructive">
+                <AlertDescription>{setup.error}</AlertDescription>
+              </Alert>
+            ) : null}
+
+            {current === "welcome" ? (
+              <WelcomeStep
+                busy={Boolean(setup.busy)}
+                selected={setup.onboarding.selected_target_id ?? ""}
+                targets={setup.targets}
+                onSelect={(value) => void setup.selectTarget(value)}
+              />
+            ) : null}
+
+            {current === "system" ? (
+              <SystemStep target={target} components={core?.components ?? []} />
+            ) : null}
+
+            {current === "runtime" ? (
+              core ? (
+                <SetupStepCard
+                  busy={setup.busy}
+                  progress={setup.progress.filter(
+                    (item) => item.step_id === core.id
+                  )}
+                  step={core}
+                  onExecute={(id) => void setup.executeStep(id)}
+                  onVerify={(id) => void setup.verifyStep(id)}
+                />
+              ) : (
+                <MissingInventory />
+              )
+            ) : null}
+
+            {current === "chatgpt" ? (
+              <ReviewCard
+                icon={Sparkles}
+                title="ChatGPT workspace"
+                description="Desktop keeps ChatGPT profile state in the native launcher. Sign-in and production OpenAI workspace hosting are configured from the OpenAI workspace after runtime setup."
+                skipped={isPresentationSkipped(setup.onboarding, "chatgpt")}
+              />
+            ) : null}
+
+            {current === "clients" ? (
+              <ReviewCard
+                icon={Network}
+                title="Client connections"
+                description="Browser Admin, Telegram Mini App, MCP clients, and Desktop remain separate surfaces. You can connect additional clients after first run without changing required runtime readiness."
+                skipped={isPresentationSkipped(setup.onboarding, "clients")}
+              />
+            ) : null}
+
+            {current === "integrations" ? (
+              <div className="space-y-4">
+                {setup.inventory?.steps
+                  .filter((step) => step.importance !== "required")
+                  .map((step) => (
+                    <SetupStepCard
+                      key={step.id}
+                      busy={setup.busy}
+                      progress={setup.progress.filter(
+                        (item) => item.step_id === step.id
+                      )}
+                      skipped={isPresentationSkipped(setup.onboarding, step.id)}
+                      step={step}
+                      onExecute={(id) => void setup.executeStep(id)}
+                      onSkip={(id) => void setup.skip(id)}
+                      onVerify={(id) => void setup.verifyStep(id)}
+                    />
+                  ))}
+              </div>
+            ) : null}
+
+            {current === "preferences" ? <PreferencesStep /> : null}
+
+            {current === "finish" ? (
+              <FinishStep
+                targetName={target?.name ?? "Selected runtime"}
+                ready={requiredSetupReady(setup.inventory)}
+                requiredSteps={
+                  setup.inventory?.steps.filter(
+                    (step) => step.importance === "required"
+                  ) ?? []
+                }
+              />
+            ) : null}
+
+            <Separator />
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Button
+                disabled={!previous || Boolean(setup.busy)}
+                variant="outline"
+                onClick={() => previous && void setup.navigateTo(previous)}
+              >
+                <ChevronLeft />
+                Back
+              </Button>
+              <div className="flex flex-wrap justify-end gap-2">
+                {isSkippablePresentationStep(current) && next ? (
+                  <Button
+                    disabled={Boolean(setup.busy)}
+                    variant="ghost"
+                    onClick={() => void setup.skip(current, current, next)}
+                  >
+                    Skip for now
+                  </Button>
+                ) : null}
+                {current === "finish" ? (
+                  <Button
+                    disabled={nextDisabled || Boolean(setup.busy)}
+                    onClick={() => void complete()}
+                  >
+                    {setup.busy === "finish"
+                      ? "Verifying..."
+                      : "Verify and finish"}
+                  </Button>
+                ) : (
+                  <Button
+                    disabled={!next || nextDisabled || Boolean(setup.busy)}
+                    onClick={() => next && void go(next)}
+                  >
+                    Continue
+                    <ChevronRight />
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        </ScrollArea>
+      </SidebarInset>
+    </SidebarProvider>
+  )
+}
+
+function WelcomeStep({
+  targets,
+  selected,
+  busy,
+  onSelect,
+}: {
+  targets: Array<{
+    target_id: string
+    name: string
+    distribution?: string
+    state: string
+    platform: string
+  }>
+  selected: string
+  busy: boolean
+  onSelect: (value: string) => void
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Choose a runtime target</CardTitle>
+        <CardDescription>
+          Desktop can work with a native runtime or a discovered WSL
+          distribution. Setup runs inside the selected target.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Field>
+          <FieldLabel>Runtime target</FieldLabel>
+          <Select disabled={busy} value={selected} onValueChange={onSelect}>
+            <SelectTrigger className="w-full">
+              <SelectValue placeholder="Select a target" />
+            </SelectTrigger>
+            <SelectContent>
+              {targets.map((target) => (
+                <SelectItem key={target.target_id} value={target.target_id}>
+                  {target.name}
+                  {target.distribution ? " · " + target.distribution : ""}
+                  {" · " + target.state}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <FieldDescription>
+            The launcher persists only the selected opaque target ID. Runtime
+            credentials and session material are never stored in onboarding
+            state.
+          </FieldDescription>
+        </Field>
+        {!targets.length ? (
+          <Alert className="mt-4">
+            <AlertDescription>
+              No runtime target is discoverable yet. Make the CodeMCP runtime
+              available on this host, then restart or refresh Desktop.
+            </AlertDescription>
+          </Alert>
+        ) : null}
+      </CardContent>
+    </Card>
+  )
+}
+
+function SystemStep({
+  target,
+  components,
+}: {
+  target?: {
+    name: string
+    platform: string
+    arch: string
+    distribution?: string
+    state: string
+  }
+  components: SetupComponent[]
+}) {
+  const systemComponents = components.filter((component) =>
+    ["system", "installation", "migration"].includes(component.id)
+  )
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>System target</CardTitle>
+          <CardDescription>
+            Review the environment before provisioning the required runtime.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2">
+          <Summary label="Target" value={target?.name ?? "-"} />
+          <Summary label="Platform" value={target?.platform ?? "-"} />
+          <Summary label="Architecture" value={target?.arch ?? "-"} />
+          <Summary
+            label="Distribution"
+            value={target?.distribution || "Native"}
+          />
+        </CardContent>
+      </Card>
+      <ItemGroup className="gap-2">
+        {systemComponents.map((component) => (
+          <Item key={component.id} variant="outline">
+            <ItemMedia variant="icon">
+              {component.ready ? <Check /> : <Wrench />}
+            </ItemMedia>
+            <ItemContent>
+              <ItemTitle>{component.id}</ItemTitle>
+              <ItemDescription>
+                {component.detail || component.state}
+              </ItemDescription>
+            </ItemContent>
+            <Badge variant={component.ready ? "secondary" : "outline"}>
+              {component.ready ? "Ready" : component.state}
+            </Badge>
+          </Item>
+        ))}
+      </ItemGroup>
+    </div>
+  )
+}
+
+function ReviewCard({
+  icon: Icon,
+  title,
+  description,
+  skipped,
+}: {
+  icon: typeof Laptop
+  title: string
+  description: string
+  skipped: boolean
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex items-start gap-3">
+          <span className="flex size-10 items-center justify-center rounded-lg bg-muted">
+            <Icon className="size-5" />
+          </span>
+          <div>
+            <CardTitle>{title}</CardTitle>
+            <CardDescription className="mt-1">{description}</CardDescription>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent>
+        <Badge variant="outline">
+          {skipped ? "Skipped for now" : "Does not affect required readiness"}
+        </Badge>
+      </CardContent>
+    </Card>
+  )
+}
+
+function PreferencesStep() {
+  const { theme, setTheme } = useTheme()
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Desktop preferences</CardTitle>
+        <CardDescription>
+          Preferences are launcher-local UI state and can be changed later.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Field>
+          <FieldLabel>Appearance</FieldLabel>
+          <Select
+            value={theme}
+            onValueChange={(value) => {
+              if (value === "light" || value === "dark" || value === "system")
+                setTheme(value)
+            }}
+          >
+            <SelectTrigger className="w-full sm:w-56">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="system">System</SelectItem>
+              <SelectItem value="light">Light</SelectItem>
+              <SelectItem value="dark">Dark</SelectItem>
+            </SelectContent>
+          </Select>
+          <FieldDescription>
+            Appearance may use browser storage; setup/session secrets never do.
+          </FieldDescription>
+        </Field>
+      </CardContent>
+    </Card>
+  )
+}
+
+function FinishStep({
+  targetName,
+  ready,
+  requiredSteps,
+}: {
+  targetName: string
+  ready: boolean
+  requiredSteps: Array<{
+    id: string
+    title: string
+    ready: boolean
+    existing: boolean
+  }>
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Ready to enter Desktop</CardTitle>
+        <CardDescription>
+          Finish performs a fresh canonical verification of every required setup
+          step, then attaches Desktop to {targetName}.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <Alert variant={ready ? "default" : "destructive"}>
+          <AlertDescription>
+            {ready
+              ? "Required setup currently reports ready."
+              : "Required setup is incomplete. Return to Runtime and finish the required setup first."}
+          </AlertDescription>
+        </Alert>
+        <ItemGroup className="gap-2">
+          {requiredSteps.map((step) => (
+            <Item key={step.id} variant="muted">
+              <ItemContent>
+                <ItemTitle>{step.title}</ItemTitle>
+                <ItemDescription>
+                  {step.existing
+                    ? "Existing installation reused"
+                    : "Canonical setup"}
+                </ItemDescription>
+              </ItemContent>
+              <Badge variant={step.ready ? "secondary" : "outline"}>
+                {step.ready ? "Ready" : "Incomplete"}
+              </Badge>
+            </Item>
+          ))}
+        </ItemGroup>
+      </CardContent>
+    </Card>
+  )
+}
+
+function Summary({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg border bg-muted/20 p-3">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="mt-1 text-sm font-medium">{value}</div>
+    </div>
+  )
+}
+
+function MissingInventory() {
+  return (
+    <Alert variant="destructive">
+      <AlertDescription>
+        Required runtime setup inventory is unavailable for this target.
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+function isSkippablePresentationStep(step: OnboardingStepId) {
+  return step === "chatgpt" || step === "clients" || step === "preferences"
+}
+
+function presentationStepSkipped(skipped: string[], step: OnboardingStepId) {
+  return isSkippablePresentationStep(step) && skipped.includes(step)
+}

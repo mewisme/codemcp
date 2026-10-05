@@ -1,0 +1,181 @@
+import { render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it } from "vitest"
+
+import { ThemeProvider } from "@/components/theme-provider"
+
+import { DesktopApp } from "./app"
+import type { DesktopSetupClient } from "./setup/client"
+import type { LauncherOnboardingState, SetupInventory } from "./setup/types"
+
+describe("DesktopApp setup gate", () => {
+  it("shows first-run setup until onboarding is completed", async () => {
+    const client = setupClient(false)
+
+    renderDesktop(client)
+
+    expect(
+      await screen.findByText("Choose a runtime target")
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByLabelText("CodeMCP Desktop navigation")
+    ).not.toBeInTheDocument()
+  })
+
+  it("opens Settings Setup with the same canonical inventory after completion", async () => {
+    const client = setupClient(true)
+    const user = userEvent.setup()
+
+    renderDesktop(client)
+
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+
+    expect(
+      await screen.findByRole("heading", { name: "Setup" })
+    ).toBeInTheDocument()
+    expect(screen.getByText("CodeMCP runtime")).toBeInTheDocument()
+    expect(screen.getByText("Cloudflare Quick Tunnel")).toBeInTheDocument()
+  })
+})
+
+function renderDesktop(client: DesktopSetupClient) {
+  return render(
+    <ThemeProvider storageKey="codemcp-desktop-app-test-theme">
+      <DesktopApp client={client} />
+    </ThemeProvider>
+  )
+}
+
+function setupClient(completed: boolean): DesktopSetupClient {
+  const targetId = "target_0123456789abcdef"
+  const onboarding: LauncherOnboardingState = {
+    schema_version: 1,
+    completed_ui_steps: completed
+      ? [
+          "welcome",
+          "system",
+          "runtime",
+          "chatgpt",
+          "clients",
+          "integrations",
+          "preferences",
+          "finish",
+        ]
+      : [],
+    skipped_optional_ids: [],
+    selected_target_id: targetId,
+    last_step: completed ? "finish" : "welcome",
+    completed,
+    completion_version: completed ? 1 : 0,
+  }
+  const inventory: SetupInventory = {
+    target_id: targetId,
+    target_kind: "native_windows",
+    platform: "windows",
+    arch: "amd64",
+    config_root_id: targetId,
+    steps: [
+      {
+        id: "core.runtime",
+        title: "CodeMCP runtime",
+        importance: "required",
+        state: "ready",
+        configured: true,
+        ready: true,
+        existing: true,
+        prerequisites: [],
+        actions: ["verify"],
+        retryable: false,
+        idempotent: true,
+        requires_user_interaction: false,
+        components: [],
+        diagnostics: [],
+      },
+      {
+        id: "integration.cf-tunnel",
+        title: "Cloudflare Quick Tunnel",
+        importance: "optional",
+        state: "unconfigured",
+        configured: false,
+        ready: false,
+        existing: false,
+        prerequisites: ["core.runtime"],
+        actions: ["execute", "verify"],
+        retryable: false,
+        idempotent: true,
+        requires_user_interaction: false,
+        components: [],
+        diagnostics: [],
+      },
+    ],
+  }
+
+  return {
+    async targets() {
+      return {
+        targets: [
+          {
+            target_id: targetId,
+            kind: "native_windows",
+            name: "Native CodeMCP",
+            platform: "windows",
+            arch: "amd64",
+            protocol_version: 1,
+            config_root_id: targetId,
+            binary_installed: true,
+            configured: true,
+            running: true,
+            managed: true,
+            ownership_conflict: false,
+            state: "ready",
+            recovery: "none",
+            degraded: false,
+            lifecycle_operations: [],
+            readiness: [],
+            diagnostics: [],
+            selected: true,
+            active: true,
+          },
+        ],
+        issues: [],
+        selected: { kind: "native_windows", target_id: targetId },
+        active_target_id: targetId,
+        connection: {
+          phase: "connected",
+          target_id: targetId,
+          control_connected: true,
+          stream_connected: true,
+          reconnect_attempt: 0,
+          runtime_replacements: 0,
+        },
+        switch_generation: 1,
+      }
+    },
+    async inspect() {
+      return structuredClone(inventory)
+    },
+    async execute() {
+      throw new Error("not expected")
+    },
+    async verify() {
+      return {
+        target_id: targetId,
+        verification: {
+          step: structuredClone(inventory.steps[0]),
+          verified: true,
+        },
+      }
+    },
+    async readOnboarding() {
+      return structuredClone(onboarding)
+    },
+    async saveOnboarding(next) {
+      Object.assign(onboarding, next)
+      return structuredClone(onboarding)
+    },
+    async activateTarget() {
+      throw new Error("not expected")
+    },
+  }
+}

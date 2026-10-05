@@ -1,7 +1,7 @@
 use std::{env, process::Stdio, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use serde::Deserialize;
+use serde::{de::DeserializeOwned, Deserialize};
 use thiserror::Error;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
@@ -15,7 +15,8 @@ use crate::protocol::{
 
 use super::model::{
     RuntimeDiscovery, RuntimeTarget, RuntimeTargetDiscoveryIssue, RuntimeTargetKind,
-    RuntimeTargetLocator, RuntimeTargetState,
+    RuntimeTargetLocator, RuntimeTargetState, SetupExecutionResponse, SetupInventoryResponse,
+    SetupVerificationResponse,
 };
 
 const COMMAND_STDOUT_LIMIT: usize = 64 * 1024;
@@ -23,6 +24,9 @@ const COMMAND_STDERR_LIMIT: usize = 16 * 1024;
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
 const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(30);
 const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(5);
+const SETUP_INSPECT_TIMEOUT: Duration = Duration::from_secs(30);
+const SETUP_EXECUTE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const SETUP_VERIFY_TIMEOUT: Duration = Duration::from_secs(30);
 const WSL_LIST_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_WSL_DISTRIBUTIONS: usize = 128;
 
@@ -208,6 +212,23 @@ pub(crate) trait RuntimeLauncher: Send + Sync {
         locator: &RuntimeTargetLocator,
         target: &RuntimeTarget,
     ) -> Result<BootstrapMaterial, RuntimeLauncherError>;
+    async fn setup_inspect(
+        &self,
+        locator: &RuntimeTargetLocator,
+        target: &RuntimeTarget,
+    ) -> Result<SetupInventoryResponse, RuntimeLauncherError>;
+    async fn setup_execute(
+        &self,
+        locator: &RuntimeTargetLocator,
+        target: &RuntimeTarget,
+        step_id: &str,
+    ) -> Result<SetupExecutionResponse, RuntimeLauncherError>;
+    async fn setup_verify(
+        &self,
+        locator: &RuntimeTargetLocator,
+        target: &RuntimeTarget,
+        step_id: &str,
+    ) -> Result<SetupVerificationResponse, RuntimeLauncherError>;
 }
 
 pub(crate) struct CommandRuntimeLauncher {
@@ -296,6 +317,18 @@ impl CommandRuntimeLauncher {
                     .await
             }
         }
+    }
+
+    async fn run_setup<T: DeserializeOwned>(
+        &self,
+        locator: &RuntimeTargetLocator,
+        args: &[&str],
+        deadline: Duration,
+    ) -> Result<T, RuntimeLauncherError> {
+        let output = self.run_desktop(locator, args, deadline).await?;
+        let response: T = serde_json::from_slice(&output.stdout)
+            .map_err(|_| RuntimeLauncherError::InvalidOutput)?;
+        Ok(response)
     }
 }
 
@@ -430,6 +463,101 @@ impl RuntimeLauncher for CommandRuntimeLauncher {
             ticket,
         })
     }
+
+    async fn setup_inspect(
+        &self,
+        locator: &RuntimeTargetLocator,
+        target: &RuntimeTarget,
+    ) -> Result<SetupInventoryResponse, RuntimeLauncherError> {
+        let response: SetupInventoryResponse = self
+            .run_setup(
+                locator,
+                &["_desktop", "setup", "inspect"],
+                SETUP_INSPECT_TIMEOUT,
+            )
+            .await?;
+        validate_setup_response_target(&response.target_id, target)?;
+        Ok(response)
+    }
+
+    async fn setup_execute(
+        &self,
+        locator: &RuntimeTargetLocator,
+        target: &RuntimeTarget,
+        step_id: &str,
+    ) -> Result<SetupExecutionResponse, RuntimeLauncherError> {
+        validate_setup_step_id(step_id)?;
+        let response: SetupExecutionResponse = self
+            .run_setup(
+                locator,
+                &[
+                    "_desktop",
+                    "setup",
+                    "execute",
+                    "--target-id",
+                    target.target_id.as_str(),
+                    "--step-id",
+                    step_id,
+                ],
+                SETUP_EXECUTE_TIMEOUT,
+            )
+            .await?;
+        validate_setup_response_target(&response.target_id, target)?;
+        Ok(response)
+    }
+
+    async fn setup_verify(
+        &self,
+        locator: &RuntimeTargetLocator,
+        target: &RuntimeTarget,
+        step_id: &str,
+    ) -> Result<SetupVerificationResponse, RuntimeLauncherError> {
+        validate_setup_step_id(step_id)?;
+        let response: SetupVerificationResponse = self
+            .run_setup(
+                locator,
+                &[
+                    "_desktop",
+                    "setup",
+                    "verify",
+                    "--target-id",
+                    target.target_id.as_str(),
+                    "--step-id",
+                    step_id,
+                ],
+                SETUP_VERIFY_TIMEOUT,
+            )
+            .await?;
+        validate_setup_response_target(&response.target_id, target)?;
+        Ok(response)
+    }
+}
+
+fn validate_setup_response_target(
+    target_id: &str,
+    expected: &RuntimeTarget,
+) -> Result<(), RuntimeLauncherError> {
+    if target_id != expected.target_id {
+        return Err(RuntimeLauncherError::Contract(
+            "setup response target identity changed".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_setup_step_id(step_id: &str) -> Result<(), RuntimeLauncherError> {
+    if step_id != step_id.trim()
+        || step_id.is_empty()
+        || step_id.len() > 128
+        || !step_id.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'-')
+        })
+    {
+        return Err(RuntimeLauncherError::Contract(
+            "setup step identity is invalid".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) struct TargetBootstrapProvider {

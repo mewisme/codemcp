@@ -10,7 +10,12 @@ pub fn run() {
             native::desktop_runtime_switch,
             native::desktop_runtime_start,
             native::desktop_runtime_retry,
-            native::desktop_runtime_invoke
+            native::desktop_runtime_invoke,
+            native::desktop_setup_inspect,
+            native::desktop_setup_execute,
+            native::desktop_setup_verify,
+            native::desktop_onboarding_state,
+            native::desktop_onboarding_save
         ])
         .setup(native::setup)
         .run(tauri::generate_context!())

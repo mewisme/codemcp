@@ -4,5 +4,8 @@ mod model;
 mod persistence;
 
 pub use manager::RuntimeTargetManager;
-pub use model::{RuntimeSwitchResult, RuntimeTargetsSnapshot};
-pub use persistence::LauncherPreferencesStore;
+pub use model::{
+    RuntimeSwitchResult, RuntimeTargetsSnapshot, SetupExecutionResponse, SetupInventoryResponse,
+    SetupVerificationResponse,
+};
+pub use persistence::{LauncherOnboardingState, LauncherPreferencesStore};

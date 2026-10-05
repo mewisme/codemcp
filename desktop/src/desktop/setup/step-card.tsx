@@ -1,0 +1,206 @@
+import {
+  AlertCircle,
+  CheckCircle2,
+  CircleDashed,
+  RefreshCw,
+  Wrench,
+} from "lucide-react"
+
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item"
+
+import type { SetupProgress, SetupStep } from "./types"
+
+export function SetupStepCard({
+  step,
+  skipped = false,
+  busy = "",
+  progress = [],
+  onExecute,
+  onVerify,
+  onSkip,
+}: {
+  step: SetupStep
+  skipped?: boolean
+  busy?: string
+  progress?: SetupProgress[]
+  onExecute?: (stepId: string) => void
+  onVerify?: (stepId: string) => void
+  onSkip?: (stepId: string) => void
+}) {
+  const executing = busy === step.id
+  const verifying = busy === "verify:" + step.id
+  const canExecute = step.actions.includes("execute") && !step.ready
+  const canVerify = step.actions.includes("verify")
+  const canSkip = step.importance !== "required" && !step.ready && !skipped
+
+  return (
+    <Card data-setup-step={step.id}>
+      <CardHeader>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <CardTitle className="flex items-center gap-2">
+              <StepIcon state={step.state} />
+              {step.title}
+            </CardTitle>
+            <CardDescription>
+              {step.importance === "required"
+                ? "Required for Desktop to continue."
+                : step.importance === "recommended"
+                  ? "Recommended. You can return to this later."
+                  : "Optional. This does not block Desktop."}
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge
+              variant={step.importance === "required" ? "secondary" : "outline"}
+            >
+              {step.importance}
+            </Badge>
+            <StateBadge step={step} />
+            {step.existing ? <Badge variant="outline">Existing</Badge> : null}
+            {skipped ? <Badge variant="outline">Skipped for now</Badge> : null}
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {step.components.length ? (
+          <ItemGroup className="gap-2">
+            {step.components.map((component) => (
+              <Item key={component.id} size="sm" variant="muted">
+                <ItemMedia variant="icon">
+                  {component.ready ? <CheckCircle2 /> : <CircleDashed />}
+                </ItemMedia>
+                <ItemContent>
+                  <ItemTitle>{componentTitle(component.id)}</ItemTitle>
+                  <ItemDescription>
+                    {component.detail || canonicalStateLabel(component.state)}
+                  </ItemDescription>
+                </ItemContent>
+                <Badge variant={component.ready ? "secondary" : "outline"}>
+                  {component.ready
+                    ? "Ready"
+                    : canonicalStateLabel(component.state)}
+                </Badge>
+              </Item>
+            ))}
+          </ItemGroup>
+        ) : null}
+
+        {step.diagnostics.map((diagnostic) => (
+          <Alert
+            key={diagnostic.code + diagnostic.message}
+            variant={step.state === "failed" ? "destructive" : "default"}
+          >
+            <AlertCircle />
+            <AlertTitle>{diagnostic.code}</AlertTitle>
+            <AlertDescription>{diagnostic.message}</AlertDescription>
+          </Alert>
+        ))}
+
+        {progress.length ? (
+          <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
+            <div className="text-xs font-medium text-muted-foreground">
+              Latest setup progress
+            </div>
+            {progress.map((item) => (
+              <div
+                key={item.sequence}
+                className="flex items-start justify-between gap-3 text-sm"
+              >
+                <span>{item.message || item.phase}</span>
+                <Badge variant="outline">{item.state}</Badge>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap justify-end gap-2">
+          {canSkip && onSkip ? (
+            <Button
+              disabled={executing || verifying}
+              size="sm"
+              variant="ghost"
+              onClick={() => onSkip(step.id)}
+            >
+              Skip for now
+            </Button>
+          ) : null}
+          {canVerify && onVerify ? (
+            <Button
+              disabled={executing || verifying}
+              size="sm"
+              variant="outline"
+              onClick={() => onVerify(step.id)}
+            >
+              <RefreshCw className={verifying ? "animate-spin" : ""} />
+              Verify
+            </Button>
+          ) : null}
+          {canExecute && onExecute ? (
+            <Button
+              disabled={executing || verifying}
+              size="sm"
+              onClick={() => onExecute(step.id)}
+            >
+              <Wrench className={executing ? "animate-pulse" : ""} />
+              {step.retryable && step.state === "failed" ? "Retry" : "Set up"}
+            </Button>
+          ) : null}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function StateBadge({ step }: { step: SetupStep }) {
+  if (step.ready) return <Badge variant="secondary">Ready</Badge>
+  if (step.state === "failed")
+    return <Badge variant="destructive">Failed</Badge>
+  return <Badge variant="outline">{canonicalStateLabel(step.state)}</Badge>
+}
+
+function StepIcon({ state }: { state: SetupStep["state"] }) {
+  if (state === "ready") return <CheckCircle2 className="size-4" />
+  if (state === "failed") return <AlertCircle className="size-4" />
+  return <CircleDashed className="size-4" />
+}
+
+function canonicalStateLabel(state: SetupStep["state"]) {
+  switch (state) {
+    case "needs_action":
+      return "Needs action"
+    case "unconfigured":
+      return "Not configured"
+    case "unavailable":
+      return "Unavailable"
+    case "failed":
+      return "Failed"
+    case "ready":
+      return "Ready"
+  }
+}
+
+function componentTitle(id: string) {
+  return id
+    .split(/[._-]/)
+    .filter(Boolean)
+    .map((part) => part[0]?.toUpperCase() + part.slice(1))
+    .join(" ")
+}

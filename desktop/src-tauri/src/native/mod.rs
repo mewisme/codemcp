@@ -13,7 +13,10 @@ use tauri::{
 
 use crate::protocol::ConnectionSnapshot;
 
-use self::runtime::{RuntimeSwitchResult, RuntimeTargetsSnapshot};
+use self::runtime::{
+    LauncherOnboardingState, RuntimeSwitchResult, RuntimeTargetsSnapshot, SetupExecutionResponse,
+    SetupInventoryResponse, SetupVerificationResponse,
+};
 use self::{state::NativeState, websurface::TauriChildWebviewAdapter};
 
 const MAIN_WINDOW_LABEL: &str = "main";
@@ -66,6 +69,51 @@ pub async fn desktop_runtime_invoke(
         .runtime_targets()
         .invoke_operation(&operation, input, confirmed)
         .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_setup_inspect(
+    state: State<'_, NativeState>,
+    target_id: String,
+) -> Result<SetupInventoryResponse, String> {
+    state.runtime_targets().inspect_setup(&target_id).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_setup_execute(
+    state: State<'_, NativeState>,
+    target_id: String,
+    step_id: String,
+) -> Result<SetupExecutionResponse, String> {
+    state
+        .runtime_targets()
+        .execute_setup(&target_id, &step_id)
+        .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_setup_verify(
+    state: State<'_, NativeState>,
+    target_id: String,
+    step_id: String,
+) -> Result<SetupVerificationResponse, String> {
+    state
+        .runtime_targets()
+        .verify_setup(&target_id, &step_id)
+        .await
+}
+
+#[tauri::command]
+pub fn desktop_onboarding_state(state: State<'_, NativeState>) -> LauncherOnboardingState {
+    state.runtime_targets().onboarding_state()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn desktop_onboarding_save(
+    state: State<'_, NativeState>,
+    onboarding: LauncherOnboardingState,
+) -> Result<LauncherOnboardingState, String> {
+    state.runtime_targets().save_onboarding_state(onboarding)
 }
 
 pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {

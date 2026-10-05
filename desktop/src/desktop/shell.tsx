@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react"
+import type { CSSProperties, ReactNode } from "react"
 import {
   Activity,
   Bot,
@@ -23,6 +23,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import {
   Sidebar,
@@ -42,7 +43,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 
 const primaryNavigation = [
   { label: "Home", icon: House },
-  { label: "OpenAI", icon: Sparkles, active: true },
+  { label: "OpenAI", icon: Sparkles },
   { label: "Workspaces", icon: FolderKanban },
   { label: "Agents", icon: Bot },
 ]
@@ -67,6 +68,7 @@ function NavigationGroup({
     label: string
     icon: typeof House
     active?: boolean
+    onSelect?: () => void
   }>
 }) {
   return (
@@ -79,6 +81,7 @@ function NavigationGroup({
               <SidebarMenuButton
                 isActive={item.active}
                 aria-current={item.active ? "page" : undefined}
+                onClick={item.onSelect}
               >
                 <item.icon />
                 <span>{item.label}</span>
@@ -121,7 +124,28 @@ function DesktopThemeToggle() {
   )
 }
 
-export function DesktopProbeShell() {
+export function DesktopProbeShell({
+  setupActive = false,
+  setupContent,
+  onOpenSetup,
+  onOpenWorkspace,
+}: {
+  setupActive?: boolean
+  setupContent?: ReactNode
+  onOpenSetup?: () => void
+  onOpenWorkspace?: () => void
+}) {
+  const workspaceItems = primaryNavigation.map((item) => ({
+    ...item,
+    active: item.label === "OpenAI" && !setupActive,
+    onSelect: item.label === "OpenAI" ? onOpenWorkspace : undefined,
+  }))
+  const systemItems = secondaryNavigation.map((item) => ({
+    ...item,
+    active: item.label === "Settings" && setupActive,
+    onSelect: item.label === "Settings" ? onOpenSetup : undefined,
+  }))
+
   return (
     <SidebarProvider
       defaultOpen
@@ -155,8 +179,8 @@ export function DesktopProbeShell() {
         </SidebarHeader>
 
         <SidebarContent>
-          <NavigationGroup label="Workspace" items={primaryNavigation} />
-          <NavigationGroup label="System" items={secondaryNavigation} />
+          <NavigationGroup label="Workspace" items={workspaceItems} />
+          <NavigationGroup label="System" items={systemItems} />
         </SidebarContent>
 
         <SidebarFooter className="border-t border-sidebar-border p-2">
@@ -180,7 +204,7 @@ export function DesktopProbeShell() {
         </SidebarFooter>
       </Sidebar>
 
-      <SidebarInset className="w-0 min-h-0 min-w-0 flex-1 overflow-hidden">
+      <SidebarInset className="min-h-0 w-0 min-w-0 flex-1 overflow-hidden">
         <header className="flex h-[68px] shrink-0 items-center gap-3 border-b bg-background px-4">
           <div className="flex min-w-0 items-center gap-3">
             <Breadcrumb>
@@ -190,7 +214,9 @@ export function DesktopProbeShell() {
                 </BreadcrumbItem>
                 <BreadcrumbSeparator className="hidden sm:list-item" />
                 <BreadcrumbItem>
-                  <BreadcrumbPage>OpenAI Workspace</BreadcrumbPage>
+                  <BreadcrumbPage>
+                    {setupActive ? "Settings / Setup" : "OpenAI Workspace"}
+                  </BreadcrumbPage>
                 </BreadcrumbItem>
               </BreadcrumbList>
             </Breadcrumb>
@@ -205,23 +231,32 @@ export function DesktopProbeShell() {
           </div>
         </header>
 
-        <section
-          className="native-surface-stage relative min-h-0 flex-1 bg-muted/20"
-          aria-label="Native WebView surface region"
-        >
-          <div
-            className="pointer-events-none absolute inset-3 grid gap-3"
-            aria-hidden="true"
+        {setupActive ? (
+          <ScrollArea
+            className="min-h-0 flex-1 bg-muted/20"
+            aria-label="Desktop setup settings"
           >
-            <div className="grid grid-cols-[minmax(0,1fr)_minmax(17.5rem,34%)] gap-3">
-              <div className="rounded-lg border border-dashed bg-background/50" />
-              <div className="grid grid-rows-2 gap-3">
+            <div className="p-4 sm:p-6">{setupContent}</div>
+          </ScrollArea>
+        ) : (
+          <section
+            className="native-surface-stage relative min-h-0 flex-1 bg-muted/20"
+            aria-label="Native WebView surface region"
+          >
+            <div
+              className="pointer-events-none absolute inset-3 grid gap-3"
+              aria-hidden="true"
+            >
+              <div className="grid grid-cols-[minmax(0,1fr)_minmax(17.5rem,34%)] gap-3">
                 <div className="rounded-lg border border-dashed bg-background/50" />
-                <div className="rounded-lg border border-dashed bg-background/50" />
+                <div className="grid grid-rows-2 gap-3">
+                  <div className="rounded-lg border border-dashed bg-background/50" />
+                  <div className="rounded-lg border border-dashed bg-background/50" />
+                </div>
               </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
       </SidebarInset>
     </SidebarProvider>
   )
