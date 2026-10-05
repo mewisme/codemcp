@@ -328,6 +328,7 @@ workspace access add | operation:workspace.access.add
 workspace access list | operation:workspace.access.list
 workspace access remove | operation:workspace.access.remove
 workspace access | namespace
+workspace clean | operation:workspace.unregister:accepted-path
 workspace container add | operation:workspace.container.add
 workspace container create | operation:workspace.container.create
 workspace container delete | operation:workspace.container.delete

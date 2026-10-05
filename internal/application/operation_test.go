@@ -295,3 +295,37 @@ func TestWorkspacePurgeRequiresConfirmationAndLeavesProjectFiles(t *testing.T) {
 		t.Fatalf("project file data=%q err=%v", data, err)
 	}
 }
+
+func TestWorkspaceCleanReconcilesOnceForBulkRemoval(t *testing.T) {
+	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
+	var reconciles atomic.Int32
+	service := NewWorkspaceService(manager, func(context.Context) error {
+		reconciles.Add(1)
+		return nil
+	})
+	firstRoot := t.TempDir()
+	secondRoot := t.TempDir()
+	if _, err := service.Register(t.Context(), firstRoot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Register(t.Context(), secondRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(firstRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(secondRoot); err != nil {
+		t.Fatal(err)
+	}
+	before := reconciles.Load()
+	result, err := service.Clean(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Value) != 2 {
+		t.Fatalf("removed=%#v", result.Value)
+	}
+	if reconciles.Load() != before+1 {
+		t.Fatalf("reconciles=%d want %d", reconciles.Load(), before+1)
+	}
+}

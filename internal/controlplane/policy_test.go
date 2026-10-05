@@ -22,7 +22,7 @@ func TestReadOnlyCommandPolicy(t *testing.T) {
 	for _, args := range [][]string{
 		{"config", "set", "permissions.allow_dirs", "/tmp"}, {"config", "export", "backup.json"}, {"config", "import", "backup.json"},
 		{"cfg", "set", "permissions.allow_dirs", "/tmp"}, {"ws", "register", "."},
-		{"auth", "mcp", "create"}, {"workspace", "register", "."}, {"workspace", "access", "add", "ws_test", "/tmp"},
+		{"auth", "mcp", "create"}, {"workspace", "register", "."}, {"workspace", "clean"}, {"workspace", "clear"}, {"workspace", "access", "add", "ws_test", "/tmp"},
 		{"request", "approve", "req_test"}, {"request", "deny", "req_test"}, {"request", "grant", "revoke", "req_test"}, {"req", "accept", "req_test"}, {"req", "allow", "req_test"}, {"req", "reject", "req_test"},
 		{"upstream", "server", "add", "server"}, {"tunnel", "enable"}, {"upgrade"}, {"update"}, {"serve"}, {},
 	} {
@@ -34,7 +34,7 @@ func TestReadOnlyCommandPolicy(t *testing.T) {
 
 func TestApprovalEligibleCommandPolicy(t *testing.T) {
 	for _, args := range [][]string{
-		{"upgrade"}, {"update"}, {"install"}, {"config", "set", "http.mcp.port", "41001"}, {"workspace", "access", "add", "ws_test", "/tmp"},
+		{"upgrade"}, {"update"}, {"install"}, {"config", "set", "http.mcp.port", "41001"}, {"workspace", "clean"}, {"workspace", "clear"}, {"workspace", "access", "add", "ws_test", "/tmp"},
 	} {
 		if !ApprovalEligibleArgs(args) {
 			t.Fatalf("approval-eligible command denied: %#v -> %q", args, PathFromArgs(args))

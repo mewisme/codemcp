@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"go.mewis.me/codemcp/internal/oslock"
@@ -91,6 +92,142 @@ func (m *Manager) Unregister(id string) error {
 	}
 	span.EndMessage("Workspace unregistered", tracepkg.String("canonical_workspace_id", canonical), tracepkg.String("root", item.Path), tracepkg.Int("containers_updated", len(previousContainers)), tracepkg.Int("aliases_removed", len(removedAliases)), tracepkg.Bool("project_files_removed", false), tracepkg.Bool("local_state_removed", false))
 	return nil
+}
+
+// PruneStatErrors unregisters every workspace whose registered root currently
+// fails os.Stat. It intentionally does not use Workspace.Available because that
+// state also covers identity, protected-path, and local-state validation errors.
+func (m *Manager) PruneStatErrors() ([]Workspace, error) {
+	span := tracepkg.StartObserver(m.trace, "WORKSPACE", "workspace.registry.clean", "Cleaning workspace registry")
+	m.runtimeMu.Lock()
+	defer m.runtimeMu.Unlock()
+
+	mutation, err := m.beginRegistryMutation()
+	if err != nil {
+		span.FailMessage("Workspace registry cleanup failed", err)
+		return nil, err
+	}
+	defer mutation.Release()
+
+	m.mu.RLock()
+	registered := make([]Workspace, 0, len(m.items))
+	for _, item := range m.items {
+		registered = append(registered, item)
+	}
+	m.mu.RUnlock()
+	sort.Slice(registered, func(i, j int) bool { return registered[i].ID < registered[j].ID })
+
+	candidates := make([]Workspace, 0)
+	statErrors := make(map[string]string)
+	for _, item := range registered {
+		if _, statErr := os.Stat(item.Path); statErr == nil {
+			continue
+		} else {
+			candidates = append(candidates, item)
+			statErrors[item.ID] = statErr.Error()
+		}
+	}
+	if len(candidates) == 0 {
+		span.EndMessage("Workspace registry already clean", tracepkg.Int("workspaces_removed", 0))
+		return []Workspace{}, nil
+	}
+
+	// Validate every candidate before changing registry state so cleanup is
+	// all-or-nothing when a runtime still owns or locks one of the roots.
+	for _, item := range candidates {
+		if err := m.validateOwnedWorkspaceBeforeMutation(item.ID); err != nil {
+			span.FailMessage("Workspace registry cleanup failed", err, tracepkg.String("workspace_id", item.ID))
+			return nil, err
+		}
+		m.mu.RLock()
+		active := m.runtime != nil && m.runtime.active
+		owned := active && m.runtime.locks[item.ID] != nil
+		m.mu.RUnlock()
+		if !owned {
+			if err := probeWorkspaceRuntimeLock(item); err != nil {
+				span.FailMessage("Workspace registry cleanup failed", err, tracepkg.String("workspace_id", item.ID))
+				return nil, err
+			}
+		}
+	}
+
+	removedIDs := make(map[string]struct{}, len(candidates))
+	for _, item := range candidates {
+		removedIDs[item.ID] = struct{}{}
+	}
+
+	m.mu.Lock()
+	previousContainers := make(map[string]WorkspaceContainer)
+	for _, item := range candidates {
+		delete(m.items, item.ID)
+	}
+	for containerID, container := range m.containers {
+		updated := make([]string, 0, len(container.WorkspaceIDs))
+		changed := false
+		for _, workspaceID := range container.WorkspaceIDs {
+			if _, remove := removedIDs[workspaceID]; remove {
+				changed = true
+				continue
+			}
+			updated = append(updated, workspaceID)
+		}
+		if !changed {
+			continue
+		}
+		previousContainers[containerID] = WorkspaceContainer{
+			ID:           container.ID,
+			Name:         container.Name,
+			WorkspaceIDs: append([]string(nil), container.WorkspaceIDs...),
+		}
+		container.WorkspaceIDs = append([]string(nil), updated...)
+		m.containers[containerID] = container
+	}
+	removedAliases := map[string]string{}
+	for alias, target := range m.aliases {
+		if _, remove := removedIDs[target]; !remove {
+			continue
+		}
+		removedAliases[alias] = target
+		delete(m.aliases, alias)
+	}
+	if err := m.saveLocked(); err != nil {
+		for _, item := range candidates {
+			m.items[item.ID] = item
+		}
+		for containerID, container := range previousContainers {
+			m.containers[containerID] = container
+		}
+		for alias, target := range removedAliases {
+			m.aliases[alias] = target
+		}
+		m.mu.Unlock()
+		span.FailMessage("Workspace registry cleanup failed", err, tracepkg.Int("workspaces_selected", len(candidates)))
+		return nil, err
+	}
+
+	released := make([]*oslock.Lock, 0)
+	if m.runtime != nil && m.runtime.active {
+		for _, item := range candidates {
+			if lock := m.runtime.locks[item.ID]; lock != nil {
+				released = append(released, lock)
+				delete(m.runtime.locks, item.ID)
+				delete(m.runtime.roots, item.ID)
+			}
+		}
+	}
+	m.mu.Unlock()
+
+	for _, lock := range released {
+		if err := lock.Release(); err != nil {
+			span.FailMessage("Workspace registry cleaned but runtime lock release failed", err, tracepkg.Int("workspaces_removed", len(candidates)))
+			return nil, err
+		}
+	}
+	span.EndMessage("Workspace registry cleaned", tracepkg.Int("workspaces_removed", len(candidates)), tracepkg.Int("containers_updated", len(previousContainers)), tracepkg.Int("aliases_removed", len(removedAliases)))
+	for index := range candidates {
+		candidates[index].Error = statErrors[candidates[index].ID]
+	}
+	return candidates, nil
 }
 
 func (m *Manager) DeleteState(target string) (Workspace, error) {

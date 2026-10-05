@@ -27,6 +27,7 @@ func workspaceCommand() *cobra.Command {
 		workspaceContextCommand(),
 		workspaceDoctorCommand(),
 		workspaceRelocateCommand(),
+		workspaceCleanCommand(),
 		workspaceUnregisterCommand(),
 		workspacePurgeCommand(),
 		workspaceAccessCommand(),
@@ -578,6 +579,42 @@ func workspaceUnregisterCommand() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func workspaceCleanCommand() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "clean",
+		Short: "Unregister workspace roots that currently fail filesystem stat",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			result, err := workspaceServiceForCommand(cmd).Clean(cmd.Context())
+			if err != nil {
+				return err
+			}
+			items := result.Value
+			if asJSON {
+				return writeResultJSON(cmd, items)
+			}
+			presenter := commandPresenter(cmd)
+			if len(items) == 0 {
+				presenter.StateSection(presentation.StatusInactive, "No workspace roots with stat errors")
+				return nil
+			}
+			presenter.Section(fmt.Sprintf("Workspace registry cleaned · %d", len(items)))
+			for index, item := range items {
+				presenter.SubsectionItem(item.ID, index == len(items)-1)
+				fields := []presentation.Field{{Label: "root", Value: item.Path}}
+				if item.Error != "" {
+					fields = append(fields, presentation.Field{Label: "error", Value: item.Error})
+				}
+				presenter.NestedFields(fields...)
+			}
+			return nil
+		},
+	}
+	addJSONResultFlag(cmd, &asJSON)
+	return cmd
 }
 
 func workspacePurgeCommand() *cobra.Command {

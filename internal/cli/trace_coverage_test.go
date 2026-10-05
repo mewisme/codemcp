@@ -169,6 +169,7 @@ func commandTraceContracts() map[string]commandTraceContract {
 	add(commandTraceInstrumented, []string{"update.release.resolve.completed"}, "upgrade check")
 	add(commandTraceInstrumented, []string{"workspace.register.completed", "workspace.registry.persist.completed"}, "workspace register")
 	add(commandTraceInstrumented, []string{"workspace.relocate.completed", "workspace.registry.persist.completed"}, "workspace relocate")
+	add(commandTraceInstrumented, []string{"workspace.unregister.completed"}, "workspace clean")
 	add(commandTraceInstrumented, []string{"workspace.unregister.completed", "workspace.registry.persist.completed"}, "workspace unregister")
 	add(commandTraceInstrumented, []string{"workspace.delete-state.completed"}, "workspace purge")
 	add(commandTraceInstrumented, []string{"workspace.registry.load.completed"}, "workspace list", "workspace show", "workspace doctor", "workspace access list", "workspace container list", "workspace container show")

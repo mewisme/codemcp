@@ -48,6 +48,52 @@ func TestWorkspaceListDefaultsToPlainAndSupportsJSON(t *testing.T) {
 	}
 }
 
+func TestWorkspaceCleanAndClearAliasRemoveOnlyMissingRoots(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "config")
+	validRoot := t.TempDir()
+	missingRoot := t.TempDir()
+	brokenStateRoot := t.TempDir()
+	_ = executeRequestCommand(t, root, []string{"workspace", "register", validRoot})
+	_ = executeRequestCommand(t, root, []string{"workspace", "register", missingRoot})
+	_ = executeRequestCommand(t, root, []string{"workspace", "register", brokenStateRoot})
+	if err := os.RemoveAll(missingRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(brokenStateRoot, workspace.LocalDirName)); err != nil {
+		t.Fatal(err)
+	}
+
+	cleaned := executeRequestCommand(t, root, []string{"workspace", "clear", "--json"})
+	var removed []application.WorkspaceView
+	if err := json.Unmarshal([]byte(strings.TrimSpace(cleaned)), &removed); err != nil {
+		t.Fatalf("clean json=%q err=%v", cleaned, err)
+	}
+	if len(removed) != 1 || removed[0].Path != missingRoot {
+		t.Fatalf("removed=%#v want missing root %q", removed, missingRoot)
+	}
+
+	listed := executeRequestCommand(t, root, []string{"workspace", "list", "--json"})
+	var remaining []application.WorkspaceView
+	if err := json.Unmarshal([]byte(strings.TrimSpace(listed)), &remaining); err != nil {
+		t.Fatalf("list json=%q err=%v", listed, err)
+	}
+	if len(remaining) != 2 {
+		t.Fatalf("remaining=%#v want valid and existing-root state-error workspaces", remaining)
+	}
+	remainingPaths := map[string]bool{}
+	for _, item := range remaining {
+		remainingPaths[item.Path] = true
+	}
+	if !remainingPaths[validRoot] || !remainingPaths[brokenStateRoot] {
+		t.Fatalf("remaining=%#v want roots %q and %q", remaining, validRoot, brokenStateRoot)
+	}
+
+	plain := executeRequestCommand(t, root, []string{"workspace", "clean"})
+	if !strings.Contains(plain, "No workspace roots with stat errors") {
+		t.Fatalf("plain=%q", plain)
+	}
+}
+
 func TestWorkspaceListAndShowReportTrackedLocalCMState(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "config")
 	workspaceRoot := t.TempDir()

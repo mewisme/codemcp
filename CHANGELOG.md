@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `workspace clean` with `workspace clear` alias to atomically unregister every workspace whose registered root currently fails filesystem `stat`, while preserving project files, local `.cm` state, valid roots, and workspaces that are unavailable only because of identity or local-state validation errors.
 - Added default-on `attribution.commit` and `attribution.pull_request` settings. Commits created through CodeMCP append a deduplicated `Co-authored-by: CodeMCP <verified-email>` trailer when commit attribution is enabled and the build contains the verified attribution email. Official releases inject that email at build time, while source and developer builds remain attribution-free by default.
 - Added the versioned Desktop runtime protocol contract with bounded control/stream envelopes, opaque runtime/session/target/surface identities, redacted bootstrap/session credentials, structured errors, and launcher host capability advertisement.
 - Added ephemeral authenticated Desktop runtime sessions with single-use bootstrap tickets, runtime/run/target-bound session credentials, independent control and stream attachment, bounded request cancellation/timeouts, stale-runtime invalidation, heartbeat cleanup, and an in-memory Go reference client for bidirectional protocol verification.

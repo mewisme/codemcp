@@ -55,6 +55,7 @@ type WorkspaceOperations interface {
 	AccessList(context.Context, string) (Result[[]string], error)
 	Register(context.Context, string) (Result[WorkspaceView], error)
 	Relocate(context.Context, WorkspaceRelocateRequest) (Result[WorkspaceRelocation], error)
+	Clean(context.Context) (Result[[]WorkspaceView], error)
 	Unregister(context.Context, string) (Result[WorkspaceView], error)
 	Purge(context.Context, string, bool) (Result[WorkspaceView], error)
 	AddAllowDir(context.Context, string, string) (Result[WorkspaceView], error)
@@ -230,6 +231,24 @@ func WorkspaceRelocationConflictOf(err error) (WorkspaceRelocationConflict, bool
 		DestinationRoot: duplicate.DestinationRoot,
 		Resolutions:     duplicate.Resolutions(),
 	}, true
+}
+
+func (service *WorkspaceService) Clean(ctx context.Context) (Result[[]WorkspaceView], error) {
+	return runOperation(ctx, "WORKSPACE", capability.WorkspaceUnregister, "Cleaning workspace registry", nil, func() ([]WorkspaceView, error) {
+		if err := service.require(capability.WorkspaceUnregister); err != nil {
+			return nil, err
+		}
+		values, err := service.manager.PruneStatErrors()
+		if err != nil {
+			return nil, classifyWorkspaceError(capability.WorkspaceUnregister, err)
+		}
+		if len(values) > 0 {
+			if err := service.reconcileOnce(ctx, capability.WorkspaceUnregister); err != nil {
+				return nil, err
+			}
+		}
+		return workspaceViews(values), nil
+	})
 }
 
 func (service *WorkspaceService) Unregister(ctx context.Context, id string) (Result[WorkspaceView], error) {

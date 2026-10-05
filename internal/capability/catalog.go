@@ -289,7 +289,7 @@ func buildSpecs() []Spec {
 		operatorQuery(WorkspaceList, "workspace list"),
 		operatorQuery(WorkspaceShow, "workspace show", "workspace doctor"),
 		operatorMutation(WorkspaceRelocate, "workspace relocate", RiskState, false),
-		operatorMutation(WorkspaceUnregister, "workspace unregister", RiskState, false),
+		operatorMutation(WorkspaceUnregister, "workspace unregister", RiskState, false, "workspace clean", "workspace clear"),
 		operatorDeleteRequired(WorkspacePurge, "workspace purge", false),
 		operatorRuntime(MCPStdio, "mcp stdio", false),
 		operatorRuntime(MCPHTTP, "mcp http", true),

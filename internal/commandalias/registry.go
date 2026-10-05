@@ -109,6 +109,7 @@ var registry = map[string][]Definition{
 		{Command: "status", Aliases: []string{"st"}},
 	},
 	"workspace": {
+		{Command: "clean", Aliases: []string{"clear"}},
 		{Command: "container", Aliases: []string{"ctr"}},
 		{Command: "list", Aliases: []string{"ls"}},
 		{Command: "relocate", Aliases: []string{"move"}},
