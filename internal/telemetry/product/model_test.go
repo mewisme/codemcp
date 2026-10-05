@@ -101,3 +101,18 @@ func TestEventValidationRejectsUnboundedAndArbitraryValues(t *testing.T) {
 		t.Fatal("oversized serialized batch accepted")
 	}
 }
+
+func TestDesktopInterfaceIsCanonicalTelemetryVocabulary(t *testing.T) {
+	client := ClientFields{AnonymousID: "123e4567-e89b-12d3-a456-426614174000"}
+	event, err := NewEvent(EventOperationCompleted, client, EventFields{
+		Interface: InterfaceDesktop,
+		Command:   "workspace.list",
+		Feature:   "workspace.list",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Interface != InterfaceDesktop {
+		t.Fatalf("interface=%q", event.Interface)
+	}
+}

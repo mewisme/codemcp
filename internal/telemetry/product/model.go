@@ -38,6 +38,7 @@ const (
 	InterfaceTUI      Interface = "tui"
 	InterfaceAdmin    Interface = "admin"
 	InterfaceTelegram Interface = "telegram"
+	InterfaceDesktop  Interface = "desktop"
 	InterfaceMCP      Interface = "mcp"
 	InterfaceRuntime  Interface = "runtime"
 )
@@ -172,7 +173,7 @@ func validEventName(value EventName) bool {
 
 func validInterface(value Interface) bool {
 	switch value {
-	case InterfaceCLI, InterfaceTUI, InterfaceAdmin, InterfaceTelegram, InterfaceMCP, InterfaceRuntime:
+	case InterfaceCLI, InterfaceTUI, InterfaceAdmin, InterfaceTelegram, InterfaceDesktop, InterfaceMCP, InterfaceRuntime:
 		return true
 	default:
 		return false

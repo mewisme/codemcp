@@ -14,8 +14,148 @@ import (
 	"testing"
 	"time"
 
+	"go.mewis.me/codemcp/internal/application"
+	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
 )
+
+func TestControlChannelInvokesCanonicalOperationsAndPublishesInventory(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry := testRegistry(t)
+	dispatcher := &fakeOperationDispatcher{bound: map[capability.ID]bool{
+		capability.StatusOverview: true,
+	}}
+	server, err := Start(t.Context(), Options{Root: root, Registry: registry, Operations: dispatcher})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+
+	var bootstrap string
+	if err := server.IssueBootstrap(func(secret string, _ time.Time) error {
+		bootstrap = secret
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := endpointByKind(t, server.Discovery(), EndpointUnixSocket)
+	control, binding, _ := openControlSession(t, endpoint, registry.RuntimeBinding(), bootstrap)
+	defer control.Close()
+
+	inventoryID := desktopprotocol.RequestID("req_1111111111111111")
+	if err := writeWireFrame(control, wireFrame{Envelope: desktopprotocol.Envelope{
+		Version: binding.Version, Kind: desktopprotocol.KindRequest, Channel: desktopprotocol.ChannelControl,
+		RuntimeID: binding.RuntimeID, RunID: binding.RunID, TargetID: binding.TargetID, SessionID: binding.SessionID,
+		RequestID: inventoryID, Name: OperationInventoryRequest,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	inventoryResponse, err := readWireFrame(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inventoryResponse.Envelope.Error != nil {
+		t.Fatalf("inventory error=%#v", inventoryResponse.Envelope.Error)
+	}
+	var catalog OperationCatalogPage
+	if err := json.Unmarshal(inventoryResponse.Envelope.Payload, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Operations) == 0 || catalog.Total < len(catalog.Operations) ||
+		(catalog.Total > len(catalog.Operations) && catalog.NextOffset == 0) {
+		t.Fatalf("catalog page=%#v", catalog)
+	}
+
+	requestID := desktopprotocol.RequestID("req_2222222222222222")
+	payload, _ := json.Marshal(InvokePayload{})
+	if err := writeWireFrame(control, wireFrame{Envelope: desktopprotocol.Envelope{
+		Version: binding.Version, Kind: desktopprotocol.KindRequest, Channel: desktopprotocol.ChannelControl,
+		RuntimeID: binding.RuntimeID, RunID: binding.RunID, TargetID: binding.TargetID, SessionID: binding.SessionID,
+		RequestID: requestID, Name: string(capability.StatusOverview), Payload: payload,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	response, err := readWireFrame(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Envelope.RequestID != requestID || response.Envelope.Error != nil {
+		t.Fatalf("operation response=%#v", response.Envelope)
+	}
+	var value map[string]any
+	if err := json.Unmarshal(response.Envelope.Payload, &value); err != nil {
+		t.Fatal(err)
+	}
+	if value["operation"] != string(capability.StatusOverview) {
+		t.Fatalf("operation response payload=%#v", value)
+	}
+	dispatcher.mu.Lock()
+	defer dispatcher.mu.Unlock()
+	if len(dispatcher.calls) != 1 || dispatcher.calls[0].Operation != capability.StatusOverview ||
+		len(dispatcher.ifaces) != 1 || dispatcher.ifaces[0] != application.OperationInterfaceDesktop {
+		t.Fatalf("canonical dispatch calls=%#v interfaces=%#v", dispatcher.calls, dispatcher.ifaces)
+	}
+}
+
+func TestControlChannelCancelInterruptsInFlightCanonicalOperation(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry := testRegistry(t)
+	dispatcher := &fakeOperationDispatcher{
+		bound:   map[capability.ID]bool{capability.StatusOverview: true},
+		block:   true,
+		started: make(chan struct{}),
+	}
+	server, err := Start(t.Context(), Options{Root: root, Registry: registry, Operations: dispatcher})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	var bootstrap string
+	if err := server.IssueBootstrap(func(secret string, _ time.Time) error {
+		bootstrap = secret
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := endpointByKind(t, server.Discovery(), EndpointUnixSocket)
+	control, binding, _ := openControlSession(t, endpoint, registry.RuntimeBinding(), bootstrap)
+	defer control.Close()
+	requestID := desktopprotocol.RequestID("req_3333333333333333")
+	payload, _ := json.Marshal(InvokePayload{})
+	request := desktopprotocol.Envelope{
+		Version: binding.Version, Kind: desktopprotocol.KindRequest, Channel: desktopprotocol.ChannelControl,
+		RuntimeID: binding.RuntimeID, RunID: binding.RunID, TargetID: binding.TargetID, SessionID: binding.SessionID,
+		RequestID: requestID, Name: string(capability.StatusOverview), Payload: payload,
+	}
+	if err := writeWireFrame(control, wireFrame{Envelope: request}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-dispatcher.started:
+	case <-time.After(time.Second):
+		t.Fatal("canonical operation did not start")
+	}
+	cancel := request
+	cancel.Kind = desktopprotocol.KindCancel
+	cancel.Name = ""
+	cancel.Payload = nil
+	if err := writeWireFrame(control, wireFrame{Envelope: cancel}); err != nil {
+		t.Fatal(err)
+	}
+	if network, ok := control.(net.Conn); ok {
+		_ = network.SetReadDeadline(time.Now().Add(time.Second))
+	}
+	response, err := readWireFrame(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Envelope.RequestID != requestID || response.Envelope.Error == nil ||
+		response.Envelope.Error.Code != desktopprotocol.ErrorCancelled {
+		t.Fatalf("cancel response=%#v", response.Envelope)
+	}
+}
 
 func TestServerPublishesPrivateDiscoveryAndIndependentChannels(t *testing.T) {
 	root := t.TempDir()

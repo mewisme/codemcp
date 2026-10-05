@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added the versioned Desktop runtime protocol contract with bounded control/stream envelopes, opaque runtime/session/target/surface identities, redacted bootstrap/session credentials, structured errors, and launcher host capability advertisement.
 - Added ephemeral authenticated Desktop runtime sessions with single-use bootstrap tickets, runtime/run/target-bound session credentials, independent control and stream attachment, bounded request cancellation/timeouts, stale-runtime invalidation, heartbeat cleanup, and an in-memory Go reference client for bidirectional protocol verification.
 - Added Desktop local transports: current-user Unix sockets, current-user Windows Named Pipes, and WSL loopback TCP, all using the same authenticated framed protocol with independent control/stream connections and credential-free endpoint discovery.
+- Added canonical Desktop operation projection over the authenticated control channel, with capability-ID dispatch through the application dispatcher, strict typed JSON input, paged operation presentation/readiness inventory, destructive confirmation enforcement, cancellable requests, stable structured errors, and Desktop operation telemetry.
 
 ### Changed
 

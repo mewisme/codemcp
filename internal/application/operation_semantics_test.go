@@ -27,6 +27,7 @@ func TestDispatcherPreservesCanonicalSemanticsAcrossInterfaceContexts(t *testing
 		OperationInterfaceTUI,
 		OperationInterfaceAdmin,
 		OperationInterfaceTelegram,
+		OperationInterfaceDesktop,
 		OperationInterfaceMCP,
 	}
 	for _, surface := range interfaces {
@@ -62,6 +63,7 @@ func TestDispatcherPreservesCanonicalErrorSemanticsAcrossInterfaceContexts(t *te
 		OperationInterfaceTUI,
 		OperationInterfaceAdmin,
 		OperationInterfaceTelegram,
+		OperationInterfaceDesktop,
 	} {
 		t.Run(string(surface), func(t *testing.T) {
 			_, err := dispatcher.Dispatch(

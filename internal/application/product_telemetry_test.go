@@ -28,7 +28,7 @@ func (recorder *fakeProductUsageRecorder) Record(_ context.Context, name product
 
 func TestDispatcherProductObservationIsSafeAndExactlyOnceAcrossInterfaces(t *testing.T) {
 	for _, iface := range []OperationInterface{
-		OperationInterfaceCLI, OperationInterfaceTUI, OperationInterfaceAdmin, OperationInterfaceMCP,
+		OperationInterfaceCLI, OperationInterfaceTUI, OperationInterfaceAdmin, OperationInterfaceDesktop, OperationInterfaceMCP,
 	} {
 		t.Run(string(iface), func(t *testing.T) {
 			recorder := &fakeProductUsageRecorder{}

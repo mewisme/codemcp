@@ -176,10 +176,9 @@ func BindTypeSafeOperations(dispatcher *Dispatcher, service *TypeSafeService) er
 		handler OperationHandler
 	}{
 		{capability.IntegrationTypeSafeStatus, func(ctx context.Context, _ any) (any, error) { return service.Status(ctx) }},
-		{capability.IntegrationTypeSafeDoctor, func(ctx context.Context, input any) (any, error) {
-			value, _ := input.(TypeSafeDoctorInput)
-			return service.Doctor(ctx, value.Probe)
-		}},
+		{capability.IntegrationTypeSafeDoctor, typedOperation[TypeSafeDoctorInput](capability.IntegrationTypeSafeDoctor, func(ctx context.Context, input TypeSafeDoctorInput) (any, error) {
+			return service.Doctor(ctx, input.Probe)
+		})},
 		{capability.IntegrationTypeSafeEnable, func(ctx context.Context, _ any) (any, error) { return service.Enable(ctx) }},
 		{capability.IntegrationTypeSafeDisable, func(ctx context.Context, _ any) (any, error) { return service.Disable(ctx) }},
 		{capability.IntegrationTypeSafeProbe, func(ctx context.Context, _ any) (any, error) { return service.Probe(ctx) }},

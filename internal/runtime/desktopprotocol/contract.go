@@ -115,8 +115,11 @@ const (
 	ErrorUnauthenticated    ErrorCode = "unauthenticated"
 	ErrorStaleSession       ErrorCode = "stale_session"
 	ErrorInvalidRequest     ErrorCode = "invalid_request"
+	ErrorInvalidArgument    ErrorCode = "invalid_argument"
+	ErrorNotFound           ErrorCode = "not_found"
 	ErrorConflict           ErrorCode = "conflict"
 	ErrorUnavailable        ErrorCode = "unavailable"
+	ErrorUnsupported        ErrorCode = "unsupported"
 	ErrorTimeout            ErrorCode = "timeout"
 	ErrorCancelled          ErrorCode = "cancelled"
 	ErrorInternal           ErrorCode = "internal"
@@ -126,7 +129,7 @@ func (code ErrorCode) Valid() bool {
 	switch code {
 	case ErrorMalformed, ErrorTooLarge, ErrorUnsupportedVersion,
 		ErrorUnauthenticated, ErrorStaleSession, ErrorInvalidRequest,
-		ErrorConflict, ErrorUnavailable, ErrorTimeout, ErrorCancelled,
+		ErrorInvalidArgument, ErrorNotFound, ErrorConflict, ErrorUnavailable, ErrorUnsupported, ErrorTimeout, ErrorCancelled,
 		ErrorInternal:
 		return true
 	default:
@@ -138,6 +141,7 @@ type ProtocolError struct {
 	Code      ErrorCode `json:"code"`
 	Message   string    `json:"message,omitempty"`
 	Retryable bool      `json:"retryable,omitempty"`
+	Stale     bool      `json:"stale,omitempty"`
 }
 
 func (value ProtocolError) Validate() error {

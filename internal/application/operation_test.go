@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,6 +13,25 @@ import (
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 	"go.mewis.me/codemcp/internal/workspace"
 )
+
+func TestTypedOperationAcceptsExplicitTransportJSONWithoutWeakeningTypedCallers(t *testing.T) {
+	handler := typedOperation[WorkspaceIDInput](capability.WorkspaceShow, func(_ context.Context, input WorkspaceIDInput) (any, error) {
+		return input.ID, nil
+	})
+	value, err := handler(t.Context(), json.RawMessage(`{"ID":"ws_transport"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value != "ws_transport" {
+		t.Fatalf("value=%v", value)
+	}
+	if _, err := handler(t.Context(), map[string]any{"ID": "ws_untyped"}); ErrorCodeOf(err) != ErrorInvalidArgument {
+		t.Fatalf("untyped map error=%v", err)
+	}
+	if _, err := handler(t.Context(), json.RawMessage(`{"ID":"ws_transport","extra":true}`)); ErrorCodeOf(err) != ErrorInvalidArgument {
+		t.Fatalf("unknown-field error=%v", err)
+	}
+}
 
 func TestDispatcherReturnsCanonicalMetadataAndTypedErrors(t *testing.T) {
 	dispatcher := NewDispatcher()

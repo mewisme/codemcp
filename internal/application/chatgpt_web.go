@@ -803,10 +803,9 @@ func BindChatGPTWebOperations(dispatcher *Dispatcher, service *ChatGPTWebService
 	}{
 		{capability.IntegrationChatGPTWebStatus, func(ctx context.Context, _ any) (any, error) { return service.Status(ctx) }},
 		{capability.IntegrationChatGPTWebLogin, func(ctx context.Context, _ any) (any, error) { return service.Login(ctx) }},
-		{capability.IntegrationChatGPTWebLogout, func(ctx context.Context, input any) (any, error) {
-			value, _ := input.(ChatGPTWebLogoutInput)
-			return service.Logout(ctx, value.Force)
-		}},
+		{capability.IntegrationChatGPTWebLogout, typedOperation[ChatGPTWebLogoutInput](capability.IntegrationChatGPTWebLogout, func(ctx context.Context, input ChatGPTWebLogoutInput) (any, error) {
+			return service.Logout(ctx, input.Force)
+		})},
 		{capability.IntegrationChatGPTWebDoctor, func(ctx context.Context, _ any) (any, error) { return service.Doctor(ctx) }},
 	} {
 		if err := dispatcher.Register(binding.id, binding.handler); err != nil {

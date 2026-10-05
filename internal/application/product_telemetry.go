@@ -17,6 +17,7 @@ const (
 	OperationInterfaceTUI      OperationInterface = "tui"
 	OperationInterfaceTelegram OperationInterface = "telegram"
 	OperationInterfaceAdmin    OperationInterface = "admin"
+	OperationInterfaceDesktop  OperationInterface = "desktop"
 	OperationInterfaceMCP      OperationInterface = "mcp"
 )
 

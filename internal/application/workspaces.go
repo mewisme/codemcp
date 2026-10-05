@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -714,6 +715,16 @@ func BindWorkspaceOperations(dispatcher *Dispatcher, service *WorkspaceService) 
 func typedOperation[T any](operation capability.ID, handler func(context.Context, T) (any, error)) OperationHandler {
 	return func(ctx context.Context, raw any) (any, error) {
 		input, ok := raw.(T)
+		if !ok {
+			if wire, wireOK := raw.(json.RawMessage); wireOK {
+				decoded, err := decodeJSONInput[T](operation, wire)
+				if err != nil {
+					return nil, err
+				}
+				input = decoded
+				ok = true
+			}
+		}
 		if !ok {
 			return nil, operationError(operation, ErrorInvalidArgument, fmt.Errorf("invalid input type for %s", operation))
 		}

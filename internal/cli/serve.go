@@ -224,6 +224,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	desktop, err = desktoptransport.Start(runtimeCtx, desktoptransport.Options{
 		Root:              config.RootPath(),
 		Registry:          desktopRegistry,
+		Operations:        runtime.Operations,
 		EnableWSLLoopback: os.Getenv("WSL_DISTRO_NAME") != "" || os.Getenv("WSL_INTEROP") != "",
 	})
 	if err != nil {

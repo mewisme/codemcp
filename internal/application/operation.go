@@ -1,9 +1,12 @@
 package application
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -155,6 +158,36 @@ func (dispatcher *Dispatcher) Register(id capability.ID, handler OperationHandle
 	}
 	dispatcher.handlers[id] = handler
 	return nil
+}
+
+func (dispatcher *Dispatcher) Bound(id capability.ID) bool {
+	if dispatcher == nil {
+		return false
+	}
+	dispatcher.mu.RLock()
+	defer dispatcher.mu.RUnlock()
+	return dispatcher.handlers[id] != nil
+}
+
+func decodeJSONInput[T any](operation capability.ID, raw json.RawMessage) (T, error) {
+	var value T
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		trimmed = []byte("{}")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&value); err != nil {
+		return value, operationError(operation, ErrorInvalidArgument, fmt.Errorf("invalid JSON input for %s: %w", operation, err))
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			err = errors.New("multiple JSON values")
+		}
+		return value, operationError(operation, ErrorInvalidArgument, fmt.Errorf("invalid JSON input for %s: %w", operation, err))
+	}
+	return value, nil
 }
 
 func (dispatcher *Dispatcher) Dispatch(ctx context.Context, request DispatchRequest) (DispatchResult, error) {

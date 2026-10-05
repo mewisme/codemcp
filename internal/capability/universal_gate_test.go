@@ -15,8 +15,8 @@ import (
 	"testing"
 )
 
-const applicationExportFingerprint = "1bef99611534bfef8b82d55773be93e8" +
-	"66400cd6a72ff43d7886e3f400db1a39"
+const applicationExportFingerprint = "e0a15c2e21da21a03ca47ff574ec02d6" +
+	"16927e7254add79186ece23a4646b9b0"
 
 func TestUniversalOperationAndSurfaceGate(t *testing.T) {
 	operations := All()

@@ -27,11 +27,13 @@ type transportListener interface {
 type Options struct {
 	Root              string
 	Registry          *desktopprotocol.Registry
+	Operations        OperationDispatcher
 	EnableWSLLoopback bool
 }
 
 type Server struct {
 	registry      *desktopprotocol.Registry
+	operations    OperationDispatcher
 	discoveryPath string
 	discovery     Discovery
 	listeners     []transportListener
@@ -92,6 +94,7 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 	serverCtx, cancel := context.WithCancel(ctx)
 	server := &Server{
 		registry:      options.Registry,
+		operations:    options.Operations,
 		discoveryPath: PathAt(root),
 		listeners:     listeners,
 		ctx:           serverCtx,
@@ -310,6 +313,13 @@ func (server *Server) serveConnection(conn io.ReadWriteCloser) {
 }
 
 func (server *Server) serveControl(conn io.ReadWriteCloser, binding desktopprotocol.SessionBinding, credential string) {
+	ctx, cancel := context.WithCancel(server.ctx)
+	writer := &lockedWriter{writer: conn}
+	var requests sync.WaitGroup
+	defer func() {
+		cancel()
+		requests.Wait()
+	}()
 	for {
 		frame, err := readWireFrame(conn)
 		if err != nil {
@@ -326,26 +336,56 @@ func (server *Server) serveControl(conn io.ReadWriteCloser, binding desktopproto
 			if server.registry.Heartbeat(binding, credential, desktopprotocol.ChannelControl) != nil {
 				return
 			}
-			if writeWireFrame(conn, wireFrame{Envelope: heartbeatEnvelope(binding, desktopprotocol.ChannelControl)}) != nil {
+			if writer.Write(wireFrame{Envelope: heartbeatEnvelope(binding, desktopprotocol.ChannelControl)}) != nil {
 				return
 			}
 		case desktopprotocol.KindCancel:
-			err := server.registry.CancelRequest(binding, credential, frame.Envelope.RequestID)
-			response := responseEnvelope(binding, frame.Envelope.RequestID, err)
-			if writeWireFrame(conn, wireFrame{Envelope: response}) != nil {
-				return
-			}
+			_ = server.registry.CancelRequest(binding, credential, frame.Envelope.RequestID)
 		case desktopprotocol.KindRequest:
-			response := responseEnvelope(binding, frame.Envelope.RequestID, errors.New("desktop operation dispatch is unavailable"))
-			if writeWireFrame(conn, wireFrame{Envelope: response}) != nil {
-				return
+			requestCtx, finish, err := server.registry.BeginRequest(ctx, binding, credential, frame.Envelope.RequestID)
+			if err != nil {
+				if writer.Write(wireFrame{Envelope: responseEnvelope(binding, frame.Envelope.RequestID, protocolErrorFromDesktopProtocol(err), nil)}) != nil {
+					return
+				}
+				continue
 			}
+			request := frame.Envelope
+			requests.Add(1)
+			go func() {
+				defer requests.Done()
+				defer finish()
+				response := server.handleRequest(requestCtx, binding, request)
+				_ = writer.Write(wireFrame{Envelope: response})
+			}()
 		case desktopprotocol.KindClose:
 			return
 		default:
 			return
 		}
 	}
+}
+
+func (server *Server) handleRequest(ctx context.Context, binding desktopprotocol.SessionBinding, request desktopprotocol.Envelope) desktopprotocol.Envelope {
+	if request.Name == OperationInventoryRequest {
+		catalogRequest, err := decodeOperationCatalogRequest(request.Payload)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromApplication(err), nil)
+		}
+		payload, err := marshalPayload(BuildOperationCatalogPage(server.operations, catalogRequest))
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromDesktopProtocol(err), nil)
+		}
+		return responseEnvelope(binding, request.RequestID, nil, payload)
+	}
+	value, err := dispatchDesktopOperation(ctx, server.operations, request.Name, request.Payload)
+	if err != nil {
+		return responseEnvelope(binding, request.RequestID, protocolErrorFromApplication(err), nil)
+	}
+	payload, err := marshalPayload(value)
+	if err != nil {
+		return responseEnvelope(binding, request.RequestID, protocolErrorFromDesktopProtocol(err), nil)
+	}
+	return responseEnvelope(binding, request.RequestID, nil, payload)
 }
 
 func (server *Server) serveStream(conn io.ReadWriteCloser, binding desktopprotocol.SessionBinding, credential string) {
@@ -394,7 +434,7 @@ func heartbeatEnvelope(binding desktopprotocol.SessionBinding, role desktopproto
 	}
 }
 
-func responseEnvelope(binding desktopprotocol.SessionBinding, requestID desktopprotocol.RequestID, err error) desktopprotocol.Envelope {
+func responseEnvelope(binding desktopprotocol.SessionBinding, requestID desktopprotocol.RequestID, protocolErr *desktopprotocol.ProtocolError, payload json.RawMessage) desktopprotocol.Envelope {
 	response := desktopprotocol.Envelope{
 		Version:   binding.Version,
 		Kind:      desktopprotocol.KindResponse,
@@ -404,15 +444,35 @@ func responseEnvelope(binding desktopprotocol.SessionBinding, requestID desktopp
 		TargetID:  binding.TargetID,
 		SessionID: binding.SessionID,
 		RequestID: requestID,
+		Payload:   payload,
 	}
-	if err != nil {
-		response.Error = &desktopprotocol.ProtocolError{
-			Code:      desktopprotocol.ErrorUnavailable,
-			Message:   "desktop request is unavailable",
-			Retryable: true,
-		}
-	}
+	response.Error = protocolErr
 	return response
+}
+
+func marshalPayload(value any) (json.RawMessage, error) {
+	if value == nil {
+		return nil, nil
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > desktopprotocol.MaxPayloadBytes {
+		return nil, desktopProtocolError(desktopprotocol.ErrorTooLarge, "response payload exceeds desktop protocol limit")
+	}
+	return data, nil
+}
+
+type lockedWriter struct {
+	mu     sync.Mutex
+	writer io.Writer
+}
+
+func (writer *lockedWriter) Write(frame wireFrame) error {
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	return writeWireFrame(writer.writer, frame)
 }
 
 type netTransportListener struct {
