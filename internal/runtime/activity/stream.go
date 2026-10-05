@@ -191,6 +191,9 @@ func (s *Stream) Publish(event Event) {
 		s.mergeToolCallDetailLocked(diagnosticEvent)
 	}
 	if event.Kind == string(EventToolCall) && s.toolCalls != nil {
+		if event.Sequence > 0 {
+			s.toolCalls.EnsureSequence(event.Sequence - 1)
+		}
 		s.toolCalls.Publish(event)
 		s.updateToolCallRecordLocked(event)
 	}

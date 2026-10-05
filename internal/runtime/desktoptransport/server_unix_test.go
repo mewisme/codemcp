@@ -16,8 +16,233 @@ import (
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
+	"go.mewis.me/codemcp/internal/runtime/activity"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
+	runtimeevent "go.mewis.me/codemcp/internal/runtime/event"
 )
+
+func TestStreamDisconnectCleansSessionSubscriptions(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry := testRegistry(t)
+	activityStream := activity.NewStream()
+	server, err := Start(t.Context(), Options{
+		Root: root, Registry: registry, Streams: StreamSources{Activity: activityStream},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+
+	var bootstrap string
+	if err := server.IssueBootstrap(func(secret string, _ time.Time) error {
+		bootstrap = secret
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := endpointByKind(t, server.Discovery(), EndpointUnixSocket)
+	control, binding, credential := openControlSession(t, endpoint, registry.RuntimeBinding(), bootstrap)
+	defer control.Close()
+	stream := attachChannel(t, endpoint, binding, credential, desktopprotocol.ChannelStream)
+	payload, _ := json.Marshal(SubscribePayload{SnapshotLimit: 4})
+	subscriptionID := desktopprotocol.SubscriptionID("sub_aaaaaaaaaaaaaaaa")
+	if err := writeWireFrame(stream, wireFrame{Envelope: desktopprotocol.Envelope{
+		Version: binding.Version, Kind: desktopprotocol.KindSubscribe, Channel: desktopprotocol.ChannelStream,
+		RuntimeID: binding.RuntimeID, RunID: binding.RunID, TargetID: binding.TargetID, SessionID: binding.SessionID,
+		SubscriptionID: subscriptionID, Name: StreamActivity, Payload: payload,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readWireFrame(stream); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for server.subscriptions.count(binding.SessionID) != 1 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if count := server.subscriptions.count(binding.SessionID); count != 1 {
+		t.Fatalf("subscriptions before disconnect=%d", count)
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(time.Second)
+	for server.subscriptions.count(binding.SessionID) != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if count := server.subscriptions.count(binding.SessionID); count != 0 {
+		t.Fatalf("subscriptions after disconnect=%d", count)
+	}
+}
+
+func TestControlChannelQueriesBoundedRuntimeLogs(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry := testRegistry(t)
+	journal, err := runtimeevent.NewJournal(root, runtimeevent.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := registry.RuntimeBinding()
+	for sequence := uint64(1); sequence <= 3; sequence++ {
+		if err := journal.Append(runtimeevent.Event{
+			Sequence: sequence, Time: time.Now().UTC(), RunID: string(binding.RunID),
+			Level: "info", Kind: "info", Name: "desktop.logs.test", Message: "entry",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server, err := Start(t.Context(), Options{
+		Root: root, Registry: registry, Streams: StreamSources{Journal: journal},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	var bootstrap string
+	if err := server.IssueBootstrap(func(secret string, _ time.Time) error {
+		bootstrap = secret
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := endpointByKind(t, server.Discovery(), EndpointUnixSocket)
+	control, sessionBinding, _ := openControlSession(t, endpoint, binding, bootstrap)
+	defer control.Close()
+
+	payload, _ := json.Marshal(LogsQueryRequest{Limit: 2})
+	requestID := desktopprotocol.RequestID("req_4444444444444444")
+	if err := writeWireFrame(control, wireFrame{Envelope: desktopprotocol.Envelope{
+		Version: sessionBinding.Version, Kind: desktopprotocol.KindRequest, Channel: desktopprotocol.ChannelControl,
+		RuntimeID: sessionBinding.RuntimeID, RunID: sessionBinding.RunID, TargetID: sessionBinding.TargetID, SessionID: sessionBinding.SessionID,
+		RequestID: requestID, Name: LogsQueryRequestName, Payload: payload,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	response, err := readWireFrame(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Envelope.Error != nil {
+		t.Fatalf("logs query error=%#v", response.Envelope.Error)
+	}
+	var result LogsQueryResult
+	if err := json.Unmarshal(response.Envelope.Payload, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Events) != 2 || !result.HasMore || result.NextCursor == "" ||
+		len(response.Envelope.Payload) > desktopprotocol.MaxPayloadBytes {
+		t.Fatalf("logs result=%#v bytes=%d", result, len(response.Envelope.Payload))
+	}
+}
+
+func TestStreamChannelSnapshotLiveUnsubscribeAndControlIsolation(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry := testRegistry(t)
+	activityStream := activity.NewStream()
+	activityStream.Publish(activity.Event{Kind: string(activity.EventBackground), Message: "before"})
+	server, err := Start(t.Context(), Options{
+		Root: root, Registry: registry, Streams: StreamSources{Activity: activityStream},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+
+	var bootstrap string
+	if err := server.IssueBootstrap(func(secret string, _ time.Time) error {
+		bootstrap = secret
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := endpointByKind(t, server.Discovery(), EndpointUnixSocket)
+	control, binding, credential := openControlSession(t, endpoint, registry.RuntimeBinding(), bootstrap)
+	defer control.Close()
+	stream := attachChannel(t, endpoint, binding, credential, desktopprotocol.ChannelStream)
+	defer stream.Close()
+
+	subscriptionID := desktopprotocol.SubscriptionID("sub_0123456789abcdef")
+	payload, _ := json.Marshal(SubscribePayload{SnapshotLimit: 10})
+	if err := writeWireFrame(stream, wireFrame{Envelope: desktopprotocol.Envelope{
+		Version: binding.Version, Kind: desktopprotocol.KindSubscribe, Channel: desktopprotocol.ChannelStream,
+		RuntimeID: binding.RuntimeID, RunID: binding.RunID, TargetID: binding.TargetID, SessionID: binding.SessionID,
+		SubscriptionID: subscriptionID, Name: StreamActivity, Payload: payload,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := readWireFrame(stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Envelope.Kind != desktopprotocol.KindEventBatch {
+		t.Fatalf("snapshot frame=%#v", first.Envelope)
+	}
+	var snapshot EventBatchPayload
+	if err := json.Unmarshal(first.Envelope.Payload, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if !snapshot.Snapshot || snapshot.LatestSequence != 1 || len(snapshot.Events) != 1 {
+		t.Fatalf("snapshot=%#v", snapshot)
+	}
+
+	activityStream.Publish(activity.Event{Kind: string(activity.EventBackground), Message: "after"})
+	if network, ok := stream.(net.Conn); ok {
+		_ = network.SetReadDeadline(time.Now().Add(time.Second))
+		defer network.SetReadDeadline(time.Time{})
+	}
+	live, err := readWireFrame(stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live.Envelope.Kind != desktopprotocol.KindEventBatch {
+		t.Fatalf("live frame=%#v", live.Envelope)
+	}
+	var batch EventBatchPayload
+	if err := json.Unmarshal(live.Envelope.Payload, &batch); err != nil {
+		t.Fatal(err)
+	}
+	if batch.Snapshot || len(batch.Events) != 1 || batch.FirstSequence != 2 || batch.LastSequence != 2 {
+		t.Fatalf("live batch=%#v", batch)
+	}
+
+	for index := 0; index < 2048; index++ {
+		activityStream.Publish(activity.Event{
+			Kind: string(activity.EventBackground), Message: strings.Repeat("x", 1024),
+		})
+	}
+	if network, ok := control.(net.Conn); ok {
+		_ = network.SetDeadline(time.Now().Add(time.Second))
+		defer network.SetDeadline(time.Time{})
+	}
+	if err := writeWireFrame(control, wireFrame{Envelope: heartbeatEnvelope(binding, desktopprotocol.ChannelControl)}); err != nil {
+		t.Fatal(err)
+	}
+	heartbeat, err := readWireFrame(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if heartbeat.Envelope.Kind != desktopprotocol.KindHeartbeat {
+		t.Fatalf("control heartbeat=%#v", heartbeat.Envelope)
+	}
+
+	if err := writeWireFrame(stream, wireFrame{Envelope: desktopprotocol.Envelope{
+		Version: binding.Version, Kind: desktopprotocol.KindUnsubscribe, Channel: desktopprotocol.ChannelStream,
+		RuntimeID: binding.RuntimeID, RunID: binding.RunID, TargetID: binding.TargetID, SessionID: binding.SessionID,
+		SubscriptionID: subscriptionID,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for server.subscriptions.count(binding.SessionID) != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if count := server.subscriptions.count(binding.SessionID); count != 0 {
+		t.Fatalf("subscriptions after unsubscribe=%d", count)
+	}
+}
 
 func TestControlChannelInvokesCanonicalOperationsAndPublishesInventory(t *testing.T) {
 	root := t.TempDir()

@@ -294,6 +294,35 @@ func TestToolCallSnapshotWatermarkPrecedesBufferedLiveEvents(t *testing.T) {
 	}
 }
 
+func TestToolCallOverflowUsesCanonicalActivitySequence(t *testing.T) {
+	stream := NewStream()
+	for range 20 {
+		stream.Publish(Event{Kind: string(EventBackground), Message: "background"})
+	}
+	sub, _, latest := stream.SubscribeToolCallsSnapshot(0)
+	defer sub.Close()
+	if latest != 20 {
+		t.Fatalf("latest=%d want=20", latest)
+	}
+	lastSequence := uint64(0)
+	for index := 0; index < defaultSubscriberBuffer+8; index++ {
+		stream.Publish(Event{
+			CallID: "call_overflow",
+			Kind:   string(EventToolCall),
+			Tool:   "run_command",
+			Phase:  "progress",
+		})
+		lastSequence = stream.LatestSequence()
+	}
+	overflow := <-sub.Overflow
+	if overflow.DroppedSequence <= 20 || overflow.LatestSequence != overflow.DroppedSequence {
+		t.Fatalf("overflow=%#v", overflow)
+	}
+	if lastSequence != uint64(20+defaultSubscriberBuffer+8) {
+		t.Fatalf("latest=%d", lastSequence)
+	}
+}
+
 func TestActivitySnapshotBarrierPrecedesBufferedLiveEvent(t *testing.T) {
 	stream := NewStream()
 	stream.Publish(Event{Kind: string(EventBackground), Message: "before"})

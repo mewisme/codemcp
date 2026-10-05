@@ -222,9 +222,17 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	}
 	defer desktopRegistry.Close()
 	desktop, err = desktoptransport.Start(runtimeCtx, desktoptransport.Options{
-		Root:              config.RootPath(),
-		Registry:          desktopRegistry,
-		Operations:        runtime.Operations,
+		Root:       config.RootPath(),
+		Registry:   desktopRegistry,
+		Operations: runtime.Operations,
+		Streams: desktoptransport.StreamSources{
+			Journal:     recorder.Journal,
+			Events:      recorder.Stream,
+			Activity:    runtime.Activity,
+			Approvals:   runtime.Tools.Approvals,
+			Executions:  runtime.Tools.Executions,
+			Completions: runtime.Tools.Completions,
+		},
 		EnableWSLLoopback: os.Getenv("WSL_DISTRO_NAME") != "" || os.Getenv("WSL_INTEROP") != "",
 	})
 	if err != nil {

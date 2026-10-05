@@ -1,6 +1,7 @@
 package event
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -75,6 +76,54 @@ func TestJournalClearRemovesCurrentAndRotatedFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(journal.Path()); !os.IsNotExist(err) {
 		t.Fatalf("current journal still exists: %v", err)
+	}
+}
+
+func TestJournalQueryBeforePagesAcrossRotationAndExpiresMissingCursor(t *testing.T) {
+	journal, err := NewJournal(t.TempDir(), Options{MaxBytes: 420, MaxFiles: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC()
+	for index := 1; index <= 12; index++ {
+		if err := journal.Append(Event{
+			Sequence: uint64(index), Time: base.Add(time.Duration(index) * time.Second),
+			RunID: "run_page", Level: "info", Name: "page.test", Message: strings.Repeat("x", 60),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(journal.FilesOldestFirst()) < 2 {
+		t.Fatal("test did not rotate journal")
+	}
+
+	query := Query{RunID: "run_page"}
+	first, err := journal.QueryBefore(query, logger.VisibilityDefault, nil, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Events) != 5 || first.Events[0].Sequence != 8 || first.Events[4].Sequence != 12 || !first.HasMore {
+		t.Fatalf("first=%#v", first)
+	}
+	cursor := &Cursor{RunID: first.Events[0].RunID, Sequence: first.Events[0].Sequence}
+	second, err := journal.QueryBefore(query, logger.VisibilityDefault, cursor, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Events) != 5 || second.Events[0].Sequence != 3 || second.Events[4].Sequence != 7 || !second.HasMore {
+		t.Fatalf("second=%#v", second)
+	}
+	cursor = &Cursor{RunID: second.Events[0].RunID, Sequence: second.Events[0].Sequence}
+	third, err := journal.QueryBefore(query, logger.VisibilityDefault, cursor, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(third.Events) != 2 || third.Events[0].Sequence != 1 || third.Events[1].Sequence != 2 || third.HasMore {
+		t.Fatalf("third=%#v", third)
+	}
+
+	if _, err := journal.QueryBefore(query, logger.VisibilityDefault, &Cursor{RunID: "run_page", Sequence: 999}, 5); !errors.Is(err, ErrCursorExpired) {
+		t.Fatalf("missing cursor err=%v", err)
 	}
 }
 

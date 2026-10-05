@@ -18,6 +18,18 @@ const (
 	MaxEventBytes         = state.DefaultMaxJSONLLineBytes
 )
 
+var ErrCursorExpired = errors.New("runtime event cursor is no longer retained")
+
+type Cursor struct {
+	RunID    string `json:"run_id"`
+	Sequence uint64 `json:"sequence"`
+}
+
+type QueryPage struct {
+	Events  []Event
+	HasMore bool
+}
+
 type Options struct {
 	MaxBytes int64
 	MaxFiles int
@@ -102,6 +114,57 @@ func (j *Journal) Clear() error {
 		}
 	}
 	return clearErr
+}
+
+// QueryBefore returns the newest matching events strictly before cursor. A nil
+// cursor reads from the newest retained event. The journal lock keeps the file
+// set stable across rotation while the page boundary is resolved.
+func (j *Journal) QueryBefore(query Query, visibility logger.Visibility, cursor *Cursor, limit int) (QueryPage, error) {
+	if j == nil {
+		return QueryPage{}, nil
+	}
+	if limit <= 0 {
+		return QueryPage{}, errors.New("runtime event query limit must be positive")
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	files := j.FilesOldestFirst()
+	window := make([]Event, 0, limit+1)
+	foundCursor := cursor == nil
+	stop := errors.New("runtime event page boundary reached")
+	for _, file := range files {
+		err := ReadFile(file, func(event Event) error {
+			if cursor != nil && event.RunID == cursor.RunID && event.Sequence == cursor.Sequence {
+				foundCursor = true
+				return stop
+			}
+			if query.Match(event) && event.Visibility <= visibility {
+				window = append(window, event)
+				if len(window) > limit+1 {
+					copy(window, window[len(window)-(limit+1):])
+					window = window[:limit+1]
+				}
+			}
+			return nil
+		})
+		if errors.Is(err, stop) {
+			break
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return QueryPage{}, err
+		}
+	}
+	if !foundCursor {
+		return QueryPage{}, ErrCursorExpired
+	}
+	hasMore := len(window) > limit
+	if hasMore {
+		window = append([]Event(nil), window[len(window)-limit:]...)
+	} else {
+		window = append([]Event(nil), window...)
+	}
+	return QueryPage{Events: window, HasMore: hasMore}, nil
 }
 
 func (j *Journal) rotateIfNeeded(incoming int64) error {

@@ -28,12 +28,15 @@ type Options struct {
 	Root              string
 	Registry          *desktopprotocol.Registry
 	Operations        OperationDispatcher
+	Streams           StreamSources
 	EnableWSLLoopback bool
 }
 
 type Server struct {
 	registry      *desktopprotocol.Registry
 	operations    OperationDispatcher
+	streams       StreamSources
+	subscriptions *desktopSubscriptionRegistry
 	discoveryPath string
 	discovery     Discovery
 	listeners     []transportListener
@@ -42,6 +45,7 @@ type Server struct {
 	semaphore     chan struct{}
 	closeOnce     sync.Once
 	wg            sync.WaitGroup
+	streamWG      sync.WaitGroup
 	connMu        sync.Mutex
 	conns         map[io.ReadWriteCloser]struct{}
 }
@@ -95,6 +99,8 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 	server := &Server{
 		registry:      options.Registry,
 		operations:    options.Operations,
+		streams:       options.Streams,
+		subscriptions: newDesktopSubscriptionRegistry(),
 		discoveryPath: PathAt(root),
 		listeners:     listeners,
 		ctx:           serverCtx,
@@ -163,7 +169,9 @@ func (server *Server) Close() error {
 		for _, conn := range connections {
 			_ = conn.Close()
 		}
+		server.subscriptions.closeAll()
 		server.wg.Wait()
+		server.streamWG.Wait()
 		if data, err := os.ReadFile(server.discoveryPath); err == nil {
 			var current Discovery
 			if json.Unmarshal(data, &current) == nil && current.Generation == server.discovery.Generation {
@@ -377,6 +385,17 @@ func (server *Server) handleRequest(ctx context.Context, binding desktopprotocol
 		}
 		return responseEnvelope(binding, request.RequestID, nil, payload)
 	}
+	if request.Name == LogsQueryRequestName {
+		value, err := queryDesktopLogs(ctx, server.streams.Journal, string(binding.RunID), request.Payload)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromApplication(err), nil)
+		}
+		payload, err := marshalPayload(value)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromDesktopProtocol(err), nil)
+		}
+		return responseEnvelope(binding, request.RequestID, nil, payload)
+	}
 	value, err := dispatchDesktopOperation(ctx, server.operations, request.Name, request.Payload)
 	if err != nil {
 		return responseEnvelope(binding, request.RequestID, protocolErrorFromApplication(err), nil)
@@ -389,6 +408,17 @@ func (server *Server) handleRequest(ctx context.Context, binding desktopprotocol
 }
 
 func (server *Server) serveStream(conn io.ReadWriteCloser, binding desktopprotocol.SessionBinding, credential string) {
+	ctx, cancel := context.WithCancel(server.ctx)
+	writer := &lockedWriter{writer: conn}
+	server.streamWG.Add(1)
+	go func() {
+		defer server.streamWG.Done()
+		server.streamHeartbeatLoop(ctx, binding, writer)
+	}()
+	defer func() {
+		cancel()
+		server.subscriptions.closeSession(binding.SessionID)
+	}()
 	for {
 		frame, err := readWireFrame(conn)
 		if err != nil {
@@ -400,13 +430,21 @@ func (server *Server) serveStream(conn io.ReadWriteCloser, binding desktopprotoc
 		if err := frame.Envelope.ValidateBinding(binding); err != nil {
 			return
 		}
-		if frame.Envelope.Kind != desktopprotocol.KindHeartbeat {
-			return
-		}
-		if server.registry.Heartbeat(binding, credential, desktopprotocol.ChannelStream) != nil {
-			return
-		}
-		if writeWireFrame(conn, wireFrame{Envelope: heartbeatEnvelope(binding, desktopprotocol.ChannelStream)}) != nil {
+		switch frame.Envelope.Kind {
+		case desktopprotocol.KindHeartbeat:
+			if server.registry.Heartbeat(binding, credential, desktopprotocol.ChannelStream) != nil {
+				return
+			}
+			if writer.Write(wireFrame{Envelope: heartbeatEnvelope(binding, desktopprotocol.ChannelStream)}) != nil {
+				return
+			}
+		case desktopprotocol.KindSubscribe:
+			if server.startDesktopSubscription(ctx, binding, frame.Envelope, writer) != nil {
+				return
+			}
+		case desktopprotocol.KindUnsubscribe:
+			server.subscriptions.unsubscribe(binding.SessionID, frame.Envelope.SubscriptionID)
+		default:
 			return
 		}
 	}
@@ -472,6 +510,10 @@ type lockedWriter struct {
 func (writer *lockedWriter) Write(frame wireFrame) error {
 	writer.mu.Lock()
 	defer writer.mu.Unlock()
+	if deadlineWriter, ok := writer.writer.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		_ = deadlineWriter.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
+		defer deadlineWriter.SetWriteDeadline(time.Time{})
+	}
 	return writeWireFrame(writer.writer, frame)
 }
 
