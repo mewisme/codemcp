@@ -170,7 +170,7 @@ func validCodeMCPSourceRoot(root string) bool {
 	if module != codeMCPModulePath {
 		return false
 	}
-	info, err := os.Stat(filepath.Join(root, "frontend", "package.json"))
+	info, err := os.Stat(filepath.Join(root, "desktop", "package.json"))
 	return err == nil && !info.IsDir()
 }
 
@@ -287,16 +287,16 @@ func directoryExceedsBytes(root string, maxBytes int64) (bool, error) {
 
 func buildDevelopmentFrontend(ctx context.Context, sourceRoot string) error {
 	if pnpm, err := developmentLookPath("pnpm"); err == nil {
-		output, runErr := developmentCommand(ctx, sourceRoot, pnpm, "--dir", "frontend", "build")
+		output, runErr := developmentCommand(ctx, sourceRoot, pnpm, "--dir", "desktop", "build:embedded")
 		if runErr != nil {
-			return commandBuildError("pnpm frontend build", output, runErr)
+			return commandBuildError("pnpm embedded frontend build", output, runErr)
 		}
 		return nil
 	}
 	if npm, err := developmentLookPath("npm"); err == nil {
-		output, runErr := developmentCommand(ctx, sourceRoot, npm, "--prefix", "frontend", "run", "build")
+		output, runErr := developmentCommand(ctx, sourceRoot, npm, "--prefix", "desktop", "run", "build:embedded")
 		if runErr != nil {
-			return commandBuildError("npm frontend build", output, runErr)
+			return commandBuildError("npm embedded frontend build", output, runErr)
 		}
 		return nil
 	}

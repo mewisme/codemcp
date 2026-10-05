@@ -103,8 +103,8 @@ func TestFrontendSourceRootIsCanonicalAndUnique(t *testing.T) {
 			t.Errorf("alternate frontend source root is tracked: %s", relative)
 		}
 	}
-	if len(packageRoots) != 1 || packageRoots[0] != "frontend/package.json" {
-		t.Fatalf("frontend package roots = %#v, want only frontend/package.json", packageRoots)
+	if len(packageRoots) != 1 || packageRoots[0] != "desktop/package.json" {
+		t.Fatalf("frontend package roots = %#v, want only desktop/package.json", packageRoots)
 	}
 }
 
@@ -123,7 +123,7 @@ func isCurrentUserFacingIdentitySurface(path string) bool {
 		return true
 	}
 	if strings.HasPrefix(path, "docs/") || strings.HasPrefix(path, ".github/") ||
-		strings.HasPrefix(path, "frontend/") || strings.HasPrefix(path, "installer/") {
+		strings.HasPrefix(path, "desktop/") || strings.HasPrefix(path, "installer/") {
 		switch strings.ToLower(filepath.Ext(path)) {
 		case ".md", ".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".yaml", ".yml", ".toml", ".sh", ".ps1", ".nsi":
 			return true

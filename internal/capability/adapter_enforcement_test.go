@@ -14,7 +14,7 @@ func TestBrowserFrontendAdapterEvidenceMatchesRegistry(t *testing.T) {
 		t.Fatal("cannot resolve capability test path")
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(current), "..", ".."))
-	body, err := os.ReadFile(filepath.Join(root, "frontend", "src", "lib", "operations.ts"))
+	body, err := os.ReadFile(filepath.Join(root, "desktop", "src", "lib", "operations.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}

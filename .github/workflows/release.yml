@@ -41,12 +41,12 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
+          cache-dependency-path: desktop/pnpm-lock.yaml
 
       - name: Build frontend
         run: |
-          pnpm --dir frontend install --frozen-lockfile
-          pnpm --dir frontend build
+          pnpm --dir desktop install --frozen-lockfile
+          pnpm --dir desktop build:embedded
 
       - name: Build canonical Windows binary
         uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3

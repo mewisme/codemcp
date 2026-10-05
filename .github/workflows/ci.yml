@@ -71,7 +71,7 @@ jobs:
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: frontend
+        working-directory: desktop
     steps:
       - name: Skip heavy checks
         if: needs.changes.outputs.full != 'true'
@@ -94,7 +94,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
+          cache-dependency-path: desktop/pnpm-lock.yaml
 
       - name: Install
         if: needs.changes.outputs.full == 'true'
@@ -126,7 +126,9 @@ jobs:
 
       - name: Build
         if: needs.changes.outputs.full == 'true'
-        run: pnpm build
+        run: |
+          pnpm build
+          pnpm build:embedded
 
   security:
     name: Security checks

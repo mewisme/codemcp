@@ -47,10 +47,10 @@ Suggested local checks before opening a PR:
 ```bash
 make check
 make test
-pnpm --dir frontend test
-pnpm --dir frontend lint
-pnpm --dir frontend typecheck
-pnpm --dir frontend build
+pnpm --dir desktop test
+pnpm --dir desktop lint
+pnpm --dir desktop typecheck
+pnpm --dir desktop build:embedded
 ```
 
 For changes that affect services, tunnel connectivity, runtime logs, configuration, or MCP protocol behavior, also run the release smoke described in [docs/development.md](docs/development.md).

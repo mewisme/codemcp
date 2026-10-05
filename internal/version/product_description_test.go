@@ -20,7 +20,7 @@ func TestCanonicalProjectDescriptionDoesNotDrift(t *testing.T) {
 		{path: "installer/windows/codemcp.iss", count: 2},
 		{path: "internal/cli/root.go", count: 1},
 		{path: "internal/releaseverify/linux_packages.go", count: 1},
-		{path: "frontend/package.json", count: 1},
+		{path: "desktop/package.json", count: 1},
 	}
 	for _, tc := range cases {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(tc.path)))

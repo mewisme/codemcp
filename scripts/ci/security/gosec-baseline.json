@@ -1669,7 +1669,7 @@
     "confidence": "HIGH",
     "file": "internal/service/development.go",
     "details": "Path traversal via taint analysis",
-    "code": "}\n\tinfo, err := os.Stat(filepath.Join(root, \"frontend\", \"package.json\"))\n\treturn err == nil && !info.IsDir()"
+    "code": "}\n\tinfo, err := os.Stat(filepath.Join(root, \"desktop\", \"package.json\"))\n\treturn err == nil && !info.IsDir()"
   },
   {
     "rule_id": "G703",

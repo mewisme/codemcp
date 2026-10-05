@@ -39,12 +39,26 @@ Production release builds inject both telemetry endpoint and verified attributio
 
 ## Frontend assets
 
-`pnpm --dir frontend build` builds:
+The shared frontend package lives under `desktop/`. Its default Vite build is the Desktop launcher web target:
+
+```bash
+pnpm --dir desktop build
+```
+
+That output stays private to the launcher at `desktop/dist/` and is never embedded by Go.
+
+Canonical Go build/test/run/up/restart/serve flows instead use:
+
+```bash
+pnpm --dir desktop build:embedded
+```
+
+which builds only:
 
 - Browser Admin → `internal/interface/web/dist/`
 - Telegram Mini App → `internal/telegram/mini-app-dist/`
 
-These are generated/ignored. CI Go-only jobs create deterministic minimal embed fixtures; the frontend job builds/tests the real apps.
+These embed outputs are generated/ignored. CI Go-only jobs create deterministic minimal embed fixtures; the frontend job validates the Desktop build plus both embedded targets. Rust/Tauri is not required for these frontend or Go flows.
 
 ## Static/security checks
 

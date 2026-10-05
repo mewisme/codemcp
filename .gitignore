@@ -1,9 +1,9 @@
 apply-*
 /internal/interface/*/dist/
 /internal/telegram/mini-app-dist/
-/frontend/coverage/
-/frontend/playwright-report/
-/frontend/test-results/
+/desktop/coverage/
+/desktop/playwright-report/
+/desktop/test-results/
 .agents/
 .local/
 .release-staging/

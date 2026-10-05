@@ -14,7 +14,7 @@ The root `Makefile` is the public developer facade. Files in this directory are 
 
 `install.sh` and `install.ps1` live at the repository root intentionally: they are public bootstrap product artifacts, not repository helper scripts.
 
-Frontend-only development, tests, coverage, lint, typechecking, formatting, end-to-end tests, and mini-app development remain owned by `frontend/package.json`.
+Frontend-only development, tests, coverage, lint, typechecking, formatting, end-to-end tests, and mini-app development remain owned by `desktop/package.json`.
 
 ## Retained helper inventory
 

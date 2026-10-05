@@ -10,7 +10,7 @@ import (
 
 func TestBrowserProductionFetchesStayBehindCanonicalTransportOwner(t *testing.T) {
 	root := webRepositoryRoot(t)
-	frontend := filepath.Join(root, "frontend", "src")
+	frontend := filepath.Join(root, "desktop", "src")
 	err := filepath.WalkDir(frontend, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr

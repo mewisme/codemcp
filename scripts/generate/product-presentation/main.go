@@ -10,7 +10,7 @@ import (
 )
 
 func main() {
-	out := flag.String("out", "frontend/src/lib/operation-presentation.generated.ts", "output path")
+	out := flag.String("out", "desktop/src/lib/operation-presentation.generated.ts", "output path")
 	check := flag.Bool("check", false, "verify output is current without writing")
 	flag.Parse()
 

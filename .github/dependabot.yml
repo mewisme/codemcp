@@ -11,7 +11,7 @@ updates:
       go-minor-patch:
         update-types: [minor, patch]
   - package-ecosystem: npm
-    directory: /frontend
+    directory: /desktop
     schedule:
       interval: weekly
       day: monday

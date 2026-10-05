@@ -39,7 +39,7 @@ func TestPrepareManagedRestartBinaryBuildsGoRunDevelopmentRuntime(t *testing.T) 
 	if err != nil || storedRoot != sourceRoot {
 		t.Fatalf("stored source root=%q err=%v want=%q", storedRoot, err, sourceRoot)
 	}
-	if got := strings.Join(*calls, "\n"); !strings.Contains(got, "pnpm --dir frontend build") || !strings.Contains(got, "go build ") {
+	if got := strings.Join(*calls, "\n"); !strings.Contains(got, "pnpm --dir desktop build:embedded") || !strings.Contains(got, "go build ") {
 		t.Fatalf("build calls:\n%s", got)
 	}
 }
@@ -171,10 +171,10 @@ func writeDevelopmentSourceFixture(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module go.mewis.me/codemcp\n\ngo 1.27\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(root, "frontend"), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "desktop"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "frontend", "package.json"), []byte("{}\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "desktop", "package.json"), []byte("{}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	return root

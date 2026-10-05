@@ -20,8 +20,8 @@ for (const arg of args) {
 Cross-platform local build/install for Linux, Windows, and macOS.
 
 Default flow:
-  1. pnpm --dir frontend install --frozen-lockfile
-  2. pnpm --dir frontend build
+  1. pnpm --dir desktop install --frozen-lockfile
+  2. pnpm --dir desktop build:embedded
   3. go build -o <GOBIN>/cm .
 
 Options:
@@ -42,10 +42,10 @@ console.log(`[INFO] platform: ${process.platform}/${process.arch}`)
 if (options.skipFrontend) {
   await requireFile("internal/interface/web/dist/index.html")
 } else {
-  await requireFile("frontend/package.json")
-  await requireFile("frontend/pnpm-lock.yaml")
-  if (options.installDeps) run("pnpm", ["--dir", "frontend", "install", "--frozen-lockfile"])
-  run("pnpm", ["--dir", "frontend", "build"])
+  await requireFile("desktop/package.json")
+  await requireFile("desktop/pnpm-lock.yaml")
+  if (options.installDeps) run("pnpm", ["--dir", "desktop", "install", "--frozen-lockfile"])
+  run("pnpm", ["--dir", "desktop", "build:embedded"])
   await requireFile("internal/interface/web/dist/index.html")
 }
 

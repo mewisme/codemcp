@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Moved the shared React frontend package from `frontend/` to `desktop/` and split Vite into explicit Desktop, Browser Admin, and Telegram Mini App targets. The default frontend build now produces launcher-private Desktop assets, while Go build/test/run/release workflows invoke an embedded-only Admin + Mini App build and continue to require no Rust/Tauri toolchain.
 - Added Desktop to the canonical product-surface inventory as an inactive planned surface until its production adapter is available, preserving strict reachability guarantees for the existing live surfaces.
 
 ### Fixed

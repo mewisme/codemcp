@@ -24,10 +24,10 @@ func TestReconcileProjectConfigUsesEffectiveGitIgnoreScope(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(".local/\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(root, "frontend"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "desktop"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "frontend", ".gitignore"), []byte("/node_modules/\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "desktop", ".gitignore"), []byte("/node_modules/\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	infoExclude := filepath.Join(root, ".git", "info", "exclude")
@@ -35,8 +35,8 @@ func TestReconcileProjectConfigUsesEffectiveGitIgnoreScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, data := range map[string]string{
-		filepath.Join(root, ".local", "worktree", "copy.go"):           "package copy\n",
-		filepath.Join(root, "frontend", "node_modules", "pkg", "x.js"): "export const x = 1\n",
+		filepath.Join(root, ".local", "worktree", "copy.go"):          "package copy\n",
+		filepath.Join(root, "desktop", "node_modules", "pkg", "x.js"): "export const x = 1\n",
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
@@ -59,7 +59,7 @@ func TestReconcileProjectConfigUsesEffectiveGitIgnoreScope(t *testing.T) {
 		t.Fatal("config unexpectedly unchanged")
 	}
 	config := readCodeGraphConfigForTest(t, configPath)
-	for _, expected := range []string{"user/", projectConfigFileName, ".cm/", ".local/", "frontend/node_modules/"} {
+	for _, expected := range []string{"user/", projectConfigFileName, ".cm/", ".local/", "desktop/node_modules/"} {
 		if !slices.Contains(config.Exclude, expected) {
 			t.Fatalf("exclude=%v missing %q", config.Exclude, expected)
 		}
@@ -94,7 +94,7 @@ func TestReconcileProjectConfigUsesEffectiveGitIgnoreScope(t *testing.T) {
 	if slices.Contains(config.Exclude, ".local/") {
 		t.Fatalf("stale managed exclude retained: %v", config.Exclude)
 	}
-	for _, expected := range []string{"user/", projectConfigFileName, ".cm/", "frontend/node_modules/"} {
+	for _, expected := range []string{"user/", projectConfigFileName, ".cm/", "desktop/node_modules/"} {
 		if !slices.Contains(config.Exclude, expected) {
 			t.Fatalf("exclude=%v missing %q after reconcile", config.Exclude, expected)
 		}

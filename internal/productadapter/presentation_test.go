@@ -102,7 +102,7 @@ func TestGeneratedBrowserPresentationContractIsCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := os.ReadFile("../../frontend/src/lib/operation-presentation.generated.ts")
+	got, err := os.ReadFile("../../desktop/src/lib/operation-presentation.generated.ts")
 	if err != nil {
 		t.Fatal(err)
 	}

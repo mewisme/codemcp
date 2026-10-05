@@ -35,11 +35,11 @@ else
 fi
 
 echo "==> frontend lint/typecheck (if pnpm available)"
-if command -v pnpm >/dev/null 2>&1 && [[ -d frontend/node_modules ]]; then
-  pnpm --dir frontend lint
-  pnpm --dir frontend typecheck
+if command -v pnpm >/dev/null 2>&1 && [[ -d desktop/node_modules ]]; then
+  pnpm --dir desktop lint
+  pnpm --dir desktop typecheck
 else
-  echo "skip: pnpm or frontend/node_modules missing"
+  echo "skip: pnpm or desktop/node_modules missing"
 fi
 
 echo "OK: local checks passed"

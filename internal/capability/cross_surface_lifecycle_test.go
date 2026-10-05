@@ -164,12 +164,12 @@ func TestCrossSurfaceLifecycleRegressionEvidenceMatrix(t *testing.T) {
 		},
 		{
 			domain:  "telegram mini app realtime reconnect",
-			file:    "frontend/src/mini-app/app.test.tsx",
+			file:    "desktop/src/mini-app/app.test.tsx",
 			markers: []string{"suspends the realtime socket while Telegram marks the Mini App inactive and reconnects on activation"},
 		},
 		{
 			domain:  "browser admin realtime reconnect",
-			file:    "frontend/src/pages/activity.test.tsx",
+			file:    "desktop/src/pages/activity.test.tsx",
 			markers: []string{"reconnects the activity stream without reloading the page"},
 		},
 		{

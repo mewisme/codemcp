@@ -22,7 +22,7 @@ export default defineConfig({
   webServer: [
     {
       command:
-        "./node_modules/.bin/vite --force --host 127.0.0.1 --port 4473 --strictPort",
+        "./node_modules/.bin/vite --force --config vite.admin-web.config.ts --host 127.0.0.1 --port 4473 --strictPort",
       url: adminURL,
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,

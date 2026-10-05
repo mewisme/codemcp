@@ -14,7 +14,7 @@ CM_GOCACHE ?= $(CM_CONFIG_ROOT)/runtime/cache/go-build
 RACE_PACKAGES = ./internal/app ./internal/checkpoint ./internal/runtime/... ./internal/service ./internal/state ./internal/telegram/... ./internal/tools ./internal/workspace/...
 
 CM = GOCACHE="$(CM_GOCACHE)" $(GO) run -ldflags "$(LOCAL_LDFLAGS)" .
-FRONTEND_BUILD = $(PNPM) --dir frontend build
+FRONTEND_BUILD = $(PNPM) --dir desktop build:embedded
 
 CM_COMMANDS = install upgrade init uninit down logs request llm tui config auth tools execution process workspace skills prompt upstream mcp tunnel http permissions shell notification telemetry telegram integration status health network activity doctor agent completion version
 CM_FRONTEND_COMMANDS = up restart serve
@@ -58,10 +58,10 @@ help:
 		'                  tools execution process workspace skills prompt upstream mcp tunnel' \
 		'                  http permissions shell notification telemetry telegram integration' \
 		'                  status health network activity doctor agent completion version' \
-		'  frontend-dev   Run the Vite development server'
+		'  frontend-dev   Run the Browser Admin Vite development server'
 
 bootstrap:
-	$(PNPM) --dir frontend install --frozen-lockfile
+	$(PNPM) --dir desktop install --frozen-lockfile
 
 frontend-build:
 	$(FRONTEND_BUILD)
@@ -91,7 +91,7 @@ generate:
 
 check-generated:
 	$(GO) generate ./internal/productadapter
-	$(GIT) diff --exit-code -- frontend/src/lib/operation-presentation.generated.ts
+	$(GIT) diff --exit-code -- desktop/src/lib/operation-presentation.generated.ts
 
 install-local:
 	$(NODE) scripts/dev/install-local.mjs $(ARGS)
@@ -106,7 +106,7 @@ security-baseline:
 	$(NODE) scripts/ci/security/gosec-baseline.mjs --update
 
 frontend-dev:
-	$(PNPM) --dir frontend dev
+	$(PNPM) --dir desktop dev:admin
 
 endif
 

@@ -234,7 +234,7 @@ func TestUniversalSurfaceAdapterGuardsRemainPresent(t *testing.T) {
 			"TestValidateRejectsGenericHiddenDispatchAsReachability",
 			"TestValidateRequiresCanonicalOwnerAndConfirmationConsumption",
 		},
-		"frontend/src/lib/product-reachability.test.ts": {
+		"desktop/src/lib/product-reachability.test.ts": {
 			"classifies every live canonical API binding under a concrete product route and component",
 		},
 	}
