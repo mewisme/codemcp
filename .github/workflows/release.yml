@@ -58,6 +58,7 @@ jobs:
           GOOS: windows
           GOARCH: amd64
           TELEMETRY_ENDPOINT: ${{ secrets.TELEMETRY_ENDPOINT }}
+          ATTRIBUTION_EMAIL: ${{ secrets.ATTRIBUTION_EMAIL }}
 
       - name: Upload canonical release inputs
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -184,10 +185,11 @@ jobs:
           CM_CONFIG_DIR: ${{ runner.temp }}/cm-release-migration
         run: go test -count=1 ./internal/migration/released024 -run '^TestRepresentativeReleasedInstallCutover$'
 
-      - name: Verify product telemetry release metadata
+      - name: Verify release build metadata
         env:
           TELEMETRY_ENDPOINT: ${{ secrets.TELEMETRY_ENDPOINT }}
-        run: go run ./scripts/release/verify --telemetry-endpoint
+          ATTRIBUTION_EMAIL: ${{ secrets.ATTRIBUTION_EMAIL }}
+        run: go run ./scripts/release/verify --telemetry-endpoint --attribution-email
 
       - name: Build endpoint-less snapshot
         uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7
@@ -197,6 +199,7 @@ jobs:
           args: build --snapshot --clean --single-target
         env:
           TELEMETRY_ENDPOINT: ''
+          ATTRIBUTION_EMAIL: ''
 
       - name: Verify snapshot telemetry boundary
         run: |
@@ -256,6 +259,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TELEMETRY_ENDPOINT: ${{ secrets.TELEMETRY_ENDPOINT }}
+          ATTRIBUTION_EMAIL: ${{ secrets.ATTRIBUTION_EMAIL }}
 
       - name: Verify Windows setup provenance
         run: sh scripts/release/verify-windows-setup-payload.sh .release-staging/windows-setup dist

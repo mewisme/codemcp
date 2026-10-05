@@ -7,7 +7,8 @@ GIT ?= git
 ARGS ?=
 BINARY ?= dist/cm
 LOCAL_TELEMETRY_ENDPOINT ?=
-LOCAL_LDFLAGS = $(if $(strip $(LOCAL_TELEMETRY_ENDPOINT)),-X go.mewis.me/codemcp/internal/telemetry/product.Endpoint=$(LOCAL_TELEMETRY_ENDPOINT),)
+LOCAL_ATTRIBUTION_EMAIL ?=
+LOCAL_LDFLAGS = $(strip $(if $(strip $(LOCAL_TELEMETRY_ENDPOINT)),-X go.mewis.me/codemcp/internal/telemetry/product.Endpoint=$(LOCAL_TELEMETRY_ENDPOINT),) $(if $(strip $(LOCAL_ATTRIBUTION_EMAIL)),-X go.mewis.me/codemcp/internal/attribution.VerifiedEmail=$(LOCAL_ATTRIBUTION_EMAIL),))
 CM_CONFIG_ROOT ?= $(if $(strip $(CM_CONFIG_DIR)),$(CM_CONFIG_DIR),$(HOME)/.cm)
 CM_GOCACHE ?= $(CM_CONFIG_ROOT)/runtime/cache/go-build
 RACE_PACKAGES = ./internal/app ./internal/checkpoint ./internal/runtime/... ./internal/service ./internal/state ./internal/telegram/... ./internal/tools ./internal/workspace/...

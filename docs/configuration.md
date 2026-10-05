@@ -39,6 +39,15 @@ cm config verify
 
 `cm config ls` shows canonical accepted-value hints; `--no-accepts` hides that column.
 
+Commit and pull request attribution are enabled by default through `attribution.commit` and `attribution.pull_request`. Attribution is effective only in builds that contain the verified CodeMCP attribution email. Source and developer builds leave that build-time identity empty by default, so they do not add CodeMCP attribution even while the persisted settings remain enabled.
+
+```bash
+cm config set attribution.commit false
+cm config set attribution.pull_request false
+```
+
+`attribution.pull_request` applies only when pull request creation is owned by CodeMCP; it does not modify pull requests created by unrelated tools or shell commands.
+
 Prefer domain commands such as `cm tunnel`, `cm telegram`, `cm llm`, and `cm integration` when a setting has richer lifecycle or secret semantics.
 
 ## Managed secrets

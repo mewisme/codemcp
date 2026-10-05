@@ -29,7 +29,13 @@ Developer builds are endpointless for product telemetry by default. Opt in expli
 make build LOCAL_TELEMETRY_ENDPOINT=https://telemetry.mewis.me/v1/products/codemcp/events
 ```
 
-Production release builds inject their endpoint through release configuration.
+Developer builds also leave the verified attribution email empty by default. This keeps CodeMCP development commits attribution-free even though product attribution settings default to enabled. Attribution injection can be exercised explicitly:
+
+```bash
+make build LOCAL_ATTRIBUTION_EMAIL=codemcp@example.com
+```
+
+Production release builds inject both telemetry endpoint and verified attribution email through release configuration.
 
 ## Frontend assets
 

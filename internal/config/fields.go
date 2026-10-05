@@ -123,6 +123,8 @@ var fieldSpecs = []FieldSpec{
 	{Key: "permissions.mcp_config_write", Label: "MCP agent config writes", Section: FieldSectionAccess, Description: "allows the guarded agent-facing MCP configuration mutation workflow to target eligible global settings", Details: "Enabled by default. This grants eligibility only; config_set still requires mandatory local approval and cannot write managed secrets.", Kind: FieldBool, Editable: true, Related: []string{"permissions.mcp_config_read"}},
 	{Key: "shell.path", Label: "Executable search paths", Section: FieldSectionShell, Description: "prepends additional executable directories to PATH for managed shell commands", Details: "Paths must be absolute. Configured entries are prepended to the inherited process PATH for foreground and background shell execution.", Kind: FieldList, Editable: true, Input: FieldInputSpec{ItemShape: "absolute-path"}},
 	{Key: "telemetry.enabled", Label: "Anonymous product telemetry", Section: FieldSectionRuntime, Description: "controls privacy-bounded anonymous product usage telemetry", Details: "Enabled by default. CM_TELEMETRY overrides this persisted preference at runtime. This operator privacy preference is never exposed through agent-facing MCP config tools.", Kind: FieldBool, Editable: true},
+	{Key: "attribution.commit", Label: "Commit attribution", Section: FieldSectionRuntime, Description: "controls CodeMCP co-author attribution on commits created through the Git commit tool", Details: "Enabled by default. Attribution is effective only when the build contains the verified CodeMCP attribution email; source and developer builds leave that identity unavailable by default.", Kind: FieldBool, Editable: true, Related: []string{"attribution.pull_request"}},
+	{Key: "attribution.pull_request", Label: "Pull request attribution", Section: FieldSectionRuntime, Description: "controls CodeMCP attribution on pull requests created through CodeMCP-owned workflows", Details: "Enabled by default. Attribution is effective only when the build contains the verified CodeMCP attribution email. This policy is consumed only by CodeMCP-owned pull request creation.", Kind: FieldBool, Editable: true, Related: []string{"attribution.commit"}},
 	{Key: "telegram.enabled", Label: "Telegram interface", Section: FieldSectionRuntime, Description: "controls the Telegram bot runtime", Details: "Enabled by default. The bot token is stored separately in the secret store; the runtime starts only when a token exists and at least one authorized private user is configured.", Kind: FieldBool, Editable: true, Related: []string{"telegram.allowed_user_ids", "telegram.topics_enabled", "telegram.logs_mini_app.enabled"}},
 	{Key: "telegram.allowed_user_ids", Label: "Telegram authorized users", Section: FieldSectionAccess, Description: "lists Telegram user IDs allowed to invoke the private administration interface", Details: "Only positive numeric user IDs are accepted. Group and channel traffic is rejected regardless of this allowlist. The same current allowlist is rechecked for Logs Mini App requests.", Kind: FieldList, Editable: true, Input: FieldInputSpec{ItemShape: "positive-user-id"}, Related: []string{"telegram.enabled", "telegram.topics_enabled", "telegram.logs_mini_app.enabled"}},
 	{Key: "telegram.topics_enabled", Label: "Telegram private topics", Section: FieldSectionRuntime, Description: "routes Telegram administration notifications into managed private-chat topics when the bot supports topic mode", Details: "Enabled by default. Topic mode must also be supported for the bot in Telegram. Unsupported bots continue using the General private chat without losing administration or notification delivery.", Kind: FieldBool, Editable: true, Related: []string{"telegram.enabled", "telegram.allowed_user_ids"}},
@@ -398,6 +400,18 @@ func SetValue(cfg *Config, key, raw string) error {
 			return err
 		}
 		cfg.Telemetry.Enabled = value
+	case "attribution.commit":
+		value, err := parseBoolField(raw, key)
+		if err != nil {
+			return err
+		}
+		cfg.Attribution.Commit = value
+	case "attribution.pull_request":
+		value, err := parseBoolField(raw, key)
+		if err != nil {
+			return err
+		}
+		cfg.Attribution.PullRequest = value
 	case "telegram.enabled":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
@@ -765,6 +779,10 @@ func RawValue(cfg Config, key string) (string, error) {
 		return strings.Join(cfg.Shell.Path, ","), nil
 	case "telemetry.enabled":
 		return strconv.FormatBool(cfg.Telemetry.Enabled), nil
+	case "attribution.commit":
+		return strconv.FormatBool(cfg.Attribution.Commit), nil
+	case "attribution.pull_request":
+		return strconv.FormatBool(cfg.Attribution.PullRequest), nil
 	case "telegram.enabled":
 		return strconv.FormatBool(cfg.Telegram.Enabled), nil
 	case "telegram.topics_enabled":

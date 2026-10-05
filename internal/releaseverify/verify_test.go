@@ -47,6 +47,20 @@ func TestVerifyTelemetryEndpointDoesNotLeakInvalidValue(t *testing.T) {
 	}
 }
 
+func TestVerifyAttributionEmailDoesNotLeakInvalidValue(t *testing.T) {
+	if err := VerifyAttributionEmail("codemcp@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	const invalid = "not-an-email-secret-value"
+	err := VerifyAttributionEmail(invalid)
+	if err == nil {
+		t.Fatal("invalid release attribution email unexpectedly passed")
+	}
+	if strings.Contains(err.Error(), invalid) {
+		t.Fatalf("release attribution validation leaked email: %v", err)
+	}
+}
+
 func TestReleaseWorkflowTelemetryContractRejectsDrift(t *testing.T) {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {

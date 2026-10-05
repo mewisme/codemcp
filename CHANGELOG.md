@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added default-on `attribution.commit` and `attribution.pull_request` settings. Commits created through CodeMCP append a deduplicated `Co-authored-by: CodeMCP <verified-email>` trailer when commit attribution is enabled and the build contains the verified attribution email. Official releases inject that email at build time, while source and developer builds remain attribution-free by default.
+
 ## [0.3.3] - 2026-10-05
 
 ### Added

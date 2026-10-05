@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"go.mewis.me/codemcp/internal/attribution"
 	gitexec "go.mewis.me/codemcp/internal/git"
 	"go.mewis.me/codemcp/internal/workspace"
 )
@@ -250,6 +251,16 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		stageAll, err := optionalBool(args, "stage_all", true)
 		if err != nil {
 			return Result{}, err
+		}
+		attributionConfig, err := attribution.LoadConfig()
+		if err != nil {
+			return Result{}, fmt.Errorf("load attribution config: %w", err)
+		}
+		if attributionConfig.Commit {
+			message, err = attribution.AppendCoAuthor(message)
+			if err != nil {
+				return Result{}, fmt.Errorf("apply commit attribution: %w", err)
+			}
 		}
 		if stageAll {
 			if _, err := runGit(ctx, location.CWD, "add", "-A"); err != nil {

@@ -23,6 +23,7 @@ import (
 	"golang.org/x/net/html"
 	"gopkg.in/yaml.v3"
 
+	"go.mewis.me/codemcp/internal/attribution"
 	producttelemetry "go.mewis.me/codemcp/internal/telemetry/product"
 	updatepkg "go.mewis.me/codemcp/internal/update"
 )
@@ -41,6 +42,14 @@ func VerifyTelemetryEndpoint(raw string) error {
 	metadata, err := producttelemetry.ParseEndpoint(raw)
 	if err != nil || !metadata.Available || metadata.Product != "codemcp" {
 		return errors.New("release telemetry endpoint metadata is missing or invalid")
+	}
+	return nil
+}
+
+func VerifyAttributionEmail(raw string) error {
+	identity, err := attribution.ParseVerifiedEmail(raw)
+	if err != nil || !identity.Available {
+		return errors.New("release attribution email metadata is missing or invalid")
 	}
 	return nil
 }
@@ -220,6 +229,10 @@ func verifyGoReleaser(root string) error {
 		wantLDFlag := "-X " + ExpectedModulePath + "/internal/telemetry/product.Endpoint={{ index .Env \"TELEMETRY_ENDPOINT\" }}"
 		if !containsExact(stringSlice(build["ldflags"]), wantLDFlag) {
 			return errors.New("release build does not inject product telemetry through the canonical ldflag")
+		}
+		wantAttributionLDFlag := "-X " + ExpectedModulePath + "/internal/attribution.VerifiedEmail={{ index .Env \"ATTRIBUTION_EMAIL\" }}"
+		if !containsExact(stringSlice(build["ldflags"]), wantAttributionLDFlag) {
+			return errors.New("release build does not inject attribution identity through the canonical ldflag")
 		}
 		wantDateLDFlag := "-X " + ExpectedModulePath + "/internal/version.Date={{.CommitDate}}"
 		if !containsExact(stringSlice(build["ldflags"]), wantDateLDFlag) {
@@ -420,6 +433,7 @@ func verifyReleaseWorkflows(root string) error {
 	repositoryOwnerExpr := "$" + "{{ github.repository_owner }}"
 	repositoryOwnerIDExpr := "$" + "{{ github.repository_owner_id }}"
 	telemetryExpr := "$" + "{{ secrets.TELEMETRY_ENDPOINT }}"
+	attributionExpr := "$" + "{{ secrets.ATTRIBUTION_EMAIL }}"
 	for _, required := range []string{
 		"RELEASE_REPOSITORY: " + repositoryExpr,
 		"PACKAGE_MAINTAINER: \"" + repositoryOwnerExpr + " <" + repositoryOwnerIDExpr + "+" + repositoryOwnerExpr + "@users.noreply.github.com>\"",
@@ -428,9 +442,12 @@ func verifyReleaseWorkflows(root string) error {
 		"--vanity-url",
 		ExpectedVanityURL,
 		"TELEMETRY_ENDPOINT: " + telemetryExpr,
+		"ATTRIBUTION_EMAIL: " + attributionExpr,
 		"--telemetry-endpoint",
+		"--attribution-email",
 		"args: build --snapshot --clean --single-target",
 		"TELEMETRY_ENDPOINT: ''",
+		"ATTRIBUTION_EMAIL: ''",
 		"--expect-telemetry absent",
 		contract.Handoff.WindowsJob + ":",
 		"runs-on: windows-latest",

@@ -19,6 +19,7 @@ func main() {
 	dist := flag.String("dist", "", "verify GoReleaser artifacts and package manifests")
 	expectTelemetry := flag.String("expect-telemetry", "", "telemetry expectation: absent or present")
 	telemetryEndpoint := flag.Bool("telemetry-endpoint", false, "verify TELEMETRY_ENDPOINT release metadata")
+	attributionEmail := flag.Bool("attribution-email", false, "verify ATTRIBUTION_EMAIL release metadata")
 	flag.Parse()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -45,6 +46,13 @@ func main() {
 			fatal(err)
 		}
 		fmt.Println("release telemetry endpoint metadata verified")
+	}
+	if *attributionEmail {
+		runs++
+		if err := releaseverify.VerifyAttributionEmail(os.Getenv("ATTRIBUTION_EMAIL")); err != nil {
+			fatal(err)
+		}
+		fmt.Println("release attribution email metadata verified")
 	}
 	if strings.TrimSpace(*binary) != "" {
 		runs++

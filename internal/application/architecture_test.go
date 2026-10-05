@@ -20,6 +20,7 @@ var canonicalTopLevelScopes = map[string]string{
 	"app":                    "composition",
 	"application":            "application",
 	"approval":               "domain",
+	"attribution":            "domain",
 	"auth":                   "domain",
 	"backgroundcontinuation": "application",
 	"backgrounddelivery":     "application",

@@ -5,11 +5,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"go.mewis.me/codemcp/internal/approval"
+	"go.mewis.me/codemcp/internal/attribution"
 	"go.mewis.me/codemcp/internal/checkpoint"
+	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/controlguard"
 	"go.mewis.me/codemcp/internal/workspace"
 )
@@ -19,6 +22,7 @@ func newGitToolTestRuntime(t *testing.T) (*Runtime, string, string) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
 	root := t.TempDir()
 	workspaces := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
 	item, err := workspaces.Register(root)
@@ -119,6 +123,52 @@ func TestGitAddCommitLogDiffAndRestore(t *testing.T) {
 	}
 	if string(data) != "initial\n" {
 		t.Fatalf("restored content = %q", data)
+	}
+}
+
+func TestGitCommitAttributionPolicy(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		enabled bool
+		email   string
+		want    bool
+	}{
+		{name: "enabled", enabled: true, email: "codemcp@example.com", want: true},
+		{name: "disabled", enabled: false, email: "codemcp@example.com", want: false},
+		{name: "developer build", enabled: true, want: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			runtime, workspaceID, root := newGitToolTestRuntime(t)
+			previousEmail := attribution.VerifiedEmail
+			attribution.VerifiedEmail = test.email
+			t.Cleanup(func() { attribution.VerifiedEmail = previousEmail })
+
+			configData := []byte("{\"attribution\":{\"commit\":" + strconv.FormatBool(test.enabled) + "}}\n")
+			if err := os.WriteFile(filepath.Join(configformat.RootPath(), "config.json"), configData, 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.WriteFile(filepath.Join(root, "attribution.txt"), []byte("test\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			args := gitBaseArgs(workspaceID, root)
+			args["message"] = "test attribution"
+			result := gitToolCall(t, runtime, "git_commit", args)
+			if result.IsError {
+				t.Fatalf("git_commit failed: %#v", result)
+			}
+
+			cmd := exec.Command("git", "log", "-1", "--format=%B")
+			cmd.Dir = root
+			output, err := cmd.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			hasTrailer := strings.Contains(string(output), "Co-authored-by: CodeMCP <codemcp@example.com>")
+			if hasTrailer != test.want {
+				t.Fatalf("commit message = %q, want attribution=%t", output, test.want)
+			}
+		})
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"go.mewis.me/codemcp/internal/attribution"
 	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/integrations"
 	"go.mewis.me/codemcp/internal/tunnel"
@@ -23,6 +24,7 @@ type Config struct {
 	Approval      ApprovalConfig      `json:"approval"`
 	Explain       ExplainConfig       `json:"explain"`
 	Telemetry     TelemetryConfig     `json:"telemetry"`
+	Attribution   AttributionConfig   `json:"attribution"`
 	Telegram      TelegramConfig      `json:"telegram"`
 	Integrations  IntegrationsConfig  `json:"integrations"`
 	Tunnel        tunnel.Config       `json:"tunnel"`
@@ -36,6 +38,8 @@ type AgentConfig struct {
 type TelemetryConfig struct {
 	Enabled bool `json:"enabled"`
 }
+
+type AttributionConfig = attribution.Config
 
 type TelegramConfig struct {
 	Enabled        bool                      `json:"enabled"`
@@ -224,6 +228,7 @@ func Default() Config {
 		},
 		Explain:      ExplainConfig{Mode: ExplainOff},
 		Telemetry:    TelemetryConfig{Enabled: true},
+		Attribution:  attribution.DefaultConfig(),
 		Telegram:     TelegramConfig{Enabled: true, AllowedUserIDs: []int64{}, TopicsEnabled: true, LogsMiniApp: TelegramLogsMiniAppConfig{Enabled: true}},
 		Integrations: integrations.Default(),
 		Tunnel:       tunnel.Config{Enabled: true, Admin: tunnel.AdminConfig{Enabled: true, EnabledSet: true}},

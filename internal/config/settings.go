@@ -290,6 +290,9 @@ func normalizeSettingSpec(spec FieldSpec) FieldSpec {
 	case "telemetry.enabled":
 		spec.ApplicationOwner = "telemetry"
 		spec.ScopedCommands = []string{"telemetry enable", "telemetry disable"}
+	case "attribution.commit", "attribution.pull_request":
+		spec.ApplicationOwner = "attribution"
+		spec.ScopedExemption = "generic config set is the canonical operator facade for attribution policy"
 	case "telegram.enabled", "telegram.allowed_user_ids", "telegram.topics_enabled", "telegram.logs_mini_app.enabled":
 		spec.ApplicationOwner = "telegram.runtime"
 		spec.ScopedExemption = "Telegram setup and administration facades are introduced by the Telegram interface"
