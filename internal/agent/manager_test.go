@@ -159,6 +159,79 @@ func newTestManager(t *testing.T, options ManagerOptions, backends ...*managerTe
 	return manager
 }
 
+func TestManagerEventsFollowCanonicalRevisions(t *testing.T) {
+	backend := newManagerTestBackend("events-test", 2)
+	manager := newTestManager(t, ManagerOptions{}, backend)
+	controller := OperatorController()
+	sub, initial := manager.SubscribeEventsSnapshot("", 32)
+	defer sub.Close()
+	if initial.LatestSequence != 0 || len(initial.Agents) != 0 {
+		t.Fatalf("initial=%#v", initial)
+	}
+
+	spawned, err := manager.Spawn(t.Context(), controller, ManagedSpawnRequest{Input: SpawnInput{
+		WorkspaceID: "ws_events", Prompt: "test revisions",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spawned.State != StateWorking || spawned.Revision != 2 {
+		t.Fatalf("spawned=%#v", spawned)
+	}
+	starting := <-sub.Events
+	working := <-sub.Events
+	if starting.Agent.State != StateStarting || starting.Agent.Revision != 1 ||
+		working.Agent.State != StateWorking || working.Agent.Revision != 2 ||
+		starting.Sequence+1 != working.Sequence {
+		t.Fatalf("events starting=%#v working=%#v", starting, working)
+	}
+
+	backend.setSnapshot(spawned.ID, BackendSnapshot{Phase: BackendPhaseIdle, Result: "done"})
+	idle, err := manager.Get(t.Context(), controller, spawned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := <-sub.Events
+	if idle.State != StateIdle || idle.Revision != 3 || event.Agent.State != StateIdle || event.Agent.Revision != idle.Revision {
+		t.Fatalf("idle=%#v event=%#v", idle, event)
+	}
+
+	workingAgain, err := manager.Send(t.Context(), controller, spawned.ID, Message{Content: "finish"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	workingEvent := <-sub.Events
+	if workingAgain.State != StateWorking || workingAgain.Revision != 4 ||
+		workingEvent.Agent.State != StateWorking || workingEvent.Agent.Revision != workingAgain.Revision {
+		t.Fatalf("working=%#v event=%#v", workingAgain, workingEvent)
+	}
+
+	if err := manager.ObserveAcceptedCompletion(CompletionEvent{AgentID: spawned.ID, WorkspaceID: "ws_events", Status: StateCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	pending := <-sub.Events
+	if pending.Agent.State != StateCompletionPending || pending.Agent.Revision != 5 {
+		t.Fatalf("pending=%#v", pending)
+	}
+	backend.setSnapshot(spawned.ID, BackendSnapshot{Phase: BackendPhaseIdle, Result: "final result"})
+	final, err := manager.Wait(t.Context(), controller, spawned.ID, pending.Agent.Revision, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal := <-sub.Events
+	if final.State != StateCompleted || final.Revision != 6 || final.Result != "final result" ||
+		terminal.Agent.State != StateCompleted || terminal.Agent.Revision != final.Revision || terminal.Agent.Result != final.Result {
+		t.Fatalf("final=%#v event=%#v", final, terminal)
+	}
+
+	snapshotSub, snapshot := manager.SubscribeEventsSnapshot("ws_events", 32)
+	defer snapshotSub.Close()
+	if len(snapshot.Agents) != 1 || snapshot.Agents[0].ID != spawned.ID ||
+		len(snapshot.Events) != 6 || snapshot.LatestSequence != terminal.Sequence {
+		t.Fatalf("snapshot=%#v", snapshot)
+	}
+}
+
 func spawnTestAgent(t *testing.T, manager *Manager, controller Controller, backend BackendID) Snapshot {
 	t.Helper()
 	snapshot, err := manager.Spawn(t.Context(), controller, ManagedSpawnRequest{Input: SpawnInput{

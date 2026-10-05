@@ -233,6 +233,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 			Approvals:   runtime.Tools.Approvals,
 			Executions:  runtime.Tools.Executions,
 			Completions: runtime.Tools.Completions,
+			Agents:      runtime.Tools.Agents,
 		},
 		EnableWSLLoopback: os.Getenv("WSL_DISTRO_NAME") != "" || os.Getenv("WSL_INTEROP") != "",
 	})

@@ -10,6 +10,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	managedagent "go.mewis.me/codemcp/internal/agent"
 	"go.mewis.me/codemcp/internal/approval"
 	agentcompletion "go.mewis.me/codemcp/internal/history/completion"
 	"go.mewis.me/codemcp/internal/logger"
@@ -27,6 +28,8 @@ const (
 	StreamExecutions    = "runtime.executions"
 	StreamCompletions   = "runtime.completions"
 	StreamToolCalls     = "runtime.tool_calls"
+	StreamManagedAgents = "runtime.managed_agents"
+	StreamAgentSurfaces = "runtime.agent_surfaces"
 
 	defaultStreamSnapshotLimit = 64
 	maxStreamSnapshotLimit     = 256
@@ -44,6 +47,7 @@ type StreamSources struct {
 	Approvals   *approval.Manager
 	Executions  *shellruntime.ExecutionHub
 	Completions *agentcompletion.Service
+	Agents      *managedagent.Manager
 }
 
 type SubscribePayload struct {
@@ -246,6 +250,10 @@ func (server *Server) openDesktopStreamSource(ctx context.Context, name string, 
 		return server.openCompletions(ctx, request)
 	case StreamToolCalls:
 		return server.openToolCalls(ctx, request)
+	case StreamManagedAgents:
+		return server.openManagedAgents(ctx, request)
+	case StreamAgentSurfaces:
+		return server.openAgentSurfaces(ctx, request)
 	default:
 		return desktopStreamSource{}, desktopProtocolError(desktopprotocol.ErrorUnsupported, "desktop stream is unsupported")
 	}
@@ -484,6 +492,52 @@ func (server *Server) openToolCalls(ctx context.Context, request SubscribePayloa
 		events:          bridgeStreamEvents(ctx, sub.Events, project),
 		overflow:        sub.Overflow,
 		latestSequence:  stream.LatestSequence,
+		close:           sub.Close,
+	}, nil
+}
+
+func (server *Server) openManagedAgents(ctx context.Context, request SubscribePayload) (desktopStreamSource, error) {
+	manager := server.streams.Agents
+	if manager == nil {
+		return desktopStreamSource{}, desktopProtocolError(desktopprotocol.ErrorUnavailable, "managed agent stream is unavailable")
+	}
+	sub, snapshot := manager.SubscribeEventsSnapshot(request.WorkspaceID, maxStreamSnapshotLimit)
+	project := func(value managedagent.Event) (desktopStreamEvent, bool) {
+		return marshalStreamEvent(value.Sequence, value)
+	}
+	retained, _ := projectRetained(snapshot.Events, project)
+	return desktopStreamSource{
+		latest:          snapshot.LatestSequence,
+		oldest:          snapshot.OldestSequence,
+		retained:        retained,
+		historyComplete: snapshot.HistoryComplete,
+		state:           marshalStreamState(map[string]any{"agents": tailSlice(snapshot.Agents, request.SnapshotLimit)}),
+		events:          bridgeStreamEvents(ctx, sub.Events, project),
+		overflow:        sub.Overflow,
+		latestSequence:  manager.LatestEventSequence,
+		close:           sub.Close,
+	}, nil
+}
+
+func (server *Server) openAgentSurfaces(ctx context.Context, request SubscribePayload) (desktopStreamSource, error) {
+	registry := server.agentSurfaces
+	if registry == nil {
+		return desktopStreamSource{}, desktopProtocolError(desktopprotocol.ErrorUnavailable, "agent surface stream is unavailable")
+	}
+	sub, snapshot := registry.SubscribeSnapshot(request.WorkspaceID, maxStreamSnapshotLimit)
+	project := func(value AgentSurfaceEvent) (desktopStreamEvent, bool) {
+		return marshalStreamEvent(value.Sequence, value)
+	}
+	retained, _ := projectRetained(snapshot.Events, project)
+	return desktopStreamSource{
+		latest:          snapshot.LatestSequence,
+		oldest:          snapshot.OldestSequence,
+		retained:        retained,
+		historyComplete: snapshot.HistoryComplete,
+		state:           marshalStreamState(map[string]any{"surfaces": tailSlice(snapshot.Surfaces, request.SnapshotLimit)}),
+		events:          bridgeStreamEvents(ctx, sub.Events, project),
+		overflow:        sub.Overflow,
+		latestSequence:  registry.LatestSequence,
 		close:           sub.Close,
 	}, nil
 }

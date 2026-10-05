@@ -28,6 +28,7 @@ type transportListener interface {
 
 type Options struct {
 	TargetInspector   TargetInspector
+	AgentSurfaces     *AgentSurfaceRegistry
 	Root              string
 	Registry          *desktopprotocol.Registry
 	Operations        OperationDispatcher
@@ -37,6 +38,7 @@ type Options struct {
 
 type Server struct {
 	targetInspector TargetInspector
+	agentSurfaces   *AgentSurfaceRegistry
 	registry        *desktopprotocol.Registry
 	operations      OperationDispatcher
 	streams         StreamSources
@@ -100,8 +102,13 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 	}
 
 	serverCtx, cancel := context.WithCancel(ctx)
+	agentSurfaces := options.AgentSurfaces
+	if agentSurfaces == nil {
+		agentSurfaces = NewAgentSurfaceRegistry()
+	}
 	server := &Server{
 		targetInspector: options.TargetInspector,
+		agentSurfaces:   agentSurfaces,
 		registry:        options.Registry,
 		operations:      options.Operations,
 		streams:         options.Streams,
@@ -149,6 +156,13 @@ func (server *Server) Discovery() Discovery {
 	return server.discovery
 }
 
+func (server *Server) AgentSurfaces() *AgentSurfaceRegistry {
+	if server == nil {
+		return nil
+	}
+	return server.agentSurfaces
+}
+
 func (server *Server) IssueBootstrap(deliver desktopprotocol.BootstrapDelivery) error {
 	if server == nil || server.registry == nil {
 		return errors.New("desktop transport server is unavailable")
@@ -178,6 +192,7 @@ func (server *Server) Close() error {
 			_ = conn.Close()
 		}
 		server.subscriptions.closeAll()
+		server.agentSurfaces.Close()
 		server.wg.Wait()
 		server.streamWG.Wait()
 		if data, err := os.ReadFile(server.discoveryPath); err == nil {

@@ -24,10 +24,11 @@ type entry struct {
 	claim             claimState
 	claimedSession    [sha256.Size]byte
 	hasClaimedSession bool
+	onChange          func(*entry)
 }
 
-func newEntry(record Record, backend Backend) *entry {
-	return &entry{record: record, backend: backend, notify: make(chan struct{})}
+func newEntry(record Record, backend Backend, onChange func(*entry)) *entry {
+	return &entry{record: record, backend: backend, notify: make(chan struct{}), onChange: onChange}
 }
 
 func (item *entry) changedLocked(now time.Time) {
@@ -35,6 +36,9 @@ func (item *entry) changedLocked(now time.Time) {
 	item.record.UpdatedAt = now.UTC()
 	close(item.notify)
 	item.notify = make(chan struct{})
+	if item.onChange != nil {
+		item.onChange(item)
+	}
 }
 
 func (item *entry) transitionLocked(to State, now time.Time) error {
@@ -80,7 +84,7 @@ func (manager *Manager) backendActiveCountLocked(id BackendID) int {
 func (manager *Manager) markTerminalLocked(item *entry, state State, result, errorText string, now time.Time) error {
 	wasTerminal := item.record.State.Terminal()
 	if !wasTerminal {
-		if err := item.transitionLocked(state, now); err != nil {
+		if err := ValidateTransition(item.record.State, state); err != nil {
 			return err
 		}
 	} else if item.record.State != state {
@@ -89,6 +93,8 @@ func (manager *Manager) markTerminalLocked(item *entry, state State, result, err
 	item.record.Result = BoundResult(result)
 	item.record.Error = BoundErrorText(errorText)
 	if !wasTerminal {
+		item.record.State = state
+		item.changedLocked(now)
 		item.terminalAt = now.UTC()
 		manager.terminalOrder = append(manager.terminalOrder, item.record.ID)
 	}

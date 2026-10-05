@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"go.mewis.me/codemcp/internal/sequence"
 )
 
 const (
@@ -41,6 +43,7 @@ type Manager struct {
 
 	backends      map[BackendID]Backend
 	entries       map[ID]*entry
+	events        *sequence.Stream[Event]
 	terminalOrder []ID
 	closed        bool
 
@@ -104,6 +107,7 @@ func NewManager(options ManagerOptions) (*Manager, error) {
 	}
 	return &Manager{
 		backends: map[BackendID]Backend{}, entries: map[ID]*entry{},
+		events:         newManagerEventStream(),
 		defaultBackend: options.DefaultBackend, globalCapacity: options.GlobalCapacity,
 		maxTerminal: options.MaxTerminal, terminalTTL: options.TerminalTTL,
 		idleTTL: options.IdleTTL, pollInterval: options.PollInterval, claimTTL: options.ClaimTTL,
@@ -256,7 +260,7 @@ func (manager *Manager) Spawn(ctx context.Context, controller Controller, reques
 		ReasoningEffort: input.ReasoningEffort, State: StateStarting,
 		CreatedAt: now, UpdatedAt: now, Turn: 0, Revision: 1, Owner: controller,
 	}
-	item := newEntry(record, backend)
+	item := newEntry(record, backend, manager.publishAgentLocked)
 
 	manager.mu.Lock()
 	manager.pruneTerminalLocked(now)
@@ -274,6 +278,7 @@ func (manager *Manager) Spawn(ctx context.Context, controller Controller, reques
 		return Snapshot{}, fmt.Errorf("%w: backend %s limit %d", ErrCapacityReached, backendID, backendLimit)
 	}
 	manager.entries[id] = item
+	manager.publishAgentLocked(item)
 	manager.mu.Unlock()
 
 	spawnRequest := BackendSpawnRequest{
@@ -666,5 +671,6 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 			shutdownErr = errors.Join(shutdownErr, err)
 		}
 	}
+	manager.events.Close()
 	return shutdownErr
 }
