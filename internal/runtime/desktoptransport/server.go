@@ -28,6 +28,7 @@ type transportListener interface {
 
 type Options struct {
 	TargetInspector   TargetInspector
+	Setup             SetupWorkflow
 	AgentSurfaces     *AgentSurfaceRegistry
 	Root              string
 	Registry          *desktopprotocol.Registry
@@ -38,6 +39,7 @@ type Options struct {
 
 type Server struct {
 	targetInspector TargetInspector
+	setup           SetupWorkflow
 	agentSurfaces   *AgentSurfaceRegistry
 	callbacks       *desktopCallbackBroker
 	webSurfaces     *WebSurfaceBridge
@@ -115,6 +117,7 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 	callbacks.setLostHandler(webSurfaces.detachHost)
 	server := &Server{
 		targetInspector: options.TargetInspector,
+		setup:           options.Setup,
 		agentSurfaces:   agentSurfaces,
 		callbacks:       callbacks,
 		webSurfaces:     webSurfaces,
@@ -440,6 +443,17 @@ func (server *Server) serveControl(conn io.ReadWriteCloser, binding desktopproto
 func (server *Server) handleRequest(ctx context.Context, binding desktopprotocol.SessionBinding, request desktopprotocol.Envelope) desktopprotocol.Envelope {
 	if request.Name == TargetInspectRequest || request.Name == TargetPrepareRequest {
 		value, err := server.handleTargetRequest(ctx, binding, request)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromApplication(err), nil)
+		}
+		payload, err := marshalPayload(value)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromDesktopProtocol(err), nil)
+		}
+		return responseEnvelope(binding, request.RequestID, nil, payload)
+	}
+	if request.Name == SetupInspectRequest || request.Name == SetupExecuteRequest || request.Name == SetupVerifyRequest {
+		value, err := server.handleSetupRequest(ctx, binding, request)
 		if err != nil {
 			return responseEnvelope(binding, request.RequestID, protocolErrorFromApplication(err), nil)
 		}

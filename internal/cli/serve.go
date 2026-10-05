@@ -224,6 +224,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	defer desktopRegistry.Close()
 	desktop, err = desktoptransport.Start(runtimeCtx, desktoptransport.Options{
 		TargetInspector: desktoptransport.InspectLocalTarget,
+		Setup:           application.NewSetupService(),
 		Root:            config.RootPath(),
 		Registry:        desktopRegistry,
 		Operations:      runtime.Operations,

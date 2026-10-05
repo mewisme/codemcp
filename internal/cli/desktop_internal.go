@@ -22,6 +22,41 @@ func internalDesktopCommand() *cobra.Command {
 	}}
 	markMachineOutput(inspect)
 	command.AddCommand(inspect)
+	setup := &cobra.Command{Use: "setup", Short: "Inspect and provision Desktop runtime setup", Hidden: true}
+	setupInspect := &cobra.Command{Use: "inspect", Short: "Inspect resumable Desktop runtime setup", Hidden: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		result, err := desktoptransport.InspectLocalSetup(cmd.Context(), application.NewSetupService())
+		if err != nil {
+			return err
+		}
+		return writeResultJSON(cmd, result)
+	}}
+	markMachineOutput(setupInspect)
+	setup.AddCommand(setupInspect)
+	for _, action := range []string{"execute", "verify"} {
+		var targetID, stepID string
+		child := &cobra.Command{Use: action, Short: "Run Desktop setup " + action, Hidden: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+			expected := desktopprotocol.TargetID(targetID)
+			switch cmd.Name() {
+			case "execute":
+				result, err := desktoptransport.ExecuteLocalSetup(cmd.Context(), application.NewSetupService(), expected, stepID)
+				if err != nil {
+					return err
+				}
+				return writeResultJSON(cmd, result)
+			default:
+				result, err := desktoptransport.VerifyLocalSetup(cmd.Context(), application.NewSetupService(), expected, stepID)
+				if err != nil {
+					return err
+				}
+				return writeResultJSON(cmd, result)
+			}
+		}}
+		child.Flags().StringVar(&targetID, "target-id", "", "expected runtime target identity")
+		child.Flags().StringVar(&stepID, "step-id", "", "stable setup step identity")
+		markMachineOutput(child)
+		setup.AddCommand(child)
+	}
+	command.AddCommand(setup)
 	for _, action := range []string{"up", "down", "restart"} {
 		var targetID, scope string
 		var confirmed bool

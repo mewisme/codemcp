@@ -32,7 +32,7 @@ func commandTraceContracts() map[string]commandTraceContract {
 		}
 	}
 	add(commandTraceTrivial, nil, "config", "doctor", "health", "network interfaces", "notification status", "tunnel config", "activity view", "logs path", "version")
-	add(commandTraceTrivial, nil, "_desktop inspect")
+	add(commandTraceTrivial, nil, "_desktop inspect", "_desktop setup inspect", "_desktop setup execute", "_desktop setup verify")
 	add(commandTraceTrivial, nil,
 		"tools list",
 		"execution list", "execution view", "process list", "process view", "process clear", "workspace context", "workspace container membership list",
