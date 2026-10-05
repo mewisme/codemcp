@@ -164,6 +164,126 @@ func TestWebSurfaceBridgeEnforcesHostCapacityUnderConcurrentAcquire(t *testing.T
 	}
 }
 
+func TestWebSurfaceAcquireCancellationRestoresCapacity(t *testing.T) {
+	manager, agents := testManagedAgentManager(t, 1)
+	caller := &fakeWebSurfaceCaller{}
+	caller.handler = func(ctx context.Context, _ desktopprotocol.SessionID, name string, _ json.RawMessage) (json.RawMessage, error) {
+		if name == SurfaceCreateCallback {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return json.RawMessage(`{"cleared":true}`), nil
+	}
+	bridge := newWebSurfaceBridge(manager, NewAgentSurfaceRegistry(), caller)
+	bridge.registerHost(testWebSurfaceSession(1))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := bridge.Acquire(ctx, string(agents[0].ID)); err == nil {
+		t.Fatal("cancelled surface acquire unexpectedly succeeded")
+	}
+	if _, ok := bridge.Lease(string(agents[0].ID)); ok {
+		t.Fatal("cancelled surface acquire retained a lease")
+	}
+	if available, capacity := bridge.Available(); !available || capacity != 1 {
+		t.Fatalf("capacity after cancellation available=%t capacity=%d", available, capacity)
+	}
+}
+
+func TestWebSurfaceManagedLeaseExpiresAndRestoresCapacity(t *testing.T) {
+	manager, agents := testManagedAgentManager(t, 1)
+	caller := &fakeWebSurfaceCaller{}
+	caller.handler = func(_ context.Context, _ desktopprotocol.SessionID, name string, _ json.RawMessage) (json.RawMessage, error) {
+		switch name {
+		case SurfaceCreateCallback:
+			return json.RawMessage(`{"created":true}`), nil
+		case SurfaceCloseCallback:
+			return json.RawMessage(`{}`), nil
+		default:
+			return nil, errors.New("unexpected callback")
+		}
+	}
+	bridge := newWebSurfaceBridge(manager, NewAgentSurfaceRegistry(), caller)
+	bridge.idleTTL = 25 * time.Millisecond
+	bridge.registerHost(testWebSurfaceSession(1))
+	lease, err := bridge.Acquire(t.Context(), string(agents[0].ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab, ok := bridge.Tab(string(agents[0].ID))
+	if !ok {
+		t.Fatal("active surface tab missing")
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		current, ok := bridge.Lease(string(agents[0].ID))
+		if ok && current.State == browser.LeaseExpired {
+			if current.TabID != "" || !strings.Contains(current.Failure, "expired") {
+				t.Fatalf("expired lease=%#v", current)
+			}
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	current, ok := bridge.Lease(string(agents[0].ID))
+	if !ok || current.State != browser.LeaseExpired {
+		t.Fatalf("lease did not expire: %#v ok=%t original=%#v", current, ok, lease)
+	}
+	select {
+	case <-tab.Done():
+	case <-time.After(time.Second):
+		t.Fatal("expired WebSurface tab did not close")
+	}
+	if available, capacity := bridge.Available(); !available || capacity != 1 {
+		t.Fatalf("capacity after expiry available=%t capacity=%d", available, capacity)
+	}
+}
+
+func TestWebSurfaceShutdownTerminatesPrimaryAndManagedSurfaces(t *testing.T) {
+	manager, agents := testManagedAgentManager(t, 1)
+	caller := &fakeWebSurfaceCaller{}
+	caller.handler = func(_ context.Context, _ desktopprotocol.SessionID, name string, _ json.RawMessage) (json.RawMessage, error) {
+		switch name {
+		case SurfaceCreateCallback:
+			return json.RawMessage(`{"created":true}`), nil
+		case SurfaceCloseCallback:
+			return json.RawMessage(`{}`), nil
+		default:
+			return json.RawMessage(`{}`), nil
+		}
+	}
+	bridge := newWebSurfaceBridge(manager, NewAgentSurfaceRegistry(), caller)
+	bridge.registerHost(testWebSurfaceSession(3))
+	primary, err := bridge.AcquirePrimary(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bridge.Acquire(t.Context(), string(agents[0].ID)); err != nil {
+		t.Fatal(err)
+	}
+	managed, ok := bridge.Tab(string(agents[0].ID))
+	if !ok {
+		t.Fatal("managed surface missing before shutdown")
+	}
+
+	bridge.Close()
+	for name, done := range map[string]<-chan struct{}{"primary": primary.Done(), "managed": managed.Done()} {
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatalf("%s surface remained open after runtime shutdown", name)
+		}
+	}
+	lease, ok := bridge.Lease(string(agents[0].ID))
+	if !ok || lease.State != browser.LeaseFailed || lease.TabID != "" {
+		t.Fatalf("managed lease after shutdown=%#v ok=%t", lease, ok)
+	}
+	if available, capacity := bridge.Available(); available || capacity != 0 {
+		t.Fatalf("closed bridge available=%t capacity=%d", available, capacity)
+	}
+}
+
 func TestWebSurfaceHostLossFailsLeaseAndClosesTab(t *testing.T) {
 	manager, agents := testManagedAgentManager(t, 1)
 	caller := &fakeWebSurfaceCaller{handler: func(_ context.Context, _ desktopprotocol.SessionID, name string, _ json.RawMessage) (json.RawMessage, error) {

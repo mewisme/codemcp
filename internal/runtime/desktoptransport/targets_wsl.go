@@ -43,6 +43,10 @@ func defaultWSLRunner(ctx context.Context, program string, args ...string) ([]by
 	if runtime.GOOS != "windows" {
 		return nil, errors.New("WSL discovery requires a Windows host")
 	}
+	if program != "wsl.exe" {
+		return nil, errors.New("WSL discovery requires wsl.exe")
+	}
+	// #nosec G204 -- the executable is fixed and user-derived values are passed as argv, never through a shell.
 	command := exec.CommandContext(ctx, program, args...)
 	var output boundedProbeOutput
 	command.Stdout = &output

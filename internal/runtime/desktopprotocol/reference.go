@@ -114,6 +114,91 @@ func (client *ReferenceClient) Binding() SessionBinding {
 	return client.binding
 }
 
+// DisconnectChannel simulates a launcher-side channel loss without closing the
+// authenticated reference session. It exists for protocol acceptance and
+// reconnect testing; production launchers use the transport directly.
+func (client *ReferenceClient) DisconnectChannel(role ChannelRole) error {
+	if client == nil {
+		return validationError(ErrorUnavailable, "session_id", "reference desktop client is unavailable")
+	}
+	client.mu.Lock()
+	if client.closed {
+		client.mu.Unlock()
+		return validationError(ErrorUnavailable, "session_id", "reference desktop client is closed")
+	}
+	var lease *ChannelLease
+	switch role {
+	case ChannelControl:
+		lease, client.control = client.control, nil
+	case ChannelStream:
+		lease, client.stream = client.stream, nil
+	default:
+		client.mu.Unlock()
+		return validationError(ErrorInvalidRequest, "channel", "reference desktop channel is invalid")
+	}
+	client.mu.Unlock()
+	if lease != nil {
+		lease.Close()
+	}
+	return nil
+}
+
+// ReconnectChannel reattaches one reference channel to the existing session.
+// It fails closed when the runtime binding or session credential is stale.
+func (client *ReferenceClient) ReconnectChannel(role ChannelRole) error {
+	if client == nil {
+		return validationError(ErrorUnavailable, "session_id", "reference desktop client is unavailable")
+	}
+	client.mu.Lock()
+	if client.closed {
+		client.mu.Unlock()
+		return validationError(ErrorUnavailable, "session_id", "reference desktop client is closed")
+	}
+	switch role {
+	case ChannelControl:
+		if client.control != nil {
+			client.mu.Unlock()
+			return validationError(ErrorConflict, "channel", "reference control channel is already attached")
+		}
+	case ChannelStream:
+		if client.stream != nil {
+			client.mu.Unlock()
+			return validationError(ErrorConflict, "channel", "reference stream channel is already attached")
+		}
+	default:
+		client.mu.Unlock()
+		return validationError(ErrorInvalidRequest, "channel", "reference desktop channel is invalid")
+	}
+	registry, binding, credential := client.registry, client.binding, client.credential
+	client.mu.Unlock()
+
+	lease, err := registry.AttachChannel(binding, credential, role)
+	if err != nil {
+		return err
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.closed {
+		lease.Close()
+		return validationError(ErrorUnavailable, "session_id", "reference desktop client is closed")
+	}
+	switch role {
+	case ChannelControl:
+		if client.control != nil {
+			lease.Close()
+			return validationError(ErrorConflict, "channel", "reference control channel was concurrently attached")
+		}
+		client.control = lease
+	case ChannelStream:
+		if client.stream != nil {
+			lease.Close()
+			return validationError(ErrorConflict, "channel", "reference stream channel was concurrently attached")
+		}
+		client.stream = lease
+	}
+	return nil
+}
+
 func (client *ReferenceClient) Exchange(ctx context.Context, name string, payload json.RawMessage, handler ReferenceRequestHandler) (Envelope, error) {
 	if client == nil || handler == nil {
 		return Envelope{}, validationError(ErrorInvalidRequest, "request", "reference request handler is required")

@@ -47,6 +47,64 @@ func TestDesktopSubscriptionReplaysRetainedCursorWithoutRenumbering(t *testing.T
 	}
 }
 
+func TestDesktopExpiredCursorEmitsGapThenDeterministicResyncSnapshot(t *testing.T) {
+	binding := testStreamBinding()
+	subscriptionID := desktopprotocol.SubscriptionID("sub_4444444444444444")
+	events := make(chan desktopStreamEvent)
+	close(events)
+	source := desktopStreamSource{
+		latest:          8,
+		oldest:          5,
+		historyComplete: false,
+		retained: []desktopStreamEvent{
+			{Sequence: 5, Payload: json.RawMessage(`{"sequence":5}`)},
+			{Sequence: 6, Payload: json.RawMessage(`{"sequence":6}`)},
+			{Sequence: 7, Payload: json.RawMessage(`{"sequence":7}`)},
+			{Sequence: 8, Payload: json.RawMessage(`{"sequence":8}`)},
+		},
+		state:  json.RawMessage(`{"ready":true}`),
+		events: events,
+	}
+	var output bytes.Buffer
+	(&Server{}).runDesktopSubscription(
+		context.Background(), binding, subscriptionID, StreamActivity,
+		SubscribePayload{Cursor: 2, SnapshotLimit: 3}, source, &lockedWriter{writer: &output},
+	)
+
+	gapFrame, err := readWireFrame(&output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gapFrame.Envelope.Kind != desktopprotocol.KindGap {
+		t.Fatalf("first frame=%#v", gapFrame.Envelope)
+	}
+	var gap GapPayload
+	if err := json.Unmarshal(gapFrame.Envelope.Payload, &gap); err != nil {
+		t.Fatal(err)
+	}
+	if gap.Reason != "cursor_expired" || gap.RequestedSequence != 2 ||
+		gap.OldestAvailableSequence != 5 || gap.LatestSequence != 8 || !gap.ResyncRequired {
+		t.Fatalf("gap=%#v", gap)
+	}
+
+	snapshotFrame, err := readWireFrame(&output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshotFrame.Envelope.Kind != desktopprotocol.KindEventBatch {
+		t.Fatalf("second frame=%#v", snapshotFrame.Envelope)
+	}
+	var snapshot EventBatchPayload
+	if err := json.Unmarshal(snapshotFrame.Envelope.Payload, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if !snapshot.Snapshot || !snapshot.Resync || snapshot.FirstSequence != 6 ||
+		snapshot.LastSequence != 8 || snapshot.LatestSequence != 8 || len(snapshot.Events) != 3 ||
+		string(snapshot.State) != `{"ready":true}` {
+		t.Fatalf("snapshot=%#v", snapshot)
+	}
+}
+
 func TestDesktopSubscriptionEmitsExplicitGapOnSourceOverflow(t *testing.T) {
 	binding := testStreamBinding()
 	subscriptionID := desktopprotocol.SubscriptionID("sub_0123456789abcdef")

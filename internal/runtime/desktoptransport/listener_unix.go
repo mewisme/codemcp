@@ -22,6 +22,7 @@ func listenNative(root string, _ desktopprotocol.RuntimeBinding) (transportListe
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
+	// #nosec G302 -- a Unix socket directory requires execute permission; 0700 is current-user only.
 	if err := os.Chmod(dir, 0700); err != nil {
 		return nil, err
 	}

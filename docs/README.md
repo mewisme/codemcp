@@ -16,6 +16,7 @@ Start with [Getting started](getting-started.md). Use the other guides when you 
 | Review approvals, containment, network policy, telemetry, and privacy | [Security](security.md) |
 | Diagnose common failures | [Troubleshooting](troubleshooting.md) |
 | Build and verify the repository | [Development](development.md) |
+| Understand Desktop targets, protocol, reconnect, WebSurface, setup, and launcher boundaries | [Desktop runtime](desktop-runtime.md) |
 
 ## MCP profiles
 

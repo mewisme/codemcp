@@ -65,6 +65,7 @@ func writeWireFrame(writer io.Writer, frame wireFrame) error {
 	if len(data) == 0 || len(data) > maxTransportFrameBytes {
 		return fmt.Errorf("desktop transport frame exceeds %d-byte limit", maxTransportFrameBytes)
 	}
+	// #nosec G115 -- len(data) is bounded above by maxTransportFrameBytes before conversion.
 	if err := binary.Write(writer, binary.BigEndian, uint32(len(data))); err != nil {
 		return err
 	}

@@ -119,6 +119,8 @@ type webSurfaceLease struct {
 	tab        *RemoteWebSurfaceTab
 	associated bool
 	counted    bool
+	timer      *time.Timer
+	timerGen   uint64
 }
 
 type WebSurfaceBridge struct {
@@ -132,13 +134,14 @@ type WebSurfaceBridge struct {
 	primary      map[desktopprotocol.SessionID]*webSurfaceLease
 	closed       bool
 	now          func() time.Time
+	idleTTL      time.Duration
 }
 
 func newWebSurfaceBridge(agents *managedagent.Manager, associations *AgentSurfaceRegistry, caller webSurfaceCaller) *WebSurfaceBridge {
 	return &WebSurfaceBridge{
 		agents: agents, associations: associations, caller: caller,
 		hosts: map[desktopprotocol.SessionID]*webSurfaceHost{}, leases: map[string]*webSurfaceLease{}, primary: map[desktopprotocol.SessionID]*webSurfaceLease{},
-		now: time.Now,
+		now: time.Now, idleTTL: browser.DefaultAgentIdleTTL,
 	}
 }
 
@@ -185,6 +188,10 @@ func (bridge *WebSurfaceBridge) failHost(sessionID desktopprotocol.SessionID, re
 			continue
 		}
 		lease.counted = false
+		if lease.timer != nil {
+			lease.timer.Stop()
+			lease.timer = nil
+		}
 		if !lease.associated {
 			delete(bridge.leases, agentID)
 		} else {
@@ -582,6 +589,7 @@ func (bridge *WebSurfaceBridge) Acquire(ctx context.Context, agentID string) (br
 	}
 	host.used++
 	bridge.leases[agentID] = lease
+	bridge.resetLeaseTimerLocked(agentID, lease)
 	bridge.mu.Unlock()
 
 	payload, err := marshalWebSurfacePayload(SurfaceCreateRequest{
@@ -639,6 +647,10 @@ func (bridge *WebSurfaceBridge) rollbackAcquire(agentID string, lease *webSurfac
 	bridge.mu.Lock()
 	if bridge.leases[agentID] == lease {
 		delete(bridge.leases, agentID)
+		if lease.timer != nil {
+			lease.timer.Stop()
+			lease.timer = nil
+		}
 		if host := bridge.hosts[lease.sessionID]; lease.counted && host != nil && host.used > 0 {
 			host.used--
 		}
@@ -728,6 +740,7 @@ func (bridge *WebSurfaceBridge) Touch(agentID string) error {
 		return fmt.Errorf("desktop WebSurface lease is %s", lease.snapshot.State)
 	}
 	lease.snapshot.LastActivity = bridge.now().UTC()
+	bridge.resetLeaseTimerLocked(strings.TrimSpace(agentID), lease)
 	return nil
 }
 
@@ -743,6 +756,10 @@ func (bridge *WebSurfaceBridge) Release(ctx context.Context, agentID string) err
 		return browser.ErrLeaseNotFound
 	}
 	delete(bridge.leases, agentID)
+	if lease.timer != nil {
+		lease.timer.Stop()
+		lease.timer = nil
+	}
 	if host := bridge.hosts[lease.sessionID]; lease.counted && host != nil && host.used > 0 {
 		host.used--
 	}
@@ -760,6 +777,57 @@ func (bridge *WebSurfaceBridge) Release(ctx context.Context, agentID string) err
 		_, _ = bridge.associations.Release(lease.surfaceID)
 	}
 	return closeErr
+}
+
+func (bridge *WebSurfaceBridge) resetLeaseTimerLocked(agentID string, lease *webSurfaceLease) {
+	if bridge == nil || lease == nil {
+		return
+	}
+	if lease.timer != nil {
+		lease.timer.Stop()
+		lease.timer = nil
+	}
+	if bridge.idleTTL <= 0 {
+		return
+	}
+	lease.timerGen++
+	generation := lease.timerGen
+	surfaceID := lease.surfaceID
+	lease.timer = time.AfterFunc(bridge.idleTTL, func() {
+		bridge.expireLease(agentID, surfaceID, generation)
+	})
+}
+
+func (bridge *WebSurfaceBridge) expireLease(agentID string, surfaceID desktopprotocol.SurfaceID, generation uint64) {
+	if bridge == nil {
+		return
+	}
+	bridge.mu.Lock()
+	lease := bridge.leases[agentID]
+	if lease == nil || lease.surfaceID != surfaceID || lease.timerGen != generation || lease.snapshot.State != browser.LeaseActive {
+		bridge.mu.Unlock()
+		return
+	}
+	lease.timer = nil
+	if host := bridge.hosts[lease.sessionID]; lease.counted && host != nil && host.used > 0 {
+		host.used--
+	}
+	lease.counted = false
+	lease.snapshot.State = browser.LeaseExpired
+	lease.snapshot.Failure = boundedWebSurfaceReason("desktop WebSurface lease expired after inactivity")
+	lease.snapshot.TabID = ""
+	tab := lease.tab
+	lease.tab = nil
+	associated := lease.associated
+	lease.associated = false
+	bridge.mu.Unlock()
+
+	if tab != nil {
+		_ = tab.Close(context.Background())
+	}
+	if associated && bridge.associations != nil {
+		_, _ = bridge.associations.Fail(surfaceID, "lease_expired")
+	}
 }
 
 func (bridge *WebSurfaceBridge) Close() {

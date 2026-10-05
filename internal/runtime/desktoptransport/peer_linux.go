@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -37,4 +38,7 @@ func validateUnixPeer(conn net.Conn) error {
 	return nil
 }
 
-func wslLoopbackSupported() bool { return true }
+func wslLoopbackSupported() bool {
+	return strings.TrimSpace(os.Getenv("WSL_DISTRO_NAME")) != "" ||
+		strings.TrimSpace(os.Getenv("WSL_INTEROP")) != ""
+}

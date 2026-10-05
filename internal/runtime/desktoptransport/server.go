@@ -96,7 +96,7 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 	if options.EnableWSLLoopback {
 		if !wslLoopbackSupported() {
 			cleanup()
-			return nil, errors.New("WSL desktop loopback transport is only supported on Linux")
+			return nil, errors.New("WSL desktop loopback transport is only supported inside WSL")
 		}
 		bridge, bridgeErr := listenWSLLoopback()
 		if bridgeErr != nil {

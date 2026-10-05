@@ -100,6 +100,30 @@ func TestHandshakeNegotiatesVersionAndTarget(t *testing.T) {
 	}
 }
 
+func TestHandshakeNegotiatesCurrentVersionFromSupportedSet(t *testing.T) {
+	registry := newTestRegistry(t, RegistryOptions{})
+	secret := issueTestBootstrap(t, registry)
+	hello := testHello()
+	hello.SupportedVersions = []int{Version + 1, Version, Version - 1, Version}
+	info, err := registry.Handshake(t.Context(), secret, hello, func(SessionBinding, string) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Binding.Version != Version {
+		t.Fatalf("negotiated version=%d want=%d", info.Binding.Version, Version)
+	}
+
+	reusable := issueTestBootstrap(t, registry)
+	unsupported := testHello()
+	unsupported.SupportedVersions = []int{Version + 1}
+	if _, err := registry.Handshake(t.Context(), reusable, unsupported, func(SessionBinding, string) error { return nil }); !IsErrorCode(err, ErrorUnsupportedVersion) {
+		t.Fatalf("unsupported version error=%v", err)
+	}
+	if _, err := registry.Handshake(t.Context(), reusable, testHello(), func(SessionBinding, string) error { return nil }); err != nil {
+		t.Fatalf("version mismatch unexpectedly consumed bootstrap ticket: %v", err)
+	}
+}
+
 func TestSessionChannelsPendingRequestsAndRuntimeReplacement(t *testing.T) {
 	registry := newTestRegistry(t, RegistryOptions{MaxPending: 2})
 	binding, credential := handshakeTestSession(t, registry)
@@ -256,6 +280,60 @@ func TestReferenceClientPerformsBidirectionalExchange(t *testing.T) {
 	}
 	if registry.SessionCount() != 0 {
 		t.Fatalf("reference client close leaked sessions: %d", registry.SessionCount())
+	}
+}
+
+func TestReferenceClientReconnectsChannelsAndFailsClosedAfterRuntimeReplacement(t *testing.T) {
+	registry := newTestRegistry(t, RegistryOptions{})
+	client, err := ConnectReferenceClient(t.Context(), registry, testHello(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	binding := client.Binding()
+
+	if err := client.DisconnectChannel(ChannelStream); err != nil {
+		t.Fatal(err)
+	}
+	info, err := registry.Authenticate(binding, client.credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ControlAttached || info.StreamAttached {
+		t.Fatalf("stream disconnect state=%#v", info)
+	}
+	if err := client.ReconnectChannel(ChannelStream); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.DisconnectChannel(ChannelControl); err != nil {
+		t.Fatal(err)
+	}
+	info, err = registry.Authenticate(binding, client.credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.ControlAttached || !info.StreamAttached {
+		t.Fatalf("control disconnect state=%#v", info)
+	}
+	if err := client.ReconnectChannel(ChannelControl); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Heartbeat(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := client.DisconnectChannel(ChannelStream); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.ReplaceRuntime(
+		RuntimeID("inst_fedcba9876543210fedcba9876543210"),
+		RunID("run_fedcba9876543210"),
+		binding.TargetID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ReconnectChannel(ChannelStream); !IsErrorCode(err, ErrorStaleSession) {
+		t.Fatalf("stale reference reconnect error=%v", err)
 	}
 }
 

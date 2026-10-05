@@ -385,6 +385,7 @@ func TestControlChannelCancelInterruptsInFlightCanonicalOperation(t *testing.T) 
 func TestServerPublishesPrivateDiscoveryAndIndependentChannels(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("CM_CONFIG_DIR", root)
+	t.Setenv("WSL_DISTRO_NAME", "Ubuntu")
 	registry := testRegistry(t)
 	server, err := Start(t.Context(), Options{Root: root, Registry: registry, EnableWSLLoopback: true})
 	if err != nil {
@@ -482,6 +483,137 @@ func TestServerPublishesPrivateDiscoveryAndIndependentChannels(t *testing.T) {
 	case <-floodDone:
 	case <-time.After(time.Second):
 		t.Fatal("stream writer did not stop after connection close")
+	}
+}
+
+func TestWSLLoopbackRequiresWSLEnvironment(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	t.Setenv("WSL_DISTRO_NAME", "")
+	t.Setenv("WSL_INTEROP", "")
+	registry := testRegistry(t)
+	if _, err := Start(t.Context(), Options{Root: root, Registry: registry, EnableWSLLoopback: true}); err == nil ||
+		!strings.Contains(err.Error(), "inside WSL") {
+		t.Fatalf("native Linux unexpectedly accepted WSL loopback: %v", err)
+	}
+}
+
+func TestLauncherCrashRestartKeepsRuntimeAndAllowsFreshSession(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry := testRegistry(t)
+	server, err := Start(t.Context(), Options{Root: root, Registry: registry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	endpoint := endpointByKind(t, server.Discovery(), EndpointUnixSocket)
+	runtimeBefore := registry.RuntimeBinding()
+	generationBefore := server.Discovery().Generation
+
+	bootstrap := issueServerBootstrap(t, server)
+	control, binding, credential := openControlSession(t, endpoint, runtimeBefore, bootstrap)
+	stream := attachChannel(t, endpoint, binding, credential, desktopprotocol.ChannelStream)
+	waitSessionChannels(t, registry, binding, credential, true, true)
+
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitSessionChannels(t, registry, binding, credential, true, false)
+	stream = attachChannel(t, endpoint, binding, credential, desktopprotocol.ChannelStream)
+	waitSessionChannels(t, registry, binding, credential, true, true)
+
+	if err := control.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitSessionChannels(t, registry, binding, credential, false, true)
+	control = attachChannel(t, endpoint, binding, credential, desktopprotocol.ChannelControl)
+	waitSessionChannels(t, registry, binding, credential, true, true)
+
+	_ = control.Close()
+	_ = stream.Close()
+	waitSessionChannels(t, registry, binding, credential, false, false)
+	if got := registry.RuntimeBinding(); got != runtimeBefore {
+		t.Fatalf("launcher disconnect changed runtime binding: got=%#v want=%#v", got, runtimeBefore)
+	}
+	if server.Discovery().Generation != generationBefore {
+		t.Fatalf("launcher disconnect changed server generation: %q != %q", server.Discovery().Generation, generationBefore)
+	}
+
+	freshBootstrap := issueServerBootstrap(t, server)
+	freshControl, freshBinding, freshCredential := openControlSession(t, endpoint, runtimeBefore, freshBootstrap)
+	defer freshControl.Close()
+	freshStream := attachChannel(t, endpoint, freshBinding, freshCredential, desktopprotocol.ChannelStream)
+	defer freshStream.Close()
+	if freshBinding.SessionID == binding.SessionID || freshCredential == credential {
+		t.Fatalf("launcher restart reused session material: old=%#v new=%#v", binding, freshBinding)
+	}
+	if freshBinding.RuntimeID != binding.RuntimeID || freshBinding.RunID != binding.RunID || freshBinding.TargetID != binding.TargetID {
+		t.Fatalf("launcher restart changed runtime identity: old=%#v new=%#v", binding, freshBinding)
+	}
+}
+
+func TestRuntimeRestartInvalidatesOldSessionAcrossTransportGeneration(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry := testRegistry(t)
+	first, err := Start(t.Context(), Options{Root: root, Registry: registry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstEndpoint := endpointByKind(t, first.Discovery(), EndpointUnixSocket)
+	oldBootstrap := issueServerBootstrap(t, first)
+	oldControl, oldBinding, oldCredential := openControlSession(t, firstEndpoint, registry.RuntimeBinding(), oldBootstrap)
+	oldStream := attachChannel(t, firstEndpoint, oldBinding, oldCredential, desktopprotocol.ChannelStream)
+	oldGeneration := first.Discovery().Generation
+	_ = oldControl.Close()
+	_ = oldStream.Close()
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	replacement := desktopprotocol.RuntimeBinding{
+		Version:   desktopprotocol.Version,
+		RuntimeID: desktopprotocol.RuntimeID("inst_fedcba9876543210fedcba9876543210"),
+		RunID:     desktopprotocol.RunID("run_fedcba9876543210"),
+		TargetID:  oldBinding.TargetID,
+	}
+	if err := registry.ReplaceRuntime(replacement.RuntimeID, replacement.RunID, replacement.TargetID); err != nil {
+		t.Fatal(err)
+	}
+	second, err := Start(t.Context(), Options{Root: root, Registry: registry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	if second.Discovery().Generation == oldGeneration {
+		t.Fatal("runtime restart reused desktop discovery generation")
+	}
+	secondEndpoint := endpointByKind(t, second.Discovery(), EndpointUnixSocket)
+	stale, err := DialEndpoint(t.Context(), secondEndpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWireFrame(stale, wireFrame{Auth: oldCredential, Envelope: heartbeatEnvelope(oldBinding, desktopprotocol.ChannelControl)}); err != nil {
+		_ = stale.Close()
+		t.Fatal(err)
+	}
+	if conn, ok := stale.(net.Conn); ok {
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	}
+	if _, err := readWireFrame(stale); err == nil {
+		_ = stale.Close()
+		t.Fatal("stale runtime session unexpectedly reattached after runtime restart")
+	}
+	_ = stale.Close()
+
+	freshBootstrap := issueServerBootstrap(t, second)
+	control, binding, credential := openControlSession(t, secondEndpoint, replacement, freshBootstrap)
+	defer control.Close()
+	stream := attachChannel(t, secondEndpoint, binding, credential, desktopprotocol.ChannelStream)
+	defer stream.Close()
+	if binding.RuntimeID != replacement.RuntimeID || binding.RunID != replacement.RunID || binding.TargetID != replacement.TargetID {
+		t.Fatalf("fresh session bound to wrong runtime: %#v", binding)
 	}
 }
 
@@ -650,6 +782,21 @@ func openControlSession(t *testing.T, endpoint Endpoint, runtime desktopprotocol
 	}
 	binding := bindingFromEnvelope(response.Envelope)
 	return conn, binding, response.Auth
+}
+
+func issueServerBootstrap(t *testing.T, server *Server) string {
+	t.Helper()
+	var secret string
+	if err := server.IssueBootstrap(func(value string, expiresAt time.Time) error {
+		if value == "" || expiresAt.IsZero() {
+			return errors.New("invalid desktop bootstrap delivery")
+		}
+		secret = value
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return secret
 }
 
 func attachChannel(t *testing.T, endpoint Endpoint, binding desktopprotocol.SessionBinding, credential string, role desktopprotocol.ChannelRole) io.ReadWriteCloser {

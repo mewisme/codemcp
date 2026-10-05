@@ -58,6 +58,25 @@ CM_CONFIG_DIR="$(mktemp -d)" go test ./...
 
 CI additionally runs race tests, frontend lint/typecheck/tests/E2E/build, installer checks, native/cross builds, and release contract verification.
 
+### Desktop runtime reference acceptance
+
+The Go-side Desktop contract is testable without a launcher UI. The
+`internal/runtime/desktopprotocol` reference client and
+`internal/runtime/desktoptransport` fake hosts exercise the authenticated
+protocol, independent control/stream reconnect, stale-session rejection,
+cursor gap/resync, target switching, setup, notifications, and WebSurface
+behavior.
+
+```bash
+CM_CONFIG_DIR="$(mktemp -d)" go test ./internal/runtime/desktopprotocol ./internal/runtime/desktoptransport
+CM_CONFIG_DIR="$(mktemp -d)" go test -race ./internal/runtime/desktopprotocol ./internal/runtime/desktoptransport
+```
+
+Cross-platform transport changes should also compile the Desktop transport
+tests for Windows and macOS. Native Windows CI runs the Named Pipe acceptance
+test; Unix tests exercise the local socket and WSL loopback contracts on
+Linux/WSL.
+
 ## Architecture overview
 
 `docs/architecture/overview.architecture.json` is the Archify source model for the system overview. `overview-light.svg` and `overview-dark.svg` are the README exports from that single topology, with theme-specific Archify blueprint palettes. Update the source model and regenerate both exports when system boundaries change.

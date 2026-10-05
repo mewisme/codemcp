@@ -22,6 +22,26 @@ Semantic risk classification can add context but cannot authorize execution when
 
 Managed credentials live in the selected config root's secret store. Human-facing output shows configured state or masked previews, not raw secrets.
 
+### Desktop runtime boundary
+
+Desktop connectivity is local and authenticated. Bootstrap tickets are
+single-use and short-lived; session credentials are random, memory-only, and
+bound to the exact runtime instance, run, target, and Desktop session. A
+runtime restart invalidates prior Desktop credentials rather than allowing
+them to reconnect to the replacement runtime.
+
+Native transports are restricted to the current user: Unix sockets use
+private filesystem permissions plus peer-user checks on Linux and macOS,
+Windows Named Pipes use a current-user ACL, and the WSL bridge listens only
+on loopback and is available only from a WSL runtime. Discovery metadata never
+contains authentication material.
+
+Launcher WebSurface callbacks are session-scoped and bounded. Go receives
+logical surface/profile identities and automation results, not browser
+cookies, storage, passwords, or raw profile paths. Target switches require a
+fresh Desktop session and credential; launcher-side workspace selection is
+cleared instead of being reinterpreted in the new runtime.
+
 ## Network model
 
 The normal ChatGPT path uses OpenAI Secure MCP Tunnel and does not require public inbound MCP exposure. Current OpenAI network/permission details: <https://developers.openai.com/api/docs/guides/secure-mcp-tunnels>.
