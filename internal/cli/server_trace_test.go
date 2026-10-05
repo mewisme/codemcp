@@ -122,7 +122,7 @@ func TestRuntimeControlTraceNeverLeaksToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := control.state.Token
+	token := control.State().Token
 	if token == "" {
 		t.Fatal("control token is empty")
 	}

@@ -239,7 +239,7 @@ func TestRuntimeControlRejectsUnauthenticatedEvents(t *testing.T) {
 	}
 	defer control.Close()
 	client := &http.Client{Timeout: time.Second}
-	response, err := client.Get("http://" + control.state.Address + "/events")
+	response, err := client.Get("http://" + control.State().Address + "/events")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,8 +422,8 @@ func TestRuntimeControlExecutionFeedReplaysAndStreamsCombinedOutput(t *testing.T
 		t.Fatal(err)
 	}
 	defer control.Close()
-	request, _ := http.NewRequest(http.MethodGet, "http://"+control.state.Address+"/executions/stream", nil)
-	request.Header.Set("Authorization", "Bearer "+control.state.Token)
+	request, _ := http.NewRequest(http.MethodGet, "http://"+control.State().Address+"/executions/stream", nil)
+	request.Header.Set("Authorization", "Bearer "+control.State().Token)
 	response, err := (&http.Client{Timeout: time.Second}).Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -491,7 +491,7 @@ func TestRuntimeControlToolCallDetailRoundTripsBoundedRedactedPayload(t *testing
 		t.Fatalf("detail leaked private payload: %s", encoded)
 	}
 
-	request, err := http.NewRequest(http.MethodGet, "http://"+control.state.Address+"/tool-calls/call_detail", nil)
+	request, err := http.NewRequest(http.MethodGet, "http://"+control.State().Address+"/tool-calls/call_detail", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +543,7 @@ func TestRuntimeControlRejectsUnauthenticatedCLIApprovalConsume(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer control.Close()
-	listResponse, err := (&http.Client{Timeout: time.Second}).Get("http://" + control.state.Address + "/requests")
+	listResponse, err := (&http.Client{Timeout: time.Second}).Get("http://" + control.State().Address + "/requests")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -551,7 +551,7 @@ func TestRuntimeControlRejectsUnauthenticatedCLIApprovalConsume(t *testing.T) {
 	if listResponse.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("request list status = %d", listResponse.StatusCode)
 	}
-	streamResponse, err := (&http.Client{Timeout: time.Second}).Get("http://" + control.state.Address + "/requests/stream")
+	streamResponse, err := (&http.Client{Timeout: time.Second}).Get("http://" + control.State().Address + "/requests/stream")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -559,7 +559,7 @@ func TestRuntimeControlRejectsUnauthenticatedCLIApprovalConsume(t *testing.T) {
 	if streamResponse.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("request stream status = %d", streamResponse.StatusCode)
 	}
-	executionResponse, err := (&http.Client{Timeout: time.Second}).Get("http://" + control.state.Address + "/executions/stream")
+	executionResponse, err := (&http.Client{Timeout: time.Second}).Get("http://" + control.State().Address + "/executions/stream")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -567,7 +567,7 @@ func TestRuntimeControlRejectsUnauthenticatedCLIApprovalConsume(t *testing.T) {
 	if executionResponse.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("execution stream status = %d", executionResponse.StatusCode)
 	}
-	request, err := http.NewRequest(http.MethodPost, "http://"+control.state.Address+"/requests/consume-cli", strings.NewReader(`{"capability":"cap_test","args":["update"]}`))
+	request, err := http.NewRequest(http.MethodPost, "http://"+control.State().Address+"/requests/consume-cli", strings.NewReader(`{"capability":"cap_test","args":["update"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}

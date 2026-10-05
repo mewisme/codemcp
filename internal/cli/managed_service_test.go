@@ -254,7 +254,7 @@ func TestManagedRestartKeepsServiceInstalledAndStartsNewRuntime(t *testing.T) {
 	if err := runManagedUp(cmd, spec, manager); err != nil {
 		t.Fatal(err)
 	}
-	previousRunID := manager.control.state.RunID
+	previousRunID := manager.control.State().RunID
 	output.Reset()
 	starts, stops, installs, removes := manager.starts, manager.stops, manager.installs, manager.removes
 	restartRoot := &cobra.Command{Use: "cm"}
@@ -268,7 +268,7 @@ func TestManagedRestartKeepsServiceInstalledAndStartsNewRuntime(t *testing.T) {
 	if !manager.running || manager.starts != starts+1 || manager.stops != stops+1 || manager.installs != installs || manager.removes != removes {
 		t.Fatalf("manager after restart = %#v", manager)
 	}
-	if manager.control.state.RunID == previousRunID {
+	if manager.control.State().RunID == previousRunID {
 		t.Fatalf("restart reused runtime session %q", previousRunID)
 	}
 	text := output.String()

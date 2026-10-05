@@ -460,7 +460,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
-	runtime.Logger.Diagnostic(logger.Info, "CONTROL", "runtime.control.started", "Runtime control endpoint started", logger.WithDebug("address", control.state.Address), logger.WithDebug("path", control.path))
+	runtime.Logger.Diagnostic(logger.Info, "CONTROL", "runtime.control.started", "Runtime control endpoint started", logger.WithDebug("address", control.State().Address), logger.WithDebug("path", control.Path()))
 	runtime.Logger.Verbose("RUNTIME", "runtime.services.starting", "Starting runtime services")
 	if err := runtime.Start(runtimeCtx); err != nil {
 		return err
