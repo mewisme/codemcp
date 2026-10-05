@@ -1,8 +1,9 @@
 mod probe;
+mod runtime;
 mod state;
 mod websurface;
 
-use std::{env, error::Error, fs};
+use std::{env, error::Error, fs, io};
 
 use tauri::{
     webview::WebviewBuilder, window::WindowBuilder, App, LogicalPosition, LogicalSize, Manager,
@@ -11,6 +12,7 @@ use tauri::{
 
 use crate::protocol::ConnectionSnapshot;
 
+use self::runtime::{RuntimeSwitchResult, RuntimeTargetsSnapshot};
 use self::{state::NativeState, websurface::TauriChildWebviewAdapter};
 
 const MAIN_WINDOW_LABEL: &str = "main";
@@ -19,6 +21,37 @@ const SHELL_WEBVIEW_LABEL: &str = "shell";
 #[tauri::command]
 pub fn desktop_connection_state(state: State<'_, NativeState>) -> ConnectionSnapshot {
     state.connection_snapshot()
+}
+
+#[tauri::command]
+pub async fn desktop_runtime_targets(
+    state: State<'_, NativeState>,
+) -> Result<RuntimeTargetsSnapshot, String> {
+    state.runtime_targets().discover_targets().await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_runtime_switch(
+    state: State<'_, NativeState>,
+    target_id: String,
+) -> Result<RuntimeSwitchResult, String> {
+    state.runtime_targets().switch(&target_id).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_runtime_start(
+    state: State<'_, NativeState>,
+    target_id: String,
+) -> Result<RuntimeSwitchResult, String> {
+    state.runtime_targets().start(&target_id).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_runtime_retry(
+    state: State<'_, NativeState>,
+    target_id: String,
+) -> Result<RuntimeSwitchResult, String> {
+    state.runtime_targets().retry(&target_id).await
 }
 
 pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
@@ -40,28 +73,30 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     )?;
 
     let probe_enabled = probe::enabled();
+    let app_data_root = app.path().app_local_data_dir()?;
     let profile_root = if probe_enabled {
         env::var_os("CODEMCP_DESKTOP_WEBVIEW_SPIKE_PROFILE_ROOT")
             .map(Into::into)
-            .unwrap_or(
-                app.path()
-                    .app_local_data_dir()?
-                    .join("webviews")
-                    .join("openai"),
-            )
+            .unwrap_or(app_data_root.join("webviews").join("openai"))
     } else {
-        app.path()
-            .app_local_data_dir()?
-            .join("webviews")
-            .join("openai")
+        app_data_root.join("webviews").join("openai")
     };
     fs::create_dir_all(&profile_root)?;
 
-    let native_state = NativeState::new(profile_root, probe_enabled);
+    let native_state = NativeState::new(
+        profile_root,
+        probe_enabled,
+        app_data_root.join("launcher-state.json"),
+    )
+    .map_err(io::Error::other)?;
     let _platform = native_state.platform();
     let probe_enabled = native_state.windows_multiwebview_probe_enabled();
     let profile_root = native_state.openai_profile_root().to_path_buf();
+    let runtime_targets = native_state.runtime_targets().clone();
     app.manage(native_state);
+    tauri::async_runtime::spawn(async move {
+        runtime_targets.attach_selected().await;
+    });
 
     if probe_enabled {
         let adapter =

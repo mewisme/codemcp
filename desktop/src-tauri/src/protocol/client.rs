@@ -929,6 +929,18 @@ impl DesktopProtocolClient {
         self.events.subscribe()
     }
 
+    pub async fn copy_subscriptions_from(
+        &self,
+        source: &DesktopProtocolClient,
+    ) -> Result<(), ClientError> {
+        let subscriptions = source.desired.lock().await.clone();
+        if subscriptions.len() > MAX_SUBSCRIPTIONS {
+            return Err(ClientError::Capacity);
+        }
+        *self.desired.lock().await = subscriptions;
+        Ok(())
+    }
+
     pub async fn request(
         &self,
         name: &str,

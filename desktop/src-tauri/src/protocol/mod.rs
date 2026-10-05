@@ -9,8 +9,8 @@ pub use client::{
     SubscribePayload,
 };
 pub use contract::{
-    ChannelRole, ClientError, Envelope, ErrorCode, Hello, HostCapabilities, MessageKind,
-    ProtocolError, Secret, SessionBinding, SurfaceCapabilities, WireFrame, MAX_CREDENTIAL_BYTES,
-    MAX_FRAME_BYTES, MAX_PAYLOAD_BYTES, VERSION,
+    validate_id, ChannelRole, ClientError, Envelope, ErrorCode, Hello, HostCapabilities,
+    MessageKind, ProtocolError, Secret, SessionBinding, SurfaceCapabilities, WireFrame,
+    MAX_CREDENTIAL_BYTES, MAX_FRAME_BYTES, MAX_PAYLOAD_BYTES, VERSION,
 };
 pub use transport::EndpointAddress;

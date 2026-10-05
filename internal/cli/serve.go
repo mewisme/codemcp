@@ -498,7 +498,26 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		items := runtime.Tools.Upstream.List()
 		runtime.Logger.Diagnostic(logger.Info, "UPSTREAM", "upstream.registry.reloaded", "Upstream registry reloaded", logger.WithDebug("count", len(items)))
 		return upstreamReloadResult{PID: os.Getpid(), Count: len(items)}, nil
-	}, PrepareChatGPTWebLogin: runtime.PrepareChatGPTWebLogin, Status: status, StatusWait: statusWait, StatusUpdateWait: statusUpdateWait, Approvals: runtime.Tools.Approvals, Operations: runtime.Operations, Completions: runtime.Tools.Completions, Executions: runtime.Tools.Executions, Log: runtime.Logger, Shutdown: func() {
+	}, PrepareChatGPTWebLogin: runtime.PrepareChatGPTWebLogin, IssueDesktopBootstrap: func(ctx context.Context, expectedTargetID string) (runtimecontrol.DesktopBootstrap, error) {
+		discovery := desktop.Discovery()
+		if strings.TrimSpace(expectedTargetID) == "" || expectedTargetID != string(discovery.TargetID) {
+			return runtimecontrol.DesktopBootstrap{}, errors.New("runtime desktop bootstrap target changed")
+		}
+		var result runtimecontrol.DesktopBootstrap
+		if err := desktop.IssueBootstrap(func(secret string, expiresAt time.Time) error {
+			result = runtimecontrol.DesktopBootstrap{
+				TargetID:  string(discovery.TargetID),
+				RuntimeID: string(discovery.RuntimeID),
+				RunID:     string(discovery.RunID),
+				Ticket:    secret,
+				ExpiresAt: expiresAt,
+			}
+			return nil
+		}); err != nil {
+			return runtimecontrol.DesktopBootstrap{}, err
+		}
+		return result, nil
+	}, Status: status, StatusWait: statusWait, StatusUpdateWait: statusUpdateWait, Approvals: runtime.Tools.Approvals, Operations: runtime.Operations, Completions: runtime.Tools.Completions, Executions: runtime.Tools.Executions, Log: runtime.Logger, Shutdown: func() {
 		runtimeCancel()
 		select {
 		case shutdownRequest <- struct{}{}:

@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"go.mewis.me/codemcp/internal/configformat"
 	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
@@ -77,6 +79,56 @@ func TestServerPreservesBearerAuthentication(t *testing.T) {
 	defer server.Close()
 
 	response, err := http.Get("http://" + server.State().Address + "/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status=%d want=%d", response.StatusCode, http.StatusUnauthorized)
+	}
+}
+
+func TestServerIssuesDesktopBootstrapOnlyThroughAuthenticatedControl(t *testing.T) {
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+
+	server, err := controlserver.Start(controlserver.Options{
+		Reload: func(context.Context) (runtimecontrol.ReloadResult, error) {
+			return runtimecontrol.ReloadResult{PID: os.Getpid()}, nil
+		},
+		IssueDesktopBootstrap: func(_ context.Context, targetID string) (runtimecontrol.DesktopBootstrap, error) {
+			if targetID != "target_0123456789abcdef" {
+				t.Fatalf("target id=%q", targetID)
+			}
+			return runtimecontrol.DesktopBootstrap{
+				TargetID:  targetID,
+				RuntimeID: "inst_0123456789abcdef0123456789abcdef",
+				RunID:     "run_0123456789abcdef",
+				Ticket:    "desktop_bootstrap_fixture",
+				ExpiresAt: time.Now().Add(time.Minute).UTC(),
+			}, nil
+		},
+		Status:    func() runtimecontrol.RuntimeStatus { return runtimecontrol.RuntimeStatus{PID: os.Getpid()} },
+		Shutdown:  func() {},
+		ClearLogs: func() error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+
+	result, err := runtimecontrol.RequestDesktopBootstrapAt(t.Context(), configformat.RootPath(), "target_0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Ticket != "desktop_bootstrap_fixture" || result.RuntimeID == "" || result.RunID == "" {
+		t.Fatalf("unexpected desktop bootstrap: %#v", result)
+	}
+
+	request, err := http.NewRequest(http.MethodPost, "http://"+server.State().Address+"/desktop/bootstrap", strings.NewReader(`{"target_id":"target_0123456789abcdef"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}

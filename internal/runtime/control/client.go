@@ -89,6 +89,17 @@ type ReadinessComponent struct {
 	Ready      bool   `json:"ready"`
 }
 
+// DesktopBootstrap is a short-lived native-launcher rendezvous response.
+// It is intentionally available only through the authenticated runtime-control
+// channel and must never be projected to browser/frontend state.
+type DesktopBootstrap struct {
+	TargetID  string    `json:"target_id"`
+	RuntimeID string    `json:"runtime_id"`
+	RunID     string    `json:"run_id"`
+	Ticket    string    `json:"ticket"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 type State struct {
 	PID          int       `json:"pid"`
 	Address      string    `json:"address"`
@@ -311,6 +322,22 @@ func RequestStatusAt(ctx context.Context, root string) (RuntimeStatus, error) {
 func RequestShutdownAt(ctx context.Context, root string) error {
 	_, err := RequestAt(ctx, root, http.MethodPost, "/shutdown", nil, &map[string]bool{})
 	return err
+}
+
+func RequestDesktopBootstrapAt(ctx context.Context, root, targetID string) (DesktopBootstrap, error) {
+	var result DesktopBootstrap
+	_, err := RequestAt(ctx, root, http.MethodPost, "/desktop/bootstrap", map[string]string{"target_id": strings.TrimSpace(targetID)}, &result)
+	if err != nil {
+		return DesktopBootstrap{}, err
+	}
+	if strings.TrimSpace(result.TargetID) == "" || strings.TrimSpace(result.RuntimeID) == "" || strings.TrimSpace(result.RunID) == "" ||
+		strings.TrimSpace(result.Ticket) == "" || result.ExpiresAt.IsZero() {
+		return DesktopBootstrap{}, errors.New("runtime returned an invalid desktop bootstrap response")
+	}
+	if strings.TrimSpace(targetID) != "" && result.TargetID != strings.TrimSpace(targetID) {
+		return DesktopBootstrap{}, errors.New("runtime desktop bootstrap target changed")
+	}
+	return result, nil
 }
 
 func ValidatePID(ctx context.Context, expected, actual int, operation string) error {

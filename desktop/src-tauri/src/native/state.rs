@@ -1,6 +1,11 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use crate::protocol::{ConnectionSnapshot, ConnectionStateStore};
+
+use super::runtime::{LauncherPreferencesStore, RuntimeTargetManager};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlatformKind {
@@ -30,16 +35,26 @@ pub struct NativeState {
     openai_profile_root: PathBuf,
     windows_multiwebview_probe_enabled: bool,
     connection_state: ConnectionStateStore,
+    runtime_targets: Arc<RuntimeTargetManager>,
 }
 
 impl NativeState {
-    pub fn new(openai_profile_root: PathBuf, windows_multiwebview_probe_enabled: bool) -> Self {
-        Self {
+    pub fn new(
+        openai_profile_root: PathBuf,
+        windows_multiwebview_probe_enabled: bool,
+        launcher_state_path: PathBuf,
+    ) -> Result<Self, String> {
+        let connection_state = ConnectionStateStore::default();
+        let preferences = Arc::new(LauncherPreferencesStore::load(launcher_state_path)?);
+        let runtime_targets =
+            RuntimeTargetManager::production(preferences, connection_state.clone());
+        Ok(Self {
             platform: PlatformKind::current(),
             openai_profile_root,
             windows_multiwebview_probe_enabled,
-            connection_state: ConnectionStateStore::default(),
-        }
+            connection_state,
+            runtime_targets,
+        })
     }
 
     pub const fn platform(&self) -> PlatformKind {
@@ -56,5 +71,9 @@ impl NativeState {
 
     pub fn connection_snapshot(&self) -> ConnectionSnapshot {
         self.connection_state.snapshot()
+    }
+
+    pub fn runtime_targets(&self) -> &Arc<RuntimeTargetManager> {
+        &self.runtime_targets
     }
 }

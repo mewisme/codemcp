@@ -49,6 +49,7 @@ type Options struct {
 	ReloadWorkspaces       func() (workspaceReloadResult, error)
 	ReloadUpstreams        func(context.Context) (upstreamReloadResult, error)
 	PrepareChatGPTWebLogin func(context.Context) error
+	IssueDesktopBootstrap  func(context.Context, string) (runtimecontrol.DesktopBootstrap, error)
 	Status                 func() runtimeStatusResult
 	StatusWait             func(context.Context, string) runtimeStatusResult
 	StatusUpdateWait       func(context.Context, string) runtimeStatusResult
@@ -135,6 +136,22 @@ func StartContext(ctx context.Context, options Options) (*Server, error) {
 		}
 		err := options.PrepareChatGPTWebLogin(r.Context())
 		writeControlJSON(w, map[string]bool{"prepared": err == nil}, err)
+	}))
+	mux.HandleFunc("/desktop/bootstrap", authenticatedControl(controlState.Token, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
+		if options.IssueDesktopBootstrap == nil {
+			writeControlJSON(w, nil, errors.New("desktop bootstrap handler is unavailable"))
+			return
+		}
+		var input struct {
+			TargetID string `json:"target_id"`
+		}
+		if err := decodeControlJSON(r, &input); err != nil {
+			writeControlJSON(w, nil, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		result, err := options.IssueDesktopBootstrap(r.Context(), strings.TrimSpace(input.TargetID))
+		writeControlJSON(w, result, err)
 	}))
 	mux.HandleFunc("/upstreams/reload", authenticatedControl(controlState.Token, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 		if options.ReloadUpstreams == nil {

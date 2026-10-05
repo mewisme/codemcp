@@ -29,6 +29,118 @@ export interface DesktopConnectionSnapshot {
   reason?: DesktopConnectionReason
 }
 
+export type RuntimeTargetKind = "native_windows" | "native_unix" | "wsl"
+
+export type RuntimeTargetState =
+  | "missing"
+  | "stopped"
+  | "starting"
+  | "ready"
+  | "incompatible"
+  | "upgrading"
+  | "unavailable"
+
+export type RuntimeTargetRecovery =
+  | "none"
+  | "setup_required"
+  | "start_required"
+  | "retry"
+  | "update_required"
+  | "wait"
+
+export interface RuntimeTargetDiagnostic {
+  code: string
+  retryable: boolean
+}
+
+export interface RuntimeReadiness {
+  id: string
+  label: string
+  configured: boolean
+  ready: boolean
+}
+
+export interface SelectedRuntimeTarget {
+  kind: RuntimeTargetKind
+  distribution?: string
+  target_id?: string
+}
+
+export interface RuntimeTargetView {
+  target_id: string
+  kind: RuntimeTargetKind
+  name: string
+  distribution?: string
+  platform: string
+  arch: string
+  runtime_version?: string
+  protocol_version: number
+  config_root_id: string
+  binary_installed: boolean
+  configured: boolean
+  running: boolean
+  managed: boolean
+  ownership_conflict: boolean
+  state: RuntimeTargetState
+  recovery: RuntimeTargetRecovery
+  degraded: boolean
+  lifecycle_operations: string[]
+  readiness: RuntimeReadiness[]
+  diagnostics: RuntimeTargetDiagnostic[]
+  selected: boolean
+  active: boolean
+}
+
+export interface RuntimeTargetLocator {
+  kind: RuntimeTargetKind
+  distribution?: string
+}
+
+export interface RuntimeTargetDiscoveryIssue {
+  locator: RuntimeTargetLocator
+  code: string
+  retryable: boolean
+}
+
+export interface RuntimeTargetsSnapshot {
+  targets: RuntimeTargetView[]
+  issues: RuntimeTargetDiscoveryIssue[]
+  selected?: SelectedRuntimeTarget
+  active_target_id?: string
+  connection: DesktopConnectionSnapshot
+  switch_generation: number
+}
+
+export interface RuntimeSwitchResult {
+  target: RuntimeTargetView
+  connection: DesktopConnectionSnapshot
+  workspace_selection_cleared: boolean
+  surface_rebind_required: boolean
+  switch_generation: number
+}
+
 export function readDesktopConnectionState() {
   return invoke<DesktopConnectionSnapshot>("desktop_connection_state")
+}
+
+export function readRuntimeTargets() {
+  return invoke<RuntimeTargetsSnapshot>("desktop_runtime_targets")
+}
+
+export function switchRuntimeTarget(targetId: string) {
+  return invoke<RuntimeSwitchResult>("desktop_runtime_switch", {
+    target_id: targetId,
+  })
+}
+
+export function startRuntimeTarget(targetId: string) {
+  return invoke<RuntimeSwitchResult>("desktop_runtime_start", {
+    target_id: targetId,
+  })
+}
+
+export function retryRuntimeTarget(targetId: string) {
+  return invoke<RuntimeSwitchResult>("desktop_runtime_retry", {
+    target_id: targetId,
+  })
 }

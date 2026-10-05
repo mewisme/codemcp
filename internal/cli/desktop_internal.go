@@ -1,10 +1,15 @@
 package cli
 
 import (
+	"errors"
+	"strings"
+
 	"github.com/spf13/cobra"
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
+	"go.mewis.me/codemcp/internal/config"
+	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
 	"go.mewis.me/codemcp/internal/runtime/desktoptransport"
 	managed "go.mewis.me/codemcp/internal/service"
@@ -22,6 +27,21 @@ func internalDesktopCommand() *cobra.Command {
 	}}
 	markMachineOutput(inspect)
 	command.AddCommand(inspect)
+	var bootstrapTargetID string
+	bootstrap := &cobra.Command{Use: "bootstrap", Short: "Issue a short-lived Desktop launcher bootstrap ticket", Hidden: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		expected := strings.TrimSpace(bootstrapTargetID)
+		if expected == "" {
+			return errors.New("runtime target identity is required")
+		}
+		result, err := runtimecontrol.RequestDesktopBootstrapAt(cmd.Context(), config.RootPath(), expected)
+		if err != nil {
+			return err
+		}
+		return writeResultJSON(cmd, result)
+	}}
+	bootstrap.Flags().StringVar(&bootstrapTargetID, "target-id", "", "expected runtime target identity")
+	markMachineOutput(bootstrap)
+	command.AddCommand(bootstrap)
 	setup := &cobra.Command{Use: "setup", Short: "Inspect and provision Desktop runtime setup", Hidden: true}
 	setupInspect := &cobra.Command{Use: "inspect", Short: "Inspect resumable Desktop runtime setup", Hidden: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		result, err := desktoptransport.InspectLocalSetup(cmd.Context(), application.NewSetupService())
