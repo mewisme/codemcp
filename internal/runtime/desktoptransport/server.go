@@ -41,6 +41,7 @@ type Server struct {
 	agentSurfaces   *AgentSurfaceRegistry
 	callbacks       *desktopCallbackBroker
 	webSurfaces     *WebSurfaceBridge
+	notifications   *DesktopNotificationBridge
 	registry        *desktopprotocol.Registry
 	operations      OperationDispatcher
 	streams         StreamSources
@@ -110,12 +111,14 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 	}
 	callbacks := newDesktopCallbackBroker(options.Registry)
 	webSurfaces := newWebSurfaceBridge(options.Streams.Agents, agentSurfaces, callbacks)
+	notifications := newDesktopNotificationBridge(callbacks)
 	callbacks.setLostHandler(webSurfaces.detachHost)
 	server := &Server{
 		targetInspector: options.TargetInspector,
 		agentSurfaces:   agentSurfaces,
 		callbacks:       callbacks,
 		webSurfaces:     webSurfaces,
+		notifications:   notifications,
 		registry:        options.Registry,
 		operations:      options.Operations,
 		streams:         options.Streams,
@@ -175,6 +178,13 @@ func (server *Server) WebSurfaces() *WebSurfaceBridge {
 		return nil
 	}
 	return server.webSurfaces
+}
+
+func (server *Server) Notifications() *DesktopNotificationBridge {
+	if server == nil {
+		return nil
+	}
+	return server.notifications
 }
 
 func (server *Server) IssueBootstrap(deliver desktopprotocol.BootstrapDelivery) error {

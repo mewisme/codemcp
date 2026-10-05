@@ -22,6 +22,14 @@ type fakeProvider struct {
 	called   chan struct{}
 }
 
+type disconnectedProvider struct{}
+
+func (*disconnectedProvider) Name() string    { return ProviderDesktop }
+func (*disconnectedProvider) Available() bool { return true }
+func (*disconnectedProvider) Notify(context.Context, Message) error {
+	return ErrProviderDisconnected
+}
+
 func (p *fakeProvider) Name() string { return p.name }
 
 func (p *fakeProvider) Notify(ctx context.Context, message Message) error {
@@ -349,6 +357,53 @@ func TestCoordinatorStatusExposesSafeProviderHealth(t *testing.T) {
 		if strings.Contains(value.LastError, "sensitive payload") || len(value.LastError) > 64 {
 			t.Fatalf("unsafe/unbounded last error=%q", value.LastError)
 		}
+	}
+}
+
+func TestCoordinatorDiagnosticsDistinguishDisconnectedFromUnavailableAndFailure(t *testing.T) {
+	coordinator := NewCoordinator(CoordinatorOptions{Attempts: 3})
+	coordinator.Register(&disconnectedProvider{})
+	defer coordinator.Stop()
+	message := Message{ID: "completion:cmp_disconnect", Kind: Kind("completion.accepted"), CompletionID: "cmp_disconnect", Timestamp: time.Now().UTC()}
+	if err := coordinator.Dispatch(t.Context(), message, map[string]bool{ProviderDesktop: true, ProviderTelegram: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitForDiagnostics(t, coordinator, 2)
+	values := map[string]Diagnostic{}
+	for _, diagnostic := range coordinator.Diagnostics() {
+		values[diagnostic.Provider] = diagnostic
+	}
+	if got := values[ProviderDesktop]; got.Status != DiagnosticDisconnected || got.Attempts != 1 {
+		t.Fatalf("desktop diagnostic=%#v", got)
+	}
+	if got := values[ProviderTelegram]; got.Status != DiagnosticUnavailable || got.Attempts != 0 {
+		t.Fatalf("telegram diagnostic=%#v", got)
+	}
+	status := coordinator.Status(map[string]bool{ProviderDesktop: true, ProviderTelegram: true})
+	for _, provider := range status.Providers {
+		if provider.Provider == ProviderDesktop && (provider.LastStatus != DiagnosticDisconnected || provider.LastError != "notification provider disconnected") {
+			t.Fatalf("desktop status=%#v", provider)
+		}
+	}
+}
+
+func TestLauncherProviderCannotBypassManagedChildNotificationSuppression(t *testing.T) {
+	launcher := &fakeLauncherNotifier{available: true}
+	provider := NewDesktopProviderWithLauncher(launcher)
+	provider.goos = "plan9"
+	coordinator := NewCoordinator(CoordinatorOptions{Attempts: 1})
+	coordinator.Register(provider)
+	defer coordinator.Stop()
+	bridge := NewApprovalBridge(nil, coordinator, ApprovalBridgeOptions{Policy: func() ApprovalPolicy {
+		return ApprovalPolicy{Enabled: true, Pending: true, Providers: map[string]bool{ProviderDesktop: true}}
+	}})
+	bridge.consume(t.Context(), approval.Event{
+		Name: approval.EventPending, Subject: approval.EventSubjectRequest, RequestID: "req_child", WorkspaceID: "ws_child",
+		TargetTool: "run_command", SuppressNotifications: true,
+	})
+	time.Sleep(20 * time.Millisecond)
+	if len(launcher.messages) != 0 || len(coordinator.Diagnostics()) != 0 {
+		t.Fatalf("suppressed child event reached launcher: messages=%#v diagnostics=%#v", launcher.messages, coordinator.Diagnostics())
 	}
 }
 

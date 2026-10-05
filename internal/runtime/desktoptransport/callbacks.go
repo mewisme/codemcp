@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
@@ -15,6 +16,7 @@ import (
 const maxDesktopHostCallbacks = 64
 
 type desktopCallbackEndpoint struct {
+	info       desktopprotocol.SessionInfo
 	binding    desktopprotocol.SessionBinding
 	credential string
 	writer     *lockedWriter
@@ -60,6 +62,7 @@ func (broker *desktopCallbackBroker) attach(info desktopprotocol.SessionInfo, cr
 	}
 	ctx, cancel := context.WithCancel(parent)
 	endpoint := &desktopCallbackEndpoint{
+		info:       info,
 		binding:    info.Binding,
 		credential: credential,
 		writer:     writer,
@@ -80,6 +83,45 @@ func (broker *desktopCallbackBroker) attach(info desktopprotocol.SessionInfo, cr
 	}
 	broker.hosts[info.Binding.SessionID] = endpoint
 	return nil
+}
+
+func (broker *desktopCallbackBroker) notificationSession() (desktopprotocol.SessionInfo, bool) {
+	if broker == nil {
+		return desktopprotocol.SessionInfo{}, false
+	}
+	broker.mu.Lock()
+	defer broker.mu.Unlock()
+	if broker.closed {
+		return desktopprotocol.SessionInfo{}, false
+	}
+	ids := make([]desktopprotocol.SessionID, 0, len(broker.hosts))
+	for id, endpoint := range broker.hosts {
+		if endpoint != nil && endpoint.info.Host.NativeNotifications {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return desktopprotocol.SessionInfo{}, false
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	endpoint := broker.hosts[ids[0]]
+	if endpoint == nil {
+		return desktopprotocol.SessionInfo{}, false
+	}
+	return endpoint.info, true
+}
+
+func (broker *desktopCallbackBroker) notificationSessionAttached(sessionID desktopprotocol.SessionID) bool {
+	if broker == nil {
+		return false
+	}
+	broker.mu.Lock()
+	defer broker.mu.Unlock()
+	if broker.closed {
+		return false
+	}
+	endpoint := broker.hosts[sessionID]
+	return endpoint != nil && endpoint.info.Host.NativeNotifications
 }
 
 func (broker *desktopCallbackBroker) call(ctx context.Context, sessionID desktopprotocol.SessionID, name string, payload json.RawMessage) (json.RawMessage, error) {

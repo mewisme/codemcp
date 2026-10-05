@@ -345,9 +345,10 @@ func testHello() Hello {
 		SupportedVersions: []int{Version},
 		TargetID:          TargetID("target_0123456789abcdef"),
 		Host: HostCapabilities{
-			Engine:      "webview2",
-			ProfileID:   ProfileID("profile_0123456789abcdef"),
-			MaxSurfaces: 8,
+			Engine:              "webview2",
+			ProfileID:           ProfileID("profile_0123456789abcdef"),
+			NativeNotifications: true,
+			MaxSurfaces:         8,
 			Surface: SurfaceCapabilities{
 				Navigate: true,
 				Evaluate: true,

@@ -50,7 +50,7 @@ func attachCallbackTestSession(t *testing.T, registry *desktopprotocol.Registry,
 		SupportedVersions: []int{desktopprotocol.Version},
 		TargetID:          target,
 		Host: desktopprotocol.HostCapabilities{
-			Engine: "webview2", ProfileID: desktopprotocol.ProfileID(idgen.Must("profile", 8)), MaxSurfaces: 4,
+			Engine: "webview2", ProfileID: desktopprotocol.ProfileID(idgen.Must("profile", 8)), NativeNotifications: true, MaxSurfaces: 4,
 			Surface: desktopprotocol.SurfaceCapabilities{Navigate: true, Evaluate: true, Close: true},
 		},
 	}, func(_ desktopprotocol.SessionBinding, secret string) error {

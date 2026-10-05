@@ -100,6 +100,9 @@ func (c *Coordinator) Status(enabled map[string]bool) StatusSnapshot {
 			case DiagnosticUnavailable:
 				status.Health = ProviderHealthUnavailable
 				status.LastError = "notification provider unavailable"
+			case DiagnosticDisconnected:
+				status.Health = ProviderHealthUnavailable
+				status.LastError = "notification provider disconnected"
 			case DiagnosticCancelled:
 				status.Health = ProviderHealthDegraded
 				status.LastError = "notification delivery cancelled"

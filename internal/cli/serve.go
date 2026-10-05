@@ -19,6 +19,7 @@ import (
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/idgen"
 	"go.mewis.me/codemcp/internal/logger"
+	"go.mewis.me/codemcp/internal/notification"
 	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
 	"go.mewis.me/codemcp/internal/runtime/desktoptransport"
@@ -239,6 +240,9 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	})
 	if err != nil {
 		return err
+	}
+	if runtime.Notifications != nil {
+		runtime.Notifications.Register(notification.NewDesktopProviderWithLauncher(desktop.Notifications()))
 	}
 	if err := runtime.BindChatGPTWebDesktopRuntime(desktop.WebSurfaces()); err != nil {
 		return err

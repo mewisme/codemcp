@@ -64,10 +64,11 @@ type Availability interface {
 type DiagnosticStatus string
 
 const (
-	DiagnosticDelivered   DiagnosticStatus = "delivered"
-	DiagnosticFailed      DiagnosticStatus = "failed"
-	DiagnosticUnavailable DiagnosticStatus = "unavailable"
-	DiagnosticCancelled   DiagnosticStatus = "cancelled"
+	DiagnosticDelivered    DiagnosticStatus = "delivered"
+	DiagnosticFailed       DiagnosticStatus = "failed"
+	DiagnosticUnavailable  DiagnosticStatus = "unavailable"
+	DiagnosticDisconnected DiagnosticStatus = "disconnected"
+	DiagnosticCancelled    DiagnosticStatus = "cancelled"
 )
 
 type Diagnostic struct {
@@ -220,6 +221,14 @@ func (c *Coordinator) deliver(parent context.Context, provider Provider, message
 		cancel()
 		if err == nil {
 			status = DiagnosticDelivered
+			break
+		}
+		if errors.Is(err, ErrProviderUnavailable) {
+			status = DiagnosticUnavailable
+			break
+		}
+		if errors.Is(err, ErrProviderDisconnected) {
+			status = DiagnosticDisconnected
 			break
 		}
 		if parent.Err() != nil {
