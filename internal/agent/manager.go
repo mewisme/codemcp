@@ -257,7 +257,7 @@ func (manager *Manager) Spawn(ctx context.Context, controller Controller, reques
 	record := Record{
 		ID: id, Backend: backendID, WorkspaceID: input.WorkspaceID,
 		ParentID: request.ParentID, Depth: request.Depth, Model: input.Model,
-		ReasoningEffort: input.ReasoningEffort, State: StateStarting,
+		State:     StateStarting,
 		CreatedAt: now, UpdatedAt: now, Turn: 0, Revision: 1, Owner: controller,
 	}
 	item := newEntry(record, backend, manager.publishAgentLocked)
@@ -283,7 +283,7 @@ func (manager *Manager) Spawn(ctx context.Context, controller Controller, reques
 
 	spawnRequest := BackendSpawnRequest{
 		AgentID: id, WorkspaceID: input.WorkspaceID, Prompt: input.Prompt,
-		Model: input.Model, ReasoningEffort: input.ReasoningEffort,
+		Model:    input.Model,
 		ParentID: request.ParentID, Depth: request.Depth,
 	}
 	handle, spawnErr := backend.Spawn(ctx, spawnRequest)

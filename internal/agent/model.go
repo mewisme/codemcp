@@ -13,13 +13,12 @@ import (
 )
 
 const (
-	MaxPromptBytes          = 64 * 1024
-	MaxResultBytes          = 256 * 1024
-	MaxErrorBytes           = 4 * 1024
-	MaxModelBytes           = 128
-	MaxReasoningEffortBytes = 64
-	InitialMaxDepth         = 1
-	MaxParallelLimit        = 128
+	MaxPromptBytes   = 64 * 1024
+	MaxResultBytes   = 256 * 1024
+	MaxErrorBytes    = 4 * 1024
+	MaxModelBytes    = 128
+	InitialMaxDepth  = 1
+	MaxParallelLimit = 128
 )
 
 var managedIDPattern = regexp.MustCompile(`^agent_[0-9a-f]{16}$`)
@@ -105,11 +104,10 @@ func ValidateTransition(from, to State) error {
 }
 
 type SpawnInput struct {
-	WorkspaceID     string    `json:"workspace_id"`
-	Prompt          string    `json:"prompt"`
-	Backend         BackendID `json:"backend,omitempty"`
-	Model           string    `json:"model,omitempty"`
-	ReasoningEffort string    `json:"reasoning_effort,omitempty"`
+	WorkspaceID string    `json:"workspace_id"`
+	Prompt      string    `json:"prompt"`
+	Backend     BackendID `json:"backend,omitempty"`
+	Model       string    `json:"model,omitempty"`
 }
 
 func NormalizeSpawnInput(input SpawnInput) (SpawnInput, error) {
@@ -131,52 +129,47 @@ func NormalizeSpawnInput(input SpawnInput) (SpawnInput, error) {
 	if input.Model, err = normalizeOptionalText("model", input.Model, MaxModelBytes); err != nil {
 		return SpawnInput{}, err
 	}
-	if input.ReasoningEffort, err = normalizeOptionalText("reasoning_effort", input.ReasoningEffort, MaxReasoningEffortBytes); err != nil {
-		return SpawnInput{}, err
-	}
 	return input, nil
 }
 
 type Record struct {
-	ID              ID         `json:"id"`
-	Backend         BackendID  `json:"backend"`
-	WorkspaceID     string     `json:"workspace_id"`
-	ParentID        ID         `json:"parent_id,omitempty"`
-	Depth           int        `json:"depth"`
-	Model           string     `json:"model,omitempty"`
-	ReasoningEffort string     `json:"reasoning_effort,omitempty"`
-	State           State      `json:"state"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
-	Turn            uint64     `json:"turn"`
-	Revision        uint64     `json:"revision"`
-	Result          string     `json:"result,omitempty"`
-	Error           string     `json:"error,omitempty"`
-	Owner           Controller `json:"-"`
+	ID          ID         `json:"id"`
+	Backend     BackendID  `json:"backend"`
+	WorkspaceID string     `json:"workspace_id"`
+	ParentID    ID         `json:"parent_id,omitempty"`
+	Depth       int        `json:"depth"`
+	Model       string     `json:"model,omitempty"`
+	State       State      `json:"state"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	Turn        uint64     `json:"turn"`
+	Revision    uint64     `json:"revision"`
+	Result      string     `json:"result,omitempty"`
+	Error       string     `json:"error,omitempty"`
+	Owner       Controller `json:"-"`
 }
 
 type Snapshot struct {
-	ID              ID        `json:"id"`
-	Backend         BackendID `json:"backend"`
-	WorkspaceID     string    `json:"workspace_id"`
-	ParentID        ID        `json:"parent_id,omitempty"`
-	Depth           int       `json:"depth"`
-	Model           string    `json:"model,omitempty"`
-	ReasoningEffort string    `json:"reasoning_effort,omitempty"`
-	State           State     `json:"state"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
-	Turn            uint64    `json:"turn"`
-	Revision        uint64    `json:"revision"`
-	Result          string    `json:"result,omitempty"`
-	Error           string    `json:"error,omitempty"`
+	ID          ID        `json:"id"`
+	Backend     BackendID `json:"backend"`
+	WorkspaceID string    `json:"workspace_id"`
+	ParentID    ID        `json:"parent_id,omitempty"`
+	Depth       int       `json:"depth"`
+	Model       string    `json:"model,omitempty"`
+	State       State     `json:"state"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	Turn        uint64    `json:"turn"`
+	Revision    uint64    `json:"revision"`
+	Result      string    `json:"result,omitempty"`
+	Error       string    `json:"error,omitempty"`
 }
 
 func (record Record) Snapshot() Snapshot {
 	return Snapshot{
 		ID: record.ID, Backend: record.Backend, WorkspaceID: record.WorkspaceID,
 		ParentID: record.ParentID, Depth: record.Depth, Model: record.Model,
-		ReasoningEffort: record.ReasoningEffort, State: record.State,
+		State:     record.State,
 		CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, Turn: record.Turn, Revision: record.Revision,
 		Result: BoundResult(record.Result), Error: BoundErrorText(record.Error),
 	}

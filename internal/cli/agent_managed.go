@@ -31,7 +31,7 @@ func managedAgentCommands() []*cobra.Command {
 }
 
 func managedAgentSpawnCommand() *cobra.Command {
-	var workspaceID, backend, model, effort string
+	var workspaceID, backend, model string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "spawn <prompt>",
@@ -43,7 +43,7 @@ func managedAgentSpawnCommand() *cobra.Command {
 			}
 			input := application.ManagedAgentSpawnInput{
 				WorkspaceID: workspaceID, Prompt: args[0], Backend: backend,
-				Model: model, ReasoningEffort: effort,
+				Model: model,
 			}
 			var snapshot managedagent.Snapshot
 			if err := managedAgentRuntimeRequest(cmd.Context(), http.MethodPost, "/agents/spawn", input, &snapshot); err != nil {
@@ -55,7 +55,6 @@ func managedAgentSpawnCommand() *cobra.Command {
 	cmd.Flags().StringVar(&workspaceID, "workspace", "", "workspace ID assigned to the child")
 	cmd.Flags().StringVar(&backend, "backend", "", "managed-agent backend ID")
 	cmd.Flags().StringVar(&model, "model", "", "backend model name")
-	cmd.Flags().StringVar(&effort, "effort", "", "backend reasoning effort when supported by the account")
 	addJSONResultFlag(cmd, &asJSON)
 	return cmd
 }
@@ -235,9 +234,6 @@ func renderManagedAgentSnapshot(presenter *presentation.Presenter, snapshot mana
 	}
 	if snapshot.Model != "" {
 		fields = append(fields, presentation.Field{Label: "model", Value: snapshot.Model})
-	}
-	if snapshot.ReasoningEffort != "" {
-		fields = append(fields, presentation.Field{Label: "effort", Value: snapshot.ReasoningEffort})
 	}
 	presenter.NestedFields(fields...)
 	if strings.TrimSpace(snapshot.Result) != "" {

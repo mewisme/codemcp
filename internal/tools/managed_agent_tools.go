@@ -19,7 +19,7 @@ const (
 	AgentCancelToolName = "agent_cancel"
 )
 
-const managedAgentSnapshotSchema = `{"type":"object","properties":{"id":{"type":"string","pattern":"^agent_[0-9a-f]{16}$"},"backend":{"type":"string"},"workspace_id":{"type":"string"},"parent_id":{"type":"string"},"depth":{"type":"integer"},"model":{"type":"string"},"reasoning_effort":{"type":"string"},"state":{"type":"string"},"created_at":{"type":"string"},"updated_at":{"type":"string"},"turn":{"type":"integer"},"revision":{"type":"integer"},"result":{"type":"string"},"error":{"type":"string"}},"required":["id","backend","workspace_id","depth","state","created_at","updated_at","turn","revision"],"additionalProperties":false}`
+const managedAgentSnapshotSchema = `{"type":"object","properties":{"id":{"type":"string","pattern":"^agent_[0-9a-f]{16}$"},"backend":{"type":"string"},"workspace_id":{"type":"string"},"parent_id":{"type":"string"},"depth":{"type":"integer"},"model":{"type":"string"},"state":{"type":"string"},"created_at":{"type":"string"},"updated_at":{"type":"string"},"turn":{"type":"integer"},"revision":{"type":"integer"},"result":{"type":"string"},"error":{"type":"string"}},"required":["id","backend","workspace_id","depth","state","created_at","updated_at","turn","revision"],"additionalProperties":false}`
 
 func RegisterManagedAgentTools(registry *Registry, runtime *Runtime) {
 	if registry == nil {
@@ -37,7 +37,7 @@ func registerManagedAgentSpawnTool(registry *Registry, runtime *Runtime) {
 		Name:         AgentSpawnToolName,
 		Title:        "Spawn Managed Agent",
 		Description:  "Delegate meaningful, well-scoped independent work when parallelism, specialization, or deliberate independent review has positive payoff. Avoid trivial work, immediate dependencies, duplicate workers without review intent, and conflicting mutation. Keep the child prompt self-contained with only parent-only decisions, constraints, references, scope, and expected output.",
-		InputSchema:  json.RawMessage(`{"type":"object","properties":{"workspace_id":{"type":"string"},"prompt":{"type":"string","minLength":1,"maxLength":65536},"backend":{"type":"string","maxLength":64},"model":{"type":"string","maxLength":128},"reasoning_effort":{"type":"string","maxLength":64,"description":"Optional backend hint. Omit unless a specific effort is useful; backends may use the account default when the UI or account does not expose effort selection."}},"required":["workspace_id","prompt"],"additionalProperties":false}`),
+		InputSchema:  json.RawMessage(`{"type":"object","properties":{"workspace_id":{"type":"string"},"prompt":{"type":"string","minLength":1,"maxLength":65536},"backend":{"type":"string","maxLength":64},"model":{"type":"string","maxLength":128}},"required":["workspace_id","prompt"],"additionalProperties":false}`),
 		OutputSchema: json.RawMessage(managedAgentSnapshotSchema),
 		Annotations:  ToolAnnotations(RiskEdit),
 		Capability:   toolCapability(CapabilityDomainAgents),
@@ -66,14 +66,10 @@ func registerManagedAgentSpawnTool(registry *Registry, runtime *Runtime) {
 		if err != nil {
 			return Result{}, err
 		}
-		effort, err := optionalString(args, "reasoning_effort")
-		if err != nil {
-			return Result{}, err
-		}
 		snapshot, err := runtime.Agents.Spawn(ctx, controller, managedagent.ManagedSpawnRequest{Input: managedagent.SpawnInput{
 			WorkspaceID: resolution.WorkspaceID,
 			Prompt:      prompt, Backend: managedagent.BackendID(backend),
-			Model: model, ReasoningEffort: effort,
+			Model: model,
 		}})
 		if err != nil {
 			return Result{}, err

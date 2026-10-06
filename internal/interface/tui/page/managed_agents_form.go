@@ -9,11 +9,10 @@ import (
 )
 
 type managedAgentSpawnFormData struct {
-	WorkspaceID     string
-	Prompt          string
-	Backend         string
-	Model           string
-	ReasoningEffort string
+	WorkspaceID string
+	Prompt      string
+	Backend     string
+	Model       string
 }
 
 func newManagedAgentSpawnEditor() (component.Editor, *managedAgentSpawnFormData) {
@@ -33,7 +32,6 @@ func newManagedAgentSpawnEditor() (component.Editor, *managedAgentSpawnFormData)
 		}),
 		component.Input("Backend", &data.Backend),
 		component.Input("Model", &data.Model),
-		component.Input("Reasoning effort", &data.ReasoningEffort),
 	))
 	editor := component.NewEditor("spawn", component.EditorSection{
 		ID: "agent", Title: "Spawn managed agent",
@@ -48,11 +46,10 @@ func (data *managedAgentSpawnFormData) Input() application.ManagedAgentSpawnInpu
 		return application.ManagedAgentSpawnInput{}
 	}
 	return application.ManagedAgentSpawnInput{
-		WorkspaceID:     strings.TrimSpace(data.WorkspaceID),
-		Prompt:          strings.TrimSpace(data.Prompt),
-		Backend:         strings.TrimSpace(data.Backend),
-		Model:           strings.TrimSpace(data.Model),
-		ReasoningEffort: strings.TrimSpace(data.ReasoningEffort),
+		WorkspaceID: strings.TrimSpace(data.WorkspaceID),
+		Prompt:      strings.TrimSpace(data.Prompt),
+		Backend:     strings.TrimSpace(data.Backend),
+		Model:       strings.TrimSpace(data.Model),
 	}
 }
 

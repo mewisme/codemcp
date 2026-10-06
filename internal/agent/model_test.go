@@ -61,16 +61,15 @@ func TestStateTransitionsRejectBackwardAndTerminalChanges(t *testing.T) {
 
 func TestNormalizeSpawnInputBoundsAndCanonicalizesOnlyMetadata(t *testing.T) {
 	input, err := NormalizeSpawnInput(SpawnInput{
-		WorkspaceID:     " ws_test ",
-		Prompt:          "  preserve task whitespace  ",
-		Backend:         " ChatGPT-Web ",
-		Model:           " model-x ",
-		ReasoningEffort: " high ",
+		WorkspaceID: " ws_test ",
+		Prompt:      "  preserve task whitespace  ",
+		Backend:     " ChatGPT-Web ",
+		Model:       " model-x ",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if input.WorkspaceID != "ws_test" || input.Backend != "chatgpt-web" || input.Model != "model-x" || input.ReasoningEffort != "high" {
+	if input.WorkspaceID != "ws_test" || input.Backend != "chatgpt-web" || input.Model != "model-x" {
 		t.Fatalf("normalized input=%#v", input)
 	}
 	if input.Prompt != "  preserve task whitespace  " {

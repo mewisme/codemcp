@@ -35,7 +35,7 @@ type driverFakeTab struct {
 func newDriverFakeTab() *driverFakeTab {
 	return &driverFakeTab{
 		done:     make(chan struct{}),
-		controls: controlResult{ModelVerified: true, EffortSupported: true, EffortVerified: true},
+		controls: controlResult{ModelVerified: true},
 		send:     sendResult{Activated: true},
 	}
 }
@@ -191,7 +191,7 @@ func TestDriverStartUsesFreshTemporaryChatAndStableFinal(t *testing.T) {
 	driver := testDriver(t, tab)
 	result, err := driver.Start(context.Background(), TurnRequest{
 		Bootstrap: "bootstrap", Prompt: "task", WorkspaceID: "ws_test", Model: "GPT-5.6 Sol",
-		ReasoningEffort: "high", ConnectorName: "CodeMCP", RequireConnector: true,
+		ConnectorName: "CodeMCP", RequireConnector: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +199,7 @@ func TestDriverStartUsesFreshTemporaryChatAndStableFinal(t *testing.T) {
 	if result.State != TurnFinal || result.Text != "Final answer" || !result.ToolObserved {
 		t.Fatalf("result=%#v", result)
 	}
-	if result.Model != "GPT-5.6 Sol" || result.Effort != "High" || result.Connector != "CodeMCP" {
+	if result.Model != "GPT-5.6 Sol" || result.Connector != "CodeMCP" {
 		t.Fatalf("selection projection=%#v", result)
 	}
 	if len(tab.navigations) != 1 || tab.navigations[0] != TemporaryChatURL {
@@ -257,41 +257,6 @@ func TestDriverFailsClosedOnExplicitModelMismatch(t *testing.T) {
 	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", Model: "GPT-unknown"})
 	if !IsDriverErrorCode(err, ErrorModelMismatch) {
 		t.Fatalf("error=%v", err)
-	}
-}
-
-func TestDriverFailsClosedOnExplicitEffortMismatch(t *testing.T) {
-	tab := newDriverFakeTab()
-	tab.setSurfaces(readySurface(), readySurface())
-	tab.controlsErr = errors.New("requested effort is locked")
-	driver := testDriver(t, tab)
-	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", ReasoningEffort: "high"})
-	if !IsDriverErrorCode(err, ErrorEffortMismatch) {
-		t.Fatalf("error=%v", err)
-	}
-	if !strings.Contains(err.Error(), "requested effort is locked") {
-		t.Fatalf("effort failure lost actionable detail: %v", err)
-	}
-}
-
-func TestDriverUsesAccountDefaultWhenEffortControlIsUnsupported(t *testing.T) {
-	tab := newDriverFakeTab()
-	tab.controls = controlResult{ModelVerified: true, EffortSupported: false, EffortVerified: false}
-	fresh := readySurface()
-	submitted := fresh
-	submitted.UserTurns, submitted.AssistantTurns, submitted.Generating = 1, 1, true
-	final := fresh
-	final.UserTurns, final.AssistantTurns = 1, 1
-	final.LatestAssistantText, final.CompletionActionVisible = "default effort", true
-	tab.setSurfaces(fresh, fresh, submitted, final)
-	tab.attachText = "task"
-	driver := testDriver(t, tab)
-	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", ReasoningEffort: "high"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Text != "default effort" || result.Effort != "" {
-		t.Fatalf("unsupported effort must use account default without claiming requested selection: %#v", result)
 	}
 }
 
@@ -465,17 +430,6 @@ func TestDriverRejectsNonFreshTemporaryChat(t *testing.T) {
 	}
 }
 
-func TestDriverClassifiesEffortFailureWhenModelIsAlsoExplicit(t *testing.T) {
-	tab := newDriverFakeTab()
-	tab.setSurfaces(readySurface(), readySurface())
-	tab.controlsErr = errors.New("requested effort slider tick is locked")
-	driver := testDriver(t, tab)
-	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", Model: "GPT-5.6 Sol", ReasoningEffort: "high"})
-	if !IsDriverErrorCode(err, ErrorEffortMismatch) {
-		t.Fatalf("error=%v", err)
-	}
-}
-
 func TestDriverCancelStopsAndClosesTab(t *testing.T) {
 	tab := newDriverFakeTab()
 	driver := testDriver(t, tab)
@@ -535,7 +489,7 @@ func TestSendActivationWaitsForReadyControlBeforeSingleClick(t *testing.T) {
 func TestDriverExpressionsNeverSendConversationBackendRequests(t *testing.T) {
 	expressions := []string{
 		domSnapshotExpression(),
-		configureControlsExpression("GPT-5.6 Sol", 2, "High"),
+		configureControlsExpression("GPT-5.6 Sol"),
 		attachPromptExpression("task", "CodeMCP"),
 		activateSendExpression(),
 		stopExpression(),
@@ -550,31 +504,11 @@ func TestDriverExpressionsNeverSendConversationBackendRequests(t *testing.T) {
 	}
 }
 
-func TestConfigureControlsExpressionUsesSemanticSliderInteraction(t *testing.T) {
-	expression := configureControlsExpression("", 2, "High")
-	for _, required := range []string{
-		"effort_supported",
-		"allowMissing",
-		"containers.length===1",
-		"aria-valuetext",
-		"aria-valuenow",
-		"HTMLInputElement.prototype",
-		"new KeyboardEvent('keydown'",
-		"await sliderState()",
-		"slider stayed at ",
-		"finally",
-	} {
-		if !strings.Contains(expression, required) {
-			t.Fatalf("semantic effort slider expression missing %q", required)
-		}
-	}
-	for _, forbidden := range []string{
-		"const ticks=[...containers[0].querySelectorAll('[data-selected]')]",
-		"const target=min+requestedEffortIndex",
-		"tick.click();await sleep(150);const current=Number(slider.getAttribute('aria-valuenow'))",
-	} {
+func TestConfigureControlsExpressionOnlySelectsModel(t *testing.T) {
+	expression := strings.ToLower(configureControlsExpression("GPT-5.6 Sol"))
+	for _, forbidden := range []string{"aria-valuenow", "aria-valuetext", "data-codex-intelligence-trigger", "data-model-picker-power-slider"} {
 		if strings.Contains(expression, forbidden) {
-			t.Fatalf("effort slider expression retained brittle interaction %q", forbidden)
+			t.Fatalf("model control expression still contains removed non-model control %q", forbidden)
 		}
 	}
 }
@@ -619,19 +553,5 @@ func TestResponseProjectionUsesAnswerRootsInsteadOfWholeAssistantContainer(t *te
 	}
 	if strings.Contains(expression, "latest_assistant_text:(latest?.innerText") {
 		t.Fatal("response projection regressed to whole assistant-container text")
-	}
-}
-
-func TestNormalizeEffortIsChatGPTSpecificAndExact(t *testing.T) {
-	for input, want := range map[string]string{
-		"low": "Instant", "medium": "Medium", "high": "High", "xhigh": "Extra High", "max": "Pro",
-	} {
-		_, label, err := normalizeEffort(input)
-		if err != nil || label != want {
-			t.Fatalf("effort %q label=%q err=%v want=%q", input, label, err, want)
-		}
-	}
-	if _, _, err := normalizeEffort("guess"); err == nil {
-		t.Fatal("unknown effort was guessed")
 	}
 }

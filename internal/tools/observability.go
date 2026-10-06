@@ -306,11 +306,10 @@ func observableToolArguments(name string, args map[string]any) map[string]any {
 		return map[string]any{"agent_id": stringArgument(args, "agent_id")}
 	case AgentSpawnToolName:
 		return map[string]any{
-			"workspace_id":     stringArgument(args, "workspace_id"),
-			"backend":          stringArgument(args, "backend"),
-			"model":            stringArgument(args, "model"),
-			"reasoning_effort": stringArgument(args, "reasoning_effort"),
-			"prompt_bytes":     len([]byte(stringArgument(args, "prompt"))),
+			"workspace_id": stringArgument(args, "workspace_id"),
+			"backend":      stringArgument(args, "backend"),
+			"model":        stringArgument(args, "model"),
+			"prompt_bytes": len([]byte(stringArgument(args, "prompt"))),
 		}
 	case AgentSendToolName:
 		return map[string]any{

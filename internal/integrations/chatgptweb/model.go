@@ -63,7 +63,6 @@ type TurnRequest struct {
 	Prompt           string
 	WorkspaceID      string
 	Model            string
-	ReasoningEffort  string
 	ConnectorName    string
 	RequireConnector bool
 }
@@ -73,6 +72,5 @@ type TurnResult struct {
 	Text         string
 	ToolObserved bool
 	Model        string
-	Effort       string
 	Connector    string
 }

@@ -231,21 +231,13 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 
 	driver.setState(TurnPreparing)
 	controlCtx, controlCancel := context.WithTimeout(turnCtx, driver.controlTimeout)
-	controls, controlErr := configureControls(controlCtx, driver.tab, request.Model, request.ReasoningEffort)
+	controls, controlErr := configureControls(controlCtx, driver.tab, request.Model)
 	controlCancel()
 	if controlErr != nil {
-		code := ErrorModelMismatch
-		controlDetail := strings.ToLower(controlErr.Error())
-		if strings.TrimSpace(request.Model) == "" || strings.Contains(controlDetail, "effort") || strings.Contains(controlDetail, "slider") {
-			code = ErrorEffortMismatch
-		}
-		return TurnResult{}, driverError(code, "model controls", "explicit model/reasoning selection could not be selected and verified: "+controlErr.Error(), controlErr)
+		return TurnResult{}, driverError(ErrorModelMismatch, "model controls", "explicit model selection could not be selected and verified: "+controlErr.Error(), controlErr)
 	}
 	if strings.TrimSpace(request.Model) != "" && !controls.ModelVerified {
 		return TurnResult{}, driverError(ErrorModelMismatch, "model controls", "requested model was not verified", nil)
-	}
-	if strings.TrimSpace(request.ReasoningEffort) != "" && controls.EffortSupported && !controls.EffortVerified {
-		return TurnResult{}, driverError(ErrorEffortMismatch, "model controls", "requested reasoning effort was not verified", nil)
 	}
 
 	connector := ""
@@ -287,11 +279,7 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 	if err != nil {
 		return TurnResult{}, err
 	}
-	_, effortLabel, _ := normalizeEffort(request.ReasoningEffort)
 	result.Model = strings.TrimSpace(request.Model)
-	if controls.EffortSupported && controls.EffortVerified {
-		result.Effort = effortLabel
-	}
 	result.Connector = connector
 	return result, nil
 }
@@ -484,7 +472,6 @@ func (driver *Driver) normalizeInitialRequest(request TurnRequest) (TurnRequest,
 	request.Prompt = normalizePrompt(request.Prompt)
 	request.Bootstrap = normalizePrompt(request.Bootstrap)
 	request.Model = strings.TrimSpace(request.Model)
-	request.ReasoningEffort = strings.TrimSpace(request.ReasoningEffort)
 	request.ConnectorName = strings.TrimSpace(request.ConnectorName)
 	request.WorkspaceID = strings.TrimSpace(request.WorkspaceID)
 	if request.RequireConnector {
@@ -497,9 +484,6 @@ func (driver *Driver) normalizeInitialRequest(request TurnRequest) (TurnRequest,
 	}
 	if request.Prompt == "" {
 		return TurnRequest{}, "", errors.New("ChatGPT Web task prompt is required")
-	}
-	if _, _, err := normalizeEffort(request.ReasoningEffort); err != nil {
-		return TurnRequest{}, "", err
 	}
 	prompt := request.Prompt
 	if request.Bootstrap != "" {

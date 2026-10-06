@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Moved the shared React frontend package from `frontend/` to `desktop/` and split Vite into explicit Desktop, Browser Admin, and Telegram Mini App targets. The default frontend build now produces launcher-private Desktop assets, while Go build/test/run/release workflows invoke an embedded-only Admin + Mini App build and continue to require no Rust/Tauri toolchain.
 - Added Desktop to the canonical product-surface inventory as an inactive planned surface until its production adapter is available, preserving strict reachability guarantees for the existing live surfaces.
 
+### Removed
+
+- Removed managed-agent reasoning-effort overrides from the public agent contract, CLI/TUI controls, tool schemas, observability, and ChatGPT Web browser automation; ChatGPT Web now leaves reasoning mode entirely to the account/UI default while retaining explicit model selection.
+
 ### Fixed
 
 - Hardened Desktop runtime transport isolation and launcher-hosted WebSurface cleanup: WSL loopback is available only from WSL runtimes, macOS Unix sockets verify the connecting peer belongs to the current user, and idle/cancelled/shutdown managed-agent WebSurface leases release capacity deterministically.

@@ -99,13 +99,12 @@ func NormalizeBackendSnapshot(snapshot BackendSnapshot) (BackendSnapshot, error)
 }
 
 type BackendSpawnRequest struct {
-	AgentID         ID
-	WorkspaceID     string
-	Prompt          string
-	Model           string
-	ReasoningEffort string
-	ParentID        ID
-	Depth           int
+	AgentID     ID
+	WorkspaceID string
+	Prompt      string
+	Model       string
+	ParentID    ID
+	Depth       int
 }
 
 func ValidateBackendSpawnRequest(request BackendSpawnRequest) error {
@@ -114,7 +113,7 @@ func ValidateBackendSpawnRequest(request BackendSpawnRequest) error {
 	}
 	if _, err := NormalizeSpawnInput(SpawnInput{
 		WorkspaceID: request.WorkspaceID, Prompt: request.Prompt,
-		Model: request.Model, ReasoningEffort: request.ReasoningEffort,
+		Model: request.Model,
 	}); err != nil {
 		return err
 	}

@@ -310,7 +310,7 @@ func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request mana
 
 	result, err := driver.Start(context.Background(), TurnRequest{
 		Bootstrap: bootstrap, Prompt: request.Prompt, WorkspaceID: request.WorkspaceID,
-		Model: request.Model, ReasoningEffort: request.ReasoningEffort,
+		Model:         request.Model,
 		ConnectorName: connectorName, RequireConnector: true,
 	})
 	if err != nil {

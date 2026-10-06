@@ -59,7 +59,7 @@ func TestManagedAgentObservabilityRedactsPromptAndMessageBodies(t *testing.T) {
 	prompt := "highly-sensitive-delegation-prompt"
 	message := "highly-sensitive-follow-up"
 	spawn := observableToolArguments(AgentSpawnToolName, map[string]any{
-		"workspace_id": "ws_test", "backend": "test", "model": "m", "reasoning_effort": "high", "prompt": prompt,
+		"workspace_id": "ws_test", "backend": "test", "model": "m", "prompt": prompt,
 	})
 	send := observableToolArguments(AgentSendToolName, map[string]any{
 		"agent_id": "agent_0123456789abcdef", "message": message,
