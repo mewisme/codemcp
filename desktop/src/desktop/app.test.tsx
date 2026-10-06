@@ -1,15 +1,27 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ThemeProvider } from "@/components/theme-provider"
 import type { SettingResult } from "@/lib/api"
+import type { RuntimeClient } from "@/lib/runtime-client"
+import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
 
 import { DesktopApp } from "./app"
 import type { DesktopSetupClient } from "./setup/client"
 import type { LauncherOnboardingState, SetupInventory } from "./setup/types"
 
 describe("DesktopApp setup gate", () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    window.location.hash = ""
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      value: 1280,
+    })
+    Element.prototype.scrollIntoView = vi.fn()
+  })
+
   it("shows first-run setup until onboarding is completed", async () => {
     const client = setupClient(false)
 
@@ -38,12 +50,90 @@ describe("DesktopApp setup gate", () => {
     expect(screen.getByText("CodeMCP runtime")).toBeInTheDocument()
     expect(screen.getByText("Cloudflare Quick Tunnel")).toBeInTheDocument()
   })
+
+  it("renders the Desktop control center and routes between shell areas", async () => {
+    const client = setupClient(true)
+    const user = userEvent.setup()
+
+    renderDesktop(client)
+
+    expect(await screen.findByText("Attention")).toBeInTheDocument()
+    expect(screen.getByText("Running work")).toBeInTheDocument()
+    expect(screen.getByText("Runtime health")).toBeInTheDocument()
+    expect(screen.getByText("ws_test")).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
+    expect(
+      await screen.findByText(
+        "Desktop navigation is ready. Native OpenAI surface hosting stays outside this shell layer."
+      )
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Agents" }))
+    expect(
+      await screen.findByText(
+        "Agent lifecycle data will appear here when the operator feed is attached."
+      )
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Activity" }))
+    expect(
+      await screen.findByText(
+        "Runtime activity will appear here when the operator feed is attached."
+      )
+    ).toBeInTheDocument()
+
+    expect(
+      JSON.parse(
+        window.localStorage.getItem("codemcp-desktop-layout-v1") ?? "{}"
+      )
+    ).toMatchObject({ route: "/activity" })
+  })
+
+  it("opens the Desktop command palette with the standard shortcut", async () => {
+    const client = setupClient(true)
+    const user = userEvent.setup()
+
+    renderDesktop(client)
+    await screen.findByText("Attention")
+
+    await user.keyboard("{Control>}k{/Control}")
+
+    expect(
+      await screen.findByPlaceholderText("Search Desktop areas...")
+    ).toBeInTheDocument()
+  })
+
+  it("keeps navigation usable in the narrow responsive shell", async () => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      value: 640,
+    })
+    const client = setupClient(true)
+    const user = userEvent.setup()
+
+    renderDesktop(client)
+    await screen.findByText("Attention")
+
+    await user.click(screen.getByRole("button", { name: "Toggle Sidebar" }))
+    await user.click(
+      await screen.findByRole("button", { name: "OpenAI Workspace" })
+    )
+
+    expect(
+      await screen.findByText(
+        "Desktop navigation is ready. Native OpenAI surface hosting stays outside this shell layer."
+      )
+    ).toBeInTheDocument()
+  })
 })
 
 function renderDesktop(client: DesktopSetupClient) {
   return render(
     <ThemeProvider storageKey="codemcp-desktop-app-test-theme">
-      <DesktopApp client={client} />
+      <RuntimeClientProvider client={runtimeClientFixture()}>
+        <DesktopApp client={client} />
+      </RuntimeClientProvider>
     </ThemeProvider>
   )
 }
@@ -224,5 +314,65 @@ function setting(section: string, key: string, label: string): SettingResult {
     },
     Value: "fixture",
     RuntimeReloaded: false,
+  }
+}
+
+function runtimeClientFixture(): RuntimeClient {
+  const workspace = {
+    id: "ws_test",
+    path: "/workspace/test",
+    available: true,
+  }
+
+  return {
+    async status() {
+      return {
+        runtime_running: true,
+        mcp_http_enabled: true,
+        admin_enabled: true,
+        tunnel_enabled: true,
+        tunnel_configured: true,
+        tunnel_running: true,
+        tunnel_ready: true,
+        telegram_enabled: true,
+        telegram_configured: true,
+        telegram_running: true,
+        telegram_healthy: true,
+        telegram_topics_enabled: false,
+        telegram_topics_supported: false,
+        telegram_topics_effective: false,
+        telegram_topics_store_healthy: true,
+        telegram_topics_repairing: false,
+        logs_mini_app_enabled: false,
+        logs_mini_app_available: false,
+        logs_mini_app_effective: false,
+        typesafe_enabled: false,
+        typesafe_configured: false,
+        typesafe_available: false,
+        semantic_approval_enabled: false,
+        semantic_approval_effective: false,
+      }
+    },
+    async doctor() {
+      return {}
+    },
+    async about() {
+      return {}
+    },
+    async workspaces() {
+      return [workspace]
+    },
+    async workspace() {
+      return workspace
+    },
+    async tools() {
+      return []
+    },
+    async settings() {
+      return []
+    },
+    async setSetting() {
+      throw new Error("not expected")
+    },
   }
 }

@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react"
 
-import { DesktopSetupDashboard } from "./setup/dashboard"
+import { DesktopControlCenter } from "./control-center"
 import { desktopSetupClient, type DesktopSetupClient } from "./setup/client"
 import { DesktopSetupWizard } from "./setup/wizard"
-import { DesktopProbeShell } from "./shell"
 
 export function DesktopApp({
   client = desktopSetupClient,
@@ -11,7 +10,6 @@ export function DesktopApp({
   client?: DesktopSetupClient
 }) {
   const [ready, setReady] = useState<boolean | null>(null)
-  const [showSetup, setShowSetup] = useState(false)
   const [error, setError] = useState("")
 
   useEffect(() => {
@@ -51,12 +49,5 @@ export function DesktopApp({
       </div>
     )
 
-  return (
-    <DesktopProbeShell
-      setupActive={showSetup}
-      setupContent={<DesktopSetupDashboard client={client} />}
-      onOpenSetup={() => setShowSetup(true)}
-      onOpenWorkspace={() => setShowSetup(false)}
-    />
-  )
+  return <DesktopControlCenter setupClient={client} />
 }

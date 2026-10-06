@@ -1,0 +1,172 @@
+import { act, renderHook, waitFor } from "@testing-library/react"
+import { beforeEach, describe, expect, it } from "vitest"
+
+import type {
+  RuntimeSwitchResult,
+  RuntimeTargetView,
+  RuntimeTargetsSnapshot,
+} from "./native"
+import {
+  resolveDesktopShellPhase,
+  useDesktopRuntimeShell,
+} from "./runtime-shell"
+import type { DesktopSetupClient } from "./setup/client"
+
+describe("Desktop runtime shell", () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
+  it("maps canonical connection state plus discovery/switch state", () => {
+    const connected = snapshot("connected")
+
+    expect(resolveDesktopShellPhase(null, true, false)).toBe("discovering")
+    expect(resolveDesktopShellPhase(connected, false, true)).toBe("connecting")
+    expect(resolveDesktopShellPhase(null, false, false)).toBe("disconnected")
+    expect(resolveDesktopShellPhase(connected, false, false)).toBe("connected")
+    expect(
+      resolveDesktopShellPhase(snapshot("reconnecting"), false, false)
+    ).toBe("reconnecting")
+    expect(resolveDesktopShellPhase(snapshot("degraded"), false, false)).toBe(
+      "degraded"
+    )
+    expect(resolveDesktopShellPhase(snapshot("closed"), false, false)).toBe(
+      "disconnected"
+    )
+
+    const targetDegraded = snapshot("connected")
+    targetDegraded.targets[0].degraded = true
+    expect(resolveDesktopShellPhase(targetDegraded, false, false)).toBe(
+      "degraded"
+    )
+  })
+
+  it("switches target through native authority without browser target persistence", async () => {
+    const fixture = clientFixture()
+    const { result } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+
+    await waitFor(() => expect(result.current.phase).toBe("connected"))
+    expect(result.current.selectedTargetId).toBe("target_aaaaaaaaaaaaaaaa")
+
+    await act(async () => {
+      await result.current.selectTarget("target_bbbbbbbbbbbbbbbb")
+    })
+
+    await waitFor(() =>
+      expect(result.current.selectedTargetId).toBe("target_bbbbbbbbbbbbbbbb")
+    )
+    expect(fixture.activateCalls).toEqual(["target_bbbbbbbbbbbbbbbb"])
+    expect(window.localStorage.getItem("codemcp-desktop-layout-v1")).toBeNull()
+  })
+})
+
+function clientFixture() {
+  const activateCalls: string[] = []
+  let current = snapshot("connected")
+
+  const client: DesktopSetupClient = {
+    async targets() {
+      return structuredClone(current)
+    },
+    async activateTarget(targetId) {
+      activateCalls.push(targetId)
+      current = snapshot("connected", targetId)
+      return switchResult(current)
+    },
+    async inspect() {
+      throw new Error("not expected")
+    },
+    async execute() {
+      throw new Error("not expected")
+    },
+    async verify() {
+      throw new Error("not expected")
+    },
+    async readOnboarding() {
+      throw new Error("not expected")
+    },
+    async saveOnboarding() {
+      throw new Error("not expected")
+    },
+    async settings() {
+      return []
+    },
+    async setSetting() {
+      throw new Error("not expected")
+    },
+  }
+
+  return { client, activateCalls }
+}
+
+function snapshot(
+  phase: RuntimeTargetsSnapshot["connection"]["phase"],
+  activeTargetId = "target_aaaaaaaaaaaaaaaa"
+): RuntimeTargetsSnapshot {
+  const first = target("target_aaaaaaaaaaaaaaaa", "Native Windows")
+  const second = target("target_bbbbbbbbbbbbbbbb", "WSL Ubuntu")
+  for (const item of [first, second]) {
+    item.active = item.target_id === activeTargetId
+    item.selected = item.active
+  }
+
+  return {
+    targets: [first, second],
+    issues: [],
+    selected: {
+      kind: activeTargetId === first.target_id ? "native_windows" : "wsl",
+      distribution: activeTargetId === first.target_id ? undefined : "Ubuntu",
+      target_id: activeTargetId,
+    },
+    active_target_id: activeTargetId,
+    connection: {
+      phase,
+      target_id: activeTargetId,
+      control_connected: phase === "connected" || phase === "degraded",
+      stream_connected: phase === "connected",
+      reconnect_attempt: phase === "reconnecting" ? 1 : 0,
+      runtime_replacements: 0,
+    },
+    switch_generation: activeTargetId === first.target_id ? 1 : 2,
+  }
+}
+
+function target(targetId: string, name: string): RuntimeTargetView {
+  return {
+    target_id: targetId,
+    kind: name.startsWith("WSL") ? "wsl" : "native_windows",
+    name,
+    distribution: name.startsWith("WSL") ? "Ubuntu" : undefined,
+    platform: name.startsWith("WSL") ? "linux" : "windows",
+    arch: "amd64",
+    protocol_version: 1,
+    config_root_id: targetId,
+    binary_installed: true,
+    configured: true,
+    running: true,
+    managed: true,
+    ownership_conflict: false,
+    state: "ready",
+    recovery: "none",
+    degraded: false,
+    lifecycle_operations: [],
+    readiness: [],
+    diagnostics: [],
+    selected: false,
+    active: false,
+  }
+}
+
+function switchResult(
+  snapshotValue: RuntimeTargetsSnapshot
+): RuntimeSwitchResult {
+  const targetValue = snapshotValue.targets.find((target) => target.active)
+  if (!targetValue) throw new Error("active target fixture missing")
+  return {
+    target: structuredClone(targetValue),
+    connection: structuredClone(snapshotValue.connection),
+    workspace_selection_cleared: true,
+    surface_rebind_required: false,
+    switch_generation: snapshotValue.switch_generation,
+  }
+}

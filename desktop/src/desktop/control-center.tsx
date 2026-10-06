@@ -1,0 +1,609 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+} from "react"
+import {
+  Activity,
+  Bot,
+  Boxes,
+  Cable,
+  FolderKanban,
+  House,
+  Laptop,
+  Moon,
+  RefreshCw,
+  Search,
+  Settings2,
+  Sparkles,
+  Sun,
+  Workflow,
+} from "lucide-react"
+import {
+  HashRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom"
+
+import { useTheme } from "@/components/theme-provider"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb"
+import { Button } from "@/components/ui/button"
+import {
+  Command,
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandShortcut,
+} from "@/components/ui/command"
+import { Kbd } from "@/components/ui/kbd"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarRail,
+  SidebarTrigger,
+} from "@/components/ui/sidebar"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import type { RuntimeClient } from "@/lib/runtime-client"
+import { useRuntimeClient } from "@/lib/runtime-client-context"
+
+import {
+  DesktopConnectionsPage,
+  DesktopHomePage,
+  DesktopPlaceholderPage,
+  DesktopWorkspacesPage,
+} from "./home"
+import {
+  isDesktopRoute,
+  type DesktopRoutePath,
+  useDesktopLayoutState,
+} from "./layout-state"
+import { useDesktopRuntimeShell, type DesktopShellPhase } from "./runtime-shell"
+import type { DesktopSetupClient } from "./setup/client"
+import { DesktopSetupDashboard } from "./setup/dashboard"
+
+const sidebarStyle = {
+  "--sidebar-width": "14rem",
+  "--sidebar-width-icon": "3rem",
+} as CSSProperties
+
+type NavigationItem = {
+  path: DesktopRoutePath
+  label: string
+  icon: typeof House
+  shortcut?: string
+}
+
+const primaryNavigation: NavigationItem[] = [
+  { path: "/home", label: "Home", icon: House, shortcut: "H" },
+  { path: "/openai", label: "OpenAI Workspace", icon: Sparkles, shortcut: "O" },
+  {
+    path: "/workspaces",
+    label: "Workspaces",
+    icon: FolderKanban,
+    shortcut: "W",
+  },
+  { path: "/agents", label: "Agents", icon: Bot, shortcut: "A" },
+]
+
+const secondaryNavigation: NavigationItem[] = [
+  { path: "/connections", label: "Connections", icon: Cable, shortcut: "C" },
+  { path: "/activity", label: "Activity", icon: Activity, shortcut: "Y" },
+  { path: "/settings", label: "Settings", icon: Settings2, shortcut: "S" },
+]
+
+const navigation = [...primaryNavigation, ...secondaryNavigation]
+
+export function DesktopControlCenter({
+  setupClient,
+}: {
+  setupClient: DesktopSetupClient
+}) {
+  const runtimeClient = useRuntimeClient()
+  return (
+    <HashRouter>
+      <DesktopControlCenterShell
+        setupClient={setupClient}
+        runtimeClient={runtimeClient}
+      />
+    </HashRouter>
+  )
+}
+
+function DesktopControlCenterShell({
+  setupClient,
+  runtimeClient,
+}: {
+  setupClient: DesktopSetupClient
+  runtimeClient: RuntimeClient
+}) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const { state: layout, update: updateLayout } = useDesktopLayoutState()
+  const [commandOpen, setCommandOpen] = useState(false)
+
+  const runtime = useDesktopRuntimeShell(setupClient)
+
+  useEffect(() => {
+    if (
+      isDesktopRoute(location.pathname) &&
+      location.pathname !== layout.route
+    ) {
+      updateLayout({ route: location.pathname })
+    }
+  }, [layout.route, location.pathname, updateLayout])
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault()
+        setCommandOpen((open) => !open)
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [])
+
+  const current = useMemo(
+    () =>
+      navigation.find((item) => item.path === location.pathname) ??
+      primaryNavigation[0],
+    [location.pathname]
+  )
+
+  const go = useCallback(
+    (path: DesktopRoutePath) => {
+      setCommandOpen(false)
+      navigate(path)
+    },
+    [navigate]
+  )
+
+  return (
+    <TooltipProvider>
+      <SidebarProvider
+        open={layout.sidebarOpen}
+        onOpenChange={(sidebarOpen) => updateLayout({ sidebarOpen })}
+        style={sidebarStyle}
+        className="h-svh min-h-0 overflow-hidden bg-background"
+      >
+        <Sidebar
+          collapsible="icon"
+          className="border-r border-sidebar-border"
+          aria-label="CodeMCP Desktop navigation"
+        >
+          <SidebarHeader className="border-b border-sidebar-border p-2">
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  size="lg"
+                  tooltip="CodeMCP Desktop"
+                  onClick={() => go("/home")}
+                >
+                  <span className="flex size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
+                    <Boxes className="size-4" />
+                  </span>
+                  <span className="grid min-w-0 flex-1 text-left leading-tight">
+                    <span className="truncate font-semibold">CodeMCP</span>
+                    <span className="truncate text-xs text-sidebar-foreground/60">
+                      Desktop control center
+                    </span>
+                  </span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarHeader>
+
+          <SidebarContent>
+            <NavigationGroup
+              label="Workspace"
+              items={primaryNavigation}
+              activePath={location.pathname}
+              onNavigate={go}
+            />
+            <NavigationGroup
+              label="System"
+              items={secondaryNavigation}
+              activePath={location.pathname}
+              onNavigate={go}
+            />
+          </SidebarContent>
+
+          <SidebarFooter className="border-t border-sidebar-border p-2">
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  tooltip={
+                    runtime.activeTarget?.name ?? "No active runtime target"
+                  }
+                  className="cursor-default"
+                >
+                  <Workflow />
+                  <span className="min-w-0 flex-1 truncate">
+                    {runtime.activeTarget?.name ?? "No active target"}
+                  </span>
+                  <ConnectionDot phase={runtime.phase} />
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarFooter>
+          <SidebarRail />
+        </Sidebar>
+
+        <SidebarInset className="min-h-0 w-0 min-w-0 flex-1 overflow-hidden">
+          <DesktopHeader
+            current={current}
+            phase={runtime.phase}
+            targets={runtime.targets}
+            selectedTargetId={runtime.selectedTargetId}
+            onSelectTarget={(targetId) => void runtime.selectTarget(targetId)}
+            onRefresh={() => void runtime.refresh()}
+            onOpenCommand={() => setCommandOpen(true)}
+          />
+
+          <ScrollArea className="min-h-0 flex-1 bg-muted/20">
+            <div className="mx-auto w-full max-w-[96rem] p-4 sm:p-6">
+              <ShellStateNotice
+                phase={runtime.phase}
+                error={runtime.error}
+                onRefresh={() => void runtime.refresh()}
+              />
+              <Routes>
+                <Route
+                  path="/"
+                  element={<Navigate replace to={layout.route} />}
+                />
+                <Route
+                  path="/home"
+                  element={
+                    <DesktopHomePage
+                      runtimeClient={runtimeClient}
+                      phase={runtime.phase}
+                      activeTarget={runtime.activeTarget}
+                      panelLayout={layout.homePanels}
+                      onPanelLayoutChange={(homePanels) =>
+                        updateLayout({ homePanels })
+                      }
+                    />
+                  }
+                />
+                <Route
+                  path="/openai"
+                  element={<DesktopPlaceholderPage kind="openai" />}
+                />
+                <Route
+                  path="/workspaces"
+                  element={
+                    <DesktopWorkspacesPage
+                      runtimeClient={runtimeClient}
+                      phase={runtime.phase}
+                    />
+                  }
+                />
+                <Route
+                  path="/agents"
+                  element={<DesktopPlaceholderPage kind="agents" />}
+                />
+                <Route
+                  path="/connections"
+                  element={
+                    <DesktopConnectionsPage
+                      runtimeClient={runtimeClient}
+                      phase={runtime.phase}
+                    />
+                  }
+                />
+                <Route
+                  path="/activity"
+                  element={<DesktopPlaceholderPage kind="activity" />}
+                />
+                <Route
+                  path="/settings"
+                  element={<DesktopSetupDashboard client={setupClient} />}
+                />
+                <Route path="*" element={<Navigate replace to="/home" />} />
+              </Routes>
+            </div>
+          </ScrollArea>
+        </SidebarInset>
+
+        <DesktopCommandPalette
+          open={commandOpen}
+          currentPath={location.pathname}
+          onOpenChange={setCommandOpen}
+          onNavigate={go}
+        />
+      </SidebarProvider>
+    </TooltipProvider>
+  )
+}
+
+function NavigationGroup({
+  label,
+  items,
+  activePath,
+  onNavigate,
+}: {
+  label: string
+  items: NavigationItem[]
+  activePath: string
+  onNavigate: (path: DesktopRoutePath) => void
+}) {
+  return (
+    <SidebarGroup>
+      <SidebarGroupLabel>{label}</SidebarGroupLabel>
+      <SidebarGroupContent>
+        <SidebarMenu>
+          {items.map((item) => (
+            <SidebarMenuItem key={item.path}>
+              <SidebarMenuButton
+                isActive={activePath === item.path}
+                tooltip={item.label}
+                aria-current={activePath === item.path ? "page" : undefined}
+                onClick={() => onNavigate(item.path)}
+              >
+                <item.icon />
+                <span>{item.label}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ))}
+        </SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  )
+}
+
+function DesktopHeader({
+  current,
+  phase,
+  targets,
+  selectedTargetId,
+  onSelectTarget,
+  onRefresh,
+  onOpenCommand,
+}: {
+  current: NavigationItem
+  phase: DesktopShellPhase
+  targets: Array<{ target_id: string; name: string; distribution?: string }>
+  selectedTargetId: string
+  onSelectTarget: (targetId: string) => void
+  onRefresh: () => void
+  onOpenCommand: () => void
+}) {
+  return (
+    <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-background px-3 sm:gap-3 sm:px-4">
+      <SidebarTrigger />
+      <Separator orientation="vertical" className="h-5" />
+      <Breadcrumb className="min-w-0">
+        <BreadcrumbList>
+          <BreadcrumbItem className="hidden sm:inline-flex">
+            <span>Desktop</span>
+          </BreadcrumbItem>
+          <BreadcrumbSeparator className="hidden sm:list-item" />
+          <BreadcrumbItem className="min-w-0">
+            <BreadcrumbPage className="truncate">
+              {current.label}
+            </BreadcrumbPage>
+          </BreadcrumbItem>
+        </BreadcrumbList>
+      </Breadcrumb>
+
+      <div className="ml-auto flex min-w-0 items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          className="hidden lg:inline-flex"
+          onClick={onOpenCommand}
+        >
+          <Search />
+          Navigate
+          <Kbd>⌘K</Kbd>
+        </Button>
+
+        <Badge
+          variant={phase === "degraded" ? "destructive" : "outline"}
+          className="hidden sm:inline-flex"
+        >
+          {phaseLabel(phase)}
+        </Badge>
+
+        <Select
+          value={selectedTargetId}
+          disabled={
+            !targets.length || phase === "discovering" || phase === "connecting"
+          }
+          onValueChange={onSelectTarget}
+        >
+          <SelectTrigger
+            className="w-[9rem] sm:w-[14rem]"
+            aria-label="Active runtime target"
+          >
+            <SelectValue placeholder="Runtime target" />
+          </SelectTrigger>
+          <SelectContent>
+            {targets.map((target) => (
+              <SelectItem key={target.target_id} value={target.target_id}>
+                {target.distribution
+                  ? target.name + " · " + target.distribution
+                  : target.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Refresh runtime targets"
+          onClick={onRefresh}
+        >
+          <RefreshCw />
+        </Button>
+
+        <DesktopThemeToggle />
+      </div>
+    </header>
+  )
+}
+
+function DesktopThemeToggle() {
+  const { theme, setTheme } = useTheme()
+  return (
+    <ToggleGroup
+      type="single"
+      value={theme}
+      onValueChange={(value) => {
+        if (value === "light" || value === "dark" || value === "system") {
+          setTheme(value)
+        }
+      }}
+      variant="outline"
+      size="sm"
+      spacing={0}
+      aria-label="Desktop theme"
+      className="hidden xl:flex"
+    >
+      <ToggleGroupItem value="light" aria-label="Light theme">
+        <Sun />
+      </ToggleGroupItem>
+      <ToggleGroupItem value="dark" aria-label="Dark theme">
+        <Moon />
+      </ToggleGroupItem>
+      <ToggleGroupItem value="system" aria-label="System theme">
+        <Laptop />
+      </ToggleGroupItem>
+    </ToggleGroup>
+  )
+}
+
+function DesktopCommandPalette({
+  open,
+  currentPath,
+  onOpenChange,
+  onNavigate,
+}: {
+  open: boolean
+  currentPath: string
+  onOpenChange: (open: boolean) => void
+  onNavigate: (path: DesktopRoutePath) => void
+}) {
+  return (
+    <CommandDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Navigate CodeMCP Desktop"
+      description="Open a Desktop control-center area."
+    >
+      <Command>
+        <CommandInput placeholder="Search Desktop areas..." />
+        <CommandList>
+          <CommandEmpty>No matching area.</CommandEmpty>
+          <CommandGroup heading="Navigate">
+            {navigation.map((item) => (
+              <CommandItem
+                key={item.path}
+                data-checked={currentPath === item.path}
+                onSelect={() => onNavigate(item.path)}
+              >
+                <item.icon />
+                <span>{item.label}</span>
+                {item.shortcut ? (
+                  <CommandShortcut>{item.shortcut}</CommandShortcut>
+                ) : null}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        </CommandList>
+      </Command>
+    </CommandDialog>
+  )
+}
+
+function ShellStateNotice({
+  phase,
+  error,
+  onRefresh,
+}: {
+  phase: DesktopShellPhase
+  error: string
+  onRefresh: () => void
+}) {
+  if (phase === "connected" && !error) return null
+
+  const message =
+    error ||
+    {
+      discovering: "Discovering local and WSL runtime targets.",
+      disconnected: "Desktop is not attached to a runtime target.",
+      connecting: "Connecting to selected runtime target.",
+      degraded: "Runtime connection is degraded. Some operations may fail.",
+      reconnecting: "Runtime connection was interrupted and is reconnecting.",
+      connected: "",
+    }[phase]
+
+  return (
+    <Alert
+      variant={phase === "degraded" || error ? "destructive" : "default"}
+      className="mb-4"
+    >
+      <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+        <span>{message}</span>
+        {(phase === "disconnected" || phase === "degraded" || error) && (
+          <Button size="sm" variant="outline" onClick={onRefresh}>
+            <RefreshCw />
+            Retry
+          </Button>
+        )}
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+function ConnectionDot({ phase }: { phase: DesktopShellPhase }) {
+  return (
+    <span
+      className="ml-auto size-2 rounded-full bg-current opacity-60"
+      aria-label={phaseLabel(phase)}
+      title={phaseLabel(phase)}
+    />
+  )
+}
+
+function phaseLabel(phase: DesktopShellPhase) {
+  return phase[0].toUpperCase() + phase.slice(1)
+}

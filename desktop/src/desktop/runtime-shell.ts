@@ -1,0 +1,131 @@
+import { useCallback, useEffect, useMemo, useState } from "react"
+
+import type { DesktopSetupClient } from "./setup/client"
+import type { DesktopConnectionPhase, RuntimeTargetsSnapshot } from "./native"
+
+export type DesktopShellPhase =
+  | "discovering"
+  | "disconnected"
+  | "connecting"
+  | "connected"
+  | "degraded"
+  | "reconnecting"
+
+export function useDesktopRuntimeShell(client: DesktopSetupClient) {
+  const [snapshot, setSnapshot] = useState<RuntimeTargetsSnapshot | null>(null)
+  const [discovering, setDiscovering] = useState(true)
+  const [switching, setSwitching] = useState(false)
+  const [error, setError] = useState("")
+
+  const refresh = useCallback(async () => {
+    setError("")
+    try {
+      const next = await client.targets()
+      setSnapshot(next)
+      return next
+    } catch (value) {
+      setError(errorText(value))
+      return null
+    } finally {
+      setDiscovering(false)
+    }
+  }, [client])
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      void refresh()
+    })
+  }, [refresh])
+
+  const selectedTargetId = useMemo(() => {
+    if (!snapshot) return ""
+    if (snapshot.active_target_id) return snapshot.active_target_id
+    return (
+      snapshot.selected?.target_id ??
+      snapshot.targets.find((target) => target.active)?.target_id ??
+      snapshot.targets[0]?.target_id ??
+      ""
+    )
+  }, [snapshot])
+
+  const selectTarget = useCallback(
+    async (targetId: string) => {
+      if (!snapshot || !targetId) return false
+      if (snapshot.active_target_id === targetId) return true
+      setSwitching(true)
+      setError("")
+      try {
+        const result = await client.activateTarget(targetId)
+        const next = await client.targets()
+        setSnapshot({
+          ...next,
+          active_target_id: result.target.target_id,
+          connection: result.connection,
+          switch_generation: result.switch_generation,
+        })
+        return true
+      } catch (value) {
+        setError(errorText(value))
+        return false
+      } finally {
+        setSwitching(false)
+      }
+    },
+    [client, snapshot]
+  )
+
+  const activeTarget =
+    snapshot?.targets.find(
+      (target) => target.target_id === snapshot.active_target_id
+    ) ?? null
+
+  return {
+    snapshot,
+    targets: snapshot?.targets ?? [],
+    selectedTargetId,
+    activeTarget,
+    phase: resolveDesktopShellPhase(snapshot, discovering, switching),
+    error,
+    refresh,
+    selectTarget,
+  }
+}
+
+export function resolveDesktopShellPhase(
+  snapshot: RuntimeTargetsSnapshot | null,
+  discovering: boolean,
+  switching: boolean
+): DesktopShellPhase {
+  if (discovering) return "discovering"
+  if (switching) return "connecting"
+  if (!snapshot) return "disconnected"
+  if (
+    snapshot.connection.phase === "degraded" ||
+    snapshot.targets.find(
+      (target) => target.target_id === snapshot.active_target_id
+    )?.degraded
+  ) {
+    return "degraded"
+  }
+  return connectionPhase(snapshot.connection.phase)
+}
+
+function connectionPhase(phase: DesktopConnectionPhase): DesktopShellPhase {
+  switch (phase) {
+    case "connecting":
+      return "connecting"
+    case "connected":
+      return "connected"
+    case "reconnecting":
+      return "reconnecting"
+    case "degraded":
+      return "degraded"
+    case "closed":
+    case "disconnected":
+      return "disconnected"
+  }
+}
+
+function errorText(value: unknown) {
+  return value instanceof Error ? value.message : String(value)
+}
