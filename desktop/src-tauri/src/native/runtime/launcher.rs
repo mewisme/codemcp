@@ -564,7 +564,7 @@ pub(crate) struct TargetBootstrapProvider {
     launcher: Arc<dyn RuntimeLauncher>,
     locator: RuntimeTargetLocator,
     expected_target_id: String,
-    host: HostCapabilities,
+    host: Arc<dyn Fn() -> HostCapabilities + Send + Sync>,
 }
 
 impl TargetBootstrapProvider {
@@ -572,7 +572,7 @@ impl TargetBootstrapProvider {
         launcher: Arc<dyn RuntimeLauncher>,
         locator: RuntimeTargetLocator,
         expected_target_id: String,
-        host: HostCapabilities,
+        host: Arc<dyn Fn() -> HostCapabilities + Send + Sync>,
     ) -> Self {
         Self {
             launcher,
@@ -619,7 +619,7 @@ impl BootstrapProvider for TargetBootstrapProvider {
         Ok(BootstrapSpec {
             endpoint,
             target_id: target.target_id,
-            host: self.host.clone(),
+            host: (self.host)(),
             ticket: bootstrap.ticket,
         })
     }

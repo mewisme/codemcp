@@ -1,15 +1,50 @@
-use std::{error::Error, io, path::PathBuf, sync::mpsc, time::Duration};
+use std::{
+    collections::HashMap,
+    error::Error,
+    io,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    },
+    time::Duration,
+};
 
+use async_trait::async_trait;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{json, Value};
 use tauri::{webview::Webview, AppHandle, LogicalPosition, LogicalSize, Manager, Url, Window};
 
 #[cfg(target_os = "windows")]
-use tauri::{webview::WebviewBuilder, WebviewUrl};
+use tauri::{
+    webview::{NewWindowResponse, WebviewBuilder},
+    WebviewUrl,
+};
 #[cfg(target_os = "windows")]
 use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, CoTaskMemPWSTR};
+
+use crate::protocol::{
+    validate_id, CallbackHandler, ErrorCode, HostCapabilities, ProtocolError, SurfaceCapabilities,
+};
 
 pub const PRIMARY_SURFACE: &str = "surface-primary";
 pub const CHILD_SURFACE_ONE: &str = "surface-child-1";
 pub const CHILD_SURFACE_TWO: &str = "surface-child-2";
+const MAX_PRODUCTION_SURFACES: usize = 8;
+const MAX_SURFACE_URL_BYTES: usize = 8 * 1024;
+const MAX_SURFACE_EXPRESSION_BYTES: usize = 32 * 1024;
+const MAX_SURFACE_RESULT_BYTES: usize = 40 * 1024;
+const MAX_SURFACE_COORDINATE: f64 = 65_536.0;
+const MAX_SURFACE_DIMENSION: f64 = 32_768.0;
+const SURFACE_CREATE_CALLBACK: &str = "surface.create";
+const SURFACE_NAVIGATE_CALLBACK: &str = "surface.navigate";
+const SURFACE_EVALUATE_CALLBACK: &str = "surface.evaluate";
+const SURFACE_CLOSE_CALLBACK: &str = "surface.close";
+const SURFACE_FOCUS_CALLBACK: &str = "surface.focus";
+const SURFACE_VISIBILITY_CALLBACK: &str = "surface.visibility";
+const PROFILE_LOGIN_PREPARE_CALLBACK: &str = "profile.login.prepare";
+const PROFILE_LOGIN_VERIFY_CALLBACK: &str = "profile.login.verify";
+const PROFILE_LOGOUT_CALLBACK: &str = "profile.logout";
 
 pub type SurfaceResult<T> = Result<T, Box<dyn Error>>;
 
@@ -21,7 +56,11 @@ pub struct SurfaceBounds {
     pub height: f64,
 }
 
-pub trait NativeWebSurfaceAdapter {
+pub trait NativeWebSurfaceAdapter: Send + Sync {
+    fn supported(&self) -> bool;
+    fn create(&self, label: &str) -> SurfaceResult<()>;
+    fn close(&self, label: &str) -> SurfaceResult<()>;
+    fn clear_all_browsing_data(&self, label: &str) -> SurfaceResult<()>;
     fn set_bounds(&self, label: &str, bounds: SurfaceBounds) -> SurfaceResult<()>;
     fn set_visible(&self, label: &str, visible: bool) -> SurfaceResult<()>;
     fn focus(&self, label: &str) -> SurfaceResult<()>;
@@ -241,6 +280,54 @@ impl TauriChildWebviewAdapter {
 }
 
 impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
+    fn supported(&self) -> bool {
+        cfg!(target_os = "windows")
+    }
+
+    fn create(&self, label: &str) -> SurfaceResult<()> {
+        #[cfg(target_os = "windows")]
+        {
+            let builder = WebviewBuilder::new(
+                label.to_owned(),
+                WebviewUrl::External(Url::parse("about:blank")?),
+            )
+            .data_directory(self.profile_root.clone())
+            .enable_clipboard_access()
+            .focused(false)
+            .on_navigation(surface_navigation_allowed)
+            .on_new_window(|_, _| NewWindowResponse::Deny)
+            .on_download(|_, _| false);
+            let webview = self.window.add_child(
+                builder,
+                LogicalPosition::new(0.0, 0.0),
+                LogicalSize::new(1.0, 1.0),
+            )?;
+            webview.hide()?;
+            return Ok(());
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = label;
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "production native WebSurface hosting is not proven on this platform",
+            )
+            .into())
+        }
+    }
+
+    fn close(&self, label: &str) -> SurfaceResult<()> {
+        if let Some(webview) = self.app.get_webview(label) {
+            webview.close()?;
+        }
+        Ok(())
+    }
+
+    fn clear_all_browsing_data(&self, label: &str) -> SurfaceResult<()> {
+        self.webview(label)?.clear_all_browsing_data()?;
+        Ok(())
+    }
+
     fn set_bounds(&self, label: &str, bounds: SurfaceBounds) -> SurfaceResult<()> {
         let webview = self.webview(label)?;
         webview.set_position(LogicalPosition::new(bounds.x, bounds.y))?;
@@ -275,5 +362,1164 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
             let _ = sender.send(value);
         })?;
         Ok(receiver.recv_timeout(Duration::from_secs(5))?)
+    }
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+struct SurfaceKey {
+    runtime_id: String,
+    surface_id: String,
+}
+
+#[derive(Debug, Clone)]
+struct SurfaceRecord {
+    label: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SurfaceCreateRequest {
+    surface_id: String,
+    owner: String,
+    #[serde(default)]
+    agent_id: String,
+    #[serde(default)]
+    workspace_id: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SurfaceCreateResponse {
+    created: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SurfaceNavigateRequest {
+    surface_id: String,
+    url: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SurfaceEvaluateRequest {
+    surface_id: String,
+    expression: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SurfaceEvaluateResponse {
+    value: Value,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SurfaceCloseRequest {
+    surface_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SurfaceFocusRequest {
+    surface_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SurfaceVisibilityRequest {
+    surface_id: String,
+    visible: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProfileLoginPrepareRequest {
+    surface_id: String,
+    profile_id: String,
+}
+
+#[derive(Debug, Serialize)]
+struct ProfileLoginPrepareResponse {
+    prepared: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProfileLoginVerifyRequest {
+    surface_id: String,
+    profile_id: String,
+    authenticated: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct ProfileLoginVerifyResponse {
+    accepted: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProfileLogoutRequest {
+    profile_id: String,
+}
+
+#[derive(Debug, Serialize)]
+struct ProfileLogoutResponse {
+    cleared: bool,
+}
+
+pub struct DesktopSurfaceHost {
+    adapter: Arc<dyn NativeWebSurfaceAdapter>,
+    profile_id: String,
+    profile_ready: AtomicBool,
+    persist_profile_ready: Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
+    max_surfaces: usize,
+    surfaces: Mutex<HashMap<SurfaceKey, SurfaceRecord>>,
+}
+
+impl std::fmt::Debug for DesktopSurfaceHost {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DesktopSurfaceHost")
+            .field("profile_id", &self.profile_id)
+            .field("supported", &self.adapter.supported())
+            .field("max_surfaces", &self.max_surfaces)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DesktopSurfaceHost {
+    pub fn new(
+        adapter: Arc<dyn NativeWebSurfaceAdapter>,
+        profile_id: String,
+        profile_ready: bool,
+        persist_profile_ready: Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
+    ) -> Result<Arc<Self>, String> {
+        validate_id("profile_id", &profile_id, "profile", 8).map_err(|error| error.to_string())?;
+        Ok(Arc::new(Self {
+            adapter,
+            profile_id,
+            profile_ready: AtomicBool::new(profile_ready),
+            persist_profile_ready,
+            max_surfaces: MAX_PRODUCTION_SURFACES,
+            surfaces: Mutex::new(HashMap::new()),
+        }))
+    }
+
+    pub fn host_capabilities(&self, engine: &str) -> HostCapabilities {
+        let supported = self.adapter.supported();
+        HostCapabilities {
+            engine: engine.to_owned(),
+            profile_id: self.profile_id.clone(),
+            profile_ready: supported && self.profile_ready.load(Ordering::SeqCst),
+            native_notifications: false,
+            max_surfaces: if supported { self.max_surfaces } else { 1 },
+            surface: SurfaceCapabilities {
+                navigate: supported,
+                evaluate: supported,
+                close: supported,
+                focus: supported,
+                visibility: supported,
+                liveness: false,
+            },
+        }
+    }
+
+    pub fn callback_handler(
+        self: &Arc<Self>,
+        runtime_id: String,
+    ) -> Result<Arc<dyn CallbackHandler>, String> {
+        validate_id("runtime_id", &runtime_id, "inst", 16).map_err(|error| error.to_string())?;
+        Ok(Arc::new(RuntimeSurfaceCallbacks {
+            host: self.clone(),
+            runtime_id,
+        }))
+    }
+
+    pub fn release_runtime(&self, runtime_id: &str) {
+        let labels = {
+            let Ok(mut surfaces) = self.surfaces.lock() else {
+                return;
+            };
+            let keys = surfaces
+                .keys()
+                .filter(|key| key.runtime_id == runtime_id)
+                .cloned()
+                .collect::<Vec<_>>();
+            keys.into_iter()
+                .filter_map(|key| surfaces.remove(&key).map(|record| record.label))
+                .collect::<Vec<_>>()
+        };
+        for label in labels {
+            let _ = self.adapter.close(&label);
+        }
+    }
+
+    pub fn release_all(&self) {
+        let labels = {
+            let Ok(mut surfaces) = self.surfaces.lock() else {
+                return;
+            };
+            surfaces
+                .drain()
+                .map(|(_, record)| record.label)
+                .collect::<Vec<_>>()
+        };
+        for label in labels {
+            let _ = self.adapter.close(&label);
+        }
+    }
+
+    fn create_surface(
+        &self,
+        runtime_id: &str,
+        request: SurfaceCreateRequest,
+    ) -> Result<SurfaceCreateResponse, ProtocolError> {
+        self.ensure_supported()?;
+        validate_surface_id(&request.surface_id)?;
+        validate_surface_owner(&request)?;
+        let key = SurfaceKey {
+            runtime_id: runtime_id.to_owned(),
+            surface_id: request.surface_id.clone(),
+        };
+        let label = surface_label(runtime_id, &request.surface_id)?;
+        {
+            let mut surfaces = self.lock_surfaces()?;
+            if surfaces.contains_key(&key) {
+                return Ok(SurfaceCreateResponse { created: true });
+            }
+            let runtime_surface_count = surfaces
+                .keys()
+                .filter(|candidate| candidate.runtime_id == runtime_id)
+                .count();
+            if runtime_surface_count >= self.max_surfaces {
+                return Err(callback_error(
+                    ErrorCode::Unavailable,
+                    "Desktop WebSurface capacity reached",
+                    true,
+                ));
+            }
+            surfaces.insert(
+                key.clone(),
+                SurfaceRecord {
+                    label: label.clone(),
+                },
+            );
+        }
+        if let Err(error) = self.adapter.create(&label) {
+            if let Ok(mut surfaces) = self.surfaces.lock() {
+                surfaces.remove(&key);
+            }
+            return Err(native_callback_error(
+                "create Desktop WebSurface",
+                error,
+                true,
+            ));
+        }
+        Ok(SurfaceCreateResponse { created: true })
+    }
+
+    fn navigate_surface(
+        &self,
+        runtime_id: &str,
+        request: SurfaceNavigateRequest,
+    ) -> Result<(), ProtocolError> {
+        if request.url.len() > MAX_SURFACE_URL_BYTES {
+            return Err(callback_error(
+                ErrorCode::TooLarge,
+                "Desktop WebSurface URL exceeds the bounded limit",
+                false,
+            ));
+        }
+        let url = Url::parse(&request.url).map_err(|_| {
+            callback_error(
+                ErrorCode::InvalidArgument,
+                "Desktop WebSurface URL is invalid",
+                false,
+            )
+        })?;
+        if !surface_navigation_allowed(&url) || url.scheme() == "about" {
+            return Err(callback_error(
+                ErrorCode::InvalidArgument,
+                "Desktop WebSurface navigation requires HTTPS",
+                false,
+            ));
+        }
+        let label = self.surface_label(runtime_id, &request.surface_id)?;
+        self.adapter
+            .navigate(&label, url)
+            .map_err(|error| native_callback_error("navigate Desktop WebSurface", error, true))
+    }
+
+    fn evaluate_surface(
+        &self,
+        runtime_id: &str,
+        request: SurfaceEvaluateRequest,
+    ) -> Result<SurfaceEvaluateResponse, ProtocolError> {
+        if request.expression.len() > MAX_SURFACE_EXPRESSION_BYTES {
+            return Err(callback_error(
+                ErrorCode::TooLarge,
+                "Desktop WebSurface expression exceeds the bounded limit",
+                false,
+            ));
+        }
+        let label = self.surface_label(runtime_id, &request.surface_id)?;
+        let result = self
+            .adapter
+            .evaluate(&label, &request.expression)
+            .map_err(|error| native_callback_error("evaluate Desktop WebSurface", error, true))?;
+        if result.len() > MAX_SURFACE_RESULT_BYTES {
+            return Err(callback_error(
+                ErrorCode::TooLarge,
+                "Desktop WebSurface evaluation result exceeds the bounded limit",
+                false,
+            ));
+        }
+        let value = serde_json::from_str::<Value>(&result).map_err(|_| {
+            callback_error(
+                ErrorCode::Internal,
+                "Desktop WebSurface returned an invalid evaluation result",
+                false,
+            )
+        })?;
+        Ok(SurfaceEvaluateResponse { value })
+    }
+
+    fn close_surface(
+        &self,
+        runtime_id: &str,
+        request: SurfaceCloseRequest,
+    ) -> Result<(), ProtocolError> {
+        validate_surface_id(&request.surface_id)?;
+        let key = SurfaceKey {
+            runtime_id: runtime_id.to_owned(),
+            surface_id: request.surface_id,
+        };
+        let record = self.lock_surfaces()?.remove(&key);
+        if let Some(record) = record {
+            self.adapter
+                .close(&record.label)
+                .map_err(|error| native_callback_error("close Desktop WebSurface", error, false))?;
+        }
+        Ok(())
+    }
+
+    fn focus_surface(
+        &self,
+        runtime_id: &str,
+        request: SurfaceFocusRequest,
+    ) -> Result<(), ProtocolError> {
+        self.focus_local_surface(runtime_id, &request.surface_id)
+    }
+
+    fn set_surface_visibility(
+        &self,
+        runtime_id: &str,
+        request: SurfaceVisibilityRequest,
+    ) -> Result<(), ProtocolError> {
+        self.set_local_visibility(runtime_id, &request.surface_id, request.visible)
+    }
+
+    pub fn set_local_bounds(
+        &self,
+        runtime_id: &str,
+        surface_id: &str,
+        bounds: SurfaceBounds,
+    ) -> Result<(), ProtocolError> {
+        validate_bounds(bounds)?;
+        let label = self.surface_label(runtime_id, surface_id)?;
+        self.adapter
+            .set_bounds(&label, bounds)
+            .map_err(|error| native_callback_error("resize Desktop WebSurface", error, true))
+    }
+
+    pub fn set_local_visibility(
+        &self,
+        runtime_id: &str,
+        surface_id: &str,
+        visible: bool,
+    ) -> Result<(), ProtocolError> {
+        let label = self.surface_label(runtime_id, surface_id)?;
+        self.adapter.set_visible(&label, visible).map_err(|error| {
+            native_callback_error("change Desktop WebSurface visibility", error, true)
+        })
+    }
+
+    pub fn focus_local_surface(
+        &self,
+        runtime_id: &str,
+        surface_id: &str,
+    ) -> Result<(), ProtocolError> {
+        let label = self.surface_label(runtime_id, surface_id)?;
+        self.adapter
+            .focus(&label)
+            .map_err(|error| native_callback_error("focus Desktop WebSurface", error, true))
+    }
+
+    fn prepare_login(
+        &self,
+        runtime_id: &str,
+        request: ProfileLoginPrepareRequest,
+    ) -> Result<ProfileLoginPrepareResponse, ProtocolError> {
+        self.validate_profile_id(&request.profile_id)?;
+        let label = self.surface_label(runtime_id, &request.surface_id)?;
+        self.adapter
+            .set_visible(&label, true)
+            .and_then(|_| self.adapter.focus(&label))
+            .map_err(|error| native_callback_error("prepare Desktop profile login", error, true))?;
+        Ok(ProfileLoginPrepareResponse { prepared: true })
+    }
+
+    fn verify_login(
+        &self,
+        runtime_id: &str,
+        request: ProfileLoginVerifyRequest,
+    ) -> Result<ProfileLoginVerifyResponse, ProtocolError> {
+        self.validate_profile_id(&request.profile_id)?;
+        let _ = self.surface_label(runtime_id, &request.surface_id)?;
+        (self.persist_profile_ready)(request.authenticated).map_err(|_| {
+            callback_error(
+                ErrorCode::Internal,
+                "persist Desktop profile readiness failed",
+                false,
+            )
+        })?;
+        self.profile_ready
+            .store(request.authenticated, Ordering::SeqCst);
+        Ok(ProfileLoginVerifyResponse { accepted: true })
+    }
+
+    fn logout_profile(
+        &self,
+        request: ProfileLogoutRequest,
+    ) -> Result<ProfileLogoutResponse, ProtocolError> {
+        self.validate_profile_id(&request.profile_id)?;
+        self.release_all();
+        let cleanup_label = profile_cleanup_label(&self.profile_id)?;
+        self.adapter.create(&cleanup_label).map_err(|error| {
+            native_callback_error("create Desktop profile cleanup surface", error, false)
+        })?;
+        let clear_result = self.adapter.clear_all_browsing_data(&cleanup_label);
+        let close_result = self.adapter.close(&cleanup_label);
+        if let Err(error) = clear_result {
+            return Err(native_callback_error(
+                "clear Desktop OpenAI profile",
+                error,
+                false,
+            ));
+        }
+        if let Err(error) = close_result {
+            return Err(native_callback_error(
+                "close Desktop profile cleanup surface",
+                error,
+                false,
+            ));
+        }
+        self.profile_ready.store(false, Ordering::SeqCst);
+        (self.persist_profile_ready)(false).map_err(|_| {
+            callback_error(
+                ErrorCode::Internal,
+                "persist Desktop profile readiness failed",
+                false,
+            )
+        })?;
+        Ok(ProfileLogoutResponse { cleared: true })
+    }
+
+    fn surface_label(&self, runtime_id: &str, surface_id: &str) -> Result<String, ProtocolError> {
+        validate_surface_id(surface_id)?;
+        let key = SurfaceKey {
+            runtime_id: runtime_id.to_owned(),
+            surface_id: surface_id.to_owned(),
+        };
+        self.lock_surfaces()?
+            .get(&key)
+            .map(|record| record.label.clone())
+            .ok_or_else(|| {
+                callback_error(
+                    ErrorCode::NotFound,
+                    "Desktop WebSurface does not belong to the active runtime",
+                    false,
+                )
+            })
+    }
+
+    fn ensure_supported(&self) -> Result<(), ProtocolError> {
+        if self.adapter.supported() {
+            Ok(())
+        } else {
+            Err(callback_error(
+                ErrorCode::Unsupported,
+                "native WebSurface hosting is unavailable on this platform",
+                false,
+            ))
+        }
+    }
+
+    fn validate_profile_id(&self, profile_id: &str) -> Result<(), ProtocolError> {
+        validate_id("profile_id", profile_id, "profile", 8).map_err(|error| {
+            callback_error(ErrorCode::InvalidArgument, &error.to_string(), false)
+        })?;
+        if profile_id != self.profile_id {
+            return Err(callback_error(
+                ErrorCode::Conflict,
+                "Desktop profile identity does not match this launcher",
+                false,
+            ));
+        }
+        Ok(())
+    }
+
+    fn lock_surfaces(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, HashMap<SurfaceKey, SurfaceRecord>>, ProtocolError> {
+        self.surfaces.lock().map_err(|_| {
+            callback_error(
+                ErrorCode::Internal,
+                "Desktop WebSurface registry lock is poisoned",
+                false,
+            )
+        })
+    }
+}
+
+struct RuntimeSurfaceCallbacks {
+    host: Arc<DesktopSurfaceHost>,
+    runtime_id: String,
+}
+
+#[async_trait]
+impl CallbackHandler for RuntimeSurfaceCallbacks {
+    async fn handle(
+        &self,
+        name: &str,
+        payload: Option<Value>,
+    ) -> Result<Option<Value>, ProtocolError> {
+        let payload = payload.unwrap_or(Value::Null);
+        let response = match name {
+            SURFACE_CREATE_CALLBACK => {
+                let request = decode_callback_payload(payload)?;
+                let host = self.host.clone();
+                let runtime_id = self.runtime_id.clone();
+                let response =
+                    run_native_callback(move || host.create_surface(&runtime_id, request)).await?;
+                serde_json::to_value(response)
+            }
+            SURFACE_NAVIGATE_CALLBACK => {
+                let request = decode_callback_payload(payload)?;
+                let host = self.host.clone();
+                let runtime_id = self.runtime_id.clone();
+                run_native_callback(move || host.navigate_surface(&runtime_id, request)).await?;
+                Ok(json!({}))
+            }
+            SURFACE_EVALUATE_CALLBACK => {
+                let request = decode_callback_payload(payload)?;
+                let host = self.host.clone();
+                let runtime_id = self.runtime_id.clone();
+                let response =
+                    run_native_callback(move || host.evaluate_surface(&runtime_id, request))
+                        .await?;
+                serde_json::to_value(response)
+            }
+            SURFACE_CLOSE_CALLBACK => {
+                let request = decode_callback_payload(payload)?;
+                let host = self.host.clone();
+                let runtime_id = self.runtime_id.clone();
+                run_native_callback(move || host.close_surface(&runtime_id, request)).await?;
+                Ok(json!({}))
+            }
+            SURFACE_FOCUS_CALLBACK => {
+                let request = decode_callback_payload(payload)?;
+                let host = self.host.clone();
+                let runtime_id = self.runtime_id.clone();
+                run_native_callback(move || host.focus_surface(&runtime_id, request)).await?;
+                Ok(json!({}))
+            }
+            SURFACE_VISIBILITY_CALLBACK => {
+                let request = decode_callback_payload(payload)?;
+                let host = self.host.clone();
+                let runtime_id = self.runtime_id.clone();
+                run_native_callback(move || host.set_surface_visibility(&runtime_id, request))
+                    .await?;
+                Ok(json!({}))
+            }
+            PROFILE_LOGIN_PREPARE_CALLBACK => {
+                let request = decode_callback_payload(payload)?;
+                let host = self.host.clone();
+                let runtime_id = self.runtime_id.clone();
+                let response =
+                    run_native_callback(move || host.prepare_login(&runtime_id, request)).await?;
+                serde_json::to_value(response)
+            }
+            PROFILE_LOGIN_VERIFY_CALLBACK => {
+                let request = decode_callback_payload(payload)?;
+                let host = self.host.clone();
+                let runtime_id = self.runtime_id.clone();
+                let response =
+                    run_native_callback(move || host.verify_login(&runtime_id, request)).await?;
+                serde_json::to_value(response)
+            }
+            PROFILE_LOGOUT_CALLBACK => {
+                let request = decode_callback_payload(payload)?;
+                let host = self.host.clone();
+                let response = run_native_callback(move || host.logout_profile(request)).await?;
+                serde_json::to_value(response)
+            }
+            _ => {
+                return Err(callback_error(
+                    ErrorCode::Unsupported,
+                    "desktop native callback is unsupported",
+                    false,
+                ))
+            }
+        }
+        .map_err(|_| {
+            callback_error(
+                ErrorCode::Internal,
+                "Desktop callback response could not be encoded",
+                false,
+            )
+        })?;
+        Ok(Some(response))
+    }
+}
+
+async fn run_native_callback<T, F>(operation: F) -> Result<T, ProtocolError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, ProtocolError> + Send + 'static,
+{
+    tokio::task::spawn_blocking(operation).await.map_err(|_| {
+        callback_error(
+            ErrorCode::Internal,
+            "Desktop native callback worker failed",
+            false,
+        )
+    })?
+}
+
+fn decode_callback_payload<T: DeserializeOwned>(payload: Value) -> Result<T, ProtocolError> {
+    serde_json::from_value(payload).map_err(|_| {
+        callback_error(
+            ErrorCode::InvalidArgument,
+            "Desktop callback payload is invalid",
+            false,
+        )
+    })
+}
+
+fn validate_surface_owner(request: &SurfaceCreateRequest) -> Result<(), ProtocolError> {
+    match request.owner.as_str() {
+        "launcher_primary" if request.agent_id.is_empty() && request.workspace_id.is_empty() => {
+            Ok(())
+        }
+        "managed_agent" if !request.agent_id.is_empty() && !request.workspace_id.is_empty() => {
+            Ok(())
+        }
+        "launcher_primary" | "managed_agent" => Err(callback_error(
+            ErrorCode::InvalidArgument,
+            "Desktop WebSurface owner metadata is inconsistent",
+            false,
+        )),
+        _ => Err(callback_error(
+            ErrorCode::InvalidArgument,
+            "Desktop WebSurface owner is invalid",
+            false,
+        )),
+    }
+}
+
+fn validate_surface_id(surface_id: &str) -> Result<(), ProtocolError> {
+    validate_id("surface_id", surface_id, "surface", 8)
+        .map_err(|error| callback_error(ErrorCode::InvalidArgument, &error.to_string(), false))
+}
+
+fn validate_bounds(bounds: SurfaceBounds) -> Result<(), ProtocolError> {
+    if !bounds.x.is_finite()
+        || !bounds.y.is_finite()
+        || !bounds.width.is_finite()
+        || !bounds.height.is_finite()
+        || bounds.x < 0.0
+        || bounds.y < 0.0
+        || bounds.x > MAX_SURFACE_COORDINATE
+        || bounds.y > MAX_SURFACE_COORDINATE
+        || bounds.width <= 0.0
+        || bounds.height <= 0.0
+        || bounds.width > MAX_SURFACE_DIMENSION
+        || bounds.height > MAX_SURFACE_DIMENSION
+    {
+        return Err(callback_error(
+            ErrorCode::InvalidArgument,
+            "Desktop WebSurface bounds are invalid",
+            false,
+        ));
+    }
+    Ok(())
+}
+
+fn surface_label(runtime_id: &str, surface_id: &str) -> Result<String, ProtocolError> {
+    validate_id("runtime_id", runtime_id, "inst", 16)
+        .map_err(|error| callback_error(ErrorCode::InvalidArgument, &error.to_string(), false))?;
+    validate_surface_id(surface_id)?;
+    let runtime = runtime_id.trim_start_matches("inst_");
+    let surface = surface_id.trim_start_matches("surface_");
+    Ok(format!("surface-{runtime}-{surface}"))
+}
+
+fn profile_cleanup_label(profile_id: &str) -> Result<String, ProtocolError> {
+    validate_id("profile_id", profile_id, "profile", 8)
+        .map_err(|error| callback_error(ErrorCode::InvalidArgument, &error.to_string(), false))?;
+    Ok(format!(
+        "profile-cleanup-{}",
+        profile_id.trim_start_matches("profile_")
+    ))
+}
+
+fn surface_navigation_allowed(url: &Url) -> bool {
+    url.scheme() == "https" || url.as_str() == "about:blank"
+}
+
+fn callback_error(code: ErrorCode, message: &str, retryable: bool) -> ProtocolError {
+    ProtocolError {
+        code,
+        message: message.to_owned(),
+        retryable,
+        stale: false,
+    }
+}
+
+fn native_callback_error(action: &str, _error: Box<dyn Error>, retryable: bool) -> ProtocolError {
+    callback_error(
+        ErrorCode::Unavailable,
+        &format!("{action} failed in the native host"),
+        retryable,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::{HashMap, HashSet},
+        sync::Mutex,
+    };
+
+    use super::*;
+
+    const RUNTIME_A: &str = "inst_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const RUNTIME_B: &str = "inst_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const PROFILE: &str = "profile_aaaaaaaaaaaaaaaa";
+    const SURFACE: &str = "surface_aaaaaaaaaaaaaaaa";
+
+    #[derive(Default)]
+    struct FakeAdapterState {
+        labels: HashSet<String>,
+        bounds: HashMap<String, SurfaceBounds>,
+        visibility: HashMap<String, bool>,
+        focused: Vec<String>,
+        navigations: Vec<(String, String)>,
+        closed: Vec<String>,
+        cleared: Vec<String>,
+        evaluation_result: String,
+    }
+
+    struct FakeAdapter {
+        supported: bool,
+        state: Mutex<FakeAdapterState>,
+    }
+
+    impl FakeAdapter {
+        fn supported() -> Arc<Self> {
+            Arc::new(Self {
+                supported: true,
+                state: Mutex::new(FakeAdapterState {
+                    evaluation_result: r#"{"ok":true}"#.to_owned(),
+                    ..FakeAdapterState::default()
+                }),
+            })
+        }
+
+        fn unsupported() -> Arc<Self> {
+            Arc::new(Self {
+                supported: false,
+                state: Mutex::new(FakeAdapterState::default()),
+            })
+        }
+    }
+
+    impl NativeWebSurfaceAdapter for FakeAdapter {
+        fn supported(&self) -> bool {
+            self.supported
+        }
+
+        fn create(&self, label: &str) -> SurfaceResult<()> {
+            self.state.lock().unwrap().labels.insert(label.to_owned());
+            Ok(())
+        }
+
+        fn close(&self, label: &str) -> SurfaceResult<()> {
+            let mut state = self.state.lock().unwrap();
+            state.labels.remove(label);
+            state.closed.push(label.to_owned());
+            Ok(())
+        }
+
+        fn clear_all_browsing_data(&self, label: &str) -> SurfaceResult<()> {
+            self.state.lock().unwrap().cleared.push(label.to_owned());
+            Ok(())
+        }
+
+        fn set_bounds(&self, label: &str, bounds: SurfaceBounds) -> SurfaceResult<()> {
+            self.state
+                .lock()
+                .unwrap()
+                .bounds
+                .insert(label.to_owned(), bounds);
+            Ok(())
+        }
+
+        fn set_visible(&self, label: &str, visible: bool) -> SurfaceResult<()> {
+            self.state
+                .lock()
+                .unwrap()
+                .visibility
+                .insert(label.to_owned(), visible);
+            Ok(())
+        }
+
+        fn focus(&self, label: &str) -> SurfaceResult<()> {
+            self.state.lock().unwrap().focused.push(label.to_owned());
+            Ok(())
+        }
+
+        fn navigate(&self, label: &str, url: Url) -> SurfaceResult<()> {
+            self.state
+                .lock()
+                .unwrap()
+                .navigations
+                .push((label.to_owned(), url.to_string()));
+            Ok(())
+        }
+
+        fn evaluate(&self, _label: &str, _script: &str) -> SurfaceResult<String> {
+            Ok(self.state.lock().unwrap().evaluation_result.clone())
+        }
+    }
+
+    #[test]
+    fn advertises_only_proven_native_surface_capabilities() {
+        let supported = DesktopSurfaceHost::new(
+            FakeAdapter::supported(),
+            PROFILE.to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let capabilities = supported.host_capabilities("webview2");
+        assert!(capabilities.profile_ready);
+        assert_eq!(capabilities.max_surfaces, MAX_PRODUCTION_SURFACES);
+        assert!(capabilities.surface.navigate);
+        assert!(capabilities.surface.evaluate);
+        assert!(capabilities.surface.close);
+        assert!(capabilities.surface.focus);
+        assert!(capabilities.surface.visibility);
+        assert!(!capabilities.surface.liveness);
+
+        let unsupported = DesktopSurfaceHost::new(
+            FakeAdapter::unsupported(),
+            PROFILE.to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let capabilities = unsupported.host_capabilities("webkitgtk");
+        assert!(!capabilities.profile_ready);
+        assert_eq!(capabilities.max_surfaces, 1);
+        assert!(!capabilities.surface.navigate);
+        assert!(!capabilities.surface.evaluate);
+        assert!(!capabilities.surface.close);
+        assert!(!capabilities.surface.focus);
+        assert!(!capabilities.surface.visibility);
+    }
+
+    #[tokio::test]
+    async fn callback_contract_is_runtime_scoped_and_bounds_native_operations() {
+        let adapter = FakeAdapter::supported();
+        let host = DesktopSurfaceHost::new(
+            adapter.clone(),
+            PROFILE.to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let runtime_a = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+        let runtime_b = host.callback_handler(RUNTIME_B.to_owned()).unwrap();
+
+        let created = runtime_a
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": SURFACE,
+                    "owner": "launcher_primary"
+                })),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(created, json!({"created": true}));
+
+        let foreign = runtime_b
+            .handle(
+                SURFACE_NAVIGATE_CALLBACK,
+                Some(json!({
+                    "surface_id": SURFACE,
+                    "url": "https://chatgpt.com/"
+                })),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(foreign.code, ErrorCode::NotFound);
+
+        runtime_a
+            .handle(
+                SURFACE_NAVIGATE_CALLBACK,
+                Some(json!({
+                    "surface_id": SURFACE,
+                    "url": "https://chatgpt.com/"
+                })),
+            )
+            .await
+            .unwrap();
+        let evaluated = runtime_a
+            .handle(
+                SURFACE_EVALUATE_CALLBACK,
+                Some(json!({
+                    "surface_id": SURFACE,
+                    "expression": "({ok:true})"
+                })),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(evaluated, json!({"value": {"ok": true}}));
+
+        host.set_local_bounds(
+            RUNTIME_A,
+            SURFACE,
+            SurfaceBounds {
+                x: 12.0,
+                y: 20.0,
+                width: 800.0,
+                height: 600.0,
+            },
+        )
+        .unwrap();
+        runtime_a
+            .handle(
+                SURFACE_VISIBILITY_CALLBACK,
+                Some(json!({"surface_id": SURFACE, "visible": true})),
+            )
+            .await
+            .unwrap();
+        runtime_a
+            .handle(SURFACE_FOCUS_CALLBACK, Some(json!({"surface_id": SURFACE})))
+            .await
+            .unwrap();
+
+        let invalid_navigation = runtime_a
+            .handle(
+                SURFACE_NAVIGATE_CALLBACK,
+                Some(json!({
+                    "surface_id": SURFACE,
+                    "url": "file:///etc/passwd"
+                })),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(invalid_navigation.code, ErrorCode::InvalidArgument);
+
+        let oversized = runtime_a
+            .handle(
+                SURFACE_EVALUATE_CALLBACK,
+                Some(json!({
+                    "surface_id": SURFACE,
+                    "expression": "x".repeat(MAX_SURFACE_EXPRESSION_BYTES + 1)
+                })),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(oversized.code, ErrorCode::TooLarge);
+        let invalid_bounds = host
+            .set_local_bounds(
+                RUNTIME_A,
+                SURFACE,
+                SurfaceBounds {
+                    x: 0.0,
+                    y: 0.0,
+                    width: MAX_SURFACE_DIMENSION + 1.0,
+                    height: 100.0,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(invalid_bounds.code, ErrorCode::InvalidArgument);
+
+        let label = surface_label(RUNTIME_A, SURFACE).unwrap();
+        let state = adapter.state.lock().unwrap();
+        assert_eq!(
+            state.navigations,
+            vec![(label.clone(), "https://chatgpt.com/".to_owned())]
+        );
+        let bounds = state.bounds.get(&label).unwrap();
+        assert_eq!(
+            (bounds.x, bounds.y, bounds.width, bounds.height),
+            (12.0, 20.0, 800.0, 600.0)
+        );
+        assert_eq!(state.visibility.get(&label), Some(&true));
+        assert_eq!(state.focused, vec![label]);
+    }
+
+    #[tokio::test]
+    async fn login_logout_keeps_profile_opaque_and_cleans_native_storage() {
+        let adapter = FakeAdapter::supported();
+        let persisted = Arc::new(Mutex::new(Vec::new()));
+        let persisted_copy = persisted.clone();
+        let host = DesktopSurfaceHost::new(
+            adapter.clone(),
+            PROFILE.to_owned(),
+            false,
+            Arc::new(move |ready| {
+                persisted_copy.lock().unwrap().push(ready);
+                Ok(())
+            }),
+        )
+        .unwrap();
+        let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+        assert!(!host.host_capabilities("webview2").profile_ready);
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": SURFACE,
+                    "owner": "launcher_primary"
+                })),
+            )
+            .await
+            .unwrap();
+
+        let prepared = callbacks
+            .handle(
+                PROFILE_LOGIN_PREPARE_CALLBACK,
+                Some(json!({"surface_id": SURFACE, "profile_id": PROFILE})),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(prepared, json!({"prepared": true}));
+
+        let verified = callbacks
+            .handle(
+                PROFILE_LOGIN_VERIFY_CALLBACK,
+                Some(json!({
+                    "surface_id": SURFACE,
+                    "profile_id": PROFILE,
+                    "authenticated": true
+                })),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(verified, json!({"accepted": true}));
+        assert!(host.host_capabilities("webview2").profile_ready);
+
+        let logged_out = callbacks
+            .handle(
+                PROFILE_LOGOUT_CALLBACK,
+                Some(json!({"profile_id": PROFILE})),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(logged_out, json!({"cleared": true}));
+        assert!(!host.host_capabilities("webview2").profile_ready);
+        assert_eq!(*persisted.lock().unwrap(), vec![true, false]);
+
+        let state = adapter.state.lock().unwrap();
+        assert_eq!(state.cleared.len(), 1);
+        assert!(state.labels.is_empty());
+        assert!(state.cleared[0].starts_with("profile-cleanup-"));
+    }
+
+    #[tokio::test]
+    async fn capacity_and_runtime_release_are_deterministic() {
+        let adapter = FakeAdapter::supported();
+        let host = DesktopSurfaceHost::new(
+            adapter.clone(),
+            PROFILE.to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+        for index in 0..MAX_PRODUCTION_SURFACES {
+            callbacks
+                .handle(
+                    SURFACE_CREATE_CALLBACK,
+                    Some(json!({
+                        "surface_id": format!("surface_{index:016x}"),
+                        "owner": "managed_agent",
+                        "agent_id": format!("agent_{index:016x}"),
+                        "workspace_id": "ws_test"
+                    })),
+                )
+                .await
+                .unwrap();
+        }
+        let capacity = callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": "surface_ffffffffffffffff",
+                    "owner": "launcher_primary"
+                })),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(capacity.code, ErrorCode::Unavailable);
+
+        let runtime_b = host.callback_handler(RUNTIME_B.to_owned()).unwrap();
+        runtime_b
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": "surface_eeeeeeeeeeeeeeee",
+                    "owner": "launcher_primary"
+                })),
+            )
+            .await
+            .unwrap();
+
+        host.release_runtime(RUNTIME_B);
+        assert_eq!(
+            adapter.state.lock().unwrap().labels.len(),
+            MAX_PRODUCTION_SURFACES
+        );
+        host.release_runtime(RUNTIME_A);
+        assert!(adapter.state.lock().unwrap().labels.is_empty());
+    }
+
+    #[test]
+    fn navigation_policy_is_https_only_except_internal_blank_page() {
+        assert!(surface_navigation_allowed(
+            &Url::parse("https://chatgpt.com/").unwrap()
+        ));
+        assert!(surface_navigation_allowed(
+            &Url::parse("about:blank").unwrap()
+        ));
+        assert!(!surface_navigation_allowed(
+            &Url::parse("http://chatgpt.com/").unwrap()
+        ));
+        assert!(!surface_navigation_allowed(
+            &Url::parse("file:///tmp/profile").unwrap()
+        ));
+        assert!(!surface_navigation_allowed(
+            &Url::parse("javascript:alert(1)").unwrap()
+        ));
     }
 }

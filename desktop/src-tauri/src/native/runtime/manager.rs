@@ -14,10 +14,10 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+use crate::native::websurface::DesktopSurfaceHost;
 use crate::protocol::{
     ConnectionObserver, ConnectionPhase, ConnectionReason, ConnectionSnapshot,
-    ConnectionStateStore, DesktopProtocolClient, HostCapabilities, RejectingCallbackHandler,
-    SurfaceCapabilities, VERSION,
+    ConnectionStateStore, DesktopProtocolClient, VERSION,
 };
 
 use super::{
@@ -42,14 +42,36 @@ struct PublishableConnectionObserver {
     local: ConnectionStateStore,
     global: ConnectionStateStore,
     published: AtomicBool,
+    was_connected: AtomicBool,
+    surface_host: Option<Arc<DesktopSurfaceHost>>,
+    runtime_id: Option<String>,
 }
 
 impl PublishableConnectionObserver {
+    #[cfg(test)]
     fn new(global: ConnectionStateStore) -> Arc<Self> {
         Arc::new(Self {
             local: ConnectionStateStore::default(),
             global,
             published: AtomicBool::new(false),
+            was_connected: AtomicBool::new(false),
+            surface_host: None,
+            runtime_id: None,
+        })
+    }
+
+    fn for_runtime(
+        global: ConnectionStateStore,
+        surface_host: Arc<DesktopSurfaceHost>,
+        runtime_id: String,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            local: ConnectionStateStore::default(),
+            global,
+            published: AtomicBool::new(false),
+            was_connected: AtomicBool::new(false),
+            surface_host: Some(surface_host),
+            runtime_id: Some(runtime_id),
         })
     }
 
@@ -69,6 +91,13 @@ impl PublishableConnectionObserver {
 
 impl ConnectionObserver for PublishableConnectionObserver {
     fn update(&self, snapshot: ConnectionSnapshot) {
+        let connected = snapshot.phase == ConnectionPhase::Connected;
+        let was_connected = self.was_connected.swap(connected, Ordering::SeqCst);
+        if was_connected && !connected {
+            if let (Some(host), Some(runtime_id)) = (&self.surface_host, &self.runtime_id) {
+                host.release_runtime(runtime_id);
+            }
+        }
         self.local.replace(snapshot.clone());
         if self.published.load(Ordering::SeqCst) {
             self.global.replace(snapshot);
@@ -94,7 +123,8 @@ pub struct RuntimeTargetManager {
     launcher: Arc<dyn RuntimeLauncher>,
     preferences: Arc<LauncherPreferencesStore>,
     connection_state: ConnectionStateStore,
-    host: HostCapabilities,
+    host_engine: String,
+    surface_host: Arc<DesktopSurfaceHost>,
     catalog: RwLock<HashMap<String, (RuntimeTargetLocator, RuntimeTarget)>>,
     active: Mutex<Option<ActiveRuntime>>,
     switch_lock: Mutex<()>,
@@ -106,8 +136,8 @@ impl std::fmt::Debug for RuntimeTargetManager {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("RuntimeTargetManager")
-            .field("host_engine", &self.host.engine)
-            .field("profile_id", &self.host.profile_id)
+            .field("host_engine", &self.host_engine)
+            .field("surface_host", &self.surface_host)
             .finish_non_exhaustive()
     }
 }
@@ -116,28 +146,15 @@ impl RuntimeTargetManager {
     pub fn production(
         preferences: Arc<LauncherPreferencesStore>,
         connection_state: ConnectionStateStore,
+        surface_host: Arc<DesktopSurfaceHost>,
     ) -> Arc<Self> {
         let platform = HostPlatform::current();
-        let host = HostCapabilities {
-            engine: platform.host_engine().to_owned(),
-            profile_id: preferences.profile_id(),
-            profile_ready: true,
-            native_notifications: false,
-            max_surfaces: 1,
-            surface: SurfaceCapabilities {
-                navigate: false,
-                evaluate: false,
-                close: false,
-                focus: false,
-                visibility: false,
-                liveness: false,
-            },
-        };
         Arc::new(Self {
             launcher: Arc::new(CommandRuntimeLauncher::production()),
             preferences,
             connection_state,
-            host,
+            host_engine: platform.host_engine().to_owned(),
+            surface_host,
             catalog: RwLock::new(HashMap::new()),
             active: Mutex::new(None),
             switch_lock: Mutex::new(()),
@@ -272,6 +289,18 @@ impl RuntimeTargetManager {
             .await
             .map_err(|error| error.to_string())
             .map(|value| value.unwrap_or(Value::Null))
+    }
+
+    pub async fn active_runtime_id(&self) -> Result<String, String> {
+        let _guard = self.switch_lock.lock().await;
+        let active = self.active.lock().await;
+        let active = active
+            .as_ref()
+            .ok_or_else(|| "Desktop runtime is not connected".to_owned())?;
+        if active.observer.snapshot().phase != ConnectionPhase::Connected {
+            return Err("Desktop runtime is not connected".to_owned());
+        }
+        Ok(active.target.runtime_id.clone())
     }
 
     pub async fn inspect_setup(&self, target_id: &str) -> Result<SetupInventoryResponse, String> {
@@ -430,18 +459,25 @@ impl RuntimeTargetManager {
             .as_ref()
             .map(|active| active.client.clone());
 
-        let candidate_observer = PublishableConnectionObserver::new(self.connection_state.clone());
+        let candidate_observer = PublishableConnectionObserver::for_runtime(
+            self.connection_state.clone(),
+            self.surface_host.clone(),
+            inspected.runtime_id.clone(),
+        );
+        let surface_host = self.surface_host.clone();
+        let host_engine = self.host_engine.clone();
+        let host = Arc::new(move || surface_host.host_capabilities(&host_engine));
         let provider = Arc::new(TargetBootstrapProvider::new(
             self.launcher.clone(),
             locator.clone(),
             inspected.target_id.clone(),
-            self.host.clone(),
+            host,
         ));
-        let candidate_client = DesktopProtocolClient::new(
-            provider,
-            Arc::new(RejectingCallbackHandler),
-            candidate_observer.clone(),
-        );
+        let callbacks = self
+            .surface_host
+            .callback_handler(inspected.runtime_id.clone())?;
+        let candidate_client =
+            DesktopProtocolClient::new(provider, callbacks, candidate_observer.clone());
         if let Some(old_client) = old_client {
             candidate_client
                 .copy_subscriptions_from(&old_client)
@@ -522,6 +558,7 @@ impl RuntimeTargetManager {
         let generation = self.switch_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let surface_rebind_required = old.is_some();
         if let Some(old) = old {
+            self.surface_host.release_runtime(&old.target.runtime_id);
             old.client.close().await;
             old.task.abort();
         }
@@ -592,6 +629,10 @@ async fn wait_for_candidate(
 
 #[cfg(test)]
 mod tests {
+    use std::{collections::HashSet, sync::Mutex as StdMutex};
+
+    use tauri::Url;
+
     use crate::protocol::ClientError;
 
     use super::*;
@@ -599,6 +640,54 @@ mod tests {
         RuntimeEndpoint, RuntimeEndpointKind, RuntimeReadiness, RuntimeTargetDiagnostic,
         RuntimeTargetKind, RuntimeTargetService,
     };
+    use crate::native::websurface::{
+        DesktopSurfaceHost, NativeWebSurfaceAdapter, SurfaceBounds, SurfaceResult,
+    };
+
+    #[derive(Default)]
+    struct CleanupAdapter {
+        labels: StdMutex<HashSet<String>>,
+    }
+
+    impl NativeWebSurfaceAdapter for CleanupAdapter {
+        fn supported(&self) -> bool {
+            true
+        }
+
+        fn create(&self, label: &str) -> SurfaceResult<()> {
+            self.labels.lock().unwrap().insert(label.to_owned());
+            Ok(())
+        }
+
+        fn close(&self, label: &str) -> SurfaceResult<()> {
+            self.labels.lock().unwrap().remove(label);
+            Ok(())
+        }
+
+        fn clear_all_browsing_data(&self, _label: &str) -> SurfaceResult<()> {
+            Ok(())
+        }
+
+        fn set_bounds(&self, _label: &str, _bounds: SurfaceBounds) -> SurfaceResult<()> {
+            Ok(())
+        }
+
+        fn set_visible(&self, _label: &str, _visible: bool) -> SurfaceResult<()> {
+            Ok(())
+        }
+
+        fn focus(&self, _label: &str) -> SurfaceResult<()> {
+            Ok(())
+        }
+
+        fn navigate(&self, _label: &str, _url: Url) -> SurfaceResult<()> {
+            Ok(())
+        }
+
+        fn evaluate(&self, _label: &str, _script: &str) -> SurfaceResult<String> {
+            Ok("null".to_owned())
+        }
+    }
 
     fn target() -> RuntimeTarget {
         RuntimeTarget {
@@ -713,6 +802,57 @@ mod tests {
             connection.snapshot().target_id.as_deref(),
             Some("target_0123456789abcdef")
         );
+    }
+
+    #[tokio::test]
+    async fn runtime_session_loss_releases_runtime_scoped_surfaces() {
+        let runtime_id = "inst_0123456789abcdef0123456789abcdef";
+        let adapter = Arc::new(CleanupAdapter::default());
+        let host = DesktopSurfaceHost::new(
+            adapter.clone(),
+            "profile_0123456789abcdef".to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let callbacks = host.callback_handler(runtime_id.to_owned()).unwrap();
+        callbacks
+            .handle(
+                "surface.create",
+                Some(json!({
+                    "surface_id": "surface_0123456789abcdef",
+                    "owner": "launcher_primary"
+                })),
+            )
+            .await
+            .unwrap();
+        assert_eq!(adapter.labels.lock().unwrap().len(), 1);
+
+        let observer = PublishableConnectionObserver::for_runtime(
+            ConnectionStateStore::default(),
+            host,
+            runtime_id.to_owned(),
+        );
+        observer.update(ConnectionSnapshot {
+            phase: ConnectionPhase::Connected,
+            runtime_id: Some(runtime_id.to_owned()),
+            ..ConnectionSnapshot::default()
+        });
+        observer.update(ConnectionSnapshot {
+            phase: ConnectionPhase::Reconnecting,
+            runtime_id: Some(runtime_id.to_owned()),
+            ..ConnectionSnapshot::default()
+        });
+
+        assert!(adapter.labels.lock().unwrap().is_empty());
+        let missing = callbacks
+            .handle(
+                "surface.focus",
+                Some(json!({"surface_id": "surface_0123456789abcdef"})),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(missing.code, crate::protocol::ErrorCode::NotFound);
     }
 
     #[test]

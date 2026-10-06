@@ -68,6 +68,8 @@ impl Default for LauncherOnboardingState {
 struct LauncherPreferences {
     schema_version: u32,
     profile_id: String,
+    #[serde(default)]
+    profile_ready: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selected_target: Option<SelectedRuntimeTarget>,
     #[serde(default)]
@@ -107,6 +109,7 @@ impl LauncherPreferencesStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => LauncherPreferences {
                 schema_version: PREFERENCES_SCHEMA_VERSION,
                 profile_id: new_profile_id(),
+                profile_ready: false,
                 selected_target: None,
                 onboarding: LauncherOnboardingState::default(),
             },
@@ -127,6 +130,24 @@ impl LauncherPreferencesStore {
             .lock()
             .map(|value| value.profile_id.clone())
             .unwrap_or_else(|_| new_profile_id())
+    }
+
+    pub fn profile_ready(&self) -> bool {
+        self.value
+            .lock()
+            .map(|value| value.profile_ready)
+            .unwrap_or(false)
+    }
+
+    pub fn save_profile_ready(&self, ready: bool) -> Result<(), String> {
+        {
+            let mut value = self
+                .value
+                .lock()
+                .map_err(|_| "Desktop launcher preferences lock is poisoned".to_owned())?;
+            value.profile_ready = ready;
+        }
+        self.persist()
     }
 
     pub fn selected(&self) -> Option<SelectedRuntimeTarget> {
@@ -286,6 +307,8 @@ mod tests {
         let path = root.join("launcher-state.json");
         let store = LauncherPreferencesStore::load(path.clone()).unwrap();
         let profile = store.profile_id();
+        assert!(!store.profile_ready());
+        store.save_profile_ready(true).unwrap();
         store
             .save_selected(SelectedRuntimeTarget {
                 kind: RuntimeTargetKind::Wsl,
@@ -296,6 +319,7 @@ mod tests {
 
         let encoded = fs::read_to_string(&path).unwrap();
         assert!(encoded.contains(&profile));
+        assert!(encoded.contains("\"profile_ready\": true"));
         assert!(encoded.contains("Ubuntu"));
         for forbidden in [
             "ticket",
@@ -316,6 +340,7 @@ mod tests {
 
         let reloaded = LauncherPreferencesStore::load(path).unwrap();
         assert_eq!(reloaded.profile_id(), profile);
+        assert!(reloaded.profile_ready());
         assert_eq!(
             reloaded.selected().and_then(|selected| selected.target_id),
             Some("target_0123456789abcdef".to_owned())

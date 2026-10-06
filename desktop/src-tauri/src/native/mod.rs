@@ -3,7 +3,7 @@ mod runtime;
 mod state;
 mod websurface;
 
-use std::{env, error::Error, fs, io};
+use std::{env, error::Error, fs, io, sync::Arc};
 
 use serde_json::Value;
 use tauri::{
@@ -17,7 +17,10 @@ use self::runtime::{
     LauncherOnboardingState, RuntimeSwitchResult, RuntimeTargetsSnapshot, SetupExecutionResponse,
     SetupInventoryResponse, SetupVerificationResponse,
 };
-use self::{state::NativeState, websurface::TauriChildWebviewAdapter};
+use self::{
+    state::NativeState,
+    websurface::{SurfaceBounds, TauriChildWebviewAdapter},
+};
 
 const MAIN_WINDOW_LABEL: &str = "main";
 const SHELL_WEBVIEW_LABEL: &str = "shell";
@@ -69,6 +72,56 @@ pub async fn desktop_runtime_invoke(
         .runtime_targets()
         .invoke_operation(&operation, input, confirmed)
         .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_surface_set_bounds(
+    state: State<'_, NativeState>,
+    surface_id: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let runtime_id = state.runtime_targets().active_runtime_id().await?;
+    state
+        .surface_host()
+        .set_local_bounds(
+            &runtime_id,
+            &surface_id,
+            SurfaceBounds {
+                x,
+                y,
+                width,
+                height,
+            },
+        )
+        .map_err(|error| error.message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_surface_set_visible(
+    state: State<'_, NativeState>,
+    surface_id: String,
+    visible: bool,
+) -> Result<(), String> {
+    let runtime_id = state.runtime_targets().active_runtime_id().await?;
+    state
+        .surface_host()
+        .set_local_visibility(&runtime_id, &surface_id, visible)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_surface_focus(
+    state: State<'_, NativeState>,
+    surface_id: String,
+) -> Result<(), String> {
+    let runtime_id = state.runtime_targets().active_runtime_id().await?;
+    state
+        .surface_host()
+        .focus_local_surface(&runtime_id, &surface_id)
+        .map_err(|error| error.message)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -144,25 +197,29 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
         app_data_root.join("webviews").join("openai")
     };
     fs::create_dir_all(&profile_root)?;
+    let surface_adapter = Arc::new(TauriChildWebviewAdapter::new(
+        app.handle().clone(),
+        window.clone(),
+        profile_root.clone(),
+    ));
 
     let native_state = NativeState::new(
-        profile_root,
+        surface_adapter.clone(),
         probe_enabled,
         app_data_root.join("launcher-state.json"),
     )
     .map_err(io::Error::other)?;
     let _platform = native_state.platform();
     let probe_enabled = native_state.windows_multiwebview_probe_enabled();
-    let profile_root = native_state.openai_profile_root().to_path_buf();
     let runtime_targets = native_state.runtime_targets().clone();
+    let surface_host = native_state.surface_host().clone();
     app.manage(native_state);
     tauri::async_runtime::spawn(async move {
         runtime_targets.attach_selected().await;
     });
 
     if probe_enabled {
-        let adapter =
-            TauriChildWebviewAdapter::new(app.handle().clone(), window.clone(), profile_root);
+        let adapter = (*surface_adapter).clone();
         adapter.create_windows_probe_surfaces()?;
 
         let scale = window.scale_factor().unwrap_or(1.0);
@@ -181,6 +238,13 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
 
         probe::start(app.handle().clone(), adapter);
     }
+
+    let cleanup_host = surface_host.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            cleanup_host.release_all();
+        }
+    });
 
     Ok(())
 }

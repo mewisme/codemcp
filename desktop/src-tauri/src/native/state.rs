@@ -1,11 +1,11 @@
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 
 use crate::protocol::{ConnectionSnapshot, ConnectionStateStore};
 
-use super::runtime::{LauncherPreferencesStore, RuntimeTargetManager};
+use super::{
+    runtime::{LauncherPreferencesStore, RuntimeTargetManager},
+    websurface::{DesktopSurfaceHost, NativeWebSurfaceAdapter},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlatformKind {
@@ -32,37 +32,45 @@ impl PlatformKind {
 #[derive(Debug)]
 pub struct NativeState {
     platform: PlatformKind,
-    openai_profile_root: PathBuf,
     windows_multiwebview_probe_enabled: bool,
     connection_state: ConnectionStateStore,
     runtime_targets: Arc<RuntimeTargetManager>,
+    surface_host: Arc<DesktopSurfaceHost>,
 }
 
 impl NativeState {
     pub fn new(
-        openai_profile_root: PathBuf,
+        surface_adapter: Arc<dyn NativeWebSurfaceAdapter>,
         windows_multiwebview_probe_enabled: bool,
         launcher_state_path: PathBuf,
     ) -> Result<Self, String> {
         let connection_state = ConnectionStateStore::default();
         let preferences = Arc::new(LauncherPreferencesStore::load(launcher_state_path)?);
-        let runtime_targets =
-            RuntimeTargetManager::production(preferences, connection_state.clone());
+        let profile_id = preferences.profile_id();
+        let profile_ready = preferences.profile_ready();
+        let profile_preferences = preferences.clone();
+        let surface_host = DesktopSurfaceHost::new(
+            surface_adapter,
+            profile_id,
+            profile_ready,
+            Arc::new(move |ready| profile_preferences.save_profile_ready(ready)),
+        )?;
+        let runtime_targets = RuntimeTargetManager::production(
+            preferences,
+            connection_state.clone(),
+            surface_host.clone(),
+        );
         Ok(Self {
             platform: PlatformKind::current(),
-            openai_profile_root,
             windows_multiwebview_probe_enabled,
             connection_state,
             runtime_targets,
+            surface_host,
         })
     }
 
     pub const fn platform(&self) -> PlatformKind {
         self.platform
-    }
-
-    pub fn openai_profile_root(&self) -> &Path {
-        &self.openai_profile_root
     }
 
     pub const fn windows_multiwebview_probe_enabled(&self) -> bool {
@@ -75,5 +83,9 @@ impl NativeState {
 
     pub fn runtime_targets(&self) -> &Arc<RuntimeTargetManager> {
         &self.runtime_targets
+    }
+
+    pub fn surface_host(&self) -> &Arc<DesktopSurfaceHost> {
+        &self.surface_host
     }
 }
