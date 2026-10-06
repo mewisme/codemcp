@@ -144,6 +144,7 @@ func classifyLocalTree(root string) error {
 		"state":          "typed-state",
 		"runtime":        "transient-runtime",
 		"cache":          "derived-cache",
+		"tmp":            "transient-temp",
 	}
 	for _, entry := range entries {
 		if entry.Type()&os.ModeSymlink != 0 {
@@ -381,7 +382,7 @@ func validateMergedTree(store workspacestate.Store, request workspace.DuplicateM
 	if identity.ID != request.WorkspaceID {
 		return errors.New("merged workspace identity mismatch")
 	}
-	for _, transient := range []string{store.RuntimeRoot(), store.CacheRoot()} {
+	for _, transient := range []string{store.RuntimeRoot(), store.CacheRoot(), store.TempRoot()} {
 		if _, err := os.Lstat(transient); !errors.Is(err, os.ErrNotExist) {
 			if err == nil {
 				return fmt.Errorf("merged state retained transient tree: %s", filepath.Base(transient))

@@ -24,6 +24,8 @@ const (
 	DirectoryTree                   ID = "directory.tree"
 	DirectoryCreate                 ID = "directory.create"
 	DirectoryDelete                 ID = "directory.delete"
+	TempDirectoryCreate             ID = "directory.temp.create"
+	TempDirectoryRelease            ID = "directory.temp.release"
 	SearchGlob                      ID = "search.glob"
 	SearchGrep                      ID = "search.grep"
 	WorkspaceAllowedDirectoriesList ID = "workspace.allowed-directories.list"
@@ -109,6 +111,8 @@ var mcpToolBindings = map[ID][]string{
 	DirectoryTree:                   {"directory_tree"},
 	DirectoryCreate:                 {"create_directory"},
 	DirectoryDelete:                 {"delete_directory"},
+	TempDirectoryCreate:             {"create_temp_directory"},
+	TempDirectoryRelease:            {"release_temp_directory"},
 	SearchGlob:                      {"glob"},
 	SearchGrep:                      {"grep"},
 	WorkspaceAllowedDirectoriesList: {"list_allowed_directories"},
@@ -190,6 +194,8 @@ func agentOnlySpecs() []Spec {
 		agentQuerySpec(DirectoryTree, false),
 		agentMutationSpec(DirectoryCreate, RiskState, false),
 		agentMutationSpec(DirectoryDelete, RiskDestructive, false),
+		agentMutationSpec(TempDirectoryCreate, RiskState, false),
+		agentMutationSpec(TempDirectoryRelease, RiskState, false),
 		agentQuerySpec(SearchGlob, false),
 		agentQuerySpec(SearchGrep, false),
 		agentQuerySpec(WorkspaceAllowedDirectoriesList, false),

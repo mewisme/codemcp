@@ -13,6 +13,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/configformat"
+	gitpkg "go.mewis.me/codemcp/internal/git"
 	"go.mewis.me/codemcp/internal/skills"
 	"go.mewis.me/codemcp/internal/tools"
 	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
@@ -56,6 +57,17 @@ func TestCreatePlanToolUsesCanonicalOwnerAndReservedGuidance(t *testing.T) {
 			t.Fatalf("create_plan missing input property %q", required)
 		}
 	}
+	var output map[string]any
+	if err := json.Unmarshal(schema.OutputSchema, &output); err != nil {
+		t.Fatal(err)
+	}
+	outputProperties, _ := output["properties"].(map[string]any)
+	if _, ok := outputProperties["worktree_id"]; !ok {
+		t.Fatalf("create_plan output missing worktree_id: %#v", output)
+	}
+	if _, ok := outputProperties["archived"]; !ok {
+		t.Fatalf("create_plan output missing archived: %#v", output)
+	}
 
 	planBody, orderBody := agentPlanFixture(false)
 	result, err := runtime.Call(context.Background(), tools.CreatePlanToolName, map[string]any{
@@ -69,11 +81,17 @@ func TestCreatePlanToolUsesCanonicalOwnerAndReservedGuidance(t *testing.T) {
 	if !ok {
 		t.Fatalf("create_plan result type=%T", result.StructuredContent)
 	}
-	if created.Name != "agent-plan" || created.ContentID == "" || created.PhaseCount != 1 || created.DryRun {
+	if created.Name != "agent-plan" || created.ContentID == "" || created.PhaseCount != 1 || created.DryRun || created.Archived {
 		t.Fatalf("create_plan result=%#v", created)
 	}
-	if _, err := os.Stat(filepath.Join(workspacestate.New(root).PlansRoot(), "agent-plan.md")); err != nil {
+	createdData, err := os.ReadFile(filepath.Join(workspacestate.New(root).PlansRoot(), "agent-plan.md"))
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(string(createdData), "name: \"agent-plan\"") ||
+		!strings.Contains(string(createdData), "status: \"pending\"") ||
+		!strings.Contains(string(createdData), "worktree: \"main\"") {
+		t.Fatalf("created plan metadata missing: %s", createdData)
 	}
 
 	listResult, err := runtime.Call(context.Background(), "list_skills", map[string]any{"workspace_id": workspaceID})
@@ -106,7 +124,7 @@ func TestCreatePlanToolUsesCanonicalOwnerAndReservedGuidance(t *testing.T) {
 	if err := json.Unmarshal([]byte(loadedResult.Content[0].Text), &loaded); err != nil {
 		t.Fatal(err)
 	}
-	for _, marker := range []string{"create_plan", "Plan Mode", "expected_content_id", ".cm/plans", "plan_execution=true", "bound next phase", "embedded Ordered phases", "completed_phase_count", "agent_complete(status=completed)", "partial, blocked, or cancelled", "Do not use generic"} {
+	for _, marker := range []string{"create_plan", "Plan Mode", "expected_content_id", "isolated by Git worktree", "canonical YAML metadata", "plan_view=done", "plan_execution=true", "bound next phase", "embedded Ordered phases", "completed_phase_count", "archived flag", "agent_complete(status=completed)", "partial, blocked, or cancelled", "Do not use generic"} {
 		if !strings.Contains(loaded.Content, marker) {
 			t.Fatalf("create-plan guidance missing %q: %q", marker, loaded.Content)
 		}
@@ -256,6 +274,9 @@ func TestProjectContextRefreshesPlanSummaryAfterCanonicalAuthoring(t *testing.T)
 	if _, ok := properties["plan_name"]; !ok {
 		t.Fatalf("project_context schema missing plan_name: %#v", input)
 	}
+	if _, ok := properties["plan_view"]; !ok {
+		t.Fatalf("project_context schema missing plan_view: %#v", input)
+	}
 
 	planBody, orderBody := agentPlanFixture(false)
 	createdResult, err := runtime.Call(context.Background(), tools.CreatePlanToolName, map[string]any{
@@ -289,12 +310,22 @@ func TestProjectContextRefreshesPlanSummaryAfterCanonicalAuthoring(t *testing.T)
 		t.Fatalf("update create_plan err=%v result=%#v", err, updatedResult)
 	}
 	updated := updatedResult.StructuredContent.(application.PlanAuthoringResult)
-	if updated.ContentID == created.ContentID {
+	if updated.ContentID == created.ContentID || !updated.Archived {
 		t.Fatal("plan update did not change content identity")
+	}
+	activeResult, err := runtime.Call(context.Background(), "project_context", map[string]any{
+		"workspace_id": workspaceID,
+		"include_git":  false, "include_memory": false, "include_skills": false,
+	})
+	if err != nil || activeResult.IsError {
+		t.Fatalf("active project_context after completion err=%v result=%#v", err, activeResult)
+	}
+	if active := activeResult.StructuredContent.(tools.ProjectContextResult).Summary.Plans; len(active.Summaries) != 0 || active.Inferred != nil || active.View != "active" {
+		t.Fatalf("completed plan remained in active view: %#v", active)
 	}
 
 	refreshedResult, err := runtime.Call(context.Background(), "project_context", map[string]any{
-		"workspace_id": workspaceID, "plan_name": "context-plan",
+		"workspace_id": workspaceID, "plan_name": "context-plan", "plan_view": "done",
 		"include_git": false, "include_memory": false, "include_skills": false,
 	})
 	if err != nil || refreshedResult.IsError {
@@ -303,11 +334,93 @@ func TestProjectContextRefreshesPlanSummaryAfterCanonicalAuthoring(t *testing.T)
 	refreshed := refreshedResult.StructuredContent.(tools.ProjectContextResult)
 	selected := refreshed.Summary.Plans.Selected
 	if selected == nil || selected.Name != "context-plan" || selected.ContentID != updated.ContentID ||
-		selected.Status != "completed" || selected.CompletedPhaseCount != 1 || selected.NextPhase != nil {
+		selected.Status != "completed" || selected.CompletedPhaseCount != 1 || selected.NextPhase != nil || !selected.Archived || refreshed.Summary.Plans.View != "done" {
 		t.Fatalf("refreshed selected plan=%#v", selected)
 	}
 	if refreshed.Summary.Plans.Inferred != nil {
 		t.Fatalf("completed plan was inferred for continuation: %#v", refreshed.Summary.Plans.Inferred)
+	}
+}
+
+func TestProjectContextAndCreatePlanFollowPersistedShellWorktree(t *testing.T) {
+	runtime, workspaceID, root := newPlanAuthoringRuntime(t)
+	ctx := context.Background()
+	mustPlanGit(t, ctx, root, "init")
+	mustPlanGit(t, ctx, root, "config", "user.email", "test@example.com")
+	mustPlanGit(t, ctx, root, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(root, "seed.txt"), []byte("seed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustPlanGit(t, ctx, root, "add", "seed.txt")
+	mustPlanGit(t, ctx, root, "commit", "-m", "seed")
+
+	planBody, orderBody := agentPlanFixture(false)
+	mainCreated, err := runtime.Call(ctx, tools.CreatePlanToolName, map[string]any{
+		"workspace_id": workspaceID, "mode": "create", "name": "main-plan",
+		"plan_content": planBody, "implementation_order": orderBody,
+	})
+	if err != nil || mainCreated.IsError {
+		t.Fatalf("create main plan err=%v result=%#v", err, mainCreated)
+	}
+
+	linkedRoot := filepath.Join(root, ".cm", "worktree", "feature")
+	if err := os.MkdirAll(filepath.Dir(linkedRoot), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mustPlanGit(t, ctx, root, "worktree", "add", "-b", "feature", linkedRoot, "HEAD")
+	resetResult, err := runtime.Call(ctx, "shell_reset", map[string]any{
+		"workspace_id": workspaceID, "path": linkedRoot,
+	})
+	if err != nil || resetResult.IsError {
+		t.Fatalf("shell_reset linked err=%v result=%#v", err, resetResult)
+	}
+
+	linkedEmptyResult, err := runtime.Call(ctx, "project_context", map[string]any{
+		"workspace_id": workspaceID, "include_git": false, "include_memory": false, "include_skills": false,
+	})
+	if err != nil || linkedEmptyResult.IsError {
+		t.Fatalf("linked project_context err=%v result=%#v", err, linkedEmptyResult)
+	}
+	linkedEmpty := linkedEmptyResult.StructuredContent.(tools.ProjectContextResult)
+	if linkedEmpty.Summary.Plans.WorktreeID == "" || linkedEmpty.Summary.Plans.WorktreeID == "main" ||
+		len(linkedEmpty.Summary.Plans.Summaries) != 0 {
+		t.Fatalf("linked worktree leaked main plans: %#v", linkedEmpty.Summary.Plans)
+	}
+
+	linkedCreated, err := runtime.Call(ctx, tools.CreatePlanToolName, map[string]any{
+		"workspace_id": workspaceID, "mode": "create", "name": "linked-plan",
+		"plan_content": planBody, "implementation_order": orderBody,
+	})
+	if err != nil || linkedCreated.IsError {
+		t.Fatalf("create linked plan err=%v result=%#v", err, linkedCreated)
+	}
+	linkedResult, err := runtime.Call(ctx, "project_context", map[string]any{
+		"workspace_id": workspaceID, "include_git": false, "include_memory": false, "include_skills": false,
+	})
+	if err != nil || linkedResult.IsError {
+		t.Fatalf("linked project_context after create err=%v result=%#v", err, linkedResult)
+	}
+	linked := linkedResult.StructuredContent.(tools.ProjectContextResult)
+	if len(linked.Summary.Plans.Summaries) != 1 || linked.Summary.Plans.Summaries[0].Name != "linked-plan" {
+		t.Fatalf("linked plans = %#v", linked.Summary.Plans)
+	}
+
+	resetResult, err = runtime.Call(ctx, "shell_reset", map[string]any{
+		"workspace_id": workspaceID, "path": root,
+	})
+	if err != nil || resetResult.IsError {
+		t.Fatalf("shell_reset main err=%v result=%#v", err, resetResult)
+	}
+	mainResult, err := runtime.Call(ctx, "project_context", map[string]any{
+		"workspace_id": workspaceID, "include_git": false, "include_memory": false, "include_skills": false,
+	})
+	if err != nil || mainResult.IsError {
+		t.Fatalf("main project_context err=%v result=%#v", err, mainResult)
+	}
+	main := mainResult.StructuredContent.(tools.ProjectContextResult)
+	if main.Summary.Plans.WorktreeID != "main" || len(main.Summary.Plans.Summaries) != 1 ||
+		main.Summary.Plans.Summaries[0].Name != "main-plan" {
+		t.Fatalf("main plans = %#v", main.Summary.Plans)
 	}
 }
 
@@ -317,7 +430,7 @@ func TestProjectContextPlanExecutionBindsDeterministicNextPhase(t *testing.T) {
 	if !ok {
 		t.Fatal("project_context schema missing")
 	}
-	for _, marker := range []string{"plan_execution=true", "current next phase", "trusted runtime identity", "workspace", "trusted agent correlation"} {
+	for _, marker := range []string{"plan_execution=true", "current next phase", "trusted runtime identity", "workspace", "worktree", "trusted agent correlation"} {
 		if !strings.Contains(schema.Description, marker) {
 			t.Fatalf("project_context description missing %q: %q", marker, schema.Description)
 		}
@@ -329,6 +442,9 @@ func TestProjectContextPlanExecutionBindsDeterministicNextPhase(t *testing.T) {
 	properties, _ := input["properties"].(map[string]any)
 	if _, ok := properties["plan_execution"]; !ok {
 		t.Fatalf("project_context schema missing plan_execution: %#v", input)
+	}
+	if _, ok := properties["plan_view"]; !ok {
+		t.Fatalf("project_context schema missing plan_view: %#v", input)
 	}
 	for _, forbidden := range []string{"session_id", "agent_id", "phase_id", "content_id"} {
 		if _, ok := properties[forbidden]; ok {
@@ -452,11 +568,21 @@ func TestProjectContextPlanExecutionFailsClosedForAmbiguityCompletionAndConflict
 		t.Fatalf("complete done plan err=%v result=%#v", err, doneUpdated)
 	}
 	doneCtx := tools.WithMCPSessionID(context.Background(), "execution-done")
-	done, err := runtime.Call(doneCtx, "project_context", map[string]any{
-		"workspace_id": workspaceID, "plan_name": "done-plan", "plan_execution": true,
+	doneLookup, err := runtime.Call(doneCtx, "project_context", map[string]any{
+		"workspace_id": workspaceID, "plan_name": "done-plan", "plan_view": "done",
 		"include_git": false, "include_memory": false, "include_skills": false,
 	})
-	assertToolErrorContains(t, done, err, "no incomplete phase")
+	if err != nil || doneLookup.IsError {
+		t.Fatalf("archived plan lookup err=%v result=%#v", err, doneLookup)
+	}
+	if selected := doneLookup.StructuredContent.(tools.ProjectContextResult).Summary.Plans.Selected; selected == nil || !selected.Archived || selected.Status != "completed" {
+		t.Fatalf("archived plan lookup=%#v", selected)
+	}
+	done, err := runtime.Call(doneCtx, "project_context", map[string]any{
+		"workspace_id": workspaceID, "plan_name": "done-plan", "plan_view": "done", "plan_execution": true,
+		"include_git": false, "include_memory": false, "include_skills": false,
+	})
+	assertToolErrorContains(t, done, err, "plan_execution requires plan_view=active")
 }
 
 func TestCreatePlanExecutionProgressClosesOnlyAfterSuccessfulCanonicalWrite(t *testing.T) {
@@ -908,6 +1034,14 @@ func workspaceStateFiles(t *testing.T, root string) []string {
 	}
 	slices.Sort(files)
 	return files
+}
+
+func mustPlanGit(t *testing.T, ctx context.Context, cwd string, args ...string) {
+	t.Helper()
+	result, err := gitpkg.OrThrow(ctx, cwd, args...)
+	if err != nil {
+		t.Fatalf("git %v: %v\nstdout=%s\nstderr=%s", args, err, result.Stdout, result.Stderr)
+	}
 }
 
 func agentPlanFixture(completed bool) (string, string) {

@@ -113,6 +113,8 @@ type ProjectContextProviders struct {
 	Projections    []projectcontext.IntegrationProjectionProvider
 	Semantic       semantic.Provider
 	PlanExecutions *plandoc.ExecutionManager
+	PlanWorktrees  *plandoc.WorktreeManager
+	WorkspaceCWD   func(string) (string, error)
 }
 
 func RegisterContextTools(registry *Registry, workspaces *workspace.Manager, checkpoints *checkpoint.Store, environments ...ProjectContextEnvironment) {
@@ -144,6 +146,10 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 	planExecutions := providers.PlanExecutions
 	if planExecutions == nil {
 		planExecutions = plandoc.NewExecutionManager()
+	}
+	planWorktrees := providers.PlanWorktrees
+	if planWorktrees == nil {
+		planWorktrees = plandoc.NewWorktreeManager()
 	}
 	register := func(domain, name, title, description, input, output string, risk Risk, handler Handler) {
 		registry.MustRegister(name, Schema{
@@ -191,7 +197,7 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 		return JSONResult(value), nil
 	})
 
-	register(CapabilityDomainContext, "project_context", "Project Context", "Build the complete workspace instruction context with environment, Git, selected memory, rules, skills, bounded workspace plan summaries, and ready-to-use instructions. Set plan_execution=true only when beginning implementation of a persisted plan; it binds the deterministically selected current next phase to trusted runtime identity and workspace until terminal completion handling. MCP session identity is preferred; trusted agent correlation is used when the transport does not expose a session ID.", workspaceOnlySchema(projectContextSchemaFields()), `{"type":"object","properties":{"root":{"type":"string"},"workspace_id":{"type":"string"},"instruction_context":{"type":"object","additionalProperties":true},"summary":{"type":"object","additionalProperties":true}},"required":["root","workspace_id","instruction_context","summary"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
+	register(CapabilityDomainContext, "project_context", "Project Context", "Build the complete workspace instruction context with environment, Git, selected memory, rules, skills, bounded worktree-scoped plan summaries, and ready-to-use instructions. Active plans are returned by default; set plan_view=done only when explicitly inspecting archived completed plans. Plan discovery is scoped to the resolved Git worktree: explicit path wins, otherwise the persisted shell cwd is used when available. plan_execution=true is valid only for active plans and binds the selected current next phase to trusted runtime identity, workspace, and worktree until terminal completion handling. MCP session identity is preferred; trusted agent correlation is used when the transport does not expose a session ID.", workspaceOnlySchema(projectContextSchemaFields()), `{"type":"object","properties":{"root":{"type":"string"},"workspace_id":{"type":"string"},"instruction_context":{"type":"object","additionalProperties":true},"summary":{"type":"object","additionalProperties":true}},"required":["root","workspace_id","instruction_context","summary"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
 		defaults := projectcontext.DefaultOptions()
 		item, err := workspaceFromArgs(workspaces, args)
 		if err != nil {
@@ -201,6 +207,11 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 		if err != nil {
 			return Result{}, err
 		}
+		if strings.TrimSpace(pathValue) == "" && providers.WorkspaceCWD != nil {
+			if cwd, cwdErr := providers.WorkspaceCWD(item.ID); cwdErr == nil && withinDirectory(item.Path, cwd) {
+				pathValue = cwd
+			}
+		}
 		memoryQuery, err := optionalString(args, "memory_query")
 		if err != nil {
 			return Result{}, err
@@ -209,9 +220,20 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 		if err != nil {
 			return Result{}, err
 		}
+		planViewValue, err := optionalString(args, "plan_view")
+		if err != nil {
+			return Result{}, err
+		}
+		planView, err := projectcontext.NormalizePlanView(planViewValue)
+		if err != nil {
+			return Result{}, err
+		}
 		planExecution, err := optionalBool(args, "plan_execution", false)
 		if err != nil {
 			return Result{}, err
+		}
+		if planExecution && planView != projectcontext.PlanViewActive {
+			return Result{}, errors.New("plan_execution requires plan_view=active")
 		}
 		maxMemoryEntries, err := optionalInt(args, "max_memory_entries", defaults.MaxMemoryEntries, projectcontext.MinMemoryEntries, projectcontext.MaxMemoryEntries)
 		if err != nil {
@@ -248,14 +270,22 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 		value, err := contextService.Build(ctx, item.ID, projectcontext.Options{
 			Path: pathValue, MaxInstructionBytes: maxInstructionBytes, MaxSectionBytes: maxSectionBytes, MaxLinesPerSection: maxLinesPerSection,
 			MemoryQuery: memoryQuery, MaxMemoryEntries: maxMemoryEntries, MaxMemoryBytes: maxMemoryBytes,
-			IncludeGit: includeGit, IncludeMemory: includeMemory, IncludeSkills: includeSkills, PlanName: planName,
+			IncludeGit: includeGit, IncludeMemory: includeMemory, IncludeSkills: includeSkills, PlanName: planName, PlanView: planView,
 			BackgroundWork: projectBackgroundCapabilities(ctx),
 		})
 		if err != nil {
 			return Result{}, err
 		}
+		sessionKey := planExecutionSessionKey(ctx)
+		if sessionKey != "" {
+			if err := planWorktrees.Bind(sessionKey, plandoc.WorktreeBinding{
+				WorkspaceID: item.ID,
+				WorktreeID:  value.Summary.Plans.WorktreeID,
+			}); err != nil {
+				return Result{}, err
+			}
+		}
 		if planExecution {
-			sessionKey := planExecutionSessionKey(ctx)
 			if sessionKey == "" {
 				return Result{}, errors.New("plan_execution requires trusted runtime identity")
 			}
@@ -264,7 +294,8 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 				return Result{}, err
 			}
 			binding, err := planExecutions.Bind(sessionKey, plandoc.ExecutionBinding{
-				WorkspaceID: item.ID, PlanName: target.Name, BaselineContentID: target.ContentID,
+				WorkspaceID: item.ID, WorktreeID: value.Summary.Plans.WorktreeID,
+				PlanName: target.Name, BaselineContentID: target.ContentID,
 				CompletedPhases: target.CompletedPhaseCount,
 				Phase:           plandoc.Phase{ID: target.NextPhase.ID, Title: target.NextPhase.Title},
 			})
@@ -540,7 +571,7 @@ func workspaceOnlySchema(extra string) string {
 
 func projectContextSchemaFields() string {
 	defaults := projectcontext.DefaultOptions()
-	return fmt.Sprintf(`"path":{"type":"string"},"memory_query":{"type":"string"},"plan_name":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"plan_execution":{"type":"boolean","default":false},"max_memory_entries":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_memory_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_instruction_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_section_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_lines_per_section":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"include_git":{"type":"boolean","default":%t},"include_memory":{"type":"boolean","default":%t},"include_skills":{"type":"boolean","default":%t},`,
+	return fmt.Sprintf(`"path":{"type":"string"},"memory_query":{"type":"string"},"plan_name":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"plan_view":{"type":"string","enum":["active","done"],"default":"active"},"plan_execution":{"type":"boolean","default":false},"max_memory_entries":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_memory_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_instruction_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_section_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_lines_per_section":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"include_git":{"type":"boolean","default":%t},"include_memory":{"type":"boolean","default":%t},"include_skills":{"type":"boolean","default":%t},`,
 		projectcontext.MinMemoryEntries, projectcontext.MaxMemoryEntries, defaults.MaxMemoryEntries,
 		projectcontext.MinMemoryBytes, projectcontext.MaxMemoryBytes, defaults.MaxMemoryBytes,
 		projectcontext.MinInstructionBytes, projectcontext.MaxInstructionBytes, defaults.MaxInstructionBytes,

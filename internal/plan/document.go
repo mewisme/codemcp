@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -14,7 +15,7 @@ const (
 	MaxArtifactNameLength         = 64
 	MaxPlanContentBytes           = 512 * 1024
 	MaxImplementationOrderBytes   = 256 * 1024
-	MaxDocumentBytes              = MaxPlanContentBytes + MaxImplementationOrderBytes + 256
+	MaxDocumentBytes              = MaxPlanContentBytes + MaxImplementationOrderBytes + 2048
 	MaxPhaseCount                 = 128
 	MaxPhaseIDLength              = 16
 	MaxPhaseTitleRunes            = 160
@@ -23,6 +24,15 @@ const (
 	ImplementationOrderHeading    = "# Implementation order"
 	implementationOrderSeparator  = "---"
 )
+
+type Metadata struct {
+	Name                string `json:"name" yaml:"name"`
+	Title               string `json:"title" yaml:"title"`
+	Status              Status `json:"status" yaml:"status"`
+	Worktree            string `json:"worktree" yaml:"worktree"`
+	PhaseCount          int    `json:"phase_count" yaml:"phase_count"`
+	CompletedPhaseCount int    `json:"completed_phase_count" yaml:"completed_phase_count"`
+}
 
 var (
 	artifactNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
@@ -97,6 +107,7 @@ type Phase struct {
 }
 
 type Document struct {
+	metadata                   *Metadata
 	planContent                string
 	implementationOrder        string
 	rendered                   []byte
@@ -128,6 +139,10 @@ func Parse(data []byte) (Document, error) {
 		return Document{}, validationError(ErrorInvalidUTF8, "document", 0, "document must be valid UTF-8")
 	}
 	normalized := normalizeNewlines(string(data))
+	metadata, normalized, err := splitMetadata(normalized)
+	if err != nil {
+		return Document{}, err
+	}
 	lines := strings.Split(normalized, "\n")
 	structural, err := structuralLines(normalized, "document")
 	if err != nil {
@@ -178,6 +193,12 @@ func Parse(data []byte) (Document, error) {
 	document, err := ParseParts(planContent, implementationOrder)
 	if err != nil {
 		return Document{}, err
+	}
+	if metadata != nil {
+		if err := validateMetadata(*metadata, document); err != nil {
+			return Document{}, err
+		}
+		document = document.withMetadata(*metadata)
 	}
 	if len(document.rendered) > MaxDocumentBytes {
 		return Document{}, validationError(ErrorTooLarge, "document", 0, fmt.Sprintf("canonical document exceeds %d bytes", MaxDocumentBytes))
@@ -330,6 +351,31 @@ func (d Document) ImplementationOrder() string {
 
 func (d Document) Render() []byte {
 	return append([]byte(nil), d.rendered...)
+}
+
+func (d Document) Metadata() (Metadata, bool) {
+	if d.metadata == nil {
+		return Metadata{}, false
+	}
+	return *d.metadata, true
+}
+
+func (d Document) WithArtifactMetadata(name, worktree string) (Document, error) {
+	if err := ValidateName(name); err != nil {
+		return Document{}, err
+	}
+	if err := ValidateWorktreeID(worktree); err != nil {
+		return Document{}, err
+	}
+	metadata := Metadata{
+		Name:                name,
+		Title:               d.title,
+		Status:              d.status,
+		Worktree:            worktree,
+		PhaseCount:          len(d.phases),
+		CompletedPhaseCount: d.completedPhaseCount,
+	}
+	return d.withMetadata(metadata), nil
 }
 
 func (d Document) Title() string {
@@ -785,7 +831,165 @@ func normalizeNewlines(value string) string {
 }
 
 func renderCanonical(planContent, implementationOrder string) []byte {
-	return []byte(planContent + "\n\n" + implementationOrderSeparator + "\n\n" + ImplementationOrderHeading + "\n\n" + implementationOrder + "\n")
+	return renderCanonicalWithMetadata(nil, planContent, implementationOrder)
+}
+
+func renderCanonicalWithMetadata(metadata *Metadata, planContent, implementationOrder string) []byte {
+	var builder strings.Builder
+	if metadata != nil {
+		builder.WriteString("---\n")
+		builder.WriteString("name: ")
+		builder.WriteString(strconv.Quote(metadata.Name))
+		builder.WriteByte('\n')
+		builder.WriteString("title: ")
+		builder.WriteString(strconv.Quote(metadata.Title))
+		builder.WriteByte('\n')
+		builder.WriteString("status: ")
+		builder.WriteString(strconv.Quote(string(metadata.Status)))
+		builder.WriteByte('\n')
+		builder.WriteString("worktree: ")
+		builder.WriteString(strconv.Quote(metadata.Worktree))
+		builder.WriteByte('\n')
+		builder.WriteString(fmt.Sprintf("phase_count: %d\n", metadata.PhaseCount))
+		builder.WriteString(fmt.Sprintf("completed_phase_count: %d\n", metadata.CompletedPhaseCount))
+		builder.WriteString("---\n\n")
+	}
+	builder.WriteString(planContent)
+	builder.WriteString("\n\n")
+	builder.WriteString(implementationOrderSeparator)
+	builder.WriteString("\n\n")
+	builder.WriteString(ImplementationOrderHeading)
+	builder.WriteString("\n\n")
+	builder.WriteString(implementationOrder)
+	builder.WriteByte('\n')
+	return []byte(builder.String())
+}
+
+func (d Document) withMetadata(metadata Metadata) Document {
+	copy := d
+	copy.metadata = &metadata
+	copy.rendered = renderCanonicalWithMetadata(&metadata, d.planContent, d.implementationOrder)
+	sum := sha256.Sum256(copy.rendered)
+	copy.contentID = "sha256:" + hex.EncodeToString(sum[:])
+	return copy
+}
+
+func splitMetadata(value string) (*Metadata, string, error) {
+	if !strings.HasPrefix(value, "---\n") {
+		return nil, value, nil
+	}
+	rest := value[len("---\n"):]
+	end := strings.Index(rest, "\n---\n")
+	if end < 0 {
+		return nil, "", validationError(ErrorInvalidFormat, "metadata", 1, "plan metadata frontmatter is unclosed")
+	}
+	raw := rest[:end]
+	body := strings.TrimPrefix(rest[end+len("\n---\n"):], "\n")
+	metadata, err := parseMetadata(raw)
+	if err != nil {
+		return nil, "", err
+	}
+	return &metadata, body, nil
+}
+
+func parseMetadata(raw string) (Metadata, error) {
+	var metadata Metadata
+	seen := map[string]bool{}
+	for index, line := range strings.Split(raw, "\n") {
+		lineNumber := index + 2
+		if strings.TrimSpace(line) == "" {
+			return Metadata{}, validationError(ErrorInvalidFormat, "metadata", lineNumber, "blank metadata lines are not allowed")
+		}
+		key, value, ok := strings.Cut(line, ":")
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		if !ok || key == "" || value == "" {
+			return Metadata{}, validationError(ErrorInvalidFormat, "metadata", lineNumber, "metadata entries must use key: value")
+		}
+		if seen[key] {
+			return Metadata{}, validationError(ErrorInvalidFormat, "metadata."+key, lineNumber, "duplicate metadata field")
+		}
+		seen[key] = true
+		switch key {
+		case "name":
+			parsed, err := parseQuotedMetadataString(value)
+			if err != nil {
+				return Metadata{}, validationError(ErrorInvalidFormat, "metadata.name", lineNumber, err.Error())
+			}
+			metadata.Name = parsed
+		case "title":
+			parsed, err := parseQuotedMetadataString(value)
+			if err != nil {
+				return Metadata{}, validationError(ErrorInvalidFormat, "metadata.title", lineNumber, err.Error())
+			}
+			metadata.Title = parsed
+		case "status":
+			parsed, err := parseQuotedMetadataString(value)
+			if err != nil {
+				return Metadata{}, validationError(ErrorInvalidFormat, "metadata.status", lineNumber, err.Error())
+			}
+			metadata.Status = Status(parsed)
+		case "worktree":
+			parsed, err := parseQuotedMetadataString(value)
+			if err != nil {
+				return Metadata{}, validationError(ErrorInvalidFormat, "metadata.worktree", lineNumber, err.Error())
+			}
+			metadata.Worktree = parsed
+		case "phase_count":
+			parsed, err := strconv.Atoi(value)
+			if err != nil || parsed < 0 {
+				return Metadata{}, validationError(ErrorInvalidFormat, "metadata.phase_count", lineNumber, "metadata count must be a non-negative integer")
+			}
+			metadata.PhaseCount = parsed
+		case "completed_phase_count":
+			parsed, err := strconv.Atoi(value)
+			if err != nil || parsed < 0 {
+				return Metadata{}, validationError(ErrorInvalidFormat, "metadata.completed_phase_count", lineNumber, "metadata count must be a non-negative integer")
+			}
+			metadata.CompletedPhaseCount = parsed
+		default:
+			return Metadata{}, validationError(ErrorInvalidFormat, "metadata."+key, lineNumber, "unknown metadata field")
+		}
+	}
+	for _, key := range []string{"name", "title", "status", "worktree", "phase_count", "completed_phase_count"} {
+		if !seen[key] {
+			return Metadata{}, validationError(ErrorInvalidFormat, "metadata."+key, 1, "required metadata field is missing")
+		}
+	}
+	return metadata, nil
+}
+
+func parseQuotedMetadataString(value string) (string, error) {
+	if len(value) < 2 || value[0] != '"' || value[len(value)-1] != '"' {
+		return "", errors.New("metadata string values must be quoted")
+	}
+	parsed, err := strconv.Unquote(value)
+	if err != nil {
+		return "", errors.New("invalid quoted metadata string")
+	}
+	return parsed, nil
+}
+
+func validateMetadata(metadata Metadata, document Document) error {
+	if err := ValidateName(metadata.Name); err != nil {
+		return validationError(ErrorInvalidFormat, "metadata.name", 1, err.Error())
+	}
+	if err := ValidateWorktreeID(metadata.Worktree); err != nil {
+		return validationError(ErrorInvalidFormat, "metadata.worktree", 1, err.Error())
+	}
+	if metadata.Title != document.title {
+		return validationError(ErrorInvalidFormat, "metadata.title", 1, "metadata title does not match the plan title")
+	}
+	if metadata.Status != document.status {
+		return validationError(ErrorInvalidFormat, "metadata.status", 1, "metadata status does not match checklist-derived status")
+	}
+	if metadata.PhaseCount != len(document.phases) {
+		return validationError(ErrorInvalidFormat, "metadata.phase_count", 1, "metadata phase count does not match the plan")
+	}
+	if metadata.CompletedPhaseCount != document.completedPhaseCount {
+		return validationError(ErrorInvalidFormat, "metadata.completed_phase_count", 1, "metadata completed phase count does not match the plan")
+	}
+	return nil
 }
 
 func previousNonBlankLine(lines []string, start int) int {

@@ -258,6 +258,11 @@ func (a *App) Stop() error {
 			stopErr = errors.Join(stopErr, err)
 		}
 	}
+	if a.Tools != nil && a.Tools.TempDirectories != nil {
+		if err := a.Tools.TempDirectories.CleanupAll(); err != nil {
+			stopErr = errors.Join(stopErr, err)
+		}
+	}
 	if a.BackgroundNotifications != nil {
 		a.BackgroundNotifications.Stop()
 	}

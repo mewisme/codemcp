@@ -11,6 +11,7 @@ var ErrExecutionBindingConflict = errors.New("plan execution binding conflict")
 
 type ExecutionBinding struct {
 	WorkspaceID       string `json:"workspace_id"`
+	WorktreeID        string `json:"worktree_id,omitempty"`
 	PlanName          string `json:"plan_name"`
 	BaselineContentID string `json:"baseline_content_id"`
 	CompletedPhases   int    `json:"completed_phases"`
@@ -46,7 +47,7 @@ func (m *ExecutionManager) Bind(sessionKey string, binding ExecutionBinding) (Ex
 	if err := validateExecutionBinding(binding); err != nil {
 		return ExecutionBinding{}, err
 	}
-	key := executionBindingKey(sessionKey, binding.WorkspaceID)
+	key := executionBindingKey(sessionKey, binding.WorkspaceID, binding.WorktreeID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if current, ok := m.bindings[key]; ok {
@@ -69,10 +70,14 @@ func (m *ExecutionManager) Bind(sessionKey string, binding ExecutionBinding) (Ex
 }
 
 func (m *ExecutionManager) Lookup(sessionKey, workspaceID string) (ExecutionBinding, bool) {
+	return m.LookupWorktree(sessionKey, workspaceID, "")
+}
+
+func (m *ExecutionManager) LookupWorktree(sessionKey, workspaceID, worktreeID string) (ExecutionBinding, bool) {
 	if m == nil {
 		return ExecutionBinding{}, false
 	}
-	key := executionBindingKey(strings.TrimSpace(sessionKey), strings.TrimSpace(workspaceID))
+	key := executionBindingKey(strings.TrimSpace(sessionKey), strings.TrimSpace(workspaceID), strings.TrimSpace(worktreeID))
 	if key == "" {
 		return ExecutionBinding{}, false
 	}
@@ -83,10 +88,14 @@ func (m *ExecutionManager) Lookup(sessionKey, workspaceID string) (ExecutionBind
 }
 
 func (m *ExecutionManager) Release(sessionKey, workspaceID string) bool {
+	return m.ReleaseWorktree(sessionKey, workspaceID, "")
+}
+
+func (m *ExecutionManager) ReleaseWorktree(sessionKey, workspaceID, worktreeID string) bool {
 	if m == nil {
 		return false
 	}
-	key := executionBindingKey(strings.TrimSpace(sessionKey), strings.TrimSpace(workspaceID))
+	key := executionBindingKey(strings.TrimSpace(sessionKey), strings.TrimSpace(workspaceID), strings.TrimSpace(worktreeID))
 	if key == "" {
 		return false
 	}
@@ -100,14 +109,19 @@ func (m *ExecutionManager) Release(sessionKey, workspaceID string) bool {
 }
 
 func (m *ExecutionManager) PrepareUpdate(sessionKey, workspaceID, planName, expectedContentID string, next Document) (ExecutionTransition, error) {
+	return m.PrepareUpdateWorktree(sessionKey, workspaceID, "", planName, expectedContentID, next)
+}
+
+func (m *ExecutionManager) PrepareUpdateWorktree(sessionKey, workspaceID, worktreeID, planName, expectedContentID string, next Document) (ExecutionTransition, error) {
 	if m == nil {
 		return ExecutionTransition{}, errors.New("plan execution manager is unavailable")
 	}
 	sessionKey = strings.TrimSpace(sessionKey)
 	workspaceID = strings.TrimSpace(workspaceID)
+	worktreeID = strings.TrimSpace(worktreeID)
 	planName = strings.TrimSpace(planName)
 	expectedContentID = strings.TrimSpace(expectedContentID)
-	key := executionBindingKey(sessionKey, workspaceID)
+	key := executionBindingKey(sessionKey, workspaceID, worktreeID)
 	if key == "" {
 		return ExecutionTransition{}, errors.New("plan execution session and workspace are required")
 	}
@@ -156,7 +170,7 @@ func (m *ExecutionManager) CommitUpdate(sessionKey string, transition ExecutionT
 		return errors.New("plan execution manager is unavailable")
 	}
 	sessionKey = strings.TrimSpace(sessionKey)
-	key := executionBindingKey(sessionKey, transition.binding.WorkspaceID)
+	key := executionBindingKey(sessionKey, transition.binding.WorkspaceID, transition.binding.WorktreeID)
 	if key == "" {
 		return errors.New("plan execution session is required")
 	}
@@ -175,6 +189,7 @@ func (m *ExecutionManager) CommitUpdate(sessionKey string, transition ExecutionT
 
 func normalizeExecutionBinding(binding ExecutionBinding) ExecutionBinding {
 	binding.WorkspaceID = strings.TrimSpace(binding.WorkspaceID)
+	binding.WorktreeID = strings.TrimSpace(binding.WorktreeID)
 	binding.PlanName = strings.TrimSpace(binding.PlanName)
 	binding.BaselineContentID = strings.TrimSpace(binding.BaselineContentID)
 	binding.Phase.ID = strings.TrimSpace(binding.Phase.ID)
@@ -185,6 +200,11 @@ func normalizeExecutionBinding(binding ExecutionBinding) ExecutionBinding {
 func validateExecutionBinding(binding ExecutionBinding) error {
 	if binding.WorkspaceID == "" {
 		return errors.New("plan execution workspace is required")
+	}
+	if binding.WorktreeID != "" {
+		if err := ValidateWorktreeID(binding.WorktreeID); err != nil {
+			return fmt.Errorf("plan execution worktree: %w", err)
+		}
 	}
 	if err := ValidateName(binding.PlanName); err != nil {
 		return fmt.Errorf("plan execution name: %w", err)
@@ -207,9 +227,13 @@ func validateExecutionBinding(binding ExecutionBinding) error {
 	return nil
 }
 
-func executionBindingKey(sessionKey, workspaceID string) string {
+func executionBindingKey(sessionKey, workspaceID string, worktreeIDs ...string) string {
 	if sessionKey == "" || workspaceID == "" {
 		return ""
 	}
-	return sessionKey + "\x00" + workspaceID
+	worktreeID := ""
+	if len(worktreeIDs) > 0 {
+		worktreeID = strings.TrimSpace(worktreeIDs[0])
+	}
+	return sessionKey + "\x00" + workspaceID + "\x00" + worktreeID
 }

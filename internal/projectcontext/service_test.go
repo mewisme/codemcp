@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	gitpkg "go.mewis.me/codemcp/internal/git"
 	"go.mewis.me/codemcp/internal/instructioncontext"
 	"go.mewis.me/codemcp/internal/instructionpolicy"
 	"go.mewis.me/codemcp/internal/memory"
@@ -270,7 +271,11 @@ func TestServiceBuildSurfacesBoundedPlanSummariesAndInference(t *testing.T) {
 	}
 	secret := "FULL_PLAN_BODY_SECRET"
 	writeProjectContextPlan(t, root, "zeta-plan", false, secret)
-	writeProjectContextPlan(t, root, "alpha-plan", true, "completed body")
+	doneRoot, err := plandoc.DoneDirectory(plandoc.MainWorktreeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeProjectContextPlanAt(t, filepath.Join(workspacestate.New(root).Root(), doneRoot), "alpha-plan", true, "completed body")
 
 	service := New(manager, nil)
 	service.MemoryStore = memory.NewStore(t.TempDir())
@@ -279,7 +284,7 @@ func TestServiceBuildSurfacesBoundedPlanSummariesAndInference(t *testing.T) {
 		t.Fatal(err)
 	}
 	plans := result.Summary.Plans
-	if len(plans.Summaries) != 2 || plans.Summaries[0].Name != "alpha-plan" || plans.Summaries[1].Name != "zeta-plan" {
+	if plans.View != PlanViewActive || len(plans.Summaries) != 1 || plans.Summaries[0].Name != "zeta-plan" || plans.Summaries[0].Archived {
 		t.Fatalf("plan summaries=%#v", plans.Summaries)
 	}
 	if plans.Inferred == nil || plans.Inferred.Name != "zeta-plan" || plans.NonCompletedCount != 1 || !plans.ScanComplete {
@@ -299,6 +304,14 @@ func TestServiceBuildSurfacesBoundedPlanSummariesAndInference(t *testing.T) {
 	if strings.Contains(string(encoded), secret) || strings.Contains(string(encoded), "# Persisted plan") ||
 		strings.Contains(string(encoded), "## Implementation order") {
 		t.Fatalf("project context leaked full plan body: %s", encoded)
+	}
+	doneResult, err := service.Build(context.Background(), item.ID, Options{IncludeMemory: true, IncludeSkills: true, PlanView: PlanViewDone, PlanName: "alpha-plan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived := doneResult.Summary.Plans.Selected
+	if doneResult.Summary.Plans.View != PlanViewDone || archived == nil || archived.Name != "alpha-plan" || !archived.Archived || archived.Status != plandoc.StatusCompleted {
+		t.Fatalf("archived plan summary=%#v", doneResult.Summary.Plans)
 	}
 }
 
@@ -429,7 +442,72 @@ func TestServiceBuildSurfacesCorruptPlanDiagnosticsWithoutDroppingValidPlans(t *
 	}
 }
 
+func TestServiceBuildScopesPlansToGitWorktree(t *testing.T) {
+	root := t.TempDir()
+	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
+	item, err := manager.Register(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	mustProjectContextGit(t, ctx, root, "init")
+	mustProjectContextGit(t, ctx, root, "config", "user.email", "test@example.com")
+	mustProjectContextGit(t, ctx, root, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(root, "seed.txt"), []byte("seed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustProjectContextGit(t, ctx, root, "add", "seed.txt")
+	mustProjectContextGit(t, ctx, root, "commit", "-m", "seed")
+
+	linkedRoot := filepath.Join(root, ".cm", "worktree", "feature")
+	if err := os.MkdirAll(filepath.Dir(linkedRoot), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mustProjectContextGit(t, ctx, root, "worktree", "add", "-b", "feature", linkedRoot, "HEAD")
+
+	writeProjectContextPlan(t, root, "main-plan", false, "main only")
+	linkedWorktree, err := plandoc.ResolveWorktree(ctx, root, linkedRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedScope, err := plandoc.ScopeDirectory(linkedWorktree.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeProjectContextPlanAt(t, filepath.Join(workspacestate.New(root).Root(), linkedScope), "linked-plan", false, "linked only")
+
+	service := New(manager, nil)
+	service.MemoryStore = memory.NewStore(t.TempDir())
+	mainResult, err := service.Build(ctx, item.ID, Options{IncludeMemory: true, IncludeSkills: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mainResult.Summary.Plans.WorktreeID != plandoc.MainWorktreeID ||
+		len(mainResult.Summary.Plans.Summaries) != 1 ||
+		mainResult.Summary.Plans.Summaries[0].Name != "main-plan" {
+		t.Fatalf("main plans = %#v", mainResult.Summary.Plans)
+	}
+
+	linkedResult, err := service.Build(ctx, item.ID, Options{Path: linkedRoot, IncludeMemory: true, IncludeSkills: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linkedResult.Summary.Plans.WorktreeID != linkedWorktree.ID ||
+		len(linkedResult.Summary.Plans.Summaries) != 1 ||
+		linkedResult.Summary.Plans.Summaries[0].Name != "linked-plan" {
+		t.Fatalf("linked plans = %#v", linkedResult.Summary.Plans)
+	}
+	if _, err := service.Build(ctx, item.ID, Options{Path: linkedRoot, PlanName: "main-plan", IncludeMemory: true, IncludeSkills: true}); err == nil {
+		t.Fatal("main worktree plan was selectable from linked worktree")
+	}
+}
+
 func writeProjectContextPlan(t *testing.T, root, name string, completed bool, bodyMarker string) plandoc.Document {
+	t.Helper()
+	return writeProjectContextPlanAt(t, workspacestate.New(root).PlansRoot(), name, completed, bodyMarker)
+}
+
+func writeProjectContextPlanAt(t *testing.T, plansRoot, name string, completed bool, bodyMarker string) plandoc.Document {
 	t.Helper()
 	mark := " "
 	if completed {
@@ -443,7 +521,6 @@ func writeProjectContextPlan(t *testing.T, root, name string, completed bool, bo
 	if err != nil {
 		t.Fatal(err)
 	}
-	plansRoot := workspacestate.New(root).PlansRoot()
 	if err := os.MkdirAll(plansRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -451,4 +528,12 @@ func writeProjectContextPlan(t *testing.T, root, name string, completed bool, bo
 		t.Fatal(err)
 	}
 	return document
+}
+
+func mustProjectContextGit(t *testing.T, ctx context.Context, cwd string, args ...string) {
+	t.Helper()
+	result, err := gitpkg.OrThrow(ctx, cwd, args...)
+	if err != nil {
+		t.Fatalf("git %v: %v\nstdout=%s\nstderr=%s", args, err, result.Stdout, result.Stderr)
+	}
 }

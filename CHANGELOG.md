@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added agent-owned project-local temporary directories under the workspace state tree, with explicit create/release tools plus automatic cleanup on agent completion, runtime shutdown/startup recovery, and workspace-state merge.
 - Added the Tauri v2 Desktop native shell foundation with shadcn-first React chrome, least-privilege capabilities, explicit Rust native-host boundaries, launcher-private Vite wiring, Windows WebView2 child surfaces, shared persistent browser-profile/session storage without cookie export, and deterministic native acceptance for multi-WebView bounds, resize, native visibility/focus, keyboard/IME/clipboard, shared session/persistent cookies, restart persistence, navigation/evaluation, and React-shell coexistence while preserving Rust-free Go build/test/release workflows.
 - Added the secure Rust Desktop runtime protocol client with bounded framed transport, single-use bootstrap/session handshakes, in-memory redacted credentials, isolated control and stream channels, request/callback/subscription flow control, heartbeat timeouts, bounded reconnect backoff with runtime-replacement recovery, typed safe connection-state projection to React, and shared Go/Rust wire conformance fixtures.
 - Added Desktop launcher runtime-target discovery and switching across native Windows, native Unix, and WSL environments, with launcher-local target selection, authenticated short-lived bootstrap rendezvous, canonical runtime start/retry handling, destination-first control/stream validation, subscription rebinding, workspace-scope reset, safe credential-free React target models, and target-independent OpenAI profile identity while leaving the previous Go runtime running after a switch.
@@ -31,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Changed persisted plan lifecycle so completed plans are archived per Git worktree instead of remaining in active discovery, `project_context` defaults to active plans with explicit completed-history lookup, canonical plan files carry validated human-readable metadata, and final `create_plan` updates return the archived canonical path while preserving worktree-scoped execution isolation.
 - Moved the shared React frontend package from `frontend/` to `desktop/` and split Vite into explicit Desktop, Browser Admin, and Telegram Mini App targets. The default frontend build now produces launcher-private Desktop assets, while Go build/test/run/release workflows invoke an embedded-only Admin + Mini App build and continue to require no Rust/Tauri toolchain.
 - Added Desktop to the canonical product-surface inventory as an inactive planned surface until its production adapter is available, preserving strict reachability guarantees for the existing live surfaces.
 

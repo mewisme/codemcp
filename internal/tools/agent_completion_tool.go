@@ -18,7 +18,7 @@ type AgentCompleteResult struct {
 	Created bool                   `json:"created"`
 }
 
-func RegisterAgentCompletionTool(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager) {
+func RegisterAgentCompletionTool(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, planWorktreeManagers ...*plandoc.WorktreeManager) {
 	if registry == nil {
 		return
 	}
@@ -85,9 +85,30 @@ func RegisterAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 			managedEvent = &event
 		}
 		sessionKey := planExecutionSessionKey(ctx)
+		var planWorktrees *plandoc.WorktreeManager
+		if len(planWorktreeManagers) > 0 {
+			planWorktrees = planWorktreeManagers[0]
+		}
+		worktreeID := ""
+		worktreeScoped := false
+		if planWorktrees != nil {
+			if binding, ok := planWorktrees.Lookup(sessionKey, workspaceID); ok {
+				worktreeID = binding.WorktreeID
+				worktreeScoped = true
+			}
+		}
 		if planExecutions != nil {
-			if binding, ok := planExecutions.Lookup(sessionKey, workspaceID); ok && completionStatus == agentcompletion.StatusCompleted && !binding.Closed {
+			binding, ok := planExecutions.Lookup(sessionKey, workspaceID)
+			if worktreeScoped {
+				binding, ok = planExecutions.LookupWorktree(sessionKey, workspaceID, worktreeID)
+			}
+			if ok && completionStatus == agentcompletion.StatusCompleted && !binding.Closed {
 				return Result{}, fmt.Errorf("plan %q phase %s (%s) is not persisted as completed; update the canonical plan with create_plan mode=update before agent_complete(status=completed)", binding.PlanName, binding.Phase.ID, binding.Phase.Title)
+			}
+		}
+		if tempDirectories != nil {
+			if err := tempDirectories.CleanupAgent(workspaceID, correlation.AgentID); err != nil {
+				return Result{}, fmt.Errorf("clean agent temporary directories before completion: %w", err)
 			}
 		}
 		acceptOptions := agentcompletion.AcceptOptions{}
@@ -119,7 +140,11 @@ func RegisterAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 			return Result{}, err
 		}
 		if planExecutions != nil {
-			planExecutions.Release(sessionKey, workspaceID)
+			if worktreeScoped {
+				planExecutions.ReleaseWorktree(sessionKey, workspaceID, worktreeID)
+			} else {
+				planExecutions.Release(sessionKey, workspaceID)
+			}
 		}
 		return JSONResult(AgentCompleteResult{Record: record, Created: created}), nil
 	})

@@ -24,6 +24,24 @@ const (
 
 var ErrPlanNotFound = errors.New("project context plan not found")
 
+type PlanView string
+
+const (
+	PlanViewActive PlanView = "active"
+	PlanViewDone   PlanView = "done"
+)
+
+func NormalizePlanView(value string) (PlanView, error) {
+	switch PlanView(strings.TrimSpace(value)) {
+	case "", PlanViewActive:
+		return PlanViewActive, nil
+	case PlanViewDone:
+		return PlanViewDone, nil
+	default:
+		return "", fmt.Errorf("plan_view must be %q or %q", PlanViewActive, PlanViewDone)
+	}
+}
+
 type PlanNotFoundError struct {
 	Name string
 }
@@ -41,7 +59,10 @@ type PlanPhaseSummary struct {
 
 type PlanSummary struct {
 	Name                string            `json:"name"`
+	Title               string            `json:"title"`
 	Path                string            `json:"path"`
+	Archived            bool              `json:"archived"`
+	Metadata            plandoc.Metadata  `json:"metadata"`
 	ContentID           string            `json:"content_id"`
 	Status              plandoc.Status    `json:"status"`
 	PhaseCount          int               `json:"phase_count"`
@@ -69,15 +90,35 @@ type PlanContext struct {
 	ScanComplete         bool             `json:"scan_complete"`
 	SummariesTruncated   bool             `json:"summaries_truncated"`
 	DiagnosticsTruncated bool             `json:"diagnostics_truncated"`
+	WorktreeID           string           `json:"worktree_id"`
+	View                 PlanView         `json:"view"`
 }
 
-func loadWorkspacePlans(workspaceRoot, requestedName string) (PlanContext, error) {
+func loadWorkspacePlans(workspaceRoot, requestedName string, worktree plandoc.Worktree, view PlanView) (PlanContext, error) {
 	requestedName = strings.TrimSpace(requestedName)
+	view, err := NormalizePlanView(string(view))
+	if err != nil {
+		return PlanContext{}, err
+	}
+	if strings.TrimSpace(worktree.ID) == "" {
+		worktree.ID = plandoc.MainWorktreeID
+	}
+	var scopeDir string
+	if view == PlanViewDone {
+		scopeDir, err = plandoc.DoneDirectory(worktree.ID)
+	} else {
+		scopeDir, err = plandoc.ScopeDirectory(worktree.ID)
+	}
+	if err != nil {
+		return PlanContext{}, err
+	}
 	result := PlanContext{
 		Summaries:     []PlanSummary{},
 		Diagnostics:   []PlanDiagnostic{},
 		RequestedName: requestedName,
 		ScanComplete:  true,
+		WorktreeID:    worktree.ID,
+		View:          view,
 	}
 	if requestedName != "" {
 		if err := plandoc.ValidateName(requestedName); err != nil {
@@ -85,7 +126,8 @@ func loadWorkspacePlans(workspaceRoot, requestedName string) (PlanContext, error
 		}
 	}
 
-	plansRoot := workspacestate.New(workspaceRoot).PlansRoot()
+	plansRoot := filepath.Join(workspacestate.New(workspaceRoot).Root(), scopeDir)
+	relativePlansRoot := filepath.ToSlash(filepath.Join(workspacestate.DirectoryName, scopeDir))
 	rootInfo, err := os.Lstat(plansRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		if requestedName != "" {
@@ -98,7 +140,7 @@ func loadWorkspacePlans(workspaceRoot, requestedName string) (PlanContext, error
 	}
 	if !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
 		result.ScanComplete = false
-		addPlanDiagnostic(&result, "", filepath.ToSlash(filepath.Join(workspacestate.DirectoryName, "plans")), errors.New("workspace plan state is not a real directory"))
+		addPlanDiagnostic(&result, "", relativePlansRoot, errors.New("workspace plan state is not a real directory"))
 		return result, nil
 	}
 
@@ -113,7 +155,7 @@ func loadWorkspacePlans(workspaceRoot, requestedName string) (PlanContext, error
 	}
 	if !openedRoot.IsDir() || !os.SameFile(rootInfo, openedRoot) {
 		result.ScanComplete = false
-		addPlanDiagnostic(&result, "", filepath.ToSlash(filepath.Join(workspacestate.DirectoryName, "plans")), errors.New("workspace plan state changed while opening"))
+		addPlanDiagnostic(&result, "", relativePlansRoot, errors.New("workspace plan state changed while opening"))
 		return result, nil
 	}
 	dir, err := root.Open(".")
@@ -132,7 +174,7 @@ func loadWorkspacePlans(workspaceRoot, requestedName string) (PlanContext, error
 		}
 	}
 
-	names, totalEntries, truncated, readErr := boundedPlanEntryNames(dir)
+	names, totalEntries, truncated, readErr := boundedPlanEntryNames(dir, view == PlanViewActive && worktree.IsMain(), view == PlanViewActive)
 	closeErr := dir.Close()
 	if readErr != nil {
 		return PlanContext{}, readErr
@@ -146,9 +188,16 @@ func loadWorkspacePlans(workspaceRoot, requestedName string) (PlanContext, error
 	loaded := make(map[string]PlanSummary, len(names)+1)
 	var onlyNonCompleted *PlanSummary
 	for _, filename := range names {
-		summary, err := readPlanSummary(root, filename)
+		summary, err := readPlanSummary(root, scopeDir, filename, worktree.ID, view == PlanViewDone)
 		if err != nil {
-			addPlanDiagnostic(&result, strings.TrimSuffix(filename, filepath.Ext(filename)), planRelativePath(filename), err)
+			addPlanDiagnostic(&result, strings.TrimSuffix(filename, filepath.Ext(filename)), planRelativePath(scopeDir, filename), err)
+			continue
+		}
+		if view == PlanViewActive && summary.Status == plandoc.StatusCompleted {
+			continue
+		}
+		if view == PlanViewDone && summary.Status != plandoc.StatusCompleted {
+			addPlanDiagnostic(&result, summary.Name, summary.Path, errors.New("archived plan is not completed"))
 			continue
 		}
 		loaded[filename] = summary
@@ -163,11 +212,14 @@ func loadWorkspacePlans(workspaceRoot, requestedName string) (PlanContext, error
 	if requestedName != "" {
 		summary, ok := loaded[targetFilename]
 		if !ok {
-			summary, err = readPlanSummary(root, targetFilename)
+			summary, err = readPlanSummary(root, scopeDir, targetFilename, worktree.ID, view == PlanViewDone)
 			if err != nil {
-				addPlanDiagnostic(&result, requestedName, planRelativePath(targetFilename), err)
+				addPlanDiagnostic(&result, requestedName, planRelativePath(scopeDir, targetFilename), err)
 				return result, nil
 			}
+		}
+		if (view == PlanViewActive && summary.Status == plandoc.StatusCompleted) || (view == PlanViewDone && summary.Status != plandoc.StatusCompleted) {
+			return PlanContext{}, &PlanNotFoundError{Name: requestedName}
 		}
 		result.Selected = clonePlanSummary(summary)
 		forcePlanSummary(&result, summary)
@@ -178,7 +230,7 @@ func loadWorkspacePlans(workspaceRoot, requestedName string) (PlanContext, error
 	return result, nil
 }
 
-func boundedPlanEntryNames(dir *os.File) ([]string, int, bool, error) {
+func boundedPlanEntryNames(dir *os.File, mainWorktree, activeView bool) ([]string, int, bool, error) {
 	names := make([]string, 0, MaxPlanScanCount)
 	total := 0
 	for {
@@ -187,6 +239,12 @@ func boundedPlanEntryNames(dir *os.File) ([]string, int, bool, error) {
 			return nil, total, false, err
 		}
 		for _, entry := range entries {
+			if activeView && entry.Name() == plandoc.DoneNamespace() && entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+				continue
+			}
+			if mainWorktree && entry.Name() == plandoc.WorktreeNamespace() && entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+				continue
+			}
 			total++
 			name := entry.Name()
 			if len(names) < MaxPlanScanCount {
@@ -206,7 +264,7 @@ func boundedPlanEntryNames(dir *os.File) ([]string, int, bool, error) {
 	return names, total, total > MaxPlanScanCount, nil
 }
 
-func readPlanSummary(root *os.Root, filename string) (PlanSummary, error) {
+func readPlanSummary(root *os.Root, scopeDir, filename, worktreeID string, archived bool) (PlanSummary, error) {
 	if filepath.Base(filename) != filename || filepath.Ext(filename) != ".md" {
 		return PlanSummary{}, errors.New("unsupported plan path")
 	}
@@ -251,9 +309,30 @@ func readPlanSummary(root *os.Root, filename string) (PlanSummary, error) {
 	if err != nil {
 		return PlanSummary{}, err
 	}
+	metadata, ok := document.Metadata()
+	if ok {
+		if metadata.Name != name {
+			return PlanSummary{}, errors.New("plan metadata name does not match filename")
+		}
+		if metadata.Worktree != worktreeID {
+			return PlanSummary{}, errors.New("plan metadata worktree does not match resolved worktree")
+		}
+	} else {
+		metadata = plandoc.Metadata{
+			Name:                name,
+			Title:               document.Title(),
+			Status:              document.Status(),
+			Worktree:            worktreeID,
+			PhaseCount:          document.PhaseCount(),
+			CompletedPhaseCount: document.CompletedPhaseCount(),
+		}
+	}
 	summary := PlanSummary{
 		Name:                name,
-		Path:                planRelativePath(filename),
+		Title:               document.Title(),
+		Path:                planRelativePath(scopeDir, filename),
+		Archived:            archived,
+		Metadata:            metadata,
 		ContentID:           document.ContentID(),
 		Status:              document.Status(),
 		PhaseCount:          document.PhaseCount(),
@@ -340,6 +419,6 @@ func planDiagnosticMessage(err error) string {
 	return strings.TrimSpace(err.Error())
 }
 
-func planRelativePath(filename string) string {
-	return filepath.ToSlash(filepath.Join(workspacestate.DirectoryName, "plans", filename))
+func planRelativePath(scopeDir, filename string) string {
+	return filepath.ToSlash(filepath.Join(workspacestate.DirectoryName, scopeDir, filename))
 }

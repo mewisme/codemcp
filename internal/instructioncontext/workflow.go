@@ -18,8 +18,9 @@ const (
 	guidanceSkills           = "When a skill is applicable, load body. Prefer skills/list+skills/get; else list_skills/load_skill. /plan|/create-plan=Plan Mode; /skill|/create-skill=create-skill; /rule|/create-rule=create-rule; /<skill-name>=exact, never fuzzy. No /<rule-name>. Execution: project_context plan_execution=true. raw-prompt interpretation belongs to the host agent."
 	guidanceAgentDelegation  = "When fanout_turn is exposed for project work, consult it with the exact current user prompt. /fanout optionally selects a transient Fanout strategy for the current controller/workspace; it does not execute agent work. When returned Fanout guidance is active, automatically delegate safe, meaningful independent workstreams as soon as they are available; do not wait for the user to request fanout or choose a job count. Work directly only when no useful delegation exists or runtime/backend readiness, capacity, workspace authority, security, plan, approval, lifecycle, or completion rules block it. Generic MCP Tool calls do not carry the original raw user prompt, so slash interpretation belongs to the host agent."
 	guidancePlanMode         = "Treat /plan and /create-plan as Plan Mode aliases when an exact standalone whitespace-delimited token. In Plan Mode: establish workspace; call project_context with memory enabled; inspect applicable rules and skills; audit relevant source plus persisted plan state; persist through create_plan and do not return only an unpersisted prose plan. Do not perform implementation mutations except workspace bootstrap and the final create_plan mutation; Plan Mode dominates contradictory same-request implementation wording: stop before implementation. If persistence fails, do not fall through to implementation. Normal agent_complete terminal semantics apply. Generic MCP servers cannot hard-block unrelated Tool calls because Tool requests lack the original raw user prompt; raw-prompt interpretation belongs to the host agent; first-party harnesses may map this to typed local Plan Mode."
-	guidancePlanContinuation = "When continuing a persisted plan, exact plan_name wins. Without it, infer only when exactly one non-completed plan exists; if multiple non-completed plans exist, discovery is truncated, or diagnostics exist, do not guess from recency or filesystem order. Completed plans are not inferred. Before mutations call project_context with plan_execution=true so the bound next phase targets the trusted MCP session and workspace. Then read the full canonical .cm/plans/<name>.md document before implementation and its embedded Implementation order; there is no implement_plan tool. Treat plan name as cross-session identity and content_id as revision identity. Implement only the bound next phase. After validation persist the matching embedded Ordered phases entry with create_plan mode=update and the latest expected_content_id; verify completed_phase_count and next_phase, commit when required, then call agent_complete. status=completed is rejected while incomplete; partial, blocked, or cancelled release the ephemeral binding. Never update plan progress through generic file edits."
+	guidancePlanContinuation = "Persisted plan: exact plan_name wins within the current worktree. project_context defaults active; infer only when exactly one incomplete active plan exists, else never guess. Completed plans are archived and visible only with plan_view=done. Before implementation use plan_view=active and plan_execution=true; binding is session/workspace/worktree scoped. Read the selected path and embedded Implementation order; no implement_plan. name is worktree-scoped cross-session identity and content_id is revision identity. Implement only the bound next phase. After validation create_plan mode=update with latest expected_content_id, sync Ordered phases, and verify completed_phase_count/next_phase. A fully completed update archives and returns the new canonical path. Then commit if required and agent_complete; status=completed is rejected while the bound phase is incomplete. Never edit progress or metadata through generic file tools."
 	guidanceEdit             = "Use the Tool capabilities block from project_context as a compact discovery summary for specialized tools. Prefer a relevant purpose-built tool when it materially helps, but capability discovery is guidance, not a requirement. The MCP tool schema and description are the source of truth for invocation and availability. Prefer apply_patch, edit_file, or multi_edit for file mutations; run_command remains valid for shell work in the persisted workspace cwd, and capability discovery never forbids shell equivalents."
+	guidanceTemp             = "Unnamed project-local temp: create_temp_directory => .cm/tmp/<folder-name>; release_temp_directory after use. Keep explicit destinations. agent_complete/runtime cleans leftovers."
 	guidanceBackground       = "Use start_process for long work; completion is lifecycle-driven. Do not poll process_status/process_output or Tasks to wait. Status/output are inspection/recovery; stop_process is explicit cancellation/intervention. No model continuation is proven, so return control after starting background work. Intentional in-process sleep is valid."
 	guidanceVerify           = "For non-trivial work, plan briefly, implement incrementally, and verify with relevant repository checks."
 	guidanceRewind           = "Use rewind to inspect or recover automatic file checkpoints when an edit must be reviewed or reverted."
@@ -36,13 +37,14 @@ const (
 		"5. " + guidanceSkills + "\n" +
 		"6. " + guidanceAgentDelegation + "\n" +
 		"7. " + guidanceEdit + "\n" +
-		"8. " + guidanceBackground + "\n" +
-		"9. " + guidanceVerify + "\n" +
-		"10. " + guidanceRewind + "\n" +
-		"11. " + guidanceRemember + "\n" +
-		"12. " + guidanceComplete + "\n" +
-		"13. " + guidanceMissing + "\n" +
-		"14. " + guidanceScope
+		"8. " + guidanceTemp + "\n" +
+		"9. " + guidanceBackground + "\n" +
+		"10. " + guidanceVerify + "\n" +
+		"11. " + guidanceRewind + "\n" +
+		"12. " + guidanceRemember + "\n" +
+		"13. " + guidanceComplete + "\n" +
+		"14. " + guidanceMissing + "\n" +
+		"15. " + guidanceScope
 )
 
 const PlanModeDirectiveToken = "/plan"
@@ -126,6 +128,7 @@ func CanonicalServerInstructionModel() ServerInstructionModel {
 			{ID: "plan-mode", Text: guidancePlanMode},
 			{ID: "plan-continuation", Text: guidancePlanContinuation},
 			{ID: "mutate", Text: guidanceEdit},
+			{ID: "temporary-storage", Text: guidanceTemp},
 			{ID: "background-work", Text: guidanceBackground},
 			{ID: "verify", Text: guidanceVerify},
 			{ID: "rewind", Text: guidanceRewind},
@@ -165,6 +168,7 @@ var sharedGuidanceSteps = []string{
 	guidanceSkills,
 	guidanceAgentDelegation,
 	guidanceEdit,
+	guidanceTemp,
 	guidanceBackground,
 	guidanceVerify,
 	guidanceRewind,

@@ -28,7 +28,9 @@ func newToolTestRuntime(t *testing.T) (*Runtime, string, string) {
 	registry := NewRegistry()
 	RegisterWorkspaceTools(registry, manager)
 	RegisterCore(registry, manager, checkpoints)
-	return &Runtime{Registry: registry, Workspaces: manager, Checkpoints: checkpoints}, item.ID, root
+	tempDirectories := NewTempDirectoryManager(manager)
+	RegisterTempDirectoryTools(registry, tempDirectories)
+	return &Runtime{Registry: registry, Workspaces: manager, Checkpoints: checkpoints, TempDirectories: tempDirectories}, item.ID, root
 }
 
 func callTool(t *testing.T, runtime *Runtime, name string, args map[string]any) Result {
@@ -637,7 +639,7 @@ func TestFilesystemToolCatalog(t *testing.T) {
 		"read_text_file", "read_file_base64", "write_file", "write_file_base64", "edit_file", "multi_edit",
 		"replace_regex", "apply_patch", "list_directory", "glob", "grep", "delete_file", "create_directory",
 		"delete_directory", "copy_file", "move_file", "directory_tree", "list_allowed_directories",
-		"read_files",
+		"read_files", "create_temp_directory", "release_temp_directory",
 	} {
 		if !names[name] {
 			t.Fatalf("missing tool %q", name)

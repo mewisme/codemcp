@@ -119,7 +119,7 @@ func buildMutationOwners() map[ID]MutationOwner {
 	)
 	add(MutationOwnerFilesystem,
 		FileWriteText, FileWriteBinary, FileEdit, FileMultiEdit, FileReplaceRegex, FileCopy, FileMove, FileDelete,
-		DirectoryCreate, DirectoryDelete,
+		DirectoryCreate, DirectoryDelete, TempDirectoryCreate, TempDirectoryRelease,
 	)
 	add(MutationOwnerGit, GitAdd, GitCommit, GitCheckout, GitReset, GitRestore, GitStash, GitPull, GitPush)
 	add(MutationOwnerShell, ShellReset, ShellRun)

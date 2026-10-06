@@ -74,6 +74,8 @@ func TestWorkspaceMergeReconcilesTypedStateAndDropsTransientState(t *testing.T) 
 	writeWorkspaceMergeFile(t, destinationCodegraph, `{"derived":"destination"}`)
 	writeWorkspaceMergeFile(t, filepath.Join(sourceLocal.CacheRoot(), "source.cache"), "source cache")
 	writeWorkspaceMergeFile(t, filepath.Join(destinationLocal.CacheRoot(), "destination.cache"), "destination cache")
+	writeWorkspaceMergeFile(t, filepath.Join(sourceLocal.TempRoot(), "source-tmp", "scratch.txt"), "source temp")
+	writeWorkspaceMergeFile(t, filepath.Join(destinationLocal.TempRoot(), "destination-tmp", "scratch.txt"), "destination temp")
 
 	result, err := service.Relocate(t.Context(), WorkspaceRelocateRequest{
 		ID: registered.Value.ID, Path: destination, Resolution: workspace.RelocationResolutionMerge,
@@ -95,6 +97,9 @@ func TestWorkspaceMergeReconcilesTypedStateAndDropsTransientState(t *testing.T) 
 	}
 	if _, err := os.Stat(destinationLocal.CacheRoot()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("cache state survived merge: %v", err)
+	}
+	if _, err := os.Stat(destinationLocal.TempRoot()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temp state survived merge: %v", err)
 	}
 	if _, err := os.Stat(destinationCodegraph); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("codegraph metadata survived merge: %v", err)

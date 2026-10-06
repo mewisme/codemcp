@@ -50,6 +50,7 @@ func (s Store) StateRoot() string      { return filepath.Join(s.Root(), "state")
 func (s Store) MemoryRoot() string     { return filepath.Join(s.Root(), "memory") }
 func (s Store) CheckpointRoot() string { return filepath.Join(s.Root(), "checkpoints") }
 func (s Store) CacheRoot() string      { return filepath.Join(s.Root(), "cache") }
+func (s Store) TempRoot() string       { return filepath.Join(s.Root(), "tmp") }
 func (s Store) RuntimeRoot() string    { return filepath.Join(s.Root(), "runtime") }
 func (s Store) RuntimeLockPath() string {
 	return filepath.Join(s.RuntimeRoot(), "lock")

@@ -29,6 +29,7 @@ import (
 	shellruntime "go.mewis.me/codemcp/internal/runtime/shell"
 	"go.mewis.me/codemcp/internal/upstream"
 	"go.mewis.me/codemcp/internal/workspace"
+	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
 )
 
 const (
@@ -57,6 +58,8 @@ type Runtime struct {
 	LoopGuard            *ToolLoopGuard
 	InstructionChanges   *instructioncontext.ChangeStream
 	PlanExecutions       *plandoc.ExecutionManager
+	PlanWorktrees        *plandoc.WorktreeManager
+	TempDirectories      *TempDirectoryManager
 	Semantic             *semantic.Manager
 	semanticApproval     semanticApprovalSlot
 	protocolFeatures     protocolFeatureSlot
@@ -123,6 +126,14 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 	if err != nil {
 		return nil, fmt.Errorf("load workspace runtime identity: %w", err)
 	}
+	if items, listErr := workspaces.List(); listErr == nil {
+		for _, item := range items {
+			if !item.Available() {
+				continue
+			}
+			_ = plandoc.ReconcileWorkspacePlans(workspacestate.New(item.Path).PlansRoot())
+		}
+	}
 	stateRoot := shellruntime.DefaultStateRoot()
 	executions, err := shellruntime.NewPersistentExecutionHub(filepath.Join(stateRoot, "executions.json"))
 	if err != nil {
@@ -148,7 +159,10 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 		completionHooks.Stop()
 		return nil, errors.Join(fmt.Errorf("initialize managed agent runtime: %w", err), executions.Close())
 	}
-	runtime := &Runtime{Registry: registry, Workspaces: workspaces, Checkpoints: checkpoints, Upstream: upstreams, SessionAccess: NewSessionWorkspaceAccessManager(), Agents: agents, Approvals: approval.NewManager(identity.ID), Completions: completions, CompletionHooks: completionHooks, Executions: executions, Shell: shell, Processes: processes, BackgroundDeliveries: backgroundDeliveries, LoopGuard: NewToolLoopGuard(), InstructionChanges: instructioncontext.NewChangeStream(), PlanExecutions: plandoc.NewExecutionManager(), Semantic: semantic.NewManager(semantic.ManagerOptions{}), ponytailManager: ponytail.NewManager(integrationConfig.Ponytail.Active, ponytail.Mode(integrationConfig.Ponytail.Mode)), cavemanManager: caveman.NewManager(integrationConfig.Caveman.Active, caveman.Mode(integrationConfig.Caveman.Mode)), fanoutManager: fanout.NewManager(integrationConfig.Fanout.Active, fanout.Mode(integrationConfig.Fanout.Mode))}
+	runtime := &Runtime{Registry: registry, Workspaces: workspaces, Checkpoints: checkpoints, Upstream: upstreams, SessionAccess: NewSessionWorkspaceAccessManager(), Agents: agents, Approvals: approval.NewManager(identity.ID), Completions: completions, CompletionHooks: completionHooks, Executions: executions, Shell: shell, Processes: processes, BackgroundDeliveries: backgroundDeliveries, LoopGuard: NewToolLoopGuard(), InstructionChanges: instructioncontext.NewChangeStream(), PlanExecutions: plandoc.NewExecutionManager(), PlanWorktrees: plandoc.NewWorktreeManager(), TempDirectories: NewTempDirectoryManager(workspaces), Semantic: semantic.NewManager(semantic.ManagerOptions{}), ponytailManager: ponytail.NewManager(integrationConfig.Ponytail.Active, ponytail.Mode(integrationConfig.Ponytail.Mode)), cavemanManager: caveman.NewManager(integrationConfig.Caveman.Active, caveman.Mode(integrationConfig.Caveman.Mode)), fanoutManager: fanout.NewManager(integrationConfig.Fanout.Active, fanout.Mode(integrationConfig.Fanout.Mode))}
+	if err := runtime.TempDirectories.CleanupAll(); err != nil {
+		return nil, errors.Join(fmt.Errorf("clean stale workspace temporary directories: %w", err), cleanupBootstrapRuntime(runtime))
+	}
 	runtime.SetSemanticApprovalPolicy(DefaultSemanticApprovalPolicy())
 	runtime.CodeGraphCompletion = codegraph.NewCompletionHook(func() *codegraph.Runtime {
 		return runtime.codeGraphRuntimeSnapshot()
@@ -164,12 +178,13 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 		environment = environments[0]
 	}
 	registerCoreWithManagersAndBroker(registry, workspaces, checkpoints, environment, shell, processes, backgroundDeliveries, codeGraphProjectContextProviders(runtime))
+	RegisterTempDirectoryTools(registry, runtime.TempDirectories)
 	RegisterInstructionAuthoringTools(registry, runtime)
 	RegisterPlanAuthoringTool(registry, runtime)
 	RegisterPromptTools(registry, runtime)
 	RegisterManagedAgentTools(registry, runtime)
 	RegisterAgentClaimTool(registry, runtime)
-	RegisterAgentCompletionTool(registry, runtime.Completions, runtime.PlanExecutions, runtime.Agents)
+	RegisterAgentCompletionTool(registry, runtime.Completions, runtime.PlanExecutions, runtime.Agents, runtime.TempDirectories, runtime.PlanWorktrees)
 	RegisterConfigTools(registry, runtime)
 	RegisterUpstreamTools(registry, upstreams)
 	if err := runtime.syncIntegrations(integrationConfig, false); err != nil {
@@ -196,6 +211,9 @@ func cleanupBootstrapRuntime(runtime *Runtime) error {
 		runtime.CompletionHooks.Stop()
 	}
 	var result error
+	if runtime.TempDirectories != nil {
+		result = errors.Join(result, runtime.TempDirectories.CleanupAll())
+	}
 	if runtime.Agents != nil {
 		result = errors.Join(result, runtime.Agents.Shutdown(context.Background()))
 	}

@@ -83,6 +83,7 @@ type Options struct {
 	IncludeMemory       bool
 	IncludeSkills       bool
 	PlanName            string
+	PlanView            PlanView
 	AdminEnabled        bool
 	AdminPort           int
 	BackgroundWork      instructioncontext.BackgroundWorkCapabilities
@@ -162,10 +163,6 @@ func (s *Service) Build(ctx context.Context, workspaceID string, opts Options) (
 	if err != nil {
 		return Result{}, err
 	}
-	plans, err := loadWorkspacePlans(item.Path, opts.PlanName)
-	if err != nil {
-		return Result{}, err
-	}
 	root := item.Path
 	if path := strings.TrimSpace(opts.Path); path != "" {
 		root, err = s.Workspaces.ResolvePath(item.ID, item.Path, path, true)
@@ -179,6 +176,14 @@ func (s *Service) Build(ctx context.Context, workspaceID string, opts Options) (
 		if !info.IsDir() {
 			return Result{}, errors.New("project context path must be a directory")
 		}
+	}
+	worktree, err := plandoc.ResolveWorktree(ctx, item.Path, root)
+	if err != nil {
+		return Result{}, err
+	}
+	plans, err := loadWorkspacePlans(item.Path, opts.PlanName, worktree, opts.PlanView)
+	if err != nil {
+		return Result{}, err
 	}
 	roots, err := s.Workspaces.EffectiveRoots(item.ID)
 	if err != nil {

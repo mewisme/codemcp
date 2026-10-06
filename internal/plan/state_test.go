@@ -171,6 +171,31 @@ func TestValidateWorkspaceStateRejectsOversizeDocumentBeforeParsing(t *testing.T
 	}
 }
 
+func TestValidateScopedWorkspaceStateKeepsLinkedWorktreeValidationIsolated(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "plans")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "main-plan.md"), testWorkspacePlanDocument(t, false), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const linkedID = "wt_0123456789abcdef0123456789abcdef"
+	linkedRoot := filepath.Join(root, WorktreeNamespace(), linkedID)
+	if err := os.MkdirAll(linkedRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(linkedRoot, "invalid.txt"), []byte("invalid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ValidateScopedWorkspaceState(root, true); err != nil {
+		t.Fatalf("main scoped validation leaked linked-worktree state: %v", err)
+	}
+	if err := ValidateWorkspaceState(root); err == nil {
+		t.Fatal("whole-workspace validation ignored invalid linked-worktree state")
+	}
+}
+
 func testWorkspacePlanDocument(t *testing.T, completed bool) []byte {
 	t.Helper()
 	mark := " "

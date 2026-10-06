@@ -58,19 +58,22 @@ Use the create_plan tool for canonical workspace plan authoring.
 
 - Treat Plan Mode as a planning workflow: inspect the current workspace architecture, relevant constraints, and existing implementation state before authoring or revising the plan.
 - The agent tool is workspace-scoped. Pass the registered workspace_id; global and provider-owned instruction destinations are not valid plan targets.
-- Use a canonical lowercase name containing letters, digits, and hyphens. The name is the durable semantic identity of the plan.
+- Use a canonical lowercase name containing letters, digits, and hyphens. The name is the durable semantic identity of the plan within its Git worktree; the same name may exist independently in another worktree.
 - Put the human-readable implementation plan in plan_content. Include the goal, architecture contract, ordered implementation phases, and acceptance criteria needed to execute the work safely.
 - Put the execution sequence in implementation_order. It must contain execution rules, ordering rationale, ordered phase checklists, and terminal acceptance.
 - Set mode to create for a new plan. For update, pass the current expected_content_id so stale sessions cannot overwrite newer progress.
 - Represent progress through the canonical checklist state in the document. Do not maintain a separate active-plan pointer or progress file.
+- CodeMCP materializes canonical YAML metadata for name, title, derived status, worktree, phase count, and completed phase count. Treat that metadata as a human-readable projection of canonical state; do not hand-edit or spoof it.
 - Plan Mode is planning-only: author or revise the canonical document through create_plan, then stop before implementation. Do not enable plan execution binding merely because a plan was created or edited.
-- To implement a persisted plan, select the exact plan when multiple non-completed plans exist and call project_context with plan_execution=true before implementation mutations. This binds the canonical current next phase to the trusted MCP session and workspace.
+- Plan discovery, authoring, progress, and execution binding are isolated by Git worktree. project_context resolves the worktree from an explicit path or the persisted shell cwd; do not assume a plan from main is visible in a linked worktree or vice versa.
+- project_context returns active plans by default. Use plan_view=done only when explicitly inspecting archived completed plans; archived plans are never execution targets.
+- To implement a persisted plan, select the exact plan when multiple non-completed plans exist in the current worktree and call project_context with plan_view=active and plan_execution=true before implementation mutations. This binds the canonical current next phase to the trusted MCP session, workspace, and worktree.
 - Implement exactly the bound next phase. Complete its validation before changing progress state.
-- Before agent_complete(status=completed), call create_plan mode=update with the latest expected_content_id and mark every finished task/validation item in the phase plus the matching phase under the embedded Ordered phases checklist. Verify the returned completed_phase_count and next_phase reflect exactly one phase advance.
+- Before agent_complete(status=completed), call create_plan mode=update with the latest expected_content_id and mark every finished task/validation item in the phase plus the matching phase under the embedded Ordered phases checklist. Verify the returned completed_phase_count and next_phase reflect exactly one phase advance. When the document becomes fully completed, CodeMCP archives it atomically; use the returned archived flag and path as the new canonical location.
 - If create_plan reports stale state, refresh project_context/read the latest canonical plan and retry from the newest content_id; never bypass the conflict with generic file edits.
 - If the phase ends partial, blocked, or cancelled, do not check unfinished plan items. The terminal completion releases the ephemeral execution binding so a later session can resume the same canonical next phase.
 - Use dry_run: true to validate target resolution, document structure, conflicts, and stale state without mutation when useful.
-- CodeMCP owns the canonical plan destination. Do not use generic file, patch, move, delete, or shell tools to mutate .cm/plans.
+- CodeMCP owns the canonical worktree-scoped plan destination. Do not use generic file, patch, move, delete, or shell tools to mutate canonical plan artifacts.
 
 If plan authoring fails, report the bounded authoring error and resolve the conflict or stale state explicitly. Do not bypass create_plan with an equivalent filesystem mutation.
 `

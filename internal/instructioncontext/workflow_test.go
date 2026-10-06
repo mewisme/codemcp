@@ -189,6 +189,39 @@ func TestAgentWorkflowIsStableAndNonEmpty(t *testing.T) {
 	}
 }
 
+func TestAgentWorkflowRequiresManagedProjectLocalTempStorage(t *testing.T) {
+	workflow := AgentWorkflow()
+	server := StaticServerInstructions()
+	for _, expected := range []string{
+		"create_temp_directory",
+		".cm/tmp/<folder-name>",
+		"release_temp_directory",
+		"Unnamed project-local temp",
+		"Keep explicit destinations",
+		"agent_complete/runtime cleans leftovers",
+	} {
+		if !strings.Contains(workflow, expected) {
+			t.Fatalf("workflow missing temp guidance %q: %s", expected, workflow)
+		}
+		if !strings.Contains(server, expected) {
+			t.Fatalf("server instructions missing temp guidance %q: %s", expected, server)
+		}
+	}
+	model := CanonicalServerInstructionModel()
+	count := 0
+	for _, directive := range model.Workflow {
+		if directive.ID == "temporary-storage" {
+			count++
+			if directive.Text != guidanceTemp {
+				t.Fatalf("temporary-storage directive text drifted: %q", directive.Text)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("temporary-storage directive count=%d", count)
+	}
+}
+
 func TestPlanModeDirectiveUsesStandaloneWhitespaceDelimitedToken(t *testing.T) {
 	for _, prompt := range []string{
 		"/plan",
@@ -367,29 +400,28 @@ func TestPlanContinuationGuidanceUsesDeterministicSelectionAndCanonicalProgressU
 	server := StaticServerInstructions()
 	for _, expected := range []string{
 		"exact plan_name wins",
-		"exactly one non-completed plan exists",
-		"multiple non-completed plans exist",
-		"discovery is truncated",
-		"do not guess from recency or filesystem order",
-		"Completed plans are not inferred",
+		"project_context defaults active",
+		"exactly one incomplete active plan exists",
+		"Completed plans are archived",
+		"plan_view=done",
+		"plan_view=active",
 		"plan_execution=true",
-		"trusted MCP session and workspace",
-		".cm/plans/<name>.md",
-		"read the full canonical .cm/plans/<name>.md document before implementation",
+		"session/workspace/worktree scoped",
+		"selected path",
 		"embedded Implementation order",
-		"there is no implement_plan tool",
-		"plan name as cross-session identity",
-		"content_id as revision identity",
+		"no implement_plan",
+		"worktree-scoped cross-session identity",
+		"content_id is revision identity",
 		"Implement only the bound next phase",
-		"matching embedded Ordered phases entry",
+		"sync Ordered phases",
 		"create_plan mode=update",
 		"latest expected_content_id",
 		"completed_phase_count",
 		"next_phase",
+		"fully completed update archives",
+		"new canonical path",
 		"status=completed is rejected",
-		"partial, blocked, or cancelled",
-		"release the ephemeral binding",
-		"Never update plan progress through generic file edits",
+		"Never edit progress or metadata through generic file tools",
 	} {
 		if !strings.Contains(server, expected) {
 			t.Fatalf("plan continuation guidance missing %q: %s", expected, server)

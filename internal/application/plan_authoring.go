@@ -51,6 +51,8 @@ type PlanPhaseSummary struct {
 
 type PlanAuthoringResult struct {
 	Path                string            `json:"path"`
+	WorktreeID          string            `json:"worktree_id"`
+	Archived            bool              `json:"archived"`
 	Name                string            `json:"name"`
 	ContentID           string            `json:"content_id"`
 	Status              plandoc.Status    `json:"status"`
@@ -71,7 +73,10 @@ type planAuthoringTarget struct {
 	workspaceID   string
 	workspaceRoot string
 	basePath      string
+	worktreeID    string
+	scopeRel      string
 	targetRel     string
+	doneRel       string
 }
 
 func NewPlanAuthoringService(workspaces *workspace.Manager, streams ...*instructioncontext.ChangeStream) *PlanAuthoringService {
@@ -102,8 +107,16 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 	if err != nil {
 		return PlanAuthoringResult{}, fmt.Errorf("%w: %v", ErrPlanInvalid, err)
 	}
+	worktreeID := plandoc.WorktreeIDFromContext(ctx)
+	if worktreeID == "" {
+		worktreeID = plandoc.MainWorktreeID
+	}
+	document, err = document.WithArtifactMetadata(request.Name, worktreeID)
+	if err != nil {
+		return PlanAuthoringResult{}, fmt.Errorf("%w: %v", ErrPlanInvalid, err)
+	}
 	rendered := document.Render()
-	target, err := s.resolveTarget(strings.TrimSpace(request.WorkspaceID), request.Name)
+	target, err := s.resolveTarget(strings.TrimSpace(request.WorkspaceID), request.Name, worktreeID)
 	if err != nil {
 		return PlanAuthoringResult{}, err
 	}
@@ -115,7 +128,7 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 	if err := s.revalidateTarget(target); err != nil {
 		return PlanAuthoringResult{}, err
 	}
-	if err := plandoc.ValidateWorkspaceState(filepath.Dir(result.Path)); err != nil {
+	if err := plandoc.ValidateScopedWorkspaceState(filepath.Join(target.basePath, target.scopeRel), target.worktreeID == plandoc.MainWorktreeID); err != nil {
 		return PlanAuthoringResult{}, fmt.Errorf("%w: invalid workspace plan state: %v", ErrPlanInvalid, err)
 	}
 	root, err := openStableDirectory(target.basePath, false)
@@ -124,14 +137,16 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 	}
 	defer root.Close()
 
-	plansExist, err := stableSubdirectoryExists(root, "plans")
+	scopeExists, err := stableSubdirectoryExists(root, target.scopeRel)
 	if err != nil {
 		return PlanAuthoringResult{}, err
 	}
 	currentID := ""
 	var currentDocument plandoc.Document
 	exists := false
-	if plansExist {
+	archivedExists := false
+	archivedID := ""
+	if scopeExists {
 		currentDocument, exists, err = snapshotRootPlan(root, target.targetRel)
 		if err != nil {
 			return PlanAuthoringResult{}, err
@@ -139,8 +154,20 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 		if exists {
 			currentID = currentDocument.ContentID()
 		}
+		if doneExists, doneErr := stableSubdirectoryExists(root, filepath.Dir(target.doneRel)); doneErr != nil {
+			return PlanAuthoringResult{}, doneErr
+		} else if doneExists {
+			archivedDocument, found, archiveErr := snapshotRootPlan(root, target.doneRel)
+			archivedExists, err = found, archiveErr
+			if err != nil {
+				return PlanAuthoringResult{}, err
+			}
+			if archivedExists {
+				archivedID = archivedDocument.ContentID()
+			}
+		}
 	}
-	if err := validatePlanMode(request.Mode, exists); err != nil {
+	if err := validatePlanMode(request.Mode, exists, archivedExists, strings.TrimSpace(request.ExpectedContentID), archivedID); err != nil {
 		return PlanAuthoringResult{}, fmt.Errorf("%s %q: %w", request.Mode, request.Name, err)
 	}
 	if request.Mode == PlanUpdate && currentID != strings.TrimSpace(request.ExpectedContentID) {
@@ -155,10 +182,10 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 		return result, nil
 	}
 
-	if err := ensureStableSubdirectory(root, "plans"); err != nil {
+	if err := ensureStablePlanScope(root, target.scopeRel); err != nil {
 		return PlanAuthoringResult{}, err
 	}
-	stageRel, err := stageRootFile(root, "plans", request.Name+".md", rendered, fs.FileMode(0o600))
+	stageRel, err := stageRootFile(root, target.scopeRel, request.Name+".md", rendered, fs.FileMode(0o600))
 	if err != nil {
 		return PlanAuthoringResult{}, err
 	}
@@ -169,17 +196,24 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 	if err := s.revalidateTarget(target); err != nil {
 		return PlanAuthoringResult{}, err
 	}
-	if err := ensureStableSubdirectory(root, "plans"); err != nil {
+	if err := ensureStablePlanScope(root, target.scopeRel); err != nil {
 		return PlanAuthoringResult{}, err
 	}
 
 	if request.Mode == PlanCreate {
-		if _, err := root.Lstat(target.targetRel); err == nil {
+		activationRel := target.targetRel
+		if document.Status() == plandoc.StatusCompleted {
+			if err := ensureStablePlanScope(root, filepath.Dir(target.doneRel)); err != nil {
+				return PlanAuthoringResult{}, err
+			}
+			activationRel = target.doneRel
+		}
+		if _, err := root.Lstat(activationRel); err == nil {
 			return PlanAuthoringResult{}, fmt.Errorf("%w: create %q target already exists", ErrPlanConflict, request.Name)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return PlanAuthoringResult{}, err
 		}
-		if err := root.Link(stageRel, target.targetRel); err != nil {
+		if err := root.Link(stageRel, activationRel); err != nil {
 			if errors.Is(err, fs.ErrExist) {
 				return PlanAuthoringResult{}, fmt.Errorf("%w: create %q target already exists", ErrPlanConflict, request.Name)
 			}
@@ -188,7 +222,7 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 		if err := root.Remove(stageRel); err != nil {
 			return PlanAuthoringResult{}, fmt.Errorf("remove staged plan %q: %w", request.Name, err)
 		}
-	} else if err := s.activateUpdate(root, target, strings.TrimSpace(request.ExpectedContentID), stageRel); err != nil {
+	} else if err := s.activateUpdate(root, target, strings.TrimSpace(request.ExpectedContentID), stageRel, document.Status() == plandoc.StatusCompleted); err != nil {
 		return PlanAuthoringResult{}, err
 	}
 
@@ -201,7 +235,7 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 	return result, nil
 }
 
-func (s *PlanAuthoringService) resolveTarget(workspaceID, name string) (planAuthoringTarget, error) {
+func (s *PlanAuthoringService) resolveTarget(workspaceID, name, worktreeID string) (planAuthoringTarget, error) {
 	if workspaceID == "" {
 		return planAuthoringTarget{}, fmt.Errorf("%w: workspace id is required", ErrPlanInvalid)
 	}
@@ -223,9 +257,17 @@ func (s *PlanAuthoringService) resolveTarget(workspaceID, name string) (planAuth
 	if identity.ID != item.ID {
 		return planAuthoringTarget{}, fmt.Errorf("%w: workspace local state identity mismatch", ErrPlanStale)
 	}
+	scopeRel, err := plandoc.ScopeDirectory(worktreeID)
+	if err != nil {
+		return planAuthoringTarget{}, fmt.Errorf("%w: %v", ErrPlanInvalid, err)
+	}
+	doneDir, err := plandoc.DoneDirectory(worktreeID)
+	if err != nil {
+		return planAuthoringTarget{}, fmt.Errorf("%w: %v", ErrPlanInvalid, err)
+	}
 	return planAuthoringTarget{
 		workspaceID: item.ID, workspaceRoot: item.Path, basePath: store.Root(),
-		targetRel: filepath.Join("plans", name+".md"),
+		worktreeID: worktreeID, scopeRel: scopeRel, targetRel: filepath.Join(scopeRel, name+".md"), doneRel: filepath.Join(doneDir, name+".md"),
 	}, nil
 }
 
@@ -251,8 +293,8 @@ func (s *PlanAuthoringService) revalidateTarget(target planAuthoringTarget) erro
 	return nil
 }
 
-func (s *PlanAuthoringService) activateUpdate(root *os.Root, target planAuthoringTarget, expectedID, stageRel string) error {
-	backupRel, err := uniqueArtifactPath("plans", filepath.Base(target.targetRel), "backup")
+func (s *PlanAuthoringService) activateUpdate(root *os.Root, target planAuthoringTarget, expectedID, stageRel string, archive bool) error {
+	backupRel, err := uniqueArtifactPath(target.scopeRel, filepath.Base(target.targetRel), "backup")
 	if err != nil {
 		return err
 	}
@@ -281,11 +323,41 @@ func (s *PlanAuthoringService) activateUpdate(root *os.Root, target planAuthorin
 	if err := s.revalidateTarget(target); err != nil {
 		return restore(err)
 	}
-	if err := root.Rename(stageRel, target.targetRel); err != nil {
+	if archive {
+		if err := ensureStablePlanScope(root, filepath.Dir(target.doneRel)); err != nil {
+			return restore(err)
+		}
+	}
+	activationRel := target.targetRel
+	if archive {
+		activationRel = target.doneRel
+		if _, err := root.Lstat(activationRel); err == nil {
+			return restore(fmt.Errorf("%w: completed plan archive already exists", ErrPlanConflict))
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return restore(err)
+		}
+		if err := root.Link(stageRel, activationRel); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return restore(fmt.Errorf("%w: completed plan archive already exists", ErrPlanConflict))
+			}
+			return restore(fmt.Errorf("activate completed plan archive: %w", err))
+		}
+		if err := root.Remove(backupRel); err != nil {
+			removeErr := root.Remove(activationRel)
+			restoreErr := root.Rename(backupRel, target.targetRel)
+			return errors.Join(
+				fmt.Errorf("remove previous plan artifact backup: %w", err),
+				wrapOptionalError("remove completed plan archive during rollback", removeErr),
+				wrapOptionalError("restore previous plan artifact", restoreErr),
+			)
+		}
+		return nil
+	}
+	if err := root.Rename(stageRel, activationRel); err != nil {
 		return restore(fmt.Errorf("activate plan update: %w", err))
 	}
 	if err := root.Remove(backupRel); err != nil {
-		rollbackErr := root.Rename(target.targetRel, stageRel)
+		rollbackErr := root.Rename(activationRel, stageRel)
 		if rollbackErr == nil {
 			rollbackErr = root.Rename(backupRel, target.targetRel)
 		}
@@ -293,6 +365,31 @@ func (s *PlanAuthoringService) activateUpdate(root *os.Root, target planAuthorin
 			return errors.Join(fmt.Errorf("remove previous plan artifact backup: %w", err), fmt.Errorf("restore previous plan artifact: %w", rollbackErr))
 		}
 		return fmt.Errorf("remove previous plan artifact backup: %w", err)
+	}
+	return nil
+}
+
+func wrapOptionalError(message string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", message, err)
+}
+
+func ensureStablePlanScope(root *os.Root, scopeRel string) error {
+	clean := filepath.Clean(scopeRel)
+	if clean == "." || clean == "" || filepath.IsAbs(clean) {
+		return errors.New("invalid plan scope")
+	}
+	current := ""
+	for _, part := range strings.Split(filepath.ToSlash(clean), "/") {
+		if part == "" || part == "." || part == ".." {
+			return errors.New("invalid plan scope")
+		}
+		current = filepath.Join(current, part)
+		if err := ensureStableSubdirectory(root, current); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -374,10 +471,17 @@ func snapshotRootPlan(root *os.Root, relative string) (plandoc.Document, bool, e
 	return document, true, nil
 }
 
-func validatePlanMode(mode PlanAuthoringMode, exists bool) error {
+func validatePlanMode(mode PlanAuthoringMode, exists, archivedExists bool, expectedID, archivedID string) error {
 	switch {
-	case mode == PlanCreate && exists:
+	case mode == PlanCreate && (exists || archivedExists):
 		return fmt.Errorf("%w: target already exists", ErrPlanConflict)
+	case mode == PlanUpdate && archivedExists && exists:
+		return fmt.Errorf("%w: active and archived plan identities collide", ErrPlanConflict)
+	case mode == PlanUpdate && archivedExists && !exists:
+		if strings.TrimSpace(expectedID) != strings.TrimSpace(archivedID) {
+			return fmt.Errorf("%w: plan was completed and archived by another writer", ErrPlanStale)
+		}
+		return fmt.Errorf("%w: completed plan is archived and immutable", ErrPlanConflict)
 	case mode == PlanUpdate && !exists:
 		return fmt.Errorf("%w: target does not exist", ErrPlanNotFound)
 	default:
@@ -386,8 +490,13 @@ func validatePlanMode(mode PlanAuthoringMode, exists bool) error {
 }
 
 func planAuthoringResult(target planAuthoringTarget, name string, document plandoc.Document, dryRun bool) PlanAuthoringResult {
+	path := target.targetRel
+	archived := document.Status() == plandoc.StatusCompleted
+	if archived {
+		path = target.doneRel
+	}
 	result := PlanAuthoringResult{
-		Path: filepath.Join(target.basePath, target.targetRel), Name: name, ContentID: document.ContentID(),
+		Path: filepath.Join(target.basePath, path), WorktreeID: target.worktreeID, Archived: archived, Name: name, ContentID: document.ContentID(),
 		Status: document.Status(), PhaseCount: document.PhaseCount(), CompletedPhaseCount: document.CompletedPhaseCount(), DryRun: dryRun,
 	}
 	if next, ok := document.NextPhase(); ok {

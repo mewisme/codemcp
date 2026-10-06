@@ -90,6 +90,58 @@ The model must exist before the service consumes it.
 	}
 }
 
+func TestArtifactMetadataIsCanonicalHumanReadableProjection(t *testing.T) {
+	planContent, order := lifecycleFixture(false, false, false)
+	document, err := ParseParts(planContent, order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err = document.WithArtifactMetadata("lifecycle-plan", MainWorktreeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered := document.Render()
+	for _, expected := range []string{
+		"---\n",
+		"name: \"lifecycle-plan\"",
+		"title: \"Lifecycle plan\"",
+		"status: \"pending\"",
+		"worktree: \"main\"",
+		"phase_count: 2",
+		"completed_phase_count: 0",
+	} {
+		if !bytes.Contains(rendered, []byte(expected)) {
+			t.Fatalf("metadata render missing %q:\n%s", expected, rendered)
+		}
+	}
+	reparsed, err := Parse(rendered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, ok := reparsed.Metadata()
+	if !ok || metadata.Name != "lifecycle-plan" || metadata.Title != "Lifecycle plan" || metadata.Status != StatusPending || metadata.Worktree != MainWorktreeID || metadata.PhaseCount != 2 || metadata.CompletedPhaseCount != 0 {
+		t.Fatalf("metadata=%#v ok=%v", metadata, ok)
+	}
+	if reparsed.ContentID() != document.ContentID() || !bytes.Equal(reparsed.Render(), rendered) {
+		t.Fatal("metadata parse/render is not canonical")
+	}
+
+	spoofed := bytes.Replace(rendered, []byte("status: \"pending\""), []byte("status: \"completed\""), 1)
+	_, err = Parse(spoofed)
+	assertErrorCode(t, err, ErrorInvalidFormat)
+	if err == nil || !strings.Contains(err.Error(), "metadata.status") {
+		t.Fatalf("spoofed metadata error=%v", err)
+	}
+
+	legacy, err := Parse(renderCanonical(document.PlanContent(), document.ImplementationOrder()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := legacy.Metadata(); ok {
+		t.Fatal("legacy document unexpectedly acquired persisted metadata while parsing")
+	}
+}
+
 func TestParsePartsLifecycleStatesNeedNoExternalState(t *testing.T) {
 	tests := []struct {
 		name           string

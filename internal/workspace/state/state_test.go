@@ -50,7 +50,7 @@ func TestLayoutPathsStayUnderWorkspaceLocalRootWithoutEagerCreation(t *testing.T
 	store := New(workspaceRoot)
 	paths := []string{
 		store.IdentityPath(), store.ConfigPath(), store.StateRoot(), store.MemoryRoot(),
-		store.CheckpointRoot(), store.CacheRoot(), store.RuntimeRoot(), store.RuntimeLockPath(),
+		store.CheckpointRoot(), store.CacheRoot(), store.TempRoot(), store.RuntimeRoot(), store.RuntimeLockPath(),
 		store.RulesRoot(), store.SkillsRoot(), store.PromptRoot(), store.PlansRoot(),
 	}
 	for _, path := range paths {

@@ -111,14 +111,29 @@ func TestPlanAuthoringCreateUpdateDryRunAndBoundedResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.Status != plandoc.StatusCompleted || updated.CompletedPhaseCount != 1 || updated.NextPhase != nil {
+	if updated.Status != plandoc.StatusCompleted || updated.CompletedPhaseCount != 1 || updated.NextPhase != nil || !updated.Archived {
 		t.Fatalf("updated=%#v", updated)
+	}
+	if _, err := os.Stat(created.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("completed plan remained active: %v", err)
+	}
+	archivedData, err := os.ReadFile(updated.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archivedDocument, err := plandoc.Parse(archivedData)
+	if err != nil || archivedDocument.ContentID() != updated.ContentID {
+		t.Fatalf("archived document id=%q result=%q err=%v", archivedDocument.ContentID(), updated.ContentID, err)
+	}
+	metadata, ok := archivedDocument.Metadata()
+	if !ok || metadata.Name != "oauth-redesign" || metadata.Status != plandoc.StatusCompleted || metadata.Worktree != plandoc.MainWorktreeID || metadata.CompletedPhaseCount != 1 {
+		t.Fatalf("archived metadata=%#v ok=%v", metadata, ok)
 	}
 	if _, err := service.Write(t.Context(), PlanAuthoringRequest{
 		WorkspaceID: item.ID, Mode: PlanUpdate, Name: "oauth-redesign",
 		PlanContent: planBody, ImplementationOrder: orderBody,
 		ExpectedContentID: updated.ContentID, DryRun: true,
-	}); err == nil || !errors.Is(err, ErrPlanInvalid) {
+	}); err == nil || !errors.Is(err, ErrPlanConflict) {
 		t.Fatalf("completed plan regression error=%v", err)
 	}
 	encoded, err := json.Marshal(updated)
@@ -128,6 +143,68 @@ func TestPlanAuthoringCreateUpdateDryRunAndBoundedResult(t *testing.T) {
 	if bytes.Contains(encoded, []byte("Implementation order")) || bytes.Contains(encoded, []byte("Persist the state")) ||
 		bytes.Contains(encoded, []byte("plan_content")) || bytes.Contains(encoded, []byte("implementation_order")) {
 		t.Fatalf("result leaked plan body: %s", encoded)
+	}
+}
+
+func TestPlanAuthoringScopesSameNameAndProgressByWorktree(t *testing.T) {
+	service, _, item := newPlanAuthoringHarness(t)
+	planBody, orderBody := planAuthoringFixture(false)
+	const linkedWorktreeID = "wt_0123456789abcdef0123456789abcdef"
+
+	mainCreated, err := service.Write(t.Context(), PlanAuthoringRequest{
+		WorkspaceID: item.ID, Mode: PlanCreate, Name: "shared-plan",
+		PlanContent: planBody, ImplementationOrder: orderBody,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedContext := plandoc.WithWorktreeID(t.Context(), linkedWorktreeID)
+	linkedCreated, err := service.Write(linkedContext, PlanAuthoringRequest{
+		WorkspaceID: item.ID, Mode: PlanCreate, Name: "shared-plan",
+		PlanContent: planBody, ImplementationOrder: orderBody,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedScope, err := plandoc.ScopeDirectory(linkedWorktreeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMainPath := filepath.Join(workspacestate.New(item.Path).Root(), "plans", "shared-plan.md")
+	wantLinkedPath := filepath.Join(workspacestate.New(item.Path).Root(), linkedScope, "shared-plan.md")
+	if mainCreated.Path != wantMainPath || linkedCreated.Path != wantLinkedPath {
+		t.Fatalf("paths main=%q linked=%q, want main=%q linked=%q", mainCreated.Path, linkedCreated.Path, wantMainPath, wantLinkedPath)
+	}
+	if mainCreated.WorktreeID != plandoc.MainWorktreeID || linkedCreated.WorktreeID != linkedWorktreeID {
+		t.Fatalf("worktree ids main=%q linked=%q", mainCreated.WorktreeID, linkedCreated.WorktreeID)
+	}
+
+	completedPlan, completedOrder := planAuthoringFixture(true)
+	linkedUpdated, err := service.Write(linkedContext, PlanAuthoringRequest{
+		WorkspaceID: item.ID, Mode: PlanUpdate, Name: "shared-plan",
+		PlanContent: completedPlan, ImplementationOrder: completedOrder,
+		ExpectedContentID: linkedCreated.ContentID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linkedUpdated.Status != plandoc.StatusCompleted || !linkedUpdated.Archived {
+		t.Fatalf("linked update status = %q", linkedUpdated.Status)
+	}
+	if _, err := os.Stat(wantLinkedPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("linked completed plan remained active: %v", err)
+	}
+
+	mainData, err := os.ReadFile(mainCreated.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainDocument, err := plandoc.Parse(mainData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mainDocument.ContentID() != mainCreated.ContentID || mainDocument.Status() != plandoc.StatusPending {
+		t.Fatalf("linked progress changed main plan: id=%q status=%q", mainDocument.ContentID(), mainDocument.Status())
 	}
 }
 
@@ -386,7 +463,7 @@ func TestPlanAuthoringConcurrentUpdateHasExactlyOneStaleWriter(t *testing.T) {
 	if successes != 1 || stale != 1 {
 		t.Fatalf("racing update outcomes success=%d stale=%d", successes, stale)
 	}
-	data, err := os.ReadFile(created.Path)
+	data, err := os.ReadFile(winner.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +471,7 @@ func TestPlanAuthoringConcurrentUpdateHasExactlyOneStaleWriter(t *testing.T) {
 	if err != nil || document.ContentID() != winner.ContentID {
 		t.Fatalf("winning document id=%q want=%q err=%v", document.ContentID(), winner.ContentID, err)
 	}
-	assertPlanDirectoryEntries(t, filepath.Dir(created.Path), "racing-update.md")
+	assertPlanDirectoryEntries(t, filepath.Dir(winner.Path), "racing-update.md")
 	subscription, snapshot := changes.Subscribe(10)
 	changes.Unsubscribe(subscription)
 	if len(snapshot.Events) != 1 || snapshot.Events[0].Name != "racing-update" || snapshot.Events[0].Operation != "update" {

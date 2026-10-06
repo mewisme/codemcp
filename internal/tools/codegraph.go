@@ -18,6 +18,16 @@ func codeGraphProjectContextProviders(runtime *Runtime) ProjectContextProviders 
 	if runtime != nil {
 		providers.Semantic = runtime.Semantic
 		providers.PlanExecutions = runtime.PlanExecutions
+		providers.PlanWorktrees = runtime.PlanWorktrees
+		if runtime.Shell != nil {
+			providers.WorkspaceCWD = func(workspaceID string) (string, error) {
+				status, err := runtime.Shell.Status(workspaceID)
+				if err != nil {
+					return "", err
+				}
+				return status.CWD, nil
+			}
+		}
 	}
 	return providers
 }
