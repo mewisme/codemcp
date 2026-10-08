@@ -1,7 +1,14 @@
 import { useState } from "react"
-import { Check, ChevronLeft, ChevronRight, RotateCcw, Save, ShieldCheck } from "lucide-react"
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+} from "lucide-react"
 
-import { CanonicalSettingInput } from "@/components/canonical-setting-input"
+import { CanonicalSettingInput } from "@/components/settings/canonical-setting-input"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -50,10 +57,14 @@ export function ConfigScopeStep({
   deferred?: boolean
 }) {
   const scoped = settingsForStep(settings, step)
-  const groups = Array.from(new Set(scoped.map((item) => configGroup(item.Spec.Key))))
+  const groups = Array.from(
+    new Set(scoped.map((item) => configGroup(item.Spec.Key)))
+  )
   const [page, setPage] = useState(0)
   const activePage = Math.min(page, Math.max(0, groups.length - 1))
-  const visible = scoped.filter((item) => configGroup(item.Spec.Key) === groups[activePage])
+  const visible = scoped.filter(
+    (item) => configGroup(item.Spec.Key) === groups[activePage]
+  )
 
   if (loading) {
     return (
@@ -84,23 +95,45 @@ export function ConfigScopeStep({
             <CardTitle>{scopeTitle(step)} configuration</CardTitle>
             <CardDescription>
               Every canonical key in this scope is derived from backend
-              FieldSpec metadata. {deferred
+              FieldSpec metadata.{" "}
+              {deferred
                 ? "Stage changes here; they are applied only after you confirm setup."
                 : "Defaults may be kept unchanged."}
             </CardDescription>
           </div>
-          <Badge variant="outline">{scoped.length} keys · {groups.length} groups</Badge>
+          <Badge variant="outline">
+            {scoped.length} keys · {groups.length} groups
+          </Badge>
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
         {groups.length > 1 ? (
           <div className="flex flex-wrap items-center gap-2 border-b pb-3">
-            <Button size="icon-sm" variant="outline" aria-label="Previous config group" disabled={activePage === 0} onClick={() => setPage(activePage - 1)}><ChevronLeft /></Button>
+            <Button
+              size="icon-sm"
+              variant="outline"
+              aria-label="Previous config group"
+              disabled={activePage === 0}
+              onClick={() => setPage(activePage - 1)}
+            >
+              <ChevronLeft />
+            </Button>
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium">{groups[activePage]}</div>
-              <div className="text-xs text-muted-foreground">Group {activePage + 1} of {groups.length} · {visible.length} keys</div>
+              <div className="text-xs text-muted-foreground">
+                Group {activePage + 1} of {groups.length} · {visible.length}{" "}
+                keys
+              </div>
             </div>
-            <Button size="icon-sm" variant="outline" aria-label="Next config group" disabled={activePage === groups.length - 1} onClick={() => setPage(activePage + 1)}><ChevronRight /></Button>
+            <Button
+              size="icon-sm"
+              variant="outline"
+              aria-label="Next config group"
+              disabled={activePage === groups.length - 1}
+              onClick={() => setPage(activePage + 1)}
+            >
+              <ChevronRight />
+            </Button>
           </div>
         ) : null}
         {scoped.length ? (
@@ -152,7 +185,9 @@ function ConfigSettingEditor({
   pending?: { value: string; action: string }
 }) {
   const { Spec: spec } = item
-  const [value, setValue] = useState(spec.Secret ? "" : pending?.value ?? item.Value)
+  const [value, setValue] = useState(
+    spec.Secret ? "" : (pending?.value ?? item.Value)
+  )
 
   const dynamic = Boolean(spec.Selector)
   const derived = Boolean(spec.Derived || spec.ValueRole === "derived")

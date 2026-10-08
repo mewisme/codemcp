@@ -152,9 +152,11 @@ export function requiredSetupProgress(inventory: SetupInventory | null) {
 // cannot be trusted as an installation destination.
 export function canReviewRuntimeSetup(target?: RuntimeTargetView) {
   if (!target || target.ownership_conflict) return false
-  return target.state === "missing" ||
+  return (
+    target.state === "missing" ||
     target.state === "stopped" ||
     target.state === "ready"
+  )
 }
 
 export function chooseInitialTarget(

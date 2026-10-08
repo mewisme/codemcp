@@ -15,7 +15,8 @@ declare global {
 
 const input = document.querySelector<HTMLTextAreaElement>("[data-probe-input]")!
 const output = document.querySelector<HTMLOutputElement>("[data-probe-events]")!
-const surface = new URLSearchParams(window.location.search).get("surface") ?? "surface"
+const surface =
+  new URLSearchParams(window.location.search).get("surface") ?? "surface"
 
 document.documentElement.dataset.surface = surface
 input.setAttribute("aria-label", surface + " input")

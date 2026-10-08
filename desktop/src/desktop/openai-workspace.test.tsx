@@ -46,8 +46,12 @@ describe("Desktop native OpenAI child binding", () => {
       surface_id: "surface_primary",
       owner: "launcher_primary",
     }
-    expect(projectOpenAIChildren([first, second], [primary], {}, [])).toEqual([])
-    expect(projectOpenAIChildren([first, second], [firstSurface], {}, [])).toEqual([
+    expect(projectOpenAIChildren([first, second], [primary], {}, [])).toEqual(
+      []
+    )
+    expect(
+      projectOpenAIChildren([first, second], [firstSurface], {}, [])
+    ).toEqual([
       { agent: first, surfaceId: firstSurface.surface_id, live: true },
     ])
   })
@@ -58,18 +62,27 @@ describe("Desktop native OpenAI child binding", () => {
       { agent: second, surfaceId: "surface_previous", live: false },
     ])
     expect(projectOpenAIChildren([], [], known, [])).toEqual([])
-    expect(projectOpenAIChildren([second], [{
-      ...firstSurface,
-      agent_id: second.id,
-      surface_id: "surface_previous",
-      state: "released",
-    }], {}, [])).toEqual([
-      { agent: second, surfaceId: "surface_previous", live: false },
-    ])
+    expect(
+      projectOpenAIChildren(
+        [second],
+        [
+          {
+            ...firstSurface,
+            agent_id: second.id,
+            surface_id: "surface_previous",
+            state: "released",
+          },
+        ],
+        {},
+        []
+      )
+    ).toEqual([{ agent: second, surfaceId: "surface_previous", live: false }])
   })
 
   it("hiding tabs is presentation-only and never creates or cancels a managed agent", () => {
-    expect(projectOpenAIChildren([first], [firstSurface], {}, [first.id])).toEqual([])
+    expect(
+      projectOpenAIChildren([first], [firstSurface], {}, [first.id])
+    ).toEqual([])
   })
 
   it("renders a real child in the resizable fanout and routes Cancel to Go", async () => {
@@ -79,13 +92,16 @@ describe("Desktop native OpenAI child binding", () => {
       connection_generation: 1,
       synchronized: true,
       agents: [first],
-      surfaces: [{
-        surface_id: "surface_primary",
-        owner: "launcher_primary",
-        agent_id: "",
-        workspace_id: "",
-        state: "acquired",
-      }, firstSurface],
+      surfaces: [
+        {
+          surface_id: "surface_primary",
+          owner: "launcher_primary",
+          agent_id: "",
+          workspace_id: "",
+          state: "acquired",
+        },
+        firstSurface,
+      ],
     })
     const user = userEvent.setup()
     render(
@@ -103,15 +119,21 @@ describe("Desktop native OpenAI child binding", () => {
     )
     await screen.findByText("1 managed agents")
     expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
-      "data-native-surface", "surface_primary"
+      "data-native-surface",
+      "surface_primary"
     )
-    expect(screen.getByLabelText("Managed agent " + first.id + " surface")).toHaveAttribute(
-      "data-native-surface", firstSurface.surface_id
+    expect(
+      screen.getByLabelText("Managed agent " + first.id + " surface")
+    ).toHaveAttribute("data-native-surface", firstSurface.surface_id)
+    await user.click(
+      screen.getByRole("button", { name: "Cancel selected agent" })
     )
-    await user.click(screen.getByRole("button", { name: "Cancel selected agent" }))
-    await waitFor(() => expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
-      "managed-agent.cancel", { agent_id: first.id }
-    ))
+    await waitFor(() =>
+      expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
+        "managed-agent.cancel",
+        { agent_id: first.id }
+      )
+    )
   })
 
   it("switches two real child WebSurfaces without creating or cancelling executions", async () => {
@@ -145,10 +167,13 @@ describe("Desktop native OpenAI child binding", () => {
     )
     await screen.findByText("2 managed agents")
     await user.click(screen.getByRole("tab", { name: /543210/ }))
-    expect(screen.getByRole("tab", { name: /543210/ })).toHaveAttribute("aria-selected", "true")
-    expect(await screen.findByLabelText("Managed agent " + second.id + " surface")).toHaveAttribute(
-      "data-native-surface", other.surface_id
+    expect(screen.getByRole("tab", { name: /543210/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
     )
+    expect(
+      await screen.findByLabelText("Managed agent " + second.id + " surface")
+    ).toHaveAttribute("data-native-surface", other.surface_id)
     expect(vi.mocked(invokeDesktopRuntimeOperation)).not.toHaveBeenCalled()
   })
 })

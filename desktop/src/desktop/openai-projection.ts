@@ -21,7 +21,11 @@ export function projectOpenAIChildren(
     }
   }
   return agents
-    .filter((agent) => (association.has(agent.id) || known[agent.id]) && !hidden.includes(agent.id))
+    .filter(
+      (agent) =>
+        (association.has(agent.id) || known[agent.id]) &&
+        !hidden.includes(agent.id)
+    )
     .map((agent) => ({
       agent,
       surfaceId: association.get(agent.id)?.surfaceId ?? known[agent.id],

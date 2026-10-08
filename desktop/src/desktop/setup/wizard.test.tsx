@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
-import { ThemeProvider } from "@/components/theme-provider"
+import { ThemeProvider } from "@/components/layout/theme-provider"
 import type { SettingResult } from "@/lib/api"
 
 import type {
@@ -49,7 +49,9 @@ describe("DesktopSetupWizard", () => {
       renderWizard(client, vi.fn())
       await screen.findByText("Choose a runtime target")
       expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled()
-      expect(screen.getByText(new RegExp("Diagnostics: " + diagnostic))).toBeInTheDocument()
+      expect(
+        screen.getByText(new RegExp("Diagnostics: " + diagnostic))
+      ).toBeInTheDocument()
       expect(client.onboarding.last_step).toBe("welcome")
     }
   )
@@ -57,7 +59,9 @@ describe("DesktopSetupWizard", () => {
   it("allows missing and stopped runtime targets to stage setup before Apply", async () => {
     for (const state of ["missing", "stopped"] as const) {
       const client = fixtureClient({
-        kind: "wsl", platform: "linux", distribution: "Ubuntu-24.04",
+        kind: "wsl",
+        platform: "linux",
+        distribution: "Ubuntu-24.04",
         targetState: state,
       })
       const user = userEvent.setup()
@@ -72,8 +76,11 @@ describe("DesktopSetupWizard", () => {
 
   it("blocks a runtime ownership conflict even when state is ready", async () => {
     const client = fixtureClient({
-      kind: "wsl", platform: "linux", distribution: "Ubuntu-24.04",
-      coreReady: true, ownershipConflict: true,
+      kind: "wsl",
+      platform: "linux",
+      distribution: "Ubuntu-24.04",
+      coreReady: true,
+      ownershipConflict: true,
     })
     renderWizard(client, vi.fn())
     await screen.findByText("Choose a runtime target")
@@ -92,7 +99,9 @@ describe("DesktopSetupWizard", () => {
     renderWizard(client, onComplete)
     await screen.findByText("Choose a runtime target")
     expect(screen.getByText("0%")).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Back" })
+    ).not.toBeInTheDocument()
     await clickContinue(user)
     expect(await screen.findByText("System target")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument()
@@ -106,7 +115,9 @@ describe("DesktopSetupWizard", () => {
 
     expect(await screen.findByText("CodeMCP runtime")).toBeInTheDocument()
     expect(await screen.findByText("MCP HTTP port")).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: /^Set up$/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /^Set up$/i })
+    ).not.toBeInTheDocument()
     expect(client.executeCalls).toHaveLength(0)
     await user.clear(screen.getByRole("textbox"))
     await user.type(screen.getByRole("textbox"), "40125")
@@ -128,16 +139,18 @@ describe("DesktopSetupWizard", () => {
     expect(await screen.findByText("Secure tunnel")).toBeInTheDocument()
     await clickContinue(user)
 
-    expect(
-      await screen.findByText("Desktop preferences")
-    ).toBeInTheDocument()
+    expect(await screen.findByText("Desktop preferences")).toBeInTheDocument()
     expect(client.executeCalls).toHaveLength(0)
     expect(client.setCalls).toHaveLength(0)
     await user.click(screen.getByRole("button", { name: "Apply setup" }))
 
-    expect(await screen.findByText("Ready to enter Desktop")).toBeInTheDocument()
+    expect(
+      await screen.findByText("Ready to enter Desktop")
+    ).toBeInTheDocument()
     expect(screen.getByText("100%")).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Back" })
+    ).not.toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Enter Desktop" }))
     expect(onComplete).toHaveBeenCalledOnce()
     expect(client.executeCalls).toEqual([
@@ -187,7 +200,9 @@ describe("DesktopSetupWizard", () => {
     expect(await screen.findByText("CodeMCP runtime")).toBeInTheDocument()
     expect(screen.getAllByText("Existing").length).toBeGreaterThan(0)
     expect(await screen.findByText("MCP HTTP port")).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: /^Set up$/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /^Set up$/i })
+    ).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: /continue/i })).toBeEnabled()
     expect(client.executeCalls).toHaveLength(0)
   })
@@ -349,8 +364,10 @@ function fixtureClient(options: FixtureOptions): FixtureClient {
     ...defaultOnboardingState(),
     selected_target_id: target.target_id,
     last_step: options.lastStep ?? "welcome",
-    completed_ui_steps: options.lastStep === "preferences"
-      ? ["runtime", "access", "shell", "integrations", "tunnel"] : [],
+    completed_ui_steps:
+      options.lastStep === "preferences"
+        ? ["runtime", "access", "shell", "integrations", "tunnel"]
+        : [],
   }
   const executeCalls: Array<{ targetId: string; stepId: string }> = []
   const verifyCalls: Array<{ targetId: string; stepId: string }> = []
@@ -516,11 +533,14 @@ function targetFixture(options: FixtureOptions): RuntimeTargetView {
     managed: true,
     ownership_conflict: Boolean(options.ownershipConflict),
     state: options.targetState ?? (options.coreReady ? "ready" : "stopped"),
-    recovery: options.recovery ?? (options.coreReady ? "none" : "start_required"),
+    recovery:
+      options.recovery ?? (options.coreReady ? "none" : "start_required"),
     degraded: false,
     lifecycle_operations: ["runtime.up"],
     readiness: [],
-    diagnostics: options.diagnostic ? [{ code: options.diagnostic, retryable: true }] : [],
+    diagnostics: options.diagnostic
+      ? [{ code: options.diagnostic, retryable: true }]
+      : [],
     selected: false,
     active: false,
   }

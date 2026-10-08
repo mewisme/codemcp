@@ -12,12 +12,12 @@ import {
   XIcon,
 } from "lucide-react"
 
-import { DetailSummary } from "@/components/detail-row"
-import { JsonViewer } from "@/components/json-viewer"
-import { ResponsiveDialog } from "@/components/responsive-dialog"
-import { semanticStatusTone } from "@/components/semantic-status"
-import { SemanticStatusBadge } from "@/components/semantic-status-badge"
-import { TextViewer } from "@/components/text-viewer"
+import { DetailSummary } from "@/components/display/detail-row"
+import { JsonViewer } from "@/components/display/json-viewer"
+import { ResponsiveDialog } from "@/components/display/responsive-dialog"
+import { semanticStatusTone } from "@/components/display/semantic-status"
+import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
+import { TextViewer } from "@/components/display/text-viewer"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -30,12 +30,7 @@ import {
 } from "@/components/ui/select"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Switch } from "@/components/ui/switch"
-import {
-  Tabs,
-  ScrollableTabsList,
-  TabsContent,
-  TabsTrigger,
-} from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useIsMobile } from "@/hooks/use-mobile"
 import type {
   ActivityEvent,
@@ -737,7 +732,7 @@ export function MiniApp() {
         onValueChange={(value) => changeFeed(value as MiniAppFeed)}
         className="gap-3"
       >
-        <ScrollableTabsList className="justify-start">
+        <TabsList className="justify-start">
           <TabsTrigger className="flex-none px-3" value="runtime">
             Runtime
           </TabsTrigger>
@@ -747,7 +742,7 @@ export function MiniApp() {
           <TabsTrigger className="flex-none px-3" value="tools">
             Tool calls
           </TabsTrigger>
-        </ScrollableTabsList>
+        </TabsList>
       </Tabs>
 
       <form
@@ -1333,7 +1328,7 @@ function DetailBody({
       defaultValue="summary"
       className={cn("gap-3", fill && "h-full min-h-0")}
     >
-      <ScrollableTabsList
+      <TabsList
         aria-label="Activity detail"
         className="shrink-0 justify-start"
         variant="line"
@@ -1350,7 +1345,7 @@ function DetailBody({
         <TabsTrigger className="flex-none px-2.5" value="more">
           More
         </TabsTrigger>
-      </ScrollableTabsList>
+      </TabsList>
       <DetailTab value="summary" fill={fill}>
         {sections.summary}
       </DetailTab>
@@ -1382,7 +1377,7 @@ function MoreDetail({
 }) {
   return (
     <Tabs defaultValue="metadata" className="gap-3">
-      <ScrollableTabsList
+      <TabsList
         aria-label="More detail"
         className="justify-start"
         variant="line"
@@ -1393,7 +1388,7 @@ function MoreDetail({
         <TabsTrigger className="flex-none px-2.5" value="raw">
           Raw
         </TabsTrigger>
-      </ScrollableTabsList>
+      </TabsList>
       <TabsContent value="metadata">
         <DetailSection
           value={metadata}
@@ -1422,10 +1417,7 @@ function DetailTab({
   if (!fill) return <TabsContent value={value}>{children}</TabsContent>
   return (
     <TabsContent value={value} className="min-h-0 flex-1 overflow-hidden">
-      <ScrollArea
-        className="h-full min-h-0 max-w-full min-w-0"
-        scrollbars="both"
-      >
+      <ScrollArea className="h-full min-h-0 max-w-full min-w-0">
         <div className="min-h-full max-w-full min-w-0 pr-2 pb-3">
           {children}
         </div>

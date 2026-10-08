@@ -1,4 +1,9 @@
-export type TelegramInset = { top?: number; bottom?: number; left?: number; right?: number }
+export type TelegramInset = {
+  top?: number
+  bottom?: number
+  left?: number
+  right?: number
+}
 export type TelegramThemeParams = Record<string, string | undefined>
 
 type TelegramButton = {
@@ -33,8 +38,15 @@ type TelegramSettingsButton = {
 }
 
 type TelegramStorage = {
-  getItem?: (key: string, callback: (error: string | null, value?: string | null) => void) => void
-  setItem?: (key: string, value: string, callback?: (error: string | null, stored?: boolean) => void) => void
+  getItem?: (
+    key: string,
+    callback: (error: string | null, value?: string | null) => void
+  ) => void
+  setItem?: (
+    key: string,
+    value: string,
+    callback?: (error: string | null, stored?: boolean) => void
+  ) => void
 }
 
 export type TelegramWebApp = {
@@ -58,14 +70,21 @@ export type TelegramWebApp = {
   disableVerticalSwipes?: () => void
   requestFullscreen?: () => void
   exitFullscreen?: () => void
-  showConfirm?: (message: string, callback?: (confirmed: boolean) => void) => void
+  showConfirm?: (
+    message: string,
+    callback?: (confirmed: boolean) => void
+  ) => void
   onEvent?: (event: string, callback: (...args: unknown[]) => void) => void
   offEvent?: (event: string, callback: (...args: unknown[]) => void) => void
   BackButton?: TelegramButton
   MainButton?: TelegramButton
   SecondaryButton?: TelegramButton
   SettingsButton?: TelegramSettingsButton
-  HapticFeedback?: { impactOccurred?: (style: "light" | "medium" | "heavy" | "rigid" | "soft") => void }
+  HapticFeedback?: {
+    impactOccurred?: (
+      style: "light" | "medium" | "heavy" | "rigid" | "soft"
+    ) => void
+  }
   DeviceStorage?: TelegramStorage
 }
 
@@ -82,7 +101,11 @@ export type MiniAppPreferences = {
 }
 
 const preferenceKey = "codemcp_logs_prefs_v1"
-const defaultPreferences: MiniAppPreferences = { density: "comfortable", autoFollow: true, defaultFeed: "runtime" }
+const defaultPreferences: MiniAppPreferences = {
+  density: "comfortable",
+  autoFollow: true,
+  defaultFeed: "runtime",
+}
 
 export function telegramWebApp() {
   return window.Telegram?.WebApp
@@ -104,12 +127,20 @@ export function initializeTelegramMiniApp() {
     applyTelegramViewport(webApp)
   }
   apply()
-  const events = ["themeChanged", "viewportChanged", "safeAreaChanged", "contentSafeAreaChanged", "fullscreenChanged"]
-  for (const event of events) safeTelegramCall(() => webApp.onEvent?.(event, apply))
+  const events = [
+    "themeChanged",
+    "viewportChanged",
+    "safeAreaChanged",
+    "contentSafeAreaChanged",
+    "fullscreenChanged",
+  ]
+  for (const event of events)
+    safeTelegramCall(() => webApp.onEvent?.(event, apply))
   safeTelegramCall(() => webApp.expand?.())
   safeTelegramCall(() => webApp.ready?.())
   return () => {
-    for (const event of events) safeTelegramCall(() => webApp.offEvent?.(event, apply))
+    for (const event of events)
+      safeTelegramCall(() => webApp.offEvent?.(event, apply))
   }
 }
 
@@ -127,14 +158,20 @@ function applyTelegramTheme(webApp: TelegramWebApp) {
   }
   for (let index = root.style.length - 1; index >= 0; index--) {
     const property = root.style.item(index)
-    if (property.startsWith("--tg-theme-") && !activeThemeProperties.has(property)) root.style.removeProperty(property)
+    if (
+      property.startsWith("--tg-theme-") &&
+      !activeThemeProperties.has(property)
+    )
+      root.style.removeProperty(property)
   }
   const sharedTheme: Record<string, string | undefined> = {
     "--background": params.bg_color,
     "--foreground": params.text_color,
-    "--card": params.section_bg_color || params.secondary_bg_color || params.bg_color,
+    "--card":
+      params.section_bg_color || params.secondary_bg_color || params.bg_color,
     "--card-foreground": params.text_color,
-    "--popover": params.section_bg_color || params.secondary_bg_color || params.bg_color,
+    "--popover":
+      params.section_bg_color || params.secondary_bg_color || params.bg_color,
     "--popover-foreground": params.text_color,
     "--primary": params.button_color || params.accent_text_color,
     "--primary-foreground": params.button_text_color || params.bg_color,
@@ -153,9 +190,22 @@ function applyTelegramTheme(webApp: TelegramWebApp) {
     if (value) root.style.setProperty(name, value)
     else root.style.removeProperty(name)
   }
-  safeTelegramCall(() => webApp.setHeaderColor?.(params.header_bg_color || params.bg_color || "bg_color"))
-  safeTelegramCall(() => webApp.setBackgroundColor?.(params.bg_color || "bg_color"))
-  safeTelegramCall(() => webApp.setBottomBarColor?.(params.bottom_bar_bg_color || params.secondary_bg_color || params.bg_color || "bg_color"))
+  safeTelegramCall(() =>
+    webApp.setHeaderColor?.(
+      params.header_bg_color || params.bg_color || "bg_color"
+    )
+  )
+  safeTelegramCall(() =>
+    webApp.setBackgroundColor?.(params.bg_color || "bg_color")
+  )
+  safeTelegramCall(() =>
+    webApp.setBottomBarColor?.(
+      params.bottom_bar_bg_color ||
+        params.secondary_bg_color ||
+        params.bg_color ||
+        "bg_color"
+    )
+  )
 }
 
 function applyTelegramViewport(webApp: TelegramWebApp) {
@@ -195,12 +245,26 @@ export function bindBackButton(visible: boolean, callback: () => void) {
   }
 }
 
-export function bindMainButton(text: string, visible: boolean, callback: () => void) {
+export function bindMainButton(
+  text: string,
+  visible: boolean,
+  callback: () => void
+) {
   return bindBottomButton(telegramWebApp()?.MainButton, text, visible, callback)
 }
 
-export function bindSecondaryButton(text: string, visible: boolean, callback: () => void) {
-  return bindBottomButton(telegramWebApp()?.SecondaryButton, text, visible, callback, { position: "left" })
+export function bindSecondaryButton(
+  text: string,
+  visible: boolean,
+  callback: () => void
+) {
+  return bindBottomButton(
+    telegramWebApp()?.SecondaryButton,
+    text,
+    visible,
+    callback,
+    { position: "left" }
+  )
 }
 
 function bindBottomButton(
@@ -208,7 +272,12 @@ function bindBottomButton(
   text: string,
   visible: boolean,
   callback: () => void,
-  options: { active?: boolean; progress?: boolean; position?: "left" | "right" | "top" | "bottom"; shine?: boolean } = {}
+  options: {
+    active?: boolean
+    progress?: boolean
+    position?: "left" | "right" | "top" | "bottom"
+    shine?: boolean
+  } = {}
 ) {
   if (!button) return () => {}
   const active = options.active !== false
@@ -247,7 +316,13 @@ export function bindMainButtonState(
   callback: () => void,
   options: { active?: boolean; progress?: boolean; shine?: boolean } = {}
 ) {
-  return bindBottomButton(telegramWebApp()?.MainButton, text, visible, callback, options)
+  return bindBottomButton(
+    telegramWebApp()?.MainButton,
+    text,
+    visible,
+    callback,
+    options
+  )
 }
 
 export function bindSettingsButton(callback: () => void, visible = true) {
@@ -345,7 +420,9 @@ export async function loadMiniAppPreferences(): Promise<MiniAppPreferences> {
   if (device?.getItem) {
     try {
       const value = await new Promise<string | null>((resolve) => {
-        device.getItem?.(preferenceKey, (error, stored) => resolve(error ? null : stored || null))
+        device.getItem?.(preferenceKey, (error, stored) =>
+          resolve(error ? null : stored || null)
+        )
       })
       return parsePreferences(value) || defaultPreferences
     } catch {
@@ -375,7 +452,10 @@ function parsePreferences(raw?: string | null): MiniAppPreferences | null {
   try {
     const value = JSON.parse(raw) as Partial<MiniAppPreferences>
     const density = value.density === "compact" ? "compact" : "comfortable"
-    const defaultFeed = value.defaultFeed === "executions" || value.defaultFeed === "tools" ? value.defaultFeed : "runtime"
+    const defaultFeed =
+      value.defaultFeed === "executions" || value.defaultFeed === "tools"
+        ? value.defaultFeed
+        : "runtime"
     return { density, defaultFeed, autoFollow: value.autoFollow !== false }
   } catch {
     return null

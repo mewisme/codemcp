@@ -9,7 +9,10 @@ export default defineConfig(
       rollupOptions: {
         input: path.resolve(import.meta.dirname, "index.html"),
       },
-      outDir: path.resolve(import.meta.dirname, "../internal/interface/web/dist"),
+      outDir: path.resolve(
+        import.meta.dirname,
+        "../internal/interface/web/dist"
+      ),
     },
   })
 )

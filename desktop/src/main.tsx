@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client"
 import { RouterProvider } from "react-router-dom"
 
 import "./index.css"
-import { ThemeProvider } from "@/components/theme-provider.tsx"
+import { ThemeProvider } from "@/components/layout/theme-provider.tsx"
 import { createAdminRouter } from "@/router"
 
 const router = createAdminRouter()

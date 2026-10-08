@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest"
 
-import { canonicalLifecycleLabel, canonicalNavigationLabel } from "@/lib/presentation"
+import {
+  canonicalLifecycleLabel,
+  canonicalNavigationLabel,
+} from "@/lib/presentation"
 
 describe("canonical presentation vocabulary", () => {
   it("uses one lifecycle vocabulary", () => {

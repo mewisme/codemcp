@@ -10,16 +10,21 @@ import {
 } from "@/lib/product-reachability"
 import { adminRoutes } from "@/router"
 
-const browserPageSources = import.meta.glob(["../pages/*.tsx", "../components/*.tsx"], {
-  query: "?raw",
-  import: "default",
-  eager: true,
-}) as Record<string, string>
+const browserPageSources = import.meta.glob(
+  ["../features/*/pages/*.tsx", "../components/*/*.tsx"],
+  {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  }
+) as Record<string, string>
 
 describe("browser product reachability", () => {
   it("classifies every live canonical API binding under a concrete product route and component", () => {
     const descriptors = browserProductReachability()
-    const described = new Set(descriptors.map((descriptor) => descriptor.operation))
+    const described = new Set(
+      descriptors.map((descriptor) => descriptor.operation)
+    )
     const bound = new Set(
       browserOperationBindings().map((binding) => binding.operation)
     )
@@ -46,7 +51,9 @@ describe("browser product reachability", () => {
   })
 
   it("keeps every canonical browser product adapter live", () => {
-    const gaps = browserProductReachability().filter((descriptor) => descriptor.state !== "live" || descriptor.gap)
+    const gaps = browserProductReachability().filter(
+      (descriptor) => descriptor.state !== "live" || descriptor.gap
+    )
     expect(gaps).toEqual([])
   })
 

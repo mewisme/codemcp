@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { ThemeProvider } from "@/components/theme-provider"
+import { ThemeProvider } from "@/components/layout/theme-provider"
 import type { SettingResult } from "@/lib/api"
 import type { RuntimeClient } from "@/lib/runtime-client"
 import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
@@ -64,9 +64,7 @@ describe("DesktopApp setup gate", () => {
 
     await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
     expect(
-      await screen.findByText(
-        "Native ChatGPT surface unavailable"
-      )
+      await screen.findByText("Native ChatGPT surface unavailable")
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "Agents" }))
@@ -121,9 +119,7 @@ describe("DesktopApp setup gate", () => {
     )
 
     expect(
-      await screen.findByText(
-        "Native ChatGPT surface unavailable"
-      )
+      await screen.findByText("Native ChatGPT surface unavailable")
     ).toBeInTheDocument()
   })
 })

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Restructured the frontend source into feature-owned pages and grouped reusable components, retaining shadcn registry primitives, desktop/mini-app entrypoints, and route behavior; documented the ownership conventions under `desktop/src/README.md`.
 - Added `desktop/scripts/windows-dev.ps1` to synchronize WSL checkout sources into a Windows-local dev directory and launch the real Tauri/WebView2 app with Windows pnpm/Cargo, avoiding Rust incremental-file locking on WSL UNC paths. The launcher detects its WSL development checkout, uses `go run .` from the matching Go source for runtime discovery and Desktop adapter operations, and does not overwrite or build an installed release CLI.
 - Added the Desktop OpenAI Workspace with runtime-owned native ChatGPT and managed-agent WebSurfaces, automatic resizable primary/fanout composition, live child tabs and terminal retention, local layout/collapse preferences, explicit Go-owned agent cancellation, and non-cancelling tab hide. The Rust bridge now projects bounded canonical agent/surface streams, recovers from stream gaps, fences target/reconnect state, and restricts child visibility to surfaces created in the current native host session without exposing agent results or login storage.
 - Added agent-owned project-local temporary directories under the workspace state tree, with explicit create/release tools plus automatic cleanup on agent completion, runtime shutdown/startup recovery, and workspace-state merge.

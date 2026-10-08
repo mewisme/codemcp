@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useState } from "react"
 import { LoaderCircle } from "lucide-react"
 import { Outlet, useMatches } from "react-router-dom"
-import { AppSidebar } from "@/components/app-sidebar"
-import { RequestApprovalHost } from "@/components/request-approval-host"
-import { PageLoading } from "@/components/page-state"
+import { AppSidebar } from "@/components/layout/app-sidebar"
+import { RequestApprovalHost } from "@/components/approvals/request-approval-host"
+import { PageLoading } from "@/components/layout/page-state"
 import {
   SidebarInset,
   SidebarProvider,
@@ -20,7 +20,9 @@ import { adminApi, adminToken, ApiError } from "@/lib/api"
 import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
 
 const LoginPage = lazy(() =>
-  import("@/pages/login").then((module) => ({ default: module.LoginPage }))
+  import("@/features/auth/pages/login").then((module) => ({
+    default: module.LoginPage,
+  }))
 )
 const fallbackHandle: AdminRouteHandle = {
   title: "Overview",

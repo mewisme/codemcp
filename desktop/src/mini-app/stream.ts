@@ -1,7 +1,13 @@
-import type { ActivityEvent, ExecutionFeedEvent, ExecutionInfo, LogEvent } from "@/lib/api"
+import type {
+  ActivityEvent,
+  ExecutionFeedEvent,
+  ExecutionInfo,
+  LogEvent,
+} from "@/lib/api"
 
 export type MiniAppFeed = "runtime" | "executions" | "tools"
-export type StreamState = "connecting" | "live" | "reconnecting" | "suspended" | "disconnected"
+export type StreamState =
+  "connecting" | "live" | "reconnecting" | "suspended" | "disconnected"
 
 export type ToolRecord = {
   call_id: string
@@ -48,7 +54,13 @@ export function streamURL(feed: MiniAppFeed) {
 export function parseStreamFrame(raw: string): MiniAppStreamFrame | null {
   try {
     const value = JSON.parse(raw) as MiniAppStreamFrame
-    if (!value || !["snapshot", "event", "heartbeat", "resync", "error"].includes(value.type)) return null
+    if (
+      !value ||
+      !["snapshot", "event", "heartbeat", "resync", "error"].includes(
+        value.type
+      )
+    )
+      return null
     if (!["runtime", "executions", "tools"].includes(value.feed)) return null
     return value
   } catch {
@@ -61,7 +73,10 @@ export function boundedAppend<T>(items: T[], item: T, limit = 1000) {
   return next.length > limit ? next.slice(next.length - limit) : next
 }
 
-export function upsertExecution(items: ExecutionInfo[], execution: ExecutionInfo) {
+export function upsertExecution(
+  items: ExecutionInfo[],
+  execution: ExecutionInfo
+) {
   const index = items.findIndex((item) => item.id === execution.id)
   if (index < 0) return boundedAppend(items, execution, 1000)
   const next = items.slice()
@@ -69,7 +84,10 @@ export function upsertExecution(items: ExecutionInfo[], execution: ExecutionInfo
   return next
 }
 
-export function applyExecutionEvent(items: ExecutionInfo[], event: ExecutionFeedEvent) {
+export function applyExecutionEvent(
+  items: ExecutionInfo[],
+  event: ExecutionFeedEvent
+) {
   if (event.execution) return upsertExecution(items, event.execution)
   const index = items.findIndex((item) => item.id === event.execution_id)
   if (index < 0) return items
@@ -79,7 +97,8 @@ export function applyExecutionEvent(items: ExecutionInfo[], event: ExecutionFeed
     status: event.status || next[index].status,
     exit_code: event.exit_code ?? next[index].exit_code,
     timed_out: event.timed_out ?? next[index].timed_out,
-    finished_at: event.type === "completed" ? event.timestamp : next[index].finished_at,
+    finished_at:
+      event.type === "completed" ? event.timestamp : next[index].finished_at,
   }
   return next
 }
@@ -88,7 +107,12 @@ export function applyToolEvent(records: ToolRecord[], event: ActivityEvent) {
   const callID = event.call_id
   if (!callID) return records
   const index = records.findIndex((item) => item.call_id === callID)
-  if (index < 0) return boundedAppend(records, { call_id: callID, first: event, latest: event }, 1000)
+  if (index < 0)
+    return boundedAppend(
+      records,
+      { call_id: callID, first: event, latest: event },
+      1000
+    )
   const next = records.slice()
   next[index] = { ...next[index], latest: event }
   return next

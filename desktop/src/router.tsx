@@ -4,7 +4,7 @@ import {
   type RouteObject,
 } from "react-router-dom"
 import { App } from "@/App"
-import { PageLoading } from "@/components/page-state"
+import { PageLoading } from "@/components/layout/page-state"
 import { navItems, type AdminRouteHandle } from "@/lib/admin-navigation"
 
 function navHandle(id: string, component: string): AdminRouteHandle {
@@ -28,7 +28,7 @@ export const adminRoutes: RouteObject[] = [
       {
         path: "overview",
         lazy: () =>
-          import("@/pages/overview").then((module) => ({
+          import("@/features/overview/pages/overview").then((module) => ({
             Component: module.OverviewPage,
           })),
         handle: navHandle("overview", "OverviewPage"),
@@ -36,7 +36,7 @@ export const adminRoutes: RouteObject[] = [
       {
         path: "system",
         lazy: () =>
-          import("@/pages/system").then((module) => ({
+          import("@/features/system/pages/system").then((module) => ({
             Component: module.SystemPage,
           })),
         handle: navHandle("system", "SystemPage"),
@@ -44,7 +44,7 @@ export const adminRoutes: RouteObject[] = [
       {
         path: "logs",
         lazy: () =>
-          import("@/pages/logs").then((module) => ({
+          import("@/features/observability/pages/logs").then((module) => ({
             Component: module.LogsPage,
           })),
         handle: navHandle("logs", "LogsPage"),
@@ -52,15 +52,17 @@ export const adminRoutes: RouteObject[] = [
       {
         path: "integrations",
         lazy: () =>
-          import("@/pages/integrations").then((module) => ({
-            Component: module.IntegrationsPage,
-          })),
+          import("@/features/integrations/pages/integrations").then(
+            (module) => ({
+              Component: module.IntegrationsPage,
+            })
+          ),
         handle: navHandle("integrations", "IntegrationsPage"),
       },
       {
         path: "llm",
         lazy: () =>
-          import("@/pages/llm").then((module) => ({
+          import("@/features/llm/pages/llm").then((module) => ({
             Component: module.LLMPage,
           })),
         handle: navHandle("llm", "LLMPage"),
@@ -68,7 +70,7 @@ export const adminRoutes: RouteObject[] = [
       {
         path: "workspaces",
         lazy: () =>
-          import("@/pages/workspaces").then((module) => ({
+          import("@/features/workspaces/pages/workspaces").then((module) => ({
             Component: module.WorkspacesPage,
           })),
         handle: navHandle("workspaces", "WorkspacesPage"),
@@ -76,7 +78,7 @@ export const adminRoutes: RouteObject[] = [
       {
         path: "prompts",
         lazy: () =>
-          import("@/pages/prompts").then((module) => ({
+          import("@/features/prompts/pages/prompts").then((module) => ({
             Component: module.PromptsPage,
           })),
         handle: navHandle("prompts", "PromptsPage"),
@@ -84,7 +86,7 @@ export const adminRoutes: RouteObject[] = [
       {
         path: "workspaces/:workspaceID",
         lazy: () =>
-          import("@/pages/workspace").then((module) => ({
+          import("@/features/workspaces/pages/workspace").then((module) => ({
             Component: module.WorkspaceLayout,
           })),
         handle: {
@@ -96,16 +98,20 @@ export const adminRoutes: RouteObject[] = [
           {
             index: true,
             lazy: () =>
-              import("@/pages/workspace").then((module) => ({
-                Component: module.WorkspaceOverviewPage,
-              })),
+              import("@/features/workspaces/pages/workspace").then(
+                (module) => ({
+                  Component: module.WorkspaceOverviewPage,
+                })
+              ),
           },
           {
             path: "context",
             lazy: () =>
-              import("@/pages/workspace").then((module) => ({
-                Component: module.WorkspaceContextPage,
-              })),
+              import("@/features/workspaces/pages/workspace").then(
+                (module) => ({
+                  Component: module.WorkspaceContextPage,
+                })
+              ),
             handle: {
               title: "Project Context",
               description:
@@ -116,9 +122,11 @@ export const adminRoutes: RouteObject[] = [
           {
             path: "requests",
             lazy: () =>
-              import("@/pages/workspace").then((module) => ({
-                Component: module.WorkspaceRequestsPage,
-              })),
+              import("@/features/workspaces/pages/workspace").then(
+                (module) => ({
+                  Component: module.WorkspaceRequestsPage,
+                })
+              ),
             handle: {
               title: "Workspace Requests",
               description:
@@ -129,9 +137,11 @@ export const adminRoutes: RouteObject[] = [
           {
             path: "activity",
             lazy: () =>
-              import("@/pages/workspace").then((module) => ({
-                Component: module.WorkspaceActivityPage,
-              })),
+              import("@/features/workspaces/pages/workspace").then(
+                (module) => ({
+                  Component: module.WorkspaceActivityPage,
+                })
+              ),
             handle: {
               title: "Workspace Activity",
               description:
@@ -142,9 +152,11 @@ export const adminRoutes: RouteObject[] = [
           {
             path: "activity/:executionID",
             lazy: () =>
-              import("@/pages/workspace").then((module) => ({
-                Component: module.WorkspaceExecutionPage,
-              })),
+              import("@/features/workspaces/pages/workspace").then(
+                (module) => ({
+                  Component: module.WorkspaceExecutionPage,
+                })
+              ),
             handle: {
               title: "Command Execution",
               description:
@@ -154,9 +166,11 @@ export const adminRoutes: RouteObject[] = [
           {
             path: "processes",
             lazy: () =>
-              import("@/pages/workspace").then((module) => ({
-                Component: module.WorkspaceProcessesPage,
-              })),
+              import("@/features/workspaces/pages/workspace").then(
+                (module) => ({
+                  Component: module.WorkspaceProcessesPage,
+                })
+              ),
             handle: {
               title: "Background Processes",
               description:
@@ -167,9 +181,11 @@ export const adminRoutes: RouteObject[] = [
           {
             path: "codegraph",
             lazy: () =>
-              import("@/pages/workspace").then((module) => ({
-                Component: module.WorkspaceCodeGraphPage,
-              })),
+              import("@/features/workspaces/pages/workspace").then(
+                (module) => ({
+                  Component: module.WorkspaceCodeGraphPage,
+                })
+              ),
             handle: {
               title: "CodeGraph",
               description:
@@ -182,7 +198,7 @@ export const adminRoutes: RouteObject[] = [
       {
         path: "tools",
         lazy: () =>
-          import("@/pages/tools").then((module) => ({
+          import("@/features/tools/pages/tools").then((module) => ({
             Component: module.ToolsPage,
           })),
         handle: navHandle("tools", "ToolsPage"),
@@ -190,7 +206,7 @@ export const adminRoutes: RouteObject[] = [
       {
         path: "upstreams",
         lazy: () =>
-          import("@/pages/servers").then((module) => ({
+          import("@/features/servers/pages/servers").then((module) => ({
             Component: module.UpstreamsPage,
           })),
         handle: navHandle("upstreams", "UpstreamsPage"),
@@ -199,7 +215,7 @@ export const adminRoutes: RouteObject[] = [
       {
         path: "tunnel",
         lazy: () =>
-          import("@/pages/tunnel").then((module) => ({
+          import("@/features/tunnel/pages/tunnel").then((module) => ({
             Component: module.TunnelPage,
           })),
         handle: navHandle("tunnel", "TunnelPage"),
@@ -207,7 +223,7 @@ export const adminRoutes: RouteObject[] = [
       {
         path: "activity",
         lazy: () =>
-          import("@/pages/activity").then((module) => ({
+          import("@/features/observability/pages/activity").then((module) => ({
             Component: module.ActivityPage,
           })),
         handle: navHandle("activity", "ActivityPage"),
@@ -215,7 +231,7 @@ export const adminRoutes: RouteObject[] = [
       {
         path: "activity/:callID",
         lazy: () =>
-          import("@/pages/activity").then((module) => ({
+          import("@/features/observability/pages/activity").then((module) => ({
             Component: module.ActivityCallPage,
           })),
         handle: {
@@ -227,15 +243,17 @@ export const adminRoutes: RouteObject[] = [
       {
         path: "completions",
         lazy: () =>
-          import("@/pages/completions").then((module) => ({
-            Component: module.CompletionsPage,
-          })),
+          import("@/features/observability/pages/completions").then(
+            (module) => ({
+              Component: module.CompletionsPage,
+            })
+          ),
         handle: navHandle("completions", "CompletionsPage"),
       },
       {
         path: "settings",
         lazy: () =>
-          import("@/pages/settings").then((module) => ({
+          import("@/features/settings/pages/settings").then((module) => ({
             Component: module.SettingsPage,
           })),
         handle: navHandle("settings", "SettingsPage"),

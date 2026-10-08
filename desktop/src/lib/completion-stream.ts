@@ -1,4 +1,8 @@
-import { adminRequestHeaders, type CompletionEvent, type CompletionSnapshot } from "@/lib/api"
+import {
+  adminRequestHeaders,
+  type CompletionEvent,
+  type CompletionSnapshot,
+} from "@/lib/api"
 
 export type CompletionStreamHandlers = {
   onReady?: (snapshot: CompletionSnapshot) => void
@@ -9,12 +13,15 @@ export async function streamCompletions(
   signal: AbortSignal,
   handlers: CompletionStreamHandlers = {},
   workspaceID = "",
-  limit = 100,
+  limit = 100
 ) {
   const query = new URLSearchParams({ limit: String(limit) })
   if (workspaceID) query.set("workspace_id", workspaceID)
   const path = `/api/completions/stream?${query}`
-  const response = await fetch(path, { headers: adminRequestHeaders(path), signal })
+  const response = await fetch(path, {
+    headers: adminRequestHeaders(path),
+    signal,
+  })
   if (!response.ok || !response.body) {
     const message = await response.text().catch(() => "")
     throw new Error(message.trim() || `Completion stream ${response.status}`)
@@ -27,7 +34,9 @@ export async function streamCompletions(
     const { value, done } = await reader.read()
     if (done) {
       if (signal.aborted) return
-      throw new Error("Completion stream ended; reconnecting to resync history.")
+      throw new Error(
+        "Completion stream ended; reconnecting to resync history."
+      )
     }
     buffer += decoder.decode(value, { stream: true })
     let boundary = buffer.indexOf("\n\n")
@@ -41,7 +50,9 @@ export async function streamCompletions(
         if (line.startsWith("data: ")) data += line.slice(6)
       }
       if (eventType === "overflow") {
-        throw new Error("Completion stream overflowed; reconnecting to resync history.")
+        throw new Error(
+          "Completion stream overflowed; reconnecting to resync history."
+        )
       }
       if (eventType === "ready" && data) {
         try {

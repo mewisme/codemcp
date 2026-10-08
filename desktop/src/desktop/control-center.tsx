@@ -29,7 +29,7 @@ import {
   useNavigate,
 } from "react-router-dom"
 
-import { useTheme } from "@/components/theme-provider"
+import { useTheme } from "@/components/layout/theme-provider"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -310,8 +310,12 @@ function DesktopControlCenterShell({
                       panels={layout.openaiPanels}
                       collapsed={layout.openaiCollapsed}
                       obscured={commandOpen}
-                      onPanelsChange={(openaiPanels) => updateLayout({ openaiPanels })}
-                      onCollapsedChange={(openaiCollapsed) => updateLayout({ openaiCollapsed })}
+                      onPanelsChange={(openaiPanels) =>
+                        updateLayout({ openaiPanels })
+                      }
+                      onCollapsedChange={(openaiCollapsed) =>
+                        updateLayout({ openaiCollapsed })
+                      }
                     />
                   }
                 />

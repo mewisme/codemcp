@@ -16,16 +16,18 @@ export type CanonicalOperationPresentation = {
   category: "read" | "create" | "change" | "delete" | "run" | "review"
   danger: "none" | "caution" | "destructive"
   confirmation: "none" | "recommended" | "required" | "review-decision"
-  input: "none" | "resource" | "form" | "setting" | "protected-secret" | "decision"
+  input:
+    "none" | "resource" | "form" | "setting" | "protected-secret" | "decision"
   secret_policy?: "protected-input" | "masked-read" | "one-time-output"
   secret_recovery?: string
   unavailable_reason?: string
 }
 
-const canonicalOperationPresentation = canonicalPresentationContract.operations as Record<
-  string,
-  CanonicalOperationPresentation
->
+const canonicalOperationPresentation =
+  canonicalPresentationContract.operations as Record<
+    string,
+    CanonicalOperationPresentation
+  >
 
 export type BrowserAdapterDescriptor = {
   operation: string
@@ -49,47 +51,113 @@ type BrowserSurface = {
 const browserSurfaces: { prefix: string; surface: BrowserSurface }[] = [
   {
     prefix: "integration.codegraph.workspace.",
-    surface: { route: "/workspaces/:workspaceID/codegraph", component: "WorkspaceCodeGraphPage" },
+    surface: {
+      route: "/workspaces/:workspaceID/codegraph",
+      component: "WorkspaceCodeGraphPage",
+    },
   },
   {
     prefix: "execution.",
-    surface: { route: "/workspaces/:workspaceID/activity", component: "WorkspaceActivityPage" },
+    surface: {
+      route: "/workspaces/:workspaceID/activity",
+      component: "WorkspaceActivityPage",
+    },
   },
   {
     prefix: "process.",
-    surface: { route: "/workspaces/:workspaceID/processes", component: "WorkspaceProcessesPage" },
+    surface: {
+      route: "/workspaces/:workspaceID/processes",
+      component: "WorkspaceProcessesPage",
+    },
   },
   {
     prefix: "project.context.",
-    surface: { route: "/workspaces/:workspaceID/context", component: "WorkspaceContextPage" },
+    surface: {
+      route: "/workspaces/:workspaceID/context",
+      component: "WorkspaceContextPage",
+    },
   },
   {
     prefix: "request.",
-    surface: { route: "/workspaces/:workspaceID/requests", component: "WorkspaceRequestsPage" },
+    surface: {
+      route: "/workspaces/:workspaceID/requests",
+      component: "WorkspaceRequestsPage",
+    },
   },
-  { prefix: "workspace.", surface: { route: "/workspaces", component: "WorkspacesPage" } },
-  { prefix: "upstream.", surface: { route: "/upstreams", component: "UpstreamsPage" } },
+  {
+    prefix: "workspace.",
+    surface: { route: "/workspaces", component: "WorkspacesPage" },
+  },
+  {
+    prefix: "upstream.",
+    surface: { route: "/upstreams", component: "UpstreamsPage" },
+  },
   { prefix: "tunnel.", surface: { route: "/tunnel", component: "TunnelPage" } },
-  { prefix: "integration.", surface: { route: "/integrations", component: "IntegrationsPage" } },
+  {
+    prefix: "integration.",
+    surface: { route: "/integrations", component: "IntegrationsPage" },
+  },
   { prefix: "llm.", surface: { route: "/llm", component: "LLMPage" } },
   { prefix: "logs.", surface: { route: "/logs", component: "LogsPage" } },
-  { prefix: "activity.", surface: { route: "/activity", component: "ActivityPage" } },
-  { prefix: "completion.", surface: { route: "/completions", component: "CompletionsPage" } },
-  { prefix: "prompt.", surface: { route: "/prompts", component: "PromptsPage" } },
+  {
+    prefix: "activity.",
+    surface: { route: "/activity", component: "ActivityPage" },
+  },
+  {
+    prefix: "completion.",
+    surface: { route: "/completions", component: "CompletionsPage" },
+  },
+  {
+    prefix: "prompt.",
+    surface: { route: "/prompts", component: "PromptsPage" },
+  },
   { prefix: "tools.", surface: { route: "/tools", component: "ToolsPage" } },
-  { prefix: "config.", surface: { route: "/settings", component: "SettingsPage" } },
-  { prefix: "auth.", surface: { route: "/settings", component: "SettingsPage" } },
-  { prefix: "notification.", surface: { route: "/settings", component: "SettingsPage" } },
-  { prefix: "telegram.", surface: { route: "/settings", component: "SettingsPage" } },
-  { prefix: "telemetry.", surface: { route: "/settings", component: "SettingsPage" } },
-  { prefix: "network.", surface: { route: "/system", component: "SystemPage" } },
-  { prefix: "runtime.", surface: { route: "/system", component: "SystemPage" } },
-  { prefix: "install.", surface: { route: "/system", component: "SystemPage" } },
+  {
+    prefix: "config.",
+    surface: { route: "/settings", component: "SettingsPage" },
+  },
+  {
+    prefix: "auth.",
+    surface: { route: "/settings", component: "SettingsPage" },
+  },
+  {
+    prefix: "notification.",
+    surface: { route: "/settings", component: "SettingsPage" },
+  },
+  {
+    prefix: "telegram.",
+    surface: { route: "/settings", component: "SettingsPage" },
+  },
+  {
+    prefix: "telemetry.",
+    surface: { route: "/settings", component: "SettingsPage" },
+  },
+  {
+    prefix: "network.",
+    surface: { route: "/system", component: "SystemPage" },
+  },
+  {
+    prefix: "runtime.",
+    surface: { route: "/system", component: "SystemPage" },
+  },
+  {
+    prefix: "install.",
+    surface: { route: "/system", component: "SystemPage" },
+  },
   { prefix: "update.", surface: { route: "/system", component: "SystemPage" } },
   { prefix: "doctor.", surface: { route: "/system", component: "SystemPage" } },
-  { prefix: "health.", surface: { route: "/overview", component: "OverviewPage" } },
-  { prefix: "status.", surface: { route: "/overview", component: "OverviewPage" } },
-  { prefix: "version.", surface: { route: "/overview", component: "OverviewPage" } },
+  {
+    prefix: "health.",
+    surface: { route: "/overview", component: "OverviewPage" },
+  },
+  {
+    prefix: "status.",
+    surface: { route: "/overview", component: "OverviewPage" },
+  },
+  {
+    prefix: "version.",
+    surface: { route: "/overview", component: "OverviewPage" },
+  },
 ]
 
 export const browserDestructiveOperations = new Set(
@@ -104,52 +172,52 @@ export const browserConfirmationEvidence: Record<
 > = {
   "logs.clear": {
     consumer: "LogsPage confirmation",
-    source: "../pages/logs.tsx",
+    source: "../features/observability/pages/logs.tsx",
     marker: "Delete runtime log journal?",
   },
   "process.clear": {
     consumer: "WorkspaceProcesses confirmation",
-    source: "../components/workspace-processes.tsx",
+    source: "../components/workspaces/workspace-processes.tsx",
     marker: 'window.confirm("Clear this finished process record?")',
   },
   "request.grant.revoke": {
     consumer: "RequestsPage grant confirmation",
-    source: "../pages/requests.tsx",
+    source: "../features/approvals/pages/requests.tsx",
     marker: 'window.confirm("Revoke this runtime grant?")',
   },
   "prompt.delete": {
     consumer: "PromptsPage confirmation",
-    source: "../pages/prompts.tsx",
+    source: "../features/prompts/pages/prompts.tsx",
     marker: "window.confirm(",
   },
   "workspace.container.delete": {
     consumer: "WorkspacesPage confirmation",
-    source: "../pages/workspaces.tsx",
+    source: "../features/workspaces/pages/workspaces.tsx",
     marker: 'kind: "delete-container"',
   },
   "workspace.purge": {
     consumer: "WorkspacesPage confirmation",
-    source: "../pages/workspaces.tsx",
+    source: "../features/workspaces/pages/workspaces.tsx",
     marker: 'kind: "purge"',
   },
   "upstream.server.remove": {
     consumer: "UpstreamsPage confirmation",
-    source: "../pages/servers.tsx",
+    source: "../features/servers/pages/servers.tsx",
     marker: "<AlertDialog open={Boolean(removeTarget)}",
   },
   "tunnel.delete": {
     consumer: "TunnelPage confirmation",
-    source: "../pages/tunnel.tsx",
+    source: "../features/tunnel/pages/tunnel.tsx",
     marker: "<AlertDialog open={Boolean(deleteID)}",
   },
   "llm.provider.remove": {
     consumer: "LLMPage confirmation",
-    source: "../pages/llm.tsx",
+    source: "../features/llm/pages/llm.tsx",
     marker: "<AlertDialog open={Boolean(removeTarget)}",
   },
   "integration.cf.remove": {
     consumer: "IntegrationsPage confirmation",
-    source: "../pages/integrations.tsx",
+    source: "../features/integrations/pages/integrations.tsx",
     marker: "open={removeOpen}",
   },
 }
@@ -192,5 +260,6 @@ export function browserProductReachability(): BrowserAdapterDescriptor[] {
 }
 
 export function browserSurface(operation: string): BrowserSurface | undefined {
-  return browserSurfaces.find(({ prefix }) => operation.startsWith(prefix))?.surface
+  return browserSurfaces.find(({ prefix }) => operation.startsWith(prefix))
+    ?.surface
 }

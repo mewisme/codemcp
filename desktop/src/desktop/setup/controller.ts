@@ -27,7 +27,10 @@ type PendingSetting = {
   action: "set" | "unset" | "rotate" | "verify"
 }
 
-export function useDesktopSetupController(client: DesktopSetupClient, deferred = false) {
+export function useDesktopSetupController(
+  client: DesktopSetupClient,
+  deferred = false
+) {
   const [onboarding, setOnboarding] = useState<LauncherOnboardingState>(
     defaultOnboardingState
   )
@@ -40,7 +43,9 @@ export function useDesktopSetupController(client: DesktopSetupClient, deferred =
   const [settingsLoading, setSettingsLoading] = useState(false)
   const [settingsError, setSettingsError] = useState("")
   const [settingBusy, setSettingBusy] = useState("")
-  const [pendingSettings, setPendingSettings] = useState<Record<string, PendingSetting>>({})
+  const [pendingSettings, setPendingSettings] = useState<
+    Record<string, PendingSetting>
+  >({})
   const [queuedSteps, setQueuedSteps] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState("")
@@ -93,7 +98,8 @@ export function useDesktopSetupController(client: DesktopSetupClient, deferred =
         setSettings(inventory.settings)
         setSettingsTargetId(targetId)
         const catalogError = unsupported.length
-          ? "Desktop setup does not yet define a wizard scope for: " + unsupported.join(", ")
+          ? "Desktop setup does not yet define a wizard scope for: " +
+            unsupported.join(", ")
           : inventory.settings.length === 0
             ? "The selected runtime returned an empty canonical configuration catalog."
             : ""
@@ -104,7 +110,10 @@ export function useDesktopSetupController(client: DesktopSetupClient, deferred =
       if (deferred || !core?.ready) {
         setSettings([])
         setSettingsTargetId("")
-        if (deferred) setSettingsError("Selected runtime does not expose its canonical configuration catalog. Update CodeMCP runtime and refresh targets.")
+        if (deferred)
+          setSettingsError(
+            "Selected runtime does not expose its canonical configuration catalog. Update CodeMCP runtime and refresh targets."
+          )
         return false
       }
       setSettingsLoading(true)
@@ -188,7 +197,9 @@ export function useDesktopSetupController(client: DesktopSetupClient, deferred =
     const targetId = onboarding.selected_target_id
     const core = setupStep(inventory, "core.runtime")
     const needsCatalog =
-      deferred || onboarding.completed || isConfigReviewStep(onboarding.last_step)
+      deferred ||
+      onboarding.completed ||
+      isConfigReviewStep(onboarding.last_step)
     if (
       !targetId ||
       (!deferred && !core?.ready) ||
@@ -338,17 +349,26 @@ export function useDesktopSetupController(client: DesktopSetupClient, deferred =
   )
 
   const queueStep = useCallback((stepId: string, include: boolean) => {
-    setQueuedSteps((previous) => include
-      ? Array.from(new Set([...previous, stepId]))
-      : previous.filter((value) => value !== stepId))
+    setQueuedSteps((previous) =>
+      include
+        ? Array.from(new Set([...previous, stepId]))
+        : previous.filter((value) => value !== stepId)
+    )
   }, [])
 
   const moveTo = useCallback(
     async (current: OnboardingStepId, next: OnboardingStepId) => {
-      if (next !== "welcome" && !canReviewRuntimeSetup(
-        targets.find((target) => target.target_id === onboarding.selected_target_id)
-      )) {
-        setError("Selected runtime is not available for setup. Check its diagnostics and refresh targets.")
+      if (
+        next !== "welcome" &&
+        !canReviewRuntimeSetup(
+          targets.find(
+            (target) => target.target_id === onboarding.selected_target_id
+          )
+        )
+      ) {
+        setError(
+          "Selected runtime is not available for setup. Check its diagnostics and refresh targets."
+        )
         return
       }
       const completed = onboarding.completed_ui_steps.includes(current)
@@ -369,10 +389,17 @@ export function useDesktopSetupController(client: DesktopSetupClient, deferred =
 
   const navigateTo = useCallback(
     async (next: OnboardingStepId) => {
-      if (next !== "welcome" && !canReviewRuntimeSetup(
-        targets.find((target) => target.target_id === onboarding.selected_target_id)
-      )) {
-        setError("Selected runtime is not available for setup. Return to Welcome and refresh targets.")
+      if (
+        next !== "welcome" &&
+        !canReviewRuntimeSetup(
+          targets.find(
+            (target) => target.target_id === onboarding.selected_target_id
+          )
+        )
+      ) {
+        setError(
+          "Selected runtime is not available for setup. Return to Welcome and refresh targets."
+        )
         return
       }
       try {
@@ -389,10 +416,17 @@ export function useDesktopSetupController(client: DesktopSetupClient, deferred =
 
   const skip = useCallback(
     async (id: string, current?: OnboardingStepId, next?: OnboardingStepId) => {
-      if (next && !canReviewRuntimeSetup(
-        targets.find((target) => target.target_id === onboarding.selected_target_id)
-      )) {
-        setError("Selected runtime is not available for setup. Refresh targets before continuing.")
+      if (
+        next &&
+        !canReviewRuntimeSetup(
+          targets.find(
+            (target) => target.target_id === onboarding.selected_target_id
+          )
+        )
+      ) {
+        setError(
+          "Selected runtime is not available for setup. Refresh targets before continuing."
+        )
         return
       }
       const skipped = onboarding.skipped_optional_ids.includes(id)
@@ -428,19 +462,30 @@ export function useDesktopSetupController(client: DesktopSetupClient, deferred =
   const complete = useCallback(async () => {
     const targetId = onboarding.selected_target_id
     if (!targetId || !inventory) return false
-    if (!canReviewRuntimeSetup(targets.find((target) => target.target_id === targetId))) {
-      setError("Selected runtime is not available for setup. Refresh targets before applying.")
+    if (
+      !canReviewRuntimeSetup(
+        targets.find((target) => target.target_id === targetId)
+      )
+    ) {
+      setError(
+        "Selected runtime is not available for setup. Refresh targets before applying."
+      )
       return false
     }
     setBusy("finish")
     setError("")
     try {
-      let attached = targets.some((target) => target.target_id === targetId && target.active)
+      let attached = targets.some(
+        (target) => target.target_id === targetId && target.active
+      )
       const unreviewed = requiredConfigReviewSteps.filter(
         (step) => !onboarding.completed_ui_steps.includes(step)
       )
       if (unreviewed.length) {
-        setError("Review every canonical config scope before applying: " + unreviewed.join(", "))
+        setError(
+          "Review every canonical config scope before applying: " +
+            unreviewed.join(", ")
+        )
         return false
       }
       if (deferred) {
@@ -449,11 +494,16 @@ export function useDesktopSetupController(client: DesktopSetupClient, deferred =
           return false
         }
         // All side effects belong to this one explicit apply action.
-        for (const step of inventory.steps.filter((item) => item.importance === "required" && !item.ready)) {
+        for (const step of inventory.steps.filter(
+          (item) => item.importance === "required" && !item.ready
+        )) {
           const result = await client.execute(targetId, step.id)
           setProgress(result.execution.progress ?? [])
           if (!result.execution.succeeded) {
-            setError(result.execution.step.diagnostics[0]?.message || step.title + " could not be applied")
+            setError(
+              result.execution.step.diagnostics[0]?.message ||
+                step.title + " could not be applied"
+            )
             setInventory(await client.inspect(targetId))
             return false
           }
@@ -466,9 +516,13 @@ export function useDesktopSetupController(client: DesktopSetupClient, deferred =
         for (const pending of Object.values(pendingSettings)) {
           await client.setSetting(pending.item.Spec.Key, pending.value, {
             action: pending.action,
-            expectedValue: pending.action === "set" && !pending.item.Spec.Secret
-              ? pending.item.Value : undefined,
-            secretSource: pending.item.Spec.Secret ? "desktop-protected-input" : undefined,
+            expectedValue:
+              pending.action === "set" && !pending.item.Spec.Secret
+                ? pending.item.Value
+                : undefined,
+            secretSource: pending.item.Spec.Secret
+              ? "desktop-protected-input"
+              : undefined,
           })
           setPendingSettings((previous) => {
             const next = { ...previous }
@@ -481,7 +535,10 @@ export function useDesktopSetupController(client: DesktopSetupClient, deferred =
         )) {
           const result = await client.execute(targetId, stepId)
           if (!result.execution.succeeded) {
-            setError(result.execution.step.diagnostics[0]?.message || stepId + " could not be applied")
+            setError(
+              result.execution.step.diagnostics[0]?.message ||
+                stepId + " could not be applied"
+            )
             return false
           }
           setQueuedSteps((previous) => previous.filter((id) => id !== stepId))

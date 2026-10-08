@@ -11,7 +11,7 @@ import {
   Wrench,
 } from "lucide-react"
 
-import { useTheme } from "@/components/theme-provider"
+import { useTheme } from "@/components/layout/theme-provider"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -122,7 +122,8 @@ export function DesktopSetupWizard({
   const percent = setup.onboarding.completed
     ? 100
     : Math.round(
-        (setup.onboarding.completed_ui_steps.filter((step) => step !== "finish").length /
+        (setup.onboarding.completed_ui_steps.filter((step) => step !== "finish")
+          .length /
           (onboardingSteps.length - 1)) *
           100
       )
@@ -218,9 +219,7 @@ export function DesktopSetupWizard({
             <div className="space-y-2">
               <div className="flex justify-between text-xs text-muted-foreground">
                 <span>Setup progress</span>
-                <span>
-                  {percent}%
-                </span>
+                <span>{percent}%</span>
               </div>
               <Progress value={percent} />
             </div>
@@ -259,19 +258,22 @@ export function DesktopSetupWizard({
                 ) : (
                   <MissingInventory />
                 )}
-                <Alert><AlertDescription>
-                  Runtime installation and configuration changes are only applied after you review the setup and select Apply setup.
-                </AlertDescription></Alert>
+                <Alert>
+                  <AlertDescription>
+                    Runtime installation and configuration changes are only
+                    applied after you review the setup and select Apply setup.
+                  </AlertDescription>
+                </Alert>
                 <ConfigScopeStep
-                    step="runtime"
-                    settings={setup.settings}
-                    loading={setup.settingsLoading}
-                    error={setup.settingsError}
-                    busyKey={setup.settingBusy}
-                    onSave={setup.saveSetting}
-                    pendingSettings={setup.pendingSettings}
-                    deferred
-                  />
+                  step="runtime"
+                  settings={setup.settings}
+                  loading={setup.settingsLoading}
+                  error={setup.settingsError}
+                  busyKey={setup.settingBusy}
+                  onSave={setup.saveSetting}
+                  pendingSettings={setup.pendingSettings}
+                  deferred
+                />
               </div>
             ) : null}
 
@@ -335,24 +337,30 @@ export function DesktopSetupWizard({
                   .filter((step) => step.importance !== "required")
                   .map((step) => (
                     <div key={step.id} className="space-y-2">
-                    <SetupStepCard
-                      busy={setup.busy}
-                      progress={setup.progress.filter(
-                        (item) => item.step_id === step.id
-                      )}
-                      skipped={isPresentationSkipped(setup.onboarding, step.id)}
-                      step={step}
-                      onSkip={(id) => void setup.skip(id)}
-                    />
-                    {!step.ready && !isPresentationSkipped(setup.onboarding, step.id) ? (
-                      <label className="flex items-center gap-2 px-2 text-sm">
-                        <Checkbox
-                          checked={setup.queuedSteps.includes(step.id)}
-                          onCheckedChange={(checked) => setup.queueStep(step.id, checked === true)}
-                        />
-                        Include {step.title} when applying setup
-                      </label>
-                    ) : null}
+                      <SetupStepCard
+                        busy={setup.busy}
+                        progress={setup.progress.filter(
+                          (item) => item.step_id === step.id
+                        )}
+                        skipped={isPresentationSkipped(
+                          setup.onboarding,
+                          step.id
+                        )}
+                        step={step}
+                        onSkip={(id) => void setup.skip(id)}
+                      />
+                      {!step.ready &&
+                      !isPresentationSkipped(setup.onboarding, step.id) ? (
+                        <label className="flex items-center gap-2 px-2 text-sm">
+                          <Checkbox
+                            checked={setup.queuedSteps.includes(step.id)}
+                            onCheckedChange={(checked) =>
+                              setup.queueStep(step.id, checked === true)
+                            }
+                          />
+                          Include {step.title} when applying setup
+                        </label>
+                      ) : null}
                     </div>
                   ))}
               </div>
@@ -388,14 +396,18 @@ export function DesktopSetupWizard({
             <Separator />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              {previous && current !== "finish" ? <Button
-                disabled={Boolean(setup.busy)}
-                variant="outline"
-                onClick={() => previous && void setup.navigateTo(previous)}
-              >
-                <ChevronLeft />
-                Back
-              </Button> : <span />}
+              {previous && current !== "finish" ? (
+                <Button
+                  disabled={Boolean(setup.busy)}
+                  variant="outline"
+                  onClick={() => previous && void setup.navigateTo(previous)}
+                >
+                  <ChevronLeft />
+                  Back
+                </Button>
+              ) : (
+                <span />
+              )}
               <div className="flex flex-wrap justify-end gap-2">
                 {isSkippablePresentationStep(current) && next ? (
                   <Button
@@ -418,7 +430,9 @@ export function DesktopSetupWizard({
                     disabled={nextDisabled || Boolean(setup.busy)}
                     onClick={() => void complete()}
                   >
-                    {setup.busy === "finish" ? "Applying setup..." : "Apply setup"}
+                    {setup.busy === "finish"
+                      ? "Applying setup..."
+                      : "Apply setup"}
                     <ChevronRight />
                   </Button>
                 ) : (
@@ -467,7 +481,12 @@ function WelcomeStep({
       </CardHeader>
       <CardContent>
         <div className="mb-3 flex justify-end">
-          <Button size="sm" variant="outline" disabled={busy} onClick={onRefresh}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={onRefresh}
+          >
             <RefreshCw /> Refresh targets
           </Button>
         </div>
@@ -504,7 +523,11 @@ function WelcomeStep({
                     ? "The runtime uses an incompatible Desktop protocol. Update it before continuing."
                     : "The runtime is changing state. Wait until it is stopped or ready, then refresh targets."}
               {selectedTarget.diagnostics.length > 0
-                ? " Diagnostics: " + selectedTarget.diagnostics.map((item) => item.code).join(", ") + "."
+                ? " Diagnostics: " +
+                  selectedTarget.diagnostics
+                    .map((item) => item.code)
+                    .join(", ") +
+                  "."
                 : ""}
             </AlertDescription>
           </Alert>
@@ -514,7 +537,8 @@ function WelcomeStep({
             <AlertDescription>
               No runtime target is discoverable yet. Make the CodeMCP runtime
               available on this host, then refresh targets. For WSL, verify that
-              the installed CodeMCP CLI is available to the selected distribution.
+              the installed CodeMCP CLI is available to the selected
+              distribution.
             </AlertDescription>
           </Alert>
         ) : null}
