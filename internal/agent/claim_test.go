@@ -276,6 +276,11 @@ func TestRecoveryGenerationFencesOldSessionAndPreservesAgentIdentity(t *testing.
 	if stale, ok := manager.SessionBinding("child-old"); !ok || stale.Active || stale.AttemptGeneration != 1 {
 		t.Fatalf("stale session=%#v ok=%t", stale, ok)
 	}
+	// The replacement orchestrator, introduced separately, is the only actor
+	// that may move a fenced generation into its spawning stage.
+	manager.mu.Lock()
+	item.record.RecoveryState = RecoverySpawning
+	manager.mu.Unlock()
 	second, err := manager.IssueClaim(spawned.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -291,16 +296,16 @@ func TestRecoveryGenerationFencesOldSessionAndPreservesAgentIdentity(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.ID != spawned.ID || snapshot.Turn != spawned.Turn || snapshot.AttemptGeneration != 2 || snapshot.RecoveryState != RecoveryFencing {
+	if snapshot.ID != spawned.ID || snapshot.Turn != spawned.Turn || snapshot.AttemptGeneration != 2 || snapshot.RecoveryState != RecoverySpawning {
 		t.Fatalf("recovery snapshot=%#v", snapshot)
 	}
 	// A late result from the fenced attempt cannot move the replacement into
 	// idle/terminal or give the old backend another turn.
 	backend.setSnapshot(spawned.ID, BackendSnapshot{Phase: BackendPhaseIdle, Result: "old attempt done"})
-	if err := manager.applyBackendSnapshot(spawned.ID, item, BackendSnapshot{Phase: BackendPhaseFailed, Error: "old failure"}); err != nil {
+	if err := manager.applyBackendSnapshot(spawned.ID, item, 1, BackendSnapshot{Phase: BackendPhaseFailed, Error: "old failure"}); err != nil {
 		t.Fatal(err)
 	}
-	manager.failBackend(spawned.ID, item, errors.New("old backend error"))
+	manager.failBackend(spawned.ID, item, 1, errors.New("old backend error"))
 	snapshot, err = manager.Get(context.Background(), owner, spawned.ID)
 	if err != nil || snapshot.State != StateWorking || snapshot.Result != "" || snapshot.Error != "" {
 		t.Fatalf("old backend mutated recovering attempt: %#v err=%v", snapshot, err)

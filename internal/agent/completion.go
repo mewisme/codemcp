@@ -10,6 +10,10 @@ type CompletionEvent struct {
 	AgentID     ID
 	WorkspaceID string
 	Status      State
+	// AttemptGeneration is supplied from trusted claimed-session state when
+	// completion comes from MCP. Zero retains compatibility for server-owned
+	// observers that are not bound to an individual backend generation.
+	AttemptGeneration uint64
 }
 
 type CompletionObserver interface {
@@ -99,6 +103,10 @@ func validateAcceptedCompletionLocked(item *entry, event CompletionEvent) error 
 	}
 	if item.record.WorkspaceID != strings.TrimSpace(event.WorkspaceID) {
 		return errors.New("managed agent completion workspace mismatch")
+	}
+	if item.record.RecoveryState != RecoveryNone ||
+		(event.AttemptGeneration != 0 && item.record.AttemptGeneration != event.AttemptGeneration) {
+		return ErrClaimRejected
 	}
 	if item.record.State == StateCompletionPending {
 		if item.pendingTerminal == event.Status {

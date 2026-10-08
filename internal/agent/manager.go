@@ -17,27 +17,29 @@ const (
 )
 
 var (
-	DefaultTerminalTTL     = time.Hour
-	DefaultIdleTTL         = 15 * time.Minute
-	DefaultPollInterval    = 100 * time.Millisecond
-	DefaultStallTimeout    = 10 * time.Minute
-	DefaultRetryBackoff    = 2 * time.Second
-	DefaultMaxRetryBackoff = 30 * time.Second
+	DefaultTerminalTTL      = time.Hour
+	DefaultIdleTTL          = 15 * time.Minute
+	DefaultPollInterval     = 100 * time.Millisecond
+	DefaultStallTimeout     = 10 * time.Minute
+	DefaultWatchdogInterval = 5 * time.Second
+	DefaultRetryBackoff     = 2 * time.Second
+	DefaultMaxRetryBackoff  = 30 * time.Second
 )
 
 type ManagerOptions struct {
-	DefaultBackend  BackendID
-	GlobalCapacity  Capacity
-	MaxTerminal     int
-	TerminalTTL     time.Duration
-	IdleTTL         time.Duration
-	PollInterval    time.Duration
-	ClaimTTL        time.Duration
-	StallTimeout    time.Duration
-	MaxAttempts     int
-	RetryBackoff    time.Duration
-	MaxRetryBackoff time.Duration
-	Now             func() time.Time
+	DefaultBackend   BackendID
+	GlobalCapacity   Capacity
+	MaxTerminal      int
+	TerminalTTL      time.Duration
+	IdleTTL          time.Duration
+	PollInterval     time.Duration
+	ClaimTTL         time.Duration
+	StallTimeout     time.Duration
+	WatchdogInterval time.Duration
+	MaxAttempts      int
+	RetryBackoff     time.Duration
+	MaxRetryBackoff  time.Duration
+	Now              func() time.Time
 }
 
 type ManagedSpawnRequest struct {
@@ -59,19 +61,22 @@ type Manager struct {
 	terminalOrder []ID
 	closed        bool
 
-	defaultBackend  BackendID
-	globalCapacity  Capacity
-	maxTerminal     int
-	terminalTTL     time.Duration
-	idleTTL         time.Duration
-	pollInterval    time.Duration
-	claimTTL        time.Duration
-	stallTimeout    time.Duration
-	maxAttempts     int
-	retryBackoff    time.Duration
-	maxRetryBackoff time.Duration
-	now             func() time.Time
-	claimedSessions map[[32]byte]sessionClaimBinding
+	defaultBackend   BackendID
+	globalCapacity   Capacity
+	maxTerminal      int
+	terminalTTL      time.Duration
+	idleTTL          time.Duration
+	pollInterval     time.Duration
+	claimTTL         time.Duration
+	stallTimeout     time.Duration
+	watchdogInterval time.Duration
+	watchdogStop     chan struct{}
+	watchdogDone     chan struct{}
+	maxAttempts      int
+	retryBackoff     time.Duration
+	maxRetryBackoff  time.Duration
+	now              func() time.Time
+	claimedSessions  map[[32]byte]sessionClaimBinding
 }
 
 func NewManager(options ManagerOptions) (*Manager, error) {
@@ -124,6 +129,12 @@ func NewManager(options ManagerOptions) (*Manager, error) {
 	if options.StallTimeout < 0 {
 		return nil, errors.New("stall timeout cannot be negative")
 	}
+	if options.WatchdogInterval == 0 {
+		options.WatchdogInterval = DefaultWatchdogInterval
+	}
+	if options.WatchdogInterval < 0 {
+		return nil, errors.New("watchdog interval cannot be negative")
+	}
 	if options.MaxAttempts == 0 {
 		options.MaxAttempts = DefaultMaxAttempts
 	}
@@ -148,7 +159,7 @@ func NewManager(options ManagerOptions) (*Manager, error) {
 		defaultBackend: options.DefaultBackend, globalCapacity: options.GlobalCapacity,
 		maxTerminal: options.MaxTerminal, terminalTTL: options.TerminalTTL,
 		idleTTL: options.IdleTTL, pollInterval: options.PollInterval, claimTTL: options.ClaimTTL,
-		stallTimeout: options.StallTimeout, maxAttempts: options.MaxAttempts,
+		stallTimeout: options.StallTimeout, watchdogInterval: options.WatchdogInterval, maxAttempts: options.MaxAttempts,
 		retryBackoff: options.RetryBackoff, maxRetryBackoff: options.MaxRetryBackoff,
 		now: options.Now, claimedSessions: map[[32]byte]sessionClaimBinding{},
 	}, nil
@@ -225,6 +236,7 @@ func (manager *Manager) WaitBackendRunnable(ctx context.Context, id ID) error {
 			return ErrAgentNotFound
 		}
 		state := item.record.State
+		recovering := item.record.RecoveryState != RecoveryNone
 		notify := item.notify
 		manager.mu.RUnlock()
 		switch state {
@@ -236,6 +248,9 @@ func (manager *Manager) WaitBackendRunnable(ctx context.Context, id ID) error {
 				continue
 			}
 		case StateWorking, StateIdle, StateCompletionPending:
+			if recovering {
+				return ErrClaimRejected
+			}
 			return nil
 		default:
 			if state.Terminal() {
@@ -458,6 +473,7 @@ func (manager *Manager) Send(ctx context.Context, controller Controller, id ID, 
 		return Snapshot{}, fmt.Errorf("%w: state %s", ErrAgentNotIdle, state)
 	}
 	backend, handle := item.backend, item.handle
+	generation := item.record.AttemptGeneration
 	item.record.Turn++
 	if err := item.transitionLocked(StateWorking, manager.now()); err != nil {
 		manager.mu.Unlock()
@@ -467,7 +483,7 @@ func (manager *Manager) Send(ctx context.Context, controller Controller, id ID, 
 	manager.mu.Unlock()
 
 	if err := backend.Send(ctx, handle, message); err != nil {
-		manager.failBackend(id, item, err)
+		manager.failBackend(id, item, generation, err)
 		return Snapshot{}, fmt.Errorf("send managed agent message: %w", err)
 	}
 	return started, nil
@@ -530,26 +546,28 @@ func (manager *Manager) refresh(ctx context.Context, controller Controller, id I
 		return nil
 	}
 	backend, handle := item.backend, item.handle
+	generation := item.record.AttemptGeneration
 	manager.mu.RUnlock()
 
 	snapshot, err := backend.Snapshot(ctx, handle)
 	if err != nil {
-		manager.failBackend(id, item, err)
+		manager.failBackend(id, item, generation, err)
 		return nil
 	}
 	snapshot, err = NormalizeBackendSnapshot(snapshot)
 	if err != nil {
-		manager.failBackend(id, item, err)
+		manager.failBackend(id, item, generation, err)
 		return nil
 	}
-	return manager.applyBackendSnapshot(id, item, snapshot)
+	return manager.applyBackendSnapshot(id, item, generation, snapshot)
 }
 
-func (manager *Manager) applyBackendSnapshot(id ID, expected *entry, snapshot BackendSnapshot) error {
+func (manager *Manager) applyBackendSnapshot(id ID, expected *entry, generation uint64, snapshot BackendSnapshot) error {
 	now := manager.now()
 	manager.mu.Lock()
 	item := manager.entries[id]
-	if item == nil || item != expected || item.record.State.Terminal() || item.record.RecoveryState != RecoveryNone {
+	if item == nil || item != expected || item.record.AttemptGeneration != generation ||
+		item.record.State.Terminal() || item.record.RecoveryState != RecoveryNone {
 		manager.mu.Unlock()
 		return nil
 	}
@@ -601,10 +619,11 @@ func (manager *Manager) applyBackendSnapshot(id ID, expected *entry, snapshot Ba
 	return nil
 }
 
-func (manager *Manager) failBackend(id ID, expected *entry, failure error) {
+func (manager *Manager) failBackend(id ID, expected *entry, generation uint64, failure error) {
 	manager.mu.Lock()
 	item := manager.entries[id]
-	if item == nil || item != expected || item.record.State.Terminal() || item.record.RecoveryState != RecoveryNone {
+	if item == nil || item != expected || item.record.AttemptGeneration != generation ||
+		item.record.State.Terminal() || item.record.RecoveryState != RecoveryNone {
 		manager.mu.Unlock()
 		return
 	}
@@ -689,6 +708,17 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	manager.closed = true
+	if manager.watchdogStop != nil {
+		close(manager.watchdogStop)
+	}
+	watchdogDone := manager.watchdogDone
+	manager.mu.Unlock()
+	// The watchdog cannot publish another recovery revision after shutdown
+	// begins. Join its goroutine before terminalizing or closing the stream.
+	if watchdogDone != nil {
+		<-watchdogDone
+	}
+	manager.mu.Lock()
 	now := manager.now()
 	for _, item := range manager.entries {
 		if item.record.State.Terminal() {

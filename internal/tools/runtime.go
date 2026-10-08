@@ -382,6 +382,11 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 	sessionWorkspaceCount := 0
 	businessArgs, inlineApproval, preflightErr := splitInlineApprovalArguments(args)
 	args = businessArgs
+	if r.Agents != nil && stateIdentity != "" {
+		if binding, claimed := r.Agents.SessionBinding(stateIdentity); claimed && !binding.Active {
+			preflightErr = managedagent.ErrClaimRejected
+		}
+	}
 	if preflightErr == nil && inlineApproval != nil && r.Registry != nil {
 		schema, registered := r.Registry.Schema(name)
 		if !registered {

@@ -81,7 +81,8 @@ func (manager *Manager) IssueClaim(id ID) (ClaimCredential, error) {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	item := manager.entries[id]
-	if item == nil || item.record.State.Terminal() {
+	if item == nil || item.record.State.Terminal() ||
+		(item.record.RecoveryState != RecoveryNone && item.record.RecoveryState != RecoverySpawning) {
 		return ClaimCredential{}, ErrClaimRejected
 	}
 	if item.hasClaimedSession {
@@ -113,7 +114,8 @@ func (manager *Manager) ConsumeClaim(id ID, token, sessionID string) (ClaimBindi
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	item := manager.entries[id]
-	if item == nil || item.record.State.Terminal() {
+	if item == nil || item.record.State.Terminal() ||
+		(item.record.RecoveryState != RecoveryNone && item.record.RecoveryState != RecoverySpawning) {
 		return ClaimBinding{}, ErrClaimRejected
 	}
 	// A session can never be reused after a generation was fenced, including

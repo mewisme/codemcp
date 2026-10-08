@@ -120,6 +120,14 @@ func (a *App) Start(ctx context.Context) error {
 		span.FailMessage("Application runtime start failed", err)
 		return err
 	}
+	if a.Tools != nil && a.Tools.Agents != nil {
+		if err := a.Tools.Agents.StartWatchdog(); err != nil {
+			err = a.rollbackRuntimeStart(ctx, err)
+			a.recordRuntimeUsage(ctx, producttelemetry.EventRuntimeStarted, started, err)
+			span.FailMessage("Managed agent watchdog could not start", err)
+			return err
+		}
+	}
 	if a.ProductLifecycleTelemetry != nil {
 		a.ProductLifecycleTelemetry.Start(ctx)
 	}
