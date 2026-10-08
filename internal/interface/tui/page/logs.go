@@ -392,6 +392,8 @@ func (page *LogsPage) Update(message tea.Msg) (Model, tea.Cmd) {
 		return page, page.finishToolCallEvent(msg)
 	case logsToolCallDetailMsg:
 		return page, page.finishToolCallDetail(msg)
+	case logsToolCallScrollSettleMsg:
+		return page, page.finishToolCallScrollSettle(msg)
 	case logsToolCallReconnectMsg:
 		if uint64(msg) != page.tools.generation || page.tools.connected {
 			return page, nil
@@ -407,7 +409,7 @@ func (page *LogsPage) Update(message tea.Msg) (Model, tea.Cmd) {
 		return page, nil
 	case logsTimelineMouseMsg:
 		if page.resourceID == "" && page.view == logsViewTimeline && page.tab == msg.Tab {
-			page.handleTimelineMouse(msg)
+			return page, page.handleTimelineMouse(msg)
 		}
 		return page, nil
 	case logsBootstrapMsg:
@@ -479,7 +481,13 @@ func (page *LogsPage) Update(message tea.Msg) (Model, tea.Cmd) {
 			browserCmd = page.executionTimelineRenderCmd()
 		case page.tab == logsTabToolCalls:
 			tabs := component.PageTabsNotice(logsTabLabels, int(page.tab), page.notice, msg.Width)
-			page.resizeToolCallViewport(msg.Width, max(1, msg.Height-lipgloss.Height(tabs)-1))
+			header, help := page.logsChromeView(msg.Width)
+			layout := component.NewSectionLayout("", "", header, msg.Width, max(1, msg.Height-lipgloss.Height(tabs)), lipgloss.Height(help))
+			page.resizeToolCallViewport(msg.Width, layout.BodyHeight)
+			if sticky := stickyLogHeader(page.tools.render, page.tools.viewport.YOffset(), msg.Width); sticky != "" {
+				page.resizeToolCallViewport(msg.Width, max(1, layout.BodyHeight-lipgloss.Height(sticky)))
+			}
+			browserCmd = page.toolCallTimelineHydrateCmd()
 		default:
 			tabs := component.PageTabsNotice(logsTabLabels, int(page.tab), page.notice, msg.Width)
 			page.resizeRuntimeTimeline(msg.Width, max(1, msg.Height-lipgloss.Height(tabs)-1))

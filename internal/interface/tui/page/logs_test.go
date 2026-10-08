@@ -442,6 +442,7 @@ func TestLogsTimelineWindowsStartNewestExpandAndKeepLogicalRecordsWhole(t *testi
 	page.tools.viewport.SetYOffset(0)
 	oldLines = page.tools.viewport.TotalLineCount()
 	page.handleTimelineMouse(logsTimelineMouseMsg{Tab: logsTabToolCalls, Wheel: -1})
+	settleToolCallScrollForTest(page)
 	toolWindow = page.visibleToolCallTimelineRecords()
 	delta = page.tools.viewport.TotalLineCount() - oldLines
 	if len(toolWindow) != 80 || toolWindow[0].CallID != "call_020" || delta <= 0 || page.tools.viewport.YOffset() != delta {

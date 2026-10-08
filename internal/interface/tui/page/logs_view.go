@@ -242,9 +242,9 @@ type logsTimelineMouseMsg struct {
 	Wheel int
 }
 
-func (page *LogsPage) handleTimelineMouse(msg logsTimelineMouseMsg) {
+func (page *LogsPage) handleTimelineMouse(msg logsTimelineMouseMsg) tea.Cmd {
 	if page == nil || msg.Wheel == 0 {
-		return
+		return nil
 	}
 	switch msg.Tab {
 	case logsTabRuntime:
@@ -262,8 +262,9 @@ func (page *LogsPage) handleTimelineMouse(msg logsTimelineMouseMsg) {
 			page.tools.viewport.ScrollDown(3)
 		}
 		page.tools.paused = !page.tools.viewport.AtBottom()
-		page.maybeExpandToolCallTimeline()
+		return page.deferToolCallScrollWork()
 	}
+	return nil
 }
 
 func (page *LogsPage) maybeExpandRuntimeTimeline() {

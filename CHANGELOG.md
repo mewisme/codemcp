@@ -45,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Fixed the TUI Tool Calls timeline remaining stuck on canonical-detail loading placeholders until a new log or tab switch: existing calls now hydrate immediately on Timeline entry, older calls hydrate when scrolling expands history, and completed details refresh without changing paused scroll position or endlessly retrying failed requests.
+- Fixed TUI Tool Calls timeline canonical-detail loading: only calls within the visible viewport plus one viewport page above and below fetch and render their request/response; calls outside that range retain lightweight loading placeholders. Wheel and keyboard scrolling now move the viewport immediately while coalescing expensive canonical re-rendering after a short idle interval, including stable sticky-header sizing, scroll anchoring, resize/history prefetch, and bounded failed-request retries.
 - Fixed `cm up` startup parity with `cm restart`: both wait for configured Telegram and secure-tunnel readiness, stream readiness milestones, and render the same compact server summary, without restarting an already-running managed service.
 - Fixed canonical plan authoring so an invalid active plan can repair itself through `create_plan mode=update` using the exact current content hash, while malformed sibling plans, unsafe filesystem state, stale writers, and archived-plan conflicts still fail closed.
 - Hardened Desktop runtime transport isolation and launcher-hosted WebSurface cleanup: WSL loopback is available only from WSL runtimes, macOS Unix sockets verify the connecting peer belongs to the current user, and idle/cancelled/shutdown managed-agent WebSurface leases release capacity deterministically.

@@ -22,6 +22,9 @@ import (
 type logsToolCallFeed struct {
 	viewport       viewport.Model
 	render         executionFeedRender
+	renderWindow   map[string]struct{}
+	scrollRevision uint64
+	scrollPending  bool
 	window         logsTimelineWindow
 	events         []activity.Event
 	records        []activity.ToolCallRecord
@@ -65,6 +68,11 @@ type logsToolCallDetailMsg struct {
 
 type logsToolCallReconnectMsg uint64
 
+type logsToolCallScrollSettleMsg struct {
+	generation uint64
+	revision   uint64
+}
+
 type toolCallRecord = activity.ToolCallRecord
 
 const toolCallTimelineDetailConcurrency = 6
@@ -98,6 +106,10 @@ func (page *LogsPage) startToolCallFeed() tea.Cmd {
 	page.stopToolCallFeed()
 	page.refreshToolCallScope()
 	page.tools.window.invalidate()
+	page.tools.renderWindow = nil
+	page.tools.render = executionFeedRender{}
+	page.tools.scrollPending = false
+	page.tools.scrollRevision++
 	page.tools.generation++
 	page.tools.details = map[string]activity.ToolCallDetail{}
 	page.tools.detailErrors = map[string]string{}
@@ -190,8 +202,10 @@ func (page *LogsPage) finishToolCallEvent(msg logsToolCallEventMsg) tea.Cmd {
 		page.refreshToolCallView()
 	}
 	var detail tea.Cmd
-	if msg.event.CallID != "" && (page.resourceID == msg.event.CallID || page.view == logsViewTimeline) {
+	if msg.event.CallID != "" && page.resourceID == msg.event.CallID {
 		detail = page.toolCallDetailCmd(msg.event.CallID)
+	} else if page.view == logsViewTimeline {
+		detail = page.toolCallTimelineHydrateCmd()
 	}
 	return tea.Batch(page.nextToolCallEventCmd(msg.generation), detail)
 }
@@ -214,17 +228,19 @@ func (page *LogsPage) toolCallDetailCmd(id string) tea.Cmd {
 }
 
 func (page *LogsPage) toolCallTimelineHydrateCmd() tea.Cmd {
-	if page == nil || page.resourceID != "" || page.view != logsViewTimeline {
+	if page == nil || page.tab != logsTabToolCalls || page.resourceID != "" || page.view != logsViewTimeline {
 		return nil
 	}
 	records := page.visibleToolCallTimelineRecords()
-	keep := make(map[string]struct{}, len(records))
-	for _, record := range records {
-		keep[record.CallID] = struct{}{}
-	}
+	keep := page.tools.renderWindow
 	for id := range page.tools.details {
 		if _, ok := keep[id]; !ok {
 			delete(page.tools.details, id)
+			delete(page.tools.detailErrors, id)
+		}
+	}
+	for id := range page.tools.detailErrors {
+		if _, ok := keep[id]; !ok {
 			delete(page.tools.detailErrors, id)
 		}
 	}
@@ -235,10 +251,16 @@ func (page *LogsPage) toolCallTimelineHydrateCmd() tea.Cmd {
 	commands := make([]tea.Cmd, 0, available)
 	for index := len(records) - 1; index >= 0 && available > 0; index-- {
 		record := records[index]
+		if _, ok := keep[record.CallID]; !ok {
+			continue
+		}
 		if detail, ok := page.tools.details[record.CallID]; ok && detail.Sequence >= record.Latest.Sequence {
 			continue
 		}
 		if page.tools.detailPending[record.CallID] {
+			continue
+		}
+		if _, failed := page.tools.detailErrors[record.CallID]; failed {
 			continue
 		}
 		if cmd := page.toolCallDetailCmd(record.CallID); cmd != nil {
@@ -267,10 +289,49 @@ func (page *LogsPage) finishToolCallDetail(msg logsToolCallDetailMsg) tea.Cmd {
 	}
 	if page.resourceID == msg.id {
 		page.syncToolCallDetail()
-	} else if page.view == logsViewTimeline && !page.tools.paused {
+	} else if page.view == logsViewTimeline && !page.tools.scrollPending {
 		page.refreshToolCallView()
 	}
+	if page.tools.scrollPending {
+		return nil
+	}
 	return page.toolCallTimelineHydrateCmd()
+}
+
+const toolCallScrollSettleDelay = 40 * time.Millisecond
+
+// Keep wheel and keyboard navigation cheap. A burst of scroll input moves the
+// existing viewport immediately; only after the burst settles do we rebuild
+// canonical blocks and issue detail requests for its new prefetch window.
+func (page *LogsPage) deferToolCallScrollWork() tea.Cmd {
+	page.tools.scrollRevision++
+	if page.tools.scrollPending {
+		return nil
+	}
+	page.tools.scrollPending = true
+	return page.toolCallScrollSettleCmd(page.tools.scrollRevision)
+}
+
+func (page *LogsPage) toolCallScrollSettleCmd(revision uint64) tea.Cmd {
+	generation := page.tools.generation
+	return tea.Tick(toolCallScrollSettleDelay, func(time.Time) tea.Msg {
+		return logsToolCallScrollSettleMsg{generation: generation, revision: revision}
+	})
+}
+
+func (page *LogsPage) finishToolCallScrollSettle(msg logsToolCallScrollSettleMsg) tea.Cmd {
+	if msg.generation != page.tools.generation || !page.tools.scrollPending {
+		return nil
+	}
+	if page.tab != logsTabToolCalls || page.resourceID != "" || page.view != logsViewTimeline {
+		page.tools.scrollPending = false
+		return nil
+	}
+	if msg.revision != page.tools.scrollRevision {
+		return page.toolCallScrollSettleCmd(page.tools.scrollRevision)
+	}
+	page.tools.scrollPending = false
+	return page.maybeExpandToolCallTimeline()
 }
 
 func (page *LogsPage) toolCallReconnectCmd(generation uint64) tea.Cmd {
@@ -439,38 +500,117 @@ func (page *LogsPage) refreshToolCallView() {
 		page.rebuildToolCallBrowser()
 		return
 	}
-	offset := page.tools.viewport.YOffset()
-	page.tools.render = renderToolCallTimelineDetailed(page.visibleToolCallTimelineRecords(), max(1, page.tools.viewport.Width()), page.tools.details, page.tools.detailErrors)
+	records := page.visibleToolCallTimelineRecords()
+	page.renderToolCallViewport(records)
+	page.updateToolCallRenderWindow(records)
+}
+
+// A canonical block is rendered only when it overlaps the viewport or one
+// viewport-height of prefetch on either side. Off-window blocks keep their
+// lightweight placeholders even if a detail response is already cached.
+func toolCallViewportWindow(records []toolCallRecord, render executionFeedRender, top, height int) map[string]struct{} {
+	window := make(map[string]struct{})
+	height = max(1, height)
+	start, end := max(0, top-height), top+2*height
+	for index, segment := range render.Segments {
+		if index >= len(records) {
+			break
+		}
+		if segment.EndLine >= start && segment.StartLine < end {
+			window[records[index].CallID] = struct{}{}
+		}
+	}
+	return window
+}
+
+func equalToolCallRenderWindow(left, right map[string]struct{}) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for id := range left {
+		if _, ok := right[id]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (page *LogsPage) renderToolCallViewport(records []toolCallRecord) {
+	old := page.tools.render.Segments
+	top := page.tools.viewport.YOffset()
+	anchor, within := -1, 0
+	if page.tools.paused {
+		for index, segment := range old {
+			if segment.EndLine >= top {
+				anchor, within = index, max(0, top-segment.StartLine)
+				break
+			}
+		}
+	}
+	details := make(map[string]activity.ToolCallDetail, len(page.tools.renderWindow))
+	errors := make(map[string]string, len(page.tools.renderWindow))
+	for id := range page.tools.renderWindow {
+		if detail, ok := page.tools.details[id]; ok {
+			details[id] = detail
+		}
+		if message, ok := page.tools.detailErrors[id]; ok {
+			errors[id] = message
+		}
+	}
+	page.tools.render = renderToolCallTimelineDetailed(records, max(1, page.tools.viewport.Width()), details, errors)
 	page.tools.viewport.SetContent(page.tools.render.Content)
 	if !page.tools.paused {
 		page.tools.viewport.GotoBottom()
 	} else {
-		page.tools.viewport.SetYOffset(min(offset, max(0, page.tools.viewport.TotalLineCount()-page.tools.viewport.Height())))
+		if anchor >= 0 && anchor < len(page.tools.render.Segments) {
+			segment := page.tools.render.Segments[anchor]
+			top = segment.StartLine + min(within, max(0, segment.EndLine-segment.StartLine-1))
+		}
+		page.tools.viewport.SetYOffset(min(top, max(0, page.tools.viewport.TotalLineCount()-page.tools.viewport.Height())))
 	}
 }
 
-func (page *LogsPage) maybeExpandToolCallTimeline() {
-	if page == nil || !page.tools.paused || page.tools.viewport.YOffset() > logsTimelineNearOldestLines {
-		return
+func (page *LogsPage) updateToolCallRenderWindow(records []toolCallRecord) {
+	// Reconcile after variable-size canonical bodies change the line layout.
+	// An anchored viewport prevents an earlier block's expansion from moving
+	// the selected log unexpectedly.
+	for attempt := 0; attempt < 4; attempt++ {
+		next := toolCallViewportWindow(records, page.tools.render, page.tools.viewport.YOffset(), page.tools.viewport.Height())
+		if equalToolCallRenderWindow(page.tools.renderWindow, next) {
+			return
+		}
+		page.tools.renderWindow = next
+		page.renderToolCallViewport(records)
 	}
-	oldLines := page.tools.viewport.TotalLineCount()
-	oldOffset := page.tools.viewport.YOffset()
-	if !page.tools.window.expand(len(aggregateToolCallRecords(page.eligibleToolCallTimelineEvents()))) {
-		return
+}
+
+func (page *LogsPage) maybeExpandToolCallTimeline() tea.Cmd {
+	if page == nil || page.view != logsViewTimeline {
+		return nil
 	}
-	page.tools.render = renderToolCallTimelineDetailed(page.visibleToolCallTimelineRecords(), max(1, page.tools.viewport.Width()), page.tools.details, page.tools.detailErrors)
-	page.tools.viewport.SetContent(page.tools.render.Content)
-	delta := max(0, page.tools.viewport.TotalLineCount()-oldLines)
-	page.tools.viewport.SetYOffset(min(oldOffset+delta, max(0, page.tools.viewport.TotalLineCount()-page.tools.viewport.Height())))
+	if page.tools.paused && page.tools.viewport.YOffset() <= logsTimelineNearOldestLines {
+		oldLines := page.tools.viewport.TotalLineCount()
+		oldOffset := page.tools.viewport.YOffset()
+		if page.tools.window.expand(len(aggregateToolCallRecords(page.eligibleToolCallTimelineEvents()))) {
+			page.renderToolCallViewport(page.visibleToolCallTimelineRecords())
+			delta := max(0, page.tools.viewport.TotalLineCount()-oldLines)
+			page.tools.viewport.SetYOffset(min(oldOffset+delta, max(0, page.tools.viewport.TotalLineCount()-page.tools.viewport.Height())))
+		}
+	}
+	page.updateToolCallRenderWindow(page.visibleToolCallTimelineRecords())
+	return page.toolCallTimelineHydrateCmd()
 }
 
 func (page *LogsPage) resizeToolCallViewport(width, height int) {
 	width, height = max(1, width), max(1, height)
+	changed := page.tools.viewport.Width() != width || page.tools.viewport.Height() != height
 	if page.tools.viewport.Width() != width {
 		page.tools.viewport.SetWidth(width)
-		page.refreshToolCallView()
 	}
 	page.tools.viewport.SetHeight(height)
+	if changed {
+		page.refreshToolCallView()
+	}
 	if !page.tools.paused {
 		page.tools.viewport.GotoBottom()
 	}
@@ -482,12 +622,13 @@ func (page *LogsPage) toolCallBodyView(width, height int) string {
 		page.browser = updated.(component.Browser)
 		return page.browser.BodyContent()
 	}
-	page.resizeToolCallViewport(width, height)
 	sticky := stickyLogHeader(page.tools.render, page.tools.viewport.YOffset(), width)
+	viewportHeight := height
 	if sticky != "" {
-		page.resizeToolCallViewport(width, max(1, height-lipgloss.Height(sticky)))
-		sticky = stickyLogHeader(page.tools.render, page.tools.viewport.YOffset(), width)
+		viewportHeight = max(1, height-lipgloss.Height(sticky))
 	}
+	page.resizeToolCallViewport(width, viewportHeight)
+	sticky = stickyLogHeader(page.tools.render, page.tools.viewport.YOffset(), width)
 	body := page.tools.viewport.View()
 	if len(page.visibleToolCallTimelineRecords()) == 0 {
 		empty := page.tools.viewport
@@ -702,7 +843,7 @@ func (page *LogsPage) handleToolCallKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "v":
 		page.toggleLogsView()
 		page.syncBrowserHelp()
-		return nil
+		return page.toolCallTimelineHydrateCmd()
 	case "m":
 		return page.openLogsModeDialog()
 	case "space":
@@ -716,7 +857,7 @@ func (page *LogsPage) handleToolCallKey(msg tea.KeyPressMsg) tea.Cmd {
 			}
 		}
 		page.syncBrowserHelp()
-		return nil
+		return page.toolCallTimelineHydrateCmd()
 	case "r":
 		return page.startToolCallFeed()
 	case "c":
@@ -731,8 +872,7 @@ func (page *LogsPage) handleToolCallKey(msg tea.KeyPressMsg) tea.Cmd {
 	if !page.tools.viewport.AtBottom() {
 		page.tools.paused = true
 	}
-	page.maybeExpandToolCallTimeline()
-	return cmd
+	return tea.Batch(cmd, page.deferToolCallScrollWork())
 }
 
 func (page *LogsPage) updateToolCallBrowser(message tea.Msg) tea.Cmd {
