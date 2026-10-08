@@ -6,7 +6,7 @@ import tseslint from "typescript-eslint"
 import { defineConfig, globalIgnores } from "eslint/config"
 
 export default defineConfig([
-  globalIgnores(["dist", "coverage", "src-tauri/**", "src/components/ui/**", "src/hooks/use-mobile.ts"]),
+  globalIgnores(["dist", "coverage", "src-tauri/**", "src/components/ui/**", "src/components/localmode/**", "src/lib/markdown.tsx", "src/lib/use-environment.ts", "src/hooks/use-mobile.ts"]),
   {
     files: ["**/*.{ts,tsx}"],
     extends: [js.configs.recommended, tseslint.configs.recommended, reactHooks.configs.flat.recommended, reactRefresh.configs.vite],

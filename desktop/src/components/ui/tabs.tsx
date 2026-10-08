@@ -2,10 +2,8 @@
 
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
+import { cn } from "cn"
 import { Tabs as TabsPrimitive } from "radix-ui"
-
-import { cn } from "@/lib/utils"
-import { ScrollArea } from "@/components/ui/scroll-area"
 
 function Tabs({
   className,
@@ -17,7 +15,7 @@ function Tabs({
       data-slot="tabs"
       data-orientation={orientation}
       className={cn(
-        "group/tabs flex min-w-0 max-w-full overflow-hidden gap-2 data-horizontal:flex-col",
+        "group/tabs flex gap-2 data-horizontal:flex-col",
         className
       )}
       {...props}
@@ -56,10 +54,6 @@ function TabsList({
   )
 }
 
-function ScrollableTabsList({ className, ...props }: React.ComponentProps<typeof TabsList>) {
-  return <ScrollArea className="w-full" scrollbars="horizontal"><TabsList className={cn("w-max min-w-full", className)} {...props} /></ScrollArea>
-}
-
 function TabsTrigger({
   className,
   ...props
@@ -86,10 +80,10 @@ function TabsContent({
   return (
     <TabsPrimitive.Content
       data-slot="tabs-content"
-      className={cn("min-w-0 max-w-full overflow-hidden flex-1 text-sm outline-none", className)}
+      className={cn("flex-1 text-sm outline-none", className)}
       {...props}
     />
   )
 }
 
-export { Tabs, TabsList, ScrollableTabsList, TabsTrigger, TabsContent, tabsListVariants }
+export { Tabs, TabsList, TabsTrigger, TabsContent, tabsListVariants }
