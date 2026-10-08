@@ -243,9 +243,25 @@ func projectTargetReadiness(target *RuntimeTarget, status runtimecontrol.Runtime
 		target.Diagnostics = append(target.Diagnostics, TargetDiagnostic{Code: "desktop_protocol_incompatible"})
 		return
 	}
-	if discovery.Validate() != nil || discovery.TargetID != target.ID || string(discovery.RunID) != status.RunID || discovery.PID != status.PID || discovery.RuntimeID != target.RuntimeID {
+	if discovery.Validate() != nil {
 		target.State = TargetUnavailable
-		target.Diagnostics = append(target.Diagnostics, TargetDiagnostic{Code: "stale_endpoint_discovery", Retryable: true})
+		target.Diagnostics = append(target.Diagnostics, TargetDiagnostic{Code: "invalid_endpoint_discovery", Retryable: true})
+		return
+	}
+	if discovery.TargetID != target.ID || string(discovery.RunID) != status.RunID || discovery.PID != status.PID || discovery.RuntimeID != target.RuntimeID {
+		target.State = TargetUnavailable
+		code := "stale_endpoint_discovery"
+		switch {
+		case discovery.TargetID != target.ID:
+			code = "endpoint_target_mismatch"
+		case string(discovery.RunID) != status.RunID:
+			code = "endpoint_run_mismatch"
+		case discovery.PID != status.PID:
+			code = "endpoint_pid_mismatch"
+		case discovery.RuntimeID != target.RuntimeID:
+			code = "endpoint_runtime_mismatch"
+		}
+		target.Diagnostics = append(target.Diagnostics, TargetDiagnostic{Code: code, Retryable: true})
 		return
 	}
 	target.Endpoints = append([]Endpoint(nil), discovery.Endpoints...)

@@ -31,6 +31,14 @@ func CaptureEnvironment(account Account, extraPath []string) EnvironmentSnapshot
 			values[key] = value
 		}
 	}
+	// A WSL distro name is stable host identity, not a session-scoped interop
+	// handle. systemd user managers do not inherit it from interactive shells,
+	// but Desktop target IDs must agree across CLI inspect and the service.
+	if runtime.GOOS == "linux" {
+		if distro := strings.TrimSpace(os.Getenv("WSL_DISTRO_NAME")); distro != "" {
+			values["WSL_DISTRO_NAME"] = distro
+		}
+	}
 	for _, entry := range os.Environ() {
 		key, value, ok := strings.Cut(entry, "=")
 		if ok && strings.HasPrefix(key, "LC_") && value != "" {

@@ -5,15 +5,11 @@ import { ScrollArea as ScrollAreaPrimitive } from "radix-ui"
 function ScrollArea({
   className,
   children,
-  scrollbars = "vertical",
   ...props
-}: React.ComponentProps<typeof ScrollAreaPrimitive.Root> & {
-  scrollbars?: "vertical" | "horizontal" | "both"
-}) {
+}: React.ComponentProps<typeof ScrollAreaPrimitive.Root>) {
   return (
     <ScrollAreaPrimitive.Root
       data-slot="scroll-area"
-      data-scrollbars={scrollbars}
       className={cn("relative", className)}
       {...props}
     >
@@ -23,8 +19,7 @@ function ScrollArea({
       >
         {children}
       </ScrollAreaPrimitive.Viewport>
-      {scrollbars !== "horizontal" ? <ScrollBar /> : null}
-      {scrollbars !== "vertical" ? <ScrollBar orientation="horizontal" /> : null}
+      <ScrollBar />
       <ScrollAreaPrimitive.Corner />
     </ScrollAreaPrimitive.Root>
   )

@@ -124,6 +124,39 @@ func TestTargetReadinessAndOwnership(t *testing.T) {
 	}
 }
 
+func TestTargetReadinessReportsExactDiscoveryMismatch(t *testing.T) {
+	cases := []struct {
+		name string
+		edit func(*RuntimeTarget, *runtimecontrol.RuntimeStatus, *Discovery)
+		code string
+	}{
+		{"target", func(_ *RuntimeTarget, _ *runtimecontrol.RuntimeStatus, d *Discovery) {
+			d.TargetID = "target_1111111111111111"
+		}, "endpoint_target_mismatch"},
+		{"run", func(_ *RuntimeTarget, _ *runtimecontrol.RuntimeStatus, d *Discovery) {
+			d.RunID = "run_1111111111111111"
+		}, "endpoint_run_mismatch"},
+		{"pid", func(_ *RuntimeTarget, _ *runtimecontrol.RuntimeStatus, d *Discovery) { d.PID++ }, "endpoint_pid_mismatch"},
+		{"runtime", func(_ *RuntimeTarget, _ *runtimecontrol.RuntimeStatus, d *Discovery) {
+			d.RuntimeID = "inst_11111111111111111111111111111111"
+		}, "endpoint_runtime_mismatch"},
+		{"invalid", func(_ *RuntimeTarget, _ *runtimecontrol.RuntimeStatus, d *Discovery) { d.Ready = false }, "invalid_endpoint_discovery"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			target, status, discovery := targetFixture(t)
+			tc.edit(&target, &status, &discovery)
+			projectTargetReadiness(&target, status, true, nil, &discovery)
+			if target.State != TargetUnavailable || len(target.Diagnostics) != 1 || target.Diagnostics[0].Code != tc.code {
+				t.Fatalf("unexpected readiness: %+v", target)
+			}
+			if len(target.Endpoints) != 0 {
+				t.Fatal("mismatched discovery exposed endpoints")
+			}
+		})
+	}
+}
+
 func TestTargetSwitchClearsWorkspaceAndRequiresNewSession(t *testing.T) {
 	target, status, discovery := targetFixture(t)
 	projectTargetReadiness(&target, status, true, nil, &discovery)

@@ -1,4 +1,4 @@
-import { ScrollArea } from "@/components/ui/scroll-area"
+import { ScrollArea } from "@/components/ui/custom/scroll-area"
 
 export function JsonViewer({
   value,

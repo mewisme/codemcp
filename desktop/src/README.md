@@ -7,7 +7,7 @@ The frontend is organized by ownership rather than one flat `pages/` or `compone
 - `components/data/` contains reusable tabular presentation.
 - `components/display/` contains generic display and dialog helpers.
 - `components/approvals/`, `components/settings/`, and `components/workspaces/` contain reusable domain-related UI.
-- `components/ui/` is reserved for shadcn registry primitives; `components/localmode/` and `components/aceternity/` are registry-owned extensions. Do not relocate them as part of feature refactors.
+- `components/ui/` holds unmodified shadcn registry primitives; `components/ui/custom/` holds wrappers or extended variants such as two-axis scrolling. Never add project-specific props or logic directly to generated shadcn source files.
 - `desktop/` owns the native Tauri shell, WebSurfaces and onboarding flow. `mini-app/` owns the Telegram app.
 - `lib/` owns transport, API, canonical presentation contracts and cross-feature utilities. `hooks/` holds cross-feature React hooks.
 - `router.tsx`, `App.tsx`, and `main.tsx` remain in the root as web application entrypoints.

@@ -529,6 +529,11 @@ function WelcomeStep({
                     .join(", ") +
                   "."
                 : ""}
+              {selectedTarget.diagnostics.some((item) =>
+                ["stale_endpoint_discovery", "invalid_endpoint_discovery", "endpoint_target_mismatch", "endpoint_run_mismatch", "endpoint_pid_mismatch", "endpoint_runtime_mismatch"].includes(item.code)
+              )
+                ? " The Desktop endpoint metadata does not match the running CodeMCP process. Restart the managed runtime in the selected WSL distribution using the current source, then refresh targets."
+                : ""}
             </AlertDescription>
           </Alert>
         ) : null}

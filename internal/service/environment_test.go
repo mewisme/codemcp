@@ -68,3 +68,15 @@ func TestManagedEnvironmentRoundTripAndHashGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestCaptureEnvironmentRetainsWSLIdentityWithoutSessionInterop(t *testing.T) {
+	t.Setenv("WSL_DISTRO_NAME", "Ubuntu-24.04")
+	t.Setenv("WSL_INTEROP", "/run/WSL/123_interop")
+	snapshot := CaptureEnvironment(Account{Username: "mew", HomeDir: "/home/mew"}, nil)
+	if runtime.GOOS == "linux" && snapshot.Values["WSL_DISTRO_NAME"] != "Ubuntu-24.04" {
+		t.Fatalf("missing distro identity: %#v", snapshot.Values)
+	}
+	if _, exists := snapshot.Values["WSL_INTEROP"]; exists {
+		t.Fatal("session-scoped interop handle must not persist in managed service")
+	}
+}
