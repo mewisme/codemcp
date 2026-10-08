@@ -3,7 +3,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Circle,
   Laptop,
   Network,
   RefreshCw,
@@ -74,7 +73,7 @@ import { SetupStepCard } from "./step-card"
 import type { OnboardingStepId, SetupComponent } from "./types"
 
 const setupSidebarStyle = {
-  "--sidebar-width": "18rem",
+  "--sidebar-width": "16.5rem",
   "--sidebar-width-icon": "3rem",
 } as CSSProperties
 
@@ -139,21 +138,30 @@ export function DesktopSetupWizard({
         className="border-r border-sidebar-border"
         aria-label="Setup steps"
       >
-        <SidebarHeader className="border-b border-sidebar-border p-4">
+        <SidebarHeader className="border-b border-sidebar-border px-4 pt-6 pb-5">
           <div className="flex items-center gap-3">
-            <DesktopAppIcon className="size-9 rounded-md object-contain" />
+            <DesktopAppIcon className="size-10 rounded-xl border border-sidebar-border bg-sidebar-accent object-contain p-1" />
             <div className="min-w-0">
-              <div className="font-semibold">CodeMCP Desktop</div>
-              <div className="text-xs text-sidebar-foreground/60">
-                First-run setup
+              <div className="text-sm font-semibold tracking-tight">
+                CodeMCP
+              </div>
+              <div className="text-[11px] font-medium tracking-wider text-sidebar-foreground/60 uppercase">
+                Getting started
               </div>
             </div>
           </div>
         </SidebarHeader>
-        <SidebarContent>
-          <SidebarGroup>
+        <SidebarContent className="gap-3 px-3 pt-4">
+          <SidebarGroup className="gap-2 p-0">
+            <div className="flex flex-col gap-2 px-2 pb-2">
+              <div className="flex items-center justify-between text-[11px] font-medium text-sidebar-foreground/70">
+                <span>Setup progress</span>
+                <span>{percent}%</span>
+              </div>
+              <Progress value={percent} className="h-1.5" />
+            </div>
             <SidebarGroupContent>
-              <SidebarMenu>
+              <SidebarMenu className="gap-0.5">
                 {onboardingSteps.map((step, index) => {
                   const completed =
                     setup.onboarding.completed_ui_steps.includes(step.id) ||
@@ -164,18 +172,20 @@ export function DesktopSetupWizard({
                       <SidebarMenuButton
                         disabled={!canOpen}
                         isActive={step.id === current}
+                        size="sm"
+                        className="h-9 rounded-md px-2.5 data-[active=true]:font-semibold"
                         onClick={() => {
                           if (canOpen) void setup.navigateTo(step.id)
                         }}
                       >
-                        <span className="flex size-5 items-center justify-center">
+                        <span className="flex size-5 shrink-0 items-center justify-center rounded-md border border-sidebar-border bg-sidebar-accent text-[10px] font-medium">
                           {completed ? (
-                            <Check className="size-4" />
+                            <Check className="size-3.5" />
                           ) : (
-                            <Circle className="size-3" />
+                            String(index + 1).padStart(2, "0")
                           )}
                         </span>
-                        <span>{step.title}</span>
+                        <span className="flex-1 truncate">{step.title}</span>
                         {presentationStepSkipped(
                           setup.onboarding.skipped_optional_ids,
                           step.id
@@ -198,30 +208,34 @@ export function DesktopSetupWizard({
       </Sidebar>
 
       <SidebarInset className="min-w-0 overflow-hidden">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+        <header className="flex h-[4.25rem] shrink-0 items-center gap-3 border-b bg-background px-4 sm:px-6">
           <SidebarTrigger />
-          <Separator orientation="vertical" className="h-5" />
+          <Separator orientation="vertical" className="h-7" />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium">
+            <div className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+              FIRST-RUN SETUP
+            </div>
+            <div className="truncate text-sm font-semibold tracking-tight">
               {currentMeta.title}
             </div>
-            <div className="truncate text-xs text-muted-foreground">
-              {currentMeta.description}
-            </div>
           </div>
-          <Badge variant="outline">
-            {currentIndex + 1} / {onboardingSteps.length}
+          <Badge variant="secondary">
+            Step {currentIndex + 1} of {onboardingSteps.length}
           </Badge>
         </header>
 
-        <ScrollArea className="min-h-0 flex-1">
-          <div className="mx-auto w-full max-w-4xl space-y-6 p-4 sm:p-6 lg:p-8">
-            <div className="space-y-2">
-              <div className="flex justify-between text-xs text-muted-foreground">
-                <span>Setup progress</span>
-                <span>{percent}%</span>
-              </div>
-              <Progress value={percent} />
+        <ScrollArea className="min-h-0 flex-1 bg-muted/25">
+          <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 p-4 pb-16 sm:p-6 lg:p-8">
+            <div className="flex flex-col gap-1">
+              <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+                CONFIGURATION · {currentIndex + 1}/{onboardingSteps.length}
+              </span>
+              <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
+                {currentMeta.title}
+              </h1>
+              <p className="max-w-2xl text-sm text-muted-foreground">
+                {currentMeta.description}
+              </p>
             </div>
 
             {setup.error ? (
@@ -395,7 +409,7 @@ export function DesktopSetupWizard({
 
             <Separator />
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-between gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur-sm sm:-mx-6 sm:px-6">
               {previous && current !== "finish" ? (
                 <Button
                   disabled={Boolean(setup.busy)}
@@ -471,98 +485,135 @@ function WelcomeStep({
   const selectedTarget = targets.find((target) => target.target_id === selected)
   const targetBlocked = selectedTarget && !canReviewRuntimeSetup(selectedTarget)
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Choose a runtime target</CardTitle>
-        <CardDescription>
-          Desktop can work with a native runtime or a discovered WSL
-          distribution. Setup runs inside the selected target.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="mb-3 flex justify-end">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={onRefresh}
-          >
-            <RefreshCw /> Refresh targets
-          </Button>
-        </div>
-        <Field>
-          <FieldLabel>Runtime target</FieldLabel>
-          <Select disabled={busy} value={selected} onValueChange={onSelect}>
-            <SelectTrigger className="w-full">
-              <SelectValue placeholder="Select a target" />
-            </SelectTrigger>
-            <SelectContent>
-              {targets.map((target) => (
-                <SelectItem key={target.target_id} value={target.target_id}>
-                  {target.name}
-                  {target.distribution ? " · " + target.distribution : ""}
-                  {" · " + target.state}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <FieldDescription>
-            The launcher persists only the selected opaque target ID. Runtime
-            credentials and session material are never stored in onboarding
-            state.
-          </FieldDescription>
-        </Field>
-        {targetBlocked ? (
-          <Alert variant="destructive" className="mt-4">
-            <AlertDescription>
-              {selectedTarget.ownership_conflict
-                ? "This runtime is owned by a different process. Resolve the ownership conflict before continuing."
-                : selectedTarget.state === "unavailable"
-                  ? "The runtime was detected but its health could not be verified. Refresh targets after resolving the reported diagnostics."
-                  : selectedTarget.state === "incompatible"
-                    ? "The runtime uses an incompatible Desktop protocol. Update it before continuing."
-                    : "The runtime is changing state. Wait until it is stopped or ready, then refresh targets."}
-              {selectedTarget.diagnostics.length > 0
-                ? " Diagnostics: " +
-                  selectedTarget.diagnostics
-                    .map((item) => item.code)
-                    .join(", ") +
-                  "."
-                : ""}
-              {selectedTarget.diagnostics.some((item) =>
-                [
-                  "stale_endpoint_discovery",
-                  "invalid_endpoint_discovery",
-                  "endpoint_target_mismatch",
-                  "endpoint_run_mismatch",
-                  "endpoint_pid_mismatch",
-                  "endpoint_runtime_mismatch",
-                ].includes(item.code)
-              )
-                ? " The Desktop endpoint metadata does not match the running CodeMCP process. Restart the managed runtime in the selected WSL distribution using the current source, then refresh targets."
-                : ""}
-            </AlertDescription>
-          </Alert>
-        ) : null}
-        {!targets.length ? (
-          <Alert className="mt-4">
-            <AlertDescription>
-              No runtime target is discoverable yet. Make the CodeMCP runtime
-              available on this host, then refresh targets. For WSL, verify that
-              the installed CodeMCP CLI is available to the selected
-              distribution.
-            </AlertDescription>
-          </Alert>
-        ) : null}
-        {issues.length > 0 ? (
-          <Alert className="mt-4">
-            <AlertDescription>
-              Target discovery diagnostics: {issues.join(", ")}.
-            </AlertDescription>
-          </Alert>
-        ) : null}
-      </CardContent>
-    </Card>
+    <div className="flex flex-col gap-4">
+      <Card size="sm">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">Choose a runtime target</CardTitle>
+          <CardDescription>
+            Desktop can work with a native runtime or a discovered WSL
+            distribution. Setup runs inside the selected target.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="mb-3 flex justify-end">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={onRefresh}
+            >
+              <RefreshCw /> Refresh targets
+            </Button>
+          </div>
+          <Field>
+            <FieldLabel>Runtime target</FieldLabel>
+            <Select disabled={busy} value={selected} onValueChange={onSelect}>
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder="Select a target" />
+              </SelectTrigger>
+              <SelectContent>
+                {targets.map((target) => (
+                  <SelectItem key={target.target_id} value={target.target_id}>
+                    {target.name}
+                    {target.distribution ? " · " + target.distribution : ""}
+                    {" · " + target.state}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FieldDescription>
+              The launcher persists only the selected opaque target ID. Runtime
+              credentials and session material are never stored in onboarding
+              state.
+            </FieldDescription>
+          </Field>
+          {targetBlocked ? (
+            <Alert variant="destructive" className="mt-4">
+              <AlertDescription>
+                {selectedTarget.ownership_conflict
+                  ? "This runtime is owned by a different process. Resolve the ownership conflict before continuing."
+                  : selectedTarget.state === "unavailable"
+                    ? "The runtime was detected but its health could not be verified. Refresh targets after resolving the reported diagnostics."
+                    : selectedTarget.state === "incompatible"
+                      ? "The runtime uses an incompatible Desktop protocol. Update it before continuing."
+                      : "The runtime is changing state. Wait until it is stopped or ready, then refresh targets."}
+                {selectedTarget.diagnostics.length > 0
+                  ? " Diagnostics: " +
+                    selectedTarget.diagnostics
+                      .map((item) => item.code)
+                      .join(", ") +
+                    "."
+                  : ""}
+                {selectedTarget.diagnostics.some((item) =>
+                  [
+                    "stale_endpoint_discovery",
+                    "invalid_endpoint_discovery",
+                    "endpoint_target_mismatch",
+                    "endpoint_run_mismatch",
+                    "endpoint_pid_mismatch",
+                    "endpoint_runtime_mismatch",
+                  ].includes(item.code)
+                )
+                  ? " The Desktop endpoint metadata does not match the running CodeMCP process. Restart the managed runtime in the selected WSL distribution using the current source, then refresh targets."
+                  : ""}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {!targets.length ? (
+            <Alert className="mt-4">
+              <AlertDescription>
+                No runtime target is discoverable yet. Make the CodeMCP runtime
+                available on this host, then refresh targets. For WSL, verify
+                that the installed CodeMCP CLI is available to the selected
+                distribution.
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {issues.length > 0 ? (
+            <Alert className="mt-4">
+              <AlertDescription>
+                Target discovery diagnostics: {issues.join(", ")}.
+              </AlertDescription>
+            </Alert>
+          ) : null}
+        </CardContent>
+      </Card>
+      <div className="grid gap-3 sm:grid-cols-3" aria-label="How setup works">
+        <Item variant="outline" size="sm" className="items-start bg-background">
+          <ItemMedia variant="icon">
+            <Laptop />
+          </ItemMedia>
+          <ItemContent>
+            <ItemTitle>Choose an environment</ItemTitle>
+            <ItemDescription>
+              Use a native runtime or a discovered WSL distribution.
+            </ItemDescription>
+          </ItemContent>
+        </Item>
+        <Item variant="outline" size="sm" className="items-start bg-background">
+          <ItemMedia variant="icon">
+            <Wrench />
+          </ItemMedia>
+          <ItemContent>
+            <ItemTitle>Review before changes</ItemTitle>
+            <ItemDescription>
+              Configuration is staged until you confirm setup.
+            </ItemDescription>
+          </ItemContent>
+        </Item>
+        <Item variant="outline" size="sm" className="items-start bg-background">
+          <ItemMedia variant="icon">
+            <Check />
+          </ItemMedia>
+          <ItemContent>
+            <ItemTitle>Verify readiness</ItemTitle>
+            <ItemDescription>
+              Go checks required capabilities before Desktop opens.
+            </ItemDescription>
+          </ItemContent>
+        </Item>
+      </div>
+    </div>
   )
 }
 

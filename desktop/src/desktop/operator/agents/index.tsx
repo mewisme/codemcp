@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Bot, CircleX, RefreshCw, Send } from "lucide-react"
+import { Bot, CircleX, RefreshCw, Search, Send } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
@@ -13,6 +13,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
+import { CopyButton } from "@/components/ui/localmode/copy-button"
+import { Response } from "@/components/ui/localmode/response"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -29,7 +31,19 @@ import {
   ItemGroup,
   ItemTitle,
 } from "@/components/ui/item"
-import { Input } from "@/components/ui/input"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import type { DesktopAgentSnapshot } from "@/desktop/native"
@@ -75,6 +89,7 @@ export function DesktopAgentsPage({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [query, setQuery] = useState("")
+  const [stateFilter, setStateFilter] = useState("all")
   const [visibleLimit, setVisibleLimit] = useState(100)
   const [selected, setSelected] = useState<OperatorAgent | null>(null)
   const [details, setDetails] = useState<Record<string, unknown> | null>(null)
@@ -206,6 +221,7 @@ export function DesktopAgentsPage({
   const filtered = (provided ?? agents)
     .filter((agent) => {
       if (workspaceId && agent.workspace_id !== workspaceId) return false
+      if (stateFilter !== "all" && agent.state !== stateFilter) return false
       if (!query.trim()) return true
       return [agent.id, agent.backend, agent.workspace_id, agent.state].some(
         (value) => value?.toLowerCase().includes(query.trim().toLowerCase())
@@ -213,12 +229,23 @@ export function DesktopAgentsPage({
     })
     .slice(0, 500)
   const visible = filtered.slice(0, visibleLimit)
+  const scoped = (provided ?? agents)
+    .filter((agent) => !workspaceId || agent.workspace_id === workspaceId)
+    .slice(0, 500)
+  const states = [...new Set(scoped.map((agent) => agent.state))].sort()
+  const running = scoped.filter((agent) =>
+    ["working", "queued", "pending", "running"].includes(agent.state)
+  ).length
 
   return (
     <section aria-label="Desktop agents" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
-          <h2 className="text-xl font-semibold">Agents</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl font-semibold tracking-tight">Agents</h2>
+            <Badge variant="secondary">{scoped.length} total</Badge>
+            <Badge variant="outline">{running} active</Badge>
+          </div>
           <p className="text-sm text-muted-foreground">
             Canonical managed-agent records. Sending and cancellation are
             executed by Go.
@@ -233,12 +260,38 @@ export function DesktopAgentsPage({
           <RefreshCw data-icon="inline-start" /> Refresh
         </Button>
       </div>
-      <Input
-        aria-label="Filter agents"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        placeholder="Filter by agent ID, backend, workspace, state"
-      />
+      <div className="flex flex-wrap items-center gap-2">
+        <InputGroup className="min-w-48 flex-1">
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+          <InputGroupInput
+            aria-label="Filter agents"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setVisibleLimit(100)
+            }}
+            placeholder="Search agents, backend, workspace…"
+          />
+        </InputGroup>
+        <NativeSelect
+          aria-label="Filter agent state"
+          className="min-w-36"
+          value={stateFilter}
+          onChange={(event) => {
+            setStateFilter(event.target.value)
+            setVisibleLimit(100)
+          }}
+        >
+          <NativeSelectOption value="all">All states</NativeSelectOption>
+          {states.map((state) => (
+            <NativeSelectOption key={state} value={state}>
+              {state}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </div>
       {!active && !provided ? (
         <Alert>
           <AlertDescription>
@@ -255,18 +308,49 @@ export function DesktopAgentsPage({
         <Skeleton className="h-28 w-full" />
       ) : null}
       {!loading && !externalLoading && visible.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No agents.</p>
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Bot />
+            </EmptyMedia>
+            <EmptyTitle>
+              {query || stateFilter !== "all"
+                ? "No agents match these filters."
+                : "No managed agents in this workspace."}
+            </EmptyTitle>
+            <EmptyDescription>
+              Change the filters or connect a runtime with managed executions.
+            </EmptyDescription>
+          </EmptyHeader>
+          {query || stateFilter !== "all" ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setQuery("")
+                setStateFilter("all")
+              }}
+            >
+              Clear filters
+            </Button>
+          ) : null}
+        </Empty>
       ) : null}
-      <ItemGroup className="gap-2">
+      <ItemGroup className="gap-1">
         {visible.map((agent) => (
-          <Item key={agent.id} size="sm" variant="outline">
+          <Item
+            key={agent.id}
+            size="sm"
+            variant="outline"
+            className="min-w-0 gap-2 py-2"
+          >
             <ItemContent className="min-w-0">
               <ItemTitle className="flex flex-wrap items-center gap-2">
-                <Bot />{" "}
+                <Bot className="size-4 shrink-0 text-muted-foreground" />{" "}
                 <span className="truncate font-mono text-xs">{agent.id}</span>
                 <Badge variant="secondary">{agent.state}</Badge>
               </ItemTitle>
-              <ItemDescription className="break-all">
+              <ItemDescription className="text-xs break-all">
                 {agent.workspace_id} · {agent.backend} · Turn {agent.turn} ·
                 Revision {agent.revision}
                 {agent.parent_id ? ` · Parent: ${agent.parent_id}` : ""}
@@ -277,7 +361,7 @@ export function DesktopAgentsPage({
                 </p>
               ) : null}
             </ItemContent>
-            <ItemActions>
+            <ItemActions className="shrink-0 flex-wrap justify-end">
               <Button
                 size="sm"
                 variant="outline"
@@ -288,7 +372,7 @@ export function DesktopAgentsPage({
               </Button>
               <Button
                 size="sm"
-                variant="destructive"
+                variant="ghost"
                 disabled={
                   !active ||
                   !["working", "queued", "pending", "running"].includes(
@@ -327,7 +411,12 @@ export function DesktopAgentsPage({
           </DialogHeader>
           {selected ? (
             <div className="flex flex-col gap-3 text-sm">
-              <div className="font-mono text-xs break-all">{selected.id}</div>
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                <span className="font-mono text-xs break-all">
+                  {selected.id}
+                </span>
+                <CopyButton value={selected.id} />
+              </div>
               <Badge variant="outline">{selected.state}</Badge>
               {detailsBusy ? <Skeleton className="h-20 w-full" /> : null}
               {details ? (
@@ -346,9 +435,12 @@ export function DesktopAgentsPage({
                     <p className="text-destructive">{String(details.error)}</p>
                   ) : null}
                   {details.result ? (
-                    <p className="max-h-48 overflow-auto break-words whitespace-pre-wrap text-muted-foreground">
-                      {String(details.result)}
-                    </p>
+                    <div
+                      aria-label="Agent result"
+                      className="max-h-48 overflow-auto rounded-md border bg-muted/20 p-3 text-sm"
+                    >
+                      <Response>{String(details.result)}</Response>
+                    </div>
                   ) : null}
                 </div>
               ) : null}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowUpRight,
   Bot,
+  CircleDot,
   EyeOff,
   PanelRightClose,
   PanelRightOpen,
@@ -169,7 +170,7 @@ function NativeSurfaceRegion({
       ref={element}
       data-native-surface={surfaceId ?? "unattached"}
       aria-label={label}
-      className="relative min-h-0 flex-1 overflow-hidden rounded-md border bg-background"
+      className="relative min-h-0 flex-1 overflow-hidden rounded-lg border bg-background shadow-xs"
     >
       {!surfaceId && (
         <Empty className="h-full min-h-[15rem] border-0">
@@ -302,19 +303,25 @@ function TargetOpenAIWorkspace({
   return (
     <section
       aria-label="OpenAI Workspace"
-      className="flex h-[calc(100svh-8rem)] min-h-[24rem] flex-col gap-3"
+      className="flex h-[calc(100svh-8.5rem)] min-h-[26rem] flex-col gap-3"
     >
-      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <Sparkles className="size-4 text-muted-foreground" />
-          <h1 className="text-sm font-semibold">ChatGPT</h1>
-          <Badge variant="outline">
-            {primary ? "Native surface" : "Not attached"}
-          </Badge>
-          {children.length > 0 && (
-            <Badge variant="secondary">{children.length} managed agents</Badge>
-          )}
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b pb-3">
+        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-background">
+          <Sparkles className="size-4 text-foreground" />
         </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h1 className="text-base font-semibold tracking-tight">ChatGPT</h1>
+          <p className="truncate text-xs text-muted-foreground">
+            Persistent native session · managed-agent fanout
+          </p>
+        </div>
+        <Badge variant={primary ? "secondary" : "outline"}>
+          <CircleDot data-icon="inline-start" />
+          {primary ? "Surface attached" : "Not attached"}
+        </Badge>
+        <Badge variant="outline" className="hidden sm:inline-flex">
+          {children.length} managed agents
+        </Badge>
         <div className="ml-auto flex items-center gap-1">
           {hidden.length > 0 && (
             <Button size="sm" variant="ghost" onClick={() => setHidden([])}>
@@ -387,7 +394,15 @@ function TargetOpenAIWorkspace({
               minSize="40%"
               maxSize="80%"
             >
-              <div className="flex h-full min-h-0 flex-col pr-2">
+              <div className="flex h-full min-h-0 flex-col gap-2 pr-2">
+                <div className="flex h-7 shrink-0 items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+                    PRIMARY SESSION
+                  </span>
+                  <Badge variant="outline" className="font-normal">
+                    ChatGPT
+                  </Badge>
+                </div>
                 <NativeSurfaceRegion
                   surfaceId={primary?.surface_id}
                   label="Primary ChatGPT surface"
@@ -404,6 +419,12 @@ function TargetOpenAIWorkspace({
               maxSize="60%"
             >
               <div className="flex h-full min-h-0 flex-col gap-2 pl-2">
+                <div className="flex h-7 shrink-0 items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+                    MANAGED AGENTS
+                  </span>
+                  <Badge variant="secondary">{children.length} sessions</Badge>
+                </div>
                 <ContextMenu onOpenChange={setContextOpen}>
                   <ContextMenuTrigger asChild>
                     <div className="shrink-0">
@@ -425,7 +446,7 @@ function TargetOpenAIWorkspace({
                                 onContextMenu={() => setSelected(agent.id)}
                                 onClick={() => setSelected(agent.id)}
                               >
-                                <Bot className="size-3.5" />
+                                <Bot data-icon="inline-start" />
                                 <span className="truncate">
                                   {agent.id.slice(-6)}
                                 </span>
@@ -520,12 +541,22 @@ function TargetOpenAIWorkspace({
             </ResizablePanel>
           </ResizablePanelGroup>
         ) : (
-          <NativeSurfaceRegion
-            surfaceId={primary?.surface_id}
-            label="Primary ChatGPT surface"
-            active={connected}
-            obscured={obscured || contextOpen}
-          />
+          <div className="flex min-h-0 flex-1 flex-col gap-2">
+            <div className="flex h-7 shrink-0 items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+                PRIMARY SESSION
+              </span>
+              <Badge variant="outline" className="font-normal">
+                Native WebView
+              </Badge>
+            </div>
+            <NativeSurfaceRegion
+              surfaceId={primary?.surface_id}
+              label="Primary ChatGPT surface"
+              active={connected}
+              obscured={obscured || contextOpen}
+            />
+          </div>
         )}
       </div>
     </section>

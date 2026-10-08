@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Play, RefreshCw, Settings2 } from "lucide-react"
+import { Play, RefreshCw } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
@@ -13,6 +13,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
+import { StructuredOutputViewer } from "@/components/ui/localmode/structured-output-viewer"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -22,14 +23,6 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemGroup,
-  ItemTitle,
-} from "@/components/ui/item"
-import {
   Select,
   SelectContent,
   SelectGroup,
@@ -38,6 +31,26 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { Search } from "lucide-react"
 import {
   invokeDesktopRuntimeOperation,
   readDesktopOperationCatalog,
@@ -68,6 +81,7 @@ export function DesktopOperationBrowser({
 }) {
   const [scope, setScope] = useState<DesktopCatalogScope>(initialScope)
   const [rowLimit, setRowLimit] = useState(100)
+  const [search, setSearch] = useState("")
   const [operations, setOperations] = useState<DesktopOperationDescriptor[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
@@ -209,7 +223,11 @@ export function DesktopOperationBrowser({
   }
 
   const visible = operations.filter(
-    (item) => scopeForOperation(item.id) === scope
+    (item) =>
+      scopeForOperation(item.id) === scope &&
+      `${item.id} ${String(item.presentation.title ?? "")}`
+        .toLowerCase()
+        .includes(search.toLowerCase())
   )
   return (
     <section
@@ -218,7 +236,9 @@ export function DesktopOperationBrowser({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
-          <h2 className="text-xl font-semibold">Advanced operator workflows</h2>
+          <h2 className="text-lg font-semibold tracking-tight">
+            Advanced operations
+          </h2>
           <p className="text-sm text-muted-foreground">
             Canonical Go capability inventory, separated by scope. Admin HTTP is
             not required.
@@ -246,16 +266,7 @@ export function DesktopOperationBrowser({
         </Alert>
       ) : null}
       <Card size="sm">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Settings2 data-icon="inline-start" /> Scope
-          </CardTitle>
-          <CardDescription>
-            Choose a feature instead of displaying every runtime operation at
-            once.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+        <CardContent className="flex flex-wrap items-center gap-2 pt-3">
           <Select
             value={scope}
             onValueChange={(value) => {
@@ -267,7 +278,7 @@ export function DesktopOperationBrowser({
           >
             <SelectTrigger
               aria-label="Operator scope"
-              className="w-full sm:max-w-sm"
+              className="w-full sm:w-56"
             >
               <SelectValue />
             </SelectTrigger>
@@ -281,6 +292,21 @@ export function DesktopOperationBrowser({
               </SelectGroup>
             </SelectContent>
           </Select>
+          <InputGroup className="min-w-48 flex-1">
+            <InputGroupAddon>
+              <Search />
+            </InputGroupAddon>
+            <InputGroupInput
+              aria-label="Search operations"
+              placeholder="Filter operations…"
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value)
+                setRowLimit(100)
+              }}
+            />
+          </InputGroup>
+          <Badge variant="secondary">{visible.length} operations</Badge>
         </CardContent>
       </Card>
       <Card size="sm">
@@ -296,41 +322,57 @@ export function DesktopOperationBrowser({
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           {!visible.length && !loading ? (
-            <p className="text-sm text-muted-foreground">
-              No exposed operations for this scope.
-            </p>
+            <Empty className="py-8">
+              <EmptyHeader>
+                <EmptyTitle>No matching operations</EmptyTitle>
+                <EmptyDescription>
+                  Try another scope or search term.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           ) : null}
-          <ItemGroup className="gap-2">
-            {visible.slice(0, rowLimit).map((operation) => (
-              <Item key={operation.id} size="sm" variant="outline">
-                <ItemContent className="min-w-0">
-                  <ItemTitle className="break-all">
-                    {String(operation.presentation.title ?? operation.id)}
-                  </ItemTitle>
-                  <ItemDescription className="font-mono text-xs break-all">
-                    {operation.id}
-                  </ItemDescription>
-                </ItemContent>
-                <ItemActions className="flex-wrap">
-                  <Badge variant="outline">
-                    {operation.readiness.ready
-                      ? String(
-                          operation.presentation.category ?? operation.kind
-                        )
-                      : "Unavailable"}
-                  </Badge>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!operation.readiness.ready}
-                    onClick={() => pick(operation)}
-                  >
-                    Open
-                  </Button>
-                </ItemActions>
-              </Item>
-            ))}
-          </ItemGroup>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Operation</TableHead>
+                <TableHead className="w-28">Availability</TableHead>
+                <TableHead className="w-20 text-right">Inspect</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {visible.slice(0, rowLimit).map((operation) => (
+                <TableRow key={operation.id}>
+                  <TableCell className="min-w-0">
+                    <div className="font-medium break-all">
+                      {String(operation.presentation.title ?? operation.id)}
+                    </div>
+                    <div className="font-mono text-xs break-all text-muted-foreground">
+                      {operation.id}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="outline">
+                      {operation.readiness.ready
+                        ? String(
+                            operation.presentation.category ?? operation.kind
+                          )
+                        : "Unavailable"}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!operation.readiness.ready}
+                      onClick={() => pick(operation)}
+                    >
+                      Open
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
           {visible.length > rowLimit ? (
             <Button
               size="sm"
@@ -392,12 +434,9 @@ export function DesktopOperationBrowser({
                 : "Review and run"}
             </Button>
             {result !== null ? (
-              <pre
-                aria-label="Operation result"
-                className="max-h-64 overflow-auto rounded-md bg-muted p-3 text-xs break-words whitespace-pre-wrap"
-              >
-                {JSON.stringify(result, null, 2)}
-              </pre>
+              <div aria-label="Operation result" className="min-w-0">
+                <StructuredOutputViewer object={result} />
+              </div>
             ) : null}
           </CardContent>
         </Card>

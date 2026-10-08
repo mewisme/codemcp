@@ -51,15 +51,17 @@ export function SetupStepCard({
   const canSkip = step.importance !== "required" && !step.ready && !skipped
 
   return (
-    <Card data-setup-step={step.id}>
-      <CardHeader>
+    <Card data-setup-step={step.id} size="sm" className="min-w-0 gap-3">
+      <CardHeader className="pb-1">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1">
-            <CardTitle className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-col gap-1">
+            <CardTitle className="flex min-w-0 items-center gap-2 text-sm">
               <StepIcon state={step.state} />
-              {step.title}
+              <span className="truncate" title={step.title}>
+                {step.title}
+              </span>
             </CardTitle>
-            <CardDescription>
+            <CardDescription className="text-xs">
               {step.importance === "required"
                 ? "Required for Desktop to continue."
                 : step.importance === "recommended"
@@ -67,7 +69,7 @@ export function SetupStepCard({
                   : "Optional. This does not block Desktop."}
             </CardDescription>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1">
             <Badge
               variant={step.importance === "required" ? "secondary" : "outline"}
             >
@@ -79,11 +81,11 @@ export function SetupStepCard({
           </div>
         </div>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="flex flex-col gap-3">
         {step.components.length ? (
-          <ItemGroup className="gap-2">
+          <ItemGroup className="gap-1">
             {step.components.map((component) => (
-              <Item key={component.id} size="sm" variant="muted">
+              <Item key={component.id} size="xs" variant="muted">
                 <ItemMedia variant="icon">
                   {component.ready ? <CheckCircle2 /> : <CircleDashed />}
                 </ItemMedia>
@@ -115,7 +117,7 @@ export function SetupStepCard({
         ))}
 
         {progress.length ? (
-          <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
+          <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-2.5">
             <div className="text-xs font-medium text-muted-foreground">
               Latest setup progress
             </div>

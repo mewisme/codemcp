@@ -11,6 +11,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
+import { Skeleton } from "@/components/ui/skeleton"
 import {
   Select,
   SelectContent,
@@ -46,23 +47,28 @@ export function DesktopSetupDashboard({
 
   if (setup.loading)
     return (
-      <div className="flex min-h-48 items-center justify-center text-sm text-muted-foreground">
-        Loading setup status...
+      <div className="flex flex-col gap-3" aria-label="Loading setup status">
+        <Skeleton className="h-10 w-2/3" />
+        <Skeleton className="h-36 w-full" />
+        <Skeleton className="h-24 w-full" />
       </div>
     )
 
   return (
-    <div
-      className={compact ? "space-y-4" : "mx-auto w-full max-w-5xl space-y-6"}
+    <section
+      className={compact ? "flex flex-col gap-4" : "flex w-full flex-col gap-5"}
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
+          <p className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+            RUNTIME CONFIGURATION
+          </p>
           <div className="flex items-center gap-2">
-            <Settings2 className="size-5" />
-            <h1 className="text-xl font-semibold">Setup</h1>
+            <Settings2 className="size-4 text-muted-foreground" />
+            <h1 className="text-xl font-semibold tracking-tight">Setup</h1>
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
-            Canonical runtime readiness comes from the selected CodeMCP target.
+            Canonical readiness and settings from the selected CodeMCP runtime.
           </p>
         </div>
         <Button
@@ -82,8 +88,8 @@ export function DesktopSetupDashboard({
         </Alert>
       ) : null}
 
-      <Card>
-        <CardHeader>
+      <Card size="sm">
+        <CardHeader className="pb-2">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <CardTitle>Runtime target</CardTitle>
@@ -102,7 +108,7 @@ export function DesktopSetupDashboard({
             </Badge>
           </div>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="flex flex-col gap-4">
           <Select
             value={setup.onboarding.selected_target_id ?? ""}
             onValueChange={(value) => void setup.selectTarget(value)}
@@ -118,7 +124,7 @@ export function DesktopSetupDashboard({
               ))}
             </SelectContent>
           </Select>
-          <div className="space-y-2">
+          <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>Required readiness</span>
               <span>{requiredProgress}%</span>
@@ -126,7 +132,7 @@ export function DesktopSetupDashboard({
             <Progress value={requiredProgress} />
           </div>
           {target ? (
-            <div className="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-2 text-sm sm:grid-cols-2 xl:grid-cols-4">
               <StatusValue label="Platform" value={target.platform} />
               <StatusValue label="Architecture" value={target.arch} />
               <StatusValue
@@ -139,20 +145,37 @@ export function DesktopSetupDashboard({
         </CardContent>
       </Card>
 
-      <Separator />
-
-      {setup.inventory?.steps.map((step) => (
-        <SetupStepCard
-          key={step.id}
-          busy={setup.busy}
-          progress={setup.progress.filter((item) => item.step_id === step.id)}
-          skipped={isPresentationSkipped(setup.onboarding, step.id)}
-          step={step}
-          onExecute={(id) => void setup.executeStep(id)}
-          onSkip={(id) => void setup.skip(id)}
-          onVerify={(id) => void setup.verifyStep(id)}
-        />
-      ))}
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-col gap-1">
+            <h2 className="text-base font-semibold tracking-tight">
+              Readiness checklist
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Each capability is verified by the selected Go runtime.
+            </p>
+          </div>
+          <Badge variant="outline">
+            {setup.inventory?.steps.length ?? 0} checks
+          </Badge>
+        </div>
+        <div className="grid items-start gap-3 xl:grid-cols-2">
+          {setup.inventory?.steps.map((step) => (
+            <SetupStepCard
+              key={step.id}
+              busy={setup.busy}
+              progress={setup.progress.filter(
+                (item) => item.step_id === step.id
+              )}
+              skipped={isPresentationSkipped(setup.onboarding, step.id)}
+              step={step}
+              onExecute={(id) => void setup.executeStep(id)}
+              onSkip={(id) => void setup.skip(id)}
+              onVerify={(id) => void setup.verifyStep(id)}
+            />
+          ))}
+        </div>
+      </div>
 
       {!setup.inventory && setup.targets.length === 0 ? (
         <Alert>
@@ -165,9 +188,11 @@ export function DesktopSetupDashboard({
 
       <Separator />
 
-      <div className="space-y-4">
+      <div className="flex flex-col gap-4">
         <div>
-          <h2 className="text-lg font-semibold">Configuration</h2>
+          <h2 className="text-base font-semibold tracking-tight">
+            Configuration
+          </h2>
           <p className="text-sm text-muted-foreground">
             The same canonical config registry used during first run remains
             available here after setup.
@@ -197,15 +222,17 @@ export function DesktopSetupDashboard({
           ))}
         </Tabs>
       </div>
-    </div>
+    </section>
   )
 }
 
 function StatusValue({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border bg-muted/20 p-3">
+    <div className="min-w-0 rounded-md border bg-muted/25 px-3 py-2.5">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-1 truncate font-mono text-xs">{value || "-"}</div>
+      <div className="mt-1 truncate font-mono text-xs font-medium">
+        {value || "-"}
+      </div>
     </div>
   )
 }

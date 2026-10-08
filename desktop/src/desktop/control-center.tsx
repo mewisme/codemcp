@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -9,10 +11,12 @@ import {
   Activity,
   Bot,
   Cable,
+  ChevronRight,
   FolderKanban,
   House,
   Laptop,
   Moon,
+  Palette,
   RefreshCw,
   Search,
   Settings2,
@@ -54,7 +58,13 @@ import {
   CommandShortcut,
 } from "@/components/ui/command"
 import { Kbd } from "@/components/ui/kbd"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Skeleton } from "@/components/ui/skeleton"
 import {
   Select,
   SelectContent,
@@ -89,11 +99,6 @@ import {
   DesktopHomePage,
   DesktopWorkspacesPage,
 } from "./home"
-import { DesktopActivityPage } from "./operator/activity"
-import { DesktopAgentsPage } from "./operator/agents"
-import { DesktopApprovalsPage } from "./operator/approvals"
-import { DesktopRuntimeOperatorPage } from "./operator/runtime"
-import { DesktopOperationBrowser } from "./operator/catalog"
 import { DesktopRuntimeClient } from "./runtime-client"
 import { DesktopLauncherSettings } from "./lifecycle/settings"
 import { desktopRecovery } from "./recovery"
@@ -104,14 +109,59 @@ import {
   type DesktopRoutePath,
   useDesktopLayoutState,
 } from "./layout-state"
-import { DesktopOpenAIWorkspace } from "./openai-workspace"
+import { DesktopCanvasHero } from "./presentation/canvas-hero"
+import {
+  DesktopPresentationControls,
+  DesktopPresentationSettings,
+} from "./presentation/controls"
+import {
+  DesktopPresentationProvider,
+  useDesktopPresentation,
+} from "./presentation/state"
 import { useDesktopRuntimeShell, type DesktopShellPhase } from "./runtime-shell"
 import type { DesktopSetupClient } from "./setup/client"
-import { DesktopSetupDashboard } from "./setup/dashboard"
+
+// Operator screens are substantial and are not required to paint Home. Keep
+// their own async bundles so startup only loads the active Desktop area.
+const DesktopActivityPage = lazy(() =>
+  import("./operator/activity").then((module) => ({
+    default: module.DesktopActivityPage,
+  }))
+)
+const DesktopAgentsPage = lazy(() =>
+  import("./operator/agents").then((module) => ({
+    default: module.DesktopAgentsPage,
+  }))
+)
+const DesktopApprovalsPage = lazy(() =>
+  import("./operator/approvals").then((module) => ({
+    default: module.DesktopApprovalsPage,
+  }))
+)
+const DesktopRuntimeOperatorPage = lazy(() =>
+  import("./operator/runtime").then((module) => ({
+    default: module.DesktopRuntimeOperatorPage,
+  }))
+)
+const DesktopOperationBrowser = lazy(() =>
+  import("./operator/catalog").then((module) => ({
+    default: module.DesktopOperationBrowser,
+  }))
+)
+const DesktopOpenAIWorkspace = lazy(() =>
+  import("./openai-workspace").then((module) => ({
+    default: module.DesktopOpenAIWorkspace,
+  }))
+)
+const DesktopSetupDashboard = lazy(() =>
+  import("./setup/dashboard").then((module) => ({
+    default: module.DesktopSetupDashboard,
+  }))
+)
 
 const sidebarStyle = {
-  "--sidebar-width": "14rem",
-  "--sidebar-width-icon": "3rem",
+  "--sidebar-width": "15.5rem",
+  "--sidebar-width-icon": "3.25rem",
 } as CSSProperties
 
 type NavigationItem = {
@@ -144,6 +194,19 @@ const secondaryNavigation: NavigationItem[] = [
 
 const navigation = [...primaryNavigation, ...secondaryNavigation]
 
+const pageDescriptions: Record<DesktopRoutePath, string> = {
+  "/home": "An overview of your local operations",
+  "/openai": "Native ChatGPT and managed execution surfaces",
+  "/workspaces": "Registered environments and project availability",
+  "/agents": "Managed executions and follow-up actions",
+  "/connections": "Service endpoints and connection health",
+  "/activity": "Live signals, journal history and events",
+  "/approvals": "Review requests and active grants",
+  "/runtime": "Local runtime health and lifecycle",
+  "/advanced": "Canonical operations and diagnostics",
+  "/settings": "Desktop preferences and runtime setup",
+}
+
 export function DesktopControlCenter({
   setupClient,
 }: {
@@ -151,12 +214,14 @@ export function DesktopControlCenter({
 }) {
   const runtimeClient = useRuntimeClient()
   return (
-    <HashRouter>
-      <DesktopControlCenterShell
-        setupClient={setupClient}
-        runtimeClient={runtimeClient}
-      />
-    </HashRouter>
+    <DesktopPresentationProvider>
+      <HashRouter>
+        <DesktopControlCenterShell
+          setupClient={setupClient}
+          runtimeClient={runtimeClient}
+        />
+      </HashRouter>
+    </DesktopPresentationProvider>
   )
 }
 
@@ -171,6 +236,8 @@ function DesktopControlCenterShell({
   const location = useLocation()
   const { state: layout, update: updateLayout } = useDesktopLayoutState()
   const [commandOpen, setCommandOpen] = useState(false)
+  const [presentationOpen, setPresentationOpen] = useState(false)
+  const { preferences } = useDesktopPresentation()
 
   const runtime = useDesktopRuntimeShell(setupClient)
   const operatorTarget = runtime.activeTarget?.target_id ?? ""
@@ -265,19 +332,22 @@ function DesktopControlCenterShell({
           className="border-r border-sidebar-border"
           aria-label="CodeMCP Desktop navigation"
         >
-          <SidebarHeader className="border-b border-sidebar-border p-2">
+          <SidebarHeader className="border-b border-sidebar-border px-3 pt-5 pb-4">
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton
                   size="lg"
                   tooltip="CodeMCP Desktop"
                   onClick={() => go("/home")}
+                  className="h-12 rounded-lg px-1"
                 >
-                  <DesktopAppIcon className="size-8 rounded-md object-contain" />
-                  <span className="grid min-w-0 flex-1 text-left leading-tight">
-                    <span className="truncate font-semibold">CodeMCP</span>
-                    <span className="truncate text-xs text-sidebar-foreground/60">
-                      Desktop control center
+                  <DesktopAppIcon className="size-10 shrink-0 rounded-xl border border-sidebar-border bg-sidebar-accent object-contain p-1" />
+                  <span className="grid min-w-0 flex-1 gap-0.5 text-left leading-tight">
+                    <span className="truncate text-sm font-semibold tracking-tight">
+                      CodeMCP
+                    </span>
+                    <span className="truncate text-[11px] text-sidebar-foreground/60">
+                      DESKTOP WORKSPACE
                     </span>
                   </span>
                 </SidebarMenuButton>
@@ -285,35 +355,50 @@ function DesktopControlCenterShell({
             </SidebarMenu>
           </SidebarHeader>
 
-          <SidebarContent>
+          <SidebarContent className="gap-3 px-2 pt-3">
             <NavigationGroup
-              label="Workspace"
+              label="WORKSPACE"
               items={primaryNavigation}
               activePath={location.pathname}
               onNavigate={go}
             />
             <NavigationGroup
-              label="System"
+              label="OPERATIONS"
               items={secondaryNavigation}
               activePath={location.pathname}
               onNavigate={go}
             />
           </SidebarContent>
 
-          <SidebarFooter className="border-t border-sidebar-border p-2">
-            <SidebarMenu>
+          <SidebarFooter className="border-t border-sidebar-border p-3">
+            <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/30 p-3 group-data-[collapsible=icon]:hidden">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold tracking-widest text-sidebar-foreground/60 uppercase">
+                  ACTIVE ENVIRONMENT
+                </span>
+                <ConnectionDot phase={runtime.phase} />
+              </div>
+              <span
+                className="truncate text-xs font-medium"
+                title={runtime.activeTarget?.name ?? undefined}
+              >
+                {runtime.activeTarget?.name ?? "No runtime attached"}
+              </span>
+              <span className="text-[11px] text-sidebar-foreground/60">
+                {phaseLabel(runtime.phase)}
+              </span>
+            </div>
+            <SidebarMenu className="group-data-[collapsible=icon]:flex">
               <SidebarMenuItem>
                 <SidebarMenuButton
-                  tooltip={
-                    runtime.activeTarget?.name ?? "No active runtime target"
-                  }
-                  className="cursor-default"
+                  size="sm"
+                  tooltip="Runtime status"
+                  onClick={() => go("/runtime")}
+                  className="group-data-[collapsible=icon]:justify-center"
                 >
                   <Workflow />
-                  <span className="min-w-0 flex-1 truncate">
-                    {runtime.activeTarget?.name ?? "No active target"}
-                  </span>
-                  <ConnectionDot phase={runtime.phase} />
+                  <span>Runtime status</span>
+                  <ChevronRight className="ml-auto group-data-[collapsible=icon]:hidden" />
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
@@ -330,10 +415,18 @@ function DesktopControlCenterShell({
             onSelectTarget={(targetId) => void runtime.selectTarget(targetId)}
             onRefresh={() => void runtime.refresh()}
             onOpenCommand={() => setCommandOpen(true)}
+            presentationOpen={presentationOpen}
+            onPresentationOpenChange={setPresentationOpen}
           />
 
-          <ScrollArea className="min-h-0 flex-1 bg-muted/20">
-            <div className="mx-auto w-full max-w-[96rem] p-4 sm:p-6">
+          <ScrollArea className="min-h-0 flex-1 bg-muted/25">
+            <div
+              className={
+                location.pathname === "/openai"
+                  ? "mx-auto w-full p-3 sm:p-4"
+                  : "mx-auto w-full max-w-[92rem] p-4 sm:p-6 xl:px-8"
+              }
+            >
               <ShellStateNotice
                 phase={runtime.phase}
                 error={runtime.error}
@@ -346,142 +439,166 @@ function DesktopControlCenterShell({
                 onRefresh={() => void runtime.refresh()}
                 onNavigate={go}
               />
-              <Routes>
-                <Route
-                  path="/"
-                  element={<Navigate replace to={layout.route} />}
+              {location.pathname !== "/openai" ? (
+                <DesktopCanvasHero
+                  title={current.label}
+                  subtitle={pageDescriptions[current.path]}
+                  target={runtime.activeTarget?.name}
+                  compact={current.path !== "/home"}
                 />
-                <Route
-                  path="/home"
-                  element={
-                    <DesktopHomePage
-                      key={operatorKey}
-                      runtimeClient={boundRuntimeClient}
-                      phase={runtime.phase}
-                      activeTarget={runtime.activeTarget}
-                      panelLayout={layout.homePanels}
-                      onPanelLayoutChange={(homePanels) =>
-                        updateLayout({ homePanels })
-                      }
-                    />
-                  }
-                />
-                <Route
-                  path="/openai"
-                  element={
-                    <DesktopOpenAIWorkspace
-                      phase={runtime.phase}
-                      targetId={runtime.activeTarget?.target_id ?? ""}
-                      panels={layout.openaiPanels}
-                      collapsed={layout.openaiCollapsed}
-                      obscured={commandOpen}
-                      onPanelsChange={(openaiPanels) =>
-                        updateLayout({ openaiPanels })
-                      }
-                      onCollapsedChange={(openaiCollapsed) =>
-                        updateLayout({ openaiCollapsed })
-                      }
-                    />
-                  }
-                />
-                <Route
-                  path="/workspaces"
-                  element={
-                    <DesktopWorkspacesPage
-                      key={operatorKey}
-                      runtimeClient={boundRuntimeClient}
-                      phase={runtime.phase}
-                    />
-                  }
-                />
-                <Route
-                  path="/agents"
-                  element={
-                    <DesktopAgentsPage
-                      key={operatorKey}
-                      targetId={operatorTarget}
-                      workspaceId={deepLinkWorkspace}
-                      focusId={deepLinkResource}
-                      generation={runtime.snapshot?.switch_generation}
-                      runId={operatorConnection.run_id ?? undefined}
-                      connected={runtime.phase === "connected"}
-                    />
-                  }
-                />
-                <Route
-                  path="/connections"
-                  element={
-                    <DesktopConnectionsPage
-                      key={operatorKey}
-                      runtimeClient={boundRuntimeClient}
-                      phase={runtime.phase}
-                    />
-                  }
-                />
-                <Route
-                  path="/activity"
-                  element={
-                    <DesktopActivityPage
-                      key={operatorKey}
-                      targetId={operatorTarget}
-                      workspaceId={deepLinkWorkspace}
-                      switchGeneration={runtime.snapshot?.switch_generation}
-                      connection={operatorConnection}
-                    />
-                  }
-                />
-                <Route
-                  path="/approvals"
-                  element={
-                    <DesktopApprovalsPage
-                      key={operatorKey}
-                      targetId={operatorTarget}
-                      workspaceId={deepLinkWorkspace}
-                      focusId={deepLinkResource}
-                      connected={runtime.phase === "connected"}
-                      generation={runtime.snapshot?.switch_generation}
-                      runId={operatorConnection.run_id ?? undefined}
-                      switchGeneration={
-                        runtime.snapshot?.switch_generation ?? 0
-                      }
-                    />
-                  }
-                />
-                <Route
-                  path="/runtime"
-                  element={
-                    <DesktopRuntimeOperatorPage
-                      target={runtime.activeTarget}
-                      phase={runtime.phase}
-                      onRefresh={runtime.refresh}
-                      generation={runtime.snapshot?.switch_generation}
-                      runId={operatorConnection.run_id ?? undefined}
-                    />
-                  }
-                />
-                <Route
-                  path="/advanced"
-                  element={
-                    <DesktopOperationBrowser
-                      key={operatorKey}
-                      targetId={operatorTarget}
-                      generation={runtime.snapshot?.switch_generation}
-                      runId={operatorConnection.run_id ?? undefined}
-                      connected={runtime.phase === "connected"}
-                    />
-                  }
-                />
-                <Route
-                  path="/settings"
-                  element={
-                    <div className="flex flex-col gap-4">
-                      <DesktopLauncherSettings />
-                      <DesktopSetupDashboard client={setupClient} />
-                    </div>
-                  }
-                />
-                <Route path="*" element={<Navigate replace to="/home" />} />
-              </Routes>
+              ) : null}
+              <Suspense
+                key={location.pathname}
+                fallback={
+                  <div
+                    role="status"
+                    aria-label="Loading Desktop area"
+                    className="flex flex-col gap-3"
+                  >
+                    <Skeleton className="h-10 w-2/5" />
+                    <Skeleton className="h-36 w-full" />
+                    <Skeleton className="h-44 w-full" />
+                  </div>
+                }
+              >
+                <Routes>
+                  <Route
+                    path="/"
+                    element={<Navigate replace to={layout.route} />}
+                  />
+                  <Route
+                    path="/home"
+                    element={
+                      <DesktopHomePage
+                        key={operatorKey}
+                        runtimeClient={boundRuntimeClient}
+                        phase={runtime.phase}
+                        activeTarget={runtime.activeTarget}
+                        panelLayout={layout.homePanels}
+                        onPanelLayoutChange={(homePanels) =>
+                          updateLayout({ homePanels })
+                        }
+                      />
+                    }
+                  />
+                  <Route
+                    path="/openai"
+                    element={
+                      <DesktopOpenAIWorkspace
+                        phase={runtime.phase}
+                        targetId={runtime.activeTarget?.target_id ?? ""}
+                        panels={layout.openaiPanels}
+                        collapsed={layout.openaiCollapsed}
+                        obscured={commandOpen || presentationOpen}
+                        onPanelsChange={(openaiPanels) =>
+                          updateLayout({ openaiPanels })
+                        }
+                        onCollapsedChange={(openaiCollapsed) =>
+                          updateLayout({ openaiCollapsed })
+                        }
+                      />
+                    }
+                  />
+                  <Route
+                    path="/workspaces"
+                    element={
+                      <DesktopWorkspacesPage
+                        key={operatorKey}
+                        runtimeClient={boundRuntimeClient}
+                        phase={runtime.phase}
+                      />
+                    }
+                  />
+                  <Route
+                    path="/agents"
+                    element={
+                      <DesktopAgentsPage
+                        key={operatorKey}
+                        targetId={operatorTarget}
+                        workspaceId={deepLinkWorkspace}
+                        focusId={deepLinkResource}
+                        generation={runtime.snapshot?.switch_generation}
+                        runId={operatorConnection.run_id ?? undefined}
+                        connected={runtime.phase === "connected"}
+                      />
+                    }
+                  />
+                  <Route
+                    path="/connections"
+                    element={
+                      <DesktopConnectionsPage
+                        key={operatorKey}
+                        runtimeClient={boundRuntimeClient}
+                        phase={runtime.phase}
+                      />
+                    }
+                  />
+                  <Route
+                    path="/activity"
+                    element={
+                      <DesktopActivityPage
+                        key={operatorKey}
+                        targetId={operatorTarget}
+                        workspaceId={deepLinkWorkspace}
+                        switchGeneration={runtime.snapshot?.switch_generation}
+                        connection={operatorConnection}
+                      />
+                    }
+                  />
+                  <Route
+                    path="/approvals"
+                    element={
+                      <DesktopApprovalsPage
+                        key={operatorKey}
+                        targetId={operatorTarget}
+                        workspaceId={deepLinkWorkspace}
+                        focusId={deepLinkResource}
+                        connected={runtime.phase === "connected"}
+                        generation={runtime.snapshot?.switch_generation}
+                        runId={operatorConnection.run_id ?? undefined}
+                        switchGeneration={
+                          runtime.snapshot?.switch_generation ?? 0
+                        }
+                      />
+                    }
+                  />
+                  <Route
+                    path="/runtime"
+                    element={
+                      <DesktopRuntimeOperatorPage
+                        target={runtime.activeTarget}
+                        phase={runtime.phase}
+                        onRefresh={runtime.refresh}
+                        generation={runtime.snapshot?.switch_generation}
+                        runId={operatorConnection.run_id ?? undefined}
+                      />
+                    }
+                  />
+                  <Route
+                    path="/advanced"
+                    element={
+                      <DesktopOperationBrowser
+                        key={operatorKey}
+                        targetId={operatorTarget}
+                        generation={runtime.snapshot?.switch_generation}
+                        runId={operatorConnection.run_id ?? undefined}
+                        connected={runtime.phase === "connected"}
+                      />
+                    }
+                  />
+                  <Route
+                    path="/settings"
+                    element={
+                      <div className="flex flex-col gap-4">
+                        <DesktopPresentationSettings />
+                        <DesktopLauncherSettings />
+                        <DesktopSetupDashboard client={setupClient} />
+                      </div>
+                    }
+                  />
+                  <Route path="*" element={<Navigate replace to="/home" />} />
+                </Routes>
+              </Suspense>
             </div>
           </ScrollArea>
         </SidebarInset>
@@ -492,6 +609,14 @@ function DesktopControlCenterShell({
           onOpenChange={setCommandOpen}
           onNavigate={go}
         />
+        <span
+          className="sr-only"
+          data-desktop-presentation-mode={preferences.mode}
+        >
+          {preferences.mode === "canvas"
+            ? "Canvas presentation enabled"
+            : "Standard presentation enabled"}
+        </span>
       </SidebarProvider>
     </TooltipProvider>
   )
@@ -509,20 +634,27 @@ function NavigationGroup({
   onNavigate: (path: DesktopRoutePath) => void
 }) {
   return (
-    <SidebarGroup>
-      <SidebarGroupLabel>{label}</SidebarGroupLabel>
+    <SidebarGroup className="gap-1 p-0">
+      <SidebarGroupLabel className="px-3 text-[10px] font-semibold tracking-[0.14em] text-sidebar-foreground/55">
+        {label}
+      </SidebarGroupLabel>
       <SidebarGroupContent>
-        <SidebarMenu>
+        <SidebarMenu className="gap-0.5">
           {items.map((item) => (
             <SidebarMenuItem key={item.path}>
               <SidebarMenuButton
                 isActive={activePath === item.path}
+                size="sm"
                 tooltip={item.label}
                 aria-current={activePath === item.path ? "page" : undefined}
                 onClick={() => onNavigate(item.path)}
+                className="h-9 rounded-md px-3 data-[active=true]:font-semibold"
               >
                 <item.icon />
-                <span>{item.label}</span>
+                <span className="flex-1 truncate">{item.label}</span>
+                {activePath === item.path ? (
+                  <span className="size-1.5 rounded-full bg-sidebar-primary group-data-[collapsible=icon]:hidden" />
+                ) : null}
               </SidebarMenuButton>
             </SidebarMenuItem>
           ))}
@@ -540,6 +672,8 @@ function DesktopHeader({
   onSelectTarget,
   onRefresh,
   onOpenCommand,
+  presentationOpen,
+  onPresentationOpenChange,
 }: {
   current: NavigationItem
   phase: DesktopShellPhase
@@ -548,40 +682,49 @@ function DesktopHeader({
   onSelectTarget: (targetId: string) => void
   onRefresh: () => void
   onOpenCommand: () => void
+  presentationOpen: boolean
+  onPresentationOpenChange: (open: boolean) => void
 }) {
+  const { preferences } = useDesktopPresentation()
   return (
-    <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-background px-3 sm:gap-3 sm:px-4">
+    <header className="flex h-[4.25rem] shrink-0 items-center gap-3 border-b bg-background px-3 sm:px-5">
       <SidebarTrigger />
-      <Separator orientation="vertical" className="h-5" />
-      <Breadcrumb className="min-w-0">
-        <BreadcrumbList>
-          <BreadcrumbItem className="hidden sm:inline-flex">
-            <span>Desktop</span>
-          </BreadcrumbItem>
-          <BreadcrumbSeparator className="hidden sm:list-item" />
-          <BreadcrumbItem className="min-w-0">
-            <BreadcrumbPage className="truncate">
-              {current.label}
-            </BreadcrumbPage>
-          </BreadcrumbItem>
-        </BreadcrumbList>
-      </Breadcrumb>
+      <Separator orientation="vertical" className="h-7" />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <Breadcrumb className="hidden sm:block">
+          <BreadcrumbList className="text-[11px]">
+            <BreadcrumbItem>CodeMCP</BreadcrumbItem>
+            <BreadcrumbSeparator />
+            <BreadcrumbItem>
+              <BreadcrumbPage>{current.label}</BreadcrumbPage>
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+        <div className="flex min-w-0 items-baseline gap-3">
+          <span className="truncate text-sm font-semibold tracking-tight sm:text-base">
+            {current.label}
+          </span>
+          <span className="hidden truncate text-xs text-muted-foreground 2xl:inline">
+            {pageDescriptions[current.path]}
+          </span>
+        </div>
+      </div>
 
       <div className="ml-auto flex min-w-0 items-center gap-2">
         <Button
           variant="outline"
           size="sm"
-          className="hidden lg:inline-flex"
+          className="hidden 2xl:inline-flex"
           onClick={onOpenCommand}
         >
-          <Search />
-          Navigate
-          <Kbd>⌘K</Kbd>
+          <Search data-icon="inline-start" />
+          Jump to
+          <Kbd>Ctrl K</Kbd>
         </Button>
 
         <Badge
           variant={phase === "degraded" ? "destructive" : "outline"}
-          className="hidden sm:inline-flex"
+          className="hidden md:inline-flex"
         >
           {phaseLabel(phase)}
         </Badge>
@@ -594,7 +737,7 @@ function DesktopHeader({
           onValueChange={onSelectTarget}
         >
           <SelectTrigger
-            className="w-[9rem] sm:w-[14rem]"
+            className="w-[8rem] sm:w-[12rem] xl:w-[14rem]"
             aria-label="Active runtime target"
           >
             <SelectValue placeholder="Runtime target" />
@@ -618,6 +761,39 @@ function DesktopHeader({
         >
           <RefreshCw />
         </Button>
+
+        <Popover
+          open={presentationOpen}
+          onOpenChange={onPresentationOpenChange}
+        >
+          <PopoverTrigger asChild>
+            <Button
+              size="icon-sm"
+              variant={preferences.mode === "canvas" ? "secondary" : "outline"}
+              aria-label="Customize Desktop appearance"
+              aria-expanded={presentationOpen}
+              title={
+                preferences.mode === "canvas"
+                  ? "Canvas mode active · customize appearance"
+                  : "Switch to Canvas mode"
+              }
+            >
+              <Palette />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            className="max-h-[min(80svh,36rem)] w-88 max-w-[calc(100vw-2rem)] overflow-y-auto"
+          >
+            <div className="mb-4 flex flex-col gap-1">
+              <p className="text-sm font-semibold">Display & rendering</p>
+              <p className="text-xs text-muted-foreground">
+                Choose how the Desktop is presented.
+              </p>
+            </div>
+            <DesktopPresentationControls compact />
+          </PopoverContent>
+        </Popover>
 
         <DesktopThemeToggle />
       </div>
@@ -749,7 +925,7 @@ function ShellStateNotice({
 function ConnectionDot({ phase }: { phase: DesktopShellPhase }) {
   return (
     <span
-      className="ml-auto size-2 rounded-full bg-current opacity-60"
+      className="size-2 shrink-0 rounded-full bg-sidebar-primary"
       aria-label={phaseLabel(phase)}
       title={phaseLabel(phase)}
     />

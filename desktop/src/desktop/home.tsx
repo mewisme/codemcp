@@ -9,6 +9,7 @@ import {
   FolderKanban,
   HeartPulse,
   RefreshCw,
+  Search,
   Sparkles,
   Workflow,
 } from "lucide-react"
@@ -44,6 +45,19 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { useIsMobile } from "@/hooks/use-mobile"
 import type { RuntimeClient } from "@/lib/runtime-client"
 import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
@@ -66,9 +80,28 @@ export function DesktopHomePage({
 }) {
   const overview = useDesktopOverview(runtimeClient, phase)
   const isMobile = useIsMobile()
+  const [narrowWorkspace, setNarrowWorkspace] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < 1200
+  )
+  useEffect(() => {
+    const sync = () => setNarrowWorkspace(window.innerWidth < 1200)
+    window.addEventListener("resize", sync)
+    return () => window.removeEventListener("resize", sync)
+  }, [])
+  const available = overview.workspaces.filter(
+    (item) => item.available !== false
+  ).length
+  const services = overview.status
+    ? [
+        overview.status.mcp_http_enabled,
+        overview.status.admin_enabled,
+        overview.status.tunnel_enabled && overview.status.tunnel_ready,
+        overview.status.telegram_enabled && overview.status.telegram_healthy,
+      ].filter(Boolean).length
+    : null
 
   const primary = (
-    <div className="space-y-4">
+    <div className="flex min-w-0 flex-col gap-4">
       <AttentionCard
         phase={phase}
         activeTarget={activeTarget}
@@ -76,18 +109,11 @@ export function DesktopHomePage({
         workspaces={overview.workspaces}
         error={overview.error}
       />
-      <div className="grid gap-4 lg:grid-cols-2">
-        <RunningWorkCard
-          phase={phase}
-          activeTarget={activeTarget}
-          workspaces={overview.workspaces}
-        />
-        <RuntimeHealthCard
-          phase={phase}
-          activeTarget={activeTarget}
-          status={overview.status}
-        />
-      </div>
+      <RunningWorkCard
+        phase={phase}
+        activeTarget={activeTarget}
+        workspaces={overview.workspaces}
+      />
       <WorkspaceSummary
         workspaces={overview.workspaces}
         loading={overview.loading}
@@ -96,37 +122,79 @@ export function DesktopHomePage({
   )
 
   const context = (
-    <div className="space-y-4">
+    <div className="flex min-w-0 flex-col gap-4">
+      <RuntimeHealthCard
+        phase={phase}
+        activeTarget={activeTarget}
+        status={overview.status}
+      />
       <ConnectionsSummary
         status={overview.status}
         phase={phase}
         loading={overview.loading}
       />
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Control center</CardTitle>
-          <CardDescription>
-            Local Desktop layout state never changes runtime configuration.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Button
-            className="w-full"
-            variant="outline"
-            disabled={overview.loading}
-            onClick={() => void overview.refresh()}
-          >
-            <RefreshCw className={overview.loading ? "animate-spin" : ""} />
-            Refresh runtime summary
-          </Button>
-        </CardContent>
-      </Card>
     </div>
   )
 
-  if (isMobile) {
+  const header = (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col gap-1">
+        <p className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+          OPERATIONS AT A GLANCE
+        </p>
+        <h2 className="text-2xl font-semibold tracking-tight">Overview</h2>
+        <p className="text-sm text-muted-foreground">
+          Your local CodeMCP environment, in one place.
+        </p>
+      </div>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={overview.loading}
+        onClick={() => void overview.refresh()}
+      >
+        <RefreshCw
+          data-icon="inline-start"
+          className={overview.loading ? "animate-spin" : ""}
+        />
+        Refresh overview
+      </Button>
+    </div>
+  )
+  const metrics = (
+    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <OverviewMetric
+        icon={HeartPulse}
+        label="Runtime"
+        value={phaseLabel(phase)}
+        note="Active connection"
+      />
+      <OverviewMetric
+        icon={FolderKanban}
+        label="Workspaces"
+        value={String(available)}
+        note={`${overview.workspaces.length} registered`}
+      />
+      <OverviewMetric
+        icon={Cable}
+        label="Healthy services"
+        value={services === null ? "—" : `${services} / 4`}
+        note="MCP · Admin · Tunnel · Telegram"
+      />
+      <OverviewMetric
+        icon={Workflow}
+        label="Target"
+        value={activeTarget?.name ?? "Unattached"}
+        note={activeTarget?.platform ?? "Select a runtime"}
+      />
+    </div>
+  )
+
+  if (isMobile || narrowWorkspace) {
     return (
-      <div className="space-y-4">
+      <div className="flex flex-col gap-4">
+        {header}
+        {metrics}
         {primary}
         {context}
       </div>
@@ -134,32 +202,72 @@ export function DesktopHomePage({
   }
 
   return (
-    <ResizablePanelGroup
-      id="desktop-home-layout"
-      orientation="horizontal"
-      defaultLayout={panelLayout}
-      onLayoutChanged={(_layout, meta) => {
-        if (meta.isUserInteraction && meta.requestedLayout) {
-          onPanelLayoutChange(meta.requestedLayout)
-        }
-      }}
-      className="min-h-[calc(100svh-8rem)]"
-    >
-      <ResizablePanel id="primary" minSize="45%" defaultSize="68%">
-        <div className="h-full pr-4">{primary}</div>
-      </ResizablePanel>
-      <ResizableHandle withHandle />
-      <ResizablePanel
-        id="context"
-        minSize="20%"
-        maxSize="55%"
-        defaultSize="32%"
-        collapsible
-        collapsedSize="0%"
+    <div className="flex flex-col gap-5">
+      {header}
+      {metrics}
+      <ResizablePanelGroup
+        id="desktop-home-layout"
+        orientation="horizontal"
+        defaultLayout={panelLayout}
+        onLayoutChanged={(_layout, meta) => {
+          if (meta.isUserInteraction && meta.requestedLayout) {
+            onPanelLayoutChange(meta.requestedLayout)
+          }
+        }}
+        className="min-h-[calc(100svh-19rem)]"
       >
-        <div className="h-full pl-4">{context}</div>
-      </ResizablePanel>
-    </ResizablePanelGroup>
+        <ResizablePanel id="primary" minSize="45%" defaultSize="68%">
+          <div className="h-full pr-4">{primary}</div>
+        </ResizablePanel>
+        <ResizableHandle withHandle />
+        <ResizablePanel
+          id="context"
+          minSize="20%"
+          maxSize="55%"
+          defaultSize="32%"
+          collapsible
+          collapsedSize="0%"
+        >
+          <div className="h-full pl-4">{context}</div>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </div>
+  )
+}
+
+function OverviewMetric({
+  icon: Icon,
+  label,
+  value,
+  note,
+}: {
+  icon: typeof HeartPulse
+  label: string
+  value: string
+  note: string
+}) {
+  return (
+    <Card size="sm" className="min-w-0 bg-card">
+      <CardContent className="flex items-start gap-3 py-3.5">
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
+          <Icon className="size-4 text-muted-foreground" />
+        </div>
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="text-[11px] font-medium text-muted-foreground">
+            {label}
+          </span>
+          <strong
+            className="truncate text-lg leading-tight font-semibold tracking-tight"
+            title={value}
+          >
+            {value}
+          </strong>
+          <span className="truncate text-[11px] text-muted-foreground">
+            {note}
+          </span>
+        </div>
+      </CardContent>
+    </Card>
   )
 }
 
@@ -171,13 +279,44 @@ export function DesktopWorkspacesPage({
   phase: DesktopShellPhase
 }) {
   const overview = useDesktopOverview(runtimeClient, phase)
+  const [search, setSearch] = useState("")
   return (
-    <WorkspaceSummary
-      workspaces={overview.workspaces}
-      loading={overview.loading}
-      expanded
-      error={overview.error}
-    />
+    <section className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <p className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+            PROJECT REGISTRY
+          </p>
+          <h2 className="text-xl font-semibold tracking-tight">Workspaces</h2>
+          <p className="text-sm text-muted-foreground">
+            Registered project environments in the selected runtime.
+          </p>
+        </div>
+        <Badge variant="outline">{overview.workspaces.length} registered</Badge>
+      </div>
+      <InputGroup className="max-w-md">
+        <InputGroupAddon>
+          <Search />
+        </InputGroupAddon>
+        <InputGroupInput
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="Search workspaces by ID or path"
+          aria-label="Search workspaces"
+        />
+      </InputGroup>
+      <WorkspaceSummary
+        workspaces={overview.workspaces.filter((item) =>
+          [item.id, item.path].some((value) =>
+            value.toLowerCase().includes(search.toLowerCase().trim())
+          )
+        )}
+        loading={overview.loading}
+        expanded
+        filtering={Boolean(search.trim())}
+        error={overview.error}
+      />
+    </section>
   )
 }
 
@@ -190,12 +329,23 @@ export function DesktopConnectionsPage({
 }) {
   const overview = useDesktopOverview(runtimeClient, phase)
   return (
-    <ConnectionsSummary
-      status={overview.status}
-      phase={phase}
-      loading={overview.loading}
-      expanded
-    />
+    <section className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <p className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+          SERVICE TOPOLOGY
+        </p>
+        <h2 className="text-xl font-semibold tracking-tight">Connections</h2>
+        <p className="text-sm text-muted-foreground">
+          Live availability of every runtime-facing connection.
+        </p>
+      </div>
+      <ConnectionsSummary
+        status={overview.status}
+        phase={phase}
+        loading={overview.loading}
+        expanded
+      />
+    </section>
   )
 }
 
@@ -269,32 +419,30 @@ function AttentionCard({
   }, [activeTarget?.degraded, error, phase, status, unavailable.length])
 
   return (
-    <Card>
-      <CardHeader>
+    <Card size="sm">
+      <CardHeader className="pb-2">
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <CardTitle className="flex items-center gap-2 text-base">
+          <div className="flex flex-col gap-1">
+            <CardTitle className="flex items-center gap-2 text-sm">
               {attention.length ? (
-                <AlertTriangle className="size-4" />
+                <AlertTriangle data-icon="inline-start" />
               ) : (
-                <CheckCircle2 className="size-4" />
+                <CheckCircle2 data-icon="inline-start" />
               )}
               Attention
             </CardTitle>
-            <CardDescription>
-              Highest-impact runtime and workspace state first.
-            </CardDescription>
+            <CardDescription>Things that may need your review</CardDescription>
           </div>
           <Badge variant={attention.length ? "destructive" : "secondary"}>
             {attention.length ? String(attention.length) + " items" : "Clear"}
           </Badge>
         </div>
       </CardHeader>
-      <CardContent>
+      <CardContent className="pb-3">
         {attention.length ? (
-          <ItemGroup>
+          <ItemGroup className="gap-1">
             {attention.map((item) => (
-              <Item key={item} size="sm" variant="muted">
+              <Item key={item} size="xs" variant="muted">
                 <ItemMedia variant="icon">
                   <AlertTriangle />
                 </ItemMedia>
@@ -327,28 +475,36 @@ function RunningWorkCard({
     (workspace) => workspace.available !== false
   )
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Workflow className="size-4" />
+    <Card size="sm">
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center gap-2 text-sm">
+          <Workflow data-icon="inline-start" />
           Running work
         </CardTitle>
-        <CardDescription>
-          Current execution environment and usable workspaces.
-        </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-3">
-        <Metric
-          label="Runtime"
-          value={phase === "connected" ? "Connected" : phaseLabel(phase)}
-        />
-        <Metric
+      <CardContent className="grid gap-3 pb-3 sm:grid-cols-3">
+        <CompactDataPoint label="Runtime" value={phaseLabel(phase)} />
+        <CompactDataPoint
           label="Active target"
-          value={activeTarget?.name ?? "No active target"}
+          value={activeTarget?.name ?? "None"}
         />
-        <Metric label="Available workspaces" value={String(available.length)} />
+        <CompactDataPoint
+          label="Available workspaces"
+          value={String(available.length)}
+        />
       </CardContent>
     </Card>
+  )
+}
+
+function CompactDataPoint({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1 rounded-md border bg-muted/30 px-3 py-2.5">
+      <span className="text-[11px] text-muted-foreground">{label}</span>
+      <span className="truncate text-sm font-semibold" title={value}>
+        {value}
+      </span>
+    </div>
   )
 }
 
@@ -362,17 +518,14 @@ function RuntimeHealthCard({
   status: StatusOverview | null
 }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <HeartPulse className="size-4" />
+    <Card size="sm">
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center gap-2 text-sm">
+          <HeartPulse data-icon="inline-start" />
           Runtime health
         </CardTitle>
-        <CardDescription>
-          Active target and canonical runtime summary.
-        </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="flex flex-col gap-2 pb-3">
         <Metric label="Connection" value={phaseLabel(phase)} />
         <Metric label="Target state" value={activeTarget?.state ?? "Unknown"} />
         <Metric
@@ -412,17 +565,19 @@ function ConnectionsSummary({
     : []
 
   return (
-    <Card className={expanded ? "mx-auto max-w-4xl" : undefined}>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Cable className="size-4" />
+    <Card size="sm" className={expanded ? "w-full" : undefined}>
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center gap-2 text-sm">
+          <Cable data-icon="inline-start" />
           Connections
         </CardTitle>
-        <CardDescription>
-          Runtime-facing connection health for selected environment.
-        </CardDescription>
+        {expanded ? (
+          <CardDescription>
+            Service readiness from the selected Go runtime.
+          </CardDescription>
+        ) : null}
       </CardHeader>
-      <CardContent>
+      <CardContent className="pb-3">
         {loading ? (
           <div className="space-y-2">
             <Skeleton className="h-10 w-full" />
@@ -430,9 +585,13 @@ function ConnectionsSummary({
             <Skeleton className="h-10 w-full" />
           </div>
         ) : rows.length ? (
-          <ItemGroup>
+          <ItemGroup className="gap-1">
             {rows.map(([label, ready]) => (
-              <Item key={String(label)} size="sm" variant="muted">
+              <Item
+                key={String(label)}
+                size={expanded ? "sm" : "xs"}
+                variant="muted"
+              >
                 <ItemMedia variant="icon">
                   {ready ? <CheckCircle2 /> : <CircleDashed />}
                 </ItemMedia>
@@ -462,25 +621,29 @@ function WorkspaceSummary({
   workspaces,
   loading,
   expanded = false,
+  filtering = false,
   error = "",
 }: {
   workspaces: Workspace[]
   loading: boolean
   expanded?: boolean
+  filtering?: boolean
   error?: string
 }) {
   return (
-    <Card className={expanded ? "mx-auto max-w-4xl" : undefined}>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <FolderKanban className="size-4" />
+    <Card size="sm" className="min-w-0">
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center gap-2 text-sm">
+          <FolderKanban data-icon="inline-start" />
           Workspaces
         </CardTitle>
-        <CardDescription>
-          Registered workspace availability in active runtime target.
-        </CardDescription>
+        {expanded ? (
+          <CardDescription>
+            Availability and paths for registered projects.
+          </CardDescription>
+        ) : null}
       </CardHeader>
-      <CardContent>
+      <CardContent className="pb-3">
         {error ? (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
@@ -491,38 +654,66 @@ function WorkspaceSummary({
             <Skeleton className="h-12 w-full" />
           </div>
         ) : workspaces.length ? (
-          <ItemGroup>
-            {workspaces.map((workspace) => (
-              <Item key={workspace.id} variant="outline">
-                <ItemMedia variant="icon">
-                  <FolderKanban />
-                </ItemMedia>
-                <ItemContent>
-                  <ItemTitle>{workspace.id}</ItemTitle>
-                  <ItemDescription className="truncate font-mono text-xs">
-                    {workspace.path}
-                  </ItemDescription>
-                </ItemContent>
-                <Badge
-                  variant={
-                    workspace.available === false ? "destructive" : "secondary"
-                  }
-                >
-                  {workspace.available === false ? "Unavailable" : "Available"}
-                </Badge>
-              </Item>
-            ))}
-          </ItemGroup>
+          <div className="min-w-0 overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Workspace</TableHead>
+                  <TableHead className="hidden sm:table-cell">Path</TableHead>
+                  <TableHead className="w-28 text-right">Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {workspaces.map((workspace) => (
+                  <TableRow key={workspace.id}>
+                    <TableCell className="font-medium">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <FolderKanban className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate">{workspace.id}</span>
+                      </div>
+                      <span className="block max-w-xs truncate text-[11px] font-normal text-muted-foreground sm:hidden">
+                        {workspace.path}
+                      </span>
+                    </TableCell>
+                    <TableCell
+                      className="hidden max-w-xs truncate font-mono text-xs text-muted-foreground sm:table-cell"
+                      title={workspace.path}
+                    >
+                      {workspace.path}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Badge
+                        variant={
+                          workspace.available === false
+                            ? "destructive"
+                            : "secondary"
+                        }
+                      >
+                        {workspace.available === false
+                          ? "Unavailable"
+                          : "Available"}
+                      </Badge>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
         ) : (
           <Empty className="border">
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <FolderKanban />
               </EmptyMedia>
-              <EmptyTitle>No registered workspaces</EmptyTitle>
+              <EmptyTitle>
+                {filtering
+                  ? "No matching workspaces"
+                  : "No registered workspaces"}
+              </EmptyTitle>
               <EmptyDescription>
-                Register a workspace from CodeMCP before starting
-                workspace-scoped work.
+                {filtering
+                  ? "Try another workspace ID or path."
+                  : "Register a workspace from CodeMCP before starting workspace-scoped work."}
               </EmptyDescription>
             </EmptyHeader>
           </Empty>

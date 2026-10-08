@@ -98,6 +98,39 @@ describe("DesktopApp setup gate", () => {
     ).toBeInTheDocument()
   })
 
+  it("keeps Canvas mode across Desktop routes without covering the native ChatGPT surface", async () => {
+    const client = setupClient(true)
+    const user = userEvent.setup()
+    const gpuProbe = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null)
+    try {
+      renderDesktop(client)
+      await screen.findByLabelText("CodeMCP Desktop navigation")
+      await user.click(screen.getByRole("button", { name: "Settings" }))
+      await user.click(await screen.findByRole("radio", { name: "Canvas" }))
+
+      expect(screen.getByLabelText("Canvas presentation")).toHaveAttribute(
+        "data-canvas-effect",
+        "grid"
+      )
+      expect(
+        JSON.parse(
+          window.localStorage.getItem("codemcp-desktop-presentation-v1") ?? "{}"
+        )
+      ).toMatchObject({ mode: "canvas", effect: "grid" })
+
+      await user.click(screen.getByRole("button", { name: "Agents" }))
+      expect(screen.getByLabelText("Canvas presentation")).toBeInTheDocument()
+
+      await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
+      expect(screen.queryByLabelText("Canvas presentation")).not.toBeInTheDocument()
+      expect(
+        await screen.findByText("Native ChatGPT surface unavailable")
+      ).toBeInTheDocument()
+    } finally {
+      gpuProbe.mockRestore()
+    }
+  })
+
   it("keeps navigation usable in the narrow responsive shell", async () => {
     Object.defineProperty(window, "innerWidth", {
       configurable: true,

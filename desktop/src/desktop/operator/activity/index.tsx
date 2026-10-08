@@ -19,8 +19,24 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { EventLogViewer } from "@/components/ui/localmode/event-log-viewer"
+import { toLocalmodeEvents } from "./stream-adapter"
 
 import type {
   DesktopConnectionSnapshot,
@@ -97,56 +113,99 @@ function StreamItems({
   stream?: DesktopOperatorStream
   workspaceId?: string
 }) {
+  const [display, setDisplay] = useState<"table" | "event-log">("table")
   const events = (stream?.events ?? []).filter(
     (event) => !workspaceId || event.workspace_id === workspaceId
   )
   if (!events.length)
     return (
-      <p className="text-sm text-muted-foreground">
-        No recent events in the selected stream.
-      </p>
+      <Empty className="py-8">
+        <EmptyHeader>
+          <EmptyTitle>No stream events</EmptyTitle>
+          <EmptyDescription>
+            No recent events in the selected stream.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
     )
   return (
-    <ScrollArea className="max-h-[65vh]">
-      <ItemGroup>
-        {events
-          .slice(-160)
-          .reverse()
-          .map((event, index) => (
-            <Item
-              size="sm"
-              variant="outline"
-              key={String(event.sequence ?? index) + ":" + index}
-            >
-              <ItemContent className="min-w-0">
-                <ItemTitle className="flex flex-wrap items-center gap-2">
-                  <span className="truncate">
-                    {String(event.event ?? event.type ?? event.kind ?? "Event")}
-                  </span>
-                  {event.status ? (
-                    <Badge variant="outline">{String(event.status)}</Badge>
-                  ) : null}
-                </ItemTitle>
-                <ItemDescription className="break-all">
-                  {[
-                    event.time ?? event.timestamp,
-                    event.workspace_id,
-                    event.tool,
-                    event.call_id,
-                    event.agent_id,
-                  ]
-                    .filter(Boolean)
-                    .map(String)
-                    .join(" · ") || "Live runtime event"}
-                </ItemDescription>
-                {event.message ? (
-                  <p className="text-sm break-words">{String(event.message)}</p>
-                ) : null}
-              </ItemContent>
-            </Item>
-          ))}
-      </ItemGroup>
-    </ScrollArea>
+    <div className="flex flex-col gap-3">
+      <div className="flex gap-2" role="group" aria-label="Stream display mode">
+        <Button
+          size="sm"
+          variant={display === "table" ? "secondary" : "outline"}
+          onClick={() => setDisplay("table")}
+        >
+          Table
+        </Button>
+        <Button
+          size="sm"
+          variant={display === "event-log" ? "secondary" : "outline"}
+          onClick={() => setDisplay("event-log")}
+        >
+          Event log
+        </Button>
+      </div>
+      {display === "event-log" ? (
+        <EventLogViewer
+          events={toLocalmodeEvents(stream, workspaceId)}
+          maxVisible={160}
+        />
+      ) : (
+        <ScrollArea className="max-h-[65vh] rounded-md border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Stream event</TableHead>
+                <TableHead className="w-28">Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {events
+                .slice(-160)
+                .reverse()
+                .map((event, index) => (
+                  <TableRow key={String(event.sequence ?? index) + ":" + index}>
+                    <TableCell className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 font-medium">
+                        <span className="truncate">
+                          {String(
+                            event.event ?? event.type ?? event.kind ?? "Event"
+                          )}
+                        </span>
+                      </div>
+                      <div className="text-xs break-all text-muted-foreground">
+                        {[
+                          event.time ?? event.timestamp,
+                          event.workspace_id,
+                          event.tool,
+                          event.call_id,
+                          event.agent_id,
+                        ]
+                          .filter(Boolean)
+                          .map(String)
+                          .join(" · ") || "Live runtime event"}
+                      </div>
+                      {event.message ? (
+                        <p className="text-sm break-words">
+                          {String(event.message)}
+                        </p>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="align-top">
+                      {event.status ? (
+                        <Badge variant="outline">{String(event.status)}</Badge>
+                      ) : (
+                        "—"
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+            </TableBody>
+          </Table>
+        </ScrollArea>
+      )}
+    </div>
   )
 }
 
@@ -347,7 +406,9 @@ export function DesktopActivityPage({
     <section aria-label="Desktop activity" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
-          <h2 className="text-xl font-semibold">Activity & logs</h2>
+          <h2 className="text-lg font-semibold tracking-tight">
+            Activity & logs
+          </h2>
           <p className="text-sm text-muted-foreground">
             Canonical journal history and runtime-streamed operator events.
           </p>
@@ -405,9 +466,14 @@ export function DesktopActivityPage({
                 <Skeleton className="h-20 w-full" />
               ) : null}
               {!loading && active && events.length === 0 && !error ? (
-                <p className="text-sm text-muted-foreground">
-                  No recorded events.
-                </p>
+                <Empty className="py-8">
+                  <EmptyHeader>
+                    <EmptyTitle>No recorded events</EmptyTitle>
+                    <EmptyDescription>
+                      New runtime events will appear here.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
               ) : null}
               {events.length ? (
                 <ScrollArea className="max-h-[65vh]">

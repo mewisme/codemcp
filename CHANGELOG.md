@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added a launcher-local Standard/Canvas appearance switch for CodeMCP Desktop, with 15 selectable Canvas UI effects in matching WebGL/WebGPU variants, capability probing, GPU failure fallback and manual retry, reduced-motion/visibility-aware animation pausing, and local preference persistence. Integrated Localmode status, event-log, approval, agent-result, and structured-output components into the corresponding operator screens without changing Go-owned actions or native ChatGPT WebView bounds.
 - Added automatic managed-child retry continuation after inactivity fencing. Replacement generations use fresh ChatGPT Web tabs and one-time claims under the same public AgentID, with bounded checkpoint/tool facts, current-state verification instructions, capped retry backoff, and deterministic failure on exhaustion. Existing workspace mutations are preserved without rollback.
 - Added trusted managed-child MCP response activity accounting and a bounded `agent_checkpoint` tool, with generation-fenced progress snapshots and a compact allowlisted continuation journal for bounded recovery. Tool request starts do not refresh activity timestamps.
 
@@ -45,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Redesigned the Tauri Desktop operator experience around the installed shadcn Radix Nova component system: compact navigation and connection status, searchable workspace and operation tables, responsive Home metrics, filtered agent and approval queues, denser runtime/log views, a scoped setup checklist and numbered first-run wizard, and clearer native ChatGPT/fanout framing. Existing Go-owned operations, native WebView bounds, destructive confirmations, and runtime session isolation remain unchanged.
 - Changed persisted plan lifecycle so completed plans are archived per Git worktree instead of remaining in active discovery, `project_context` defaults to active plans with explicit completed-history lookup, canonical plan files carry validated human-readable metadata, and final `create_plan` updates return the archived canonical path while preserving worktree-scoped execution isolation.
 - Moved the shared React frontend package from `frontend/` to `desktop/` and split Vite into explicit Desktop, Browser Admin, and Telegram Mini App targets. The default frontend build now produces launcher-private Desktop assets, while Go build/test/run/release workflows invoke an embedded-only Admin + Mini App build and continue to require no Rust/Tauri toolchain.
 - Added Desktop to the canonical product-surface inventory as an inactive planned surface until its production adapter is available, preserving strict reachability guarantees for the existing live surfaces.

@@ -36,6 +36,20 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { Separator } from "@/components/ui/separator"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 
 import type { RuntimeTargetView } from "../native"
 import {
@@ -191,7 +205,7 @@ export function DesktopRuntimeOperatorPage({
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <Card size="sm">
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
           <div className="flex flex-col gap-1">
@@ -308,25 +322,41 @@ export function DesktopRuntimeOperatorPage({
         </CardHeader>
         <CardContent>
           {target?.readiness.length ? (
-            <ItemGroup>
-              {target.readiness.map((part) => (
-                <Item key={part.id} size="sm" variant="outline">
-                  <ItemContent>
-                    <ItemTitle>{part.label || part.id}</ItemTitle>
-                    <ItemDescription>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Component</TableHead>
+                  <TableHead>Configuration</TableHead>
+                  <TableHead className="text-right">Readiness</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {target.readiness.map((part) => (
+                  <TableRow key={part.id}>
+                    <TableCell className="font-medium">
+                      {part.label || part.id}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
                       {part.configured ? "Configured" : "Not configured"}
-                    </ItemDescription>
-                  </ItemContent>
-                  <Badge variant={part.ready ? "secondary" : "outline"}>
-                    {part.ready ? "Ready" : "Pending"}
-                  </Badge>
-                </Item>
-              ))}
-            </ItemGroup>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Badge variant={part.ready ? "secondary" : "outline"}>
+                        {part.ready ? "Ready" : "Pending"}
+                      </Badge>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           ) : (
-            <p className="text-sm text-muted-foreground">
-              No runtime component inventory available.
-            </p>
+            <Empty className="py-8">
+              <EmptyHeader>
+                <EmptyTitle>No readiness inventory</EmptyTitle>
+                <EmptyDescription>
+                  Connect a target to inspect runtime components.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           )}
         </CardContent>
       </Card>

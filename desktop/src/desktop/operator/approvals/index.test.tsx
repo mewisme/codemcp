@@ -37,7 +37,7 @@ describe("DesktopApprovalsPage", () => {
         onResolve={onResolve}
       />
     )
-    fireEvent.click(screen.getByText("approve…"))
+    fireEvent.click(screen.getByText("Approve"))
     expect(onResolve).not.toHaveBeenCalled()
     fireEvent.click(screen.getByText("Confirm"))
     expect(onResolve).toHaveBeenCalledWith(request, "approve")
@@ -53,7 +53,7 @@ describe("DesktopApprovalsPage", () => {
         onResolve={onResolve}
       />
     )
-    fireEvent.click(screen.getByText("deny…"))
+    fireEvent.click(screen.getByText("Deny"))
     rerender(
       <DesktopApprovalsPage
         requests={[request]}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { RefreshCw, ShieldCheck } from "lucide-react"
+import { RefreshCw, Search, ShieldCheck } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
@@ -13,6 +13,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
+import { CopyButton } from "@/components/ui/localmode/copy-button"
+import { ToolApproval } from "@/components/ui/localmode/tool-approval"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -37,6 +39,19 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { Textarea } from "@/components/ui/textarea"
 import type { ApprovalRequest } from "@/lib/api"
 
@@ -90,6 +105,8 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
   const [pending, setPending] = useState(false)
   const [revision, setRevision] = useState(0)
   const [visibleLimit, setVisibleLimit] = useState(100)
+  const [query, setQuery] = useState("")
+  const [statusFilter, setStatusFilter] = useState("all")
   const epoch = useRef(0)
   const active = Boolean(props.connected && props.targetId)
 
@@ -148,12 +165,23 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
     .filter(
       (item) => !props.workspaceId || item.workspace_id === props.workspaceId
     )
+    .filter((item) => statusFilter === "all" || item.status === statusFilter)
+    .filter((item) =>
+      [item.title, item.id, item.target_tool, item.workspace_id].some((value) =>
+        value?.toLowerCase().includes(query.trim().toLowerCase())
+      )
+    )
+    .slice(0, 500)
+  const scoped = (props.requests ?? requests)
+    .filter(
+      (item) => !props.workspaceId || item.workspace_id === props.workspaceId
+    )
     .slice(0, 500)
   const visible = filtered.slice(0, visibleLimit)
   const valid =
     confirmation?.generation === props.switchGeneration &&
     confirmation?.targetId === props.targetId
-  const selectedRequest = [...visible, ...grants].find(
+  const selectedRequest = [...scoped, ...grants].find(
     (item) => item.id === confirmation?.id
   )
 
@@ -210,7 +238,7 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
   async function execute() {
     const selected = confirmation
     if (!selected || !valid || pending) return
-    const request = [...visible, ...grants].find(
+    const request = [...scoped, ...grants].find(
       (item) => item.id === selected.id
     )
     if (
@@ -276,7 +304,14 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
     <section aria-label="Desktop approvals" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
-          <h2 className="text-xl font-semibold">Approvals</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl font-semibold tracking-tight">Approvals</h2>
+            <Badge variant="secondary">{scoped.length} requests</Badge>
+            <Badge variant="outline">
+              {scoped.filter((item) => item.status === "pending").length}{" "}
+              pending
+            </Badge>
+          </div>
           <p className="text-sm text-muted-foreground">
             Review permission requests and grants through canonical Go
             decisions.
@@ -290,6 +325,40 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
         >
           <RefreshCw data-icon="inline-start" /> Refresh
         </Button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <InputGroup className="min-w-48 flex-1">
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+          <InputGroupInput
+            aria-label="Search approvals"
+            placeholder="Search requests, tools, workspaces…"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setVisibleLimit(100)
+            }}
+          />
+        </InputGroup>
+        <NativeSelect
+          aria-label="Filter approval status"
+          className="min-w-36"
+          value={statusFilter}
+          onChange={(event) => {
+            setStatusFilter(event.target.value)
+            setVisibleLimit(100)
+          }}
+        >
+          <NativeSelectOption value="all">All statuses</NativeSelectOption>
+          {[...new Set(scoped.map((item) => item.status))]
+            .sort()
+            .map((status) => (
+              <NativeSelectOption key={status} value={status}>
+                {status}
+              </NativeSelectOption>
+            ))}
+        </NativeSelect>
       </div>
       {props.error || error ? (
         <Alert variant="destructive">
@@ -307,11 +376,42 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
         <Skeleton className="h-24 w-full" />
       ) : null}
       {!loading && !props.loading && visible.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No approval requests.</p>
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <ShieldCheck />
+            </EmptyMedia>
+            <EmptyTitle>
+              {query || statusFilter !== "all"
+                ? "No requests match these filters."
+                : "No approval requests."}
+            </EmptyTitle>
+            <EmptyDescription>
+              Review requests from the connected runtime appear here.
+            </EmptyDescription>
+          </EmptyHeader>
+          {query || statusFilter !== "all" ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setQuery("")
+                setStatusFilter("all")
+              }}
+            >
+              Clear filters
+            </Button>
+          ) : null}
+        </Empty>
       ) : null}
-      <ItemGroup className="gap-2">
+      <ItemGroup className="gap-1">
         {visible.map((request) => (
-          <Item key={request.id} variant="outline" size="sm">
+          <Item
+            key={request.id}
+            variant="outline"
+            size="sm"
+            className="min-w-0 gap-2 py-2"
+          >
             <ItemContent className="min-w-0">
               <ItemTitle className="flex flex-wrap items-center gap-2">
                 <span className="truncate">{request.title}</span>
@@ -323,11 +423,11 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
                   {request.status}
                 </Badge>
               </ItemTitle>
-              <ItemDescription className="break-all">
+              <ItemDescription className="text-xs break-all">
                 {request.target_tool} · {request.workspace_id} · {request.id}
               </ItemDescription>
             </ItemContent>
-            <ItemActions>
+            <ItemActions className="shrink-0 flex-wrap justify-end">
               <Button
                 size="sm"
                 variant="outline"
@@ -343,14 +443,14 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
                     variant="outline"
                     onClick={() => ask(request, "approve")}
                   >
-                    approve…
+                    Approve
                   </Button>
                   <Button
                     size="sm"
                     variant="destructive"
                     onClick={() => ask(request, "deny")}
                   >
-                    deny…
+                    Deny
                   </Button>
                 </>
               ) : null}
@@ -422,11 +522,23 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
           </DialogHeader>
           {detail ? (
             <div className="flex flex-col gap-3">
-              <Badge variant="outline">{detail.status}</Badge>
+              {detail.status === "approved" || detail.status === "denied" ? (
+                <ToolApproval
+                  toolName={detail.target_tool || detail.title}
+                  decision={
+                    detail.status === "approved" ? "approved" : "rejected"
+                  }
+                />
+              ) : (
+                <Badge variant="outline">{detail.status}</Badge>
+              )}
               <p className="text-sm break-words">{detail.title}</p>
-              <p className="text-xs text-muted-foreground">
-                {detail.target_tool} · {detail.workspace_id}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground">
+                  {detail.target_tool} · {detail.workspace_id} · {detail.id}
+                </p>
+                <CopyButton value={detail.id} />
+              </div>
               {detail.arguments ? (
                 <pre className="max-h-56 overflow-auto rounded-md bg-muted p-3 text-xs break-all whitespace-pre-wrap">
                   {JSON.stringify(detail.arguments, null, 2)}
