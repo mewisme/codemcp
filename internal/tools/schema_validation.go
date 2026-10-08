@@ -19,11 +19,21 @@ const (
 	toolSchemaResolveTTL = time.Second
 )
 
-const jsonSchema202012 = "https://json-schema.org/draft/2020-12/schema"
+// Each supported $schema URI selects a validator. Keep the original document
+// intact so that its dialect-specific keywords retain their semantics.
+// Register another URI and validator here when supporting a new dialect.
+type schemaDocumentValidator func(json.RawMessage) error
 
-// ValidateSchemaDocument validates one bounded JSON Schema document using the
-// draft 2020-12 resolver used by the MCP SDK. External references are not
-// loaded; tool schemas must be self-contained.
+var schemaDialectValidators = map[string]schemaDocumentValidator{
+	"": validateGoogleJSONSchema, // MCP default: draft 2020-12.
+	"https://json-schema.org/draft/2020-12/schema": validateGoogleJSONSchema,
+	"http://json-schema.org/draft-07/schema#":      validateGoogleJSONSchema,
+	"https://json-schema.org/draft-07/schema#":     validateGoogleJSONSchema,
+}
+
+// ValidateSchemaDocument validates one bounded JSON Schema document using its
+// declared dialect. External references are not loaded; tool schemas must be
+// self-contained.
 func ValidateSchemaDocument(raw json.RawMessage, requireObjectInstance bool) error {
 	if len(raw) == 0 {
 		return errors.New("schema is required")
@@ -55,7 +65,9 @@ func ValidateSchemaDocument(raw json.RawMessage, requireObjectInstance bool) err
 			return errors.New("input schema must have type object")
 		}
 	}
-	if declared, _ := root["$schema"].(string); declared != "" && strings.TrimSuffix(declared, "#") != jsonSchema202012 {
+	declared, _ := root["$schema"].(string)
+	validator, supported := schemaDialectValidators[declared]
+	if !supported {
 		return fmt.Errorf("unsupported JSON Schema dialect %q", declared)
 	}
 	nodes := 0
@@ -63,9 +75,15 @@ func ValidateSchemaDocument(raw json.RawMessage, requireObjectInstance bool) err
 		return err
 	}
 
+	return validator(raw)
+}
+
+// The MCP SDK's JSON Schema implementation supports draft-07 and 2020-12.
+// Its resolver selects draft-specific behavior from the original $schema URI.
+func validateGoogleJSONSchema(raw json.RawMessage) error {
 	var parsed jsonschema.Schema
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return fmt.Errorf("decode draft 2020-12 schema: %w", err)
+		return fmt.Errorf("decode JSON Schema: %w", err)
 	}
 	type resolveResult struct{ err error }
 	done := make(chan resolveResult, 1)
@@ -78,7 +96,7 @@ func ValidateSchemaDocument(raw json.RawMessage, requireObjectInstance bool) err
 	select {
 	case result := <-done:
 		if result.err != nil {
-			return fmt.Errorf("resolve draft 2020-12 schema: %w", result.err)
+			return fmt.Errorf("resolve JSON Schema: %w", result.err)
 		}
 		return nil
 	case <-timer.C:

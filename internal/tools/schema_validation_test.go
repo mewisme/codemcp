@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/jsonschema-go/jsonschema"
+
 	"go.mewis.me/codemcp/internal/controlguard"
 )
 
@@ -54,7 +56,7 @@ func TestRegistryNormalizesAndValidatesToolSchemas(t *testing.T) {
 		},
 		"unsupported-dialect": {
 			Name:        "unsupported-dialect",
-			InputSchema: json.RawMessage(`{"$schema":"http://json-schema.org/draft-07/schema#","type":"object"}`),
+			InputSchema: json.RawMessage(`{"$schema":"https://json-schema.org/draft/2019-09/schema","type":"object"}`),
 		},
 		"external-ref": {
 			Name:        "external-ref",
@@ -140,6 +142,67 @@ func TestValidateSchemaDocumentAcceptsLocalDraft202012Refs(t *testing.T) {
 	}
 	if err := ValidateSchemaDocument(json.RawMessage(`true`), true); err == nil {
 		t.Fatal("boolean input schema unexpectedly accepted")
+	}
+}
+
+func TestValidateSchemaDocumentSelectsDeclaredDialect(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		uri  string
+	}{
+		{name: "implicit 2020-12"},
+		{name: "explicit 2020-12", uri: "https://json-schema.org/draft/2020-12/schema"},
+		{name: "draft-07 HTTP", uri: "http://json-schema.org/draft-07/schema#"},
+		{name: "draft-07 HTTPS", uri: "https://json-schema.org/draft-07/schema#"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Draft-07 uses an array-valued "items" for tuples; 2020-12 uses
+			// "prefixItems" instead. Test each dialect with its own syntax.
+			document := map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"values": map[string]any{"type": "array", "prefixItems": []any{map[string]any{"type": "string"}}},
+				},
+			}
+			if tc.uri != "" {
+				document["$schema"] = tc.uri
+			}
+			if strings.Contains(tc.name, "draft-07") {
+				document["properties"] = map[string]any{
+					"values": map[string]any{"type": "array", "items": []any{map[string]any{"type": "string"}}, "additionalItems": false},
+				}
+			}
+			raw, err := json.Marshal(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ValidateSchemaDocument(raw, true); err != nil {
+				t.Fatal(err)
+			}
+			var schema jsonschema.Schema
+			if err := json.Unmarshal(raw, &schema); err != nil {
+				t.Fatal(err)
+			}
+			resolved, err := schema.Resolve(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := resolved.Validate(map[string]any{"values": []any{12}}); err == nil {
+				t.Fatal("dialect-specific tuple constraint was not enforced")
+			}
+		})
+	}
+}
+
+func TestValidateSchemaDocumentRejectsUnsupportedDialectAndExternalRefs(t *testing.T) {
+	for _, raw := range []json.RawMessage{
+		json.RawMessage(`{"$schema":"https://json-schema.org/draft/2019-09/schema","type":"object"}`),
+		json.RawMessage(`{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"x":{"$ref":"https://example.test/x"}}}`),
+		json.RawMessage(`{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"x":{"$dynamicRef":"https://example.test/x"}}}`),
+	} {
+		if err := ValidateSchemaDocument(raw, true); err == nil {
+			t.Fatalf("unsafe or unsupported schema accepted: %s", raw)
+		}
 	}
 }
 

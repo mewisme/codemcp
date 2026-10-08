@@ -85,6 +85,44 @@ func TestUpstreamBridgeAndProxyRegistration(t *testing.T) {
 	}
 }
 
+func TestUpstreamToolsAcceptsShadcnDraft07SchemaWithoutRewriting(t *testing.T) {
+	// ShadCN's MCP server publishes draft-07 input schemas.
+	input := map[string]any{
+		"$schema": "http://json-schema.org/draft-07/schema#",
+		"type":    "object",
+		"properties": map[string]any{
+			"items": map[string]any{
+				"type":            "array",
+				"items":           []any{map[string]any{"type": "string"}},
+				"additionalItems": false,
+			},
+		},
+	}
+	client := &bridgeClient{tools: []upstream.Tool{{Name: "view_items_in_registries", InputSchema: input}}}
+	manager := upstream.NewManagerWithClient(nil, client)
+	if err := manager.Add(upstream.Server{
+		ID: "shadcn", Enabled: true, Transport: "http", URL: "https://example.test", Expose: "all",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	registry := NewRegistry()
+	RegisterUpstreamTools(registry, manager)
+	if _, err := registry.Call(context.Background(), "upstream_tools", map[string]any{"server_id": "shadcn"}); err != nil {
+		t.Fatalf("listing draft-07 upstream tools: %v", err)
+	}
+	schema, ok := registry.Schema("shadcn__view_items_in_registries")
+	if !ok {
+		t.Fatal("draft-07 upstream tool was not registered")
+	}
+	want, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(schema.InputSchema) != string(want) {
+		t.Fatalf("upstream schema changed during proxying: got %s want %s", schema.InputSchema, want)
+	}
+}
+
 func TestUpstreamCallNormalizesError(t *testing.T) {
 	client := &bridgeClient{
 		tools:  []upstream.Tool{{Name: "x", InputSchema: map[string]any{"type": "object"}}},
