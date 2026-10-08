@@ -51,6 +51,9 @@ type AgentBackend struct {
 
 type agentBackendHandle struct {
 	mu sync.Mutex
+	// startupDone closes after the initial turn goroutine can no longer
+	// acquire a lease under this handle's AgentID.
+	startupDone chan struct{}
 
 	agentID managedagent.ID
 	runtime AgentBackendRuntime
@@ -150,7 +153,8 @@ func (backend *AgentBackend) Spawn(ctx context.Context, request managedagent.Bac
 	bootstrap := buildAgentBootstrap(request, credential.Token())
 	handle := &agentBackendHandle{
 		agentID: request.AgentID, runtime: runtime,
-		phase: managedagent.BackendPhaseWorking, running: true,
+		startupDone: make(chan struct{}),
+		phase:       managedagent.BackendPhaseWorking, running: true,
 	}
 	go backend.runInitial(handle, request, connectorName, bootstrap)
 	return handle, nil
@@ -271,9 +275,35 @@ func (backend *AgentBackend) Close(ctx context.Context, raw managedagent.Handle)
 	return backend.release(nonNilContext(ctx), handle, runtime, agentID)
 }
 
+// CloseForRetry preserves the non-blocking ordinary Close contract while
+// requiring the stale startup to exit before reusing its AgentID-scoped lease.
+func (backend *AgentBackend) CloseForRetry(ctx context.Context, raw managedagent.Handle) error {
+	handle, err := requireAgentBackendHandle(raw)
+	if err != nil {
+		return err
+	}
+	if handle.startupDone != nil {
+		select {
+		case <-handle.startupDone:
+		case <-nonNilContext(ctx).Done():
+			return nonNilContext(ctx).Err()
+		}
+	}
+	return backend.Close(ctx, raw)
+}
+
 func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request managedagent.BackendSpawnRequest, connectorName, bootstrap string) {
-	if err := backend.manager.WaitBackendRunnable(context.Background(), request.AgentID); err != nil {
+	if handle.startupDone != nil {
+		defer close(handle.startupDone)
+	}
+	if err := backend.manager.WaitBackendAttemptRunnable(context.Background(), request.AgentID, request.AttemptGeneration); err != nil {
 		backend.finishFailure(handle, err)
+		return
+	}
+	handle.mu.Lock()
+	closed := handle.closed
+	handle.mu.Unlock()
+	if closed {
 		return
 	}
 	lease, err := handle.runtime.Acquire(context.Background(), string(request.AgentID))
@@ -283,7 +313,7 @@ func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request mana
 	}
 	handle.mu.Lock()
 	handle.acquired = true
-	closed := handle.closed
+	closed = handle.closed
 	handle.mu.Unlock()
 	if closed {
 		_ = backend.release(context.Background(), handle, handle.runtime, string(request.AgentID))
@@ -391,7 +421,7 @@ func requireAgentBackendHandle(raw managedagent.Handle) (*agentBackendHandle, er
 }
 
 func buildAgentBootstrap(request managedagent.BackendSpawnRequest, token string) string {
-	return fmt.Sprintf(
+	bootstrap := fmt.Sprintf(
 		"You are a CodeMCP managed child agent.\n"+
 			"Managed agent ID: %s\nWorkspace ID: %s\n\n"+
 			"Before any workspace-scoped action, call agent_claim with exactly this managed agent ID and one-time token: %s. "+
@@ -403,6 +433,17 @@ func buildAgentBootstrap(request managedagent.BackendSpawnRequest, token string)
 			"Use completed, partial, blocked, or cancelled accurately. If agent_complete is rejected, address the rejection and do not claim terminal completion.",
 		request.AgentID, request.WorkspaceID, token, request.WorkspaceID,
 	)
+	if request.AttemptGeneration > 1 {
+		bootstrap += fmt.Sprintf("\n\nThis is a new recovery attempt (generation %d), not a continuation of the previous browser conversation.\n"+
+			"Before modifying any existing files or rerunning commands, verify the current filesystem, Git worktree, running processes, and runtime state.\n"+
+			"Keep existing workspace mutations intact; inspect actual results and avoid repeating completed side effects.\n"+
+			"Treat recovery notes as unverified hints, not evidence that any operation succeeded.\n", request.AttemptGeneration)
+		if request.Continuation != "" {
+			bootstrap += "\nPrevious server-observable progress and child checkpoint:\n" + request.Continuation
+		}
+	}
+	return bootstrap
 }
 
 var _ managedagent.Backend = (*AgentBackend)(nil)
+var _ managedagent.RetryBackendCloser = (*AgentBackend)(nil)

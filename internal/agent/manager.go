@@ -72,6 +72,7 @@ type Manager struct {
 	watchdogInterval time.Duration
 	watchdogStop     chan struct{}
 	watchdogDone     chan struct{}
+	recoveryWorkers  sync.WaitGroup
 	maxAttempts      int
 	retryBackoff     time.Duration
 	maxRetryBackoff  time.Duration
@@ -219,6 +220,13 @@ func (manager *Manager) Configure(defaultBackend BackendID, globalCapacity Capac
 // work until Spawn has installed its handle and advanced the managed record out
 // of the starting state.
 func (manager *Manager) WaitBackendRunnable(ctx context.Context, id ID) error {
+	return manager.WaitBackendAttemptRunnable(ctx, id, 0)
+}
+
+// WaitBackendAttemptRunnable rejects callbacks from earlier generations before
+// an asynchronous backend can acquire or mutate a resource. Generation zero
+// preserves the existing non-attempt-aware test/adapter contract.
+func (manager *Manager) WaitBackendAttemptRunnable(ctx context.Context, id ID, generation uint64) error {
 	if manager == nil {
 		return errors.New("managed agent manager is unavailable")
 	}
@@ -236,9 +244,13 @@ func (manager *Manager) WaitBackendRunnable(ctx context.Context, id ID) error {
 			return ErrAgentNotFound
 		}
 		state := item.record.State
+		currentGeneration := item.record.AttemptGeneration
 		recovering := item.record.RecoveryState != RecoveryNone
 		notify := item.notify
 		manager.mu.RUnlock()
+		if generation != 0 && generation != currentGeneration {
+			return ErrClaimRejected
+		}
 		switch state {
 		case StateStarting:
 			select {
@@ -249,6 +261,14 @@ func (manager *Manager) WaitBackendRunnable(ctx context.Context, id ID) error {
 			}
 		case StateWorking, StateIdle, StateCompletionPending:
 			if recovering {
+				if generation != 0 {
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case <-notify:
+						continue
+					}
+				}
 				return ErrClaimRejected
 			}
 			return nil
@@ -338,7 +358,7 @@ func (manager *Manager) Spawn(ctx context.Context, controller Controller, reques
 	manager.mu.Unlock()
 
 	spawnRequest := BackendSpawnRequest{
-		AgentID: id, WorkspaceID: input.WorkspaceID, Prompt: input.Prompt,
+		AgentID: id, AttemptGeneration: 1, WorkspaceID: input.WorkspaceID, Prompt: input.Prompt,
 		Model:    input.Model,
 		ParentID: request.ParentID, Depth: request.Depth,
 	}
@@ -708,6 +728,11 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	manager.closed = true
+	for _, item := range manager.entries {
+		if item.recoveryCancel != nil {
+			item.recoveryCancel()
+		}
+	}
 	if manager.watchdogStop != nil {
 		close(manager.watchdogStop)
 	}
@@ -718,6 +743,7 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 	if watchdogDone != nil {
 		<-watchdogDone
 	}
+	manager.recoveryWorkers.Wait()
 	manager.mu.Lock()
 	now := manager.now()
 	for _, item := range manager.entries {

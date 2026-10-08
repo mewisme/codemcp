@@ -37,6 +37,7 @@ func (manager *Manager) StartWatchdog() error {
 			case <-ticker.C:
 				// The sweep serializes with completion persistence and cancellation.
 				manager.SweepStalled()
+				manager.scheduleRecoveries()
 			}
 		}
 	}()

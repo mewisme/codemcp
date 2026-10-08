@@ -99,17 +99,24 @@ func NormalizeBackendSnapshot(snapshot BackendSnapshot) (BackendSnapshot, error)
 }
 
 type BackendSpawnRequest struct {
-	AgentID     ID
-	WorkspaceID string
-	Prompt      string
-	Model       string
-	ParentID    ID
-	Depth       int
+	AgentID           ID
+	AttemptGeneration uint64
+	WorkspaceID       string
+	Prompt            string
+	// Continuation contains only bounded, server-observable recovery context.
+	// The original delegated Prompt stays unchanged across attempts.
+	Continuation string
+	Model        string
+	ParentID     ID
+	Depth        int
 }
 
 func ValidateBackendSpawnRequest(request BackendSpawnRequest) error {
 	if err := ValidateID(request.AgentID); err != nil {
 		return err
+	}
+	if len(request.Continuation) > MaxContinuationContextBytes {
+		return fmt.Errorf("continuation context exceeds %d bytes", MaxContinuationContextBytes)
 	}
 	if _, err := NormalizeSpawnInput(SpawnInput{
 		WorkspaceID: request.WorkspaceID, Prompt: request.Prompt,
@@ -136,6 +143,13 @@ type Backend interface {
 	Snapshot(context.Context, Handle) (BackendSnapshot, error)
 	Cancel(context.Context, Handle) error
 	Close(context.Context, Handle) error
+}
+
+// RetryBackendCloser is optional. Backends that reuse an AgentID-scoped
+// physical resource must ensure the previous attempt cannot reacquire it
+// before the replacement is spawned. Ordinary Close semantics are unchanged.
+type RetryBackendCloser interface {
+	CloseForRetry(context.Context, Handle) error
 }
 
 func ResolveBackend(ctx context.Context, backends map[BackendID]Backend, requested, defaultID BackendID) (Backend, Readiness, error) {

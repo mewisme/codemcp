@@ -2,14 +2,43 @@ package agent
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 )
 
 const (
-	MaxCheckpointBytes       = 8192
-	MaxContinuationFacts     = 32
-	MaxContinuationFactBytes = 512
+	MaxCheckpointBytes          = 8192
+	MaxContinuationFacts        = 32
+	MaxContinuationFactBytes    = 512
+	MaxContinuationContextBytes = MaxCheckpointBytes + MaxContinuationFacts*MaxContinuationFactBytes + 2048
 )
+
+// continuationContextLocked composes a fresh, bounded snapshot from the
+// current journal. It never recursively includes an earlier bootstrap/prompt.
+func continuationContextLocked(item *entry) string {
+	if item == nil {
+		return ""
+	}
+	var text strings.Builder
+	if item.checkpoint != "" {
+		text.WriteString("Latest child checkpoint (verify before relying on it):\n")
+		text.WriteString(item.checkpoint)
+		text.WriteString("\n")
+	}
+	if len(item.continuationFacts) != 0 {
+		text.WriteString("Recent server-observed successful tool categories (not proof of lasting state):\n")
+		for _, fact := range item.continuationFacts {
+			text.WriteString("- ")
+			text.WriteString(fact)
+			text.WriteByte('\n')
+		}
+	}
+	return boundUTF8(text.String(), MaxContinuationContextBytes)
+}
+
+func recoveryFailureText(generation uint64, cause error) string {
+	return BoundErrorText(fmt.Sprintf("managed agent recovery attempt %d failed: %s", generation, BoundError(cause)))
+}
 
 // SaveCheckpoint accepts data, not authorization. Identity is resolved from
 // the trusted claimed session and never from caller-supplied agent IDs.

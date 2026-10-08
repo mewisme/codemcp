@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"sort"
@@ -30,6 +31,8 @@ type entry struct {
 	originalSpawn     SpawnInput
 	checkpoint        string
 	continuationFacts []string
+	recoveryActive    bool
+	recoveryCancel    context.CancelFunc
 	onChange          func(*entry)
 }
 
@@ -105,6 +108,9 @@ func (manager *Manager) markTerminalLocked(item *entry, state State, result, err
 		manager.terminalOrder = append(manager.terminalOrder, item.record.ID)
 	}
 	item.pendingTerminal = ""
+	if item.recoveryCancel != nil {
+		item.recoveryCancel()
+	}
 	item.handle = nil
 	manager.revokeClaimAndBindingLocked(item)
 	manager.pruneTerminalLocked(now)

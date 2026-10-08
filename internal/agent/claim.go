@@ -169,6 +169,7 @@ func (manager *Manager) SessionBinding(sessionID string) (ClaimBinding, bool) {
 	item := manager.entries[binding.AgentID]
 	if item == nil || item.record.State.Terminal() ||
 		item.record.AttemptGeneration != binding.AttemptGeneration ||
+		item.record.RecoveryState != RecoveryNone ||
 		!item.hasClaimedSession || item.claimedSession != key {
 		binding.Active = false
 	}
@@ -183,7 +184,7 @@ func (manager *Manager) sessionBindingLocked(sessionID string) (ClaimBinding, bo
 		return ClaimBinding{}, false
 	}
 	item := manager.entries[binding.AgentID]
-	if item == nil || item.record.State.Terminal() || item.record.AttemptGeneration != binding.AttemptGeneration || !item.hasClaimedSession || item.claimedSession != key {
+	if item == nil || item.record.State.Terminal() || item.record.RecoveryState != RecoveryNone || item.record.AttemptGeneration != binding.AttemptGeneration || !item.hasClaimedSession || item.claimedSession != key {
 		binding.Active = false
 	}
 	return ClaimBinding(binding), true

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -212,6 +213,114 @@ func newBackendTestManager(t *testing.T, maxParallel int) *managedagent.Manager 
 		t.Fatal(err)
 	}
 	return manager
+}
+
+func TestManagedAgentRecoveryCreatesFreshChatGPTWebTabAndBootstrap(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 10, 9, 1, 0, 0, 0, time.UTC).UnixNano())
+	manager, err := managedagent.NewManager(managedagent.ManagerOptions{
+		DefaultBackend: AgentBackendID, RetryBackoff: time.Millisecond, WatchdogInterval: time.Millisecond,
+		MaxRetryBackoff: 4 * time.Millisecond,
+		Now:             func() time.Time { return time.Unix(0, clock.Load()).UTC() },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+	runtime := newBackendTestRuntime()
+	started := make(chan struct{}, 4)
+	var driversMu sync.Mutex
+	var drivers []*backendTestDriver
+	registerBackendTestAdapter(t, manager, runtime, 2, func(tab browser.BrowserTab) (AgentTurnDriver, error) {
+		driver := &backendTestDriver{startCalled: started, startResult: TurnResult{State: TurnFinal, Text: "provider turn complete"}}
+		driversMu.Lock()
+		drivers = append(drivers, driver)
+		driversMu.Unlock()
+		return driver, nil
+	})
+	owner, _ := managedagent.NewMCPController("recovery-parent")
+	spawned, err := manager.Spawn(context.Background(), owner, managedagent.ManagedSpawnRequest{
+		Input: managedagent.SpawnInput{WorkspaceID: "ws_test", Prompt: "implement the original task", Model: "GPT-5.6 Sol"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("initial browser agent never started")
+	}
+	driversMu.Lock()
+	initialDriver := drivers[0]
+	driversMu.Unlock()
+	firstBootstrap := initialDriver.request().Bootstrap
+	firstToken := regexp.MustCompile(`one-time token: ([A-Za-z0-9_-]+)\.`).FindStringSubmatch(firstBootstrap)
+	if len(firstToken) != 2 {
+		t.Fatal("missing initial claim credential")
+	}
+	if _, err := manager.ConsumeClaim(spawned.ID, firstToken[1], "browser-child-1"); err != nil {
+		t.Fatal(err)
+	}
+	manager.FinishClaimActivity("browser-child-1")
+	if err := manager.SaveCheckpoint("browser-child-1", "Updated source and validated backend tests"); err != nil {
+		t.Fatal(err)
+	}
+	oldTab, ok := runtime.Tab(string(spawned.ID))
+	if !ok {
+		t.Fatal("first browser tab was not created")
+	}
+	clock.Add(int64(11 * time.Minute))
+	if count := manager.SweepStalled(); count != 1 {
+		t.Fatalf("missing browser stall detection: %d", count)
+	}
+	if err := manager.StartWatchdog(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("replacement browser agent never started")
+	}
+	driversMu.Lock()
+	if len(drivers) != 2 {
+		t.Fatalf("provider drivers=%d, want two independent driver instances", len(drivers))
+	}
+	replacement := drivers[1]
+	driversMu.Unlock()
+	secondRequest := replacement.request()
+	secondToken := regexp.MustCompile(`one-time token: ([A-Za-z0-9_-]+)\.`).FindStringSubmatch(secondRequest.Bootstrap)
+	if len(secondToken) != 2 || secondToken[1] == firstToken[1] {
+		t.Fatal("replacement claim token not fresh")
+	}
+	for _, expected := range []string{
+		"generation 2", "Updated source and validated backend tests",
+		"filesystem", "Git worktree", "running processes", "runtime state",
+	} {
+		if !strings.Contains(secondRequest.Bootstrap, expected) {
+			t.Fatalf("continuation bootstrap missing %q", expected)
+		}
+	}
+	if secondRequest.Prompt != "implement the original task" {
+		t.Fatalf("original delegation lost: %q", secondRequest.Prompt)
+	}
+	if acquired, released := runtime.counts(); acquired != 2 || released != 1 {
+		t.Fatalf("replacement did not obtain a fresh lease: acquired=%d released=%d", acquired, released)
+	}
+	newTab, ok := runtime.Tab(string(spawned.ID))
+	if !ok || newTab == oldTab {
+		t.Fatal("old browser tab was reused")
+	}
+	if _, err := manager.ConsumeClaim(spawned.ID, secondToken[1], "browser-child-2"); err != nil {
+		t.Fatal(err)
+	}
+	manager.FinishClaimActivity("browser-child-2")
+	if old, ok := manager.SessionBinding("browser-child-1"); !ok || old.Active {
+		t.Fatalf("old child retained claim: %#v", old)
+	}
+	current, err := manager.Get(context.Background(), owner, spawned.ID)
+	if err != nil || current.ID != spawned.ID || current.AttemptGeneration != 2 || current.RecoveryState != managedagent.RecoveryNone {
+		t.Fatalf("browser replacement agent=%#v err=%v", current, err)
+	}
 }
 
 func registerBackendTestAdapter(t *testing.T, manager *managedagent.Manager, runtime *backendTestRuntime, maxAgents int, factory func(browser.BrowserTab) (AgentTurnDriver, error)) {

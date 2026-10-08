@@ -246,7 +246,7 @@ func TestWatchdogLifecycleStopsBeforeShutdown(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if snapshot.RecoveryState == RecoveryFencing {
+		if snapshot.AttemptGeneration == 2 {
 			break
 		}
 		select {
