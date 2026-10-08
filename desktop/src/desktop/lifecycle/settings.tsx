@@ -29,6 +29,7 @@ import {
 import { Switch } from "@/components/ui/switch"
 
 import {
+  desktopTrayAvailable,
   hideDesktop,
   launcherStartupEnabled,
   quitDesktop,
@@ -41,6 +42,7 @@ function message(value: unknown) {
 
 export function DesktopLauncherSettings() {
   const [startup, setStartup] = useState<boolean | null>(null)
+  const [trayAvailable, setTrayAvailable] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [quitOpen, setQuitOpen] = useState(false)
@@ -53,6 +55,13 @@ export function DesktopLauncherSettings() {
       })
       .catch((cause) => {
         if (!closed) setError(message(cause))
+      })
+    void desktopTrayAvailable()
+      .then((available) => {
+        if (!closed) setTrayAvailable(available)
+      })
+      .catch(() => {
+        if (!closed) setTrayAvailable(false)
       })
     return () => {
       closed = true
@@ -103,7 +112,8 @@ export function DesktopLauncherSettings() {
           <Button
             size="sm"
             variant="outline"
-            onClick={() => void hideDesktop()}
+            disabled={!trayAvailable}
+            onClick={() => void hideDesktop().catch((cause) => setError(message(cause)))}
           >
             <Minimize2 data-icon="inline-start" /> Hide to tray
           </Button>
@@ -111,6 +121,11 @@ export function DesktopLauncherSettings() {
             <LogOut data-icon="inline-start" /> Quit Desktop
           </Button>
         </div>
+        {!trayAvailable ? (
+          <p className="text-sm text-muted-foreground">
+            System tray is unavailable on this desktop. Closing the window will quit Desktop without stopping Go.
+          </p>
+        ) : null}
         {error ? (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>

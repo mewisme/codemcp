@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
+  desktopTrayAvailable,
   hideDesktop,
   launcherStartupEnabled,
   quitDesktop,
@@ -11,6 +12,7 @@ import {
 import { DesktopLauncherSettings } from "./settings"
 
 vi.mock("../native", () => ({
+  desktopTrayAvailable: vi.fn(),
   launcherStartupEnabled: vi.fn(),
   setLauncherStartup: vi.fn(),
   hideDesktop: vi.fn(),
@@ -21,6 +23,8 @@ describe("Desktop launcher preferences and lifecycle", () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.mocked(launcherStartupEnabled).mockResolvedValue(false)
+    vi.mocked(desktopTrayAvailable).mockResolvedValue(true)
+    vi.mocked(hideDesktop).mockResolvedValue(undefined)
     vi.mocked(setLauncherStartup).mockResolvedValue(true)
   })
 
@@ -34,6 +38,18 @@ describe("Desktop launcher preferences and lifecycle", () => {
     await user.click(toggle)
     await waitFor(() => expect(setLauncherStartup).toHaveBeenCalledWith(true))
     expect(toggle).toBeChecked()
+  })
+
+  it("disables OS startup through the reversible launcher-only preference", async () => {
+    vi.mocked(launcherStartupEnabled).mockResolvedValue(true)
+    vi.mocked(setLauncherStartup).mockResolvedValue(false)
+    const user = userEvent.setup()
+    render(<DesktopLauncherSettings />)
+    const toggle = await screen.findByRole("switch", { name: "Launch Desktop at sign-in" })
+    await waitFor(() => expect(toggle).toBeChecked())
+    await user.click(toggle)
+    await waitFor(() => expect(setLauncherStartup).toHaveBeenCalledExactlyOnceWith(false))
+    expect(toggle).not.toBeChecked()
   })
 
   it("separates hide, explicit quit, and Go runtime shutdown", async () => {
@@ -65,5 +81,13 @@ describe("Desktop launcher preferences and lifecycle", () => {
       await screen.findByText("Startup registration failed")
     ).toBeInTheDocument()
     expect(toggle).not.toBeChecked()
+  })
+
+  it("prevents hiding the only window when the host has no tray", async () => {
+    vi.mocked(desktopTrayAvailable).mockResolvedValue(false)
+    render(<DesktopLauncherSettings />)
+    expect(await screen.findByText(/System tray is unavailable/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Hide to tray" })).toBeDisabled()
+    expect(hideDesktop).not.toHaveBeenCalled()
   })
 })

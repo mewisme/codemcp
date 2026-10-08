@@ -274,7 +274,12 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     app.manage(lifecycle::LauncherLifecycle::default());
     app.manage(navigation::NavigationQueue::default());
     navigation::init(app);
-    lifecycle::install_tray(app)?;
+    // Some Linux desktops/headless dev environments have no StatusNotifier.
+    // Do not make a missing tray fatal or hide the only usable window.
+    if lifecycle::install_tray(app).is_ok() {
+        app.state::<lifecycle::LauncherLifecycle>().enable_tray();
+        lifecycle::start_tray_observer(app.handle());
+    }
     let close_app = app.handle().clone();
     window.on_window_event(move |event| lifecycle::handle_window_event(event, &close_app));
     tauri::async_runtime::spawn(async move {

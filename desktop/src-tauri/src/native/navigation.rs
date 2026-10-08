@@ -1,4 +1,7 @@
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex,
+};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Url};
@@ -11,6 +14,8 @@ pub const NAVIGATION_EVENT: &str = "desktop:navigate";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NavigationIntent {
     pub route: String,
+    #[serde(default)]
+    pub navigation_id: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -21,15 +26,21 @@ pub struct NavigationIntent {
 
 #[derive(Default)]
 pub struct NavigationQueue {
+    sequence: AtomicU64,
     pending: Mutex<Option<NavigationIntent>>,
     last_notification: Mutex<Option<NavigationIntent>>,
 }
 
 impl NavigationQueue {
-    fn set(&self, intent: NavigationIntent) {
+    fn set(&self, mut intent: NavigationIntent) -> NavigationIntent {
+        intent.navigation_id = self
+            .sequence
+            .fetch_add(1, Ordering::SeqCst)
+            .saturating_add(1);
         if let Ok(mut pending) = self.pending.lock() {
-            *pending = Some(intent);
+            *pending = Some(intent.clone());
         }
+        intent
     }
 
     fn take(&self) -> Option<NavigationIntent> {
@@ -83,8 +94,12 @@ pub fn parse_url(url: &Url) -> Result<NavigationIntent, String> {
     if url.scheme() != "codemcp" || url.host_str() != Some("desktop") {
         return Err("unsupported Desktop navigation scheme or host".to_owned());
     }
+    let path = url.path().trim_end_matches('/');
+    // Setup is hosted as the Settings dashboard in the Desktop router.
+    let route = if path == "/setup" { "/settings" } else { path };
     let mut intent = NavigationIntent {
-        route: url.path().trim_end_matches('/').to_owned(),
+        route: route.to_owned(),
+        navigation_id: 0,
         target_id: None,
         workspace_id: None,
         resource_id: None,
@@ -107,11 +122,19 @@ pub fn parse_url(url: &Url) -> Result<NavigationIntent, String> {
     Ok(intent)
 }
 
+pub fn intent_from_args(args: &[String]) -> Option<NavigationIntent> {
+    args.iter().skip(1).find_map(|argument| {
+        Url::parse(argument)
+            .ok()
+            .and_then(|url| parse_url(&url).ok())
+    })
+}
+
 pub fn deliver(app: &AppHandle, intent: NavigationIntent) {
     if !valid_intent(&intent) {
         return;
     }
-    app.state::<NavigationQueue>().set(intent.clone());
+    let intent = app.state::<NavigationQueue>().set(intent);
     show_main(app);
     let _ = app.emit_to("shell", NAVIGATION_EVENT, intent);
 }
@@ -121,6 +144,7 @@ pub fn deliver_route(app: &AppHandle, route: &str) {
         app,
         NavigationIntent {
             route: route.to_owned(),
+            navigation_id: 0,
             target_id: None,
             workspace_id: None,
             resource_id: None,
@@ -129,9 +153,10 @@ pub fn deliver_route(app: &AppHandle, route: &str) {
 }
 
 pub fn init(app: &tauri::App) {
-    // Registration may not be possible when running from an unpackaged dev
-    // checkout; normal Desktop and tray navigation must still function.
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    // Do not overwrite an installed Desktop URI handler with the transient
+    // executable produced by Tauri dev on Windows/WSL or Linux. Packaged
+    // release registration is finalized by the launcher installer in Phase 13.
+    #[cfg(all(not(debug_assertions), any(target_os = "windows", target_os = "linux")))]
     {
         let _ = app.deep_link().register("codemcp");
     }
@@ -155,7 +180,9 @@ pub fn init(app: &tauri::App) {
 }
 
 #[tauri::command]
-pub fn desktop_take_navigation(state: tauri::State<'_, NavigationQueue>) -> Option<NavigationIntent> {
+pub fn desktop_take_navigation(
+    state: tauri::State<'_, NavigationQueue>,
+) -> Option<NavigationIntent> {
     state.take()
 }
 
@@ -167,6 +194,12 @@ mod tests {
     fn links_accept_only_known_routes_and_sanitized_resource_ids() {
         let valid = Url::parse("codemcp://desktop/approvals?target_id=target_abc123&workspace_id=ws_a&resource_id=req_1").unwrap();
         assert_eq!(parse_url(&valid).unwrap().route, "/approvals");
+        assert_eq!(
+            parse_url(&Url::parse("codemcp://desktop/setup").unwrap())
+                .unwrap()
+                .route,
+            "/settings"
+        );
         for value in [
             "https://desktop/approvals",
             "codemcp://evil/approvals",
@@ -185,11 +218,48 @@ mod tests {
         let queue = NavigationQueue::default();
         queue.set(NavigationIntent {
             route: "/agents".to_owned(),
+            navigation_id: 0,
             target_id: None,
             workspace_id: Some("ws_1".to_owned()),
             resource_id: None,
         });
         assert_eq!(queue.take().unwrap().route, "/agents");
         assert_eq!(queue.take(), None);
+    }
+
+    #[test]
+    fn forwarded_second_instance_reuses_validated_deep_link_intent() {
+        let args = vec![
+            "CodeMCP Desktop.exe".to_owned(),
+            "--unrelated".to_owned(),
+            "codemcp://desktop/approvals?workspace_id=ws_a&resource_id=req_a".to_owned(),
+        ];
+        let parsed = intent_from_args(&args).unwrap();
+        assert_eq!(parsed.route, "/approvals");
+        assert_eq!(parsed.workspace_id.as_deref(), Some("ws_a"));
+        assert_eq!(parsed.resource_id.as_deref(), Some("req_a"));
+        assert!(intent_from_args(&[
+            "CodeMCP Desktop.exe".to_owned(),
+            "codemcp://invalid/approvals".to_owned(),
+        ])
+        .is_none());
+    }
+
+    #[test]
+    fn native_navigation_event_and_pending_queue_share_unique_sequence() {
+        let queue = NavigationQueue::default();
+        let route = NavigationIntent {
+            route: "/activity".to_owned(),
+            navigation_id: 0,
+            target_id: Some("target_a".to_owned()),
+            workspace_id: None,
+            resource_id: None,
+        };
+        let first = queue.set(route.clone());
+        assert!(first.navigation_id > 0);
+        assert_eq!(queue.take(), Some(first.clone()));
+        let second = queue.set(route);
+        assert!(second.navigation_id > first.navigation_id);
+        assert_eq!(queue.take(), Some(second));
     }
 }

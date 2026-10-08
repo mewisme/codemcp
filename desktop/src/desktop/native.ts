@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 
 export interface DesktopNavigationIntent {
+  navigation_id?: number
   route:
     | "/home"
     | "/runtime"
@@ -28,6 +29,10 @@ export function setLauncherStartup(enabled: boolean) {
 
 export function hideDesktop() {
   return invoke<void>("desktop_hide")
+}
+
+export function desktopTrayAvailable() {
+  return invoke<boolean>("desktop_tray_available")
 }
 
 export function quitDesktop() {

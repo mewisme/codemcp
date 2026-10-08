@@ -4,6 +4,16 @@ pub mod protocol;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Register before other plugins so Windows/Linux URL launches are
+        // forwarded to the already running Desktop rather than creating a
+        // second native host/session.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(intent) = native::navigation::intent_from_args(&args) {
+                native::navigation::deliver(app, intent);
+            } else {
+                native::lifecycle::show_main(app);
+            }
+        }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -14,6 +24,7 @@ pub fn run() {
             native::lifecycle::desktop_quit,
             native::lifecycle::desktop_show,
             native::lifecycle::desktop_hide,
+            native::lifecycle::desktop_tray_available,
             native::lifecycle::desktop_startup_enabled,
             native::lifecycle::desktop_set_startup,
             native::navigation::desktop_take_navigation,

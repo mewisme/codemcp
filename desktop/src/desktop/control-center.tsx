@@ -31,7 +31,6 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom"
-import { listen } from "@tauri-apps/api/event"
 
 import { useTheme } from "@/components/layout/theme-provider"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -99,7 +98,7 @@ import { DesktopRuntimeClient } from "./runtime-client"
 import { DesktopLauncherSettings } from "./lifecycle/settings"
 import { desktopRecovery } from "./recovery"
 import { DesktopAppIcon } from "./app-icon"
-import { takeDesktopNavigation, type DesktopNavigationIntent } from "./native"
+import { useDesktopNativeNavigation } from "./lifecycle/navigation"
 import {
   isDesktopRoute,
   type DesktopRoutePath,
@@ -241,42 +240,13 @@ function DesktopControlCenterShell({
     [navigate]
   )
 
-  useEffect(() => {
-    let disposed = false
-    let unlisten: (() => void) | undefined
-    const navigateIntent = async (intent: DesktopNavigationIntent) => {
-      if (disposed || !isDesktopRoute(intent.route)) return
-      if (intent.target_id && intent.target_id !== activeTargetId) {
-        // Native Rust revalidates target identity before the switch. Do not
-        // navigate to a resource in a different runtime after a failed switch.
-        if (!targets.some((target) => target.target_id === intent.target_id))
-          return
-        if (!(await selectTarget(intent.target_id))) return
-      }
-      if (disposed) return
-      const params = new URLSearchParams()
-      if (intent.workspace_id) params.set("workspace_id", intent.workspace_id)
-      if (intent.resource_id) params.set("resource_id", intent.resource_id)
-      navigate(intent.route + (params.size ? `?${params}` : ""))
-    }
-    void listen<DesktopNavigationIntent>("desktop:navigate", (event) => {
-      void navigateIntent(event.payload)
-    })
-      .then((close) => {
-        if (disposed) close()
-        else unlisten = close
-      })
-      .catch(() => {})
-    void takeDesktopNavigation()
-      .then((intent) => {
-        if (intent) void navigateIntent(intent)
-      })
-      .catch(() => {})
-    return () => {
-      disposed = true
-      unlisten?.()
-    }
-  }, [navigate, selectTarget, activeTargetId, targets])
+  useDesktopNativeNavigation({
+    ready: Boolean(snapshot),
+    activeTargetId,
+    targets,
+    selectTarget,
+    navigate,
+  })
 
   const deepLinkParams = new URLSearchParams(location.search)
   const deepLinkWorkspace = deepLinkParams.get("workspace_id") ?? undefined

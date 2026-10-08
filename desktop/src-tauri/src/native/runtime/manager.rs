@@ -15,9 +15,9 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+use crate::native::notification::NotificationCallbacks;
 use crate::native::openai::OpenaiReadModel;
 use crate::native::operator::{OperatorReadModel, OPERATOR_STREAMS};
-use crate::native::notification::NotificationCallbacks;
 use crate::native::websurface::DesktopSurfaceHost;
 use crate::protocol::{
     ConnectionObserver, ConnectionPhase, ConnectionReason, ConnectionSnapshot,
@@ -690,7 +690,13 @@ impl RuntimeTargetManager {
             .callback_handler(inspected.runtime_id.clone())?;
         let callbacks: Arc<dyn crate::protocol::CallbackHandler> =
             if let Some(app) = &self.notification_app {
-                Arc::new(NotificationCallbacks::new(app.clone(), callbacks, inspected.target_id.clone()))
+                Arc::new(NotificationCallbacks::new(
+                    app.clone(),
+                    callbacks,
+                    inspected.target_id.clone(),
+                    inspected.runtime_id.clone(),
+                    inspected.run_id.clone(),
+                ))
             } else {
                 callbacks
             };

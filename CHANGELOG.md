@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added the native Desktop lifecycle: a system tray with canonical active-target, running-target, agent, and approval summaries; close-to-tray with a safe fallback where the OS tray is unavailable; explicit launcher-only Quit and separate Go-owned Stop Runtime; reversible launch-at-sign-in; bounded Go-driven native notifications; and validated, target-bound deep links for approvals, agents, workspaces, activity, and setup. Stale runtime notifications are rejected, and development builds avoid replacing an installed Desktop URI handler.
 - Added the Canvas UI React effects registry to Desktop with 35 effects in standard and WebGPU variants, including compatible WebGPU texture creation and asynchronous pixel readback for Floyd dithering.
 
 - Added Desktop operator workflows driven by canonical Go capabilities: runtime lifecycle and update checks, paged journal/live activity with stream-gap recovery, managed-agent list/detail/send/cancel, reviewer approval/grant decisions, and scoped operations for workspaces, connections, integrations, tunnels, providers, configuration, tools, executions, and completions. Native stream projections remain redacted and bounded, shared Desktop reads/mutations are fenced to the selected target/run/generation, and the Desktop shell provides explicit setup, protocol, replacement, authentication and host-degradation recovery.

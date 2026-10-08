@@ -3,13 +3,15 @@ use std::{collections::VecDeque, sync::Arc};
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::Mutex;
 
-use crate::protocol::{CallbackHandler, ErrorCode, ProtocolError};
+use crate::protocol::{
+    CallbackHandler, ConnectionPhase, ConnectionSnapshot, ErrorCode, ProtocolError,
+};
 
-use super::navigation::NavigationIntent;
+use super::{navigation::NavigationIntent, state::NativeState};
 
 const NOTIFICATION_SHOW: &str = "notification.show";
 const MAX_DELIVERED: usize = 256;
@@ -54,7 +56,10 @@ impl GoNotification {
                 .as_ref()
                 .is_some_and(|link| link.intent(None).is_none())
         {
-            return Err(error(ErrorCode::InvalidArgument, "invalid native notification"));
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "invalid native notification",
+            ));
         }
         Ok(())
     }
@@ -69,6 +74,7 @@ impl GoNotificationLink {
         };
         let intent = NavigationIntent {
             route: route.to_owned(),
+            navigation_id: 0,
             target_id,
             workspace_id: (!self.workspace_id.is_empty()).then(|| self.workspace_id.clone()),
             resource_id: (!self.resource_id.is_empty()).then(|| self.resource_id.clone()),
@@ -98,6 +104,8 @@ pub struct NotificationCallbacks {
     delegate: Arc<dyn CallbackHandler>,
     delivered: Mutex<VecDeque<String>>,
     target_id: String,
+    runtime_id: String,
+    run_id: String,
 }
 
 impl NotificationCallbacks {
@@ -105,14 +113,30 @@ impl NotificationCallbacks {
         app: AppHandle,
         delegate: Arc<dyn CallbackHandler>,
         target_id: String,
+        runtime_id: String,
+        run_id: String,
     ) -> Self {
         Self {
             app,
             delegate,
             delivered: Mutex::new(VecDeque::new()),
             target_id,
+            runtime_id,
+            run_id,
         }
     }
+}
+
+fn is_current_notification_session(
+    connection: &ConnectionSnapshot,
+    target_id: &str,
+    runtime_id: &str,
+    run_id: &str,
+) -> bool {
+    connection.phase == ConnectionPhase::Connected
+        && connection.target_id.as_deref() == Some(target_id)
+        && connection.runtime_id.as_deref() == Some(runtime_id)
+        && connection.run_id.as_deref() == Some(run_id)
 }
 
 #[async_trait]
@@ -125,14 +149,49 @@ impl CallbackHandler for NotificationCallbacks {
         if name != NOTIFICATION_SHOW {
             return self.delegate.handle(name, payload).await;
         }
+        let connection = self.app.state::<NativeState>().connection_snapshot();
+        if !is_current_notification_session(
+            &connection,
+            &self.target_id,
+            &self.runtime_id,
+            &self.run_id,
+        ) {
+            return Err(ProtocolError {
+                code: ErrorCode::StaleSession,
+                message: "stale Desktop notification session".to_owned(),
+                retryable: false,
+                stale: true,
+            });
+        }
         let message: GoNotification = serde_json::from_value(payload.unwrap_or(Value::Null))
-            .map_err(|_| error(ErrorCode::InvalidArgument, "invalid native notification payload"))?;
+            .map_err(|_| {
+                error(
+                    ErrorCode::InvalidArgument,
+                    "invalid native notification payload",
+                )
+            })?;
         message.validate()?;
         // Native OS actions never mutate Go state: notification actions are
         // only represented by their canonical review/deep-link destinations.
         let mut seen = self.delivered.lock().await;
         if seen.iter().any(|id| id == &message.id) {
             return Ok(Some(json!({"delivered": true})));
+        }
+        // Recheck after waiting for another notification delivery, because
+        // the selected target or run may have changed in the meantime.
+        let current = self.app.state::<NativeState>().connection_snapshot();
+        if !is_current_notification_session(
+            &current,
+            &self.target_id,
+            &self.runtime_id,
+            &self.run_id,
+        ) {
+            return Err(ProtocolError {
+                code: ErrorCode::StaleSession,
+                message: "stale Desktop notification session".to_owned(),
+                retryable: false,
+                stale: true,
+            });
         }
         let app = self.app.clone();
         let title = message.title.clone();
@@ -144,10 +203,18 @@ impl CallbackHandler for NotificationCallbacks {
         })
         .await
         .map_err(|_| error(ErrorCode::Internal, "native notification delivery failed"))?
-        .map_err(|_| error(ErrorCode::Unavailable, "native notification delivery unavailable"))?;
+        .map_err(|_| {
+            error(
+                ErrorCode::Unavailable,
+                "native notification delivery unavailable",
+            )
+        })?;
         // Retain the Go-authored destination for the next explicit user
         // navigation; do not automatically bring the app to the foreground.
-        if let Some(link) = message.deep_link.and_then(|link| link.intent(Some(self.target_id.clone()))) {
+        if let Some(link) = message
+            .deep_link
+            .and_then(|link| link.intent(Some(self.target_id.clone())))
+        {
             super::navigation::remember_notification(&self.app, link);
         }
         if seen.len() >= MAX_DELIVERED {
@@ -161,6 +228,48 @@ impl CallbackHandler for NotificationCallbacks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_notifications_reject_previous_runtime_run_or_target() {
+        let mut connection = ConnectionSnapshot {
+            phase: ConnectionPhase::Connected,
+            target_id: Some("target_one".to_owned()),
+            runtime_id: Some("inst_one".to_owned()),
+            run_id: Some("run_one".to_owned()),
+            ..ConnectionSnapshot::default()
+        };
+        assert!(is_current_notification_session(
+            &connection,
+            "target_one",
+            "inst_one",
+            "run_one"
+        ));
+        assert!(!is_current_notification_session(
+            &connection,
+            "target_two",
+            "inst_one",
+            "run_one"
+        ));
+        assert!(!is_current_notification_session(
+            &connection,
+            "target_one",
+            "inst_two",
+            "run_one"
+        ));
+        assert!(!is_current_notification_session(
+            &connection,
+            "target_one",
+            "inst_one",
+            "run_two"
+        ));
+        connection.phase = ConnectionPhase::Reconnecting;
+        assert!(!is_current_notification_session(
+            &connection,
+            "target_one",
+            "inst_one",
+            "run_one"
+        ));
+    }
 
     #[test]
     fn maps_go_owned_notification_destinations_without_executing_actions() {
@@ -208,5 +317,38 @@ mod tests {
             resource_id: String::new(),
         });
         assert!(message.validate().is_err());
+    }
+
+    #[test]
+    fn decodes_go_launcher_notification_with_approval_actions_without_executing_them() {
+        // This is the public Go notification.LauncherNotification JSON schema.
+        // Action payloads must never be converted into WebView commands or
+        // executed by the Rust native notification callback.
+        let message: GoNotification = serde_json::from_value(json!({
+            "id": "request:req_a",
+            "kind": "approval.pending",
+            "title": "Approval required",
+            "body": "A tool requires review",
+            "timestamp": "2026-10-09T00:00:00Z",
+            "deep_link": {
+                "view": "approvals",
+                "workspace_id": "ws_1",
+                "resource_id": "req_a"
+            },
+            "actions": [
+                {"id": "view", "label": "View request", "operation": "request.view", "input": {"ID": "req_a"}},
+                {"id": "approve", "label": "Approve", "operation": "request.approve", "input": {"ID": "req_a"}}
+            ]
+        })).unwrap();
+        assert!(message.validate().is_ok());
+        assert_eq!(message.actions.len(), 2);
+        let destination = message
+            .deep_link
+            .unwrap()
+            .intent(Some("target_1".into()))
+            .unwrap();
+        assert_eq!(destination.route, "/approvals");
+        assert_eq!(destination.target_id.as_deref(), Some("target_1"));
+        assert_eq!(destination.resource_id.as_deref(), Some("req_a"));
     }
 }
