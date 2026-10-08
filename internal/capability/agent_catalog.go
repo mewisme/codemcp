@@ -3,6 +3,7 @@ package capability
 const (
 	AgentComplete                   ID = "agent.complete"
 	AgentClaim                      ID = "agent.claim"
+	AgentCheckpoint                 ID = "agent.checkpoint"
 	AgentSpawn                      ID = "agent.spawn"
 	AgentList                       ID = "agent.list"
 	AgentWait                       ID = "agent.wait"
@@ -83,6 +84,7 @@ const (
 var mcpToolBindings = map[ID][]string{
 	AgentComplete:                   {"agent_complete"},
 	AgentClaim:                      {"agent_claim"},
+	AgentCheckpoint:                 {"agent_checkpoint"},
 	AgentSpawn:                      {"agent_spawn"},
 	AgentList:                       {"agent_list"},
 	AgentWait:                       {"agent_wait"},
@@ -173,6 +175,7 @@ func agentOnlySpecs() []Spec {
 	return []Spec{
 		agentMutationSpec(AgentComplete, RiskState, false),
 		agentMutationSpec(AgentClaim, RiskSensitive, false),
+		agentMutationSpec(AgentCheckpoint, RiskState, false),
 		agentMutationSpec(AgentSpawn, RiskState, false),
 		agentQuerySpec(AgentList, false),
 		agentQuerySpec(AgentWait, false),

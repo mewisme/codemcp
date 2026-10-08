@@ -26,9 +26,11 @@ type entry struct {
 	hasClaimedSession bool
 	// Previous-generation bindings remain as inactive tombstones until this
 	// agent's terminal record is pruned. All fields are guarded by Manager.mu.
-	claimSessions map[[sha256.Size]byte]struct{}
-	originalSpawn SpawnInput
-	onChange      func(*entry)
+	claimSessions     map[[sha256.Size]byte]struct{}
+	originalSpawn     SpawnInput
+	checkpoint        string
+	continuationFacts []string
+	onChange          func(*entry)
 }
 
 func newEntry(record Record, backend Backend, onChange func(*entry)) *entry {

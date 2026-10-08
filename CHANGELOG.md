@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added trusted managed-child MCP response activity accounting and a bounded `agent_checkpoint` tool, with generation-fenced progress snapshots and a compact allowlisted continuation journal for later recovery. Tool request starts do not refresh activity timestamps.
+
 - Added generation-aware managed-agent claim and session authority with private recovery policy defaults, bounded attempt generations, stale-session fencing/tombstones, and additive operator-visible recovery metadata. Existing AgentID, completion, and turn semantics remain unchanged; automatic stall detection and replacement are not enabled yet.
 - Added the native Desktop lifecycle: a system tray with canonical active-target, running-target, agent, and approval summaries; close-to-tray with a safe fallback where the OS tray is unavailable; explicit launcher-only Quit and separate Go-owned Stop Runtime; reversible launch-at-sign-in; bounded Go-driven native notifications; and validated, target-bound deep links for approvals, agents, workspaces, activity, and setup. Stale runtime notifications are rejected, and development builds avoid replacing an installed Desktop URI handler.
 - Added the Canvas UI React effects registry to Desktop with 35 effects in standard and WebGPU variants, including compatible WebGPU texture creation and asynchronous pixel readback for Floyd dithering.

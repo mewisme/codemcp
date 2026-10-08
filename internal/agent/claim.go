@@ -173,6 +173,72 @@ func (manager *Manager) SessionBinding(sessionID string) (ClaimBinding, bool) {
 	return ClaimBinding(binding), true
 }
 
+// sessionBindingLocked must be called with Manager.mu held.
+func (manager *Manager) sessionBindingLocked(sessionID string) (ClaimBinding, bool) {
+	key := sha256.Sum256([]byte(strings.TrimSpace(sessionID)))
+	binding, ok := manager.claimedSessions[key]
+	if !ok || sessionID == "" {
+		return ClaimBinding{}, false
+	}
+	item := manager.entries[binding.AgentID]
+	if item == nil || item.record.State.Terminal() || item.record.AttemptGeneration != binding.AttemptGeneration || !item.hasClaimedSession || item.claimedSession != key {
+		binding.Active = false
+	}
+	return ClaimBinding(binding), true
+}
+
+// BeginToolCall accounts only for a trusted claimed session. The returned
+// generation must be supplied to FinishToolCall, preventing late responses
+// from changing activity after a recovery fence.
+func (manager *Manager) BeginToolCall(sessionID string) (ClaimBinding, bool) {
+	if manager == nil || strings.TrimSpace(sessionID) == "" {
+		return ClaimBinding{}, false
+	}
+	key := sha256.Sum256([]byte(strings.TrimSpace(sessionID)))
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	binding, ok := manager.claimedSessions[key]
+	item := manager.entries[binding.AgentID]
+	if !ok || !binding.Active || item == nil || item.record.State.Terminal() || item.record.RecoveryState != RecoveryNone || item.record.AttemptGeneration != binding.AttemptGeneration || !item.hasClaimedSession || item.claimedSession != key {
+		return ClaimBinding{}, false
+	}
+	item.record.InflightToolCalls++
+	return ClaimBinding(binding), true
+}
+
+func (manager *Manager) FinishToolCall(binding ClaimBinding) {
+	if manager == nil || !binding.Active {
+		return
+	}
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	item := manager.entries[binding.AgentID]
+	if item == nil || item.record.State.Terminal() || item.record.RecoveryState != RecoveryNone || item.record.AttemptGeneration != binding.AttemptGeneration || item.record.InflightToolCalls <= 0 {
+		return
+	}
+	item.record.InflightToolCalls--
+	item.record.LastActivityAt = manager.now().UTC()
+	item.changedLocked(manager.now())
+}
+
+func (manager *Manager) FinishClaimActivity(sessionID string) {
+	if manager == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	key := sha256.Sum256([]byte(strings.TrimSpace(sessionID)))
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	binding, ok := manager.claimedSessions[key]
+	item := manager.entries[binding.AgentID]
+	if !ok || !binding.Active || item == nil || item.record.State.Terminal() || item.record.AttemptGeneration != binding.AttemptGeneration || !item.hasClaimedSession || item.claimedSession != key {
+		return
+	}
+	now := manager.now().UTC()
+	item.record.ClaimedAt = now
+	item.record.LastActivityAt = now
+	item.changedLocked(now)
+}
+
 func (manager *Manager) PurgeExpiredClaims() int {
 	if manager == nil {
 		return 0

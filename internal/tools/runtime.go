@@ -184,6 +184,7 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 	RegisterPromptTools(registry, runtime)
 	RegisterManagedAgentTools(registry, runtime)
 	RegisterAgentClaimTool(registry, runtime)
+	RegisterAgentCheckpointTool(registry, runtime)
 	RegisterAgentCompletionTool(registry, runtime.Completions, runtime.PlanExecutions, runtime.Agents, runtime.TempDirectories, runtime.PlanWorktrees)
 	RegisterConfigTools(registry, runtime)
 	RegisterUpstreamTools(registry, upstreams)
@@ -366,6 +367,14 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 	workspaceID := ""
 	sessionID := MCPSessionID(ctx)
 	stateIdentity := RuntimeStateIdentity(ctx)
+	var trackedBinding managedagent.ClaimBinding
+	var trackedCall bool
+	if r.Agents != nil && name != AgentClaimToolName {
+		trackedBinding, trackedCall = r.Agents.BeginToolCall(stateIdentity)
+	}
+	if trackedCall {
+		defer r.Agents.FinishToolCall(trackedBinding)
+	}
 	suppressNotifications := r.suppressNotificationsForIdentity(stateIdentity)
 	sessionHash := MCPSessionFingerprint(sessionID)
 	approvalCorrelation := ApprovalCorrelationFromContext(ctx)
@@ -493,6 +502,15 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 			}
 		}
 		observedMessage := observableToolMessage(name, status, message)
+		if r.Agents != nil && name == AgentClaimToolName && !result.IsError {
+			defer r.Agents.FinishClaimActivity(stateIdentity)
+		}
+		if trackedCall && !result.IsError {
+			switch name {
+			case "apply_patch", "edit_file", "multi_edit", "write_file", "move_file", "delete_file", "git_commit", "run_command", "start_process", "process_status":
+				r.Agents.RecordToolFact(trackedBinding, name+": completed successfully")
+			}
+		}
 		finishRaw["status"] = status
 		finishRaw["result_type"] = result.ResultType
 		finishRaw["result"] = observedResult(name, result)

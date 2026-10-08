@@ -114,7 +114,7 @@ func buildMutationOwners() map[ID]MutationOwner {
 	add(MutationOwnerApproval, RequestApprove, RequestDeny, RequestGrantRevoke)
 	add(MutationOwnerAgentCompletion, AgentComplete)
 	add(MutationOwnerManagedAgent,
-		AgentClaim, AgentSpawn, AgentSend, AgentCancel,
+		AgentClaim, AgentCheckpoint, AgentSpawn, AgentSend, AgentCancel,
 		ManagedAgentSpawn, ManagedAgentSend, ManagedAgentCancel,
 	)
 	add(MutationOwnerFilesystem,
