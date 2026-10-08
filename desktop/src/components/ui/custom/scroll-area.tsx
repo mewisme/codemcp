@@ -2,7 +2,10 @@ import * as React from "react"
 import { ScrollArea as ScrollAreaPrimitive } from "radix-ui"
 
 import { cn } from "cn"
-import { ScrollArea as ShadcnScrollArea, ScrollBar } from "@/components/ui/scroll-area"
+import {
+  ScrollArea as ShadcnScrollArea,
+  ScrollBar,
+} from "@/components/ui/scroll-area"
 
 type ScrollDirection = "vertical" | "horizontal" | "both"
 type Props = React.ComponentProps<typeof ScrollAreaPrimitive.Root> & {
@@ -11,7 +14,12 @@ type Props = React.ComponentProps<typeof ScrollAreaPrimitive.Root> & {
 
 // Keep the shadcn component unmodified; only the extended modes use a
 // separate Radix root to place both scrollbars beside the viewport.
-function ScrollArea({ className, children, scrollbars = "vertical", ...props }: Props) {
+function ScrollArea({
+  className,
+  children,
+  scrollbars = "vertical",
+  ...props
+}: Props) {
   if (scrollbars === "vertical") {
     return (
       <ShadcnScrollArea
