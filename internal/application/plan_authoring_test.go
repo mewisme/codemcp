@@ -2,6 +2,8 @@ package application
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -313,7 +315,7 @@ func TestPlanAuthoringRejectsSymlinkRootsAndPathSwap(t *testing.T) {
 	}
 }
 
-func TestPlanAuthoringDetectsMalformedOutOfBandState(t *testing.T) {
+func TestPlanAuthoringRepairsMalformedTargetWithRawContentIdentity(t *testing.T) {
 	service, _, item := newPlanAuthoringHarness(t)
 	planBody, orderBody := planAuthoringFixture(false)
 	created, err := service.Write(t.Context(), PlanAuthoringRequest{
@@ -323,19 +325,60 @@ func TestPlanAuthoringDetectsMalformedOutOfBandState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(created.Path, []byte("# malformed\n"), 0o600); err != nil {
+	malformed := []byte("# malformed\n")
+	if err := os.WriteFile(created.Path, malformed, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	sum := sha256.Sum256(malformed)
+	rawID := "sha256:" + hex.EncodeToString(sum[:])
 	if _, err := service.Write(t.Context(), PlanAuthoringRequest{
 		WorkspaceID: item.ID, Mode: PlanUpdate, Name: "manual-edit",
 		PlanContent: planBody, ImplementationOrder: orderBody,
 		ExpectedContentID: created.ContentID,
-	}); err == nil || !errors.Is(err, ErrPlanInvalid) {
-		t.Fatalf("malformed manual state error=%v", err)
+	}); err == nil || !errors.Is(err, ErrPlanStale) || !strings.Contains(err.Error(), rawID) {
+		t.Fatalf("stale malformed target error=%v", err)
+	}
+	repaired, err := service.Write(t.Context(), PlanAuthoringRequest{
+		WorkspaceID: item.ID, Mode: PlanUpdate, Name: "manual-edit",
+		PlanContent: planBody, ImplementationOrder: orderBody,
+		ExpectedContentID: rawID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repaired.ContentID != created.ContentID || repaired.Status != plandoc.StatusPending {
+		t.Fatalf("repaired=%#v created=%#v", repaired, created)
 	}
 	data, err := os.ReadFile(created.Path)
-	if err != nil || string(data) != "# malformed\n" {
-		t.Fatalf("malformed state was mutated: err=%v data=%q", err, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := plandoc.Parse(data)
+	if err != nil || document.ContentID() != repaired.ContentID {
+		t.Fatalf("repaired document id=%q err=%v", document.ContentID(), err)
+	}
+}
+
+func TestPlanAuthoringRepairStillFailsClosedForOtherMalformedPlan(t *testing.T) {
+	service, _, item := newPlanAuthoringHarness(t)
+	planBody, orderBody := planAuthoringFixture(false)
+	created, err := service.Write(t.Context(), PlanAuthoringRequest{
+		WorkspaceID: item.ID, Mode: PlanCreate, Name: "repair-target",
+		PlanContent: planBody, ImplementationOrder: orderBody,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(filepath.Dir(created.Path), "other-plan.md")
+	if err := os.WriteFile(other, []byte("# malformed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Write(t.Context(), PlanAuthoringRequest{
+		WorkspaceID: item.ID, Mode: PlanUpdate, Name: "repair-target",
+		PlanContent: planBody, ImplementationOrder: orderBody,
+		ExpectedContentID: created.ContentID,
+	}); err == nil || !errors.Is(err, ErrPlanInvalid) || !strings.Contains(err.Error(), "other-plan") {
+		t.Fatalf("other malformed plan error=%v", err)
 	}
 }
 

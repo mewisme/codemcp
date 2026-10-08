@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fixed `cm up` startup parity with `cm restart`: both wait for configured Telegram and secure-tunnel readiness, stream readiness milestones, and render the same compact server summary, without restarting an already-running managed service.
+- Fixed canonical plan authoring so an invalid active plan can repair itself through `create_plan mode=update` using the exact current content hash, while malformed sibling plans, unsafe filesystem state, stale writers, and archived-plan conflicts still fail closed.
 - Hardened Desktop runtime transport isolation and launcher-hosted WebSurface cleanup: WSL loopback is available only from WSL runtimes, macOS Unix sockets verify the connecting peer belongs to the current user, and idle/cancelled/shutdown managed-agent WebSurface leases release capacity deterministically.
 
 ## [0.3.3] - 2026-10-05

@@ -2,6 +2,8 @@ package application
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -128,7 +130,13 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 	if err := s.revalidateTarget(target); err != nil {
 		return PlanAuthoringResult{}, err
 	}
-	if err := plandoc.ValidateScopedWorkspaceState(filepath.Join(target.basePath, target.scopeRel), target.worktreeID == plandoc.MainWorktreeID); err != nil {
+	validateState := plandoc.ValidateScopedWorkspaceState
+	if request.Mode == PlanUpdate {
+		validateState = func(root string, mainWorktree bool) error {
+			return plandoc.ValidateScopedWorkspaceStateForUpdate(root, mainWorktree, request.Name)
+		}
+	}
+	if err := validateState(filepath.Join(target.basePath, target.scopeRel), target.worktreeID == plandoc.MainWorktreeID); err != nil {
 		return PlanAuthoringResult{}, fmt.Errorf("%w: invalid workspace plan state: %v", ErrPlanInvalid, err)
 	}
 	root, err := openStableDirectory(target.basePath, false)
@@ -143,16 +151,14 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 	}
 	currentID := ""
 	var currentDocument plandoc.Document
+	currentValid := false
 	exists := false
 	archivedExists := false
 	archivedID := ""
 	if scopeExists {
-		currentDocument, exists, err = snapshotRootPlan(root, target.targetRel)
+		currentDocument, currentID, currentValid, exists, err = snapshotRootPlanForUpdate(root, target.targetRel)
 		if err != nil {
 			return PlanAuthoringResult{}, err
-		}
-		if exists {
-			currentID = currentDocument.ContentID()
 		}
 		if doneExists, doneErr := stableSubdirectoryExists(root, filepath.Dir(target.doneRel)); doneErr != nil {
 			return PlanAuthoringResult{}, doneErr
@@ -173,7 +179,7 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 	if request.Mode == PlanUpdate && currentID != strings.TrimSpace(request.ExpectedContentID) {
 		return PlanAuthoringResult{}, fmt.Errorf("%w: expected content %q, found %q", ErrPlanStale, strings.TrimSpace(request.ExpectedContentID), currentID)
 	}
-	if request.Mode == PlanUpdate {
+	if request.Mode == PlanUpdate && currentValid {
 		if err := plandoc.ValidateUpdate(currentDocument, document); err != nil {
 			return PlanAuthoringResult{}, fmt.Errorf("%w: %v", ErrPlanInvalid, err)
 		}
@@ -310,11 +316,11 @@ func (s *PlanAuthoringService) activateUpdate(root *os.Root, target planAuthorin
 		}
 		return cause
 	}
-	captured, exists, err := snapshotRootPlan(root, backupRel)
+	_, capturedID, _, exists, err := snapshotRootPlanForUpdate(root, backupRel)
 	if err != nil {
 		return restore(err)
 	}
-	if !exists || captured.ContentID() != expectedID {
+	if !exists || capturedID != expectedID {
 		return restore(fmt.Errorf("%w: plan artifact changed before update activation", ErrPlanStale))
 	}
 	if err := s.callActivationHook("after-backup"); err != nil {
@@ -428,47 +434,59 @@ func stableSubdirectoryExists(root *os.Root, relative string) (bool, error) {
 }
 
 func snapshotRootPlan(root *os.Root, relative string) (plandoc.Document, bool, error) {
-	info, err := root.Lstat(relative)
-	if errors.Is(err, os.ErrNotExist) {
-		return plandoc.Document{}, false, nil
-	}
+	document, _, valid, exists, err := snapshotRootPlanForUpdate(root, relative)
 	if err != nil {
 		return plandoc.Document{}, false, err
 	}
+	if exists && !valid {
+		return plandoc.Document{}, false, fmt.Errorf("%w: malformed existing plan", ErrPlanInvalid)
+	}
+	return document, exists, nil
+}
+
+func snapshotRootPlanForUpdate(root *os.Root, relative string) (plandoc.Document, string, bool, bool, error) {
+	info, err := root.Lstat(relative)
+	if errors.Is(err, os.ErrNotExist) {
+		return plandoc.Document{}, "", false, false, nil
+	}
+	if err != nil {
+		return plandoc.Document{}, "", false, false, err
+	}
 	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return plandoc.Document{}, false, fmt.Errorf("%w: plan target must be a regular non-symlink file", ErrPlanInvalid)
+		return plandoc.Document{}, "", false, false, fmt.Errorf("%w: plan target must be a regular non-symlink file", ErrPlanInvalid)
 	}
 	if info.Size() > int64(plandoc.MaxDocumentBytes) {
-		return plandoc.Document{}, false, fmt.Errorf("%w: plan target exceeds size limit", ErrPlanInvalid)
+		return plandoc.Document{}, "", false, false, fmt.Errorf("%w: plan target exceeds size limit", ErrPlanInvalid)
 	}
 	file, err := root.Open(relative)
 	if err != nil {
-		return plandoc.Document{}, false, err
+		return plandoc.Document{}, "", false, false, err
 	}
 	opened, statErr := file.Stat()
 	if statErr != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
 		_ = file.Close()
 		if statErr != nil {
-			return plandoc.Document{}, false, statErr
+			return plandoc.Document{}, "", false, false, statErr
 		}
-		return plandoc.Document{}, false, fmt.Errorf("%w: plan target changed while opening", ErrPlanStale)
+		return plandoc.Document{}, "", false, false, fmt.Errorf("%w: plan target changed while opening", ErrPlanStale)
 	}
 	data, readErr := io.ReadAll(io.LimitReader(file, int64(plandoc.MaxDocumentBytes)+1))
 	closeErr := file.Close()
 	if readErr != nil {
-		return plandoc.Document{}, false, readErr
+		return plandoc.Document{}, "", false, false, readErr
 	}
 	if closeErr != nil {
-		return plandoc.Document{}, false, closeErr
+		return plandoc.Document{}, "", false, false, closeErr
 	}
 	if len(data) > plandoc.MaxDocumentBytes {
-		return plandoc.Document{}, false, fmt.Errorf("%w: plan target exceeds size limit", ErrPlanInvalid)
+		return plandoc.Document{}, "", false, false, fmt.Errorf("%w: plan target exceeds size limit", ErrPlanInvalid)
 	}
 	document, err := plandoc.Parse(data)
 	if err != nil {
-		return plandoc.Document{}, false, fmt.Errorf("%w: malformed existing plan: %v", ErrPlanInvalid, err)
+		sum := sha256.Sum256(data)
+		return plandoc.Document{}, "sha256:" + hex.EncodeToString(sum[:]), false, true, nil
 	}
-	return document, true, nil
+	return document, document.ContentID(), true, true, nil
 }
 
 func validatePlanMode(mode PlanAuthoringMode, exists, archivedExists bool, expectedID, archivedID string) error {

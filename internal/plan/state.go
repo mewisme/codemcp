@@ -10,14 +10,21 @@ import (
 )
 
 func ValidateWorkspaceState(root string) error {
-	return validateWorkspaceState(root, true, true)
+	return validateWorkspaceState(root, true, true, "")
 }
 
 func ValidateScopedWorkspaceState(root string, mainWorktree bool) error {
-	return validateWorkspaceState(root, mainWorktree, false)
+	return validateWorkspaceState(root, mainWorktree, false, "")
 }
 
-func validateWorkspaceState(root string, mainWorktree, validateLinkedWorktrees bool) error {
+func ValidateScopedWorkspaceStateForUpdate(root string, mainWorktree bool, targetName string) error {
+	if err := ValidateName(targetName); err != nil {
+		return err
+	}
+	return validateWorkspaceState(root, mainWorktree, false, targetName)
+}
+
+func validateWorkspaceState(root string, mainWorktree, validateLinkedWorktrees bool, repairTarget string) error {
 	info, err := os.Lstat(root)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -100,6 +107,9 @@ func validateWorkspaceState(root string, mainWorktree, validateLinkedWorktrees b
 		if len(data) > MaxDocumentBytes {
 			return fmt.Errorf("workspace plan %q exceeds size limit", planName)
 		}
+		if planName == repairTarget {
+			continue
+		}
 		if _, err := Parse(data); err != nil {
 			return fmt.Errorf("workspace plan %q is invalid: %w", planName, err)
 		}
@@ -151,7 +161,7 @@ func validateWorktreeDirectory(root string) error {
 		if err := ValidateWorktreeID(entry.Name()); err != nil || entry.Name() == MainWorktreeID {
 			return fmt.Errorf("workspace plan worktree namespace contains invalid worktree id: %s", entry.Name())
 		}
-		if err := validateWorkspaceState(filepath.Join(root, entry.Name()), false, true); err != nil {
+		if err := validateWorkspaceState(filepath.Join(root, entry.Name()), false, true, ""); err != nil {
 			return err
 		}
 	}
