@@ -93,6 +93,7 @@ import {
   type DesktopRoutePath,
   useDesktopLayoutState,
 } from "./layout-state"
+import { DesktopOpenAIWorkspace } from "./openai-workspace"
 import { useDesktopRuntimeShell, type DesktopShellPhase } from "./runtime-shell"
 import type { DesktopSetupClient } from "./setup/client"
 import { DesktopSetupDashboard } from "./setup/dashboard"
@@ -304,7 +305,17 @@ function DesktopControlCenterShell({
                 />
                 <Route
                   path="/openai"
-                  element={<DesktopPlaceholderPage kind="openai" />}
+                  element={
+                    <DesktopOpenAIWorkspace
+                      phase={runtime.phase}
+                      targetId={runtime.activeTarget?.target_id ?? ""}
+                      panels={layout.openaiPanels}
+                      collapsed={layout.openaiCollapsed}
+                      obscured={commandOpen}
+                      onPanelsChange={(openaiPanels) => updateLayout({ openaiPanels })}
+                      onCollapsedChange={(openaiCollapsed) => updateLayout({ openaiCollapsed })}
+                    />
+                  }
                 />
                 <Route
                   path="/workspaces"

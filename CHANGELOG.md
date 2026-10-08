@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added the Desktop OpenAI Workspace with runtime-owned native ChatGPT and managed-agent WebSurfaces, automatic resizable primary/fanout composition, live child tabs and terminal retention, local layout/collapse preferences, explicit Go-owned agent cancellation, and non-cancelling tab hide. The Rust bridge now projects bounded canonical agent/surface streams, recovers from stream gaps, fences target/reconnect state, and restricts child visibility to surfaces created in the current native host session without exposing agent results or login storage.
 - Added agent-owned project-local temporary directories under the workspace state tree, with explicit create/release tools plus automatic cleanup on agent completion, runtime shutdown/startup recovery, and workspace-state merge.
 - Added the Tauri v2 Desktop native shell foundation with shadcn-first React chrome, least-privilege capabilities, explicit Rust native-host boundaries, launcher-private Vite wiring, Windows WebView2 child surfaces, shared persistent browser-profile/session storage without cookie export, and deterministic native acceptance for multi-WebView bounds, resize, native visibility/focus, keyboard/IME/clipboard, shared session/persistent cookies, restart persistence, navigation/evaluation, and React-shell coexistence while preserving Rust-free Go build/test/release workflows.
 - Added the secure Rust Desktop runtime protocol client with bounded framed transport, single-use bootstrap/session handshakes, in-memory redacted credentials, isolated control and stream channels, request/callback/subscription flow control, heartbeat timeouts, bounded reconnect backoff with runtime-replacement recovery, typed safe connection-state projection to React, and shared Go/Rust wire conformance fixtures.
@@ -44,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed the TUI Tool Calls timeline remaining stuck on canonical-detail loading placeholders until a new log or tab switch: existing calls now hydrate immediately on Timeline entry, older calls hydrate when scrolling expands history, and completed details refresh without changing paused scroll position or endlessly retrying failed requests.
 - Fixed `cm up` startup parity with `cm restart`: both wait for configured Telegram and secure-tunnel readiness, stream readiness milestones, and render the same compact server summary, without restarting an already-running managed service.
 - Fixed canonical plan authoring so an invalid active plan can repair itself through `create_plan mode=update` using the exact current content hash, while malformed sibling plans, unsafe filesystem state, stale writers, and archived-plan conflicts still fail closed.
 - Hardened Desktop runtime transport isolation and launcher-hosted WebSurface cleanup: WSL loopback is available only from WSL runtimes, macOS Unix sockets verify the connecting peer belongs to the current user, and idle/cancelled/shutdown managed-agent WebSurface leases release capacity deterministically.

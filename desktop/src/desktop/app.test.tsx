@@ -65,7 +65,7 @@ describe("DesktopApp setup gate", () => {
     await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
     expect(
       await screen.findByText(
-        "Desktop navigation is ready. Native OpenAI surface hosting stays outside this shell layer."
+        "Native ChatGPT surface unavailable"
       )
     ).toBeInTheDocument()
 
@@ -122,7 +122,7 @@ describe("DesktopApp setup gate", () => {
 
     expect(
       await screen.findByText(
-        "Desktop navigation is ready. Native OpenAI surface hosting stays outside this shell layer."
+        "Native ChatGPT surface unavailable"
       )
     ).toBeInTheDocument()
   })

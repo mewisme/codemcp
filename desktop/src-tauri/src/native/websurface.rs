@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     error::Error,
     io,
     path::PathBuf,
@@ -31,6 +31,7 @@ pub const PRIMARY_SURFACE: &str = "surface-primary";
 pub const CHILD_SURFACE_ONE: &str = "surface-child-1";
 pub const CHILD_SURFACE_TWO: &str = "surface-child-2";
 const MAX_PRODUCTION_SURFACES: usize = 8;
+const MAX_KNOWN_RUNTIME_AGENTS: usize = 256;
 const MAX_SURFACE_URL_BYTES: usize = 8 * 1024;
 const MAX_SURFACE_EXPRESSION_BYTES: usize = 32 * 1024;
 const MAX_SURFACE_RESULT_BYTES: usize = 40 * 1024;
@@ -473,6 +474,7 @@ pub struct DesktopSurfaceHost {
     persist_profile_ready: Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
     max_surfaces: usize,
     surfaces: Mutex<HashMap<SurfaceKey, SurfaceRecord>>,
+    known_agents: Mutex<HashMap<String, VecDeque<String>>>,
 }
 
 impl std::fmt::Debug for DesktopSurfaceHost {
@@ -501,6 +503,7 @@ impl DesktopSurfaceHost {
             persist_profile_ready,
             max_surfaces: MAX_PRODUCTION_SURFACES,
             surfaces: Mutex::new(HashMap::new()),
+            known_agents: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -535,6 +538,9 @@ impl DesktopSurfaceHost {
     }
 
     pub fn release_runtime(&self, runtime_id: &str) {
+        if let Ok(mut agents) = self.known_agents.lock() {
+            agents.remove(runtime_id);
+        }
         let labels = {
             let Ok(mut surfaces) = self.surfaces.lock() else {
                 return;
@@ -554,6 +560,9 @@ impl DesktopSurfaceHost {
     }
 
     pub fn release_all(&self) {
+        if let Ok(mut agents) = self.known_agents.lock() {
+            agents.clear();
+        }
         let labels = {
             let Ok(mut surfaces) = self.surfaces.lock() else {
                 return;
@@ -566,6 +575,33 @@ impl DesktopSurfaceHost {
         for label in labels {
             let _ = self.adapter.close(&label);
         }
+    }
+
+    pub fn owned_surface_ids(&self, runtime_id: &str) -> HashSet<String> {
+        self.surfaces
+            .lock()
+            .map(|surfaces| {
+                surfaces
+                    .keys()
+                    .filter(|key| key.runtime_id == runtime_id)
+                    .map(|key| key.surface_id.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn known_agent_ids(&self, runtime_id: &str) -> HashSet<String> {
+        self.known_agents
+            .lock()
+            .map(|known| {
+                known
+                    .get(runtime_id)
+                    .into_iter()
+                    .flatten()
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn create_surface(
@@ -613,6 +649,17 @@ impl DesktopSurfaceHost {
                 error,
                 true,
             ));
+        }
+        if request.owner == "managed_agent" {
+            if let Ok(mut known) = self.known_agents.lock() {
+                let agents = known.entry(runtime_id.to_owned()).or_default();
+                if !agents.contains(&request.agent_id) {
+                    agents.push_back(request.agent_id);
+                    if agents.len() > MAX_KNOWN_RUNTIME_AGENTS {
+                        agents.pop_front();
+                    }
+                }
+            }
         }
         Ok(SurfaceCreateResponse { created: true })
     }
@@ -1237,6 +1284,44 @@ mod tests {
         assert!(!capabilities.surface.close);
         assert!(!capabilities.surface.focus);
         assert!(!capabilities.surface.visibility);
+    }
+
+    #[tokio::test]
+    async fn managed_agent_associations_remain_scoped_to_native_runtime_session() {
+        let host = DesktopSurfaceHost::new(
+            FakeAdapter::supported(),
+            PROFILE.to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let callback = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+        let agent_id = "agent_0123456789abcdef";
+        callback
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": SURFACE,
+                    "owner": "managed_agent",
+                    "agent_id": agent_id,
+                    "workspace_id": "ws_0123456789abcdef"
+                })),
+            )
+            .await
+            .unwrap();
+        assert!(host.owned_surface_ids(RUNTIME_A).contains(SURFACE));
+        assert!(host.known_agent_ids(RUNTIME_A).contains(agent_id));
+        assert!(!host.owned_surface_ids(RUNTIME_B).contains(SURFACE));
+        assert!(!host.known_agent_ids(RUNTIME_B).contains(agent_id));
+
+        callback
+            .handle(SURFACE_CLOSE_CALLBACK, Some(json!({"surface_id": SURFACE})))
+            .await
+            .unwrap();
+        assert!(host.owned_surface_ids(RUNTIME_A).is_empty());
+        assert!(host.known_agent_ids(RUNTIME_A).contains(agent_id));
+        host.release_runtime(RUNTIME_A);
+        assert!(host.known_agent_ids(RUNTIME_A).is_empty());
     }
 
     #[tokio::test]

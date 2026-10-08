@@ -1,3 +1,4 @@
+mod openai;
 mod probe;
 mod runtime;
 mod state;
@@ -24,6 +25,11 @@ use self::{
 
 const MAIN_WINDOW_LABEL: &str = "main";
 const SHELL_WEBVIEW_LABEL: &str = "shell";
+
+#[tauri::command]
+pub async fn desktop_openai_state(state: State<'_, NativeState>) -> Result<Value, String> {
+    state.runtime_targets().openai_state().await
+}
 
 #[tauri::command]
 pub fn desktop_connection_state(state: State<'_, NativeState>) -> ConnectionSnapshot {

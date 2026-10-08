@@ -14,6 +14,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+use crate::native::openai::OpenaiReadModel;
 use crate::native::websurface::DesktopSurfaceHost;
 use crate::protocol::{
     ConnectionObserver, ConnectionPhase, ConnectionReason, ConnectionSnapshot,
@@ -45,6 +46,7 @@ struct PublishableConnectionObserver {
     was_connected: AtomicBool,
     surface_host: Option<Arc<DesktopSurfaceHost>>,
     runtime_id: Option<String>,
+    openai: Option<OpenaiReadModel>,
 }
 
 impl PublishableConnectionObserver {
@@ -57,6 +59,7 @@ impl PublishableConnectionObserver {
             was_connected: AtomicBool::new(false),
             surface_host: None,
             runtime_id: None,
+            openai: None,
         })
     }
 
@@ -64,6 +67,7 @@ impl PublishableConnectionObserver {
         global: ConnectionStateStore,
         surface_host: Arc<DesktopSurfaceHost>,
         runtime_id: String,
+        openai: OpenaiReadModel,
     ) -> Arc<Self> {
         Arc::new(Self {
             local: ConnectionStateStore::default(),
@@ -72,6 +76,7 @@ impl PublishableConnectionObserver {
             was_connected: AtomicBool::new(false),
             surface_host: Some(surface_host),
             runtime_id: Some(runtime_id),
+            openai: Some(openai),
         })
     }
 
@@ -94,6 +99,9 @@ impl ConnectionObserver for PublishableConnectionObserver {
         let connected = snapshot.phase == ConnectionPhase::Connected;
         let was_connected = self.was_connected.swap(connected, Ordering::SeqCst);
         if was_connected && !connected {
+            if let Some(openai) = &self.openai {
+                openai.reset();
+            }
             if let (Some(host), Some(runtime_id)) = (&self.surface_host, &self.runtime_id) {
                 host.release_runtime(runtime_id);
             }
@@ -106,6 +114,8 @@ impl ConnectionObserver for PublishableConnectionObserver {
 }
 
 struct ActiveRuntime {
+    openai: OpenaiReadModel,
+    openai_task: JoinHandle<()>,
     target: RuntimeTarget,
     client: Arc<DesktopProtocolClient>,
     observer: Arc<PublishableConnectionObserver>,
@@ -113,6 +123,8 @@ struct ActiveRuntime {
 }
 
 struct CandidateRuntime {
+    openai: OpenaiReadModel,
+    openai_task: JoinHandle<()>,
     target: RuntimeTarget,
     client: Arc<DesktopProtocolClient>,
     observer: Arc<PublishableConnectionObserver>,
@@ -143,6 +155,61 @@ impl std::fmt::Debug for RuntimeTargetManager {
 }
 
 impl RuntimeTargetManager {
+    pub async fn openai_state(&self) -> Result<Value, String> {
+        let _guard = self.switch_lock.lock().await;
+        let active = self.active.lock().await;
+        let Some(active) = active.as_ref() else {
+            return Ok(json!({
+                "target_id": "",
+                "run_id": null,
+                "connection_generation": self.switch_generation.load(Ordering::SeqCst),
+                "agents": [],
+                "surfaces": [],
+                "synchronized": false,
+            }));
+        };
+        let connection = active.observer.snapshot();
+        let snapshot = active.openai.snapshot();
+        let connected = connection.phase == ConnectionPhase::Connected;
+        let surfaces = self
+            .surface_host
+            .owned_surface_ids(&active.target.runtime_id);
+        let agents = self.surface_host.known_agent_ids(&active.target.runtime_id);
+        let visible_agents = snapshot
+            .agents
+            .into_iter()
+            .filter(|agent| {
+                connected
+                    && agent
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| agents.contains(id))
+            })
+            .collect::<Vec<_>>();
+        let visible_surfaces = snapshot
+            .surfaces
+            .into_iter()
+            .filter(|surface| {
+                connected
+                    && (surface
+                        .get("surface_id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| surfaces.contains(id))
+                        || surface
+                            .get("agent_id")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| agents.contains(id)))
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "target_id": active.target.target_id,
+            "run_id": connection.run_id,
+            "connection_generation": self.switch_generation.load(Ordering::SeqCst),
+            "agents": visible_agents,
+            "surfaces": visible_surfaces,
+            "synchronized": connected && snapshot.synchronized,
+        }))
+    }
     pub fn production(
         preferences: Arc<LauncherPreferencesStore>,
         connection_state: ConnectionStateStore,
@@ -459,10 +526,12 @@ impl RuntimeTargetManager {
             .as_ref()
             .map(|active| active.client.clone());
 
+        let openai = OpenaiReadModel::default();
         let candidate_observer = PublishableConnectionObserver::for_runtime(
             self.connection_state.clone(),
             self.surface_host.clone(),
             inspected.runtime_id.clone(),
+            openai.clone(),
         );
         let surface_host = self.surface_host.clone();
         let host_engine = self.host_engine.clone();
@@ -478,12 +547,26 @@ impl RuntimeTargetManager {
             .callback_handler(inspected.runtime_id.clone())?;
         let candidate_client =
             DesktopProtocolClient::new(provider, callbacks, candidate_observer.clone());
+        for name in ["runtime.managed_agents", "runtime.agent_surfaces"] {
+            candidate_client
+                .subscribe(
+                    name,
+                    crate::protocol::SubscribePayload {
+                        cursor: 0,
+                        snapshot_limit: 256,
+                        workspace_id: String::new(),
+                    },
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+        }
         if let Some(old_client) = old_client {
             candidate_client
                 .copy_subscriptions_from(&old_client)
                 .await
                 .map_err(|error| error.to_string())?;
         }
+        let openai_task = openai.follow(candidate_client.clone());
         let task = tokio::spawn(candidate_client.clone().run());
 
         let candidate_result = async {
@@ -518,6 +601,7 @@ impl RuntimeTargetManager {
         let (connection, destination) = match candidate_result {
             Ok(value) => value,
             Err(error) => {
+                openai_task.abort();
                 candidate_client.close().await;
                 task.abort();
                 return Err(error);
@@ -526,12 +610,15 @@ impl RuntimeTargetManager {
 
         let selected = SelectedRuntimeTarget::from_target(&destination);
         if let Err(error) = self.preferences.save_selected(selected) {
+            openai_task.abort();
             candidate_client.close().await;
             task.abort();
             return Err(error);
         }
 
         let candidate = CandidateRuntime {
+            openai,
+            openai_task,
             target: destination.clone(),
             client: candidate_client,
             observer: candidate_observer,
@@ -546,6 +633,8 @@ impl RuntimeTargetManager {
             }
             candidate.observer.activate();
             *active = Some(ActiveRuntime {
+                openai: candidate.openai.clone(),
+                openai_task: candidate.openai_task,
                 target: candidate.target.clone(),
                 client: candidate.client.clone(),
                 observer: candidate.observer.clone(),
@@ -559,6 +648,7 @@ impl RuntimeTargetManager {
         let surface_rebind_required = old.is_some();
         if let Some(old) = old {
             self.surface_host.release_runtime(&old.target.runtime_id);
+            old.openai_task.abort();
             old.client.close().await;
             old.task.abort();
         }
@@ -832,6 +922,7 @@ mod tests {
             ConnectionStateStore::default(),
             host,
             runtime_id.to_owned(),
+            OpenaiReadModel::default(),
         );
         observer.update(ConnectionSnapshot {
             phase: ConnectionPhase::Connected,

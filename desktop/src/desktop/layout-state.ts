@@ -16,6 +16,8 @@ export type DesktopLayoutState = {
   route: DesktopRoutePath
   sidebarOpen: boolean
   homePanels: Record<string, number>
+  openaiPanels: Record<string, number>
+  openaiCollapsed: boolean
 }
 
 const storageKey = "codemcp-desktop-layout-v1"
@@ -27,6 +29,8 @@ const defaults: DesktopLayoutState = {
     primary: 68,
     context: 32,
   },
+  openaiPanels: { primary: 65, fanout: 35 },
+  openaiCollapsed: false,
 }
 
 export function readDesktopLayoutState(): DesktopLayoutState {
@@ -43,10 +47,31 @@ export function readDesktopLayoutState(): DesktopLayoutState {
       homePanels: validPanelLayout(value.homePanels)
         ? value.homePanels
         : defaults.homePanels,
+      openaiPanels: validOpenAIPanels(value.openaiPanels)
+        ? value.openaiPanels
+        : defaults.openaiPanels,
+      openaiCollapsed:
+        typeof value.openaiCollapsed === "boolean"
+          ? value.openaiCollapsed
+          : defaults.openaiCollapsed,
     }
   } catch {
     return defaults
   }
+}
+
+function validOpenAIPanels(value: unknown): value is Record<string, number> {
+  if (!value || typeof value !== "object") return false
+  const layout = value as Record<string, unknown>
+  return (
+    typeof layout.primary === "number" &&
+    typeof layout.fanout === "number" &&
+    layout.primary >= 40 &&
+    layout.primary <= 80 &&
+    layout.fanout >= 20 &&
+    layout.fanout <= 60 &&
+    Math.abs(layout.primary + layout.fanout - 100) < 0.01
+  )
 }
 
 export function useDesktopLayoutState() {

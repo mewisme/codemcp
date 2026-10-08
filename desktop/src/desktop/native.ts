@@ -119,6 +119,60 @@ export interface RuntimeSwitchResult {
   switch_generation: number
 }
 
+export interface DesktopAgentSnapshot {
+  id: string
+  parent_id?: string
+  depth: number
+  workspace_id: string
+  backend: string
+  state: string
+  turn: number
+  revision: number
+  updated_at?: string
+}
+
+export interface DesktopAgentSurface {
+  surface_id: string
+  owner: "launcher_primary" | "managed_agent"
+  agent_id: string
+  workspace_id: string
+  state: "acquired" | "released" | "failed"
+}
+
+export interface DesktopOpenAIState {
+  target_id: string
+  run_id?: string
+  connection_generation: number
+  agents: DesktopAgentSnapshot[]
+  surfaces: DesktopAgentSurface[]
+  synchronized: boolean
+}
+
+export function readDesktopOpenAIState() {
+  return invoke<DesktopOpenAIState>("desktop_openai_state")
+}
+
+export function setDesktopSurfaceBounds(
+  surfaceId: string,
+  bounds: { x: number; y: number; width: number; height: number }
+) {
+  return invoke<void>("desktop_surface_set_bounds", {
+    surface_id: surfaceId,
+    ...bounds,
+  })
+}
+
+export function setDesktopSurfaceVisible(surfaceId: string, visible: boolean) {
+  return invoke<void>("desktop_surface_set_visible", {
+    surface_id: surfaceId,
+    visible,
+  })
+}
+
+export function focusDesktopSurface(surfaceId: string) {
+  return invoke<void>("desktop_surface_focus", { surface_id: surfaceId })
+}
+
 export function readDesktopConnectionState() {
   return invoke<DesktopConnectionSnapshot>("desktop_connection_state")
 }

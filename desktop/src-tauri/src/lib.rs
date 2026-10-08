@@ -5,6 +5,7 @@ pub mod protocol;
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
+            native::desktop_openai_state,
             native::desktop_connection_state,
             native::desktop_runtime_targets,
             native::desktop_runtime_switch,

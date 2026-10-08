@@ -13,6 +13,8 @@ describe("Desktop layout state", () => {
       route: "/home",
       sidebarOpen: true,
       homePanels: { primary: 68, context: 32 },
+      openaiPanels: { primary: 65, fanout: 35 },
+      openaiCollapsed: false,
     })
 
     window.localStorage.setItem("codemcp-desktop-layout-v1", "{broken")
@@ -20,6 +22,8 @@ describe("Desktop layout state", () => {
       route: "/home",
       sidebarOpen: true,
       homePanels: { primary: 68, context: 32 },
+      openaiPanels: { primary: 65, fanout: 35 },
+      openaiCollapsed: false,
     })
   })
 
@@ -40,6 +44,8 @@ describe("Desktop layout state", () => {
       route: "/activity",
       sidebarOpen: false,
       homePanels: { primary: 60, context: 40 },
+      openaiPanels: { primary: 65, fanout: 35 },
+      openaiCollapsed: false,
     })
     for (const forbidden of [
       "target_id",
