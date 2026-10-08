@@ -45,10 +45,14 @@ describe("Desktop launcher preferences and lifecycle", () => {
     vi.mocked(setLauncherStartup).mockResolvedValue(false)
     const user = userEvent.setup()
     render(<DesktopLauncherSettings />)
-    const toggle = await screen.findByRole("switch", { name: "Launch Desktop at sign-in" })
+    const toggle = await screen.findByRole("switch", {
+      name: "Launch Desktop at sign-in",
+    })
     await waitFor(() => expect(toggle).toBeChecked())
     await user.click(toggle)
-    await waitFor(() => expect(setLauncherStartup).toHaveBeenCalledExactlyOnceWith(false))
+    await waitFor(() =>
+      expect(setLauncherStartup).toHaveBeenCalledExactlyOnceWith(false)
+    )
     expect(toggle).not.toBeChecked()
   })
 
@@ -86,7 +90,9 @@ describe("Desktop launcher preferences and lifecycle", () => {
   it("prevents hiding the only window when the host has no tray", async () => {
     vi.mocked(desktopTrayAvailable).mockResolvedValue(false)
     render(<DesktopLauncherSettings />)
-    expect(await screen.findByText(/System tray is unavailable/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/System tray is unavailable/)
+    ).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Hide to tray" })).toBeDisabled()
     expect(hideDesktop).not.toHaveBeenCalled()
   })

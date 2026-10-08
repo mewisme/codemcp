@@ -1911,15 +1911,19 @@ export function createDitheredObject(
     encoder.copyTextureToBuffer(
       { texture: levelTarget.color.gpu },
       { buffer, bytesPerRow, rowsPerImage: height },
-      [width, height],
+      [width, height]
     )
     device.queue.submit([encoder.finish()])
-    buffer.mapAsync(GPUMapMode.READ)
+    buffer
+      .mapAsync(GPUMapMode.READ)
       .then(() => {
         const mapped = new Uint8Array(buffer.getMappedRange())
         const pixels = new Uint8Array(width * height * 4)
         for (let y = 0; y < height; y++) {
-          pixels.set(mapped.subarray(y * bytesPerRow, y * bytesPerRow + width * 4), y * width * 4)
+          pixels.set(
+            mapped.subarray(y * bytesPerRow, y * bytesPerRow + width * 4),
+            y * width * 4
+          )
         }
         diffusion.pending = false
         if (disposed || generation !== diffusion.generation) return

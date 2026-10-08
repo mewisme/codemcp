@@ -1216,7 +1216,6 @@ function initializeAsciify(
 
   function ensureGlyphAtlasTexture(): Texture {
     if (!glyphAtlasTexture) {
-
       glyphAtlasTexture = gpu!.device.createTexture({
         kind: "2d",
         size: [glyphAtlasCanvas.width, glyphAtlasCanvas.height],

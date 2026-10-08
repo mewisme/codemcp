@@ -113,7 +113,9 @@ export function DesktopLauncherSettings() {
             size="sm"
             variant="outline"
             disabled={!trayAvailable}
-            onClick={() => void hideDesktop().catch((cause) => setError(message(cause)))}
+            onClick={() =>
+              void hideDesktop().catch((cause) => setError(message(cause)))
+            }
           >
             <Minimize2 data-icon="inline-start" /> Hide to tray
           </Button>
@@ -123,7 +125,8 @@ export function DesktopLauncherSettings() {
         </div>
         {!trayAvailable ? (
           <p className="text-sm text-muted-foreground">
-            System tray is unavailable on this desktop. Closing the window will quit Desktop without stopping Go.
+            System tray is unavailable on this desktop. Closing the window will
+            quit Desktop without stopping Go.
           </p>
         ) : null}
         {error ? (

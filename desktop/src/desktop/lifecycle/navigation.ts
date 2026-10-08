@@ -2,16 +2,17 @@ import { useEffect, useRef, useState } from "react"
 import { listen } from "@tauri-apps/api/event"
 
 import { isDesktopRoute } from "../layout-state"
-import {
-  takeDesktopNavigation,
-  type DesktopNavigationIntent,
-} from "../native"
+import { takeDesktopNavigation, type DesktopNavigationIntent } from "../native"
 
 type Unlisten = () => void
-type Subscribe = (receive: (intent: DesktopNavigationIntent) => void) => Promise<Unlisten>
+type Subscribe = (
+  receive: (intent: DesktopNavigationIntent) => void
+) => Promise<Unlisten>
 
 const subscribeNative: Subscribe = (receive) =>
-  listen<DesktopNavigationIntent>("desktop:navigate", (event) => receive(event.payload))
+  listen<DesktopNavigationIntent>("desktop:navigate", (event) =>
+    receive(event.payload)
+  )
 
 // Defense in depth: native navigation has a deliberately smaller allowlist
 // than the full browser/Desktop router.
@@ -53,8 +54,12 @@ export function useDesktopNativeNavigation({
     let disposed = false
     let unlisten: Unlisten | undefined
     const receive = (intent: DesktopNavigationIntent) => {
-      if (disposed || !isDesktopRoute(intent.route) ||
-        !nativeDestinations.has(intent.route)) return
+      if (
+        disposed ||
+        !isDesktopRoute(intent.route) ||
+        !nativeDestinations.has(intent.route)
+      )
+        return
       const id = intent.navigation_id ?? 0
       if (id && id <= lastHandledId.current) return
       setPending((previous) =>
@@ -91,14 +96,21 @@ export function useDesktopNativeNavigation({
       return
     }
     if (processingId.current !== null) return
-    if (intent.target_id && !targets.some((target) => target.target_id === intent.target_id)) {
+    if (
+      intent.target_id &&
+      !targets.some((target) => target.target_id === intent.target_id)
+    ) {
       return
     }
     processingId.current = id
     void (async () => {
       try {
-        if (intent.target_id && intent.target_id !== activeTargetId &&
-          !(await selectTarget(intent.target_id))) return
+        if (
+          intent.target_id &&
+          intent.target_id !== activeTargetId &&
+          !(await selectTarget(intent.target_id))
+        )
+          return
         const params = new URLSearchParams()
         if (intent.workspace_id) params.set("workspace_id", intent.workspace_id)
         if (intent.resource_id) params.set("resource_id", intent.resource_id)
@@ -112,5 +124,13 @@ export function useDesktopNativeNavigation({
         setCompletionRevision((revision) => revision + 1)
       }
     })()
-  }, [pending, ready, targets, activeTargetId, selectTarget, navigate, completionRevision])
+  }, [
+    pending,
+    ready,
+    targets,
+    activeTargetId,
+    selectTarget,
+    navigate,
+    completionRevision,
+  ])
 }

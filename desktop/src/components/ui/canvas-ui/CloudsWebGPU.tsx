@@ -595,7 +595,7 @@ export function createClouds(
     ) {
       fieldTexture?.destroy()
       fieldTexture = gpu.device.createTexture({
-        kind: '2d',
+        kind: "2d",
         size,
         format: "rgba8unorm",
         usage: ["texture_binding", "copy_dst", "render_attachment"],

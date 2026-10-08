@@ -624,7 +624,6 @@ export function createGlyphRain(
     const canvas = atlasCanvas ?? buildAtlas(config.charset).canvas
     const mipLevelCount = mipLevelCountFor(canvas.width, canvas.height)
     if (!atlasTexture) {
-
       atlasTexture = gpu!.device.createTexture({
         kind: "2d",
         size: [canvas.width, canvas.height],
@@ -654,7 +653,6 @@ export function createGlyphRain(
 
   function ensureWakeTexture(): Texture {
     if (!wakeTexture) {
-
       wakeTexture = gpu!.device.createTexture({
         kind: "2d",
         size: [WAKE_RES, 1],
