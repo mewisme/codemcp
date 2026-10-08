@@ -551,8 +551,8 @@ func (bridge *WebSurfaceBridge) Acquire(ctx context.Context, agentID string) (br
 		return browser.LeaseSnapshot{}, ErrWebSurfaceHostUnavailable
 	}
 	agentID = strings.TrimSpace(agentID)
-	id := managedagent.ID(agentID)
-	if err := managedagent.ValidateID(id); err != nil {
+	id, generation, err := managedagent.ParseAttemptResourceKey(agentID)
+	if err != nil {
 		return browser.LeaseSnapshot{}, err
 	}
 	if ctx == nil {
@@ -561,6 +561,11 @@ func (bridge *WebSurfaceBridge) Acquire(ctx context.Context, agentID string) (br
 	agentSnapshot, err := bridge.agents.Get(ctx, managedagent.OperatorController(), id)
 	if err != nil {
 		return browser.LeaseSnapshot{}, err
+	}
+	if agentSnapshot.AttemptGeneration != generation ||
+		(agentSnapshot.RecoveryState != managedagent.RecoveryNone &&
+			agentSnapshot.RecoveryState != managedagent.RecoverySpawning) {
+		return browser.LeaseSnapshot{}, managedagent.ErrClaimRejected
 	}
 
 	bridge.mu.Lock()
@@ -582,7 +587,7 @@ func (bridge *WebSurfaceBridge) Acquire(ctx context.Context, agentID string) (br
 	tab := newRemoteWebSurfaceTab(surfaceID, host.info.Binding.SessionID, host.info.Host.Surface, bridge.caller)
 	lease := &webSurfaceLease{
 		snapshot: browser.LeaseSnapshot{
-			AgentID: agentID, TabID: string(surfaceID), State: browser.LeaseActive,
+			AgentID: string(id), TabID: string(surfaceID), State: browser.LeaseActive,
 			AcquiredAt: now, LastActivity: now,
 		},
 		sessionID: host.info.Binding.SessionID, surfaceID: surfaceID, tab: tab, counted: true,
@@ -614,6 +619,16 @@ func (bridge *WebSurfaceBridge) Acquire(ctx context.Context, agentID string) (br
 		return browser.LeaseSnapshot{}, err
 	}
 
+	// An old generation may have been fenced while the Desktop host was
+	// creating its surface; reject the late result before association.
+	latest, currentErr := bridge.agents.Get(ctx, managedagent.OperatorController(), id)
+	if currentErr != nil || latest.AttemptGeneration != generation ||
+		(latest.RecoveryState != managedagent.RecoveryNone &&
+			latest.RecoveryState != managedagent.RecoverySpawning) {
+		bridge.rollbackAcquire(agentID, lease, managedagent.ErrClaimRejected)
+		_ = tab.Close(context.Background())
+		return browser.LeaseSnapshot{}, managedagent.ErrClaimRejected
+	}
 	bridge.mu.Lock()
 	current := bridge.leases[agentID]
 	currentHost := bridge.hosts[lease.sessionID]

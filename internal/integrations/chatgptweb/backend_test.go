@@ -15,14 +15,17 @@ import (
 )
 
 type backendTestRuntime struct {
-	mu             sync.Mutex
-	tabs           map[string]*backendTestTab
-	leases         map[string]browser.LeaseSnapshot
-	acquired       []string
-	released       []string
-	touched        []string
-	acquireStarted chan struct{}
-	acquireGate    <-chan struct{}
+	mu              sync.Mutex
+	tabs            map[string]*backendTestTab
+	leases          map[string]browser.LeaseSnapshot
+	acquired        []string
+	released        []string
+	touched         []string
+	acquireStarted  chan struct{}
+	acquireGate     <-chan struct{}
+	releaseStarted  chan<- struct{}
+	releaseGate     <-chan struct{}
+	blockReleaseKey string
 }
 
 func newBackendTestRuntime() *backendTestRuntime {
@@ -84,15 +87,30 @@ func (runtime *backendTestRuntime) Touch(agentID string) error {
 	return nil
 }
 
-func (runtime *backendTestRuntime) Release(_ context.Context, agentID string) error {
+func (runtime *backendTestRuntime) Release(ctx context.Context, agentID string) error {
 	runtime.mu.Lock()
-	defer runtime.mu.Unlock()
 	if runtime.tabs[agentID] == nil {
+		runtime.mu.Unlock()
 		return browser.ErrLeaseNotFound
 	}
 	delete(runtime.tabs, agentID)
 	delete(runtime.leases, agentID)
 	runtime.released = append(runtime.released, agentID)
+	gate, started, blocked := runtime.releaseGate, runtime.releaseStarted, runtime.blockReleaseKey == agentID
+	runtime.mu.Unlock()
+	if blocked && gate != nil {
+		if started != nil {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-gate:
+		}
+	}
 	return nil
 }
 
@@ -228,6 +246,11 @@ func TestManagedAgentRecoveryCreatesFreshChatGPTWebTabAndBootstrap(t *testing.T)
 	}
 	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
 	runtime := newBackendTestRuntime()
+	releaseGate := make(chan struct{})
+	releaseStarted := make(chan struct{}, 1)
+	var releaseOnce sync.Once
+	releaseOld := func() { releaseOnce.Do(func() { close(releaseGate) }) }
+	t.Cleanup(releaseOld)
 	started := make(chan struct{}, 4)
 	var driversMu sync.Mutex
 	var drivers []*backendTestDriver
@@ -245,6 +268,11 @@ func TestManagedAgentRecoveryCreatesFreshChatGPTWebTabAndBootstrap(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	runtime.mu.Lock()
+	runtime.releaseGate = releaseGate
+	runtime.releaseStarted = releaseStarted
+	runtime.blockReleaseKey = string(spawned.ID)
+	runtime.mu.Unlock()
 	select {
 	case <-started:
 	case <-time.After(2 * time.Second):
@@ -277,6 +305,11 @@ func TestManagedAgentRecoveryCreatesFreshChatGPTWebTabAndBootstrap(t *testing.T)
 		t.Fatal(err)
 	}
 	select {
+	case <-releaseStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stale resource cleanup never entered bounded release")
+	}
+	select {
 	case <-started:
 	case <-time.After(3 * time.Second):
 		t.Fatal("replacement browser agent never started")
@@ -303,12 +336,27 @@ func TestManagedAgentRecoveryCreatesFreshChatGPTWebTabAndBootstrap(t *testing.T)
 	if secondRequest.Prompt != "implement the original task" {
 		t.Fatalf("original delegation lost: %q", secondRequest.Prompt)
 	}
-	if acquired, released := runtime.counts(); acquired != 2 || released != 1 {
-		t.Fatalf("replacement did not obtain a fresh lease: acquired=%d released=%d", acquired, released)
+	if acquired, _ := runtime.counts(); acquired != 2 {
+		t.Fatalf("replacement did not obtain a fresh lease: acquired=%d", acquired)
 	}
-	newTab, ok := runtime.Tab(string(spawned.ID))
+	newTab, ok := runtime.Tab(managedagent.AttemptResourceKey(spawned.ID, 2))
 	if !ok || newTab == oldTab {
 		t.Fatal("old browser tab was reused")
+	}
+	if stats := manager.OrphanStats(); stats.Pending != 1 || stats.Cleaning != 1 {
+		t.Fatalf("replacement waited for orphan cleanup: %#v", stats)
+	}
+	releaseOld()
+	cleanupDeadline := time.Now().Add(3 * time.Second)
+	for {
+		_, released := runtime.counts()
+		if released >= 1 {
+			break
+		}
+		if time.Now().After(cleanupDeadline) {
+			t.Fatal("stale tab lease was never released")
+		}
+		time.Sleep(time.Millisecond)
 	}
 	if _, err := manager.ConsumeClaim(spawned.ID, secondToken[1], "browser-child-2"); err != nil {
 		t.Fatal(err)

@@ -37,6 +37,7 @@ func (manager *Manager) StartWatchdog() error {
 			case <-ticker.C:
 				// The sweep serializes with completion persistence and cancellation.
 				manager.SweepStalled()
+				manager.reapOrphans()
 				manager.scheduleRecoveries()
 			}
 		}
@@ -76,11 +77,13 @@ func (manager *Manager) SweepStalled() int {
 		if generation >= uint64(manager.maxAttempts) {
 			// No more generations are authorized: revoke before terminalizing.
 			backend, handle := item.backend, item.handle
+			tracked := handle != nil && manager.trackOrphanLocked(item.record.ID, generation, backend, handle)
 			if manager.markTerminalLocked(item, StateFailed, record.Result,
 				"managed agent recovery attempts exhausted: "+stalledAttemptReason, now) == nil {
 				fenced++
-				if handle != nil {
+				if handle != nil && !tracked {
 					closings = append(closings, closing{backend: backend, handle: handle})
+					manager.orphanWorkers.Add(1)
 				}
 			}
 			continue
@@ -90,13 +93,20 @@ func (manager *Manager) SweepStalled() int {
 		}
 	}
 	manager.mu.Unlock()
+	manager.reapOrphans()
 	// Exhausted agents have no successor: release their resources after
-	// revoking authority. No provider operation runs under Manager.mu.
+	// revoking authority. Overflow at the orphan ceiling cannot spawn any
+	// replacement and receives bounded background disposal instead.
 	for _, resource := range closings {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = resource.backend.Cancel(ctx, resource.handle)
-		_ = resource.backend.Close(ctx, resource.handle)
-		cancel()
+		go func(resource closing) {
+			defer manager.orphanWorkers.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), manager.orphanCleanupTimeout)
+			_ = resource.backend.Cancel(ctx, resource.handle)
+			cancel()
+			ctx, cancel = context.WithTimeout(context.Background(), manager.orphanCleanupTimeout)
+			_ = resource.backend.Close(ctx, resource.handle)
+			cancel()
+		}(resource)
 	}
 	return fenced
 }

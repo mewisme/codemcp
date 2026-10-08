@@ -22,6 +22,9 @@ type recoveryBackend struct {
 	spawnGate          <-chan struct{}
 	spawnStarted       chan<- uint64
 	claimBeforeFailure bool
+	closeGate          <-chan struct{}
+	closeFailures      int
+	closeGeneration    uint64
 	phase              BackendPhase
 	sends              int
 }
@@ -90,10 +93,26 @@ func (backend *recoveryBackend) Cancel(_ context.Context, handle Handle) error {
 	backend.mu.Unlock()
 	return nil
 }
-func (backend *recoveryBackend) Close(_ context.Context, handle Handle) error {
+func (backend *recoveryBackend) Close(ctx context.Context, handle Handle) error {
 	backend.mu.Lock()
-	backend.events = append(backend.events, fmt.Sprintf("close-%d", handle.(recoveryHandle).generation))
+	generation := handle.(recoveryHandle).generation
+	backend.events = append(backend.events, fmt.Sprintf("close-%d", generation))
+	gate, blocked := backend.closeGate, backend.closeGeneration == generation
+	shouldFail := backend.closeFailures > 0 && blocked
+	if shouldFail {
+		backend.closeFailures--
+	}
 	backend.mu.Unlock()
+	if gate != nil && blocked {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-gate:
+		}
+	}
+	if shouldFail {
+		return errors.New("injected physical cleanup failure")
+	}
 	return nil
 }
 func (backend *recoveryBackend) state() ([]BackendSpawnRequest, map[uint64]string, []string, int) {
@@ -167,6 +186,21 @@ func waitRecoveryState(t *testing.T, manager *Manager, owner Controller, id ID, 
 	return Snapshot{}
 }
 
+func waitOrphanCleanup(t *testing.T, manager *Manager) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		stats := manager.OrphanStats()
+		if stats.Pending == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("orphan cleanup timed out: %#v", stats)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestRetryReusesAgentIDWithFreshBackendCredentialAndBoundedContinuation(t *testing.T) {
 	manager, backend, clock, owner, spawned := newRecoveryFixture(t, ManagerOptions{})
 	if err := manager.SaveCheckpoint("child-generation-1", "Reviewed service boundaries and updated implementation"); err != nil {
@@ -199,7 +233,7 @@ func TestRetryReusesAgentIDWithFreshBackendCredentialAndBoundedContinuation(t *t
 	if recovered.ID != spawned.ID || recovered.Turn != spawned.Turn || recovered.State != StateWorking {
 		t.Fatalf("replacement broke controller identity: %#v", recovered)
 	}
-	requests, tokens, events, _ := backend.state()
+	requests, tokens, _, _ := backend.state()
 	if len(requests) != 2 || requests[0].AttemptGeneration != 1 || requests[1].AttemptGeneration != 2 {
 		t.Fatalf("attempt requests=%#v", requests)
 	}
@@ -213,8 +247,10 @@ func TestRetryReusesAgentIDWithFreshBackendCredentialAndBoundedContinuation(t *t
 	if len(requests[1].Continuation) > MaxContinuationContextBytes {
 		t.Fatal("continuation input exceeds bound")
 	}
-	if strings.Join(events, ",") != "spawn-1,cancel-1,close-1,spawn-2" {
-		t.Fatalf("replacement reused resource before cleanup: %v", events)
+	waitOrphanCleanup(t, manager)
+	_, _, events, _ := backend.state()
+	if !strings.Contains(strings.Join(events, ","), "close-1") {
+		t.Fatalf("old attempt was not reaped: %v", events)
 	}
 	if tokens[1] == tokens[2] || len(tokens[2]) != 43 {
 		t.Fatal("retry did not issue fresh 256-bit claim")
@@ -273,7 +309,7 @@ func TestRecoveryRetriesFailedSpawnsAndExhaustsBudget(t *testing.T) {
 		!strings.Contains(failed.Error, "second create failure") || failed.Revision > 16 {
 		t.Fatalf("unbounded/inaccurate exhaustion: %#v", failed)
 	}
-	requests, tokens, events, _ := backend.state()
+	requests, tokens, _, _ := backend.state()
 	if len(requests) != 3 || len(tokens) != 3 || tokens[1] == tokens[2] || tokens[2] == tokens[3] {
 		t.Fatalf("retry attempts and credentials: requests=%d tokens=%d", len(requests), len(tokens))
 	}
@@ -282,8 +318,10 @@ func TestRecoveryRetriesFailedSpawnsAndExhaustsBudget(t *testing.T) {
 			t.Fatalf("failed attempt %d retained claimed authority: %#v exists=%t", generation, binding, ok)
 		}
 	}
-	if strings.Join(events, ",") != "spawn-1,cancel-1,close-1,spawn-2,spawn-3" {
-		t.Fatalf("unexpected retry resources: %v", events)
+	waitOrphanCleanup(t, manager)
+	_, _, events, _ := backend.state()
+	if !strings.Contains(strings.Join(events, ","), "close-1") {
+		t.Fatalf("stale handle was not reaped: %v", events)
 	}
 	manager.scheduleRecoveries()
 	if manager.SweepStalled() != 0 {
@@ -426,5 +464,165 @@ func TestBackendStartupRejectsFencedGenerationAfterReplacement(t *testing.T) {
 	}
 	if err := manager.WaitBackendAttemptRunnable(t.Context(), spawned.ID, 2); err != nil {
 		t.Fatalf("current-generation startup failed: %v", err)
+	}
+}
+
+func TestOrphanCleanupDoesNotDelayReplacement(t *testing.T) {
+	manager, backend, clock, owner, spawned := newRecoveryFixture(t, ManagerOptions{
+		MaxOrphans: 1, OrphanCleanupTimeout: time.Second,
+	})
+	gate := make(chan struct{})
+	backend.mu.Lock()
+	backend.closeGate = gate
+	backend.closeGeneration = 1
+	backend.mu.Unlock()
+	clock.Advance(11 * time.Minute)
+	if manager.SweepStalled() != 1 {
+		t.Fatal("no fenced generation")
+	}
+	manager.scheduleRecoveries()
+	replacement := waitRecoveryState(t, manager, owner, spawned.ID, func(s Snapshot) bool {
+		return s.AttemptGeneration == 2 && s.RecoveryState == RecoveryNone
+	})
+	manager.mu.RLock()
+	logicalCount := manager.activeCountLocked()
+	manager.mu.RUnlock()
+	if replacement.ID != spawned.ID || logicalCount != 1 {
+		t.Fatalf("orphan consumed normal logical capacity: %#v", replacement)
+	}
+	stats := manager.OrphanStats()
+	if stats.Pending != 1 || stats.Ceiling != 1 {
+		t.Fatalf("orphan safety budget=%#v", stats)
+	}
+	close(gate)
+	waitOrphanCleanup(t, manager)
+	if _, err := manager.Get(t.Context(), owner, spawned.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOrphanCeilingDelaysPhysicalAttemptsInsteadOfLeakingSurfaces(t *testing.T) {
+	manager, backend, clock, owner, first := newRecoveryFixture(t, ManagerOptions{
+		MaxOrphans: 1, OrphanCleanupTimeout: time.Second,
+	})
+	second, err := manager.Spawn(t.Context(), owner, ManagedSpawnRequest{
+		Input: SpawnInput{WorkspaceID: "ws_test", Prompt: "independent child", Backend: "recovery-test"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tokens, _, _ := backend.state()
+	if _, err := manager.ConsumeClaim(second.ID, tokens[1], "other-child"); err != nil {
+		t.Fatal(err)
+	}
+	manager.FinishClaimActivity("other-child")
+	gate := make(chan struct{})
+	backend.mu.Lock()
+	backend.closeGate = gate
+	backend.closeGeneration = 1
+	backend.mu.Unlock()
+	clock.Advance(11 * time.Minute)
+	if count := manager.SweepStalled(); count != 2 {
+		t.Fatalf("fenced=%d", count)
+	}
+	manager.scheduleRecoveries()
+	if stats := manager.OrphanStats(); stats.Pending != 1 {
+		t.Fatalf("exceeded orphan safety ceiling: %#v", stats)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		a, _ := manager.Get(t.Context(), owner, first.ID)
+		b, _ := manager.Get(t.Context(), owner, second.ID)
+		if (a.RecoveryState == RecoveryNone && a.AttemptGeneration == 2) ||
+			(b.RecoveryState == RecoveryNone && b.AttemptGeneration == 2) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("first replacement stalled: %#v %#v", a, b)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(gate)
+	waitOrphanCleanup(t, manager)
+	manager.scheduleRecoveries()
+	waitRecoveryState(t, manager, owner, first.ID, func(s Snapshot) bool { return s.AttemptGeneration == 2 && s.RecoveryState == RecoveryNone })
+	waitRecoveryState(t, manager, owner, second.ID, func(s Snapshot) bool { return s.AttemptGeneration == 2 && s.RecoveryState == RecoveryNone })
+	if stats := manager.OrphanStats(); stats.Pending > 1 {
+		t.Fatalf("orphan ceiling exceeded: %#v", stats)
+	}
+}
+
+func TestFailedOrphanCleanupIsReapedWithoutBlockingAgent(t *testing.T) {
+	manager, backend, clock, owner, spawned := newRecoveryFixture(t, ManagerOptions{
+		MaxOrphans: 1, OrphanRetryInterval: time.Second,
+	})
+	backend.mu.Lock()
+	backend.closeGeneration = 1
+	backend.closeFailures = 1
+	backend.mu.Unlock()
+	clock.Advance(11 * time.Minute)
+	if manager.SweepStalled() != 1 {
+		t.Fatal("missing fencing")
+	}
+	manager.scheduleRecoveries()
+	waitRecoveryState(t, manager, owner, spawned.ID, func(s Snapshot) bool { return s.AttemptGeneration == 2 && s.RecoveryState == RecoveryNone })
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		stats := manager.OrphanStats()
+		if stats.Pending == 1 && stats.CleanupFailures == 1 && stats.Cleaning == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected retriable orphan failure: %#v", stats)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	clock.Advance(2 * time.Second)
+	manager.reapOrphans()
+	waitOrphanCleanup(t, manager)
+	if current, err := manager.Get(t.Context(), owner, spawned.ID); err != nil || current.State != StateWorking || current.AttemptGeneration != 2 {
+		t.Fatalf("orphan retry corrupted replacement: %#v err=%v", current, err)
+	}
+}
+
+func TestShutdownBoundsOrphanCleanupAndRevokesRecoveryAuthority(t *testing.T) {
+	manager, backend, clock, owner, spawned := newRecoveryFixture(t, ManagerOptions{
+		MaxOrphans: 1, OrphanCleanupTimeout: 25 * time.Millisecond,
+	})
+	gate := make(chan struct{})
+	backend.mu.Lock()
+	backend.closeGate = gate
+	backend.closeGeneration = 1
+	backend.mu.Unlock()
+	clock.Advance(11 * time.Minute)
+	if manager.SweepStalled() != 1 {
+		t.Fatal("old attempt not fenced")
+	}
+	manager.scheduleRecoveries()
+	waitRecoveryState(t, manager, owner, spawned.ID, func(s Snapshot) bool { return s.AttemptGeneration == 2 && s.RecoveryState == RecoveryNone })
+	if stats := manager.OrphanStats(); stats.Pending != 1 {
+		t.Fatalf("orphan not tracked: %#v", stats)
+	}
+	started := time.Now()
+	err := manager.Shutdown(context.Background())
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("physical cleanup refusal was not reported: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("runtime shutdown blocked behind orphan provider: %v", elapsed)
+	}
+	snapshot, getErr := manager.Get(t.Context(), owner, spawned.ID)
+	if getErr != nil || snapshot.State != StateCancelled {
+		t.Fatalf("shutdown retained active agent: %#v err=%v", snapshot, getErr)
+	}
+	if session, exists := manager.SessionBinding("child-generation-1"); exists && session.Active {
+		t.Fatal("shutdown retained previous-generation claim authority")
+	}
+	close(gate)
+	if err := manager.drainOrphans(context.Background()); err != nil {
+		t.Fatalf("released orphan was not drainable: %v", err)
+	}
+	if stats := manager.OrphanStats(); stats.Pending != 0 {
+		t.Fatalf("shutdown orphan still tracked: %#v", stats)
 	}
 }

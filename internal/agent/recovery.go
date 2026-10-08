@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 )
 
@@ -11,22 +10,27 @@ import (
 // agent. Each worker is owned by AgentManager and joined at shutdown.
 func (manager *Manager) scheduleRecoveries() {
 	manager.mu.Lock()
-	defer manager.mu.Unlock()
 	if manager.closed {
+		manager.mu.Unlock()
 		return
 	}
 	for id, item := range manager.entries {
 		if item.record.State != StateWorking || item.record.RecoveryState != RecoveryFencing || item.recoveryActive {
 			continue
 		}
+		if !manager.orphanLocked(item, item.record.AttemptGeneration-1) {
+			// The physical safety budget is full. Keep this already-fenced agent
+			// pending without creating additional orphaned surfaces.
+			continue
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		item.recoveryActive = true
 		item.recoveryCancel = cancel
-		oldHandle := item.handle
-		item.handle = nil
 		manager.recoveryWorkers.Add(1)
-		go manager.runRecovery(ctx, id, item, item.record.AttemptGeneration, oldHandle)
+		go manager.runRecovery(ctx, id, item, item.record.AttemptGeneration)
 	}
+	manager.mu.Unlock()
+	manager.reapOrphans()
 }
 
 func (manager *Manager) retryDelay(generation uint64) time.Duration {
@@ -53,7 +57,7 @@ func (manager *Manager) recoveryCurrentLocked(id ID, expected *entry, generation
 // another one with the current backend's legacy AgentID-scoped resource key.
 // Isolating physical attempt resources and making cleanup asynchronous are
 // separate provider-lifecycle concerns.
-func (manager *Manager) runRecovery(ctx context.Context, id ID, item *entry, generation uint64, oldHandle Handle) {
+func (manager *Manager) runRecovery(ctx context.Context, id ID, item *entry, generation uint64) {
 	defer manager.recoveryWorkers.Done()
 	defer func() {
 		manager.mu.Lock()
@@ -72,23 +76,6 @@ func (manager *Manager) runRecovery(ctx context.Context, id ID, item *entry, gen
 		}
 	}()
 
-	if oldHandle != nil {
-		// Cancellation is best effort, but Close must succeed before reusing a
-		// legacy backend lease name. No mutation occurs under Manager.mu.
-		cleanupCtx, cleanupCancel := context.WithTimeout(ctx, 20*time.Second)
-		_ = item.backend.Cancel(cleanupCtx, oldHandle)
-		var cleanupErr error
-		if closer, ok := item.backend.(RetryBackendCloser); ok {
-			cleanupErr = closer.CloseForRetry(cleanupCtx, oldHandle)
-		} else {
-			cleanupErr = item.backend.Close(cleanupCtx, oldHandle)
-		}
-		cleanupCancel()
-		if cleanupErr != nil {
-			manager.failRecovery(id, item, generation, fmt.Errorf("close stale backend attempt: %w", cleanupErr))
-			return
-		}
-	}
 	for {
 		if ctx.Err() != nil {
 			return
@@ -144,11 +131,14 @@ func (manager *Manager) runRecovery(ctx context.Context, id ID, item *entry, gen
 		}
 		manager.mu.Unlock()
 		if handle != nil {
-			_ = backend.Cancel(ctx, handle)
-			if err := backend.Close(ctx, handle); err != nil {
-				manager.failRecovery(id, item, generation, fmt.Errorf("close failed replacement attempt: %w", err))
+			manager.mu.Lock()
+			tracked := manager.trackOrphanLocked(id, generation, backend, handle)
+			manager.mu.Unlock()
+			if !tracked {
+				manager.failRecovery(id, item, generation, errors.New("managed agent orphan safety ceiling reached while closing failed replacement"))
 				return
 			}
+			manager.reapOrphans()
 		}
 		if !valid {
 			return

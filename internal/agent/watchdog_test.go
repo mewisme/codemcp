@@ -291,6 +291,7 @@ func TestWatchdogExhaustedAttemptFailsAndReleasesBackend(t *testing.T) {
 	if binding, exists := manager.SessionBinding("exhausted-child"); !exists || binding.Active {
 		t.Fatalf("exhausted child retained authority=%#v exists=%t", binding, exists)
 	}
+	waitOrphanCleanup(t, manager)
 	_, _, cancels, closes := backend.counts()
 	if cancels != 1 || closes != 1 {
 		t.Fatalf("exhausted cleanup: cancel=%d close=%d", cancels, closes)

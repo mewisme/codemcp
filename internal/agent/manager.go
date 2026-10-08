@@ -14,32 +14,38 @@ const (
 	DefaultMaxParallel = 5
 	DefaultMaxTerminal = 256
 	DefaultMaxAttempts = 3
+	DefaultMaxOrphans  = 8
 )
 
 var (
-	DefaultTerminalTTL      = time.Hour
-	DefaultIdleTTL          = 15 * time.Minute
-	DefaultPollInterval     = 100 * time.Millisecond
-	DefaultStallTimeout     = 10 * time.Minute
-	DefaultWatchdogInterval = 5 * time.Second
-	DefaultRetryBackoff     = 2 * time.Second
-	DefaultMaxRetryBackoff  = 30 * time.Second
+	DefaultTerminalTTL          = time.Hour
+	DefaultIdleTTL              = 15 * time.Minute
+	DefaultPollInterval         = 100 * time.Millisecond
+	DefaultStallTimeout         = 10 * time.Minute
+	DefaultWatchdogInterval     = 5 * time.Second
+	DefaultOrphanCleanupTimeout = 5 * time.Second
+	DefaultOrphanRetryInterval  = 30 * time.Second
+	DefaultRetryBackoff         = 2 * time.Second
+	DefaultMaxRetryBackoff      = 30 * time.Second
 )
 
 type ManagerOptions struct {
-	DefaultBackend   BackendID
-	GlobalCapacity   Capacity
-	MaxTerminal      int
-	TerminalTTL      time.Duration
-	IdleTTL          time.Duration
-	PollInterval     time.Duration
-	ClaimTTL         time.Duration
-	StallTimeout     time.Duration
-	WatchdogInterval time.Duration
-	MaxAttempts      int
-	RetryBackoff     time.Duration
-	MaxRetryBackoff  time.Duration
-	Now              func() time.Time
+	DefaultBackend       BackendID
+	GlobalCapacity       Capacity
+	MaxTerminal          int
+	TerminalTTL          time.Duration
+	IdleTTL              time.Duration
+	PollInterval         time.Duration
+	ClaimTTL             time.Duration
+	StallTimeout         time.Duration
+	WatchdogInterval     time.Duration
+	MaxOrphans           int
+	OrphanCleanupTimeout time.Duration
+	OrphanRetryInterval  time.Duration
+	MaxAttempts          int
+	RetryBackoff         time.Duration
+	MaxRetryBackoff      time.Duration
+	Now                  func() time.Time
 }
 
 type ManagedSpawnRequest struct {
@@ -61,23 +67,28 @@ type Manager struct {
 	terminalOrder []ID
 	closed        bool
 
-	defaultBackend   BackendID
-	globalCapacity   Capacity
-	maxTerminal      int
-	terminalTTL      time.Duration
-	idleTTL          time.Duration
-	pollInterval     time.Duration
-	claimTTL         time.Duration
-	stallTimeout     time.Duration
-	watchdogInterval time.Duration
-	watchdogStop     chan struct{}
-	watchdogDone     chan struct{}
-	recoveryWorkers  sync.WaitGroup
-	maxAttempts      int
-	retryBackoff     time.Duration
-	maxRetryBackoff  time.Duration
-	now              func() time.Time
-	claimedSessions  map[[32]byte]sessionClaimBinding
+	defaultBackend       BackendID
+	globalCapacity       Capacity
+	maxTerminal          int
+	terminalTTL          time.Duration
+	idleTTL              time.Duration
+	pollInterval         time.Duration
+	claimTTL             time.Duration
+	stallTimeout         time.Duration
+	watchdogInterval     time.Duration
+	watchdogStop         chan struct{}
+	watchdogDone         chan struct{}
+	recoveryWorkers      sync.WaitGroup
+	orphanWorkers        sync.WaitGroup
+	orphans              map[string]*orphanAttempt
+	maxOrphans           int
+	orphanCleanupTimeout time.Duration
+	orphanRetryInterval  time.Duration
+	maxAttempts          int
+	retryBackoff         time.Duration
+	maxRetryBackoff      time.Duration
+	now                  func() time.Time
+	claimedSessions      map[[32]byte]sessionClaimBinding
 }
 
 func NewManager(options ManagerOptions) (*Manager, error) {
@@ -136,6 +147,24 @@ func NewManager(options ManagerOptions) (*Manager, error) {
 	if options.WatchdogInterval < 0 {
 		return nil, errors.New("watchdog interval cannot be negative")
 	}
+	if options.MaxOrphans == 0 {
+		options.MaxOrphans = DefaultMaxOrphans
+	}
+	if options.MaxOrphans < 1 || options.MaxOrphans > 64 {
+		return nil, errors.New("managed agent orphan ceiling must be between 1 and 64")
+	}
+	if options.OrphanCleanupTimeout == 0 {
+		options.OrphanCleanupTimeout = DefaultOrphanCleanupTimeout
+	}
+	if options.OrphanCleanupTimeout < 0 {
+		return nil, errors.New("managed agent orphan cleanup timeout cannot be negative")
+	}
+	if options.OrphanRetryInterval == 0 {
+		options.OrphanRetryInterval = DefaultOrphanRetryInterval
+	}
+	if options.OrphanRetryInterval < 0 {
+		return nil, errors.New("managed agent orphan retry interval cannot be negative")
+	}
 	if options.MaxAttempts == 0 {
 		options.MaxAttempts = DefaultMaxAttempts
 	}
@@ -161,6 +190,8 @@ func NewManager(options ManagerOptions) (*Manager, error) {
 		maxTerminal: options.MaxTerminal, terminalTTL: options.TerminalTTL,
 		idleTTL: options.IdleTTL, pollInterval: options.PollInterval, claimTTL: options.ClaimTTL,
 		stallTimeout: options.StallTimeout, watchdogInterval: options.WatchdogInterval, maxAttempts: options.MaxAttempts,
+		maxOrphans: options.MaxOrphans, orphanCleanupTimeout: options.OrphanCleanupTimeout,
+		orphanRetryInterval: options.OrphanRetryInterval, orphans: map[string]*orphanAttempt{},
 		retryBackoff: options.RetryBackoff, maxRetryBackoff: options.MaxRetryBackoff,
 		now: options.Now, claimedSessions: map[[32]byte]sessionClaimBinding{},
 	}, nil
@@ -740,10 +771,13 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 	manager.mu.Unlock()
 	// The watchdog cannot publish another recovery revision after shutdown
 	// begins. Join its goroutine before terminalizing or closing the stream.
+	var shutdownErr error
 	if watchdogDone != nil {
-		<-watchdogDone
+		shutdownErr = errors.Join(shutdownErr, waitShutdownChannel(ctx, watchdogDone, manager.orphanCleanupTimeout))
 	}
-	manager.recoveryWorkers.Wait()
+	recoveryDone := make(chan struct{})
+	go func() { manager.recoveryWorkers.Wait(); close(recoveryDone) }()
+	shutdownErr = errors.Join(shutdownErr, waitShutdownChannel(ctx, recoveryDone, manager.orphanCleanupTimeout))
 	manager.mu.Lock()
 	now := manager.now()
 	for _, item := range manager.entries {
@@ -763,7 +797,6 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 	clear(manager.claimedSessions)
 	manager.mu.Unlock()
 
-	var shutdownErr error
 	for _, item := range closings {
 		if err := item.backend.Cancel(ctx, item.handle); err != nil {
 			shutdownErr = errors.Join(shutdownErr, err)
@@ -772,6 +805,7 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 			shutdownErr = errors.Join(shutdownErr, err)
 		}
 	}
+	shutdownErr = errors.Join(shutdownErr, manager.drainOrphans(ctx))
 	manager.events.Close()
 	return shutdownErr
 }

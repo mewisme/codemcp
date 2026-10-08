@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -79,6 +80,120 @@ func testManagedAgentManager(t *testing.T, count int) (*managedagent.Manager, []
 		agents = append(agents, snapshot)
 	}
 	return manager, agents
+}
+
+func TestDesktopWebSurfaceRetryKeepsPhysicalAttemptsIndependent(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 10, 9, 2, 0, 0, 0, time.UTC).UnixNano())
+	manager, err := managedagent.NewManager(managedagent.ManagerOptions{
+		DefaultBackend: "surface-test",
+		Now:            func() time.Time { return time.Unix(0, clock.Load()).UTC() },
+		RetryBackoff:   time.Millisecond, MaxRetryBackoff: 4 * time.Millisecond,
+		WatchdogInterval: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+	if err := manager.RegisterBackend(webSurfaceTestBackend{}); err != nil {
+		t.Fatal(err)
+	}
+	owner := managedagent.OperatorController()
+	spawned, err := manager.Spawn(t.Context(), owner, managedagent.ManagedSpawnRequest{
+		Input: managedagent.SpawnInput{WorkspaceID: "ws_surface", Prompt: "resume controlled Desktop WebSurface"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential, err := manager.IssueClaim(spawned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.ConsumeClaim(spawned.ID, credential.Token(), "desktop-attempt-1"); err != nil {
+		t.Fatal(err)
+	}
+	manager.FinishClaimActivity("desktop-attempt-1")
+
+	var (
+		mu      sync.Mutex
+		created []SurfaceCreateRequest
+	)
+	caller := &fakeWebSurfaceCaller{handler: func(_ context.Context, _ desktopprotocol.SessionID, name string, payload json.RawMessage) (json.RawMessage, error) {
+		switch name {
+		case SurfaceCreateCallback:
+			var request SurfaceCreateRequest
+			if err := json.Unmarshal(payload, &request); err != nil {
+				return nil, err
+			}
+			mu.Lock()
+			created = append(created, request)
+			mu.Unlock()
+			return json.Marshal(SurfaceCreateResponse{Created: true})
+		case SurfaceCloseCallback:
+			return json.RawMessage("{}"), nil
+		default:
+			return nil, errors.New("unexpected callback " + name)
+		}
+	}}
+	associations := NewAgentSurfaceRegistry()
+	defer associations.Close()
+	bridge := newWebSurfaceBridge(manager, associations, caller)
+	bridge.registerHost(testWebSurfaceSession(2))
+	first, err := bridge.Acquire(t.Context(), string(spawned.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Add(int64(11 * time.Minute))
+	if manager.SweepStalled() != 1 {
+		t.Fatal("initial WebSurface agent did not stall")
+	}
+	if err := manager.StartWatchdog(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		current, err := manager.Get(t.Context(), owner, spawned.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.AttemptGeneration == 2 && current.RecoveryState == managedagent.RecoveryNone {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("replacement did not start: %#v", current)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	key := managedagent.AttemptResourceKey(spawned.ID, 2)
+	second, err := bridge.Acquire(t.Context(), key)
+	if err != nil {
+		t.Fatalf("new WebSurface blocked behind old physical lease: %v", err)
+	}
+	if second.TabID == first.TabID || second.AgentID != string(spawned.ID) || first.AgentID != second.AgentID {
+		t.Fatalf("physical identities or public association are incorrect: first=%#v second=%#v", first, second)
+	}
+	if _, err := bridge.Acquire(t.Context(), string(spawned.ID)); !errors.Is(err, managedagent.ErrClaimRejected) {
+		t.Fatalf("stale WebSurface generation admitted: %v", err)
+	}
+	if err := bridge.Release(t.Context(), string(spawned.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if active, ok := bridge.Lease(key); !ok || active.TabID != second.TabID || active.State != browser.LeaseActive {
+		t.Fatalf("old surface cleanup corrupted successor: %#v ok=%v", active, ok)
+	}
+	if _, ok := bridge.Tab(key); !ok {
+		t.Fatal("replacement surface disappeared after stale close")
+	}
+	mu.Lock()
+	createdCopy := append([]SurfaceCreateRequest(nil), created...)
+	mu.Unlock()
+	if len(createdCopy) != 2 || createdCopy[0].AgentID != spawned.ID || createdCopy[1].AgentID != spawned.ID ||
+		createdCopy[0].SurfaceID == createdCopy[1].SurfaceID {
+		t.Fatalf("Desktop host lost stable owner or physical isolation: %#v", createdCopy)
+	}
+	if err := bridge.Release(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func testWebSurfaceSession(maxSurfaces int) desktopprotocol.SessionInfo {

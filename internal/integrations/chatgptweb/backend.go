@@ -51,13 +51,15 @@ type AgentBackend struct {
 
 type agentBackendHandle struct {
 	mu sync.Mutex
-	// startupDone closes after the initial turn goroutine can no longer
-	// acquire a lease under this handle's AgentID.
-	startupDone chan struct{}
+	// acquisitionDone closes once the initial turn can no longer acquire a
+	// lease. Provider model turns may continue or stall independently.
+	acquisitionDone chan struct{}
+	acquisitionOnce sync.Once
 
-	agentID managedagent.ID
-	runtime AgentBackendRuntime
-	driver  AgentTurnDriver
+	agentID     managedagent.ID
+	resourceKey string
+	runtime     AgentBackendRuntime
+	driver      AgentTurnDriver
 
 	phase    managedagent.BackendPhase
 	result   string
@@ -153,8 +155,9 @@ func (backend *AgentBackend) Spawn(ctx context.Context, request managedagent.Bac
 	bootstrap := buildAgentBootstrap(request, credential.Token())
 	handle := &agentBackendHandle{
 		agentID: request.AgentID, runtime: runtime,
-		startupDone: make(chan struct{}),
-		phase:       managedagent.BackendPhaseWorking, running: true,
+		resourceKey:     managedagent.AttemptResourceKey(request.AgentID, request.AttemptGeneration),
+		acquisitionDone: make(chan struct{}),
+		phase:           managedagent.BackendPhaseWorking, running: true,
 	}
 	go backend.runInitial(handle, request, connectorName, bootstrap)
 	return handle, nil
@@ -182,7 +185,7 @@ func (backend *AgentBackend) Send(_ context.Context, raw managedagent.Handle, me
 	handle.failure = ""
 	driver := handle.driver
 	runtime := handle.runtime
-	agentID := string(handle.agentID)
+	agentID := handle.resourceKey
 	handle.mu.Unlock()
 
 	if err := runtime.Touch(agentID); err != nil {
@@ -204,7 +207,7 @@ func (backend *AgentBackend) Snapshot(_ context.Context, raw managedagent.Handle
 	closed := handle.closed
 	running := handle.running
 	runtime := handle.runtime
-	agentID := string(handle.agentID)
+	agentID := handle.resourceKey
 	handle.mu.Unlock()
 	if acquired && !released && !closed && runtime != nil {
 		lease, ok := runtime.Lease(agentID)
@@ -242,17 +245,20 @@ func (backend *AgentBackend) Cancel(ctx context.Context, raw managedagent.Handle
 	handle.closed = true
 	driver := handle.driver
 	runtime := handle.runtime
-	agentID := string(handle.agentID)
+	agentID := handle.resourceKey
 	handle.mu.Unlock()
 
 	var result error
+	// Detach the physical lease from logical capacity before best-effort
+	// driver cancellation. A stalled provider must not monopolize the slot
+	// needed by its replacement generation.
+	if err := backend.release(nonNilContext(ctx), handle, runtime, agentID); err != nil {
+		result = err
+	}
 	if driver != nil {
 		if err := driver.Cancel(nonNilContext(ctx)); err != nil {
-			result = err
+			result = errors.Join(result, err)
 		}
-	}
-	if err := backend.release(nonNilContext(ctx), handle, runtime, agentID); err != nil && result == nil {
-		result = err
 	}
 	return result
 }
@@ -270,7 +276,7 @@ func (backend *AgentBackend) Close(ctx context.Context, raw managedagent.Handle)
 	}
 	handle.closed = true
 	runtime := handle.runtime
-	agentID := string(handle.agentID)
+	agentID := handle.resourceKey
 	handle.mu.Unlock()
 	return backend.release(nonNilContext(ctx), handle, runtime, agentID)
 }
@@ -282,9 +288,9 @@ func (backend *AgentBackend) CloseForRetry(ctx context.Context, raw managedagent
 	if err != nil {
 		return err
 	}
-	if handle.startupDone != nil {
+	if handle.acquisitionDone != nil {
 		select {
-		case <-handle.startupDone:
+		case <-handle.acquisitionDone:
 		case <-nonNilContext(ctx).Done():
 			return nonNilContext(ctx).Err()
 		}
@@ -293,9 +299,7 @@ func (backend *AgentBackend) CloseForRetry(ctx context.Context, raw managedagent
 }
 
 func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request managedagent.BackendSpawnRequest, connectorName, bootstrap string) {
-	if handle.startupDone != nil {
-		defer close(handle.startupDone)
-	}
+	defer handle.acquisitionOnce.Do(func() { close(handle.acquisitionDone) })
 	if err := backend.manager.WaitBackendAttemptRunnable(context.Background(), request.AgentID, request.AttemptGeneration); err != nil {
 		backend.finishFailure(handle, err)
 		return
@@ -306,7 +310,7 @@ func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request mana
 	if closed {
 		return
 	}
-	lease, err := handle.runtime.Acquire(context.Background(), string(request.AgentID))
+	_, err := handle.runtime.Acquire(context.Background(), handle.resourceKey)
 	if err != nil {
 		backend.finishFailure(handle, fmt.Errorf("acquire ChatGPT Web tab: %w", err))
 		return
@@ -316,10 +320,10 @@ func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request mana
 	closed = handle.closed
 	handle.mu.Unlock()
 	if closed {
-		_ = backend.release(context.Background(), handle, handle.runtime, string(request.AgentID))
+		_ = backend.release(context.Background(), handle, handle.runtime, handle.resourceKey)
 		return
 	}
-	tab, ok := handle.runtime.Tab(lease.AgentID)
+	tab, ok := handle.runtime.Tab(handle.resourceKey)
 	if !ok || tab == nil {
 		backend.finishFailure(handle, errors.New("ChatGPT Web leased tab is unavailable"))
 		return
@@ -332,11 +336,12 @@ func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request mana
 	handle.mu.Lock()
 	if handle.closed {
 		handle.mu.Unlock()
-		_ = backend.release(context.Background(), handle, handle.runtime, string(request.AgentID))
+		_ = backend.release(context.Background(), handle, handle.runtime, handle.resourceKey)
 		return
 	}
 	handle.driver = driver
 	handle.mu.Unlock()
+	handle.acquisitionOnce.Do(func() { close(handle.acquisitionDone) })
 
 	result, err := driver.Start(context.Background(), TurnRequest{
 		Bootstrap: bootstrap, Prompt: request.Prompt, WorkspaceID: request.WorkspaceID,
@@ -347,7 +352,7 @@ func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request mana
 		backend.finishFailure(handle, err)
 		return
 	}
-	if err := handle.runtime.Touch(string(request.AgentID)); err != nil {
+	if err := handle.runtime.Touch(handle.resourceKey); err != nil {
 		backend.finishFailure(handle, fmt.Errorf("touch ChatGPT Web tab lease: %w", err))
 		return
 	}
@@ -360,7 +365,7 @@ func (backend *AgentBackend) runFollowUp(handle *agentBackendHandle, driver Agen
 		backend.finishFailure(handle, err)
 		return
 	}
-	if err := handle.runtime.Touch(string(handle.agentID)); err != nil {
+	if err := handle.runtime.Touch(handle.resourceKey); err != nil {
 		backend.finishFailure(handle, fmt.Errorf("touch ChatGPT Web tab lease: %w", err))
 		return
 	}
@@ -408,6 +413,12 @@ func (backend *AgentBackend) release(ctx context.Context, handle *agentBackendHa
 	err := runtime.Release(nonNilContext(ctx), agentID)
 	if errors.Is(err, browser.ErrLeaseNotFound) {
 		return nil
+	}
+	if err != nil {
+		// A failed physical release must remain retryable by the orphan reaper.
+		handle.mu.Lock()
+		handle.released = false
+		handle.mu.Unlock()
 	}
 	return err
 }
