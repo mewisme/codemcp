@@ -174,7 +174,11 @@ describe("RuntimeClient cross-adapter contract", () => {
         throw new Error(`unexpected Desktop operation: ${operation}`)
       return byOperation.get(operation) as RuntimeOperationOutput<K>
     }
-    const client = new DesktopRuntimeClient(invoke)
+    const client = new DesktopRuntimeClient(invoke, {
+      targetId: "target_contract",
+      generation: 3,
+      runId: "run_contract",
+    })
 
     await expectSharedContract(client)
 
@@ -206,6 +210,42 @@ describe("RuntimeClient cross-adapter contract", () => {
         },
         confirmed: false,
       },
+    ])
+  })
+
+  it("requires a target/run/generation binding for every shared Desktop action", async () => {
+    const calls: unknown[][] = []
+    const invoke: DesktopRuntimeInvoke = async (...args) => {
+      calls.push(args)
+      return workspace as never
+    }
+    const unbound = new DesktopRuntimeClient(invoke)
+    await expect(unbound.workspaces()).rejects.toThrow("not bound")
+    expect(calls).toHaveLength(0)
+
+    const bound = unbound.withBinding({
+      targetId: "target_first",
+      generation: 9,
+      runId: "run_first",
+    })
+    await bound.workspaces()
+    expect(calls).toEqual([[
+      "workspace.list", undefined, false, "target_first", 9, "run_first",
+    ]])
+
+    // Captured shared views cannot silently switch to a newer runtime.
+    const replacement = unbound.withBinding({
+      targetId: "target_second",
+      generation: 10,
+      runId: "run_second",
+    })
+    await replacement.workspaces()
+    await bound.workspaces()
+    expect(calls[1]).toEqual([
+      "workspace.list", undefined, false, "target_second", 10, "run_second",
+    ])
+    expect(calls[2]).toEqual([
+      "workspace.list", undefined, false, "target_first", 9, "run_first",
     ])
   })
 })

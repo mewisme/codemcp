@@ -69,16 +69,12 @@ describe("DesktopApp setup gate", () => {
 
     await user.click(screen.getByRole("button", { name: "Agents" }))
     expect(
-      await screen.findByText(
-        "Agent lifecycle data will appear here when the operator feed is attached."
-      )
+      await screen.findByRole("heading", { name: "Agents" })
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "Activity" }))
     expect(
-      await screen.findByText(
-        "Runtime activity will appear here when the operator feed is attached."
-      )
+      await screen.findByRole("heading", { name: "Activity & logs" })
     ).toBeInTheDocument()
 
     expect(

@@ -1,4 +1,5 @@
 mod openai;
+mod operator;
 mod probe;
 mod runtime;
 mod state;
@@ -29,6 +30,30 @@ const SHELL_WEBVIEW_LABEL: &str = "shell";
 #[tauri::command]
 pub async fn desktop_openai_state(state: State<'_, NativeState>) -> Result<Value, String> {
     state.runtime_targets().openai_state().await
+}
+
+#[tauri::command]
+pub async fn desktop_operator_state(state: State<'_, NativeState>) -> Result<Value, String> {
+    state.runtime_targets().operator_state().await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_operation_catalog(
+    state: State<'_, NativeState>,
+    expected_target_id: String,
+    expected_generation: Option<u64>,
+    expected_run_id: Option<String>,
+    offset: usize,
+) -> Result<Value, String> {
+    state
+        .runtime_targets()
+        .operation_catalog(
+            &expected_target_id,
+            expected_generation,
+            expected_run_id.as_deref(),
+            offset,
+        )
+        .await
 }
 
 #[tauri::command]
@@ -68,15 +93,37 @@ pub async fn desktop_runtime_retry(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_runtime_lifecycle(
+    state: State<'_, NativeState>,
+    expected_target_id: String,
+    action: String,
+) -> Result<runtime::RuntimeTargetView, String> {
+    state
+        .runtime_targets()
+        .lifecycle_target(&expected_target_id, &action)
+        .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn desktop_runtime_invoke(
     state: State<'_, NativeState>,
     operation: String,
     input: Option<Value>,
     confirmed: bool,
+    expected_target_id: Option<String>,
+    expected_generation: Option<u64>,
+    expected_run_id: Option<String>,
 ) -> Result<Value, String> {
     state
         .runtime_targets()
-        .invoke_operation(&operation, input, confirmed)
+        .invoke_operation(
+            &operation,
+            input,
+            confirmed,
+            expected_target_id.as_deref(),
+            expected_generation,
+            expected_run_id.as_deref(),
+        )
         .await
 }
 

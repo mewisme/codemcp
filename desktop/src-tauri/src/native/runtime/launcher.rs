@@ -173,18 +173,24 @@ async fn read_bounded(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuntimeLifecycleAction {
     Up,
+    Down,
+    Restart,
 }
 
 impl RuntimeLifecycleAction {
     fn argument(self) -> &'static str {
         match self {
             Self::Up => "up",
+            Self::Down => "down",
+            Self::Restart => "restart",
         }
     }
 
     pub fn capability(self) -> &'static str {
         match self {
             Self::Up => "runtime.up",
+            Self::Down => "runtime.down",
+            Self::Restart => "runtime.restart",
         }
     }
 }

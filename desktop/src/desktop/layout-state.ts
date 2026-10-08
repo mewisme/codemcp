@@ -5,7 +5,10 @@ export const desktopRoutePaths = [
   "/openai",
   "/workspaces",
   "/agents",
+  "/approvals",
   "/connections",
+  "/runtime",
+  "/advanced",
   "/activity",
   "/settings",
 ] as const

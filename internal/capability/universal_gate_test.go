@@ -15,8 +15,10 @@ import (
 	"testing"
 )
 
-const applicationExportFingerprint = "0f7f54ff5837e258912cd9f551f397bf" +
-	"644a6cac44ec136b58c7bd2e88144325"
+// Reconciled after Desktop setup/catalog/dispatch and workspace-clean
+// application exports were added through their canonical capability owners.
+const applicationExportFingerprint = "b092bdec7aafa3a33c43ae784bc47bcc" +
+	"482a4eee00daa22a10ed13d5ad72c182"
 
 func TestUniversalOperationAndSurfaceGate(t *testing.T) {
 	operations := All()

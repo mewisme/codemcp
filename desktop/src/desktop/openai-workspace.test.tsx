@@ -131,7 +131,11 @@ describe("Desktop native OpenAI child binding", () => {
     await waitFor(() =>
       expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
         "managed-agent.cancel",
-        { agent_id: first.id }
+        { agent_id: first.id },
+        false,
+        "target_a",
+        1,
+        "run_a"
       )
     )
   })

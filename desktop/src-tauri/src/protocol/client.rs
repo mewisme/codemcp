@@ -234,6 +234,17 @@ pub struct EventBatchPayload {
     pub state_truncated: bool,
 }
 
+fn resume_cursor_after_batch(current: u64, payload: &EventBatchPayload) -> u64 {
+    // The stream head can be ahead of the delivered chunk. Resume from the
+    // last delivered event, except for empty authoritative snapshots.
+    let delivered = if payload.events.is_empty() && (payload.snapshot || payload.resync) {
+        payload.latest_sequence
+    } else {
+        payload.last_sequence
+    };
+    current.max(delivered)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GapPayload {
     pub reason: String,
@@ -792,7 +803,7 @@ fn spawn_stream_channel(
                                 desired.lock().await.get_mut(&frame.envelope.subscription_id)
                             {
                                 subscription.payload.cursor =
-                                    subscription.payload.cursor.max(payload.latest_sequence);
+                                    resume_cursor_after_batch(subscription.payload.cursor, &payload);
                             }
                             let _ = events.send(StreamMessage::Batch {
                                 subscription_id: frame.envelope.subscription_id,
@@ -1209,6 +1220,30 @@ mod tests {
     const SESSION_ONE: &str = "dsk_0123456789abcdef";
     const SESSION_TWO: &str = "dsk_fedcba9876543210";
     const PROFILE: &str = "profile_0123456789abcdef";
+
+    #[test]
+    fn reconnect_cursor_keeps_undelivered_batch_chunks_replayable() {
+        let mut batch = EventBatchPayload {
+            snapshot: true,
+            resync: false,
+            first_sequence: 1,
+            last_sequence: 32,
+            latest_sequence: 96,
+            events: vec![serde_json::json!({"sequence": 32})],
+            state: None,
+            state_truncated: false,
+        };
+        assert_eq!(resume_cursor_after_batch(0, &batch), 32);
+        batch.snapshot = false;
+        batch.first_sequence = 33;
+        batch.last_sequence = 64;
+        assert_eq!(resume_cursor_after_batch(32, &batch), 64);
+        batch.events.clear();
+        batch.last_sequence = 0;
+        assert_eq!(resume_cursor_after_batch(64, &batch), 64);
+        batch.snapshot = true;
+        assert_eq!(resume_cursor_after_batch(64, &batch), 96);
+    }
 
     #[derive(Clone)]
     struct TestProvider {

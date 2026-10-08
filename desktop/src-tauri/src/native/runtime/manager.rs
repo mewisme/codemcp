@@ -15,6 +15,7 @@ use tokio::{
 };
 
 use crate::native::openai::OpenaiReadModel;
+use crate::native::operator::{OperatorReadModel, OPERATOR_STREAMS};
 use crate::native::websurface::DesktopSurfaceHost;
 use crate::protocol::{
     ConnectionObserver, ConnectionPhase, ConnectionReason, ConnectionSnapshot,
@@ -116,6 +117,8 @@ impl ConnectionObserver for PublishableConnectionObserver {
 struct ActiveRuntime {
     openai: OpenaiReadModel,
     openai_task: JoinHandle<()>,
+    operator: OperatorReadModel,
+    operator_task: JoinHandle<()>,
     target: RuntimeTarget,
     client: Arc<DesktopProtocolClient>,
     observer: Arc<PublishableConnectionObserver>,
@@ -125,6 +128,8 @@ struct ActiveRuntime {
 struct CandidateRuntime {
     openai: OpenaiReadModel,
     openai_task: JoinHandle<()>,
+    operator: OperatorReadModel,
+    operator_task: JoinHandle<()>,
     target: RuntimeTarget,
     client: Arc<DesktopProtocolClient>,
     observer: Arc<PublishableConnectionObserver>,
@@ -155,6 +160,98 @@ impl std::fmt::Debug for RuntimeTargetManager {
 }
 
 impl RuntimeTargetManager {
+    pub async fn lifecycle_target(
+        &self,
+        expected_target_id: &str,
+        action: &str,
+    ) -> Result<RuntimeTargetView, String> {
+        let _guard = self.switch_lock.lock().await;
+        let (locator, target) = self.resolve_target(expected_target_id).await?;
+        let action = match action {
+            "down" => RuntimeLifecycleAction::Down,
+            "restart" => RuntimeLifecycleAction::Restart,
+            _ => return Err("unsupported native runtime lifecycle operation".to_owned()),
+        };
+        if !target.lifecycle_allowed(action.capability()) {
+            return Err("runtime target does not permit the requested lifecycle".to_owned());
+        }
+        // Only the canonical Go hidden Desktop command performs the action.
+        let result = self
+            .launcher
+            .lifecycle(&locator, &target, action)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(RuntimeTargetView::from_target(
+            &result,
+            self.preferences
+                .selected()
+                .as_ref()
+                .and_then(|item| item.target_id.as_deref()),
+            None,
+        ))
+    }
+    pub async fn operation_catalog(
+        &self,
+        expected_target_id: &str,
+        expected_generation: Option<u64>,
+        expected_run_id: Option<&str>,
+        offset: usize,
+    ) -> Result<Value, String> {
+        let _guard = self.switch_lock.lock().await;
+        if offset > 1024 {
+            return Err("Desktop operation catalog offset is invalid".to_owned());
+        }
+        let active = self.active.lock().await;
+        let current = active
+            .as_ref()
+            .ok_or_else(|| "Desktop runtime is not connected".to_owned())?;
+        validate_operator_binding(
+            Some(expected_target_id),
+            expected_generation,
+            expected_run_id,
+            &current.target.target_id,
+            self.switch_generation.load(Ordering::SeqCst),
+            current.observer.snapshot().run_id.as_deref(),
+        )?;
+        current
+            .client
+            .request(
+                "desktop.operations",
+                Some(json!({"offset": offset, "limit": 32})),
+            )
+            .await
+            .map_err(|error| error.to_string())
+            .map(|response| response.unwrap_or(Value::Null))
+    }
+
+    pub async fn operator_state(&self) -> Result<Value, String> {
+        let _guard = self.switch_lock.lock().await;
+        let active = self.active.lock().await;
+        let generation = self.switch_generation.load(Ordering::SeqCst);
+        let Some(active) = active.as_ref() else {
+            return Ok(json!({
+                "target_id": "",
+                "run_id": null,
+                "connection_generation": generation,
+                "connected": false,
+                "streams": {},
+            }));
+        };
+        let connection = active.observer.snapshot();
+        let connected = connection.phase == ConnectionPhase::Connected;
+        Ok(json!({
+            "target_id": active.target.target_id,
+            "run_id": connection.run_id,
+            "connection_generation": generation,
+            "connected": connected,
+            "streams": if connected {
+                serde_json::to_value(active.operator.snapshot().streams).unwrap_or_else(|_| json!({}))
+            } else {
+                json!({})
+            },
+        }))
+    }
+
     pub async fn openai_state(&self) -> Result<Value, String> {
         let _guard = self.switch_lock.lock().await;
         let active = self.active.lock().await;
@@ -305,7 +402,25 @@ impl RuntimeTargetManager {
     }
 
     pub async fn retry(&self, target_id: &str) -> Result<RuntimeSwitchResult, String> {
-        self.switch(target_id).await
+        let _guard = self.switch_lock.lock().await;
+        let (locator, target) = self.resolve_target(target_id).await?;
+        let target = match target.state {
+            RuntimeTargetState::Ready => target,
+            RuntimeTargetState::Starting | RuntimeTargetState::Upgrading => {
+                self.wait_until_ready(&locator, target).await?
+            }
+            RuntimeTargetState::Unavailable
+                if target.diagnostics.iter().any(|issue| issue.retryable) =>
+            {
+                self.wait_until_ready(&locator, target).await?
+            }
+            _ => {
+                return Err(
+                    "runtime target is not retryable; use canonical setup or update".to_owned(),
+                )
+            }
+        };
+        self.switch_to_target(locator, target).await
     }
 
     pub async fn start(&self, target_id: &str) -> Result<RuntimeSwitchResult, String> {
@@ -333,26 +448,48 @@ impl RuntimeTargetManager {
         operation: &str,
         input: Option<Value>,
         confirmed: bool,
+        expected_target_id: Option<&str>,
+        expected_generation: Option<u64>,
+        expected_run_id: Option<&str>,
     ) -> Result<Value, String> {
         validate_operation_name(operation)?;
         let _guard = self.switch_lock.lock().await;
-        let client = self
-            .active
-            .lock()
-            .await
-            .as_ref()
-            .map(|active| active.client.clone())
-            .ok_or_else(|| "Desktop runtime is not connected".to_owned())?;
+        let client = {
+            let active = self.active.lock().await;
+            let active = active
+                .as_ref()
+                .ok_or_else(|| "Desktop runtime is not connected".to_owned())?;
+            if active.observer.snapshot().phase != ConnectionPhase::Connected {
+                return Err("Desktop runtime is not connected".to_owned());
+            }
+            validate_operator_binding(
+                expected_target_id,
+                expected_generation,
+                expected_run_id,
+                &active.target.target_id,
+                self.switch_generation.load(Ordering::SeqCst),
+                active.observer.snapshot().run_id.as_deref(),
+            )?;
+            active.client.clone()
+        };
 
-        let mut payload = Map::new();
-        if let Some(input) = input {
-            payload.insert("input".to_owned(), input);
-        }
-        if confirmed {
-            payload.insert("confirmed".to_owned(), Value::Bool(true));
-        }
+        // logs.query is a first-class read request, not an application
+        // operation. Its protocol payload is the query itself, whereas
+        // canonical application dispatch receives {input, confirmed}.
+        let payload = if operation == "logs.query" {
+            input.unwrap_or_else(|| json!({}))
+        } else {
+            let mut fields = Map::new();
+            if let Some(input) = input {
+                fields.insert("input".to_owned(), input);
+            }
+            if confirmed {
+                fields.insert("confirmed".to_owned(), Value::Bool(true));
+            }
+            Value::Object(fields)
+        };
         client
-            .request(operation, Some(Value::Object(payload)))
+            .request(operation, Some(payload))
             .await
             .map_err(|error| error.to_string())
             .map(|value| value.unwrap_or(Value::Null))
@@ -527,6 +664,7 @@ impl RuntimeTargetManager {
             .map(|active| active.client.clone());
 
         let openai = OpenaiReadModel::default();
+        let operator = OperatorReadModel::default();
         let candidate_observer = PublishableConnectionObserver::for_runtime(
             self.connection_state.clone(),
             self.surface_host.clone(),
@@ -560,13 +698,26 @@ impl RuntimeTargetManager {
                 .await
                 .map_err(|error| error.to_string())?;
         }
-        if let Some(old_client) = old_client {
+        for name in OPERATOR_STREAMS {
             candidate_client
-                .copy_subscriptions_from(&old_client)
+                .subscribe(
+                    *name,
+                    crate::protocol::SubscribePayload {
+                        cursor: 0,
+                        snapshot_limit: 160,
+                        workspace_id: String::new(),
+                    },
+                )
                 .await
                 .map_err(|error| error.to_string())?;
         }
+        // Target cutover resets workspace selection and runtime cursors.
+        // All safe Desktop streams were installed above with cursor zero;
+        // copying old desired subscriptions would duplicate every stream
+        // on each switch and eventually exhaust the Go subscription limit.
+        let _ = old_client;
         let openai_task = openai.follow(candidate_client.clone());
+        let operator_task = operator.follow(candidate_client.clone());
         let task = tokio::spawn(candidate_client.clone().run());
 
         let candidate_result = async {
@@ -602,6 +753,7 @@ impl RuntimeTargetManager {
             Ok(value) => value,
             Err(error) => {
                 openai_task.abort();
+                operator_task.abort();
                 candidate_client.close().await;
                 task.abort();
                 return Err(error);
@@ -611,6 +763,7 @@ impl RuntimeTargetManager {
         let selected = SelectedRuntimeTarget::from_target(&destination);
         if let Err(error) = self.preferences.save_selected(selected) {
             openai_task.abort();
+            operator_task.abort();
             candidate_client.close().await;
             task.abort();
             return Err(error);
@@ -619,6 +772,8 @@ impl RuntimeTargetManager {
         let candidate = CandidateRuntime {
             openai,
             openai_task,
+            operator,
+            operator_task,
             target: destination.clone(),
             client: candidate_client,
             observer: candidate_observer,
@@ -635,6 +790,8 @@ impl RuntimeTargetManager {
             *active = Some(ActiveRuntime {
                 openai: candidate.openai.clone(),
                 openai_task: candidate.openai_task,
+                operator: candidate.operator.clone(),
+                operator_task: candidate.operator_task,
                 target: candidate.target.clone(),
                 client: candidate.client.clone(),
                 observer: candidate.observer.clone(),
@@ -649,6 +806,7 @@ impl RuntimeTargetManager {
         if let Some(old) = old {
             self.surface_host.release_runtime(&old.target.runtime_id);
             old.openai_task.abort();
+            old.operator_task.abort();
             old.client.close().await;
             old.task.abort();
         }
@@ -666,6 +824,45 @@ impl RuntimeTargetManager {
             switch_generation: generation,
         })
     }
+}
+
+// Fences a UI action to the target that rendered it. Without this check, an
+// action queued just before switching targets could mutate the new runtime.
+fn validate_expected_target_id(
+    expected_target_id: Option<&str>,
+    active_target_id: &str,
+) -> Result<(), String> {
+    if expected_target_id.is_some_and(|expected| expected != active_target_id) {
+        return Err("Desktop runtime target changed; refresh the view".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_operator_binding(
+    expected_target_id: Option<&str>,
+    expected_generation: Option<u64>,
+    expected_run_id: Option<&str>,
+    active_target_id: &str,
+    active_generation: u64,
+    active_run_id: Option<&str>,
+) -> Result<(), String> {
+    // Operator reads/mutations must be anchored to the view that initiated
+    // them. Optional wire fields remain for older callers, but omitting them
+    // must not turn a stale UI action into an unscoped operation.
+    if expected_target_id.is_none_or(str::is_empty)
+        || expected_generation.is_none()
+        || expected_run_id.is_none_or(str::is_empty)
+        || active_run_id.is_none_or(str::is_empty)
+    {
+        return Err("Desktop runtime session binding is required; refresh the view".to_owned());
+    }
+    validate_expected_target_id(expected_target_id, active_target_id)?;
+    if expected_generation.is_some_and(|generation| generation != active_generation)
+        || expected_run_id.is_some_and(|run| Some(run) != active_run_id)
+    {
+        return Err("Desktop runtime session changed; refresh the view".to_owned());
+    }
+    Ok(())
 }
 
 fn validate_operation_name(operation: &str) -> Result<(), String> {
@@ -965,5 +1162,78 @@ mod tests {
         for value in ["status.overview", "workspace.show", "tools.inventory.read"] {
             assert!(validate_operation_name(value).is_ok(), "{value}");
         }
+    }
+
+    #[test]
+    fn desktop_operator_actions_reject_stale_target_after_switch() {
+        assert!(validate_expected_target_id(
+            Some("target_0123456789abcdef"),
+            "target_0123456789abcdef"
+        )
+        .is_ok());
+        assert!(validate_expected_target_id(None, "target_0123456789abcdef").is_ok());
+        let error =
+            validate_expected_target_id(Some("target_0123456789abcdef"), "target_fedcba9876543210")
+                .unwrap_err();
+        assert!(error.contains("target changed"));
+        assert!(validate_operator_binding(
+            Some("target_0123456789abcdef"),
+            Some(3),
+            Some("run_0123456789abcdef"),
+            "target_0123456789abcdef",
+            3,
+            Some("run_0123456789abcdef"),
+        )
+        .is_ok());
+        assert!(validate_operator_binding(
+            Some("target_0123456789abcdef"),
+            Some(3),
+            Some("run_0123456789abcdef"),
+            "target_0123456789abcdef",
+            4,
+            Some("run_0123456789abcdef"),
+        )
+        .is_err());
+        assert!(validate_operator_binding(
+            Some("target_0123456789abcdef"),
+            Some(3),
+            Some("run_0123456789abcdef"),
+            "target_0123456789abcdef",
+            3,
+            Some("run_fedcba9876543210"),
+        )
+        .is_err());
+        for (target, generation, run) in [
+            (None, Some(3), Some("run_0123456789abcdef")),
+            (
+                Some("target_0123456789abcdef"),
+                None,
+                Some("run_0123456789abcdef"),
+            ),
+            (Some("target_0123456789abcdef"), Some(3), None),
+            (Some(""), Some(3), Some("run_0123456789abcdef")),
+        ] {
+            assert!(
+                validate_operator_binding(
+                    target,
+                    generation,
+                    run,
+                    "target_0123456789abcdef",
+                    3,
+                    Some("run_0123456789abcdef"),
+                )
+                .is_err(),
+                "missing operator binding was accepted"
+            );
+        }
+        assert!(validate_operator_binding(
+            Some("target_0123456789abcdef"),
+            Some(3),
+            Some("run_0123456789abcdef"),
+            "target_0123456789abcdef",
+            3,
+            None,
+        )
+        .is_err());
     }
 }

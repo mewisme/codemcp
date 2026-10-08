@@ -85,6 +85,7 @@ export interface RuntimeTargetView {
   recovery: RuntimeTargetRecovery
   degraded: boolean
   lifecycle_operations: string[]
+  preferred_scope?: "user" | "system"
   readiness: RuntimeReadiness[]
   diagnostics: RuntimeTargetDiagnostic[]
   selected: boolean
@@ -148,6 +149,57 @@ export interface DesktopOpenAIState {
   synchronized: boolean
 }
 
+export interface DesktopOperatorStream {
+  events: Array<Record<string, unknown>>
+  latest_sequence: number
+  gap_count: number
+  synchronized: boolean
+  resync_required: boolean
+  last_gap_reason: string
+}
+
+export interface DesktopOperatorState {
+  target_id: string
+  run_id?: string | null
+  connection_generation: number
+  connected: boolean
+  streams: Record<string, DesktopOperatorStream>
+}
+
+export function readDesktopOperatorState() {
+  return invoke<DesktopOperatorState>("desktop_operator_state")
+}
+
+export interface DesktopOperationDescriptor {
+  id: string
+  kind: string
+  audience: string
+  risk: string
+  confirmation: string
+  readiness: { ready: boolean; unavailable_reason?: string }
+  presentation: Record<string, unknown>
+  surface: Record<string, unknown>
+}
+
+export interface DesktopOperationCatalogPage {
+  version: number
+  offset: number
+  total: number
+  next_offset?: number
+  operations: DesktopOperationDescriptor[]
+}
+
+export function readDesktopOperationCatalog(
+  targetId: string, offset = 0, expectedGeneration?: number, expectedRunId?: string
+) {
+  return invoke<DesktopOperationCatalogPage>("desktop_operation_catalog", {
+    expected_target_id: targetId,
+    expected_generation: expectedGeneration,
+    expected_run_id: expectedRunId,
+    offset,
+  })
+}
+
 export function readDesktopOpenAIState() {
   return invoke<DesktopOpenAIState>("desktop_openai_state")
 }
@@ -199,14 +251,27 @@ export function retryRuntimeTarget(targetId: string) {
   })
 }
 
+export function manageRuntimeTarget(targetId: string, action: "down" | "restart") {
+  return invoke<RuntimeTargetView>("desktop_runtime_lifecycle", {
+    expected_target_id: targetId,
+    action,
+  })
+}
+
 export function invokeDesktopRuntimeOperation<T>(
   operation: string,
   input: unknown,
-  confirmed = false
+  confirmed = false,
+  expectedTargetId?: string,
+  expectedGeneration?: number,
+  expectedRunId?: string
 ) {
   return invoke<T>("desktop_runtime_invoke", {
     operation,
     input,
     confirmed,
+    expected_target_id: expectedTargetId,
+    expected_generation: expectedGeneration,
+    expected_run_id: expectedRunId,
   })
 }

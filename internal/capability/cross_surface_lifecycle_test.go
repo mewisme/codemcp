@@ -169,7 +169,7 @@ func TestCrossSurfaceLifecycleRegressionEvidenceMatrix(t *testing.T) {
 		},
 		{
 			domain:  "browser admin realtime reconnect",
-			file:    "desktop/src/pages/activity.test.tsx",
+			file:    "desktop/src/features/observability/pages/activity.test.tsx",
 			markers: []string{"reconnects the activity stream without reloading the page"},
 		},
 		{

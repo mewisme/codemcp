@@ -267,12 +267,23 @@ function TargetOpenAIWorkspace({
 
   const cancelAgent = useCallback(
     async (agentId: string) => {
+      // The projected native stream is authoritative for the active run.
+      // Never allow an unbound WebView action to target a replacement runtime.
+      if (!data?.run_id || data.target_id !== targetId || !connected || !data.synchronized) {
+        setActionError("Runtime session changed; refresh the OpenAI workspace.")
+        return
+      }
       setActionError("")
       setCancelling(agentId)
       try {
-        await invokeDesktopRuntimeOperation("managed-agent.cancel", {
-          agent_id: agentId,
-        })
+        await invokeDesktopRuntimeOperation(
+          "managed-agent.cancel",
+          { agent_id: agentId },
+          false,
+          targetId,
+          data.connection_generation,
+          data.run_id
+        )
         refresh()
       } catch (value) {
         setActionError(value instanceof Error ? value.message : String(value))
@@ -280,7 +291,7 @@ function TargetOpenAIWorkspace({
         setCancelling("")
       }
     },
-    [refresh]
+    [refresh, data, targetId, connected]
   )
 
   return (

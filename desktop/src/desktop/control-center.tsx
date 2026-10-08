@@ -17,6 +17,9 @@ import {
   Search,
   Settings2,
   Sparkles,
+  ShieldCheck,
+  ServerCog,
+  Layers3,
   Sun,
   Workflow,
 } from "lucide-react"
@@ -84,9 +87,15 @@ import { useRuntimeClient } from "@/lib/runtime-client-context"
 import {
   DesktopConnectionsPage,
   DesktopHomePage,
-  DesktopPlaceholderPage,
   DesktopWorkspacesPage,
 } from "./home"
+import { DesktopActivityPage } from "./operator/activity"
+import { DesktopAgentsPage } from "./operator/agents"
+import { DesktopApprovalsPage } from "./operator/approvals"
+import { DesktopRuntimeOperatorPage } from "./operator/runtime"
+import { DesktopOperationBrowser } from "./operator/catalog"
+import { DesktopRuntimeClient } from "./runtime-client"
+import { desktopRecovery } from "./recovery"
 import { DesktopAppIcon } from "./app-icon"
 import {
   isDesktopRoute,
@@ -125,6 +134,9 @@ const primaryNavigation: NavigationItem[] = [
 const secondaryNavigation: NavigationItem[] = [
   { path: "/connections", label: "Connections", icon: Cable, shortcut: "C" },
   { path: "/activity", label: "Activity", icon: Activity, shortcut: "Y" },
+  { path: "/approvals", label: "Approvals", icon: ShieldCheck, shortcut: "P" },
+  { path: "/runtime", label: "Runtime", icon: ServerCog, shortcut: "R" },
+  { path: "/advanced", label: "Advanced", icon: Layers3, shortcut: "V" },
   { path: "/settings", label: "Settings", icon: Settings2, shortcut: "S" },
 ]
 
@@ -159,6 +171,25 @@ function DesktopControlCenterShell({
   const [commandOpen, setCommandOpen] = useState(false)
 
   const runtime = useDesktopRuntimeShell(setupClient)
+  const operatorTarget = runtime.activeTarget?.target_id ?? ""
+  const operatorConnection = runtime.snapshot?.connection ?? {
+    phase: "disconnected" as const,
+    control_connected: false,
+    stream_connected: false,
+    reconnect_attempt: 0,
+    runtime_replacements: 0,
+  }
+  const operatorKey = [operatorTarget, operatorConnection.run_id, runtime.snapshot?.switch_generation].join(":")
+  const boundRuntimeClient = useMemo(
+    () => runtimeClient instanceof DesktopRuntimeClient
+      ? runtimeClient.withBinding({
+          targetId: operatorTarget,
+          generation: runtime.snapshot?.switch_generation,
+          runId: operatorConnection.run_id ?? undefined,
+        })
+      : runtimeClient,
+    [runtimeClient, operatorTarget, runtime.snapshot?.switch_generation, operatorConnection.run_id]
+  )
 
   useEffect(() => {
     if (
@@ -280,7 +311,10 @@ function DesktopControlCenterShell({
               <ShellStateNotice
                 phase={runtime.phase}
                 error={runtime.error}
+                target={runtime.targets.find((item) => item.target_id === runtime.selectedTargetId) ?? null}
+                connection={operatorConnection}
                 onRefresh={() => void runtime.refresh()}
+                onNavigate={go}
               />
               <Routes>
                 <Route
@@ -291,7 +325,8 @@ function DesktopControlCenterShell({
                   path="/home"
                   element={
                     <DesktopHomePage
-                      runtimeClient={runtimeClient}
+                      key={operatorKey}
+                      runtimeClient={boundRuntimeClient}
                       phase={runtime.phase}
                       activeTarget={runtime.activeTarget}
                       panelLayout={layout.homePanels}
@@ -323,27 +358,56 @@ function DesktopControlCenterShell({
                   path="/workspaces"
                   element={
                     <DesktopWorkspacesPage
-                      runtimeClient={runtimeClient}
+                      key={operatorKey}
+                      runtimeClient={boundRuntimeClient}
                       phase={runtime.phase}
                     />
                   }
                 />
                 <Route
                   path="/agents"
-                  element={<DesktopPlaceholderPage kind="agents" />}
+                  element={<DesktopAgentsPage key={operatorKey} targetId={operatorTarget}
+                    generation={runtime.snapshot?.switch_generation}
+                    runId={operatorConnection.run_id ?? undefined}
+                    connected={runtime.phase === "connected"} />}
                 />
                 <Route
                   path="/connections"
                   element={
                     <DesktopConnectionsPage
-                      runtimeClient={runtimeClient}
+                      key={operatorKey}
+                      runtimeClient={boundRuntimeClient}
                       phase={runtime.phase}
                     />
                   }
                 />
                 <Route
                   path="/activity"
-                  element={<DesktopPlaceholderPage kind="activity" />}
+                  element={<DesktopActivityPage key={operatorKey} targetId={operatorTarget}
+                    switchGeneration={runtime.snapshot?.switch_generation}
+                    connection={operatorConnection} />}
+                />
+                <Route
+                  path="/approvals"
+                  element={<DesktopApprovalsPage key={operatorKey} targetId={operatorTarget}
+                    connected={runtime.phase === "connected"}
+                    generation={runtime.snapshot?.switch_generation}
+                    runId={operatorConnection.run_id ?? undefined}
+                    switchGeneration={runtime.snapshot?.switch_generation ?? 0} />}
+                />
+                <Route
+                  path="/runtime"
+                  element={<DesktopRuntimeOperatorPage target={runtime.activeTarget}
+                    phase={runtime.phase} onRefresh={runtime.refresh}
+                    generation={runtime.snapshot?.switch_generation}
+                    runId={operatorConnection.run_id ?? undefined} />}
+                />
+                <Route
+                  path="/advanced"
+                  element={<DesktopOperationBrowser key={operatorKey} targetId={operatorTarget}
+                    generation={runtime.snapshot?.switch_generation}
+                    runId={operatorConnection.run_id ?? undefined}
+                    connected={runtime.phase === "connected"} />}
                 />
                 <Route
                   path="/settings"
@@ -570,38 +634,33 @@ function DesktopCommandPalette({
 function ShellStateNotice({
   phase,
   error,
+  target,
+  connection,
   onRefresh,
+  onNavigate,
 }: {
   phase: DesktopShellPhase
   error: string
+  target: import("./native").RuntimeTargetView | null
+  connection: import("./native").DesktopConnectionSnapshot
   onRefresh: () => void
+  onNavigate: (path: DesktopRoutePath) => void
 }) {
-  if (phase === "connected" && !error) return null
-
-  const message =
-    error ||
-    {
-      discovering: "Discovering local and WSL runtime targets.",
-      disconnected: "Desktop is not attached to a runtime target.",
-      connecting: "Connecting to selected runtime target.",
-      degraded: "Runtime connection is degraded. Some operations may fail.",
-      reconnecting: "Runtime connection was interrupted and is reconnecting.",
-      connected: "",
-    }[phase]
+  const recovery = desktopRecovery(phase, error, target, connection)
+  if (!recovery) return null
 
   return (
     <Alert
-      variant={phase === "degraded" || error ? "destructive" : "default"}
+      variant={recovery.severity}
       className="mb-4"
     >
       <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-        <span>{message}</span>
-        {(phase === "disconnected" || phase === "degraded" || error) && (
-          <Button size="sm" variant="outline" onClick={onRefresh}>
-            <RefreshCw />
-            Retry
-          </Button>
-        )}
+        <span>{recovery.message}</span>
+        {recovery.action ? <Button size="sm" variant="outline"
+          onClick={recovery.action === "refresh" ? onRefresh : () => onNavigate(recovery.action === "settings" ? "/settings" : "/runtime")}>
+          {recovery.action === "refresh" ? <RefreshCw /> : <Settings2 />}
+          {recovery.action === "settings" ? "Open setup" : recovery.action === "runtime" ? "Runtime details" : "Retry"}
+        </Button> : null}
       </AlertDescription>
     </Alert>
   )

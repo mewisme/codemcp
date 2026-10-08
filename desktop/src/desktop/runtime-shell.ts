@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 
 import type { DesktopSetupClient } from "./setup/client"
-import type { DesktopConnectionPhase, RuntimeTargetsSnapshot } from "./native"
+import { readDesktopConnectionState, type DesktopConnectionPhase, type RuntimeTargetsSnapshot } from "./native"
 
 export type DesktopShellPhase =
   | "discovering"
@@ -36,6 +36,39 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
       void refresh()
     })
   }, [refresh])
+
+  // The Go target inventory is expensive to rediscover (especially through
+  // WSL go-run development). The Rust connection snapshot is cheap and tracks
+  // reconnects, runtime replacement and control/stream health without probes.
+  useEffect(() => {
+    let closed = false
+    let pending = false
+    const interval = window.setInterval(() => {
+      if (pending || closed) return
+      pending = true
+      void readDesktopConnectionState()
+        .then((connection) => {
+          if (closed) return
+          setSnapshot((current) => {
+            if (!current || JSON.stringify(current.connection) === JSON.stringify(connection)) {
+              return current
+            }
+            return { ...current, connection }
+          })
+        })
+        .catch(() => {
+          // A temporarily missing native host is represented by the previous
+          // connection snapshot until the user refreshes the target inventory.
+        })
+        .finally(() => {
+          pending = false
+        })
+    }, 1500)
+    return () => {
+      closed = true
+      window.clearInterval(interval)
+    }
+  }, [])
 
   const selectedTargetId = useMemo(() => {
     if (!snapshot) return ""

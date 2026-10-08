@@ -1,0 +1,285 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import { RefreshCw, ShieldCheck } from "lucide-react"
+
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Card, CardContent, CardDescription, CardHeader, CardTitle,
+} from "@/components/ui/card"
+import {
+  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog"
+import {
+  Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle,
+} from "@/components/ui/item"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Textarea } from "@/components/ui/textarea"
+import type { ApprovalRequest } from "@/lib/api"
+
+import {
+  listOperatorGrants, listOperatorRequests, resolveOperatorRequest,
+  revokeOperatorGrant, viewOperatorRequest,
+} from "../client"
+
+export interface DesktopApprovalsPageProps {
+  requests?: readonly ApprovalRequest[]
+  workspaceId?: string
+  targetId?: string
+  generation?: number
+  runId?: string
+  switchGeneration: number
+  connected?: boolean
+  loading?: boolean
+  error?: string
+  onReview?: (request: ApprovalRequest) => void
+  onResolve?: (request: ApprovalRequest, decision: "approve" | "deny") => Promise<void>
+  onRevoke?: (request: ApprovalRequest) => Promise<void>
+}
+
+type Decision = "approve" | "deny" | "revoke"
+type Confirmation = {
+  id: string
+  action: Decision
+  generation: number
+  targetId?: string
+}
+
+function errorText(cause: unknown) {
+  return cause instanceof Error ? cause.message : String(cause)
+}
+
+export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
+  const [requests, setRequests] = useState<readonly ApprovalRequest[]>([])
+  const [grants, setGrants] = useState<readonly ApprovalRequest[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState("")
+  const [detail, setDetail] = useState<ApprovalRequest | null>(null)
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  const [reason, setReason] = useState("")
+  const [pending, setPending] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [visibleLimit, setVisibleLimit] = useState(100)
+  const epoch = useRef(0)
+  const active = Boolean(props.connected && props.targetId)
+
+  const load = useCallback(async (current: number) => {
+    if (!props.targetId || !active || props.requests) return
+    setLoading(true)
+    try {
+      const [next, nextGrants] = await Promise.all([
+        listOperatorRequests(props.targetId, { generation: props.generation, runId: props.runId }),
+        listOperatorGrants(props.targetId, props.workspaceId, { generation: props.generation, runId: props.runId }),
+      ])
+      if (epoch.current !== current) return
+      setRequests(next)
+      setGrants(Array.isArray(nextGrants) ? nextGrants.slice(0, 500) : [])
+      setError("")
+    } catch (cause) {
+      if (epoch.current === current) setError(errorText(cause))
+    } finally {
+      if (epoch.current === current) setLoading(false)
+    }
+  }, [active, props.requests, props.targetId, props.workspaceId, props.generation, props.runId])
+
+  useEffect(() => {
+    const current = ++epoch.current
+    const epochRef = epoch
+    if (active && !props.requests) {
+      void load(current)
+      const timer = window.setInterval(() => void load(current), 5000)
+      return () => {
+        epochRef.current++
+        window.clearInterval(timer)
+      }
+    }
+    return () => { epochRef.current++ }
+  }, [active, load, props.requests, props.switchGeneration, revision])
+
+  const filtered = (props.requests ?? requests).filter(
+    (item) => !props.workspaceId || item.workspace_id === props.workspaceId,
+  ).slice(0, 500)
+  const visible = filtered.slice(0, visibleLimit)
+  const valid = confirmation?.generation === props.switchGeneration &&
+    confirmation?.targetId === props.targetId
+  const selectedRequest = [...visible, ...grants].find((item) => item.id === confirmation?.id)
+
+  async function review(request: ApprovalRequest) {
+    if (props.onReview) {
+      props.onReview(request)
+      return
+    }
+    if (!props.targetId || !active) return
+    const current = epoch.current
+    try {
+      const details = await viewOperatorRequest(props.targetId, request.id, { generation: props.generation, runId: props.runId })
+      if (epoch.current === current) setDetail(details)
+    } catch (cause) {
+      if (epoch.current === current) setError(errorText(cause))
+    }
+  }
+
+  async function execute() {
+    const selected = confirmation
+    if (!selected || !valid || pending) return
+    const request = [...visible, ...grants].find((item) => item.id === selected.id)
+    if (!request || (selected.action !== "revoke" && request.status !== "pending")) {
+      setConfirmation(null)
+      return
+    }
+    if (selected.action === "revoke" && !request.runtime_session_grant) {
+      setConfirmation(null)
+      return
+    }
+    setPending(true)
+    setError("")
+    const current = epoch.current
+    try {
+      if (selected.action === "revoke") {
+        if (props.onRevoke) await props.onRevoke(request)
+        else if (props.targetId && active) await revokeOperatorGrant(props.targetId, request.id, request.workspace_id, { generation: props.generation, runId: props.runId })
+        else throw new Error("Runtime is not connected")
+      } else {
+        if (props.onResolve) await props.onResolve(request, selected.action)
+        else if (props.targetId && active) await resolveOperatorRequest(props.targetId, request.id, selected.action, reason, { generation: props.generation, runId: props.runId })
+        else throw new Error("Runtime is not connected")
+      }
+      if (epoch.current !== current) return
+      setConfirmation(null)
+      setReason("")
+      setRevision((value) => value + 1)
+    } catch (cause) {
+      if (epoch.current === current) setError(errorText(cause))
+    } finally {
+      if (epoch.current === current) setPending(false)
+    }
+  }
+
+  function ask(request: ApprovalRequest, action: Decision) {
+    setReason("")
+    setConfirmation({
+      id: request.id, action,
+      generation: props.switchGeneration,
+      targetId: props.targetId,
+    })
+  }
+
+  const canModify = Boolean(active || props.onResolve || props.onRevoke)
+  return (
+    <section aria-label="Desktop approvals" className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <h2 className="text-xl font-semibold">Approvals</h2>
+          <p className="text-sm text-muted-foreground">
+            Review permission requests and grants through canonical Go decisions.
+          </p>
+        </div>
+        <Button size="sm" variant="outline" disabled={!active || loading}
+          onClick={() => setRevision((value) => value + 1)}>
+          <RefreshCw data-icon="inline-start" /> Refresh
+        </Button>
+      </div>
+      {(props.error || error) ? <Alert variant="destructive"><AlertDescription>{props.error || error}</AlertDescription></Alert> : null}
+      {!active && !props.requests ? <Alert><AlertDescription>Connect a runtime to review approvals.</AlertDescription></Alert> : null}
+      {(loading || props.loading) && visible.length === 0 ? <Skeleton className="h-24 w-full" /> : null}
+      {!loading && !props.loading && visible.length === 0 ? <p className="text-sm text-muted-foreground">No approval requests.</p> : null}
+      <ItemGroup className="gap-2">
+        {visible.map((request) => (
+          <Item key={request.id} variant="outline" size="sm">
+            <ItemContent className="min-w-0">
+              <ItemTitle className="flex flex-wrap items-center gap-2">
+                <span className="truncate">{request.title}</span>
+                <Badge variant={request.status === "pending" ? "outline" : "secondary"}>{request.status}</Badge>
+              </ItemTitle>
+              <ItemDescription className="break-all">
+                {request.target_tool} · {request.workspace_id} · {request.id}
+              </ItemDescription>
+            </ItemContent>
+            <ItemActions>
+              <Button size="sm" variant="outline" disabled={!props.onReview && !active}
+                onClick={() => void review(request)}>Review</Button>
+              {request.status === "pending" && canModify ? (
+                <>
+                  <Button size="sm" variant="outline" onClick={() => ask(request, "approve")}>approve…</Button>
+                  <Button size="sm" variant="destructive" onClick={() => ask(request, "deny")}>deny…</Button>
+                </>
+              ) : null}
+            </ItemActions>
+          </Item>
+        ))}
+      </ItemGroup>
+      {filtered.length > visibleLimit ? (
+        <Button size="sm" variant="outline" onClick={() => setVisibleLimit((value) => Math.min(value + 100, 500))}>
+          Show more approvals ({filtered.length - visibleLimit} remaining)
+        </Button>
+      ) : null}
+      <Card size="sm">
+        <CardHeader>
+          <CardTitle>Runtime session grants</CardTitle>
+          <CardDescription>Active temporary grants are governed by the Go approval owner.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {!grants.length ? <p className="text-sm text-muted-foreground">No runtime grants.</p> : (
+            <ItemGroup>
+              {grants.filter((item) => item.runtime_session_grant).slice(0, 100).map((grant) => (
+                <Item size="sm" variant="outline" key={grant.id}>
+                  <ItemContent>
+                    <ItemTitle className="break-all">{grant.title || grant.id}</ItemTitle>
+                    <ItemDescription>{grant.workspace_id} · {grant.grant_expires_at || "Runtime scoped"}</ItemDescription>
+                  </ItemContent>
+                  <Button size="sm" variant="destructive" onClick={() => ask(grant, "revoke")}
+                    disabled={!active}>Revoke…</Button>
+                </Item>
+              ))}
+            </ItemGroup>
+          )}
+        </CardContent>
+      </Card>
+      <Dialog open={detail !== null} onOpenChange={(open) => { if (!open) setDetail(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Approval review</DialogTitle>
+            <DialogDescription>Canonical request detail. Review arguments before approval.</DialogDescription>
+          </DialogHeader>
+          {detail ? (
+            <div className="flex flex-col gap-3">
+              <Badge variant="outline">{detail.status}</Badge>
+              <p className="break-words text-sm">{detail.title}</p>
+              <p className="text-xs text-muted-foreground">{detail.target_tool} · {detail.workspace_id}</p>
+              {detail.arguments ? <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-xs">
+                {JSON.stringify(detail.arguments, null, 2)}
+              </pre> : null}
+              {detail.command ? <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-xs">{detail.command}</pre> : null}
+              {detail.reason ? <p className="text-sm">{detail.reason}</p> : null}
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+      <AlertDialog open={confirmation !== null} onOpenChange={(open) => { if (!open) setConfirmation(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Confirm approval action</AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmation ? `Confirm ${confirmation.action} for ${confirmation.id}?` : ""}
+              {selectedRequest ? ` ${selectedRequest.title}` : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {confirmation?.action !== "revoke" ? (
+            <Textarea aria-label="Decision reason" value={reason} onChange={(event) => setReason(event.target.value)}
+              placeholder="Optional decision reason" rows={2} />
+          ) : null}
+          {!valid ? <Alert variant="destructive"><ShieldCheck /><AlertDescription>Runtime target changed; cancel and review again.</AlertDescription></Alert> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={!valid || pending} variant={confirmation?.action === "approve" ? "default" : "destructive"}
+              onClick={() => void execute()}>Confirm</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
+  )
+}

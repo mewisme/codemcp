@@ -11,16 +11,28 @@ import { invokeDesktopRuntimeOperation } from "./native"
 export type DesktopRuntimeInvoke = <K extends RuntimeOperation>(
   operation: K,
   input: RuntimeOperationInput<K>,
-  confirmed?: boolean
+  confirmed?: boolean,
+  targetId?: string,
+  generation?: number,
+  runId?: string
 ) => Promise<RuntimeOperationOutput<K>>
+
+export type DesktopRuntimeBinding = Readonly<{
+  targetId: string
+  generation?: number
+  runId?: string
+}>
 
 export class DesktopRuntimeTransport implements RuntimeOperationTransport {
   private readonly invokeOperation: DesktopRuntimeInvoke
+  private readonly binding?: DesktopRuntimeBinding
 
   constructor(
-    invokeOperation: DesktopRuntimeInvoke = invokeDesktopRuntimeOperation
+    invokeOperation: DesktopRuntimeInvoke = invokeDesktopRuntimeOperation,
+    binding?: DesktopRuntimeBinding
   ) {
     this.invokeOperation = invokeOperation
+    this.binding = binding
   }
 
   invoke<K extends RuntimeOperation>(
@@ -28,18 +40,32 @@ export class DesktopRuntimeTransport implements RuntimeOperationTransport {
     input: RuntimeOperationInput<K>,
     options?: { confirmed?: boolean }
   ) {
-    return this.invokeOperation(operation, input, options?.confirmed ?? false)
+    if (!this.binding?.targetId || this.binding.generation === undefined ||
+      !this.binding.runId) {
+      return Promise.reject(new Error("Desktop runtime session is not bound; refresh the view"))
+    }
+    return this.invokeOperation(
+      operation, input, options?.confirmed ?? false,
+      this.binding.targetId, this.binding.generation, this.binding.runId
+    )
   }
 }
 
 export class DesktopRuntimeClient extends CanonicalRuntimeClient {
   protected readonly transport: RuntimeOperationTransport
+  private readonly invokeOperation: DesktopRuntimeInvoke
 
   constructor(
-    invokeOperation: DesktopRuntimeInvoke = invokeDesktopRuntimeOperation
+    invokeOperation: DesktopRuntimeInvoke = invokeDesktopRuntimeOperation,
+    binding?: DesktopRuntimeBinding
   ) {
     super()
-    this.transport = new DesktopRuntimeTransport(invokeOperation)
+    this.invokeOperation = invokeOperation
+    this.transport = new DesktopRuntimeTransport(invokeOperation, binding)
+  }
+
+  withBinding(binding: DesktopRuntimeBinding) {
+    return new DesktopRuntimeClient(this.invokeOperation, binding)
   }
 }
 
