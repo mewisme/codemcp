@@ -8,7 +8,6 @@ import {
 import {
   Activity,
   Bot,
-  Boxes,
   Cable,
   FolderKanban,
   House,
@@ -88,6 +87,7 @@ import {
   DesktopPlaceholderPage,
   DesktopWorkspacesPage,
 } from "./home"
+import { DesktopAppIcon } from "./app-icon"
 import {
   isDesktopRoute,
   type DesktopRoutePath,
@@ -216,9 +216,7 @@ function DesktopControlCenterShell({
                   tooltip="CodeMCP Desktop"
                   onClick={() => go("/home")}
                 >
-                  <span className="flex size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-                    <Boxes className="size-4" />
-                  </span>
+                  <DesktopAppIcon className="size-8 rounded-md object-contain" />
                   <span className="grid min-w-0 flex-1 text-left leading-tight">
                     <span className="truncate font-semibold">CodeMCP</span>
                     <span className="truncate text-xs text-sidebar-foreground/60">

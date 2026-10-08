@@ -6,7 +6,7 @@ import {
   Circle,
   Laptop,
   Network,
-  Settings2,
+  RefreshCw,
   Sparkles,
   Wrench,
 } from "lucide-react"
@@ -15,6 +15,7 @@ import { useTheme } from "@/components/theme-provider"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Card,
   CardContent,
@@ -56,9 +57,12 @@ import {
 } from "@/components/ui/sidebar"
 
 import type { DesktopSetupClient } from "./client"
+import type { RuntimeTargetView } from "../native"
+import { DesktopAppIcon } from "../app-icon"
 import { ConfigScopeStep } from "./config-scope"
 import { useDesktopSetupController } from "./controller"
 import {
+  canReviewRuntimeSetup,
   isConfigReviewStep,
   isPresentationSkipped,
   onboardingSteps,
@@ -81,7 +85,7 @@ export function DesktopSetupWizard({
   client: DesktopSetupClient
   onComplete: () => void
 }) {
-  const setup = useDesktopSetupController(client)
+  const setup = useDesktopSetupController(client, true)
   const current = setup.onboarding.last_step
   const currentIndex = Math.max(0, stepIndex(current))
   const currentMeta = onboardingSteps[currentIndex] ?? onboardingSteps[0]
@@ -95,7 +99,7 @@ export function DesktopSetupWizard({
   }
 
   async function complete() {
-    if (await setup.complete()) onComplete()
+    await setup.complete()
   }
 
   if (setup.loading)
@@ -112,10 +116,16 @@ export function DesktopSetupWizard({
       ? onboardingSteps[currentIndex + 1]?.id
       : undefined
   const nextDisabled =
-    !setup.onboarding.selected_target_id ||
-    (current === "runtime" && !core?.ready) ||
+    !canReviewRuntimeSetup(target) ||
     (isConfigReviewStep(current) && !setup.configCatalogReady) ||
-    (current === "finish" && !requiredSetupReady(setup.inventory))
+    (current === "preferences" && !setup.configCatalogReady)
+  const percent = setup.onboarding.completed
+    ? 100
+    : Math.round(
+        (setup.onboarding.completed_ui_steps.filter((step) => step !== "finish").length /
+          (onboardingSteps.length - 1)) *
+          100
+      )
 
   return (
     <SidebarProvider
@@ -130,9 +140,7 @@ export function DesktopSetupWizard({
       >
         <SidebarHeader className="border-b border-sidebar-border p-4">
           <div className="flex items-center gap-3">
-            <span className="flex size-9 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-              <Settings2 className="size-4" />
-            </span>
+            <DesktopAppIcon className="size-9 rounded-md object-contain" />
             <div className="min-w-0">
               <div className="font-semibold">CodeMCP Desktop</div>
               <div className="text-xs text-sidebar-foreground/60">
@@ -211,15 +219,10 @@ export function DesktopSetupWizard({
               <div className="flex justify-between text-xs text-muted-foreground">
                 <span>Setup progress</span>
                 <span>
-                  {Math.round(
-                    ((currentIndex + 1) / onboardingSteps.length) * 100
-                  )}
-                  %
+                  {percent}%
                 </span>
               </div>
-              <Progress
-                value={((currentIndex + 1) / onboardingSteps.length) * 100}
-              />
+              <Progress value={percent} />
             </div>
 
             {setup.error ? (
@@ -233,6 +236,8 @@ export function DesktopSetupWizard({
                 busy={Boolean(setup.busy)}
                 selected={setup.onboarding.selected_target_id ?? ""}
                 targets={setup.targets}
+                issues={setup.discoveryIssues}
+                onRefresh={() => void setup.refresh()}
                 onSelect={(value) => void setup.selectTarget(value)}
               />
             ) : null}
@@ -250,22 +255,23 @@ export function DesktopSetupWizard({
                       (item) => item.step_id === core.id
                     )}
                     step={core}
-                    onExecute={(id) => void setup.executeStep(id)}
-                    onVerify={(id) => void setup.verifyStep(id)}
                   />
                 ) : (
                   <MissingInventory />
                 )}
-                {core?.ready ? (
-                  <ConfigScopeStep
+                <Alert><AlertDescription>
+                  Runtime installation and configuration changes are only applied after you review the setup and select Apply setup.
+                </AlertDescription></Alert>
+                <ConfigScopeStep
                     step="runtime"
                     settings={setup.settings}
                     loading={setup.settingsLoading}
                     error={setup.settingsError}
                     busyKey={setup.settingBusy}
                     onSave={setup.saveSetting}
+                    pendingSettings={setup.pendingSettings}
+                    deferred
                   />
-                ) : null}
               </div>
             ) : null}
 
@@ -277,6 +283,8 @@ export function DesktopSetupWizard({
                 error={setup.settingsError}
                 busyKey={setup.settingBusy}
                 onSave={setup.saveSetting}
+                pendingSettings={setup.pendingSettings}
+                deferred
               />
             ) : null}
 
@@ -288,6 +296,8 @@ export function DesktopSetupWizard({
                 error={setup.settingsError}
                 busyKey={setup.settingBusy}
                 onSave={setup.saveSetting}
+                pendingSettings={setup.pendingSettings}
+                deferred
               />
             ) : null}
 
@@ -318,22 +328,32 @@ export function DesktopSetupWizard({
                   error={setup.settingsError}
                   busyKey={setup.settingBusy}
                   onSave={setup.saveSetting}
+                  pendingSettings={setup.pendingSettings}
+                  deferred
                 />
                 {setup.inventory?.steps
                   .filter((step) => step.importance !== "required")
                   .map((step) => (
+                    <div key={step.id} className="space-y-2">
                     <SetupStepCard
-                      key={step.id}
                       busy={setup.busy}
                       progress={setup.progress.filter(
                         (item) => item.step_id === step.id
                       )}
                       skipped={isPresentationSkipped(setup.onboarding, step.id)}
                       step={step}
-                      onExecute={(id) => void setup.executeStep(id)}
                       onSkip={(id) => void setup.skip(id)}
-                      onVerify={(id) => void setup.verifyStep(id)}
                     />
+                    {!step.ready && !isPresentationSkipped(setup.onboarding, step.id) ? (
+                      <label className="flex items-center gap-2 px-2 text-sm">
+                        <Checkbox
+                          checked={setup.queuedSteps.includes(step.id)}
+                          onCheckedChange={(checked) => setup.queueStep(step.id, checked === true)}
+                        />
+                        Include {step.title} when applying setup
+                      </label>
+                    ) : null}
+                    </div>
                   ))}
               </div>
             ) : null}
@@ -346,6 +366,8 @@ export function DesktopSetupWizard({
                 error={setup.settingsError}
                 busyKey={setup.settingBusy}
                 onSave={setup.saveSetting}
+                pendingSettings={setup.pendingSettings}
+                deferred
               />
             ) : null}
 
@@ -366,14 +388,14 @@ export function DesktopSetupWizard({
             <Separator />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <Button
-                disabled={!previous || Boolean(setup.busy)}
+              {previous && current !== "finish" ? <Button
+                disabled={Boolean(setup.busy)}
                 variant="outline"
                 onClick={() => previous && void setup.navigateTo(previous)}
               >
                 <ChevronLeft />
                 Back
-              </Button>
+              </Button> : <span />}
               <div className="flex flex-wrap justify-end gap-2">
                 {isSkippablePresentationStep(current) && next ? (
                   <Button
@@ -386,12 +408,18 @@ export function DesktopSetupWizard({
                 ) : null}
                 {current === "finish" ? (
                   <Button
+                    disabled={!setup.onboarding.completed}
+                    onClick={onComplete}
+                  >
+                    Enter Desktop
+                  </Button>
+                ) : current === "preferences" ? (
+                  <Button
                     disabled={nextDisabled || Boolean(setup.busy)}
                     onClick={() => void complete()}
                   >
-                    {setup.busy === "finish"
-                      ? "Verifying..."
-                      : "Verify and finish"}
+                    {setup.busy === "finish" ? "Applying setup..." : "Apply setup"}
+                    <ChevronRight />
                   </Button>
                 ) : (
                   <Button
@@ -415,19 +443,19 @@ function WelcomeStep({
   targets,
   selected,
   busy,
+  issues,
+  onRefresh,
   onSelect,
 }: {
-  targets: Array<{
-    target_id: string
-    name: string
-    distribution?: string
-    state: string
-    platform: string
-  }>
+  targets: RuntimeTargetView[]
   selected: string
   busy: boolean
+  issues: string[]
+  onRefresh: () => void
   onSelect: (value: string) => void
 }) {
+  const selectedTarget = targets.find((target) => target.target_id === selected)
+  const targetBlocked = selectedTarget && !canReviewRuntimeSetup(selectedTarget)
   return (
     <Card>
       <CardHeader>
@@ -438,6 +466,11 @@ function WelcomeStep({
         </CardDescription>
       </CardHeader>
       <CardContent>
+        <div className="mb-3 flex justify-end">
+          <Button size="sm" variant="outline" disabled={busy} onClick={onRefresh}>
+            <RefreshCw /> Refresh targets
+          </Button>
+        </div>
         <Field>
           <FieldLabel>Runtime target</FieldLabel>
           <Select disabled={busy} value={selected} onValueChange={onSelect}>
@@ -460,11 +493,35 @@ function WelcomeStep({
             state.
           </FieldDescription>
         </Field>
+        {targetBlocked ? (
+          <Alert variant="destructive" className="mt-4">
+            <AlertDescription>
+              {selectedTarget.ownership_conflict
+                ? "This runtime is owned by a different process. Resolve the ownership conflict before continuing."
+                : selectedTarget.state === "unavailable"
+                  ? "The runtime was detected but its health could not be verified. Refresh targets after resolving the reported diagnostics."
+                  : selectedTarget.state === "incompatible"
+                    ? "The runtime uses an incompatible Desktop protocol. Update it before continuing."
+                    : "The runtime is changing state. Wait until it is stopped or ready, then refresh targets."}
+              {selectedTarget.diagnostics.length > 0
+                ? " Diagnostics: " + selectedTarget.diagnostics.map((item) => item.code).join(", ") + "."
+                : ""}
+            </AlertDescription>
+          </Alert>
+        ) : null}
         {!targets.length ? (
           <Alert className="mt-4">
             <AlertDescription>
               No runtime target is discoverable yet. Make the CodeMCP runtime
-              available on this host, then restart or refresh Desktop.
+              available on this host, then refresh targets. For WSL, verify that
+              the installed CodeMCP CLI is available to the selected distribution.
+            </AlertDescription>
+          </Alert>
+        ) : null}
+        {issues.length > 0 ? (
+          <Alert className="mt-4">
+            <AlertDescription>
+              Target discovery diagnostics: {issues.join(", ")}.
             </AlertDescription>
           </Alert>
         ) : null}
@@ -620,8 +677,8 @@ function FinishStep({
       <CardHeader>
         <CardTitle>Ready to enter Desktop</CardTitle>
         <CardDescription>
-          Finish performs a fresh canonical verification of every required setup
-          step, then attaches Desktop to {targetName}.
+          Configuration has been applied and required runtime health verified.
+          Desktop is connected to {targetName}.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -629,7 +686,7 @@ function FinishStep({
           <AlertDescription>
             {ready
               ? "Required setup currently reports ready."
-              : "Required setup is incomplete. Return to Runtime and finish the required setup first."}
+              : "Required setup is not healthy. Return to the preceding steps and retry Apply setup."}
           </AlertDescription>
         </Alert>
         <ItemGroup className="gap-2">

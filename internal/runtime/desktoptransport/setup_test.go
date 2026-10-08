@@ -99,6 +99,65 @@ func TestSetupInventoryProjectsNativeWindowsWSLAndUnixTargets(t *testing.T) {
 	}
 }
 
+func TestSetupInspectRequiredArraysNeverSerializeAsNull(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	result, err := inspectSetupForTarget(t.Context(), &fakeSetupWorkflow{}, readySetupTarget(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Steps []map[string]json.RawMessage `json:"steps"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range decoded.Steps {
+		for _, key := range []string{"prerequisites", "actions"} {
+			field := step[key]
+			if len(field) == 0 || field[0] != '[' {
+				t.Errorf("step %s field %s should be a JSON array, got %s", step["id"], key, field)
+			}
+		}
+	}
+}
+
+func TestSetupInspectContainsCanonicalConfigurationBeforeRuntimeIsReady(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	target := readySetupTarget(t)
+	target.State = TargetStopped
+	result, err := inspectSetupForTarget(t.Context(), &fakeSetupWorkflow{}, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result = appendSetupCatalog(t.Context(), result)
+	data, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) > 512*1024 {
+		t.Fatalf("CLI-only setup catalog exceeds bounded Rust command output (%d bytes)", len(data))
+	}
+	catalog := application.SettingCatalogTemplate()
+	if len(result.Settings) != len(catalog) {
+		t.Fatalf("setup catalog has %d keys; canonical catalog has %d", len(result.Settings), len(catalog))
+	}
+	for index, setting := range result.Settings {
+		if setting.Spec.Key != catalog[index].Spec.Key {
+			t.Fatalf("catalog[%d]: %q != %q", index, setting.Spec.Key, catalog[index].Spec.Key)
+		}
+		if setting.Spec.InternalOnly {
+			t.Fatalf("internal setting %q must not be exposed", setting.Spec.Key)
+		}
+		if setting.Spec.Secret && setting.Value != "" {
+			t.Fatalf("secret setting %q exposed a value", setting.Spec.Key)
+		}
+	}
+}
+
 func TestSetupExecutionFailsClosedOnTargetIdentityAndOwnership(t *testing.T) {
 	workflow := &fakeSetupWorkflow{}
 	target := readySetupTarget(t)

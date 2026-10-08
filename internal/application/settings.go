@@ -58,6 +58,18 @@ func (s *SettingService) ListCatalog(ctx context.Context, prefix string) ([]Sett
 	return s.list(ctx, prefix, true)
 }
 
+// SettingCatalogTemplate provides the same canonical user-facing FieldSpec
+// inventory without reading config or secretstore. Desktop can use it before
+// the runtime has been initialized.
+func SettingCatalogTemplate() []SettingResult {
+	specs := catalogSettingSpecs("")
+	results := make([]SettingResult, 0, len(specs))
+	for _, spec := range specs {
+		results = append(results, SettingResult{Spec: spec})
+	}
+	return results
+}
+
 func (s *SettingService) list(ctx context.Context, prefix string, includeCatalog bool) ([]SettingResult, error) {
 	ctx = settingContext(ctx)
 	prefix = strings.TrimSpace(prefix)

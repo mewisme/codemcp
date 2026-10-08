@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Check, RotateCcw, Save, ShieldCheck } from "lucide-react"
+import { Check, ChevronLeft, ChevronRight, RotateCcw, Save, ShieldCheck } from "lucide-react"
 
 import { CanonicalSettingInput } from "@/components/canonical-setting-input"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/item"
 import type { SettingResult } from "@/lib/api"
 
-import { settingsForStep } from "./model"
+import { configGroup, settingsForStep } from "./model"
 import type { OnboardingStepId } from "./types"
 
 export function ConfigScopeStep({
@@ -33,6 +33,8 @@ export function ConfigScopeStep({
   error,
   busyKey,
   onSave,
+  pendingSettings = {},
+  deferred = false,
 }: {
   step: OnboardingStepId
   settings: SettingResult[]
@@ -44,8 +46,14 @@ export function ConfigScopeStep({
     value: string,
     action?: "set" | "unset" | "rotate" | "verify"
   ) => Promise<boolean>
+  pendingSettings?: Record<string, { value: string; action: string }>
+  deferred?: boolean
 }) {
   const scoped = settingsForStep(settings, step)
+  const groups = Array.from(new Set(scoped.map((item) => configGroup(item.Spec.Key))))
+  const [page, setPage] = useState(0)
+  const activePage = Math.min(page, Math.max(0, groups.length - 1))
+  const visible = scoped.filter((item) => configGroup(item.Spec.Key) === groups[activePage])
 
   if (loading) {
     return (
@@ -69,23 +77,35 @@ export function ConfigScopeStep({
   }
 
   return (
-    <Card>
-      <CardHeader>
+    <Card size="sm" className="gap-3">
+      <CardHeader className="pb-1">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <CardTitle>{scopeTitle(step)} configuration</CardTitle>
             <CardDescription>
               Every canonical key in this scope is derived from backend
-              FieldSpec metadata. Defaults may be kept unchanged.
+              FieldSpec metadata. {deferred
+                ? "Stage changes here; they are applied only after you confirm setup."
+                : "Defaults may be kept unchanged."}
             </CardDescription>
           </div>
-          <Badge variant="outline">{scoped.length} keys</Badge>
+          <Badge variant="outline">{scoped.length} keys · {groups.length} groups</Badge>
         </div>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-3">
+        {groups.length > 1 ? (
+          <div className="flex flex-wrap items-center gap-2 border-b pb-3">
+            <Button size="icon-sm" variant="outline" aria-label="Previous config group" disabled={activePage === 0} onClick={() => setPage(activePage - 1)}><ChevronLeft /></Button>
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium">{groups[activePage]}</div>
+              <div className="text-xs text-muted-foreground">Group {activePage + 1} of {groups.length} · {visible.length} keys</div>
+            </div>
+            <Button size="icon-sm" variant="outline" aria-label="Next config group" disabled={activePage === groups.length - 1} onClick={() => setPage(activePage + 1)}><ChevronRight /></Button>
+          </div>
+        ) : null}
         {scoped.length ? (
-          <ItemGroup>
-            {scoped.map((item) => (
+          <ItemGroup className="gap-2">
+            {visible.map((item) => (
               <ConfigSettingEditor
                 key={
                   item.Spec.Key +
@@ -97,6 +117,8 @@ export function ConfigScopeStep({
                 item={item}
                 busy={busyKey === item.Spec.Key}
                 onSave={onSave}
+                deferred={deferred}
+                pending={pendingSettings[item.Spec.Key]}
               />
             ))}
           </ItemGroup>
@@ -116,6 +138,8 @@ function ConfigSettingEditor({
   item,
   busy,
   onSave,
+  deferred,
+  pending,
 }: {
   item: SettingResult
   busy: boolean
@@ -124,9 +148,11 @@ function ConfigSettingEditor({
     value: string,
     action?: "set" | "unset" | "rotate" | "verify"
   ) => Promise<boolean>
+  deferred: boolean
+  pending?: { value: string; action: string }
 }) {
   const { Spec: spec } = item
-  const [value, setValue] = useState(spec.Secret ? "" : item.Value)
+  const [value, setValue] = useState(spec.Secret ? "" : pending?.value ?? item.Value)
 
   const dynamic = Boolean(spec.Selector)
   const derived = Boolean(spec.Derived || spec.ValueRole === "derived")
@@ -139,20 +165,21 @@ function ConfigSettingEditor({
   }
 
   return (
-    <Item variant="outline" className="items-start">
-      <ItemContent className="min-w-0 basis-full gap-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+    <Item variant="outline" className="items-start px-3 py-2">
+      <ItemContent className="min-w-0 basis-full gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <ItemTitle>{spec.Label || spec.Key}</ItemTitle>
-            <ItemDescription className="line-clamp-none">
+            <ItemDescription className="line-clamp-2">
               {spec.Description || "Canonical CodeMCP setting."}
             </ItemDescription>
-            <div className="mt-1 font-mono text-[11px] break-all text-muted-foreground">
+            <div className="font-mono text-[11px] break-all text-muted-foreground">
               {spec.Key}
             </div>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1">
             {spec.Secret ? <Badge variant="outline">Secret</Badge> : null}
+            {pending ? <Badge variant="secondary">Pending apply</Badge> : null}
             {spec.Rotatable ? (
               <Badge variant="outline">Managed rotation</Badge>
             ) : null}
@@ -237,7 +264,7 @@ function ConfigSettingEditor({
                   onClick={() => void save("set")}
                 >
                   <Save />
-                  {busy ? "Saving..." : "Save"}
+                  {busy ? "Saving..." : deferred ? "Stage change" : "Save"}
                 </Button>
               ) : null}
             </ButtonGroup>

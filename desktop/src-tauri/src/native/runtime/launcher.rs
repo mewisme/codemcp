@@ -19,15 +19,18 @@ use super::model::{
     SetupVerificationResponse,
 };
 
-const COMMAND_STDOUT_LIMIT: usize = 64 * 1024;
+// Native setup catalog is metadata-rich; keep the command output bounded
+// independently from the Desktop framed protocol's smaller payload limit.
+const COMMAND_STDOUT_LIMIT: usize = 512 * 1024;
 const COMMAND_STDERR_LIMIT: usize = 16 * 1024;
-const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
+const INSPECT_TIMEOUT: Duration = Duration::from_secs(20);
 const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(30);
 const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(5);
 const SETUP_INSPECT_TIMEOUT: Duration = Duration::from_secs(30);
 const SETUP_EXECUTE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const SETUP_VERIFY_TIMEOUT: Duration = Duration::from_secs(30);
-const WSL_LIST_TIMEOUT: Duration = Duration::from_secs(5);
+const WSL_LIST_TIMEOUT: Duration = Duration::from_secs(15);
+const WSL_DEV_INSPECT_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_WSL_DISTRIBUTIONS: usize = 128;
 
 #[allow(dead_code)]
@@ -237,6 +240,15 @@ pub(crate) struct CommandRuntimeLauncher {
     native_runtime_program: String,
     wsl_program: String,
     wsl_runtime_program: String,
+    wsl_dev: Option<WslDevRuntime>,
+}
+
+// Development mode executes from the Go source tree. It does not depend on
+// or modify a separately installed CodeMCP release binary.
+#[derive(Debug, Clone)]
+struct WslDevRuntime {
+    distribution: String,
+    source_dir: String,
 }
 
 impl std::fmt::Debug for CommandRuntimeLauncher {
@@ -259,6 +271,22 @@ impl CommandRuntimeLauncher {
                 .unwrap_or_else(|_| "wsl.exe".to_owned()),
             wsl_runtime_program: env::var("CODEMCP_DESKTOP_WSL_RUNTIME_BINARY")
                 .unwrap_or_else(|_| "cm".to_owned()),
+            wsl_dev: match (
+                env::var("CODEMCP_DESKTOP_WSL_DEV_DISTRIBUTION"),
+                env::var("CODEMCP_DESKTOP_WSL_DEV_ROOT"),
+            ) {
+                (Ok(distribution), Ok(source_dir))
+                    if !distribution.is_empty()
+                        && source_dir.starts_with('/')
+                        && !source_dir.chars().any(char::is_control) =>
+                {
+                    Some(WslDevRuntime {
+                        distribution,
+                        source_dir,
+                    })
+                }
+                _ => None,
+            },
         }
     }
 
@@ -266,8 +294,16 @@ impl CommandRuntimeLauncher {
         &self,
         locator: &RuntimeTargetLocator,
     ) -> Result<RuntimeTarget, RuntimeLauncherError> {
+        let deadline = if self.wsl_dev.as_ref().is_some_and(|dev| {
+            locator.kind == RuntimeTargetKind::Wsl
+                && locator.distribution.as_deref() == Some(dev.distribution.as_str())
+        }) {
+            WSL_DEV_INSPECT_TIMEOUT
+        } else {
+            INSPECT_TIMEOUT
+        };
         let output = self
-            .run_desktop(locator, &["_desktop", "inspect"], INSPECT_TIMEOUT)
+            .run_desktop(locator, &["_desktop", "inspect"], deadline)
             .await?;
         let target: RuntimeTarget = serde_json::from_slice(&output.stdout)
             .map_err(|_| RuntimeLauncherError::InvalidOutput)?;
@@ -300,11 +336,42 @@ impl CommandRuntimeLauncher {
                     "--distribution".to_owned(),
                     distribution.to_owned(),
                     "--exec".to_owned(),
-                    self.wsl_runtime_program.clone(),
+                    "/bin/sh".to_owned(),
+                    "-lc".to_owned(),
                 ];
+                if let Some(dev) = self
+                    .wsl_dev
+                    .as_ref()
+                    .filter(|dev| dev.distribution == distribution)
+                {
+                    // Use a fixed shell program and argv-positioned source
+                    // path. Never interpolate developer paths into shell code.
+                    command_args.extend([
+                        "PATH=\"$HOME/go/bin:/usr/local/go/bin:$PATH\"; export PATH; cd \"$1\" || exit 1; shift; exec go run . \"$@\"".to_owned(),
+                        "codemcp-dev".to_owned(),
+                        dev.source_dir.clone(),
+                    ]);
+                } else {
+                    command_args.extend([
+                        "PATH=\"$HOME/.local/bin:$HOME/go/bin:$PATH\"; export PATH; exec \"$0\" \"$@\"".to_owned(),
+                        self.wsl_runtime_program.clone(),
+                    ]);
+                }
                 command_args.extend(args.iter().map(|value| (*value).to_owned()));
                 self.runner
-                    .run(&self.wsl_program, &command_args, deadline)
+                    .run(
+                        &self.wsl_program,
+                        &command_args,
+                        if self
+                            .wsl_dev
+                            .as_ref()
+                            .is_some_and(|dev| dev.distribution == distribution)
+                        {
+                            deadline.max(WSL_DEV_INSPECT_TIMEOUT)
+                        } else {
+                            deadline
+                        },
+                    )
                     .await
             }
             RuntimeTargetKind::NativeWindows | RuntimeTargetKind::NativeUnix => {
@@ -338,25 +405,41 @@ impl RuntimeLauncher for CommandRuntimeLauncher {
         let native_locator = RuntimeTargetLocator::native(self.platform.native_kind());
         let mut targets = Vec::new();
         let mut issues = Vec::new();
-        match self.inspect_target(&native_locator).await {
-            Ok(target) => targets.push(target),
-            Err(_) => issues.push(RuntimeTargetDiscoveryIssue {
-                locator: native_locator,
-                code: "native_runtime_unavailable".to_owned(),
-                retryable: true,
-            }),
+        // A Windows development session is backed by Go in WSL. Reporting an
+        // unrelated installed native Windows release would be misleading.
+        if self.wsl_dev.is_none() {
+            match self.inspect_target(&native_locator).await {
+                Ok(target) => targets.push(target),
+                Err(_) => issues.push(RuntimeTargetDiscoveryIssue {
+                    locator: native_locator,
+                    code: "native_runtime_unavailable".to_owned(),
+                    retryable: true,
+                }),
+            }
         }
 
         if self.platform == HostPlatform::Windows {
             match self.list_wsl_distributions().await {
                 Ok(distributions) => {
                     for distribution in distributions {
+                        if self
+                            .wsl_dev
+                            .as_ref()
+                            .is_some_and(|dev| dev.distribution != distribution)
+                        {
+                            continue;
+                        }
                         let locator = RuntimeTargetLocator::wsl(distribution);
                         match self.inspect_target(&locator).await {
                             Ok(target) => targets.push(target),
                             Err(_) => issues.push(RuntimeTargetDiscoveryIssue {
                                 locator,
-                                code: "wsl_runtime_unavailable".to_owned(),
+                                code: if self.wsl_dev.is_some() {
+                                    "wsl_dev_runtime_unavailable"
+                                } else {
+                                    "wsl_runtime_unavailable"
+                                }
+                                .to_owned(),
                                 retryable: true,
                             }),
                         }
@@ -735,6 +818,150 @@ fn decode_wsl_distributions(bytes: &[u8]) -> Result<Vec<String>, RuntimeLauncher
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    #[test]
+    fn setup_inventory_accepts_nil_go_slices_as_empty_collections() {
+        let payload = serde_json::json!({
+            "target_id": "target_0123456789abcdef",
+            "target_kind": "wsl",
+            "platform": "linux",
+            "arch": "amd64",
+            "distribution": "Ubuntu-24.04",
+            "config_root_id": "target_0123456789abcdef",
+            "steps": [{
+                "id": "integration.rtk",
+                "title": "RTK",
+                "importance": "recommended",
+                "state": "needs_action",
+                "configured": false,
+                "ready": false,
+                "existing": false,
+                "prerequisites": null,
+                "actions": null,
+                "retryable": true,
+                "idempotent": true,
+                "requires_user_interaction": false,
+                "components": null,
+                "diagnostics": null
+            }],
+            "settings": []
+        });
+        let result: SetupInventoryResponse = serde_json::from_value(payload).unwrap();
+        assert_eq!(result.steps.len(), 1);
+        assert!(result.steps[0].prerequisites.is_empty());
+        assert!(result.steps[0].actions.is_empty());
+        assert!(result.steps[0].components.is_empty());
+        assert!(result.steps[0].diagnostics.is_empty());
+    }
+
+    #[derive(Default)]
+    struct RecordingRunner(Mutex<Vec<(String, Vec<String>)>>);
+
+    #[async_trait]
+    impl CommandRunner for RecordingRunner {
+        async fn run(
+            &self,
+            program: &str,
+            args: &[String],
+            _: Duration,
+        ) -> Result<CommandOutput, RuntimeLauncherError> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((program.to_owned(), args.to_vec()));
+            Ok(CommandOutput { stdout: Vec::new() })
+        }
+    }
+
+    #[tokio::test]
+    async fn wsl_runtime_resolution_preserves_argument_boundaries() {
+        let runner = Arc::new(RecordingRunner::default());
+        let launcher = CommandRuntimeLauncher {
+            runner: runner.clone(),
+            platform: HostPlatform::Windows,
+            native_runtime_program: "cm.exe".to_owned(),
+            wsl_program: "wsl.exe".to_owned(),
+            wsl_runtime_program: "cm".to_owned(),
+            wsl_dev: None,
+        };
+        launcher
+            .run_desktop(
+                &RuntimeTargetLocator::wsl("Ubuntu-24.04"),
+                &["_desktop", "inspect", "value with spaces"],
+                INSPECT_TIMEOUT,
+            )
+            .await
+            .unwrap();
+        let recorded = runner.0.lock().unwrap();
+        let (program, args) = &recorded[0];
+        assert_eq!(program, "wsl.exe");
+        assert_eq!(
+            &args[..5],
+            ["--distribution", "Ubuntu-24.04", "--exec", "/bin/sh", "-lc"]
+        );
+        assert!(args[5].contains("exec \"$0\" \"$@\""));
+        assert_eq!(
+            &args[6..],
+            ["cm", "_desktop", "inspect", "value with spaces"]
+        );
+    }
+
+    #[tokio::test]
+    async fn dev_mode_uses_go_run_from_exact_source_directory_without_release_binary() {
+        let runner = Arc::new(RecordingRunner::default());
+        let launcher = CommandRuntimeLauncher {
+            runner: runner.clone(),
+            platform: HostPlatform::Windows,
+            native_runtime_program: "cm.exe".to_owned(),
+            wsl_program: "wsl.exe".to_owned(),
+            wsl_runtime_program: "/home/mew/.local/bin/cm".to_owned(),
+            wsl_dev: Some(WslDevRuntime {
+                distribution: "Ubuntu-24.04".to_owned(),
+                source_dir: "/home/mew/projects/mcp/chatgpt-mcp".to_owned(),
+            }),
+        };
+        launcher
+            .run_desktop(
+                &RuntimeTargetLocator::wsl("Ubuntu-24.04"),
+                &["_desktop", "inspect", "value with spaces"],
+                INSPECT_TIMEOUT,
+            )
+            .await
+            .unwrap();
+        launcher
+            .run_desktop(
+                &RuntimeTargetLocator::wsl("docker-desktop"),
+                &["_desktop", "inspect"],
+                INSPECT_TIMEOUT,
+            )
+            .await
+            .unwrap();
+        let calls = runner.0.lock().unwrap();
+        let (program, dev_args) = &calls[0];
+        assert_eq!(program, "wsl.exe");
+        assert_eq!(
+            &dev_args[..5],
+            &["--distribution", "Ubuntu-24.04", "--exec", "/bin/sh", "-lc"]
+        );
+        assert!(dev_args[5].contains("exec go run . \"$@\""));
+        assert_eq!(
+            &dev_args[6..],
+            &[
+                "codemcp-dev",
+                "/home/mew/projects/mcp/chatgpt-mcp",
+                "_desktop",
+                "inspect",
+                "value with spaces"
+            ]
+        );
+        assert!(!dev_args.iter().any(|arg| arg.contains(".local/bin/cm")));
+        let release_args = &calls[1].1;
+        assert_eq!(
+            &release_args[6..],
+            &["/home/mew/.local/bin/cm", "_desktop", "inspect"]
+        );
+    }
 
     #[test]
     fn wsl_distribution_decoder_accepts_utf16le_and_deduplicates() {

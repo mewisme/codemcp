@@ -1,4 +1,5 @@
 import type { RuntimeTargetKind } from "../native"
+import type { SettingResult } from "@/lib/api"
 
 export type SetupImportance = "required" | "recommended" | "optional"
 export type SetupState =
@@ -54,6 +55,7 @@ export type SetupInventory = {
   distribution?: string
   config_root_id: string
   steps: SetupStep[]
+  settings?: SettingResult[]
 }
 
 export type SetupExecutionResponse = {

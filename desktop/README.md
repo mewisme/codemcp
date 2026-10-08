@@ -75,6 +75,14 @@ cargo fmt --manifest-path desktop/src-tauri/Cargo.toml -- --check
 cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
+For native development on a Windows host with the checkout in WSL, run from Windows PowerShell:
+
+```powershell
+.\desktop\scripts\windows-dev.ps1
+```
+
+The script copies Desktop UI/Tauri source to `%LOCALAPPDATA%\CodeMCP\desktop-dev`, installs Windows dependencies on first run, and launches `pnpm native:dev` (Vite plus the real Tauri window). In development mode it detects the WSL distribution and Go project directory from the source UNC path and runs all WSL Desktop adapter commands via `go run . _desktop ...` from that Go source tree; it does not use, build, replace, or modify the installed release `cm` binary. Only the matching WSL development target is discovered, and the already running Go service is not restarted just to inspect it. Cargo build output and Node caches stay on the Windows filesystem rather than a WSL UNC share. Stop with Ctrl+C. Source edits in WSL are not live-synchronized: stop and rerun the script to copy changes before testing again. Pass `-WindowsWorkDir C:\path\to\dev` to override the local copy destination. Pass `-UseInstalledRuntime` to explicitly use production target discovery instead of `go run`. Windows Node.js, pnpm, Rust, WSL, and Tauri prerequisites are required.
+
 The main React shell has an empty-permission Tauri capability. Native child WebViews are not included in any capability and therefore receive no Tauri IPC access.
 
 On Windows, the native adapter uses Tauri child WebViews backed by WebView2. All OpenAI surfaces use one launcher-owned persistent WebView2 data directory, so login/session state can be shared and retained without exporting cookies or storage to React, Rust application logic, or Go. The deterministic native acceptance is:

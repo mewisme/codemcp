@@ -32,13 +32,14 @@ type SetupStepInput struct {
 }
 
 type SetupInventoryResponse struct {
-	TargetID     desktopprotocol.TargetID `json:"target_id"`
-	TargetKind   TargetKind               `json:"target_kind"`
-	Platform     string                   `json:"platform"`
-	Arch         string                   `json:"arch"`
-	Distribution string                   `json:"distribution,omitempty"`
-	ConfigRootID string                   `json:"config_root_id"`
-	Steps        []application.SetupStep  `json:"steps"`
+	TargetID     desktopprotocol.TargetID    `json:"target_id"`
+	TargetKind   TargetKind                  `json:"target_kind"`
+	Platform     string                      `json:"platform"`
+	Arch         string                      `json:"arch"`
+	Distribution string                      `json:"distribution,omitempty"`
+	ConfigRootID string                      `json:"config_root_id"`
+	Steps        []application.SetupStep     `json:"steps"`
+	Settings     []application.SettingResult `json:"settings,omitempty"`
 }
 
 type SetupExecutionResponse struct {
@@ -94,7 +95,11 @@ func InspectLocalSetup(ctx context.Context, workflow SetupWorkflow) (SetupInvent
 	if err != nil {
 		return SetupInventoryResponse{}, err
 	}
-	return inspectSetupForTarget(ctx, workflow, target)
+	result, err := inspectSetupForTarget(ctx, workflow, target)
+	if err != nil {
+		return result, err
+	}
+	return appendSetupCatalog(ctx, result), nil
 }
 
 func ExecuteLocalSetup(ctx context.Context, workflow SetupWorkflow, expected desktopprotocol.TargetID, stepID string) (SetupExecutionResponse, error) {
@@ -128,6 +133,21 @@ func inspectSetupForTarget(ctx context.Context, workflow SetupWorkflow, target R
 		Platform: target.Platform, Arch: target.Arch, Distribution: target.Distribution,
 		ConfigRootID: target.ConfigRootID, Steps: steps,
 	}, nil
+}
+
+func appendSetupCatalog(ctx context.Context, response SetupInventoryResponse) SetupInventoryResponse {
+	settings, err := application.NewSettingService().ListCatalog(ctx, "")
+	if err != nil {
+		// Setup must remain inspectable before the config store is initialized.
+		settings = application.SettingCatalogTemplate()
+	}
+	for index := range settings {
+		if settings[index].Spec.Secret {
+			settings[index].Value = ""
+		}
+	}
+	response.Settings = settings
+	return response
 }
 
 func executeSetupForTarget(ctx context.Context, workflow SetupWorkflow, target RuntimeTarget, expected desktopprotocol.TargetID, stepID string) (SetupExecutionResponse, error) {
@@ -185,10 +205,12 @@ func cloneSetupSteps(values []application.SetupStep) []application.SetupStep {
 }
 
 func cloneSetupStep(step application.SetupStep) application.SetupStep {
-	step.Prerequisites = append([]string(nil), step.Prerequisites...)
-	step.Actions = append([]application.SetupAction(nil), step.Actions...)
-	step.Components = append([]application.SetupComponent(nil), step.Components...)
-	step.Diagnostics = append([]application.SetupDiagnostic(nil), step.Diagnostics...)
+	// The Desktop protocol requires JSON arrays, not null. A nil destination
+	// would turn valid empty Go slices into JSON null during projection.
+	step.Prerequisites = append([]string{}, step.Prerequisites...)
+	step.Actions = append([]application.SetupAction{}, step.Actions...)
+	step.Components = append([]application.SetupComponent{}, step.Components...)
+	step.Diagnostics = append([]application.SetupDiagnostic{}, step.Diagnostics...)
 	return step
 }
 

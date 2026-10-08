@@ -103,6 +103,12 @@ export function settingsForStep(
   return settings.filter((item) => item.Spec.Section === step)
 }
 
+// Canonical key namespaces determine subpages without a hard-coded key list.
+export function configGroup(key: string) {
+  const segments = key.split(".")
+  return segments.length > 1 ? segments.slice(0, 2).join(".") : segments[0]
+}
+
 export function unsupportedConfigSections(settings: SettingResult[]) {
   return Array.from(
     new Set(
@@ -139,6 +145,16 @@ export function requiredSetupProgress(inventory: SetupInventory | null) {
   return Math.round(
     (required.filter((step) => step.ready).length / required.length) * 100
   )
+}
+
+// Setup is staged until Apply: a missing or stopped runtime may be
+// provisioned later, but an unavailable/incompatible or changing target
+// cannot be trusted as an installation destination.
+export function canReviewRuntimeSetup(target?: RuntimeTargetView) {
+  if (!target || target.ownership_conflict) return false
+  return target.state === "missing" ||
+    target.state === "stopped" ||
+    target.state === "ready"
 }
 
 export function chooseInitialTarget(

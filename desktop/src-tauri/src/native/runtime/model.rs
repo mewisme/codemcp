@@ -2,6 +2,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::protocol::{ConnectionSnapshot, EndpointAddress, VERSION};
 
+// Go encodes nil slices as JSON null even for optional setup fields. Deserializing
+// those fields as empty collections keeps the Desktop adapter compatible with
+// both nil and allocated Go slices without relaxing the required fields.
+fn null_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuntimeTargetKind {
@@ -407,16 +418,16 @@ pub struct SetupStep {
     pub configured: bool,
     pub ready: bool,
     pub existing: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_vec")]
     pub prerequisites: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_vec")]
     pub actions: Vec<SetupAction>,
     pub retryable: bool,
     pub idempotent: bool,
     pub requires_user_interaction: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_vec")]
     pub components: Vec<SetupComponent>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_vec")]
     pub diagnostics: Vec<SetupDiagnostic>,
 }
 
@@ -435,7 +446,7 @@ pub struct SetupProgress {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetupExecution {
     pub step: SetupStep,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_vec")]
     pub progress: Vec<SetupProgress>,
     pub succeeded: bool,
 }
@@ -455,8 +466,10 @@ pub struct SetupInventoryResponse {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub distribution: String,
     pub config_root_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_vec")]
     pub steps: Vec<SetupStep>,
+    #[serde(default, deserialize_with = "null_vec")]
+    pub settings: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

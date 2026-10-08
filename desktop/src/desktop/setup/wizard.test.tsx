@@ -21,8 +21,66 @@ import type {
   SetupVerificationResponse,
 } from "./types"
 import { DesktopSetupWizard } from "./wizard"
+import { configGroup } from "./model"
 
 describe("DesktopSetupWizard", () => {
+  it("groups canonical configuration keys into smaller namespace pages", () => {
+    expect(configGroup("http.mcp.port")).toBe("http.mcp")
+    expect(configGroup("http.admin.port")).toBe("http.admin")
+    expect(configGroup("telegram.enabled")).toBe("telegram.enabled")
+    expect(configGroup("agent.default_backend")).toBe("agent.default_backend")
+  })
+  it.each([
+    ["unavailable", "retry", "runtime_probe_unavailable"],
+    ["incompatible", "update_required", "desktop_protocol_incompatible"],
+    ["starting", "wait", "runtime_starting"],
+    ["upgrading", "wait", "runtime_upgrading"],
+  ] as const)(
+    "blocks Continue for %s runtime targets and shows the canonical diagnostics",
+    async (state, recovery, diagnostic) => {
+      const client = fixtureClient({
+        kind: "wsl",
+        platform: "linux",
+        distribution: "Ubuntu-24.04",
+        targetState: state,
+        recovery,
+        diagnostic,
+      })
+      renderWizard(client, vi.fn())
+      await screen.findByText("Choose a runtime target")
+      expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled()
+      expect(screen.getByText(new RegExp("Diagnostics: " + diagnostic))).toBeInTheDocument()
+      expect(client.onboarding.last_step).toBe("welcome")
+    }
+  )
+
+  it("allows missing and stopped runtime targets to stage setup before Apply", async () => {
+    for (const state of ["missing", "stopped"] as const) {
+      const client = fixtureClient({
+        kind: "wsl", platform: "linux", distribution: "Ubuntu-24.04",
+        targetState: state,
+      })
+      const user = userEvent.setup()
+      const view = renderWizard(client, vi.fn())
+      await screen.findByText("Choose a runtime target")
+      expect(screen.getByRole("button", { name: /continue/i })).toBeEnabled()
+      await clickContinue(user)
+      expect(client.executeCalls).toHaveLength(0)
+      view.unmount()
+    }
+  })
+
+  it("blocks a runtime ownership conflict even when state is ready", async () => {
+    const client = fixtureClient({
+      kind: "wsl", platform: "linux", distribution: "Ubuntu-24.04",
+      coreReady: true, ownershipConflict: true,
+    })
+    renderWizard(client, vi.fn())
+    await screen.findByText("Choose a runtime target")
+    expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled()
+    expect(screen.getByText(/owned by a different process/)).toBeInTheDocument()
+  })
+
   it("completes fresh native Windows required setup and verifies before finish", async () => {
     const client = fixtureClient({
       kind: "native_windows",
@@ -33,17 +91,28 @@ describe("DesktopSetupWizard", () => {
 
     renderWizard(client, onComplete)
     await screen.findByText("Choose a runtime target")
+    expect(screen.getByText("0%")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument()
     await clickContinue(user)
     expect(await screen.findByText("System target")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument()
+    expect(screen.getByText("10%")).toBeInTheDocument()
     await clickContinue(user)
+    expect(screen.getByText("20%")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Back" }))
+    expect(screen.getByText("20%")).toBeInTheDocument()
+    await clickContinue(user)
+    expect(screen.getByText("20%")).toBeInTheDocument()
 
     expect(await screen.findByText("CodeMCP runtime")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled()
-    await user.click(screen.getByRole("button", { name: /set up/i }))
-    await waitFor(() =>
-      expect(screen.getAllByText("Ready").length).toBeGreaterThan(0)
-    )
     expect(await screen.findByText("MCP HTTP port")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^Set up$/i })).not.toBeInTheDocument()
+    expect(client.executeCalls).toHaveLength(0)
+    await user.clear(screen.getByRole("textbox"))
+    await user.type(screen.getByRole("textbox"), "40125")
+    await user.click(screen.getByRole("button", { name: "Stage change" }))
+    expect(screen.getByText("Pending apply")).toBeInTheDocument()
+    expect(client.setCalls).toHaveLength(0)
     await clickContinue(user)
 
     expect(await screen.findByText("MCP config reads")).toBeInTheDocument()
@@ -58,14 +127,19 @@ describe("DesktopSetupWizard", () => {
     await clickContinue(user)
     expect(await screen.findByText("Secure tunnel")).toBeInTheDocument()
     await clickContinue(user)
-    await user.click(screen.getByRole("button", { name: "Skip for now" }))
 
     expect(
-      await screen.findByText("Ready to enter Desktop")
+      await screen.findByText("Desktop preferences")
     ).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Verify and finish" }))
+    expect(client.executeCalls).toHaveLength(0)
+    expect(client.setCalls).toHaveLength(0)
+    await user.click(screen.getByRole("button", { name: "Apply setup" }))
 
-    await waitFor(() => expect(onComplete).toHaveBeenCalledOnce())
+    expect(await screen.findByText("Ready to enter Desktop")).toBeInTheDocument()
+    expect(screen.getByText("100%")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Enter Desktop" }))
+    expect(onComplete).toHaveBeenCalledOnce()
     expect(client.executeCalls).toEqual([
       { targetId: client.target.target_id, stepId: "core.runtime" },
     ])
@@ -74,6 +148,7 @@ describe("DesktopSetupWizard", () => {
       stepId: "core.runtime",
     })
     expect(client.activateCalls).toEqual([client.target.target_id])
+    expect(client.setCalls).toEqual([{ key: "http.mcp.port", value: "40125" }])
     expect(client.onboarding.completed).toBe(true)
     expect(client.onboarding.completion_version).toBe(1)
   })
@@ -91,13 +166,8 @@ describe("DesktopSetupWizard", () => {
     await clickContinue(user)
     expect(await screen.findByText("Ubuntu")).toBeInTheDocument()
     await clickContinue(user)
-    await user.click(await screen.findByRole("button", { name: /set up/i }))
-
-    await waitFor(() =>
-      expect(client.executeCalls).toEqual([
-        { targetId: client.target.target_id, stepId: "core.runtime" },
-      ])
-    )
+    await screen.findByText("MCP HTTP port")
+    expect(client.executeCalls).toHaveLength(0)
   })
 
   it("reuses an existing ready installation without executing setup again", async () => {
@@ -117,9 +187,7 @@ describe("DesktopSetupWizard", () => {
     expect(await screen.findByText("CodeMCP runtime")).toBeInTheDocument()
     expect(screen.getAllByText("Existing").length).toBeGreaterThan(0)
     expect(await screen.findByText("MCP HTTP port")).toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: /set up/i })
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^Set up$/i })).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: /continue/i })).toBeEnabled()
     expect(client.executeCalls).toHaveLength(0)
   })
@@ -180,14 +248,14 @@ describe("DesktopSetupWizard", () => {
       kind: "native_windows",
       platform: "windows",
       coreReady: true,
-      lastStep: "finish",
+      lastStep: "preferences",
       verifyRequired: false,
     })
     const user = userEvent.setup()
     renderWizard(client, vi.fn())
 
-    await screen.findByText("Ready to enter Desktop")
-    await user.click(screen.getByRole("button", { name: "Verify and finish" }))
+    await screen.findByText("Desktop preferences")
+    await user.click(screen.getByRole("button", { name: "Apply setup" }))
 
     expect(
       await screen.findByText("CodeMCP runtime is not ready yet")
@@ -235,6 +303,10 @@ type FixtureOptions = {
   lastStep?: LauncherOnboardingState["last_step"]
   verifyRequired?: boolean
   unknownSection?: boolean
+  targetState?: RuntimeTargetView["state"]
+  recovery?: RuntimeTargetView["recovery"]
+  diagnostic?: string
+  ownershipConflict?: boolean
 }
 
 type FixtureClient = DesktopSetupClient & {
@@ -244,11 +316,16 @@ type FixtureClient = DesktopSetupClient & {
   executeCalls: Array<{ targetId: string; stepId: string }>
   verifyCalls: Array<{ targetId: string; stepId: string }>
   activateCalls: string[]
+  setCalls: Array<{ key: string; value: string }>
   settingItems: SettingResult[]
 }
 
 function fixtureClient(options: FixtureOptions): FixtureClient {
   const target = targetFixture(options)
+  const settingItems = configSettingsFixture()
+  if (options.unknownSection) {
+    settingItems.push(setting("future", "future.setting", "Future setting"))
+  }
   const inventory: SetupInventory = {
     target_id: target.target_id,
     target_kind: target.kind,
@@ -256,6 +333,7 @@ function fixtureClient(options: FixtureOptions): FixtureClient {
     arch: target.arch,
     distribution: target.distribution,
     config_root_id: target.config_root_id,
+    settings: structuredClone(settingItems),
     steps: [
       coreStep(Boolean(options.coreReady), Boolean(options.existing)),
       integrationStep("integration.rtk", "RTK", "recommended"),
@@ -271,14 +349,13 @@ function fixtureClient(options: FixtureOptions): FixtureClient {
     ...defaultOnboardingState(),
     selected_target_id: target.target_id,
     last_step: options.lastStep ?? "welcome",
+    completed_ui_steps: options.lastStep === "preferences"
+      ? ["runtime", "access", "shell", "integrations", "tunnel"] : [],
   }
   const executeCalls: Array<{ targetId: string; stepId: string }> = []
   const verifyCalls: Array<{ targetId: string; stepId: string }> = []
   const activateCalls: string[] = []
-  const settingItems = configSettingsFixture()
-  if (options.unknownSection) {
-    settingItems.push(setting("future", "future.setting", "Future setting"))
-  }
+  const setCalls: Array<{ key: string; value: string }> = []
 
   const client: FixtureClient = {
     target,
@@ -287,6 +364,7 @@ function fixtureClient(options: FixtureOptions): FixtureClient {
     executeCalls,
     verifyCalls,
     activateCalls,
+    setCalls,
     settingItems,
     async targets() {
       return targetSnapshot(target)
@@ -367,6 +445,7 @@ function fixtureClient(options: FixtureOptions): FixtureClient {
       return structuredClone(client.settingItems)
     },
     async setSetting(key, value) {
+      setCalls.push({ key, value })
       const item = client.settingItems.find(
         (candidate) => candidate.Spec.Key === key
       )
@@ -435,13 +514,13 @@ function targetFixture(options: FixtureOptions): RuntimeTargetView {
     configured: Boolean(options.coreReady),
     running: Boolean(options.coreReady),
     managed: true,
-    ownership_conflict: false,
-    state: options.coreReady ? "ready" : "stopped",
-    recovery: options.coreReady ? "none" : "setup_required",
+    ownership_conflict: Boolean(options.ownershipConflict),
+    state: options.targetState ?? (options.coreReady ? "ready" : "stopped"),
+    recovery: options.recovery ?? (options.coreReady ? "none" : "start_required"),
     degraded: false,
     lifecycle_operations: ["runtime.up"],
     readiness: [],
-    diagnostics: [],
+    diagnostics: options.diagnostic ? [{ code: options.diagnostic, retryable: true }] : [],
     selected: false,
     active: false,
   }
