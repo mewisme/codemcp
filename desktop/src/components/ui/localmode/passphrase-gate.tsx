@@ -7,7 +7,7 @@ import { cn } from "cn"
 import {
   PasswordStrengthBar,
   type StrengthColor,
-} from "@/components/localmode/password-strength-bar"
+} from "@/components/ui/localmode/password-strength-bar"
 
 /**
  * Caller-computed passphrase strength, forwarded to the composed

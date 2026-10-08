@@ -1,7 +1,7 @@
 "use client"
 
 import { cn } from "cn"
-import { ConfidenceScoreBadge } from "@/components/localmode/confidence-score-badge"
+import { ConfidenceScoreBadge } from "@/components/ui/localmode/confidence-score-badge"
 
 /** A single ranked, scored result. */
 export interface ScoredResult {

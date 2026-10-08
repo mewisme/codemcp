@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react"
 import { Copy, Check, Loader2, X, Eraser } from "lucide-react"
 import { cn } from "cn"
-import { CharLimitIndicator } from "@/components/localmode/char-limit-indicator"
+import { CharLimitIndicator } from "@/components/ui/localmode/char-limit-indicator"
 
 /** Props for {@link TextProcessingPanel}. */
 export interface TextProcessingPanelProps {

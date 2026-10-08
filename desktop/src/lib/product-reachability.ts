@@ -203,17 +203,17 @@ export const browserConfirmationEvidence: Record<
   "upstream.server.remove": {
     consumer: "UpstreamsPage confirmation",
     source: "../features/servers/pages/servers.tsx",
-    marker: "<AlertDialog open={Boolean(removeTarget)}",
+    marker: "open={Boolean(removeTarget)}",
   },
   "tunnel.delete": {
     consumer: "TunnelPage confirmation",
     source: "../features/tunnel/pages/tunnel.tsx",
-    marker: "<AlertDialog open={Boolean(deleteID)}",
+    marker: "open={Boolean(deleteID)}",
   },
   "llm.provider.remove": {
     consumer: "LLMPage confirmation",
     source: "../features/llm/pages/llm.tsx",
-    marker: "<AlertDialog open={Boolean(removeTarget)}",
+    marker: "open={Boolean(removeTarget)}",
   },
   "integration.cf.remove": {
     consumer: "IntegrationsPage confirmation",

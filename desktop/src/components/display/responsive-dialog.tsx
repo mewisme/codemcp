@@ -112,6 +112,7 @@ export function ResponsiveDialog({
           ) : null}
         </DialogHeader>
         <ScrollArea
+          scrollbars={scrollbars}
           className="min-h-0 max-w-full min-w-0 overflow-hidden"
           style={{
             maxHeight:

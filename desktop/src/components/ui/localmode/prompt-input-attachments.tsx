@@ -24,7 +24,7 @@ import {
 import {
   usePromptInputContext,
   type PromptAttachment,
-} from "@/components/localmode/prompt-input"
+} from "@/components/ui/localmode/prompt-input"
 
 /** Coarse media category derived from a MIME type. */
 export type MediaCategory = "image" | "video" | "audio" | "document"

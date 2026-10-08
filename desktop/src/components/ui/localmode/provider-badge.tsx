@@ -1,6 +1,6 @@
 "use client"
 
-import { ProviderFallbackBadge } from "@/components/localmode/provider-fallback-badge"
+import { ProviderFallbackBadge } from "@/components/ui/localmode/provider-fallback-badge"
 
 /** Provider tier — a zero-download built-in vs a model-download provider. */
 export type ProviderTier = "built-in" | "download"

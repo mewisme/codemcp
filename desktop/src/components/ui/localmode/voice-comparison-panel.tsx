@@ -5,7 +5,7 @@ import { cn } from "cn"
 import {
   VoicePicker,
   type VoiceOption,
-} from "@/components/localmode/voice-picker"
+} from "@/components/ui/localmode/voice-picker"
 
 /** One side of the A/B comparison. */
 export interface ComparisonColumn {

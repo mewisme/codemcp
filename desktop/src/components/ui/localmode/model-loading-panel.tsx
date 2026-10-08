@@ -7,7 +7,7 @@ import {
   DownloadProgress,
   formatContext,
   type DownloadProgressValue,
-} from "@/components/localmode/model-downloader"
+} from "@/components/ui/localmode/model-downloader"
 
 /** Props for {@link ModelLoadingPanel}. */
 export interface ModelLoadingPanelProps {

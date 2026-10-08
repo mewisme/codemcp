@@ -1,7 +1,7 @@
 "use client"
 
 import { cn } from "cn"
-import { WaveformActivityBars } from "@/components/localmode/waveform-activity-bars"
+import { WaveformActivityBars } from "@/components/ui/localmode/waveform-activity-bars"
 
 /**
  * The shape of one synthesized clause. Matches `SynthesizedClause` from

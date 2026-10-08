@@ -1417,7 +1417,7 @@ function DetailTab({
   if (!fill) return <TabsContent value={value}>{children}</TabsContent>
   return (
     <TabsContent value={value} className="min-h-0 flex-1 overflow-hidden">
-      <ScrollArea className="h-full min-h-0 max-w-full min-w-0">
+      <ScrollArea scrollbars="both" className="h-full min-h-0 max-w-full min-w-0">
         <div className="min-h-full max-w-full min-w-0 pr-2 pb-3">
           {children}
         </div>

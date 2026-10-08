@@ -5,7 +5,7 @@ import {
   ConfidenceScoreBadge,
   resolveTier,
   type ConfidenceThresholds,
-} from "@/components/localmode/confidence-score-badge"
+} from "@/components/ui/localmode/confidence-score-badge"
 
 /** Props for {@link TopResultCard}. */
 export interface TopResultCardProps {

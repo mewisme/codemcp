@@ -3,7 +3,7 @@
 import * as React from "react"
 import { ChevronDown } from "lucide-react"
 import { cn } from "cn"
-import { WaveformActivityBars } from "@/components/localmode/waveform-activity-bars"
+import { WaveformActivityBars } from "@/components/ui/localmode/waveform-activity-bars"
 
 /**
  * The minimal voice shape every variant consumes. Matches the `KokoroVoice`

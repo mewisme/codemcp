@@ -2,7 +2,7 @@
 
 import { useObjectUrl } from "@/lib/browser-utils"
 import { cn } from "cn"
-import { WaveformActivityBars } from "@/components/localmode/waveform-activity-bars"
+import { WaveformActivityBars } from "@/components/ui/localmode/waveform-activity-bars"
 
 /** Format a Date as a coarse relative time string (e.g. "3m ago"). */
 function relativeTime(date: Date): string {

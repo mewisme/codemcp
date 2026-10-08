@@ -1,6 +1,6 @@
 "use client"
 
-import { OptionList, type Option } from "@/components/localmode/option-list"
+import { OptionList, type Option } from "@/components/ui/localmode/option-list"
 
 /** The default assistant system prompt. */
 export const DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant."

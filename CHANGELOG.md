@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Corrected local UI component import aliases after moving the generated component library under `components/ui/localmode`; restored bidirectional ScrollArea handling in shared dialogs, JSON viewers, and Telegram Mini App views; and updated browser destructive-action confirmation evidence to remain valid after formatting changes.
 - Fixed MCP upstream tool discovery and proxy registration for servers such as ShadCN that publish JSON Schema Draft-07: CodeMCP now validates Draft-07 (HTTP/HTTPS) alongside Draft 2020-12 through an extensible dialect registry, retains the original upstream schemas and dialect semantics, and continues to reject unsupported dialects and external references.
 - Split the Desktop setup configuration editor into compact, navigable namespace subpages derived from canonical config keys, avoiding oversized all-in-one Runtime and other scope cards while preserving staged values across pages.
 

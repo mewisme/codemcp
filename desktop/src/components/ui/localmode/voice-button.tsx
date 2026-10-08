@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { cn } from "cn"
-import { WaveformActivityBars } from "@/components/localmode/waveform-activity-bars"
+import { WaveformActivityBars } from "@/components/ui/localmode/waveform-activity-bars"
 
 /** The explicit push-to-talk state machine. */
 export type VoiceButtonState =

@@ -26,6 +26,7 @@ export function JsonViewer({
         </div>
       ) : (
         <ScrollArea
+          scrollbars="both"
           className="max-w-full min-w-0 overflow-hidden"
           style={maxHeight ? { maxHeight } : undefined}
         >
