@@ -255,43 +255,14 @@ func runManagedUp(cmd *cobra.Command, spec managed.Spec, manager managed.Manager
 	if _, err := config.VerifyRuntime(); err != nil {
 		return err
 	}
-	cfg, err := config.LoadRuntime()
-	if err != nil {
-		return err
-	}
-	logCommandVerbose(cmd, "SERVICE", "service.backend.inspecting", "Inspecting managed service backend", logger.WithVerbose("backend", manager.Backend()))
-	backendStatus, err := manager.Status(spec)
-	if err != nil {
-		return err
-	}
-	matches, err := manager.DefinitionMatches(spec)
-	if err != nil {
-		return err
-	}
-	action := "installed"
-	if backendStatus.Installed {
-		if matches {
-			action = "started"
-		} else {
-			action = "updated"
-		}
-	}
-	lifecycle := managed.Lifecycle{Manager: manager, Spec: spec, Probe: managedRuntimeStatus, Shutdown: requestManagedShutdown, Timeout: serviceReadyTimeout}
+	observeReadiness, _ := managedRestartReadinessObserver(commandProgressSession(cmd))
+	lifecycle := managed.Lifecycle{Manager: manager, Spec: spec, Probe: managedRestartRuntimeStatus, Shutdown: requestManagedShutdown, WaitStatusUpdate: runtimecontrol.WaitStatusUpdate, Timeout: serviceReadyTimeout, ObserveStatus: observeReadiness}
 	result, err := lifecycle.Up(cmd.Context())
 	if err != nil {
 		logManagedStartupFailure(cmd, spec, manager, err)
 		return err
 	}
-	status := result.Status
-	if !result.Changed {
-		renderManagedLifecycleResult(cmd, "Managed service already running", spec, manager, status, cfg.Tunnel)
-		return nil
-	}
-	message := "Managed service " + action
-	if spec.Scope == managed.ScopeSystem {
-		message = "System service " + action
-	}
-	renderManagedLifecycleResult(cmd, message, spec, manager, status, cfg.Tunnel)
+	renderManagedRestartResult(cmd, spec, manager, result.Status)
 	return nil
 }
 

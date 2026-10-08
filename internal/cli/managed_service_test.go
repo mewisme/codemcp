@@ -47,6 +47,7 @@ type fakeServiceManager struct {
 	installed bool
 	running   bool
 	matches   bool
+	readiness *atomic.Bool
 	starts    int
 	stops     int
 	installs  int
@@ -69,7 +70,13 @@ func (m *fakeServiceManager) Start(spec managed.Spec) error {
 	created, err := startRuntimeControl(runtimeControlOptions{RunID: runID, Managed: true, ServiceID: spec.ID, ServiceScope: string(spec.Scope), StartedAt: time.Now(), Events: stream, Reload: func(context.Context) (runtimeReloadResult, error) {
 		return runtimeReloadResult{PID: os.Getpid(), ServerPort: 41001, AdminEnabled: true, AdminPort: 41002, Exposure: config.ExposureNone}, nil
 	}, Status: func() runtimeStatusResult {
-		return runtimeStatusResult{PID: os.Getpid(), RunID: runID, Managed: true, ServiceID: spec.ID, ServiceScope: string(spec.Scope), ConfigRoot: spec.ConfigRoot, ServerPort: 41001, AdminEnabled: true, AdminPort: 41002, Exposure: config.ExposureNone}
+		status := runtimeStatusResult{PID: os.Getpid(), RunID: runID, Managed: true, ServiceID: spec.ID, ServiceScope: string(spec.Scope), ConfigRoot: spec.ConfigRoot, ServerPort: 41001, AdminEnabled: true, AdminPort: 41002, Exposure: config.ExposureNone}
+		if m.readiness != nil {
+			ready := m.readiness.Load()
+			status.TunnelEnabled, status.TunnelConfigured, status.TunnelRunning, status.TunnelReady = true, true, true, ready
+			status.Readiness = []runtimecontrol.ReadinessComponent{{ID: "telegram", Label: "Telegram runtime", Configured: true, Ready: ready}}
+		}
+		return status
 	}, Shutdown: func() {
 		m.running = false
 		go func() {
@@ -125,34 +132,34 @@ func TestManagedUpAndDownLifecycle(t *testing.T) {
 		t.Fatalf("manager after up = %#v", manager)
 	}
 	text := output.String()
-	for _, expected := range []string{"Installed managed service definition", "Started managed service backend", "Managed runtime ready", "Managed service installed", "Server started", "OpenAI Secure MCP Tunnel", "View logs", "cm logs -f", "Stop service", "cm down", "session", "pid"} {
+	for _, expected := range []string{"Installed managed service definition", "Started managed service backend", "Managed runtime ready", "Server — running", "service", "runtime", "backend", "config", "mcp http", "Actions", "Logs", "cm logs -f", "Stop", "cm down"} {
 		if !strings.Contains(text, expected) {
 			t.Fatalf("up output missing %q: %s", expected, text)
 		}
 	}
 	for _, expected := range []string{
-		"│  ✓ Server started",
-		"│  │  scope — user",
+		"│  ✓ Server — running",
+		"│  │  service — " + spec.ID,
+		"│  │  backend — " + managedBackendLabel(manager, spec) + " · user",
 		"│  │  config — " + root,
-		"│  · OpenAI Secure MCP Tunnel — disabled",
 		"│  ▸ Actions",
-		"│  │  View logs — cm logs -f",
-		"│  │  Stop service — cm down",
+		"│  │  Logs — cm logs -f",
+		"│  │  Stop — cm down",
 	} {
 		if !strings.Contains(text, expected) {
 			t.Fatalf("up output hierarchy missing %q: %s", expected, text)
 		}
 	}
-	for _, unexpected := range []string{"│  ◆ scope —", "│  ◆ config —", "│  ◆ View logs —", "│  ◆ Stop service —"} {
+	for _, unexpected := range []string{"Managed service installed", "Server started", "│  ◆ config —", "│  ◆ Logs —", "│  ◆ Stop —"} {
 		if strings.Contains(text, unexpected) {
-			t.Fatalf("up output still renders detail as peer node %q: %s", unexpected, text)
+			t.Fatalf("up output has obsolete result %q: %s", unexpected, text)
 		}
 	}
 	output.Reset()
 	if err := runManagedUp(cmd, spec, manager); err != nil {
 		t.Fatal(err)
 	}
-	if manager.installs != 1 || manager.starts != 1 || !strings.Contains(output.String(), "Managed service already running") {
+	if manager.installs != 1 || manager.starts != 1 || !strings.Contains(output.String(), "Server — running") {
 		t.Fatalf("idempotent up failed: installs=%d starts=%d output=%q", manager.installs, manager.starts, output.String())
 	}
 	output.Reset()
@@ -173,6 +180,48 @@ func TestManagedUpAndDownLifecycle(t *testing.T) {
 	for _, expected := range []string{"Stopped managed runtime", "Stopped managed service backend", "Removed managed service definition", "Server stopped", "Managed service removed", "config preserved", "logs preserved"} {
 		if !strings.Contains(output.String(), expected) {
 			t.Fatalf("down output missing %q: %s", expected, output.String())
+		}
+	}
+}
+
+func TestManagedUpWaitsForTelegramAndTunnelAndStreamsReadiness(t *testing.T) {
+	defer configformat.SetRootPath("")
+	root := filepath.Join(t.TempDir(), "config")
+	if err := configformat.SetRootPath(root); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.Admin.Auth.Enabled = false, false
+	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	spec := managed.Spec{ID: managed.ID(root, managed.ScopeUser), Scope: managed.ScopeUser, ConfigRoot: root, Binary: "/fake/cm", Account: managed.Account{Username: "mew", HomeDir: t.TempDir()}}
+	ready := &atomic.Bool{}
+	manager := &fakeServiceManager{readiness: ready}
+	var output bytes.Buffer
+	rootCmd := &cobra.Command{Use: "cm"}
+	cmd := &cobra.Command{Use: "up"}
+	rootCmd.AddCommand(cmd)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd.SetContext(ctx)
+	cmd.SetOut(presentation.WrapWriter(&output, presentation.Capabilities{Width: 100, Unicode: true, Color: false, Interactive: true}))
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		ready.Store(true)
+	}()
+	started := time.Now()
+	if err := runManagedUp(cmd, spec, manager); err != nil {
+		t.Fatal(err)
+	}
+	defer manager.control.Close()
+	if time.Since(started) < 100*time.Millisecond {
+		t.Fatal("up returned before Telegram and tunnel were ready")
+	}
+	for _, expected := range []string{"Telegram — ready", "OpenAI Secure MCP Tunnel — ready", "Server — running"} {
+		if !strings.Contains(output.String(), expected) {
+			t.Fatalf("up output missing %q: %s", expected, output.String())
 		}
 	}
 }
