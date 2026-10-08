@@ -40,13 +40,22 @@ export class DesktopRuntimeTransport implements RuntimeOperationTransport {
     input: RuntimeOperationInput<K>,
     options?: { confirmed?: boolean }
   ) {
-    if (!this.binding?.targetId || this.binding.generation === undefined ||
-      !this.binding.runId) {
-      return Promise.reject(new Error("Desktop runtime session is not bound; refresh the view"))
+    if (
+      !this.binding?.targetId ||
+      this.binding.generation === undefined ||
+      !this.binding.runId
+    ) {
+      return Promise.reject(
+        new Error("Desktop runtime session is not bound; refresh the view")
+      )
     }
     return this.invokeOperation(
-      operation, input, options?.confirmed ?? false,
-      this.binding.targetId, this.binding.generation, this.binding.runId
+      operation,
+      input,
+      options?.confirmed ?? false,
+      this.binding.targetId,
+      this.binding.generation,
+      this.binding.runId
     )
   }
 }

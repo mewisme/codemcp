@@ -71,20 +71,16 @@ export function DesktopRuntimeOperatorPage({
   const connected = phase === "connected" && target?.active === true
   const managed = Boolean(target?.managed && !target.ownership_conflict)
   const canRestart =
-    managed &&
-    target?.lifecycle_operations.includes("runtime.restart")
+    managed && target?.lifecycle_operations.includes("runtime.restart")
   const canStop =
-    managed &&
-    target?.lifecycle_operations.includes("runtime.down")
+    managed && target?.lifecycle_operations.includes("runtime.down")
   const canStart = Boolean(
     target &&
     !target.running &&
     target.lifecycle_operations.includes("runtime.up") &&
     !target.ownership_conflict
   )
-  const canRetry =
-    target?.recovery === "retry" ||
-    target?.recovery === "wait"
+  const canRetry = target?.recovery === "retry" || target?.recovery === "wait"
 
   async function targetStillSelected(id: string) {
     const latest = await readRuntimeTargets()
@@ -151,7 +147,8 @@ export function DesktopRuntimeOperatorPage({
   async function confirmAction() {
     const selected = action
     setAction(null)
-    if (!target || !selected || busy || (selected === "update" && !connected)) return
+    if (!target || !selected || busy || (selected === "update" && !connected))
+      return
     setBusy(true)
     setError("")
     try {

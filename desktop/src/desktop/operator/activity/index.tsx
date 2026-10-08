@@ -31,7 +31,12 @@ import {
   invokeDesktopRuntimeOperation,
   readDesktopOperatorState,
 } from "@/desktop/native"
-import { parseActivityHistory, shouldReconcileStream, streamRecoveryNotice, type ActivityEvent } from "./model"
+import {
+  parseActivityHistory,
+  shouldReconcileStream,
+  streamRecoveryNotice,
+  type ActivityEvent,
+} from "./model"
 
 export interface DesktopActivityPageProps {
   targetId?: string
@@ -163,7 +168,12 @@ export function DesktopActivityPage({
   const [gapNotice, setGapNotice] = useState("")
   const [revision, setRevision] = useState(0)
   const generation = useRef(0)
-  const lastStreamRef = useRef({ sequence: 0, gapCount: 0, synchronized: false, historyPending: false })
+  const lastStreamRef = useRef({
+    sequence: 0,
+    gapCount: 0,
+    synchronized: false,
+    historyPending: false,
+  })
   const active = Boolean(
     targetId &&
     connection.phase === "connected" &&
@@ -253,7 +263,8 @@ export function DesktopActivityPage({
           generation.current !== current ||
           state.target_id !== targetId ||
           state.run_id !== connection.run_id ||
-          (switchGeneration !== undefined && state.connection_generation !== switchGeneration) ||
+          (switchGeneration !== undefined &&
+            state.connection_generation !== switchGeneration) ||
           !state.connected
         )
           return
@@ -272,7 +283,9 @@ export function DesktopActivityPage({
           }
           setGapNotice(streamRecoveryNotice(logStream, previous, historyLoaded))
         } else {
-          setGapNotice(streamRecoveryNotice(logStream, previous, !previous.historyPending))
+          setGapNotice(
+            streamRecoveryNotice(logStream, previous, !previous.historyPending)
+          )
         }
       } catch {
         // Native stream state is optional during short disconnects; history
@@ -287,7 +300,14 @@ export function DesktopActivityPage({
       stopped = true
       window.clearInterval(interval)
     }
-  }, [active, connection.run_id, readOperator, refresh, targetId, switchGeneration])
+  }, [
+    active,
+    connection.run_id,
+    readOperator,
+    refresh,
+    targetId,
+    switchGeneration,
+  ])
 
   async function loadMore() {
     if (events.length > visibleLimit) {
@@ -428,7 +448,7 @@ export function DesktopActivityPage({
                   </ItemGroup>
                 </ScrollArea>
               ) : null}
-              {(more || events.length > visibleLimit) ? (
+              {more || events.length > visibleLimit ? (
                 <Button
                   variant="outline"
                   size="sm"

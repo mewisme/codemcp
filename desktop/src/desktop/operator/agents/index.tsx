@@ -45,6 +45,7 @@ import {
 export interface DesktopAgentsPageProps {
   agents?: readonly DesktopAgentSnapshot[]
   workspaceId?: string
+  focusId?: string
   targetId?: string
   generation?: number
   runId?: string
@@ -62,6 +63,7 @@ function errorText(value: unknown) {
 export function DesktopAgentsPage({
   agents: provided,
   workspaceId,
+  focusId,
   targetId,
   generation,
   runId,
@@ -89,7 +91,10 @@ export function DesktopAgentsPage({
       if (!targetId || !connected || provided) return
       setLoading(true)
       try {
-        const rows = await listOperatorAgents(targetId, workspaceId, { generation, runId })
+        const rows = await listOperatorAgents(targetId, workspaceId, {
+          generation,
+          runId,
+        })
         if (epoch.current !== current) return
         setAgents(rows)
         setError("")
@@ -120,6 +125,30 @@ export function DesktopAgentsPage({
     }
   }, [active, provided, refresh, refreshCount])
 
+  useEffect(() => {
+    if (!active || !focusId || selected?.id === focusId) return
+    const agent = (provided ?? agents).find(
+      (item) =>
+        item.id === focusId &&
+        (!workspaceId || item.workspace_id === workspaceId)
+    )
+    if (agent) {
+      // Opening details is a canonical Go read, never an agent mutation.
+      void showDetails(agent)
+    }
+    // Only react to a resolved, Go-owned row and a new deep-link destination.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    focusId,
+    agents,
+    provided,
+    active,
+    workspaceId,
+    targetId,
+    generation,
+    runId,
+  ])
+
   async function showDetails(agent: OperatorAgent) {
     if (!targetId || !connected) return
     setSelected(agent)
@@ -128,7 +157,10 @@ export function DesktopAgentsPage({
     setMessage("")
     const current = epoch.current
     try {
-      const result = await getOperatorAgent(targetId, agent.id, { generation, runId })
+      const result = await getOperatorAgent(targetId, agent.id, {
+        generation,
+        runId,
+      })
       if (epoch.current === current) setDetails(result)
     } catch (cause) {
       if (epoch.current === current) setError(errorText(cause))
@@ -142,7 +174,10 @@ export function DesktopAgentsPage({
     setSending(true)
     const current = epoch.current
     try {
-      await sendOperatorAgent(targetId, selected.id, message, { generation, runId })
+      await sendOperatorAgent(targetId, selected.id, message, {
+        generation,
+        runId,
+      })
       if (epoch.current !== current) return
       setMessage("")
       setDetails(null)
@@ -269,7 +304,11 @@ export function DesktopAgentsPage({
         ))}
       </ItemGroup>
       {filtered.length > visibleLimit ? (
-        <Button size="sm" variant="outline" onClick={() => setVisibleLimit((value) => Math.min(value + 100, 500))}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setVisibleLimit((value) => Math.min(value + 100, 500))}
+        >
           Show more agents ({filtered.length - visibleLimit} remaining)
         </Button>
       ) : null}

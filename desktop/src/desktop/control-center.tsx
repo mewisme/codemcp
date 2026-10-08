@@ -31,6 +31,7 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom"
+import { listen } from "@tauri-apps/api/event"
 
 import { useTheme } from "@/components/layout/theme-provider"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -95,8 +96,10 @@ import { DesktopApprovalsPage } from "./operator/approvals"
 import { DesktopRuntimeOperatorPage } from "./operator/runtime"
 import { DesktopOperationBrowser } from "./operator/catalog"
 import { DesktopRuntimeClient } from "./runtime-client"
+import { DesktopLauncherSettings } from "./lifecycle/settings"
 import { desktopRecovery } from "./recovery"
 import { DesktopAppIcon } from "./app-icon"
+import { takeDesktopNavigation, type DesktopNavigationIntent } from "./native"
 import {
   isDesktopRoute,
   type DesktopRoutePath,
@@ -172,6 +175,8 @@ function DesktopControlCenterShell({
 
   const runtime = useDesktopRuntimeShell(setupClient)
   const operatorTarget = runtime.activeTarget?.target_id ?? ""
+  const { selectTarget, targets, snapshot } = runtime
+  const activeTargetId = snapshot?.active_target_id
   const operatorConnection = runtime.snapshot?.connection ?? {
     phase: "disconnected" as const,
     control_connected: false,
@@ -179,16 +184,26 @@ function DesktopControlCenterShell({
     reconnect_attempt: 0,
     runtime_replacements: 0,
   }
-  const operatorKey = [operatorTarget, operatorConnection.run_id, runtime.snapshot?.switch_generation].join(":")
+  const operatorKey = [
+    operatorTarget,
+    operatorConnection.run_id,
+    runtime.snapshot?.switch_generation,
+  ].join(":")
   const boundRuntimeClient = useMemo(
-    () => runtimeClient instanceof DesktopRuntimeClient
-      ? runtimeClient.withBinding({
-          targetId: operatorTarget,
-          generation: runtime.snapshot?.switch_generation,
-          runId: operatorConnection.run_id ?? undefined,
-        })
-      : runtimeClient,
-    [runtimeClient, operatorTarget, runtime.snapshot?.switch_generation, operatorConnection.run_id]
+    () =>
+      runtimeClient instanceof DesktopRuntimeClient
+        ? runtimeClient.withBinding({
+            targetId: operatorTarget,
+            generation: runtime.snapshot?.switch_generation,
+            runId: operatorConnection.run_id ?? undefined,
+          })
+        : runtimeClient,
+    [
+      runtimeClient,
+      operatorTarget,
+      runtime.snapshot?.switch_generation,
+      operatorConnection.run_id,
+    ]
   )
 
   useEffect(() => {
@@ -225,6 +240,47 @@ function DesktopControlCenterShell({
     },
     [navigate]
   )
+
+  useEffect(() => {
+    let disposed = false
+    let unlisten: (() => void) | undefined
+    const navigateIntent = async (intent: DesktopNavigationIntent) => {
+      if (disposed || !isDesktopRoute(intent.route)) return
+      if (intent.target_id && intent.target_id !== activeTargetId) {
+        // Native Rust revalidates target identity before the switch. Do not
+        // navigate to a resource in a different runtime after a failed switch.
+        if (!targets.some((target) => target.target_id === intent.target_id))
+          return
+        if (!(await selectTarget(intent.target_id))) return
+      }
+      if (disposed) return
+      const params = new URLSearchParams()
+      if (intent.workspace_id) params.set("workspace_id", intent.workspace_id)
+      if (intent.resource_id) params.set("resource_id", intent.resource_id)
+      navigate(intent.route + (params.size ? `?${params}` : ""))
+    }
+    void listen<DesktopNavigationIntent>("desktop:navigate", (event) => {
+      void navigateIntent(event.payload)
+    })
+      .then((close) => {
+        if (disposed) close()
+        else unlisten = close
+      })
+      .catch(() => {})
+    void takeDesktopNavigation()
+      .then((intent) => {
+        if (intent) void navigateIntent(intent)
+      })
+      .catch(() => {})
+    return () => {
+      disposed = true
+      unlisten?.()
+    }
+  }, [navigate, selectTarget, activeTargetId, targets])
+
+  const deepLinkParams = new URLSearchParams(location.search)
+  const deepLinkWorkspace = deepLinkParams.get("workspace_id") ?? undefined
+  const deepLinkResource = deepLinkParams.get("resource_id") ?? undefined
 
   return (
     <TooltipProvider>
@@ -311,7 +367,11 @@ function DesktopControlCenterShell({
               <ShellStateNotice
                 phase={runtime.phase}
                 error={runtime.error}
-                target={runtime.targets.find((item) => item.target_id === runtime.selectedTargetId) ?? null}
+                target={
+                  runtime.targets.find(
+                    (item) => item.target_id === runtime.selectedTargetId
+                  ) ?? null
+                }
                 connection={operatorConnection}
                 onRefresh={() => void runtime.refresh()}
                 onNavigate={go}
@@ -366,10 +426,17 @@ function DesktopControlCenterShell({
                 />
                 <Route
                   path="/agents"
-                  element={<DesktopAgentsPage key={operatorKey} targetId={operatorTarget}
-                    generation={runtime.snapshot?.switch_generation}
-                    runId={operatorConnection.run_id ?? undefined}
-                    connected={runtime.phase === "connected"} />}
+                  element={
+                    <DesktopAgentsPage
+                      key={operatorKey}
+                      targetId={operatorTarget}
+                      workspaceId={deepLinkWorkspace}
+                      focusId={deepLinkResource}
+                      generation={runtime.snapshot?.switch_generation}
+                      runId={operatorConnection.run_id ?? undefined}
+                      connected={runtime.phase === "connected"}
+                    />
+                  }
                 />
                 <Route
                   path="/connections"
@@ -383,35 +450,65 @@ function DesktopControlCenterShell({
                 />
                 <Route
                   path="/activity"
-                  element={<DesktopActivityPage key={operatorKey} targetId={operatorTarget}
-                    switchGeneration={runtime.snapshot?.switch_generation}
-                    connection={operatorConnection} />}
+                  element={
+                    <DesktopActivityPage
+                      key={operatorKey}
+                      targetId={operatorTarget}
+                      workspaceId={deepLinkWorkspace}
+                      switchGeneration={runtime.snapshot?.switch_generation}
+                      connection={operatorConnection}
+                    />
+                  }
                 />
                 <Route
                   path="/approvals"
-                  element={<DesktopApprovalsPage key={operatorKey} targetId={operatorTarget}
-                    connected={runtime.phase === "connected"}
-                    generation={runtime.snapshot?.switch_generation}
-                    runId={operatorConnection.run_id ?? undefined}
-                    switchGeneration={runtime.snapshot?.switch_generation ?? 0} />}
+                  element={
+                    <DesktopApprovalsPage
+                      key={operatorKey}
+                      targetId={operatorTarget}
+                      workspaceId={deepLinkWorkspace}
+                      focusId={deepLinkResource}
+                      connected={runtime.phase === "connected"}
+                      generation={runtime.snapshot?.switch_generation}
+                      runId={operatorConnection.run_id ?? undefined}
+                      switchGeneration={
+                        runtime.snapshot?.switch_generation ?? 0
+                      }
+                    />
+                  }
                 />
                 <Route
                   path="/runtime"
-                  element={<DesktopRuntimeOperatorPage target={runtime.activeTarget}
-                    phase={runtime.phase} onRefresh={runtime.refresh}
-                    generation={runtime.snapshot?.switch_generation}
-                    runId={operatorConnection.run_id ?? undefined} />}
+                  element={
+                    <DesktopRuntimeOperatorPage
+                      target={runtime.activeTarget}
+                      phase={runtime.phase}
+                      onRefresh={runtime.refresh}
+                      generation={runtime.snapshot?.switch_generation}
+                      runId={operatorConnection.run_id ?? undefined}
+                    />
+                  }
                 />
                 <Route
                   path="/advanced"
-                  element={<DesktopOperationBrowser key={operatorKey} targetId={operatorTarget}
-                    generation={runtime.snapshot?.switch_generation}
-                    runId={operatorConnection.run_id ?? undefined}
-                    connected={runtime.phase === "connected"} />}
+                  element={
+                    <DesktopOperationBrowser
+                      key={operatorKey}
+                      targetId={operatorTarget}
+                      generation={runtime.snapshot?.switch_generation}
+                      runId={operatorConnection.run_id ?? undefined}
+                      connected={runtime.phase === "connected"}
+                    />
+                  }
                 />
                 <Route
                   path="/settings"
-                  element={<DesktopSetupDashboard client={setupClient} />}
+                  element={
+                    <div className="flex flex-col gap-4">
+                      <DesktopLauncherSettings />
+                      <DesktopSetupDashboard client={setupClient} />
+                    </div>
+                  }
                 />
                 <Route path="*" element={<Navigate replace to="/home" />} />
               </Routes>
@@ -650,17 +747,30 @@ function ShellStateNotice({
   if (!recovery) return null
 
   return (
-    <Alert
-      variant={recovery.severity}
-      className="mb-4"
-    >
+    <Alert variant={recovery.severity} className="mb-4">
       <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
         <span>{recovery.message}</span>
-        {recovery.action ? <Button size="sm" variant="outline"
-          onClick={recovery.action === "refresh" ? onRefresh : () => onNavigate(recovery.action === "settings" ? "/settings" : "/runtime")}>
-          {recovery.action === "refresh" ? <RefreshCw /> : <Settings2 />}
-          {recovery.action === "settings" ? "Open setup" : recovery.action === "runtime" ? "Runtime details" : "Retry"}
-        </Button> : null}
+        {recovery.action ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={
+              recovery.action === "refresh"
+                ? onRefresh
+                : () =>
+                    onNavigate(
+                      recovery.action === "settings" ? "/settings" : "/runtime"
+                    )
+            }
+          >
+            {recovery.action === "refresh" ? <RefreshCw /> : <Settings2 />}
+            {recovery.action === "settings"
+              ? "Open setup"
+              : recovery.action === "runtime"
+                ? "Runtime details"
+                : "Retry"}
+          </Button>
+        ) : null}
       </AlertDescription>
     </Alert>
   )

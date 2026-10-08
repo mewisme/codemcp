@@ -269,7 +269,12 @@ function TargetOpenAIWorkspace({
     async (agentId: string) => {
       // The projected native stream is authoritative for the active run.
       // Never allow an unbound WebView action to target a replacement runtime.
-      if (!data?.run_id || data.target_id !== targetId || !connected || !data.synchronized) {
+      if (
+        !data?.run_id ||
+        data.target_id !== targetId ||
+        !connected ||
+        !data.synchronized
+      ) {
         setActionError("Runtime session changed; refresh the OpenAI workspace.")
         return
       }

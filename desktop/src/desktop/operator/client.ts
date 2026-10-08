@@ -32,12 +32,18 @@ function list<T>(
   })
 }
 
-export async function listOperatorAgents(targetId: string, workspaceId = "", binding?: OperatorBinding) {
+export async function listOperatorAgents(
+  targetId: string,
+  workspaceId = "",
+  binding?: OperatorBinding
+) {
   const result = await invokeDesktopRuntimeOperation<unknown>(
     "managed-agent.list",
     workspaceId ? { workspace_id: workspaceId } : {},
     false,
-    targetId, binding?.generation, binding?.runId
+    targetId,
+    binding?.generation,
+    binding?.runId
   )
   // Avoid projecting result contents from the backend list into the
   // overview; explicit detail requires a canonical get operation.
@@ -78,13 +84,19 @@ export async function listOperatorAgents(targetId: string, workspaceId = "", bin
   )
 }
 
-export async function getOperatorAgent(targetId: string, agentId: string, binding?: OperatorBinding) {
+export async function getOperatorAgent(
+  targetId: string,
+  agentId: string,
+  binding?: OperatorBinding
+) {
   return object(
     await invokeDesktopRuntimeOperation<unknown>(
       "managed-agent.get",
       { agent_id: agentId },
       false,
-      targetId, binding?.generation, binding?.runId
+      targetId,
+      binding?.generation,
+      binding?.runId
     )
   )
 }
@@ -100,25 +112,38 @@ export async function sendOperatorAgent(
     "managed-agent.send",
     { agent_id: agentId, message: message.trim() },
     false,
-    targetId, binding?.generation, binding?.runId
+    targetId,
+    binding?.generation,
+    binding?.runId
   )
 }
 
-export async function cancelOperatorAgent(targetId: string, agentId: string, binding?: OperatorBinding) {
+export async function cancelOperatorAgent(
+  targetId: string,
+  agentId: string,
+  binding?: OperatorBinding
+) {
   return invokeDesktopRuntimeOperation<unknown>(
     "managed-agent.cancel",
     { agent_id: agentId },
     false,
-    targetId, binding?.generation, binding?.runId
+    targetId,
+    binding?.generation,
+    binding?.runId
   )
 }
 
-export async function listOperatorRequests(targetId: string, binding?: OperatorBinding) {
+export async function listOperatorRequests(
+  targetId: string,
+  binding?: OperatorBinding
+) {
   const result = await invokeDesktopRuntimeOperation<unknown>(
     "request.list",
     {},
     false,
-    targetId, binding?.generation, binding?.runId
+    targetId,
+    binding?.generation,
+    binding?.runId
   )
   return list<ApprovalRequest>(
     result,
@@ -159,12 +184,18 @@ export async function listOperatorRequests(targetId: string, binding?: OperatorB
   )
 }
 
-export function viewOperatorRequest(targetId: string, id: string, binding?: OperatorBinding) {
+export function viewOperatorRequest(
+  targetId: string,
+  id: string,
+  binding?: OperatorBinding
+) {
   return invokeDesktopRuntimeOperation<ApprovalRequest>(
     "request.view",
     { ID: id },
     false,
-    targetId, binding?.generation, binding?.runId
+    targetId,
+    binding?.generation,
+    binding?.runId
   )
 }
 
@@ -179,7 +210,9 @@ export function resolveOperatorRequest(
     decision === "approve" ? "request.approve" : "request.deny",
     { ID: id, Reason: reason, AllowSimilar: false },
     true,
-    targetId, binding?.generation, binding?.runId
+    targetId,
+    binding?.generation,
+    binding?.runId
   )
 }
 
@@ -193,15 +226,23 @@ export function revokeOperatorGrant(
     "request.grant.revoke",
     { id, workspace_id: workspaceId },
     true,
-    targetId, binding?.generation, binding?.runId
+    targetId,
+    binding?.generation,
+    binding?.runId
   )
 }
 
-export function listOperatorGrants(targetId: string, workspaceId = "", binding?: OperatorBinding) {
+export function listOperatorGrants(
+  targetId: string,
+  workspaceId = "",
+  binding?: OperatorBinding
+) {
   return invokeDesktopRuntimeOperation<ApprovalRequest[]>(
     "request.grant.list",
     { workspace_id: workspaceId },
     false,
-    targetId, binding?.generation, binding?.runId
+    targetId,
+    binding?.generation,
+    binding?.runId
   )
 }

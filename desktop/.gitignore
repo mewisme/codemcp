@@ -24,3 +24,5 @@ src-tauri/gen
 *.njsproj
 *.sln
 *.sw?
+
+!/src/desktop/operator/logs

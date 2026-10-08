@@ -22,13 +22,45 @@ describe("Desktop recovery presentations", () => {
     expect(desktopRecovery("connected", "", target, connection)).toBeNull()
   })
   it("routes missing runtime setup to Settings and incompatible protocol to Runtime", () => {
-    expect(desktopRecovery("disconnected", "", { ...target, recovery: "setup_required" }, connection)?.action).toBe("settings")
-    expect(desktopRecovery("degraded", "", { ...target, state: "incompatible" }, connection)?.action).toBe("runtime")
-    expect(desktopRecovery("reconnecting", "", target, { ...connection, reason: "incompatible_protocol" })?.message).toContain("incompatible")
+    expect(
+      desktopRecovery(
+        "disconnected",
+        "",
+        { ...target, recovery: "setup_required" },
+        connection
+      )?.action
+    ).toBe("settings")
+    expect(
+      desktopRecovery(
+        "degraded",
+        "",
+        { ...target, state: "incompatible" },
+        connection
+      )?.action
+    ).toBe("runtime")
+    expect(
+      desktopRecovery("reconnecting", "", target, {
+        ...connection,
+        reason: "incompatible_protocol",
+      })?.message
+    ).toContain("incompatible")
   })
   it("distinguishes native host degradation and runtime replacement from a healthy session", () => {
-    expect(desktopRecovery("degraded", "", { ...target, degraded: true }, connection)?.message).toContain("native host")
-    expect(desktopRecovery("reconnecting", "", target, { ...connection, reason: "runtime_replaced" })?.message).toContain("replaced")
-    expect(desktopRecovery("reconnecting", "", target, { ...connection, reason: "authentication_rejected" })?.action).toBe("refresh")
+    expect(
+      desktopRecovery("degraded", "", { ...target, degraded: true }, connection)
+        ?.message
+    ).toContain("native host")
+    expect(
+      desktopRecovery("reconnecting", "", target, {
+        ...connection,
+        reason: "runtime_replaced",
+      })?.message
+    ).toContain("replaced")
+    expect(
+      desktopRecovery("reconnecting", "", target, {
+        ...connection,
+        reason: "authentication_rejected",
+      })?.action
+    ).toBe("refresh")
   })
 })

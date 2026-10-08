@@ -15,6 +15,13 @@
       "capabilities": ["main-shell"]
     }
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["codemcp"]
+      }
+    }
+  },
   "bundle": {
     "active": false
   }

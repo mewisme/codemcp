@@ -1,5 +1,39 @@
 import { invoke } from "@tauri-apps/api/core"
 
+export interface DesktopNavigationIntent {
+  route:
+    | "/home"
+    | "/runtime"
+    | "/agents"
+    | "/approvals"
+    | "/workspaces"
+    | "/activity"
+    | "/settings"
+  target_id?: string
+  workspace_id?: string
+  resource_id?: string
+}
+
+export function takeDesktopNavigation() {
+  return invoke<DesktopNavigationIntent | null>("desktop_take_navigation")
+}
+
+export function launcherStartupEnabled() {
+  return invoke<boolean>("desktop_startup_enabled")
+}
+
+export function setLauncherStartup(enabled: boolean) {
+  return invoke<boolean>("desktop_set_startup", { enabled })
+}
+
+export function hideDesktop() {
+  return invoke<void>("desktop_hide")
+}
+
+export function quitDesktop() {
+  return invoke<void>("desktop_quit")
+}
+
 export type DesktopConnectionPhase =
   | "disconnected"
   | "connecting"
@@ -190,7 +224,10 @@ export interface DesktopOperationCatalogPage {
 }
 
 export function readDesktopOperationCatalog(
-  targetId: string, offset = 0, expectedGeneration?: number, expectedRunId?: string
+  targetId: string,
+  offset = 0,
+  expectedGeneration?: number,
+  expectedRunId?: string
 ) {
   return invoke<DesktopOperationCatalogPage>("desktop_operation_catalog", {
     expected_target_id: targetId,
@@ -251,7 +288,10 @@ export function retryRuntimeTarget(targetId: string) {
   })
 }
 
-export function manageRuntimeTarget(targetId: string, action: "down" | "restart") {
+export function manageRuntimeTarget(
+  targetId: string,
+  action: "down" | "restart"
+) {
   return invoke<RuntimeTargetView>("desktop_runtime_lifecycle", {
     expected_target_id: targetId,
     action,

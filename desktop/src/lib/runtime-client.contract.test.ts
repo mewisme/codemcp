@@ -229,9 +229,9 @@ describe("RuntimeClient cross-adapter contract", () => {
       runId: "run_first",
     })
     await bound.workspaces()
-    expect(calls).toEqual([[
-      "workspace.list", undefined, false, "target_first", 9, "run_first",
-    ]])
+    expect(calls).toEqual([
+      ["workspace.list", undefined, false, "target_first", 9, "run_first"],
+    ])
 
     // Captured shared views cannot silently switch to a newer runtime.
     const replacement = unbound.withBinding({
@@ -242,10 +242,20 @@ describe("RuntimeClient cross-adapter contract", () => {
     await replacement.workspaces()
     await bound.workspaces()
     expect(calls[1]).toEqual([
-      "workspace.list", undefined, false, "target_second", 10, "run_second",
+      "workspace.list",
+      undefined,
+      false,
+      "target_second",
+      10,
+      "run_second",
     ])
     expect(calls[2]).toEqual([
-      "workspace.list", undefined, false, "target_first", 9, "run_first",
+      "workspace.list",
+      undefined,
+      false,
+      "target_first",
+      9,
+      "run_first",
     ])
   })
 })

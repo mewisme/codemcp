@@ -39,16 +39,21 @@ export function shouldReconcileStream(
   stream: StreamRecoveryState,
   previous: StreamReconciliationCursor
 ) {
-  return stream.latest_sequence > previous.sequence ||
+  return (
+    stream.latest_sequence > previous.sequence ||
     stream.gap_count > previous.gapCount ||
     (stream.synchronized && !previous.synchronized) ||
     (stream.synchronized && previous.historyPending)
+  )
 }
 
 // A history read does not resolve a stream gap by itself. The runtime must
 // also report an authoritative synchronized snapshot before clearing the
 // visible recovery state.
-export function streamRecoveryComplete(stream: StreamRecoveryState, historyLoaded: boolean) {
+export function streamRecoveryComplete(
+  stream: StreamRecoveryState,
+  historyLoaded: boolean
+) {
   return historyLoaded && stream.synchronized && !stream.resync_required
 }
 
@@ -58,10 +63,14 @@ export function streamRecoveryNotice(
   historyLoaded: boolean
 ) {
   if (streamRecoveryComplete(stream, historyLoaded)) return ""
-  if (stream.resync_required) return "Stream overflow: waiting for an authoritative resync."
-  if (stream.gap_count > previous.gapCount ||
+  if (stream.resync_required)
+    return "Stream overflow: waiting for an authoritative resync."
+  if (
+    stream.gap_count > previous.gapCount ||
     (stream.gap_count > 0 && !stream.synchronized) ||
-    previous.historyPending || !historyLoaded) {
+    previous.historyPending ||
+    !historyLoaded
+  ) {
     return "Stream gap detected; log history is being reconciled."
   }
   return ""
@@ -70,26 +79,39 @@ export function streamRecoveryNotice(
 const LIMIT = 100
 
 export function parseActivityHistory(value: unknown): ActivityHistory {
-  if (!value || typeof value !== "object") throw new Error("Invalid logs response")
+  if (!value || typeof value !== "object")
+    throw new Error("Invalid logs response")
   const record = value as Record<string, unknown>
-  if (!Array.isArray(record.events) || record.events.length > LIMIT) throw new Error("Invalid logs batch")
+  if (!Array.isArray(record.events) || record.events.length > LIMIT)
+    throw new Error("Invalid logs batch")
   const events = record.events.map((item) => {
     if (!item || typeof item !== "object") throw new Error("Invalid log event")
     const event = item as Record<string, unknown>
-    if (event.version !== 1 || typeof event.time !== "string" ||
-      typeof event.message !== "string" || typeof event.event !== "string" ||
-      typeof event.level !== "string" || typeof event.kind !== "string") {
+    if (
+      event.version !== 1 ||
+      typeof event.time !== "string" ||
+      typeof event.message !== "string" ||
+      typeof event.event !== "string" ||
+      typeof event.level !== "string" ||
+      typeof event.kind !== "string"
+    ) {
       throw new Error("Unsupported log event schema")
     }
     return item as ActivityEvent
   })
-  if (record.next_cursor !== undefined && (typeof record.next_cursor !== "string" || record.next_cursor.length > 4096)) {
+  if (
+    record.next_cursor !== undefined &&
+    (typeof record.next_cursor !== "string" || record.next_cursor.length > 4096)
+  ) {
     throw new Error("Invalid log cursor")
   }
   return {
     events,
     has_more: record.has_more === true,
     next_cursor: record.next_cursor as string | undefined,
-    oversized_omitted: typeof record.oversized_omitted === "number" ? record.oversized_omitted : 0,
+    oversized_omitted:
+      typeof record.oversized_omitted === "number"
+        ? record.oversized_omitted
+        : 0,
   }
 }

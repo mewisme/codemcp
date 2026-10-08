@@ -1,4 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
+use tauri::AppHandle;
+use tauri_plugin_notification::{NotificationExt, PermissionState};
 
 use crate::protocol::{ConnectionSnapshot, ConnectionStateStore};
 
@@ -40,6 +42,7 @@ pub struct NativeState {
 
 impl NativeState {
     pub fn new(
+        app: AppHandle,
         surface_adapter: Arc<dyn NativeWebSurfaceAdapter>,
         windows_multiwebview_probe_enabled: bool,
         launcher_state_path: PathBuf,
@@ -55,7 +58,12 @@ impl NativeState {
             profile_ready,
             Arc::new(move |ready| profile_preferences.save_profile_ready(ready)),
         )?;
+        surface_host.set_notification_ready(matches!(
+            app.notification().permission_state(),
+            Ok(PermissionState::Granted)
+        ));
         let runtime_targets = RuntimeTargetManager::production(
+            app,
             preferences,
             connection_state.clone(),
             surface_host.clone(),

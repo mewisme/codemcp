@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 
 import type { DesktopSetupClient } from "./setup/client"
-import { readDesktopConnectionState, type DesktopConnectionPhase, type RuntimeTargetsSnapshot } from "./native"
+import {
+  readDesktopConnectionState,
+  type DesktopConnectionPhase,
+  type RuntimeTargetsSnapshot,
+} from "./native"
 
 export type DesktopShellPhase =
   | "discovering"
@@ -50,7 +54,10 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
         .then((connection) => {
           if (closed) return
           setSnapshot((current) => {
-            if (!current || JSON.stringify(current.connection) === JSON.stringify(connection)) {
+            if (
+              !current ||
+              JSON.stringify(current.connection) === JSON.stringify(connection)
+            ) {
               return current
             }
             return { ...current, connection }

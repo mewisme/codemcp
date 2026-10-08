@@ -471,6 +471,7 @@ pub struct DesktopSurfaceHost {
     adapter: Arc<dyn NativeWebSurfaceAdapter>,
     profile_id: String,
     profile_ready: AtomicBool,
+    notification_ready: AtomicBool,
     persist_profile_ready: Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
     max_surfaces: usize,
     surfaces: Mutex<HashMap<SurfaceKey, SurfaceRecord>>,
@@ -500,6 +501,7 @@ impl DesktopSurfaceHost {
             adapter,
             profile_id,
             profile_ready: AtomicBool::new(profile_ready),
+            notification_ready: AtomicBool::new(false),
             persist_profile_ready,
             max_surfaces: MAX_PRODUCTION_SURFACES,
             surfaces: Mutex::new(HashMap::new()),
@@ -513,7 +515,7 @@ impl DesktopSurfaceHost {
             engine: engine.to_owned(),
             profile_id: self.profile_id.clone(),
             profile_ready: supported && self.profile_ready.load(Ordering::SeqCst),
-            native_notifications: false,
+            native_notifications: self.notification_ready.load(Ordering::SeqCst),
             max_surfaces: if supported { self.max_surfaces } else { 1 },
             surface: SurfaceCapabilities {
                 navigate: supported,
@@ -535,6 +537,10 @@ impl DesktopSurfaceHost {
             host: self.clone(),
             runtime_id,
         }))
+    }
+
+    pub fn set_notification_ready(&self, ready: bool) {
+        self.notification_ready.store(ready, Ordering::SeqCst);
     }
 
     pub fn release_runtime(&self, runtime_id: &str) {

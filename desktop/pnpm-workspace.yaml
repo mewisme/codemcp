@@ -5,5 +5,7 @@ overrides:
   qs: 6.16.0
 
 allowBuilds:
+  '@vgpu/adapter-node': true
   esbuild: true
-  msw: false
+  msw: true
+  webgpu: true

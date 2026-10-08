@@ -8,6 +8,7 @@ use std::{
 };
 
 use serde_json::{json, Map, Value};
+use tauri::AppHandle;
 use tokio::{
     sync::{Mutex, RwLock},
     task::JoinHandle,
@@ -16,6 +17,7 @@ use tokio::{
 
 use crate::native::openai::OpenaiReadModel;
 use crate::native::operator::{OperatorReadModel, OPERATOR_STREAMS};
+use crate::native::notification::NotificationCallbacks;
 use crate::native::websurface::DesktopSurfaceHost;
 use crate::protocol::{
     ConnectionObserver, ConnectionPhase, ConnectionReason, ConnectionSnapshot,
@@ -137,6 +139,7 @@ struct CandidateRuntime {
 }
 
 pub struct RuntimeTargetManager {
+    notification_app: Option<AppHandle>,
     launcher: Arc<dyn RuntimeLauncher>,
     preferences: Arc<LauncherPreferencesStore>,
     connection_state: ConnectionStateStore,
@@ -308,12 +311,14 @@ impl RuntimeTargetManager {
         }))
     }
     pub fn production(
+        notification_app: AppHandle,
         preferences: Arc<LauncherPreferencesStore>,
         connection_state: ConnectionStateStore,
         surface_host: Arc<DesktopSurfaceHost>,
     ) -> Arc<Self> {
         let platform = HostPlatform::current();
         Arc::new(Self {
+            notification_app: Some(notification_app),
             launcher: Arc::new(CommandRuntimeLauncher::production()),
             preferences,
             connection_state,
@@ -683,6 +688,12 @@ impl RuntimeTargetManager {
         let callbacks = self
             .surface_host
             .callback_handler(inspected.runtime_id.clone())?;
+        let callbacks: Arc<dyn crate::protocol::CallbackHandler> =
+            if let Some(app) = &self.notification_app {
+                Arc::new(NotificationCallbacks::new(app.clone(), callbacks, inspected.target_id.clone()))
+            } else {
+                callbacks
+            };
         let candidate_client =
             DesktopProtocolClient::new(provider, callbacks, candidate_observer.clone());
         for name in ["runtime.managed_agents", "runtime.agent_surfaces"] {

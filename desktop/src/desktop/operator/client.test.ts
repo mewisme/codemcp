@@ -25,49 +25,75 @@ describe("Desktop canonical operator target binding", () => {
     expect(invoke).toHaveBeenCalledWith(
       "managed-agent.send",
       { agent_id: "agent_a", message: "continue" },
-      false, "target_a", 7, "run_current"
+      false,
+      "target_a",
+      7,
+      "run_current"
     )
     await cancelOperatorAgent("target_a", "agent_a", binding)
     expect(invoke).toHaveBeenLastCalledWith(
-      "managed-agent.cancel", { agent_id: "agent_a" },
-      false, "target_a", 7, "run_current"
+      "managed-agent.cancel",
+      { agent_id: "agent_a" },
+      false,
+      "target_a",
+      7,
+      "run_current"
     )
-    await expect(sendOperatorAgent("target_a", "agent_a", " ", binding)).rejects.toThrow(
-      "Agent message is required"
-    )
+    await expect(
+      sendOperatorAgent("target_a", "agent_a", " ", binding)
+    ).rejects.toThrow("Agent message is required")
     expect(invoke).toHaveBeenCalledTimes(2)
   })
 
   it("keeps reviewer confirmation on the canonical operation", async () => {
     invoke.mockResolvedValue({})
-    await resolveOperatorRequest("target_a", "request_a", "deny", "not approved", binding)
+    await resolveOperatorRequest(
+      "target_a",
+      "request_a",
+      "deny",
+      "not approved",
+      binding
+    )
     expect(invoke).toHaveBeenCalledWith(
       "request.deny",
       { ID: "request_a", Reason: "not approved", AllowSimilar: false },
-      true, "target_a", 7, "run_current"
+      true,
+      "target_a",
+      7,
+      "run_current"
     )
     await revokeOperatorGrant("target_a", "grant_a", "ws_a", binding)
     expect(invoke).toHaveBeenLastCalledWith(
-      "request.grant.revoke", { id: "grant_a", workspace_id: "ws_a" },
-      true, "target_a", 7, "run_current"
+      "request.grant.revoke",
+      { id: "grant_a", workspace_id: "ws_a" },
+      true,
+      "target_a",
+      7,
+      "run_current"
     )
   })
 
   it("rejects malformed or oversized canonical lists rather than projecting them", async () => {
-    invoke.mockResolvedValueOnce([{ id: "agent_a", workspace_id: "ws_a", state: "running" }])
+    invoke.mockResolvedValueOnce([
+      { id: "agent_a", workspace_id: "ws_a", state: "running" },
+    ])
     const agents = await listOperatorAgents("target_a", "ws_a", binding)
     expect(agents).toHaveLength(1)
     expect(invoke).toHaveBeenLastCalledWith(
-      "managed-agent.list", { workspace_id: "ws_a" },
-      false, "target_a", 7, "run_current"
+      "managed-agent.list",
+      { workspace_id: "ws_a" },
+      false,
+      "target_a",
+      7,
+      "run_current"
     )
     invoke.mockResolvedValueOnce([{ id: "request_a", status: "pending" }])
     await expect(listOperatorRequests("target_a", binding)).rejects.toThrow(
       "Invalid canonical operator row"
     )
     invoke.mockResolvedValueOnce(Array.from({ length: 501 }, () => ({})))
-    await expect(listOperatorAgents("target_a", "ws_a", binding)).rejects.toThrow(
-      "Canonical operator result exceeds the list limit"
-    )
+    await expect(
+      listOperatorAgents("target_a", "ws_a", binding)
+    ).rejects.toThrow("Canonical operator result exceeds the list limit")
   })
 })

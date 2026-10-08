@@ -19,7 +19,11 @@ function connection(target: string, run: string): DesktopConnectionSnapshot {
   }
 }
 
-function operator(stream: Partial<DesktopOperatorStream>, target = "target_a", run = "run_a"): DesktopOperatorState {
+function operator(
+  stream: Partial<DesktopOperatorStream>,
+  target = "target_a",
+  run = "run_a"
+): DesktopOperatorState {
   return {
     target_id: target,
     run_id: run,
@@ -43,67 +47,113 @@ describe("Desktop Activity live recovery", () => {
   it("shows synthetic overflow and clears the banner only after journal and snapshot reconciliation", async () => {
     const overflow = operator({})
     const recovered = operator({ synchronized: true, resync_required: false })
-    const readOperator = vi.fn()
+    const readOperator = vi
+      .fn()
       .mockResolvedValueOnce(overflow)
       .mockResolvedValue(recovered)
     const query = vi.fn().mockResolvedValue({ events: [] })
 
-    render(<DesktopActivityPage
-      targetId="target_a"
-      switchGeneration={1}
-      connection={connection("target_a", "run_a")}
-      query={query}
-      readOperator={readOperator}
-    />)
+    render(
+      <DesktopActivityPage
+        targetId="target_a"
+        switchGeneration={1}
+        connection={connection("target_a", "run_a")}
+        query={query}
+        readOperator={readOperator}
+      />
+    )
 
-    expect(await screen.findByText(/Stream overflow: waiting for an authoritative resync/)).toBeInTheDocument()
-    await waitFor(() => {
-      expect(readOperator).toHaveBeenCalledTimes(2)
-      expect(screen.queryByText(/Stream overflow: waiting/)).not.toBeInTheDocument()
-    }, { timeout: 4500 })
+    expect(
+      await screen.findByText(
+        /Stream overflow: waiting for an authoritative resync/
+      )
+    ).toBeInTheDocument()
+    await waitFor(
+      () => {
+        expect(readOperator).toHaveBeenCalledTimes(2)
+        expect(
+          screen.queryByText(/Stream overflow: waiting/)
+        ).not.toBeInTheDocument()
+      },
+      { timeout: 4500 }
+    )
     // A historical gap count remains one after successful resync, but must not
     // trigger the warning again on the next normal polling iteration.
-    await waitFor(() => expect(readOperator).toHaveBeenCalledTimes(3), { timeout: 4500 })
+    await waitFor(() => expect(readOperator).toHaveBeenCalledTimes(3), {
+      timeout: 4500,
+    })
     expect(screen.queryByText("Stream recovery")).not.toBeInTheDocument()
-    expect(query).toHaveBeenCalledWith(
-      { limit: 100 },
-      "target_a", 1, "run_a"
-    )
+    expect(query).toHaveBeenCalledWith({ limit: 100 }, "target_a", 1, "run_a")
   }, 6500)
 
   it("discards an in-flight journal response from the previous runtime after a switch", async () => {
     let resolveOld!: (value: unknown) => void
-    const oldRequest = new Promise<unknown>((resolve) => { resolveOld = resolve })
+    const oldRequest = new Promise<unknown>((resolve) => {
+      resolveOld = resolve
+    })
     const query = vi.fn((_input: unknown, targetId?: string) =>
       targetId === "target_a"
         ? oldRequest
         : Promise.resolve({
-            events: [{
-              version: 1, sequence: 4, time: "2026-10-08T00:00:00Z",
-              event: "new.runtime", kind: "info", level: "info", message: "new runtime",
-            }],
+            events: [
+              {
+                version: 1,
+                sequence: 4,
+                time: "2026-10-08T00:00:00Z",
+                event: "new.runtime",
+                kind: "info",
+                level: "info",
+                message: "new runtime",
+              },
+            ],
           })
     )
-    const readOperator = vi.fn().mockResolvedValue(operator({
-      synchronized: true, resync_required: false,
-    }, "target_b", "run_b"))
-    const view = render(<DesktopActivityPage
-      targetId="target_a" switchGeneration={1} connection={connection("target_a", "run_a")}
-      query={query} readOperator={readOperator}
-    />)
-    await waitFor(() => expect(query).toHaveBeenCalledWith(
-      { limit: 100 }, "target_a", 1, "run_a"
-    ))
-    view.rerender(<DesktopActivityPage
-      targetId="target_b" switchGeneration={2} connection={connection("target_b", "run_b")}
-      query={query} readOperator={readOperator}
-    />)
+    const readOperator = vi.fn().mockResolvedValue(
+      operator(
+        {
+          synchronized: true,
+          resync_required: false,
+        },
+        "target_b",
+        "run_b"
+      )
+    )
+    const view = render(
+      <DesktopActivityPage
+        targetId="target_a"
+        switchGeneration={1}
+        connection={connection("target_a", "run_a")}
+        query={query}
+        readOperator={readOperator}
+      />
+    )
+    await waitFor(() =>
+      expect(query).toHaveBeenCalledWith({ limit: 100 }, "target_a", 1, "run_a")
+    )
+    view.rerender(
+      <DesktopActivityPage
+        targetId="target_b"
+        switchGeneration={2}
+        connection={connection("target_b", "run_b")}
+        query={query}
+        readOperator={readOperator}
+      />
+    )
     expect(await screen.findByText("new runtime")).toBeInTheDocument()
     await act(async () => {
-      resolveOld({ events: [{
-        version: 1, sequence: 1, time: "2026-10-07T00:00:00Z",
-        event: "old.runtime", kind: "info", level: "info", message: "stale runtime",
-      }] })
+      resolveOld({
+        events: [
+          {
+            version: 1,
+            sequence: 1,
+            time: "2026-10-07T00:00:00Z",
+            event: "old.runtime",
+            kind: "info",
+            level: "info",
+            message: "stale runtime",
+          },
+        ],
+      })
       await oldRequest
     })
     expect(screen.queryByText("stale runtime")).not.toBeInTheDocument()

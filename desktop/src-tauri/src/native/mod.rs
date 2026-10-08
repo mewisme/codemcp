@@ -1,3 +1,6 @@
+pub(crate) mod lifecycle;
+pub(crate) mod navigation;
+mod notification;
 mod openai;
 mod operator;
 mod probe;
@@ -257,6 +260,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     ));
 
     let native_state = NativeState::new(
+        app.handle().clone(),
         surface_adapter.clone(),
         probe_enabled,
         app_data_root.join("launcher-state.json"),
@@ -267,6 +271,12 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     let runtime_targets = native_state.runtime_targets().clone();
     let surface_host = native_state.surface_host().clone();
     app.manage(native_state);
+    app.manage(lifecycle::LauncherLifecycle::default());
+    app.manage(navigation::NavigationQueue::default());
+    navigation::init(app);
+    lifecycle::install_tray(app)?;
+    let close_app = app.handle().clone();
+    window.on_window_event(move |event| lifecycle::handle_window_event(event, &close_app));
     tauri::async_runtime::spawn(async move {
         runtime_targets.attach_selected().await;
     });

@@ -15,7 +15,8 @@ export function desktopRecovery(
   target: RuntimeTargetView | null,
   connection: DesktopConnectionSnapshot
 ): DesktopRecovery | null {
-  if (error) return { message: error, action: "refresh", severity: "destructive" }
+  if (error)
+    return { message: error, action: "refresh", severity: "destructive" }
   if (target?.recovery === "setup_required" || target?.state === "missing") {
     return {
       message: "This runtime requires initial setup before it can be attached.",
@@ -23,24 +24,30 @@ export function desktopRecovery(
       severity: "default",
     }
   }
-  if (target?.recovery === "update_required" || target?.state === "incompatible" ||
-    connection.reason === "incompatible_protocol") {
+  if (
+    target?.recovery === "update_required" ||
+    target?.state === "incompatible" ||
+    connection.reason === "incompatible_protocol"
+  ) {
     return {
-      message: "The selected runtime is incompatible with this Desktop protocol. Check the Go runtime version and update it through the canonical runtime workflow.",
+      message:
+        "The selected runtime is incompatible with this Desktop protocol. Check the Go runtime version and update it through the canonical runtime workflow.",
       action: "runtime",
       severity: "destructive",
     }
   }
   if (connection.reason === "authentication_rejected") {
     return {
-      message: "The runtime rejected the Desktop session. Refresh the target to establish a new authenticated session.",
+      message:
+        "The runtime rejected the Desktop session. Refresh the target to establish a new authenticated session.",
       action: "refresh",
       severity: "destructive",
     }
   }
   if (connection.reason === "runtime_replaced" && phase !== "connected") {
     return {
-      message: "The Go runtime was replaced. Desktop is recovering its session and native surfaces.",
+      message:
+        "The Go runtime was replaced. Desktop is recovering its session and native surfaces.",
       action: "refresh",
       severity: "default",
     }
@@ -65,7 +72,8 @@ export function desktopRecovery(
   }
   return {
     message: messages[phase],
-    action: phase === "discovering" || phase === "connecting" ? null : "refresh",
+    action:
+      phase === "discovering" || phase === "connecting" ? null : "refresh",
     severity: "default",
   }
 }
