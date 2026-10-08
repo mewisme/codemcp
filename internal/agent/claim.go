@@ -40,23 +40,26 @@ func (ClaimCredential) GoString() string {
 }
 
 type ClaimBinding struct {
-	AgentID     ID
-	WorkspaceID string
-	Backend     BackendID
-	Active      bool
+	AgentID           ID
+	WorkspaceID       string
+	Backend           BackendID
+	AttemptGeneration uint64
+	Active            bool
 }
 
 type claimState struct {
-	digest    [sha256.Size]byte
-	expiresAt time.Time
-	issued    bool
+	digest     [sha256.Size]byte
+	expiresAt  time.Time
+	generation uint64
+	issued     bool
 }
 
 type sessionClaimBinding struct {
-	AgentID     ID
-	WorkspaceID string
-	Backend     BackendID
-	Active      bool
+	AgentID           ID
+	WorkspaceID       string
+	Backend           BackendID
+	AttemptGeneration uint64
+	Active            bool
 }
 
 func (manager *Manager) IssueClaim(id ID) (ClaimCredential, error) {
@@ -87,7 +90,7 @@ func (manager *Manager) IssueClaim(id ID) (ClaimCredential, error) {
 	if item.claim.issued && now.Before(item.claim.expiresAt) {
 		return ClaimCredential{}, ErrClaimOutstanding
 	}
-	item.claim = claimState{digest: digest, expiresAt: expiresAt, issued: true}
+	item.claim = claimState{digest: digest, expiresAt: expiresAt, generation: item.record.AttemptGeneration, issued: true}
 	return ClaimCredential{token: token, ExpiresAt: expiresAt}, nil
 }
 
@@ -113,12 +116,18 @@ func (manager *Manager) ConsumeClaim(id ID, token, sessionID string) (ClaimBindi
 	if item == nil || item.record.State.Terminal() {
 		return ClaimBinding{}, ErrClaimRejected
 	}
-	if existing, ok := manager.claimedSessions[sessionDigest]; ok && existing.AgentID != id {
+	// A session can never be reused after a generation was fenced, including
+	// for the same public AgentID. Inactive bindings are negative authority.
+	if previous, ok := manager.claimedSessions[sessionDigest]; ok {
+		if previous.AgentID == id && previous.AttemptGeneration == item.record.AttemptGeneration {
+			return ClaimBinding{}, ErrClaimRejected
+		}
 		return ClaimBinding{}, ErrSessionBound
 	}
 
 	stored := item.claim.digest
 	valid := item.claim.issued &&
+		item.claim.generation == item.record.AttemptGeneration &&
 		now.Before(item.claim.expiresAt) &&
 		subtle.ConstantTimeCompare(stored[:], tokenDigest[:]) == 1
 	if !valid {
@@ -130,11 +139,12 @@ func (manager *Manager) ConsumeClaim(id ID, token, sessionID string) (ClaimBindi
 
 	binding := sessionClaimBinding{
 		AgentID: id, WorkspaceID: item.record.WorkspaceID,
-		Backend: item.record.Backend, Active: true,
+		Backend: item.record.Backend, AttemptGeneration: item.record.AttemptGeneration, Active: true,
 	}
 	item.claim = claimState{}
 	item.claimedSession = sessionDigest
 	item.hasClaimedSession = true
+	item.claimSessions[sessionDigest] = struct{}{}
 	manager.claimedSessions[sessionDigest] = binding
 	return ClaimBinding(binding), nil
 }
@@ -153,6 +163,12 @@ func (manager *Manager) SessionBinding(sessionID string) (ClaimBinding, bool) {
 	binding, ok := manager.claimedSessions[key]
 	if !ok {
 		return ClaimBinding{}, false
+	}
+	item := manager.entries[binding.AgentID]
+	if item == nil || item.record.State.Terminal() ||
+		item.record.AttemptGeneration != binding.AttemptGeneration ||
+		!item.hasClaimedSession || item.claimedSession != key {
+		binding.Active = false
 	}
 	return ClaimBinding(binding), true
 }
@@ -185,6 +201,7 @@ func (manager *Manager) RevokeAllClaimsAndBindings() {
 		item.claim = claimState{}
 		item.hasClaimedSession = false
 		item.claimedSession = [sha256.Size]byte{}
+		clear(item.claimSessions)
 	}
 	clear(manager.claimedSessions)
 }
@@ -203,10 +220,40 @@ func (manager *Manager) revokeClaimAndBindingLocked(item *entry) {
 }
 
 func (manager *Manager) forgetClaimBindingLocked(item *entry) {
-	if item == nil || !item.hasClaimedSession {
+	if item == nil {
 		return
 	}
-	delete(manager.claimedSessions, item.claimedSession)
+	for session := range item.claimSessions {
+		delete(manager.claimedSessions, session)
+	}
+	clear(item.claimSessions)
 	item.hasClaimedSession = false
 	item.claimedSession = [sha256.Size]byte{}
+}
+
+// advanceAttemptGenerationLocked is the sole generation transition authority.
+// Caller MUST hold Manager.mu; expected prevents duplicate watchdog/refresh
+// winners from forking two replacements. A later generation may claim only
+// after the previous session has been atomically made inactive.
+func (manager *Manager) advanceAttemptGenerationLocked(item *entry, expected uint64, reason string) (uint64, error) {
+	if manager.closed || item == nil || manager.entries[item.record.ID] != item ||
+		item.record.State != StateWorking || item.record.State == StateCompletionPending ||
+		!item.hasClaimedSession || item.record.AttemptGeneration != expected || expected == 0 ||
+		item.record.RecoveryState != RecoveryNone || item.record.InflightToolCalls != 0 {
+		return 0, ErrClaimRejected
+	}
+	if expected >= uint64(manager.maxAttempts) {
+		return 0, errors.New("managed agent retry budget exhausted")
+	}
+	manager.revokeClaimAndBindingLocked(item)
+	item.hasClaimedSession = false
+	item.claimedSession = [sha256.Size]byte{}
+	item.record.AttemptGeneration++
+	item.record.ClaimedAt = time.Time{}
+	item.record.LastActivityAt = time.Time{}
+	item.record.InflightToolCalls = 0
+	item.record.RecoveryState = RecoveryFencing
+	item.record.RecoveryReason = BoundErrorText(reason)
+	item.changedLocked(manager.now())
+	return item.record.AttemptGeneration, nil
 }

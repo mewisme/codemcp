@@ -133,47 +133,81 @@ func NormalizeSpawnInput(input SpawnInput) (SpawnInput, error) {
 }
 
 type Record struct {
-	ID          ID         `json:"id"`
-	Backend     BackendID  `json:"backend"`
-	WorkspaceID string     `json:"workspace_id"`
-	ParentID    ID         `json:"parent_id,omitempty"`
-	Depth       int        `json:"depth"`
-	Model       string     `json:"model,omitempty"`
-	State       State      `json:"state"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
-	Turn        uint64     `json:"turn"`
-	Revision    uint64     `json:"revision"`
-	Result      string     `json:"result,omitempty"`
-	Error       string     `json:"error,omitempty"`
-	Owner       Controller `json:"-"`
+	ID                ID            `json:"id"`
+	Backend           BackendID     `json:"backend"`
+	WorkspaceID       string        `json:"workspace_id"`
+	ParentID          ID            `json:"parent_id,omitempty"`
+	Depth             int           `json:"depth"`
+	Model             string        `json:"model,omitempty"`
+	State             State         `json:"state"`
+	CreatedAt         time.Time     `json:"created_at"`
+	UpdatedAt         time.Time     `json:"updated_at"`
+	Turn              uint64        `json:"turn"`
+	Revision          uint64        `json:"revision"`
+	AttemptGeneration uint64        `json:"attempt_generation,omitempty"`
+	ClaimedAt         time.Time     `json:"-"`
+	LastActivityAt    time.Time     `json:"-"`
+	InflightToolCalls int           `json:"-"`
+	RecoveryState     RecoveryState `json:"-"`
+	RecoveryReason    string        `json:"-"`
+	Result            string        `json:"result,omitempty"`
+	Error             string        `json:"error,omitempty"`
+	Owner             Controller    `json:"-"`
 }
 
 type Snapshot struct {
-	ID          ID        `json:"id"`
-	Backend     BackendID `json:"backend"`
-	WorkspaceID string    `json:"workspace_id"`
-	ParentID    ID        `json:"parent_id,omitempty"`
-	Depth       int       `json:"depth"`
-	Model       string    `json:"model,omitempty"`
-	State       State     `json:"state"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	Turn        uint64    `json:"turn"`
-	Revision    uint64    `json:"revision"`
-	Result      string    `json:"result,omitempty"`
-	Error       string    `json:"error,omitempty"`
+	ID                ID            `json:"id"`
+	Backend           BackendID     `json:"backend"`
+	WorkspaceID       string        `json:"workspace_id"`
+	ParentID          ID            `json:"parent_id,omitempty"`
+	Depth             int           `json:"depth"`
+	Model             string        `json:"model,omitempty"`
+	State             State         `json:"state"`
+	CreatedAt         time.Time     `json:"created_at"`
+	UpdatedAt         time.Time     `json:"updated_at"`
+	Turn              uint64        `json:"turn"`
+	Revision          uint64        `json:"revision"`
+	AttemptGeneration uint64        `json:"attempt_generation,omitempty"`
+	ClaimedAt         *time.Time    `json:"claimed_at,omitempty"`
+	LastActivityAt    *time.Time    `json:"last_activity_at,omitempty"`
+	InflightToolCalls int           `json:"inflight_tool_calls,omitempty"`
+	RecoveryState     RecoveryState `json:"recovery_state,omitempty"`
+	RecoveryReason    string        `json:"recovery_reason,omitempty"`
+	Result            string        `json:"result,omitempty"`
+	Error             string        `json:"error,omitempty"`
 }
 
 func (record Record) Snapshot() Snapshot {
-	return Snapshot{
+	snapshot := Snapshot{
 		ID: record.ID, Backend: record.Backend, WorkspaceID: record.WorkspaceID,
 		ParentID: record.ParentID, Depth: record.Depth, Model: record.Model,
 		State:     record.State,
 		CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, Turn: record.Turn, Revision: record.Revision,
+		AttemptGeneration: record.AttemptGeneration, InflightToolCalls: record.InflightToolCalls,
+		RecoveryState: record.RecoveryState, RecoveryReason: BoundErrorText(record.RecoveryReason),
 		Result: BoundResult(record.Result), Error: BoundErrorText(record.Error),
 	}
+	if !record.ClaimedAt.IsZero() {
+		claimed := record.ClaimedAt.UTC()
+		snapshot.ClaimedAt = &claimed
+	}
+	if !record.LastActivityAt.IsZero() {
+		activity := record.LastActivityAt.UTC()
+		snapshot.LastActivityAt = &activity
+	}
+	return snapshot
 }
+
+// RecoveryState describes the current attempt lifecycle, not a new agent state.
+// Attempts may recover without changing the controller-visible AgentID or Turn.
+type RecoveryState string
+
+const (
+	RecoveryNone     RecoveryState = ""
+	RecoveryFencing  RecoveryState = "fencing"
+	RecoveryBackoff  RecoveryState = "backoff"
+	RecoverySpawning RecoveryState = "spawning"
+)
 
 func BoundResult(value string) string {
 	return boundUTF8(value, MaxResultBytes)

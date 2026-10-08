@@ -24,11 +24,15 @@ type entry struct {
 	claim             claimState
 	claimedSession    [sha256.Size]byte
 	hasClaimedSession bool
-	onChange          func(*entry)
+	// Previous-generation bindings remain as inactive tombstones until this
+	// agent's terminal record is pruned. All fields are guarded by Manager.mu.
+	claimSessions map[[sha256.Size]byte]struct{}
+	originalSpawn SpawnInput
+	onChange      func(*entry)
 }
 
 func newEntry(record Record, backend Backend, onChange func(*entry)) *entry {
-	return &entry{record: record, backend: backend, notify: make(chan struct{}), onChange: onChange}
+	return &entry{record: record, backend: backend, notify: make(chan struct{}), onChange: onChange, claimSessions: make(map[[sha256.Size]byte]struct{})}
 }
 
 func (item *entry) changedLocked(now time.Time) {

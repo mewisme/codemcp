@@ -13,23 +13,31 @@ import (
 const (
 	DefaultMaxParallel = 5
 	DefaultMaxTerminal = 256
+	DefaultMaxAttempts = 3
 )
 
 var (
-	DefaultTerminalTTL  = time.Hour
-	DefaultIdleTTL      = 15 * time.Minute
-	DefaultPollInterval = 100 * time.Millisecond
+	DefaultTerminalTTL     = time.Hour
+	DefaultIdleTTL         = 15 * time.Minute
+	DefaultPollInterval    = 100 * time.Millisecond
+	DefaultStallTimeout    = 10 * time.Minute
+	DefaultRetryBackoff    = 2 * time.Second
+	DefaultMaxRetryBackoff = 30 * time.Second
 )
 
 type ManagerOptions struct {
-	DefaultBackend BackendID
-	GlobalCapacity Capacity
-	MaxTerminal    int
-	TerminalTTL    time.Duration
-	IdleTTL        time.Duration
-	PollInterval   time.Duration
-	ClaimTTL       time.Duration
-	Now            func() time.Time
+	DefaultBackend  BackendID
+	GlobalCapacity  Capacity
+	MaxTerminal     int
+	TerminalTTL     time.Duration
+	IdleTTL         time.Duration
+	PollInterval    time.Duration
+	ClaimTTL        time.Duration
+	StallTimeout    time.Duration
+	MaxAttempts     int
+	RetryBackoff    time.Duration
+	MaxRetryBackoff time.Duration
+	Now             func() time.Time
 }
 
 type ManagedSpawnRequest struct {
@@ -39,6 +47,10 @@ type ManagedSpawnRequest struct {
 }
 
 type Manager struct {
+	// Lock ordering: Manager.mu protects entries, claim/session authority,
+	// activity, completion, and recovery generation. Never acquire it while
+	// calling backend/provider operations. A current generation must be fenced
+	// under this lock before any later generation can receive claim authority.
 	mu sync.RWMutex
 
 	backends      map[BackendID]Backend
@@ -54,6 +66,10 @@ type Manager struct {
 	idleTTL         time.Duration
 	pollInterval    time.Duration
 	claimTTL        time.Duration
+	stallTimeout    time.Duration
+	maxAttempts     int
+	retryBackoff    time.Duration
+	maxRetryBackoff time.Duration
 	now             func() time.Time
 	claimedSessions map[[32]byte]sessionClaimBinding
 }
@@ -102,6 +118,27 @@ func NewManager(options ManagerOptions) (*Manager, error) {
 	if options.ClaimTTL < 0 {
 		return nil, errors.New("claim ttl cannot be negative")
 	}
+	if options.StallTimeout == 0 {
+		options.StallTimeout = DefaultStallTimeout
+	}
+	if options.StallTimeout < 0 {
+		return nil, errors.New("stall timeout cannot be negative")
+	}
+	if options.MaxAttempts == 0 {
+		options.MaxAttempts = DefaultMaxAttempts
+	}
+	if options.MaxAttempts < 1 || options.MaxAttempts > 16 {
+		return nil, errors.New("max attempts must be between 1 and 16")
+	}
+	if options.RetryBackoff == 0 {
+		options.RetryBackoff = DefaultRetryBackoff
+	}
+	if options.MaxRetryBackoff == 0 {
+		options.MaxRetryBackoff = DefaultMaxRetryBackoff
+	}
+	if options.RetryBackoff < 0 || options.MaxRetryBackoff < 0 || options.RetryBackoff > options.MaxRetryBackoff {
+		return nil, errors.New("retry backoff must be positive and not exceed its cap")
+	}
 	if options.Now == nil {
 		options.Now = time.Now
 	}
@@ -111,6 +148,8 @@ func NewManager(options ManagerOptions) (*Manager, error) {
 		defaultBackend: options.DefaultBackend, globalCapacity: options.GlobalCapacity,
 		maxTerminal: options.MaxTerminal, terminalTTL: options.TerminalTTL,
 		idleTTL: options.IdleTTL, pollInterval: options.PollInterval, claimTTL: options.ClaimTTL,
+		stallTimeout: options.StallTimeout, maxAttempts: options.MaxAttempts,
+		retryBackoff: options.RetryBackoff, maxRetryBackoff: options.MaxRetryBackoff,
 		now: options.Now, claimedSessions: map[[32]byte]sessionClaimBinding{},
 	}, nil
 }
@@ -257,10 +296,12 @@ func (manager *Manager) Spawn(ctx context.Context, controller Controller, reques
 	record := Record{
 		ID: id, Backend: backendID, WorkspaceID: input.WorkspaceID,
 		ParentID: request.ParentID, Depth: request.Depth, Model: input.Model,
-		State:     StateStarting,
-		CreatedAt: now, UpdatedAt: now, Turn: 0, Revision: 1, Owner: controller,
+		State:             StateStarting,
+		AttemptGeneration: 1,
+		CreatedAt:         now, UpdatedAt: now, Turn: 0, Revision: 1, Owner: controller,
 	}
 	item := newEntry(record, backend, manager.publishAgentLocked)
+	item.originalSpawn = input
 
 	manager.mu.Lock()
 	manager.pruneTerminalLocked(now)
@@ -404,6 +445,10 @@ func (manager *Manager) Send(ctx context.Context, controller Controller, id ID, 
 		manager.mu.Unlock()
 		return Snapshot{}, err
 	}
+	if item.record.RecoveryState != RecoveryNone {
+		manager.mu.Unlock()
+		return Snapshot{}, fmt.Errorf("%w: recovering attempt %d", ErrAgentBusy, item.record.AttemptGeneration)
+	}
 	if item.record.State != StateIdle {
 		state := item.record.State
 		manager.mu.Unlock()
@@ -480,7 +525,7 @@ func (manager *Manager) refresh(ctx context.Context, controller Controller, id I
 		manager.mu.RUnlock()
 		return err
 	}
-	if item.record.State.Terminal() || item.record.State == StateStarting || item.handle == nil {
+	if item.record.State.Terminal() || item.record.RecoveryState != RecoveryNone || item.record.State == StateStarting || item.handle == nil {
 		manager.mu.RUnlock()
 		return nil
 	}
@@ -504,7 +549,7 @@ func (manager *Manager) applyBackendSnapshot(id ID, expected *entry, snapshot Ba
 	now := manager.now()
 	manager.mu.Lock()
 	item := manager.entries[id]
-	if item == nil || item != expected || item.record.State.Terminal() {
+	if item == nil || item != expected || item.record.State.Terminal() || item.record.RecoveryState != RecoveryNone {
 		manager.mu.Unlock()
 		return nil
 	}
@@ -559,7 +604,7 @@ func (manager *Manager) applyBackendSnapshot(id ID, expected *entry, snapshot Ba
 func (manager *Manager) failBackend(id ID, expected *entry, failure error) {
 	manager.mu.Lock()
 	item := manager.entries[id]
-	if item == nil || item != expected || item.record.State.Terminal() {
+	if item == nil || item != expected || item.record.State.Terminal() || item.record.RecoveryState != RecoveryNone {
 		manager.mu.Unlock()
 		return
 	}

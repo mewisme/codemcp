@@ -249,3 +249,152 @@ func fmtHex(data []byte) string {
 	}
 	return string(result)
 }
+
+func TestRecoveryGenerationFencesOldSessionAndPreservesAgentIdentity(t *testing.T) {
+	backend := newManagerTestBackend("test", 5)
+	manager := newTestManager(t, ManagerOptions{}, backend)
+	owner, _ := NewMCPController("parent-session")
+	spawned := spawnTestAgent(t, manager, owner, "")
+	first, err := manager.IssueClaim(spawned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := manager.ConsumeClaim(spawned.ID, first.Token(), "child-old")
+	if err != nil || old.AttemptGeneration != 1 {
+		t.Fatalf("initial claim=%#v err=%v", old, err)
+	}
+	manager.mu.Lock()
+	item := manager.entries[spawned.ID]
+	if item.originalSpawn.Prompt == "" || item.originalSpawn.WorkspaceID != "ws_test" {
+		t.Fatal("original delegated objective was not retained privately")
+	}
+	generation, err := manager.advanceAttemptGenerationLocked(item, 1, "tool response silence")
+	manager.mu.Unlock()
+	if err != nil || generation != 2 {
+		t.Fatalf("generation=%d err=%v", generation, err)
+	}
+	if stale, ok := manager.SessionBinding("child-old"); !ok || stale.Active || stale.AttemptGeneration != 1 {
+		t.Fatalf("stale session=%#v ok=%t", stale, ok)
+	}
+	second, err := manager.IssueClaim(spawned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.ConsumeClaim(spawned.ID, second.Token(), "child-old"); !errors.Is(err, ErrSessionBound) {
+		t.Fatalf("stale session was reused: %v", err)
+	}
+	current, err := manager.ConsumeClaim(spawned.ID, second.Token(), "child-new")
+	if err != nil || current.AttemptGeneration != 2 || !current.Active {
+		t.Fatalf("replacement claim=%#v err=%v", current, err)
+	}
+	snapshot, err := manager.Get(context.Background(), owner, spawned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.ID != spawned.ID || snapshot.Turn != spawned.Turn || snapshot.AttemptGeneration != 2 || snapshot.RecoveryState != RecoveryFencing {
+		t.Fatalf("recovery snapshot=%#v", snapshot)
+	}
+	// A late result from the fenced attempt cannot move the replacement into
+	// idle/terminal or give the old backend another turn.
+	backend.setSnapshot(spawned.ID, BackendSnapshot{Phase: BackendPhaseIdle, Result: "old attempt done"})
+	if err := manager.applyBackendSnapshot(spawned.ID, item, BackendSnapshot{Phase: BackendPhaseFailed, Error: "old failure"}); err != nil {
+		t.Fatal(err)
+	}
+	manager.failBackend(spawned.ID, item, errors.New("old backend error"))
+	snapshot, err = manager.Get(context.Background(), owner, spawned.ID)
+	if err != nil || snapshot.State != StateWorking || snapshot.Result != "" || snapshot.Error != "" {
+		t.Fatalf("old backend mutated recovering attempt: %#v err=%v", snapshot, err)
+	}
+	public, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(public), item.originalSpawn.Prompt) || strings.Contains(string(public), first.Token()) || strings.Contains(string(public), second.Token()) {
+		t.Fatalf("private recovery data leaked into snapshot: %s", public)
+	}
+	if _, err := manager.Cancel(context.Background(), owner, spawned.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range []string{"child-old", "child-new"} {
+		if binding, ok := manager.SessionBinding(session); !ok || binding.Active {
+			t.Fatalf("cancelled binding %s = %#v ok=%t", session, binding, ok)
+		}
+	}
+	manager.mu.Lock()
+	manager.forgetClaimBindingLocked(manager.entries[spawned.ID])
+	manager.mu.Unlock()
+	for _, session := range []string{"child-old", "child-new"} {
+		if _, ok := manager.SessionBinding(session); ok {
+			t.Fatalf("pruning leaked session tombstone %q", session)
+		}
+	}
+}
+
+func TestRecoveryGenerationIsSingleWinnerAndRetryBounded(t *testing.T) {
+	manager := newTestManager(t, ManagerOptions{MaxAttempts: 2}, newManagerTestBackend("test", 5))
+	owner, _ := NewMCPController("parent-session")
+	spawned := spawnTestAgent(t, manager, owner, "")
+	credential, err := manager.IssueClaim(spawned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.ConsumeClaim(spawned.ID, credential.Token(), "concurrent-child"); err != nil {
+		t.Fatal(err)
+	}
+	const contenders = 24
+	var wg sync.WaitGroup
+	wins := make(chan uint64, contenders)
+	for range contenders {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			manager.mu.Lock()
+			gen, err := manager.advanceAttemptGenerationLocked(manager.entries[spawned.ID], 1, "concurrent timeout")
+			manager.mu.Unlock()
+			if err == nil {
+				wins <- gen
+			}
+		}()
+	}
+	wg.Wait()
+	close(wins)
+	count := 0
+	for gen := range wins {
+		if gen != 2 {
+			t.Fatalf("unexpected generation=%d", gen)
+		}
+		count++
+	}
+	if count != 1 {
+		t.Fatalf("recovery winners=%d want 1", count)
+	}
+	manager.mu.Lock()
+	item := manager.entries[spawned.ID]
+	item.record.RecoveryState = RecoveryNone // simulate the new generation entering work
+	item.hasClaimedSession = true            // simulate a successfully claimed replacement generation
+	_, err = manager.advanceAttemptGenerationLocked(item, 2, "retry exhausted")
+	manager.mu.Unlock()
+	if err == nil || item.record.AttemptGeneration != 2 {
+		t.Fatalf("retry budget was not enforced: generation=%d err=%v", item.record.AttemptGeneration, err)
+	}
+}
+
+func TestRecoveryPolicyDefaultsAndValidation(t *testing.T) {
+	manager, err := NewManager(ManagerOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manager.stallTimeout != 10*time.Minute || manager.maxAttempts != 3 ||
+		manager.retryBackoff != 2*time.Second || manager.maxRetryBackoff != 30*time.Second {
+		t.Fatalf("unexpected defaults: %#v", manager)
+	}
+	for _, options := range []ManagerOptions{
+		{StallTimeout: -time.Second}, {MaxAttempts: -1}, {MaxAttempts: 17},
+		{RetryBackoff: -time.Second}, {MaxRetryBackoff: -time.Second},
+		{RetryBackoff: 45 * time.Second, MaxRetryBackoff: 10 * time.Second},
+	} {
+		if _, err := NewManager(options); err == nil {
+			t.Fatalf("invalid policy accepted: %#v", options)
+		}
+	}
+}
