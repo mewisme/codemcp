@@ -57,6 +57,8 @@ func CanonicalOwnerFor(id ID) (string, bool) {
 		return string(MutationOwnerApplicationInstructions), true
 	case strings.HasPrefix(value, "tools."):
 		return OwnerApplicationTools, true
+	case strings.HasPrefix(value, "cli."):
+		return OwnerApplicationTools, true
 	case strings.HasPrefix(value, "execution."), strings.HasPrefix(value, "activity."):
 		return OwnerApplicationExecution, true
 	case strings.HasPrefix(value, "process."):

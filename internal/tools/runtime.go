@@ -188,6 +188,9 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 	RegisterAgentCompletionTool(registry, runtime.Completions, runtime.PlanExecutions, runtime.Agents, runtime.TempDirectories, runtime.PlanWorktrees)
 	RegisterConfigTools(registry, runtime)
 	RegisterUpstreamTools(registry, upstreams)
+	if err := RegisterCLICommandResolver(registry); err != nil {
+		return nil, errors.Join(fmt.Errorf("register CLI command resolver: %w", err), cleanupBootstrapRuntime(runtime))
+	}
 	if err := runtime.syncIntegrations(integrationConfig, false); err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize integrations: %w", err), cleanupBootstrapRuntime(runtime))
 	}

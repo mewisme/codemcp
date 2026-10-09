@@ -79,9 +79,11 @@ const (
 	AgentConfigList                 ID = "agent.config.list"
 	AgentConfigGet                  ID = "agent.config.get"
 	AgentConfigSet                  ID = "agent.config.set"
+	CLICommandResolve               ID = "cli.command.resolve"
 )
 
 var mcpToolBindings = map[ID][]string{
+	CLICommandResolve:               {"cli_command_resolve"},
 	AgentComplete:                   {"agent_complete"},
 	AgentClaim:                      {"agent_claim"},
 	AgentCheckpoint:                 {"agent_checkpoint"},
@@ -173,6 +175,7 @@ var plannedMCPToolBindings = map[ID][]string{}
 
 func agentOnlySpecs() []Spec {
 	return []Spec{
+		agentQuerySpec(CLICommandResolve, false),
 		agentMutationSpec(AgentComplete, RiskState, false),
 		agentMutationSpec(AgentClaim, RiskSensitive, false),
 		agentMutationSpec(AgentCheckpoint, RiskState, false),

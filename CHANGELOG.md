@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added one read-only MCP tool, `cli_command_resolve`, to inspect the versioned public CodeMCP CLI command catalog and list commands through bounded, profile-filtered, alias-aware pagination. Results include canonical capability security metadata and scoped settings but never execute CLI commands. Semantic search, explanation, argv validation, and external CLI translation modes currently respond explicitly as not implemented.
+
 - Added a platform-aware custom titlebar for the Tauri Desktop window across onboarding and the control center, following the Windows/macOS layout of the Tauri template: Windows-style controls on Windows/Linux and traffic lights on macOS, with native host detection, draggable chrome, double-click maximize/restore, edge and corner resizing, and focus-aware appearance. Only the trusted local Desktop shell receives the necessary window-control permissions.
 - Added end-to-end managed-agent recovery validation and a stable operations guide covering completed-response inactivity, bounded checkpoint/tool-fact continuation, generation-scoped claims, orphan cleanup, and restart compatibility. Automatic tool facts now include conservatively allowlisted changed-file, process, and validation metadata instead of raw tool arguments or outputs.
 

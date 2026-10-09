@@ -9,6 +9,7 @@ const (
 	CapabilityDomainUnclassified = "unclassified"
 	CapabilityDomainAgents       = "agents"
 	CapabilityDomainCodeGraph    = "codegraph"
+	CapabilityDomainCLI          = "cli"
 	CapabilityDomainConfig       = "config"
 	CapabilityDomainContext      = "context"
 	CapabilityDomainFilesystem   = "filesystem"

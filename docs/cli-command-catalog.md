@@ -234,12 +234,46 @@ owners before any real mutation.
 
 ## Consumer and rollout constraints
 
-The contract provides only metadata. A future MCP resolver can use it for
-read-only list/inspect/search/validate/translate modes using the embedded
-CLI-owned manifest. There is intentionally no new tool registration at this
-point. A consumer must
-never use `OperationRef` to execute a CLI command or bypass canonical
+The contract provides only metadata. The MCP resolver uses the embedded
+CLI-owned manifest for public command browsing and inspection, with later
+semantic modes reserved. A consumer must never use `OperationRef` to execute
+a CLI command or bypass canonical
 authorization/approval policy.
+
+### MCP resolver entrypoint (Phase 7)
+
+The backend now registers **one** read-only MCP tool,
+`cli_command_resolve`, under the existing `cli` capability domain. It
+reads only the verified embedded catalog; it neither parses shell commands
+nor invokes Cobra handlers or live runtime/config APIs. The canonical MCP
+profile projection controls both discovery and call eligibility.
+
+The tool's `mode` supports `list` and `inspect`. `list` accepts a
+canonical/aliased `namespace`, optional `category` (all, namespace,
+operation, presentation), `limit` (1–25, default 15) and opaque `cursor`.
+Pages are sorted by canonical CLI path and include public-only summaries.
+The cursor is bound to the catalog digest and filters; stale or reused
+cursors are rejected. All 331 visible paths, including the root namespace,
+are navigable through pages.
+
+`inspect` accepts `command` (a command path, optionally prefixed with
+`cm`), resolves registered aliases at every path segment, and returns the
+complete public command descriptor including safe defaults, scope,
+canonical capability security metadata, CLI arguments and constraints.
+Input lengths, cursors, page sizes and serialized responses are bounded.
+Output uses stable structured status/error codes and explicit provenance.
+Unknown commands and hidden internal paths are never resolved.
+
+The shared input schema also reserves `search`, `explain`, `validate`
+and `translate` for upcoming phases. Those modes currently return
+`status=not_implemented` and `error.code=not_implemented`; no search
+result, validation assertion or external CLI translation is fabricated.
+The optional `intent` field is separate from `command` to avoid treating
+untrusted shell text as already parsed CodeMCP argv.
+
+The MCP tool is read-only metadata access even when the inspected command
+refers to a destructive canonical operation. The actual command continues
+to require its normal authorization, confirmation and environment checks.
 
 Schema version 1 is the initial unreleased contract. A future released
 compatibility change requires a deliberate version and migration decision,
