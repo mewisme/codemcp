@@ -1,17 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import {
   Activity,
-  AlertTriangle,
   Bot,
   Cable,
   CheckCircle2,
   CircleDashed,
   FolderKanban,
-  HeartPulse,
   RefreshCw,
   Search,
   Sparkles,
-  Workflow,
 } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -34,7 +31,6 @@ import {
 import {
   Item,
   ItemContent,
-  ItemDescription,
   ItemGroup,
   ItemMedia,
   ItemTitle,
@@ -58,157 +54,62 @@ import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
 
 import type { DesktopShellPhase } from "./runtime-shell"
 import type { RuntimeTargetView } from "./native"
+import { DesktopHomeDashboard } from "./home-dashboard"
+import { useHomeInsights } from "./home-insights"
 import { DesktopPageHeaderActions } from "./page-header-actions"
 
 export function DesktopHomePage({
   runtimeClient,
   phase,
   activeTarget,
+  generation,
+  runId,
 }: {
   runtimeClient: RuntimeClient
   phase: DesktopShellPhase
   activeTarget: RuntimeTargetView | null
+  generation?: number
+  runId?: string
 }) {
   const overview = useDesktopOverview(runtimeClient, phase)
-  const available = overview.workspaces.filter(
-    (item) => item.available !== false
-  ).length
-  const services = overview.status
-    ? [
-        overview.status.mcp_http_enabled,
-        overview.status.admin_enabled,
-        overview.status.tunnel_enabled && overview.status.tunnel_ready,
-        overview.status.telegram_enabled && overview.status.telegram_healthy,
-      ].filter(Boolean).length
-    : null
-
-  const primary = (
-    <div className="flex min-w-0 flex-col gap-4">
-      <AttentionCard
-        phase={phase}
-        activeTarget={activeTarget}
-        status={overview.status}
-        workspaces={overview.workspaces}
-        error={overview.error}
-      />
-      <RunningWorkCard
-        phase={phase}
-        activeTarget={activeTarget}
-        workspaces={overview.workspaces}
-      />
-      <WorkspaceSummary
-        workspaces={overview.workspaces}
-        loading={overview.loading}
-      />
-    </div>
-  )
-
-  const context = (
-    <div className="flex min-w-0 flex-col gap-4">
-      <RuntimeHealthCard
-        phase={phase}
-        activeTarget={activeTarget}
-        status={overview.status}
-      />
-      <ConnectionsSummary
-        status={overview.status}
-        phase={phase}
-        loading={overview.loading}
-      />
-    </div>
-  )
-
-  const header = (
-    <DesktopPageHeaderActions>
-      <Button
-        size="icon-sm"
-        variant="outline"
-        aria-label="Refresh overview"
-        title="Refresh overview"
-        disabled={overview.loading}
-        onClick={() => void overview.refresh()}
-      >
-        <RefreshCw className={overview.loading ? "animate-spin" : ""} />
-      </Button>
-    </DesktopPageHeaderActions>
-  )
-  const metrics = (
-    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-      <OverviewMetric
-        icon={HeartPulse}
-        label="Runtime"
-        value={phaseLabel(phase)}
-        note="Active connection"
-      />
-      <OverviewMetric
-        icon={FolderKanban}
-        label="Workspaces"
-        value={String(available)}
-        note={`${overview.workspaces.length} registered`}
-      />
-      <OverviewMetric
-        icon={Cable}
-        label="Healthy services"
-        value={services === null ? "—" : `${services} / 4`}
-        note="MCP · Admin · Tunnel · Telegram"
-      />
-      <OverviewMetric
-        icon={Workflow}
-        label="Target"
-        value={activeTarget?.name ?? "Unattached"}
-        note={activeTarget?.platform ?? "Select a runtime"}
-      />
-    </div>
-  )
+  const insights = useHomeInsights({
+    targetId: activeTarget?.target_id ?? "",
+    runId,
+    generation,
+    connected: phase === "connected" || phase === "degraded",
+  })
 
   return (
-    <div className="flex flex-col gap-5">
-      {header}
-      {metrics}
-      <div
-        data-desktop-home-columns
-        className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]"
-      >
-        {primary}
-        {context}
-      </div>
-    </div>
-  )
-}
-
-function OverviewMetric({
-  icon: Icon,
-  label,
-  value,
-  note,
-}: {
-  icon: typeof HeartPulse
-  label: string
-  value: string
-  note: string
-}) {
-  return (
-    <Card size="sm" className="min-w-0 bg-card">
-      <CardContent className="flex items-start gap-3 py-3.5">
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
-          <Icon className="size-4 text-muted-foreground" />
-        </div>
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="text-[11px] font-medium text-muted-foreground">
-            {label}
-          </span>
-          <strong
-            className="truncate text-lg leading-tight font-semibold tracking-tight"
-            title={value}
-          >
-            {value}
-          </strong>
-          <span className="truncate text-[11px] text-muted-foreground">
-            {note}
-          </span>
-        </div>
-      </CardContent>
-    </Card>
+    <>
+      <DesktopPageHeaderActions>
+        <Button
+          size="icon-sm"
+          variant="outline"
+          aria-label="Refresh overview"
+          title="Refresh overview"
+          disabled={overview.loading || insights.loading}
+          onClick={() => {
+            void overview.refresh()
+            void insights.refresh()
+          }}
+        >
+          <RefreshCw
+            className={
+              overview.loading || insights.loading ? "animate-spin" : undefined
+            }
+          />
+        </Button>
+      </DesktopPageHeaderActions>
+      <DesktopHomeDashboard
+        phase={phase}
+        activeTarget={activeTarget}
+        workspaces={overview.workspaces}
+        status={overview.status}
+        overviewLoading={overview.loading}
+        overviewError={overview.error}
+        insights={insights}
+      />
+    </>
   )
 }
 
@@ -311,160 +212,6 @@ export function DesktopPlaceholderPage({
         <EmptyDescription>{config.description}</EmptyDescription>
       </EmptyHeader>
     </Empty>
-  )
-}
-
-function AttentionCard({
-  phase,
-  activeTarget,
-  status,
-  workspaces,
-  error,
-}: {
-  phase: DesktopShellPhase
-  activeTarget: RuntimeTargetView | null
-  status: StatusOverview | null
-  workspaces: Workspace[]
-  error: string
-}) {
-  const unavailable = workspaces.filter(
-    (workspace) => workspace.available === false
-  )
-  const attention = useMemo(() => {
-    const items: string[] = []
-    if (phase !== "connected")
-      items.push("Runtime connection is " + phase + ".")
-    if (activeTarget?.degraded) items.push("Active runtime target is degraded.")
-    if (status && !status.runtime_running)
-      items.push("Runtime reports not running.")
-    if (unavailable.length)
-      items.push(String(unavailable.length) + " workspace(s) are unavailable.")
-    if (error) items.push(error)
-    return items
-  }, [activeTarget?.degraded, error, phase, status, unavailable.length])
-
-  return (
-    <Card size="sm">
-      <CardHeader className="pb-2">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <CardTitle className="flex items-center gap-2 text-sm">
-              {attention.length ? (
-                <AlertTriangle data-icon="inline-start" />
-              ) : (
-                <CheckCircle2 data-icon="inline-start" />
-              )}
-              Attention
-            </CardTitle>
-            <CardDescription>Things that may need your review</CardDescription>
-          </div>
-          <Badge variant={attention.length ? "destructive" : "secondary"}>
-            {attention.length ? String(attention.length) + " items" : "Clear"}
-          </Badge>
-        </div>
-      </CardHeader>
-      <CardContent className="pb-3">
-        {attention.length ? (
-          <ItemGroup className="gap-1">
-            {attention.map((item) => (
-              <Item key={item} size="xs" variant="muted">
-                <ItemMedia variant="icon">
-                  <AlertTriangle />
-                </ItemMedia>
-                <ItemContent>
-                  <ItemDescription>{item}</ItemDescription>
-                </ItemContent>
-              </Item>
-            ))}
-          </ItemGroup>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            Runtime, target, and registered workspaces report healthy state.
-          </p>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
-
-function RunningWorkCard({
-  phase,
-  activeTarget,
-  workspaces,
-}: {
-  phase: DesktopShellPhase
-  activeTarget: RuntimeTargetView | null
-  workspaces: Workspace[]
-}) {
-  const available = workspaces.filter(
-    (workspace) => workspace.available !== false
-  )
-  return (
-    <Card size="sm">
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <Workflow data-icon="inline-start" />
-          Running work
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="grid gap-3 pb-3 sm:grid-cols-3">
-        <CompactDataPoint label="Runtime" value={phaseLabel(phase)} />
-        <CompactDataPoint
-          label="Active target"
-          value={activeTarget?.name ?? "None"}
-        />
-        <CompactDataPoint
-          label="Available workspaces"
-          value={String(available.length)}
-        />
-      </CardContent>
-    </Card>
-  )
-}
-
-function CompactDataPoint({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1 rounded-md border bg-muted/30 px-3 py-2.5">
-      <span className="text-[11px] text-muted-foreground">{label}</span>
-      <span className="truncate text-sm font-semibold" title={value}>
-        {value}
-      </span>
-    </div>
-  )
-}
-
-function RuntimeHealthCard({
-  phase,
-  activeTarget,
-  status,
-}: {
-  phase: DesktopShellPhase
-  activeTarget: RuntimeTargetView | null
-  status: StatusOverview | null
-}) {
-  return (
-    <Card size="sm">
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <HeartPulse data-icon="inline-start" />
-          Runtime health
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-2 pb-3">
-        <Metric label="Connection" value={phaseLabel(phase)} />
-        <Metric label="Target state" value={activeTarget?.state ?? "Unknown"} />
-        <Metric
-          label="Runtime"
-          value={
-            status
-              ? status.runtime_running
-                ? "Running"
-                : "Stopped"
-              : "Unknown"
-          }
-        />
-      </CardContent>
-    </Card>
   )
 }
 
@@ -648,15 +395,6 @@ function WorkspaceSummary({
   )
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-center justify-between gap-4 text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="truncate font-medium">{value}</span>
-    </div>
-  )
-}
-
 function useDesktopOverview(
   runtimeClient: RuntimeClient,
   phase: DesktopShellPhase
@@ -695,8 +433,4 @@ function useDesktopOverview(
   }, [refresh])
 
   return { status, workspaces, loading, error, refresh }
-}
-
-function phaseLabel(phase: DesktopShellPhase) {
-  return phase[0].toUpperCase() + phase.slice(1)
 }

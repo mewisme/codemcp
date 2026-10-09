@@ -100,7 +100,9 @@ describe("DesktopApp setup gate", () => {
 
     renderDesktop(client)
 
-    expect(await screen.findByText("Attention")).toBeInTheDocument()
+    expect(
+      await screen.findByRole("button", { name: "Open active agents" })
+    ).toBeInTheDocument()
     expect(document.querySelector("[data-desktop-home-columns]")).toHaveClass(
       "grid"
     )
@@ -127,8 +129,10 @@ describe("DesktopApp setup gate", () => {
       "aria-label",
       "Home page title"
     )
-    expect(screen.getByText("Running work")).toBeInTheDocument()
-    expect(screen.getByText("Runtime health")).toBeInTheDocument()
+    expect(screen.getByText("Current work")).toBeInTheDocument()
+    expect(screen.getByText("Project access")).toBeInTheDocument()
+    expect(screen.queryByText("Running work")).not.toBeInTheDocument()
+    expect(screen.queryByText("Runtime health")).not.toBeInTheDocument()
     expect(await screen.findByText("ws_test")).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
@@ -173,7 +177,7 @@ describe("DesktopApp setup gate", () => {
     const user = userEvent.setup()
 
     renderDesktop(client)
-    await screen.findByText("Attention")
+    await screen.findByRole("button", { name: "Open active agents" })
 
     await user.keyboard("{Control>}k{/Control}")
 
@@ -270,7 +274,7 @@ describe("DesktopApp setup gate", () => {
     const user = userEvent.setup()
 
     renderDesktop(client)
-    await screen.findByText("Attention")
+    await screen.findByRole("button", { name: "Open active agents" })
 
     await user.click(screen.getByRole("button", { name: "Toggle Sidebar" }))
     await user.click(

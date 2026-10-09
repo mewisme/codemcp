@@ -531,6 +531,8 @@ function DesktopControlCenterShell({
                         runtimeClient={boundRuntimeClient}
                         phase={runtime.phase}
                         activeTarget={runtime.activeTarget}
+                        generation={runtime.snapshot?.switch_generation}
+                        runId={operatorConnection.run_id ?? undefined}
                       />
                     }
                   />
