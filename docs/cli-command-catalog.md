@@ -1,0 +1,105 @@
+# Machine-readable CLI command catalog contract
+
+The public `cm` command tree is defined by Cobra in `internal/cli`. A
+read-only catalog can describe the tree for other CodeMCP services without
+executing commands or allowing those services to import the CLI runtime.
+
+## Dependency and ownership boundaries
+
+```text
+internal/capability ────────────────┐
+                                    v
+internal/cli (Cobra producer) -> internal/commandcatalog (DTO + verifier)
+                                       ^
+                                       |
+                           internal/tools (MCP consumer)
+```
+
+`internal/cli` also imports `internal/app`, which imports `internal/tools`.
+Therefore the tools package **must never import the CLI package**: that would
+create a cycle. The Cobra-owned exporter is responsible for creating a
+deterministic generated/embedded manifest, which tools will load through the
+neutral `internal/commandcatalog` package. That package can depend on the
+canonical `internal/capability` types but has no dependency on Cobra, app,
+tools, or the runtime. No process, config, workspace, tool, or network service
+is instantiated while reading a descriptor.
+
+This is a descriptor, not a second mutable syntax source. Updating a command
+means editing its Cobra owner and regenerating the projection; generated
+metadata must not become a new command registration system.
+
+## Version, source, and identity
+
+`commandcatalog.Manifest` carries `version=1`, `source`, sorted `commands`,
+and `digest`. Source identifies the authority (kind `cobra`, producer path,
+optional build revision). The digest is SHA-256 over canonical JSON with the
+digest field empty, prefixed `sha256:`. Stable ordering applies to commands,
+aliases, flags, scoped settings, enumerations, constraints, and MCP tool-name
+references. Positionals and illustrative examples retain their meaningful
+author-defined sequence. There is no timestamp, host-dependent environment
+value, Go pointer, executable hook, or command handler in the format.
+
+CLI command IDs are **canonical command paths**. The root ID is `<root>`;
+other records have a parent and terminal command name. A command's alias
+tokens belong to that command and do not become new IDs. An operation reference
+holds the canonical `capability.ID`, which can belong to multiple CLI paths.
+The operation may reference MCP tool names, but those names are separate
+identities whose presence in the descriptor does not establish availability or
+authorization.
+
+The `Seal` constructor deep-copies, sorts, validates, and hashes an input
+projection; `Verify` rejects unsupported versions, missing/changed digests,
+invalid identities or missing metadata. `Open` creates an immutable index
+with canonical-path lookup, operation-ID lookup and bounded namespace listings.
+List pages cap at 100 entries; offsets must be nonnegative. Returned command
+records are independent copies of indexed data.
+
+## Descriptor structure
+
+| Contract | Contents |
+| --- | --- |
+| `Command` | Identity, canonical path, parent, alias tokens, help, examples, class, visibility, runnable status, deprecation and presentation role |
+| `Argument` / `Arity` | Indexed positional name, optional/variadic, known/unknown range and validator evidence |
+| `Flag` | Name, shorthand, pflag type, local/persistent/inherited scope and origin, required/hidden/deprecated/sensitive, default, allowed values and validation |
+| `Constraint` | Declarative required-together/mutual exclusion/implication/conditional restriction with validation evidence |
+| `ScopedSetting` | Canonical config key, scope, sensitive status, and safe default state |
+| `OperationRef` | Canonical `capability` ID, accepted path, owner, audience, kind, risk, authorization, confirmation, effects, MCP tool references |
+| `Validation` | `static`, `unknown`, or `requires_runtime_validation`, with mandatory reason for non-static cases |
+| `Value` | `known` literal, `unknown`, `dynamic`, or `redacted` with mandatory reason for nonliteral cases |
+
+A known empty-string flag default is valid only if it is explicitly
+`state=known`; omission never silently means known empty or false. Environment
+overrides, provider discovery and live workspace-dependent values are dynamic.
+Arbitrary Go `Args` callbacks, completion handlers and checks inside `RunE`
+cannot be serialized; annotate those semantics with unknown/runtime status and
+an explanation instead of implying successful validation.
+
+Sensitive flag/setting defaults must never contain a known literal. The source
+exporter must redact potentially sensitive CLI examples, help text and
+configuration previews *before sealing*, and should reject or omit unsupported
+source material rather than guessing safe output. A digest proves integrity,
+not confidentiality; the renderer remains responsible for permission-filtered
+projection. Hidden internal commands are rejected from the public catalog.
+
+## Consumer and rollout constraints
+
+The contract provides only metadata. A future MCP resolver can use it for
+read-only list/inspect/search/validate/translate modes after its CLI-owned
+generator has populated a real manifest. There is intentionally no live
+generated manifest or new tool registration at this point. A consumer must
+never use `OperationRef` to execute a CLI command or bypass canonical
+authorization/approval policy.
+
+Schema version 1 is the initial unreleased contract. A future released
+compatibility change requires a deliberate version and migration decision,
+while changes within the same unreleased baseline may update v1 directly.
+
+## Verification
+
+`go test ./internal/commandcatalog` checks deterministic hashing, JSON
+round trips, schema/version tampering, classification and parent invariants,
+unknown/dynamic/redacted defaults, separate operation identities, pagination
+and immutable results. Package compilation with the CLI and tools packages
+checks for Go import cycles. Catalog generation parity and cross-command
+constraint extraction are separate concerns and must be tested against the
+actual Cobra tree when those implementations are added.
