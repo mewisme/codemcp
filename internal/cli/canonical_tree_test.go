@@ -11,12 +11,6 @@ import (
 	"go.mewis.me/codemcp/internal/capability"
 )
 
-var canonicalNonOperationCommandRoles = map[string]string{
-	"completion": "shell-completion",
-	"config":     "help",
-	"tui":        "alternate-ui",
-}
-
 const frozenCanonicalCommandTree = `<root> | namespace
 activity stream | operation:activity.stream
 activity view | operation:activity.view

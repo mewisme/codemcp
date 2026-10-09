@@ -81,12 +81,39 @@ source material rather than guessing safe output. A digest proves integrity,
 not confidentiality; the renderer remains responsible for permission-filtered
 projection. Hidden internal commands are rejected from the public catalog.
 
+## Source-driven generation and embedded catalog
+
+`internal/cli/command_catalog_export.go` traverses a newly constructed Cobra
+tree and exports every visible command, aliases, help fields, positional hints,
+and effective flags. It combines local nonpersistent, persistent and inherited
+pflag definitions, preserving flag type, origin, default, no-option default,
+required annotation, and presence of completion callbacks. All callback
+implementations remain opaque; they are never invoked during export.
+
+To regenerate the committed manifest from the repository root:
+
+```sh
+go run ./internal/cli/cmd/cataloggen -output internal/commandcatalog/manifest.gen.json.gz
+```
+
+The manifest is gzip-compressed JSON with a deterministic gzip header and
+canonical JSON digest. Compression keeps the embedded artifact small despite
+repeated inherited-flag metadata. `commandcatalog.Embedded()` decompresses,
+decodes, and verifies it; consumers receive an immutable descriptor, not the
+live Cobra tree.
+
+`internal/cli/command_catalog_export_test.go` compares generated JSON against
+the Cobra-derived manifest and verifies public-node parity, callback nonexecution
+and flag metadata. Unavailable semantic validators are explicitly unknown or
+require runtime validation. Risk, authorization and scoped-config enrichment
+remain owned by the existing capability/config registries.
+
 ## Consumer and rollout constraints
 
 The contract provides only metadata. A future MCP resolver can use it for
-read-only list/inspect/search/validate/translate modes after its CLI-owned
-generator has populated a real manifest. There is intentionally no live
-generated manifest or new tool registration at this point. A consumer must
+read-only list/inspect/search/validate/translate modes using the embedded
+CLI-owned manifest. There is intentionally no new tool registration at this
+point. A consumer must
 never use `OperationRef` to execute a CLI command or bypass canonical
 authorization/approval policy.
 

@@ -93,6 +93,8 @@ type Flag struct {
 	Deprecated      string     `json:"deprecated,omitempty"`
 	Hidden          bool       `json:"hidden,omitempty"`
 	Sensitive       bool       `json:"sensitive,omitempty"`
+	Changed         bool       `json:"changed,omitempty"`
+	HasCompletion   bool       `json:"has_completion,omitempty"`
 	Default         Value      `json:"default"`
 	NoOptDefault    *Value     `json:"no_opt_default,omitempty"`
 	AllowedValues   []string   `json:"allowed_values,omitempty"`
@@ -158,25 +160,27 @@ type OperationRef struct {
 }
 
 type Command struct {
-	ID               string          `json:"id"` // stable canonical CLI path, not operation ID
-	Path             string          `json:"path"`
-	ParentPath       string          `json:"parent_path,omitempty"`
-	Name             string          `json:"name"`
-	Use              string          `json:"use,omitempty"`
-	Aliases          []string        `json:"aliases,omitempty"`
-	Short            string          `json:"short,omitempty"`
-	Long             string          `json:"long,omitempty"`
-	Examples         []string        `json:"examples,omitempty"`
-	Classification   Classification  `json:"classification"`
-	Visibility       Visibility      `json:"visibility"`
-	Runnable         bool            `json:"runnable"`
-	Deprecated       string          `json:"deprecated,omitempty"`
-	PresentationRole string          `json:"presentation_role,omitempty"`
-	Operation        *OperationRef   `json:"operation,omitempty"`
-	Arguments        []Argument      `json:"arguments,omitempty"`
-	Arity            Arity           `json:"arity"`
-	Flags            []Flag          `json:"flags,omitempty"`
-	Constraints      []Constraint    `json:"constraints,omitempty"`
-	ScopedSettings   []ScopedSetting `json:"scoped_settings,omitempty"`
-	Validation       Validation      `json:"validation"`
+	ID                    string          `json:"id"` // stable canonical CLI path, not operation ID
+	Path                  string          `json:"path"`
+	ParentPath            string          `json:"parent_path,omitempty"`
+	Name                  string          `json:"name"`
+	Use                   string          `json:"use,omitempty"`
+	Aliases               []string        `json:"aliases,omitempty"`
+	Short                 string          `json:"short,omitempty"`
+	Long                  string          `json:"long,omitempty"`
+	Examples              []string        `json:"examples,omitempty"`
+	Classification        Classification  `json:"classification"`
+	Visibility            Visibility      `json:"visibility"`
+	Runnable              bool            `json:"runnable"`
+	HasArgumentCompletion bool            `json:"has_argument_completion,omitempty"`
+	HasOpaqueValidator    bool            `json:"has_opaque_validator,omitempty"`
+	Deprecated            string          `json:"deprecated,omitempty"`
+	PresentationRole      string          `json:"presentation_role,omitempty"`
+	Operation             *OperationRef   `json:"operation,omitempty"`
+	Arguments             []Argument      `json:"arguments,omitempty"`
+	Arity                 Arity           `json:"arity"`
+	Flags                 []Flag          `json:"flags,omitempty"`
+	Constraints           []Constraint    `json:"constraints,omitempty"`
+	ScopedSettings        []ScopedSetting `json:"scoped_settings,omitempty"`
+	Validation            Validation      `json:"validation"`
 }
