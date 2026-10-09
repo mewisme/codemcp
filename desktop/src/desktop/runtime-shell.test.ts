@@ -58,11 +58,68 @@ describe("Desktop runtime shell", () => {
     expect(fixture.activateCalls).toEqual(["target_bbbbbbbbbbbbbbbb"])
     expect(window.localStorage.getItem("codemcp-desktop-layout-v1")).toBeNull()
   })
+
+  it("reattaches a disconnected saved target after a Desktop reload", async () => {
+    const fixture = clientFixture("disconnected")
+    const { result } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+
+    await waitFor(() => expect(result.current.phase).toBe("connected"))
+    expect(fixture.activateCalls).toEqual(["target_aaaaaaaaaaaaaaaa"])
+  })
+
+  it("retries attachment instead of only rediscovering a lost connection", async () => {
+    const fixture = clientFixture()
+    const { result } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+
+    await waitFor(() => expect(result.current.phase).toBe("connected"))
+    fixture.setCurrent(snapshot("disconnected"))
+
+    await act(async () => {
+      await result.current.refresh()
+    })
+
+    expect(fixture.activateCalls).toEqual(["target_aaaaaaaaaaaaaaaa"])
+    expect(result.current.phase).toBe("connected")
+  })
+
+  it("allows reselecting an active target after its connection is lost", async () => {
+    const fixture = clientFixture()
+    const { result } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+
+    await waitFor(() => expect(result.current.phase).toBe("connected"))
+    fixture.setCurrent(snapshot("disconnected"))
+    await act(async () => {
+      await result.current.refresh(false)
+    })
+    await act(async () => {
+      await result.current.selectTarget("target_aaaaaaaaaaaaaaaa")
+    })
+
+    expect(fixture.activateCalls).toEqual(["target_aaaaaaaaaaaaaaaa"])
+    expect(result.current.phase).toBe("connected")
+  })
+
+  it("does not show the first discovered target as already selected", async () => {
+    const fixture = clientFixture("disconnected")
+    fixture.client.targets = async () => {
+      const discovered = snapshot("disconnected")
+      discovered.active_target_id = undefined
+      discovered.selected = undefined
+      return discovered
+    }
+    const { result } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+
+    await waitFor(() => expect(result.current.phase).toBe("disconnected"))
+    expect(result.current.selectedTargetId).toBe("")
+    expect(fixture.activateCalls).toEqual([])
+  })
 })
 
-function clientFixture() {
+function clientFixture(
+  initialPhase: RuntimeTargetsSnapshot["connection"]["phase"] = "connected"
+) {
   const activateCalls: string[] = []
-  let current = snapshot("connected")
+  let current = snapshot(initialPhase)
 
   const client: DesktopSetupClient = {
     async targets() {
@@ -96,7 +153,13 @@ function clientFixture() {
     },
   }
 
-  return { client, activateCalls }
+  return {
+    client,
+    activateCalls,
+    setCurrent: (next: RuntimeTargetsSnapshot) => {
+      current = next
+    },
+  }
 }
 
 function snapshot(

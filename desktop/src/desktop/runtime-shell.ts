@@ -21,22 +21,51 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
   const [switching, setSwitching] = useState(false)
   const [error, setError] = useState("")
 
-  const refresh = useCallback(async () => {
-    setError("")
-    try {
-      const next = await client.targets()
-      setSnapshot(next)
-      return next
-    } catch (value) {
-      setError(errorText(value))
-      return null
-    } finally {
-      setDiscovering(false)
-    }
-  }, [client])
+  const refresh = useCallback(
+    async (reconnect = true) => {
+      setError("")
+      try {
+        const next = await client.targets()
+        setSnapshot(next)
+        const selectedId = next.active_target_id ?? next.selected?.target_id
+        const selected = next.targets.find(
+          (target) => target.target_id === selectedId
+        )
+        if (
+          reconnect &&
+          selected?.state === "ready" &&
+          next.connection.phase !== "connected"
+        ) {
+          setSwitching(true)
+          try {
+            const result = await client.activateTarget(selected.target_id)
+            const updated = await client.targets()
+            setSnapshot({
+              ...updated,
+              active_target_id: result.target.target_id,
+              connection: result.connection,
+              switch_generation: result.switch_generation,
+            })
+            return updated
+          } finally {
+            setSwitching(false)
+          }
+        }
+        return next
+      } catch (value) {
+        setError(errorText(value))
+        return null
+      } finally {
+        setDiscovering(false)
+      }
+    },
+    [client]
+  )
 
   useEffect(() => {
     queueMicrotask(() => {
+      // A UI reload does not restart the native host. Reattach if its saved
+      // target is ready but its connection is still disconnected.
       void refresh()
     })
   }, [refresh])
@@ -80,18 +109,17 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
   const selectedTargetId = useMemo(() => {
     if (!snapshot) return ""
     if (snapshot.active_target_id) return snapshot.active_target_id
-    return (
-      snapshot.selected?.target_id ??
-      snapshot.targets.find((target) => target.active)?.target_id ??
-      snapshot.targets[0]?.target_id ??
-      ""
-    )
+    return snapshot.selected?.target_id ?? ""
   }, [snapshot])
 
   const selectTarget = useCallback(
     async (targetId: string) => {
       if (!snapshot || !targetId) return false
-      if (snapshot.active_target_id === targetId) return true
+      if (
+        snapshot.active_target_id === targetId &&
+        snapshot.connection.phase === "connected"
+      )
+        return true
       setSwitching(true)
       setError("")
       try {

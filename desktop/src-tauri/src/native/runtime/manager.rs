@@ -379,6 +379,8 @@ impl RuntimeTargetManager {
     }
 
     pub async fn attach_selected(&self) {
+        // Startup and UI recovery must not race to replace the same session.
+        let _guard = self.switch_lock.lock().await;
         let Some(selected) = self.preferences.selected() else {
             return;
         };
@@ -389,6 +391,9 @@ impl RuntimeTargetManager {
             return;
         };
         if target.target_id != target_id || target.state != RuntimeTargetState::Ready {
+            return;
+        }
+        if self.connected_target_result(&target).await.is_some() {
             return;
         }
         let _ = self.switch_to_target(selected.locator(), target).await;
@@ -403,7 +408,30 @@ impl RuntimeTargetManager {
                 target.state
             ));
         }
+        if let Some(result) = self.connected_target_result(&target).await {
+            return Ok(result);
+        }
         self.switch_to_target(locator, target).await
+    }
+
+    async fn connected_target_result(&self, target: &RuntimeTarget) -> Option<RuntimeSwitchResult> {
+        let active = self.active.lock().await;
+        let active = active.as_ref()?;
+        let connection = active.observer.snapshot();
+        if !matches_active_target(&active.target, &connection, target) {
+            return None;
+        }
+        Some(RuntimeSwitchResult {
+            target: RuntimeTargetView::from_target(
+                target,
+                Some(&target.target_id),
+                Some(&target.target_id),
+            ),
+            connection,
+            workspace_selection_cleared: false,
+            surface_rebind_required: false,
+            switch_generation: self.switch_generation.load(Ordering::SeqCst),
+        })
     }
 
     pub async fn retry(&self, target_id: &str) -> Result<RuntimeSwitchResult, String> {
@@ -843,6 +871,20 @@ impl RuntimeTargetManager {
     }
 }
 
+fn matches_active_target(
+    current: &RuntimeTarget,
+    connection: &ConnectionSnapshot,
+    inspected: &RuntimeTarget,
+) -> bool {
+    connection.phase == ConnectionPhase::Connected
+        && current.target_id == inspected.target_id
+        && current.runtime_id == inspected.runtime_id
+        && current.run_id == inspected.run_id
+        && connection.target_id.as_deref() == Some(inspected.target_id.as_str())
+        && connection.runtime_id.as_deref() == Some(inspected.runtime_id.as_str())
+        && connection.run_id.as_deref() == Some(inspected.run_id.as_str())
+}
+
 // Fences a UI action to the target that rendered it. Without this check, an
 // action queued just before switching targets could mutate the new runtime.
 fn validate_expected_target_id(
@@ -1040,6 +1082,25 @@ mod tests {
             }],
             diagnostics: Vec::<RuntimeTargetDiagnostic>::new(),
         }
+    }
+
+    #[test]
+    fn current_session_is_reused_only_for_same_connected_runtime() {
+        let current = target();
+        let connection = ConnectionSnapshot {
+            phase: ConnectionPhase::Connected,
+            target_id: Some(current.target_id.clone()),
+            runtime_id: Some(current.runtime_id.clone()),
+            run_id: Some(current.run_id.clone()),
+            ..ConnectionSnapshot::default()
+        };
+        assert!(matches_active_target(&current, &connection, &current));
+        let mut replaced = current.clone();
+        replaced.run_id = "run_fedcba9876543210".to_owned();
+        assert!(!matches_active_target(&current, &connection, &replaced));
+        let mut disconnected = connection.clone();
+        disconnected.phase = ConnectionPhase::Disconnected;
+        assert!(!matches_active_target(&current, &disconnected, &current));
     }
 
     #[test]
