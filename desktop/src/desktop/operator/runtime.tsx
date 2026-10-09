@@ -333,7 +333,7 @@ export function DesktopRuntimeOperatorPage({
               <TableBody>
                 {target.readiness.map((part) => (
                   <TableRow key={part.id}>
-                    <TableCell className="font-medium">
+                    <TableCell className="min-w-0 font-medium break-all whitespace-normal">
                       {part.label || part.id}
                     </TableCell>
                     <TableCell className="text-muted-foreground">

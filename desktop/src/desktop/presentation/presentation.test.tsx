@@ -2,14 +2,12 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { DesktopCanvasHero } from "./canvas-hero"
+import { DesktopAppearancePage } from "./appearance-page"
 import { DesktopPresentationControls } from "./controls"
-import {
-  compactGeometryDefaults,
-  demoControls,
-  resolveDemoProps,
-} from "./default-presets"
+import { demoControls, resolveDemoProps } from "./default-presets"
 import {
   canvasBackgroundPresets,
+  canvasEffectGroups,
   canvasEffects,
   DEFAULT_CANVAS_BACKGROUND,
   defaultPresentation,
@@ -19,6 +17,7 @@ import {
   resolveCanvasRenderer,
 } from "./model"
 import { DesktopPresentationProvider, useDesktopPresentation } from "./state"
+import { DesktopMotionProvider } from "../motion/state"
 
 function Fixture() {
   const { preferences, effectiveRenderer, active } = useDesktopPresentation()
@@ -42,9 +41,11 @@ function renderFixture(preferences?: unknown) {
     )
   }
   return render(
-    <DesktopPresentationProvider>
-      <Fixture />
-    </DesktopPresentationProvider>
+    <DesktopMotionProvider>
+      <DesktopPresentationProvider>
+        <Fixture />
+      </DesktopPresentationProvider>
+    </DesktopMotionProvider>
   )
 }
 
@@ -62,6 +63,21 @@ function reducedMotion(enabled = true) {
   return media
 }
 
+function simulateFullCanvasSupport() {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((
+    kind: string
+  ) =>
+    kind === "webgl2"
+      ? { getExtension: () => null }
+      : kind === "2d"
+        ? { drawElementImage: () => undefined }
+        : null) as typeof HTMLCanvasElement.prototype.getContext)
+  Object.defineProperty(HTMLCanvasElement.prototype, "requestPaint", {
+    configurable: true,
+    value: vi.fn(),
+  })
+}
+
 describe("Desktop presentation preferences", () => {
   beforeEach(() => {
     window.localStorage.clear()
@@ -74,6 +90,7 @@ describe("Desktop presentation preferences", () => {
     reducedMotion()
   })
   afterEach(() => {
+    Reflect.deleteProperty(HTMLCanvasElement.prototype, "requestPaint")
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
@@ -216,9 +233,7 @@ describe("Desktop presentation preferences", () => {
     expect(canvasEffects.map((effect) => effect.id)).not.toContain(
       "glass-object"
     )
-    expect(
-      canvasEffects.filter((effect) => effect.kind === "spotlight")
-    ).toHaveLength(1)
+    expect(canvasEffects.every((effect) => effect.kind === "screen")).toBe(true)
     for (const effect of canvasEffects) {
       expect(demoControls[effect.id].length, effect.id).toBeGreaterThan(0)
     }
@@ -228,69 +243,127 @@ describe("Desktop presentation preferences", () => {
     })
     expect(resolveDemoProps("grid", {}).tint).toEqual([0, 85 / 255, 1])
     expect(resolveDemoProps("flame-wrap", {}).color).toBeDefined()
+    expect(resolveDemoProps("hex-float", {})).toHaveProperty("gapColor", "auto")
+    expect(resolveDemoProps("hex-float", {})).not.toHaveProperty("gapMode")
+    expect(resolveDemoProps("hex-float", {})).not.toHaveProperty("gapHex")
+    expect(
+      resolveDemoProps("hex-float", {
+        "hex-float": { gapMode: "custom", gapHex: "#ff8040" },
+      }).gapColor
+    ).toEqual([1, 128 / 255, 64 / 255])
+    expect(resolveDemoProps("shatter", {})).toHaveProperty(
+      "gapColor",
+      [0, 0, 0]
+    )
+    expect(
+      resolveDemoProps("shatter", { shatter: { gap: "#00ff80" } }).gapColor
+    ).toEqual([0, 1, 128 / 255])
+    expect(resolveDemoProps("shatter", {})).not.toHaveProperty("gap")
   })
 
-  it("uses smaller, valid Desktop geometry defaults without overwriting saved sizes", () => {
+  it("groups all installed effects exactly by the upstream Canvas UI README sections", () => {
+    const expected = {
+      "Fluid & motion": [
+        "liquid",
+        "ripple",
+        "cloth",
+        "droplets",
+        "bubble",
+        "displacement",
+      ],
+      "Fire & energy": ["blaze", "flame-wrap", "force-field", "laser"],
+      "Glass & optics": ["glass", "frost", "magnify", "bend", "peel", "clouds"],
+      "Retro & glitch": [
+        "vhs",
+        "glitch",
+        "retro-dither",
+        "asciify",
+        "decrypt-reveal",
+        "glyph-rain",
+      ],
+      "Particles & structure": [
+        "particle-reveal",
+        "particle-scroll",
+        "shatter",
+        "grid",
+        "hex-float",
+        "canvas",
+      ],
+      Additional: ["ascii-sweep"],
+    } as const
+    expect(canvasEffectGroups).toEqual(Object.keys(expected))
+    for (const [group, ids] of Object.entries(expected)) {
+      expect(
+        canvasEffects
+          .filter((effect) => effect.group === group)
+          .map((effect) => effect.id)
+          .sort()
+      ).toEqual([...ids].sort())
+    }
+  })
+
+  it("shows README categories in the actual Appearance effect selector", async () => {
+    simulateFullCanvasSupport()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = vi.fn()
+    window.localStorage.setItem(
+      PRESENTATION_STORAGE_KEY,
+      JSON.stringify({ mode: "canvas", effect: "displacement" })
+    )
+    render(
+      <DesktopMotionProvider>
+        <DesktopPresentationProvider>
+          <DesktopAppearancePage />
+        </DesktopPresentationProvider>
+      </DesktopMotionProvider>
+    )
+    await waitFor(() =>
+      expect(screen.getByText("29 compatible effects")).toBeInTheDocument()
+    )
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Canvas effect" }), {
+      key: "ArrowDown",
+    })
+    for (const group of canvasEffectGroups) {
+      expect(screen.getByText(group)).toBeInTheDocument()
+    }
+    Element.prototype.scrollIntoView = originalScrollIntoView
+  })
+
+  it("matches upstream Canvas UI playground defaults and preserves user overrides", async () => {
+    simulateFullCanvasSupport()
     expect(demoControls.grid.find((c) => c.key === "tileSize")?.default).toBe(
-      106
+      150
     )
     expect(
       demoControls["hex-float"].find((c) => c.key === "size")?.default
-    ).toBe(112)
-    expect(
-      demoControls.shatter.find((c) => c.key === "tileSize")?.default
-    ).toBe(90)
+    ).toBe(160)
     expect(
       demoControls["glyph-rain"].find((c) => c.key === "cell")?.default
-    ).toBe(12)
-    expect(resolveDemoProps("grid", {}).tileSize).toBe(106)
-    expect(resolveDemoProps("grid", { grid: { tileSize: 150 } }).tileSize).toBe(
-      150
+    ).toBe(15)
+    expect(resolveDemoProps("grid", {}).tileSize).toBe(150)
+    expect(resolveDemoProps("grid", { grid: { tileSize: 100 } }).tileSize).toBe(
+      100
     )
-    expect(resolveDemoProps("grid", {}).speed).toBe(
-      demoControls.grid.find((c) => c.key === "speed")?.default
-    )
-    for (const [effect, overrides] of Object.entries(compactGeometryDefaults)) {
-      for (const [key, value] of Object.entries(overrides)) {
-        const control = demoControls[effect as keyof typeof demoControls].find(
-          (candidate) => candidate.key === key
-        )
-        expect(control, `${effect}.${key}`).toBeDefined()
-        expect(control?.kind, `${effect}.${key}`).toBe("number")
-        expect(control?.default, `${effect}.${key}`).toBe(value)
-        expect(value, `${effect}.${key} min`).toBeGreaterThanOrEqual(
-          control?.min ?? -Infinity
-        )
-        expect(value, `${effect}.${key} max`).toBeLessThanOrEqual(
-          control?.max ?? Infinity
-        )
-        const relativeStep =
-          (value - (control?.min ?? 0)) / (control?.step ?? 1)
-        expect(
-          Math.abs(relativeStep - Math.round(relativeStep)),
-          `${effect}.${key} step`
-        ).toBeLessThan(1e-7)
-      }
-    }
 
     renderFixture({ mode: "canvas", effect: "grid", renderer: "webgl" })
-    expect(screen.getByRole("spinbutton", { name: "Tile size" })).toHaveValue(
-      106
-    )
+    expect(
+      await screen.findByRole("spinbutton", { name: "Tile size" })
+    ).toHaveValue(150)
     fireEvent.change(screen.getByRole("spinbutton", { name: "Tile size" }), {
-      target: { value: "150" },
+      target: { value: "100" },
     })
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
         .options.grid.tileSize
-    ).toBe(150)
+    ).toBe(100)
     fireEvent.click(screen.getByRole("button", { name: "Reset" }))
     expect(screen.getByRole("spinbutton", { name: "Tile size" })).toHaveValue(
-      106
+      150
     )
   })
 
-  it("persists individual demo controls per effect and rejects malformed overrides", () => {
+  it("persists individual demo controls per effect and rejects malformed overrides", async () => {
+    simulateFullCanvasSupport()
     const parsed = parsePresentationPreferences({
       mode: "canvas",
       options: {
@@ -303,7 +376,9 @@ describe("Desktop presentation preferences", () => {
     expect(parsed.options.ripple).toEqual({ trigger: "click" })
     expect(Object.keys(parsed.options)).toEqual(["grid", "ripple"])
     renderFixture({ mode: "canvas", effect: "grid", renderer: "webgl" })
-    const tileSize = screen.getByRole("spinbutton", { name: "Tile size" })
+    const tileSize = await screen.findByRole("spinbutton", {
+      name: "Tile size",
+    })
     fireEvent.change(tileSize, { target: { value: "100" } })
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
@@ -393,19 +468,23 @@ describe("Desktop presentation preferences", () => {
   it("selects an effective renderer only after a real WebGPU capability check", () => {
     expect(resolveCanvasRenderer("auto", "checking")).toBe("webgl")
     expect(resolveCanvasRenderer("auto", "unavailable")).toBe("webgl")
+    expect(resolveCanvasRenderer("auto", "available")).toBe("webgl")
     expect(resolveCanvasRenderer("webgpu", "unavailable")).toBe("webgl")
     expect(resolveCanvasRenderer("webgpu", "available")).toBe("webgpu")
     expect(resolveCanvasRenderer("webgl", "available")).toBe("webgl")
   })
 
   it("switches Standard / Canvas with the Localmode picker and persists settings locally", async () => {
+    simulateFullCanvasSupport()
     renderFixture()
     fireEvent.click(screen.getByRole("radio", { name: "Canvas" }))
     expect(screen.getByTestId("presentation-status")).toHaveTextContent(
       "canvas:grid:webgl:false"
     )
     const hero = screen.getByLabelText("Canvas presentation")
-    expect(hero).toHaveAttribute("data-canvas-effect", "grid")
+    await waitFor(() =>
+      expect(hero).toHaveAttribute("data-canvas-effect", "grid")
+    )
     expect(hero).toHaveAttribute("data-canvas-active", "false")
     await waitFor(() => {
       expect(
@@ -469,20 +548,64 @@ describe("Desktop presentation preferences", () => {
     expect(screen.getByLabelText("Canvas presentation")).toBeInTheDocument()
   })
 
-  it("falls back to the matching standard effect when WebGPU is missing", async () => {
+  it("hides incomplete effects when WebGPU is missing and HTML capture is unavailable", async () => {
     renderFixture({ mode: "canvas", renderer: "webgpu", effect: "ripple" })
     await waitFor(() => {
       expect(
         screen.getByText(/WebGPU is unavailable in this WebView/)
       ).toBeInTheDocument()
     })
+    expect(
+      await screen.findByText(/No fully supported Canvas effects are available/)
+    ).toBeInTheDocument()
     const hero = screen.getByLabelText("Canvas presentation")
-    expect(hero).toHaveAttribute("data-canvas-effect", "ripple")
-    expect(hero).toHaveAttribute("data-canvas-renderer", "webgl")
+    expect(hero).toHaveAttribute("data-canvas-effect", "none")
+    expect(hero).toHaveAttribute("data-canvas-renderer", "none")
     expect(hero.querySelector("canvas")).toBeNull()
   })
 
+  it("hides effects when no GPU renderer is available, retaining saved preferences and wallpaper", async () => {
+    renderFixture({ mode: "canvas", renderer: "webgl", effect: "glitch" })
+    expect(
+      await screen.findByText(
+        /No fully supported Canvas effects are available in this WebView/
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByText("0 compatible effects")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("combobox", { name: "Canvas effect" })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText("Effect settings")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Choose image" })).toBeEnabled()
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+    ).toMatchObject({ mode: "canvas", effect: "glitch" })
+  })
+
+  it("hides all incomplete effects when HTML capture is missing even if WebGL works", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((
+      kind: string
+    ) =>
+      kind === "webgl2"
+        ? { getExtension: () => null }
+        : null) as typeof HTMLCanvasElement.prototype.getContext)
+    renderFixture({ mode: "canvas", renderer: "webgl", effect: "glitch" })
+    expect(await screen.findByText("0 compatible effects")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("combobox", { name: "Canvas effect" })
+    ).not.toBeInTheDocument()
+    expect(
+      await screen.findByText(/Unsupported effects are hidden/)
+    ).toBeInTheDocument()
+    expect(screen.queryByText("Effect settings")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Choose image" })).toBeEnabled()
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+    ).toMatchObject({ mode: "canvas", effect: "glitch" })
+  })
+
   it("uses WebGPU only with an available hardware or software adapter", async () => {
+    simulateFullCanvasSupport()
     Object.defineProperty(window.navigator, "gpu", {
       configurable: true,
       value: {
@@ -491,7 +614,7 @@ describe("Desktop presentation preferences", () => {
         })),
       },
     })
-    renderFixture({ mode: "canvas", renderer: "auto", effect: "grid" })
+    renderFixture({ mode: "canvas", renderer: "webgpu", effect: "grid" })
     await waitFor(() => {
       expect(screen.getByLabelText("Canvas presentation")).toHaveAttribute(
         "data-canvas-renderer",
@@ -501,6 +624,7 @@ describe("Desktop presentation preferences", () => {
   })
 
   it("falls back to WebGL when WebGPU can enumerate an adapter but cannot create a device", async () => {
+    simulateFullCanvasSupport()
     Object.defineProperty(window.navigator, "gpu", {
       configurable: true,
       value: {
@@ -524,6 +648,7 @@ describe("Desktop presentation preferences", () => {
   })
 
   it("can pause animation locally while retaining the Canvas art and selected renderer", async () => {
+    simulateFullCanvasSupport()
     reducedMotion(false)
     renderFixture({
       mode: "canvas",
@@ -536,7 +661,9 @@ describe("Desktop presentation preferences", () => {
       name: "Animate Canvas effects",
     })
     expect(animationToggle).not.toBeChecked()
-    expect(hero).toHaveAttribute("data-canvas-effect", "glass")
+    await waitFor(() =>
+      expect(hero).toHaveAttribute("data-canvas-effect", "glass")
+    )
     expect(hero).toHaveAttribute("data-canvas-active", "false")
     fireEvent.click(animationToggle)
     await waitFor(() =>
@@ -584,6 +711,7 @@ describe("Desktop presentation preferences", () => {
   })
 
   it("pauses an offscreen Canvas hero without changing the selected appearance", async () => {
+    simulateFullCanvasSupport()
     const callbacks: IntersectionObserverCallback[] = []
     class MockIntersectionObserver {
       constructor(callback: IntersectionObserverCallback) {
@@ -604,7 +732,7 @@ describe("Desktop presentation preferences", () => {
       )
     })
     expect(hero).toHaveAttribute("data-canvas-active", "false")
-    expect(screen.getByText("Paused")).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText("Paused")).toBeInTheDocument())
     expect(screen.getByTestId("presentation-status")).toHaveTextContent(
       "canvas:grid"
     )

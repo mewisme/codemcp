@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Bot, CircleX, RefreshCw, Search, Send } from "lucide-react"
+import { toast } from "sonner"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
@@ -13,6 +14,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
+import { ValueCut } from "@/components/keyframery/value-cut"
+import { StateCut } from "@/components/keyframery/state-cut"
 import { CopyButton } from "@/components/ui/localmode/copy-button"
 import { Response } from "@/components/ui/localmode/response"
 import { Button } from "@/components/ui/button"
@@ -199,8 +202,9 @@ export function DesktopAgentsPage({
       setDetails(null)
       setSelected(null)
       setRefreshCount((value) => value + 1)
+      toast.success("Follow-up sent to agent")
     } catch (cause) {
-      if (epoch.current === current) setError(errorText(cause))
+      if (epoch.current === current) toast.error(errorText(cause))
     } finally {
       if (epoch.current === current) setSending(false)
     }
@@ -213,9 +217,12 @@ export function DesktopAgentsPage({
     const current = epoch.current
     try {
       await cancelOperatorAgent(targetId, agent.id, { generation, runId })
-      if (epoch.current === current) setRefreshCount((value) => value + 1)
+      if (epoch.current === current) {
+        setRefreshCount((value) => value + 1)
+        toast.success("Agent cancellation requested")
+      }
     } catch (cause) {
-      if (epoch.current === current) setError(errorText(cause))
+      if (epoch.current === current) toast.error(errorText(cause))
     }
   }
 
@@ -242,10 +249,10 @@ export function DesktopAgentsPage({
     <section aria-label="Desktop agents" className="flex flex-col gap-4">
       <DesktopPageHeaderActions>
         <Badge variant="secondary" className="hidden sm:inline-flex">
-          {scoped.length} total
+          <ValueCut value={scoped.length} /> total
         </Badge>
         <Badge variant="outline" className="hidden md:inline-flex">
-          {running} active
+          <ValueCut value={running} /> active
         </Badge>
         <Button
           size="icon-sm"
@@ -415,7 +422,9 @@ export function DesktopAgentsPage({
                 </span>
                 <CopyButton value={selected.id} />
               </div>
-              <Badge variant="outline">{selected.state}</Badge>
+              <StateCut state={selected.state} className="self-start">
+                <Badge variant="outline">{selected.state}</Badge>
+              </StateCut>
               {detailsBusy ? <Skeleton className="h-20 w-full" /> : null}
               {details ? (
                 <div className="flex flex-col gap-2">

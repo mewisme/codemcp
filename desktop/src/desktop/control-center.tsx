@@ -88,11 +88,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import type { RuntimeClient } from "@/lib/runtime-client"
 import { useRuntimeClient } from "@/lib/runtime-client-context"
 
-import {
-  DesktopConnectionsPage,
-  DesktopHomePage,
-  DesktopWorkspacesPage,
-} from "./home"
+import { DesktopConnectionsPage, DesktopHomePage } from "./home"
 import { DesktopRuntimeClient } from "./runtime-client"
 import { DesktopLauncherSettings } from "./lifecycle/settings"
 import { desktopRecovery } from "./recovery"
@@ -124,6 +120,11 @@ import type { DesktopSetupClient } from "./setup/client"
 const DesktopActivityPage = lazy(() =>
   import("./operator/activity").then((module) => ({
     default: module.DesktopActivityRoute,
+  }))
+)
+const DesktopWorkspacesPage = lazy(() =>
+  import("./workspace-management").then((module) => ({
+    default: module.DesktopWorkspaceManagement,
   }))
 )
 const DesktopAgentsPage = lazy(() =>
@@ -195,7 +196,7 @@ const navigation = [...primaryNavigation, ...secondaryNavigation]
 const pageDescriptions: Record<DesktopRoutePath, string> = {
   "/home": "Your local CodeMCP environment, in one place",
   "/openai": "Persistent ChatGPT sessions and managed-agent surfaces",
-  "/workspaces": "Registered project environments in the selected runtime",
+  "/workspaces": "Manage project roots, access, containers and context",
   "/agents": "Canonical managed agents, execution and follow-up actions",
   "/connections": "Live availability of runtime-facing services",
   "/activity": "Canonical journal history and runtime-streamed events",
@@ -314,9 +315,11 @@ function DesktopControlCenterShell({
     return () => window.removeEventListener("keydown", handleKeyDown)
   }, [])
 
-  const activePath = location.pathname.startsWith("/activity/events/")
-    ? "/activity"
-    : location.pathname
+  const activePath = location.pathname.startsWith("/workspaces/")
+    ? "/workspaces"
+    : location.pathname.startsWith("/activity/events/")
+      ? "/activity"
+      : location.pathname
   const current = useMemo(
     () =>
       navigation.find((item) => item.path === activePath) ??
@@ -554,12 +557,16 @@ function DesktopControlCenterShell({
                     }
                   />
                   <Route
-                    path="/workspaces"
+                    path="/workspaces/*"
                     element={
                       <DesktopWorkspacesPage
                         key={operatorKey}
-                        runtimeClient={boundRuntimeClient}
                         phase={runtime.phase}
+                        binding={{
+                          targetId: operatorTarget,
+                          generation: runtime.snapshot?.switch_generation,
+                          runId: operatorConnection.run_id ?? undefined,
+                        }}
                       />
                     }
                   />

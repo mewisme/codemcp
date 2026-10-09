@@ -345,7 +345,7 @@ export function DesktopOperationBrowser({
                     </div>
                   </TableCell>
                   <TableCell>
-                    <Badge variant="outline">
+                    <Badge variant="outline" className="max-w-full break-all whitespace-normal">
                       {operation.readiness.ready
                         ? String(
                             operation.presentation.category ?? operation.kind

@@ -37,6 +37,8 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
+import { ValueCut } from "@/components/keyframery/value-cut"
+import { StateCut } from "@/components/keyframery/state-cut"
 import type { RuntimeTargetView } from "./native"
 import type { DesktopShellPhase } from "./runtime-shell"
 import type { HomeInsights } from "./home-insights"
@@ -77,7 +79,7 @@ function MetricLink({
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-xs text-muted-foreground">{label}</span>
         <span className="text-xl leading-tight font-semibold tabular-nums">
-          {value}
+          <ValueCut value={/^\d+$/.test(value) ? Number(value) : value} />
         </span>
         <span className="truncate text-xs text-muted-foreground">{detail}</span>
       </div>
@@ -139,13 +141,18 @@ function ServiceFootnote({
           <CircleCheck className="size-4 shrink-0 text-muted-foreground" />
         )}
         <span className="font-medium">Services</span>
-        <span className="text-muted-foreground">
+        <StateCut
+          state={
+            !status ? "unknown" : failing.length ? "needs-review" : "ready"
+          }
+          className="min-w-0 text-muted-foreground"
+        >
           {!status
             ? "Status unavailable"
             : failing.length
               ? `${failing.map((item) => item.name).join(", ")} needs review`
               : `${enabled.length} enabled · no reported issues`}
-        </span>
+        </StateCut>
       </div>
       <CardLink label="Connections" onClick={onOpen} />
     </div>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
+import { toast } from "sonner"
 import { Copy, Download, Save, Search, Undo2 } from "lucide-react"
 import { PageError } from "@/components/layout/page-state"
 import { PageHeader } from "@/components/layout/page-header"
@@ -49,7 +50,6 @@ export function SettingsPage() {
   )
   const [settingValue, setSettingValue] = useState("")
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState("")
   const [error, setError] = useState("")
 
   useEffect(() => {
@@ -104,14 +104,13 @@ export function SettingsPage() {
       const next = normalizeConfig(await adminApi.saveConfig(config))
       setConfig(next)
       setSavedConfig(next)
-      setMessage(
+      toast.success(
         "Saved. Runtime, transport, listener, auth, filesystem, and shell execution changes were applied live."
       )
       setError("")
     } catch (value) {
       setError(errorText(value))
-      setMessage("")
-    } finally {
+      } finally {
       setBusy(false)
     }
   }
@@ -146,7 +145,7 @@ export function SettingsPage() {
         setConfig(normalized)
         setSavedConfig(normalized)
       }
-      setMessage(
+      toast.success(
         action === "rotate"
           ? "Credential rotated. Copy the one-time value now; it will be hidden automatically."
           : `${scope.toUpperCase()} authentication ${action === "enable" ? "enabled" : "disabled"}.`
@@ -187,7 +186,7 @@ export function SettingsPage() {
       setSelectedSetting(next)
       setSettingValue(next.Spec.Secret ? "" : next.Value)
       await loadSettings()
-      setMessage(
+      toast.success(
         `${selectedSetting.Spec.Label || selectedSetting.Spec.Key} updated from canonical settings.`
       )
       setError("")
@@ -288,11 +287,6 @@ export function SettingsPage() {
         }
       />
       <PageError message={error} />
-      {message ? (
-        <Alert>
-          <AlertDescription>{message}</AlertDescription>
-        </Alert>
-      ) : null}
       <Tabs defaultValue="general">
         <TabsList className="justify-start">
           <TabsTrigger value="general">General</TabsTrigger>
@@ -798,8 +792,7 @@ export function SettingsPage() {
                 variant="outline"
                 onClick={() => {
                   setConfig(savedConfig)
-                  setMessage("")
-                  setError("")
+                                setError("")
                 }}
               >
                 <Undo2 />

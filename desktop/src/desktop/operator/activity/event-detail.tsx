@@ -398,9 +398,9 @@ export function ActivityEventDetail({
                 <Tabs
                   value={jsonSection}
                   onValueChange={setJsonSection}
-                  className="w-auto"
+                  className="min-w-0 max-w-full"
                 >
-                  <TabsList variant="line" aria-label="JSON content">
+                  <TabsList variant="line" aria-label="JSON content" className="h-auto min-w-0 flex-wrap gap-y-1">
                     <TabsTrigger value="payload">
                       Request / Response
                     </TabsTrigger>
@@ -419,7 +419,7 @@ export function ActivityEventDetail({
                   onValueChange={setJsonMode}
                   className="w-auto"
                 >
-                  <TabsList variant="line" aria-label="JSON representation">
+                  <TabsList variant="line" aria-label="JSON representation" className="h-auto min-w-0 flex-wrap gap-y-1">
                     <TabsTrigger value="tree">Tree</TabsTrigger>
                     <TabsTrigger value="source">Source</TabsTrigger>
                   </TabsList>

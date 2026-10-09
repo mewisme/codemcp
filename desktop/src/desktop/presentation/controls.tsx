@@ -12,7 +12,7 @@ import {
 import { Separator } from "@/components/ui/separator"
 
 import { DesktopAppearancePage } from "./appearance-page"
-import { canvasEffects, type PresentationMode } from "./model"
+import { type PresentationMode } from "./model"
 import { useDesktopPresentation } from "./state"
 
 const renderModes: Array<{ id: PresentationMode; label: string }> = [
@@ -29,8 +29,14 @@ function QuickAppearanceControls({
 }: {
   onOpenAppearance?: () => void
 }) {
-  const { preferences, update, effectiveRenderer } = useDesktopPresentation()
-  const effect = canvasEffects.find((item) => item.id === preferences.effect)
+  const {
+    preferences,
+    update,
+    effectiveRenderer,
+    availableEffects,
+    effectiveEffect,
+  } = useDesktopPresentation()
+  const effect = availableEffects.find((item) => item.id === effectiveEffect)
 
   return (
     <FieldGroup className="gap-4">
@@ -55,7 +61,7 @@ function QuickAppearanceControls({
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">
             <Sparkles data-icon="inline-start" />
-            {effect?.label}
+            {effect?.label ?? "No compatible effect"}
           </Badge>
           <Badge variant="secondary">
             {effectiveRenderer === "webgpu" ? "WebGPU" : "WebGL"}

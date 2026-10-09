@@ -46,6 +46,18 @@ vi.mock("@/components/ui/canvas-ui/ParticleScroll", () => ({
   ),
 }))
 
+vi.mock("@/components/ui/canvas-ui/Bend", () => ({
+  Bend: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="bend-page-effect">{children}</div>
+  ),
+}))
+
+vi.mock("@/components/ui/canvas-ui/Laser", () => ({
+  Laser: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="laser-page-effect">{children}</div>
+  ),
+}))
+
 function SwitchCanvasEffect() {
   const { update } = useDesktopPresentation()
   return (
@@ -70,7 +82,12 @@ describe("Canvas renderer recovery", () => {
     )
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
       getExtension: () => null,
+      drawElementImage: () => undefined,
     } as never)
+    Object.defineProperty(HTMLCanvasElement.prototype, "requestPaint", {
+      configurable: true,
+      value: vi.fn(),
+    })
     vi.spyOn(console, "error").mockImplementation(() => {})
     vi.stubGlobal(
       "matchMedia",
@@ -91,8 +108,45 @@ describe("Canvas renderer recovery", () => {
   })
 
   afterEach(() => {
+    Reflect.deleteProperty(HTMLCanvasElement.prototype, "requestPaint")
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it("hides incomplete effects and preserves native controls when HTML capture is missing", async () => {
+    Reflect.deleteProperty(HTMLCanvasElement.prototype, "requestPaint")
+    const onClick = vi.fn()
+    render(
+      <DesktopPresentationProvider>
+        <DesktopCanvasShell>
+          <button onClick={onClick}>Native action</button>
+          <input aria-label="Native input" defaultValue="Editable" />
+        </DesktopCanvasShell>
+      </DesktopPresentationProvider>
+    )
+    await waitFor(() => {
+      expect(
+        document.querySelector("[data-desktop-canvas-shell]")
+      ).toHaveAttribute("data-canvas-capture", "unavailable")
+    })
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-desktop-canvas-shell]")
+      ).toHaveAttribute("data-canvas-effect", "none")
+    )
+    expect(screen.queryByTestId("standard-grid-effect")).not.toBeInTheDocument()
+    expect(
+      document.querySelector("[data-desktop-canvas-shell]")
+    ).toHaveAttribute("data-canvas-renderer", "none")
+    expect(screen.getByRole("button", { name: "Native action" })).toBeEnabled()
+    fireEvent.click(screen.getByRole("button", { name: "Native action" }))
+    expect(onClick).toHaveBeenCalledOnce()
+    fireEvent.change(screen.getByRole("textbox", { name: "Native input" }), {
+      target: { value: "Updated" },
+    })
+    expect(screen.getByRole("textbox", { name: "Native input" })).toHaveValue(
+      "Updated"
+    )
   })
 
   it("wraps the complete Desktop screen and keeps controls interactive", async () => {
@@ -121,7 +175,9 @@ describe("Canvas renderer recovery", () => {
     )
 
     const shell = document.querySelector("[data-desktop-canvas-shell]")
-    expect(shell).toHaveAttribute("data-canvas-effect", "grid")
+    await waitFor(() =>
+      expect(shell).toHaveAttribute("data-canvas-effect", "grid")
+    )
     expect(shell).toHaveStyle({
       "--desktop-canvas-card-opacity": "25%",
       "--desktop-canvas-card-blur": "8px",
@@ -145,8 +201,8 @@ describe("Canvas renderer recovery", () => {
   })
 
   it.each(["ripple", "glitch", "retro-dither", "canvas", "glyph-rain"])(
-    "renders %s at the screen level without changing the CM header artwork",
-    (effect) => {
+    "renders %s at the screen level without synthetic artwork in the title",
+    async (effect) => {
       window.localStorage.setItem(
         PRESENTATION_STORAGE_KEY,
         JSON.stringify({
@@ -168,13 +224,16 @@ describe("Canvas renderer recovery", () => {
       )
       const shell = document.querySelector("[data-desktop-canvas-shell]")
       const title = document.querySelector("[data-desktop-page-title]")
-      expect(shell).toHaveAttribute("data-canvas-effect", effect)
+      await waitFor(() =>
+        expect(shell).toHaveAttribute("data-canvas-effect", effect)
+      )
       expect(title?.querySelector("[data-canvas-art]")).toHaveAttribute(
         "data-canvas-art",
         "grid"
       )
-      expect(title?.querySelector("[data-desktop-cm-watermark]")).toHaveClass(
-        "sm:translate-y-12"
+      expect(title?.querySelector("[data-desktop-cm-watermark]")).toBeNull()
+      expect(title?.querySelector("[data-canvas-art]")).toHaveClass(
+        "bg-transparent"
       )
       expect(title?.querySelector("[data-canvas-art]")).not.toHaveClass(
         "bg-[repeating-linear-gradient(0deg,var(--color-card)_0px,var(--color-card)_5px,var(--color-muted)_6px)]"
@@ -185,6 +244,8 @@ describe("Canvas renderer recovery", () => {
   it.each([
     ["peel", "peel-page-effect"],
     ["particle-scroll", "particle-scroll-page-effect"],
+    ["bend", "bend-page-effect"],
+    ["laser", "laser-page-effect"],
   ])(
     "applies %s to the actual page content, not to the fixed sidebar",
     async (effect, testId) => {
@@ -220,7 +281,7 @@ describe("Canvas renderer recovery", () => {
     }
   )
 
-  it("changes the screen effect live without changing the title card", async () => {
+  it("changes the screen effect live while keeping the title neutral", async () => {
     window.localStorage.setItem(
       PRESENTATION_STORAGE_KEY,
       JSON.stringify({ mode: "canvas", renderer: "webgl", effect: "ripple" })
@@ -233,9 +294,11 @@ describe("Canvas renderer recovery", () => {
         </DesktopCanvasShell>
       </DesktopPresentationProvider>
     )
-    expect(
-      document.querySelector("[data-desktop-canvas-shell]")
-    ).toHaveAttribute("data-canvas-effect", "ripple")
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-desktop-canvas-shell]")
+      ).toHaveAttribute("data-canvas-effect", "ripple")
+    )
     fireEvent.click(screen.getByRole("button", { name: "Switch to Glitch" }))
     await waitFor(() =>
       expect(
@@ -249,7 +312,7 @@ describe("Canvas renderer recovery", () => {
       document.querySelector(
         "[data-desktop-page-title] [data-desktop-cm-watermark]"
       )
-    ).toHaveTextContent("CM")
+    ).toBeNull()
   })
 
   it("falls back to matching WebGL effect after a WebGPU render exception and permits a manual retry", async () => {

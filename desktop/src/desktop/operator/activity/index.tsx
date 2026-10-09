@@ -462,6 +462,7 @@ export function DesktopActivityPage({
         </Alert>
       ) : null}
       <Tabs
+        data-cut="none"
         value={tab}
         onValueChange={(value) => changeTab(value as ActivityTab)}
         className="min-w-0 gap-4"

@@ -17,6 +17,12 @@ import {
   type DesktopPresentationPreferences,
   type WebGPUCapability,
 } from "./model"
+import {
+  compatibleCanvasEffects,
+  compatibleCanvasVariant,
+  type CanvasEngine,
+} from "./capabilities"
+import type { CanvasEffect } from "./model"
 
 function loadPreferences() {
   if (typeof window === "undefined") return { ...defaultPresentation }
@@ -54,12 +60,37 @@ function webgl2Available() {
   }
 }
 
+function htmlInCanvasAvailable() {
+  if (typeof document === "undefined") return false
+  try {
+    const canvas = document.createElement("canvas") as HTMLCanvasElement & {
+      requestPaint?: () => void
+    }
+    const context = canvas.getContext("2d") as
+      | (CanvasRenderingContext2D & {
+          drawElementImage?: (element: Element, x: number, y: number) => void
+        })
+      | null
+    return (
+      typeof context?.drawElementImage === "function" &&
+      typeof canvas.requestPaint === "function"
+    )
+  } catch {
+    return false
+  }
+}
+
 type PresentationContext = {
   preferences: DesktopPresentationPreferences
   update: (next: Partial<DesktopPresentationPreferences>) => void
   webgpu: WebGPUCapability
   webgl2: "checking" | "available" | "unavailable"
+  htmlInCanvas: "checking" | "available" | "unavailable"
   effectiveRenderer: "webgl" | "webgpu"
+  availableEffects: ReturnType<typeof compatibleCanvasEffects>
+  effectiveEffect: CanvasEffect | null
+  effectRenderer: (effect: CanvasEffect) => CanvasEngine | null
+  reportEffectFailure: (effect: CanvasEffect, renderer: CanvasEngine) => void
   reducedMotion: boolean
   visible: boolean
   active: boolean
@@ -80,9 +111,15 @@ export function DesktopPresentationProvider({
   const [webgl2, setWebgl2] = useState<
     "checking" | "available" | "unavailable"
   >("checking")
+  const [htmlInCanvas, setHtmlInCanvas] = useState<
+    "checking" | "available" | "unavailable"
+  >("checking")
   const [reducedMotion, setReducedMotion] = useState(motionReduced)
   const [visible, setVisible] = useState(
     () => typeof document === "undefined" || !document.hidden
+  )
+  const [failedVariants, setFailedVariants] = useState<ReadonlySet<string>>(
+    () => new Set()
   )
 
   useEffect(() => {
@@ -125,6 +162,14 @@ export function DesktopPresentationProvider({
     })
     return () => window.cancelAnimationFrame(handle)
   }, [preferences.mode, webgl2])
+
+  useEffect(() => {
+    if (preferences.mode !== "canvas" || htmlInCanvas !== "checking") return
+    const handle = window.requestAnimationFrame(() => {
+      setHtmlInCanvas(htmlInCanvasAvailable() ? "available" : "unavailable")
+    })
+    return () => window.cancelAnimationFrame(handle)
+  }, [preferences.mode, htmlInCanvas])
 
   useEffect(() => {
     if (preferences.mode !== "canvas" || preferences.renderer === "webgl")
@@ -176,13 +221,51 @@ export function DesktopPresentationProvider({
     },
     []
   )
+  const reportEffectFailure = useCallback(
+    (effect: CanvasEffect, renderer: CanvasEngine) => {
+      setFailedVariants((previous) => {
+        const key = `${effect}:${renderer}`
+        if (previous.has(key)) return previous
+        return new Set([...previous, key])
+      })
+    },
+    []
+  )
+  const availableEffects = useMemo(
+    () =>
+      compatibleCanvasEffects(
+        preferences.renderer,
+        { webgl2, webgpu, htmlInCanvas },
+        failedVariants
+      ),
+    [preferences.renderer, webgl2, webgpu, htmlInCanvas, failedVariants]
+  )
+  const effectiveEffect =
+    availableEffects.find((effect) => effect.id === preferences.effect)?.id ??
+    availableEffects[0]?.id ??
+    null
+  const effectRenderer = useCallback(
+    (effect: CanvasEffect) =>
+      compatibleCanvasVariant(
+        effect,
+        preferences.renderer,
+        { webgl2, webgpu, htmlInCanvas },
+        failedVariants
+      ),
+    [preferences.renderer, webgl2, webgpu, htmlInCanvas, failedVariants]
+  )
   const context = useMemo<PresentationContext>(
     () => ({
       preferences,
       update,
       webgpu: preferences.renderer === "webgl" ? "unavailable" : webgpu,
       webgl2,
+      htmlInCanvas,
       effectiveRenderer: resolveCanvasRenderer(preferences.renderer, webgpu),
+      availableEffects,
+      effectiveEffect,
+      effectRenderer,
+      reportEffectFailure,
       reducedMotion,
       visible,
       active:
@@ -191,7 +274,19 @@ export function DesktopPresentationProvider({
         !reducedMotion &&
         visible,
     }),
-    [preferences, update, webgpu, webgl2, reducedMotion, visible]
+    [
+      preferences,
+      update,
+      webgpu,
+      webgl2,
+      htmlInCanvas,
+      reducedMotion,
+      visible,
+      availableEffects,
+      effectiveEffect,
+      effectRenderer,
+      reportEffectFailure,
+    ]
   )
 
   return <Context.Provider value={context}>{children}</Context.Provider>

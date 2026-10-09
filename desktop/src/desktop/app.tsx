@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react"
 
 import { DesktopControlCenter } from "./control-center"
+import { DesktopMotionProvider } from "./motion/state"
+import { Toaster } from "@/components/ui/sonner"
 import { desktopSetupClient, type DesktopSetupClient } from "./setup/client"
 import { DesktopSetupWizard } from "./setup/wizard"
 
@@ -9,6 +11,15 @@ export function DesktopApp({
 }: {
   client?: DesktopSetupClient
 }) {
+  return (
+    <DesktopMotionProvider>
+      <DesktopAppContent client={client} />
+      <Toaster />
+    </DesktopMotionProvider>
+  )
+}
+
+function DesktopAppContent({ client }: { client: DesktopSetupClient }) {
   const [ready, setReady] = useState<boolean | null>(null)
   const [error, setError] = useState("")
 

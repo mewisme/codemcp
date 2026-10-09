@@ -154,10 +154,14 @@ try {
   $global:windowsDevWatchJobStarted = 0
   $global:windowsDevWatchJobStopped = 0
   $global:windowsDevWatchJobRemoved = 0
+  $originalCanvasArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--disable-features=UnrelatedFeature"
+  $global:canvasFlagsDuringDev = @()
   function pnpm.cmd {
     param([string]$Action)
     if ($Action -ne "native:dev") { throw "Unexpected pnpm action in -Watch: $Action" }
     $global:windowsDevTestNativeDevCalls++
+    $global:canvasFlagsDuringDev += $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
     $global:LASTEXITCODE = 0
   }
   function Start-Job {
@@ -183,6 +187,16 @@ try {
       $global:windowsDevWatchJobRemoved -ne 1) {
     throw "Full -Watch must launch native:dev once and stop its watcher job afterward"
   }
+  if ($global:canvasFlagsDuringDev[0] -notlike "*--enable-features=CanvasDrawElement*" -or
+      $global:canvasFlagsDuringDev[0] -notlike "*--disable-features=UnrelatedFeature*" -or
+      $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ne "--disable-features=UnrelatedFeature") {
+    throw "CanvasDrawElement dev flag must be enabled and the inherited browser arguments restored"
+  }
+  & (Join-Path $PSScriptRoot "windows-dev.ps1") -WindowsWorkDir $destination -UseInstalledRuntime -NoCanvasCapture
+  if ($global:canvasFlagsDuringDev[1] -ne "--disable-features=UnrelatedFeature" -or
+      $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ne "--disable-features=UnrelatedFeature") {
+    throw "-NoCanvasCapture must leave the browser feature flags unchanged"
+  }
 
   # Even when native:dev fails, the managed watcher must be stopped.
   function pnpm.cmd {
@@ -199,15 +213,20 @@ try {
   if (-not $failed -or
       $global:windowsDevWatchJobStarted -ne 2 -or
       $global:windowsDevWatchJobStopped -ne 2 -or
-      $global:windowsDevWatchJobRemoved -ne 2) {
-    throw "-Watch must stop and remove its background job when native:dev fails"
+      $global:windowsDevWatchJobRemoved -ne 2 -or
+      $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ne "--disable-features=UnrelatedFeature") {
+    throw "-Watch must stop and remove its background job when native:dev fails (failed=$failed, started=$global:windowsDevWatchJobStarted, stopped=$global:windowsDevWatchJobStopped, removed=$global:windowsDevWatchJobRemoved, args='$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS')"
   }
 
   Write-Output "windows-dev.ps1 -SyncOnly and -Watch: PASS"
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $originalCanvasArgs
 } finally {
+  if (Get-Variable -Name originalCanvasArgs -ErrorAction SilentlyContinue) {
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $originalCanvasArgs
+  }
   Remove-Variable -Name windowsDevTestCopies -Scope Global -ErrorAction SilentlyContinue
   Remove-Variable -Name windowsDevTestRobocopyExit -Scope Global -ErrorAction SilentlyContinue
-  foreach ($name in @("windowsDevWatchTicks", "windowsDevTestNativeDevCalls", "windowsDevWatchJobStarted", "windowsDevWatchJobStopped", "windowsDevWatchJobRemoved")) {
+  foreach ($name in @("windowsDevWatchTicks", "windowsDevTestNativeDevCalls", "windowsDevWatchJobStarted", "windowsDevWatchJobStopped", "windowsDevWatchJobRemoved", "canvasFlagsDuringDev")) {
     Remove-Variable -Name $name -Scope Global -ErrorAction SilentlyContinue
   }
   if (Test-Path -LiteralPath $temporary) {

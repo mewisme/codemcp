@@ -1,0 +1,406 @@
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
+import { describe, expect, it, vi } from "vitest"
+import type { Workspace } from "@/lib/runtime-domain"
+import { DesktopWorkspaceManagement } from "./index"
+import type {
+  WorkspaceContainer,
+  WorkspaceManagementClient,
+  WorkspaceOperation,
+} from "./client"
+
+const initialWorkspaces: Workspace[] = [
+  {
+    id: "ws_alpha",
+    path: "/projects/alpha",
+    available: true,
+    allow_dirs: ["/shared/data"],
+    legacy_ids: ["legacy_alpha"],
+  },
+  {
+    id: "ws_beta",
+    path: "/projects/beta",
+    available: false,
+    error: "Root missing",
+  },
+]
+const initialContainers: WorkspaceContainer[] = [
+  { id: "container_one", name: "Engineering", workspace_ids: ["ws_alpha"] },
+  { id: "container_two", name: "Archived", workspace_ids: [] },
+]
+
+function createClient() {
+  let workspaces = structuredClone(initialWorkspaces)
+  let containers = structuredClone(initialContainers)
+  const mutate = vi.fn(
+    async (operation: WorkspaceOperation, input: Record<string, unknown>) => {
+      switch (operation) {
+        case "workspace.register": {
+          const path = String(input.Path)
+          workspaces = [
+            ...workspaces,
+            { id: "ws_registered", path, available: true },
+          ]
+          return workspaces.at(-1)
+        }
+        case "workspace.relocate": {
+          const current = workspaces.find(
+            (item) => item.id === input.workspace_id
+          )!
+          const after = { ...current, id: "ws_moved", path: String(input.path) }
+          workspaces = workspaces.map((item) =>
+            item.id === current.id ? after : item
+          )
+          return { before: current, after }
+        }
+        case "workspace.access.add":
+        case "workspace.access.remove": {
+          workspaces = workspaces.map((item) => {
+            if (item.id !== input.ID) return item
+            return {
+              ...item,
+              allow_dirs: operation.endsWith("add")
+                ? [...(item.allow_dirs ?? []), String(input.Path)]
+                : (item.allow_dirs ?? []).filter((dir) => dir !== input.Path),
+            }
+          })
+          return workspaces.find((item) => item.id === input.ID)
+        }
+        case "workspace.unregister":
+        case "workspace.purge":
+          workspaces = workspaces.filter(
+            (item) => item.id !== (input.ID ?? input.Target)
+          )
+          return { deleted: true }
+        case "workspace.container.create":
+          containers = [
+            ...containers,
+            {
+              id: "container_new",
+              name: String(input.Name),
+              workspace_ids: [],
+            },
+          ]
+          return containers.at(-1)
+        case "workspace.container.rename":
+          containers = containers.map((item) =>
+            item.id === input.ID ? { ...item, name: String(input.Name) } : item
+          )
+          return containers.find((item) => item.id === input.ID)
+        case "workspace.container.delete":
+          containers = containers.filter((item) => item.id !== input.ID)
+          return { deleted: true }
+        case "workspace.container.add":
+        case "workspace.container.remove":
+          containers = containers.map((item) =>
+            item.id === input.ContainerID
+              ? {
+                  ...item,
+                  workspace_ids: operation.endsWith("add")
+                    ? [
+                        ...(item.workspace_ids ?? []),
+                        ...(input.WorkspaceIDs as string[]),
+                      ]
+                    : (item.workspace_ids ?? []).filter(
+                        (id) => !(input.WorkspaceIDs as string[]).includes(id)
+                      ),
+                }
+              : item
+          )
+          return containers.find((item) => item.id === input.ContainerID)
+      }
+    }
+  )
+  const client: WorkspaceManagementClient = {
+    list: vi.fn(async () => structuredClone(workspaces)),
+    containers: vi.fn(async () => structuredClone(containers)),
+    context: vi.fn(async (id) => ({
+      workspace_id: id,
+      tools: ["project_context"],
+      rules: 4,
+    })),
+    mutate,
+  }
+  return { client, mutate }
+}
+
+function LocationMarker() {
+  const location = useLocation()
+  return <output data-testid="workspace-route">{location.pathname}</output>
+}
+
+function setup({
+  initial = "/workspaces",
+  phase = "connected",
+  client = createClient().client,
+}: {
+  initial?: string
+  phase?: "connected" | "disconnected"
+  client?: WorkspaceManagementClient
+} = {}) {
+  const user = userEvent.setup()
+  render(
+    <MemoryRouter initialEntries={[initial]}>
+      <LocationMarker />
+      <Routes>
+        <Route
+          path="/workspaces/*"
+          element={
+            <DesktopWorkspaceManagement
+              phase={phase}
+              binding={{
+                targetId: "target_one",
+                generation: 5,
+                runId: "run_a",
+              }}
+              client={client}
+            />
+          }
+        />
+      </Routes>
+    </MemoryRouter>
+  )
+  return { user, client, mutate: client.mutate }
+}
+
+describe("Desktop workspace management", () => {
+  it("opens a workspace child route with overview, access, containers and context", async () => {
+    const { user, client } = setup()
+    expect(
+      await screen.findByRole("button", { name: "Inspect workspace ws_alpha" })
+    ).toBeInTheDocument()
+    await user.click(
+      screen.getByRole("button", { name: "Inspect workspace ws_alpha" })
+    )
+    expect(screen.getByTestId("workspace-route")).toHaveTextContent(
+      "/workspaces/ws_alpha"
+    )
+    const detail = document.querySelector(
+      "[data-workspace-inspector]"
+    ) as HTMLElement
+    expect(within(detail).getByText("legacy_alpha")).toBeInTheDocument()
+    await user.click(within(detail).getByRole("tab", { name: "Access" }))
+    expect(within(detail).getByText("/shared/data")).toBeInTheDocument()
+    await user.click(within(detail).getByRole("tab", { name: "Containers" }))
+    expect(within(detail).getByText("Engineering")).toBeInTheDocument()
+    await user.click(within(detail).getByRole("tab", { name: "Context" }))
+    await user.click(
+      within(detail).getByRole("button", { name: "Build context" })
+    )
+    expect(
+      await within(detail).findByText(/"workspace_id": "ws_alpha"/)
+    ).toBeInTheDocument()
+    expect(client.context).toHaveBeenCalledWith("ws_alpha")
+    await user.click(
+      within(detail).getByRole("button", { name: "Close workspace inspector" })
+    )
+    expect(screen.getByTestId("workspace-route")).toHaveTextContent(
+      "/workspaces"
+    )
+    expect(document.querySelector("[data-workspace-inspector]")).toBeNull()
+  })
+
+  it("registers a new workspace and refreshes the canonical registry", async () => {
+    const { user, client, mutate } = setup()
+    await screen.findByRole("button", { name: "Inspect workspace ws_alpha" })
+    await user.click(screen.getByRole("button", { name: /^Register$/ }))
+    await user.type(
+      screen.getByRole("textbox", { name: "Workspace path" }),
+      "/projects/new"
+    )
+    await user.click(screen.getByRole("button", { name: "Register workspace" }))
+    await waitFor(() =>
+      expect(mutate).toHaveBeenCalledWith(
+        "workspace.register",
+        { Path: "/projects/new" },
+        false
+      )
+    )
+    expect(
+      await screen.findByRole("button", {
+        name: "Inspect workspace ws_registered",
+      })
+    ).toBeInTheDocument()
+    expect(client.list).toHaveBeenCalledTimes(2)
+  })
+
+  it("relocates workspace using the canonical ID, keeps detail route and updates access roots", async () => {
+    const { user, mutate } = setup({ initial: "/workspaces/ws_alpha" })
+    const detail = await screen.findByTestId("workspace-route")
+    expect(detail).toHaveTextContent("/workspaces/ws_alpha")
+    await user.click(screen.getByRole("button", { name: "Relocate" }))
+    const pathInput = screen.getByRole("textbox", {
+      name: "New workspace path",
+    })
+    await user.clear(pathInput)
+    await user.type(pathInput, "/projects/moved")
+    await user.click(screen.getByRole("button", { name: "Relocate workspace" }))
+    await waitFor(() =>
+      expect(mutate).toHaveBeenCalledWith(
+        "workspace.relocate",
+        { workspace_id: "ws_alpha", path: "/projects/moved" },
+        false
+      )
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId("workspace-route")).toHaveTextContent(
+        "/workspaces/ws_moved"
+      )
+    )
+    await user.click(screen.getByRole("tab", { name: "Access" }))
+    await user.click(screen.getByRole("button", { name: "Allow directory" }))
+    await user.type(
+      screen.getByRole("textbox", { name: "Directory path" }),
+      "/other/root"
+    )
+    await user.click(screen.getByRole("button", { name: "Allow directory" }))
+    await waitFor(() =>
+      expect(mutate).toHaveBeenCalledWith(
+        "workspace.access.add",
+        { ID: "ws_moved", Path: "/other/root" },
+        false
+      )
+    )
+    expect(await screen.findByText("/other/root")).toBeInTheDocument()
+    await user.click(
+      screen.getByRole("button", { name: "Revoke access /other/root" })
+    )
+    await waitFor(() =>
+      expect(mutate).toHaveBeenCalledWith(
+        "workspace.access.remove",
+        { ID: "ws_moved", Path: "/other/root" },
+        false
+      )
+    )
+  })
+
+  it("distinguishes unregister from purge and requires typed ID before purging", async () => {
+    const { user, mutate } = setup({ initial: "/workspaces/ws_alpha" })
+    expect(await screen.findByText("Legacy workspace IDs")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Purge state" }))
+    expect(
+      screen.getByRole("button", { name: "Purge local state" })
+    ).toBeDisabled()
+    await user.type(
+      screen.getByRole("textbox", { name: "Confirm workspace ID" }),
+      "wrong"
+    )
+    expect(
+      screen.getByRole("button", { name: "Purge local state" })
+    ).toBeDisabled()
+    await user.clear(
+      screen.getByRole("textbox", { name: "Confirm workspace ID" })
+    )
+    await user.type(
+      screen.getByRole("textbox", { name: "Confirm workspace ID" }),
+      "ws_alpha"
+    )
+    await user.click(screen.getByRole("button", { name: "Purge local state" }))
+    await waitFor(() =>
+      expect(mutate).toHaveBeenCalledWith(
+        "workspace.purge",
+        { Target: "ws_alpha", Confirm: true },
+        true
+      )
+    )
+    expect(screen.getByTestId("workspace-route")).toHaveTextContent(
+      "/workspaces"
+    )
+  })
+
+  it("creates, renames and deletes containers without touching registered workspaces", async () => {
+    const { user, mutate } = setup({ initial: "/workspaces/containers" })
+    expect(
+      await screen.findByRole("button", {
+        name: "Inspect container container_one",
+      })
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "New container" }))
+    await user.type(
+      screen.getByRole("textbox", { name: "Container name" }),
+      "Platform"
+    )
+    await user.click(screen.getByRole("button", { name: "Create container" }))
+    expect(
+      await screen.findByRole("button", {
+        name: "Inspect container container_new",
+      })
+    ).toBeInTheDocument()
+    await user.click(
+      screen.getByRole("button", { name: "Inspect container container_new" })
+    )
+    await user.click(screen.getByRole("button", { name: "Rename" }))
+    const field = screen.getByRole("textbox", { name: "Container name" })
+    await user.clear(field)
+    await user.type(field, "Platform Core")
+    await user.click(screen.getByRole("button", { name: "Rename container" }))
+    await waitFor(() =>
+      expect(
+        screen.getAllByText("Platform Core").length
+      ).toBeGreaterThanOrEqual(1)
+    )
+    await user.click(screen.getByRole("button", { name: "Delete" }))
+    await user.click(screen.getByRole("button", { name: "Delete container" }))
+    await waitFor(() =>
+      expect(mutate).toHaveBeenCalledWith(
+        "workspace.container.delete",
+        { ID: "container_new" },
+        true
+      )
+    )
+    expect(
+      await screen.findByRole("button", {
+        name: "Inspect container container_one",
+      })
+    ).toBeInTheDocument()
+    expect(screen.getByTestId("workspace-route")).toHaveTextContent(
+      "/workspaces/containers"
+    )
+  })
+
+  it("assigns and removes members from both container and workspace views", async () => {
+    const { user, mutate } = setup({
+      initial: "/workspaces/containers/container_one",
+    })
+    await user.click(await screen.findByRole("tab", { name: "Members" }))
+    const members = document.querySelector(
+      "[data-workspace-inspector]"
+    ) as HTMLElement
+    const betaRow = within(members)
+      .getByText("ws_beta")
+      .closest("div.rounded-md")!
+    await user.click(
+      within(betaRow as HTMLElement).getByRole("button", { name: "Add" })
+    )
+    await waitFor(() =>
+      expect(mutate).toHaveBeenCalledWith(
+        "workspace.container.add",
+        { ContainerID: "container_one", WorkspaceIDs: ["ws_beta"] },
+        false
+      )
+    )
+    await user.click(
+      within(betaRow as HTMLElement).getByRole("button", { name: "Remove" })
+    )
+    await waitFor(() =>
+      expect(mutate).toHaveBeenCalledWith(
+        "workspace.container.remove",
+        { ContainerID: "container_one", WorkspaceIDs: ["ws_beta"] },
+        false
+      )
+    )
+  })
+
+  it("does not issue queries or enable mutations while disconnected", async () => {
+    const { client } = setup({ phase: "disconnected" })
+    expect(
+      await screen.findByText(
+        "Connect to a runtime to manage workspaces and containers."
+      )
+    ).toBeInTheDocument()
+    expect(client.list).not.toHaveBeenCalled()
+    expect(client.containers).not.toHaveBeenCalled()
+    expect(screen.getByRole("button", { name: /^Register$/ })).toBeDisabled()
+  })
+})

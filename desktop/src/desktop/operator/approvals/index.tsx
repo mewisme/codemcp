@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { RefreshCw, Search, ShieldCheck } from "lucide-react"
+import { toast } from "sonner"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
@@ -283,8 +284,9 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
       setConfirmation(null)
       setReason("")
       setRevision((value) => value + 1)
+      toast.success(selected.action === "revoke" ? "Grant revoked" : selected.action === "approve" ? "Request approved" : "Request denied")
     } catch (cause) {
-      if (epoch.current === current) setError(errorText(cause))
+      if (epoch.current === current) toast.error(errorText(cause))
     } finally {
       if (epoch.current === current) setPending(false)
     }

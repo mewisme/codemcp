@@ -3,6 +3,7 @@ param(
   [switch]$UseInstalledRuntime,
   [switch]$SyncOnly,
   [switch]$Watch,
+  [switch]$NoCanvasCapture,
   [ValidateRange(250, 60000)][int]$WatchIntervalMilliseconds = 1000
 )
 
@@ -71,6 +72,7 @@ if ($LASTEXITCODE -ge 8) { throw "Source synchronization failed (robocopy exit $
 
 Push-Location $destination
 $watchJob = $null
+$originalWebviewArguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 try {
   if (-not (Test-Path "node_modules/.bin/tauri.cmd")) {
     & pnpm.cmd install --frozen-lockfile
@@ -96,9 +98,20 @@ try {
   } else {
     Write-Host "Stop with Ctrl+C. Use -SyncOnly -Watch in another PowerShell to sync edits automatically."
   }
+  # Dev only: Canvas UI's live DOM distortion needs the experimental Blink
+  # HTML-in-canvas feature. Never set this in the packaged Tauri application.
+  # WebView2 may still block the flag; Appearance probes the actual APIs.
+  if (-not $NoCanvasCapture) {
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = (
+      @($originalWebviewArguments, "--enable-features=CanvasDrawElement") |
+      Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    ) -join " "
+    Write-Host "Experimental CanvasDrawElement enabled for this dev WebView (if supported). Use -NoCanvasCapture to disable."
+  }
   & pnpm.cmd native:dev
   if ($LASTEXITCODE -ne 0) { throw "Tauri dev exited with code $LASTEXITCODE" }
 } finally {
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $originalWebviewArguments
   if ($null -ne $watchJob) {
     Stop-Job -Job $watchJob -ErrorAction SilentlyContinue
     Remove-Job -Job $watchJob -Force -ErrorAction SilentlyContinue

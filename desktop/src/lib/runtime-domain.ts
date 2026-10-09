@@ -11,6 +11,7 @@ export type Workspace = {
   id: string
   path: string
   allow_dirs?: string[]
+  legacy_ids?: string[]
   available?: boolean
   error?: string
 }

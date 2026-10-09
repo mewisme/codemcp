@@ -291,7 +291,7 @@ describe("DesktopApp setup gate", () => {
 
       expect(
         document.querySelector("[data-desktop-canvas-shell]")
-      ).toHaveAttribute("data-canvas-effect", "grid")
+      ).toHaveAttribute("data-canvas-effect", "none")
       expect(
         document.querySelector("[data-desktop-canvas-background]")
       ).toHaveAttribute("src", DEFAULT_CANVAS_BACKGROUND)

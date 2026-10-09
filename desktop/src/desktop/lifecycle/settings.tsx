@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { LogOut, Minimize2 } from "lucide-react"
+import { toast } from "sonner"
 
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -44,7 +44,6 @@ export function DesktopLauncherSettings() {
   const [startup, setStartup] = useState<boolean | null>(null)
   const [trayAvailable, setTrayAvailable] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
   const [quitOpen, setQuitOpen] = useState(false)
 
   useEffect(() => {
@@ -54,7 +53,7 @@ export function DesktopLauncherSettings() {
         if (!closed) setStartup(enabled)
       })
       .catch((cause) => {
-        if (!closed) setError(message(cause))
+        if (!closed) toast.error(message(cause))
       })
     void desktopTrayAvailable()
       .then((available) => {
@@ -71,11 +70,11 @@ export function DesktopLauncherSettings() {
   async function updateStartup(enabled: boolean) {
     if (busy || startup === null) return
     setBusy(true)
-    setError("")
     try {
       setStartup(await setLauncherStartup(enabled))
+      toast.success(enabled ? "Launch at sign-in enabled" : "Launch at sign-in disabled")
     } catch (cause) {
-      setError(message(cause))
+      toast.error(message(cause))
     } finally {
       setBusy(false)
     }
@@ -114,7 +113,7 @@ export function DesktopLauncherSettings() {
             variant="outline"
             disabled={!trayAvailable}
             onClick={() =>
-              void hideDesktop().catch((cause) => setError(message(cause)))
+              void hideDesktop().catch((cause) => toast.error(message(cause)))
             }
           >
             <Minimize2 data-icon="inline-start" /> Hide to tray
@@ -128,11 +127,6 @@ export function DesktopLauncherSettings() {
             System tray is unavailable on this desktop. Closing the window will
             quit Desktop without stopping Go.
           </p>
-        ) : null}
-        {error ? (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
         ) : null}
       </CardContent>
       <AlertDialog open={quitOpen} onOpenChange={setQuitOpen}>

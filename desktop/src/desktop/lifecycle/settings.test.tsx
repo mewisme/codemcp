@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   desktopTrayAvailable,
@@ -10,6 +10,7 @@ import {
   setLauncherStartup,
 } from "../native"
 import { DesktopLauncherSettings } from "./settings"
+import { Toaster } from "@/components/ui/sonner"
 
 vi.mock("../native", () => ({
   desktopTrayAvailable: vi.fn(),
@@ -21,12 +22,21 @@ vi.mock("../native", () => ({
 
 describe("Desktop launcher preferences and lifecycle", () => {
   beforeEach(() => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }))
+    )
     vi.resetAllMocks()
     vi.mocked(launcherStartupEnabled).mockResolvedValue(false)
     vi.mocked(desktopTrayAvailable).mockResolvedValue(true)
     vi.mocked(hideDesktop).mockResolvedValue(undefined)
     vi.mocked(setLauncherStartup).mockResolvedValue(true)
   })
+  afterEach(() => vi.unstubAllGlobals())
 
   it("enables OS startup without calling Go runtime operations", async () => {
     const user = userEvent.setup()
@@ -75,7 +85,12 @@ describe("Desktop launcher preferences and lifecycle", () => {
       new Error("Startup registration failed")
     )
     const user = userEvent.setup()
-    render(<DesktopLauncherSettings />)
+    render(
+      <>
+        <DesktopLauncherSettings />
+        <Toaster />
+      </>
+    )
     const toggle = await screen.findByRole("switch", {
       name: "Launch Desktop at sign-in",
     })

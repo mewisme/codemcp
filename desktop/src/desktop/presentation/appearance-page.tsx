@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
+import { DesktopMotionSettings } from "../motion/controls"
 import {
   LOCAL_CANVAS_BACKGROUND,
   clearCanvasBackground,
@@ -48,12 +49,13 @@ import {
 } from "./appearance-fields"
 import {
   canvasBackgroundPresets,
-  canvasEffects,
+  canvasEffectGroups,
   DEFAULT_CANVAS_BACKGROUND,
   type CanvasEffect,
   type CanvasRenderer,
   type PresentationMode,
 } from "./model"
+import { canvasCompatibilityChecking } from "./capabilities"
 import { useDesktopPresentation } from "./state"
 
 const renderModes: Array<{ id: PresentationMode; label: string }> = [
@@ -68,16 +70,22 @@ export function DesktopAppearancePage() {
     effectiveRenderer,
     webgpu,
     webgl2,
+    htmlInCanvas,
     reducedMotion,
+    availableEffects,
+    effectiveEffect,
   } = useDesktopPresentation()
   const fileInput = useRef<HTMLInputElement>(null)
   const [backgroundError, setBackgroundError] = useState("")
   const [backgroundBusy, setBackgroundBusy] = useState(false)
   const backgroundUrl = useCanvasBackgroundUrl(preferences.background)
   const canvas = preferences.mode === "canvas"
-  const effect = canvasEffects.find((item) => item.id === preferences.effect)
-  const controls = demoControls[preferences.effect]
-  const overrides = preferences.options[preferences.effect] ?? {}
+  const effect = availableEffects.find((item) => item.id === effectiveEffect)
+  const controls = effectiveEffect ? demoControls[effectiveEffect] : []
+  const overrides = effectiveEffect
+    ? (preferences.options[effectiveEffect] ?? {})
+    : {}
+  const checking = canvasCompatibilityChecking({ webgl2, webgpu, htmlInCanvas })
 
   const chooseBackground = async (file: File | undefined) => {
     if (!file) return
@@ -94,16 +102,18 @@ export function DesktopAppearancePage() {
       setBackgroundBusy(false)
     }
   }
-  const setControl = (key: string, value: string | number | boolean) =>
+  const setControl = (key: string, value: string | number | boolean) => {
+    if (!effectiveEffect) return
     update({
       options: {
         ...preferences.options,
-        [preferences.effect]: {
+        [effectiveEffect]: {
           ...overrides,
           [key]: value,
         },
       },
     })
+  }
 
   return (
     <section
@@ -363,7 +373,7 @@ export function DesktopAppearancePage() {
                         <SelectContent>
                           <SelectGroup>
                             <SelectItem value="auto">
-                              Auto · prefer WebGPU
+                              Auto · Canvas UI WebGL default
                             </SelectItem>
                             <SelectItem value="webgl">
                               Standard · WebGL
@@ -377,11 +387,17 @@ export function DesktopAppearancePage() {
                       <FieldDescription className="flex flex-wrap items-center gap-2">
                         <span>Active:</span>
                         <Badge variant="outline">
-                          {effectiveRenderer === "webgpu" ? "WebGPU" : "WebGL"}
+                          {!availableEffects.length
+                            ? checking
+                              ? "Checking"
+                              : "No compatible renderer"
+                            : effectiveRenderer === "webgpu"
+                              ? "WebGPU"
+                              : "WebGL"}
                         </Badge>
                         {preferences.renderer !== "webgl" &&
                         webgpu === "checking" ? (
-                          <span>Checking WebGPU…</span>
+                          <span>Checking optional WebGPU support…</span>
                         ) : null}
                       </FieldDescription>
                     </Field>
@@ -414,7 +430,14 @@ export function DesktopAppearancePage() {
                     effectiveRenderer === "webgl" ? (
                       <SystemNoticeBanner
                         kind="capability-unavailable"
-                        message="WebGL2 is unavailable. The static effect artwork is shown instead."
+                        message="WebGL2 is unavailable. Effects are available when another usable renderer is detected."
+                        className="max-w-none"
+                      />
+                    ) : null}
+                    {htmlInCanvas === "unavailable" ? (
+                      <SystemNoticeBanner
+                        kind="info"
+                        message="This WebView cannot fully render Canvas effects because HTML-in-Canvas is unavailable. Unsupported effects are hidden."
                         className="max-w-none"
                       />
                     ) : null}
@@ -459,89 +482,112 @@ export function DesktopAppearancePage() {
               description="Choose how the workspace responds to your input."
             />
             <CardAction>
-              <Badge variant="outline">{canvasEffects.length} effects</Badge>
+              <Badge variant="outline">
+                {availableEffects.length} compatible effects
+              </Badge>
             </CardAction>
           </CardHeader>
           <CardContent className="flex min-w-0 flex-col gap-5">
-            <Field>
-              <FieldLabel htmlFor="desktop-canvas-effect">
-                Canvas effect
-              </FieldLabel>
-              <Select
-                value={preferences.effect}
-                onValueChange={(value) =>
-                  update({ effect: value as CanvasEffect })
+            {availableEffects.length > 0 ? (
+              <Field>
+                <FieldLabel htmlFor="desktop-canvas-effect">
+                  Canvas effect
+                </FieldLabel>
+                <Select
+                  value={effectiveEffect ?? ""}
+                  onValueChange={(value) =>
+                    update({ effect: value as CanvasEffect })
+                  }
+                >
+                  <SelectTrigger
+                    id="desktop-canvas-effect"
+                    className="w-full sm:max-w-md"
+                  >
+                    <SelectValue placeholder="Select an effect" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {canvasEffectGroups
+                      .filter((group) =>
+                        availableEffects.some((item) => item.group === group)
+                      )
+                      .map((group) => (
+                        <SelectGroup key={group}>
+                          <SelectLabel>{group}</SelectLabel>
+                          {availableEffects
+                            .filter((item) => item.group === group)
+                            .map((item) => (
+                              <SelectItem key={item.id} value={item.id}>
+                                {item.label}
+                              </SelectItem>
+                            ))}
+                        </SelectGroup>
+                      ))}
+                  </SelectContent>
+                </Select>
+                <FieldDescription>{effect?.description}</FieldDescription>
+              </Field>
+            ) : (
+              <SystemNoticeBanner
+                kind="info"
+                message={
+                  checking
+                    ? "Checking Canvas rendering support in this WebView…"
+                    : "No fully supported Canvas effects are available in this WebView. Wallpaper and glass settings remain available."
                 }
-              >
-                <SelectTrigger
-                  id="desktop-canvas-effect"
-                  className="w-full sm:max-w-md"
-                >
-                  <SelectValue placeholder="Select an effect" />
-                </SelectTrigger>
-                <SelectContent>
-                  {(["Spatial", "Signal", "Material"] as const).map((group) => (
-                    <SelectGroup key={group}>
-                      <SelectLabel>{group}</SelectLabel>
-                      {canvasEffects
-                        .filter((item) => item.group === group)
-                        .map((item) => (
-                          <SelectItem key={item.id} value={item.id}>
-                            {item.label}
-                          </SelectItem>
-                        ))}
-                    </SelectGroup>
+                className="max-w-none"
+              />
+            )}
+            {effectiveEffect ? (
+              <>
+                <Separator />
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
+                      <SlidersHorizontal className="size-4 text-muted-foreground" />
+                    </div>
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <h3 className="text-sm font-semibold">Effect settings</h3>
+                      <p className="text-xs text-muted-foreground">
+                        Fine-tune {effect?.label ?? "the effect"}. Values are
+                        saved per effect.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline">{controls.length} settings</Badge>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={!Object.keys(overrides).length}
+                      onClick={() => {
+                        const options = { ...preferences.options }
+                        delete options[effectiveEffect]
+                        update({ options })
+                      }}
+                    >
+                      <RotateCcw data-icon="inline-start" />
+                      Reset
+                    </Button>
+                  </div>
+                </div>
+                <FieldGroup className="gap-5 md:grid md:grid-cols-2 md:items-start md:gap-x-8 md:gap-y-6">
+                  {controls.map((control) => (
+                    <EffectParameter
+                      key={control.key}
+                      effect={effectiveEffect}
+                      control={control}
+                      value={overrides[control.key] ?? control.default}
+                      onChange={(value) => setControl(control.key, value)}
+                    />
                   ))}
-                </SelectContent>
-              </Select>
-              <FieldDescription>{effect?.description}</FieldDescription>
-            </Field>
-            <Separator />
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex min-w-0 items-start gap-3">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
-                  <SlidersHorizontal className="size-4 text-muted-foreground" />
-                </div>
-                <div className="flex min-w-0 flex-col gap-1">
-                  <h3 className="text-sm font-semibold">Effect settings</h3>
-                  <p className="text-xs text-muted-foreground">
-                    Fine-tune {effect?.label ?? "the effect"}. Values are saved
-                    per effect.
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <Badge variant="outline">{controls.length} settings</Badge>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={!Object.keys(overrides).length}
-                  onClick={() => {
-                    const options = { ...preferences.options }
-                    delete options[preferences.effect]
-                    update({ options })
-                  }}
-                >
-                  <RotateCcw data-icon="inline-start" />
-                  Reset
-                </Button>
-              </div>
-            </div>
-            <FieldGroup className="gap-5 md:grid md:grid-cols-2 md:items-start md:gap-x-8 md:gap-y-6">
-              {controls.map((control) => (
-                <EffectParameter
-                  key={control.key}
-                  effect={preferences.effect}
-                  control={control}
-                  value={overrides[control.key] ?? control.default}
-                  onChange={(value) => setControl(control.key, value)}
-                />
-              ))}
-            </FieldGroup>
+                </FieldGroup>
+              </>
+            ) : null}
           </CardContent>
         </Card>
       ) : null}
+      <DesktopMotionSettings />
       <p className="px-1 text-xs text-muted-foreground">
         Appearance is saved on this Desktop. It does not change runtime
         settings, agent execution or your ChatGPT profile.

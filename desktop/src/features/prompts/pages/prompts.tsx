@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { toast } from "sonner"
 import { PageError, PageLoading } from "@/components/layout/page-state"
 import { PageHeader } from "@/components/layout/page-header"
 import { Button } from "@/components/ui/button"
@@ -41,7 +42,6 @@ export function PromptsPage() {
   const [draft, setDraft] = useState(template)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const [message, setMessage] = useState("")
 
   useEffect(() => {
     void adminApi
@@ -84,7 +84,6 @@ export function PromptsPage() {
   async function save() {
     setBusy(true)
     setError("")
-    setMessage("")
     try {
       const definition = JSON.parse(draft) as PromptDefinition
       if (
@@ -104,7 +103,7 @@ export function PromptsPage() {
       setInherited(false)
       setDraft(JSON.stringify(result.definition, null, 2))
       await reload()
-      setMessage("Prompt saved")
+      toast.success("Prompt saved")
     } catch (value) {
       setError(String(value))
     } finally {
@@ -121,14 +120,13 @@ export function PromptsPage() {
       return
     setBusy(true)
     setError("")
-    setMessage("")
     try {
       await adminApi.deletePrompt(selected, workspaceID)
       setSelected("")
       setInherited(false)
       setDraft(template)
       await reload()
-      setMessage("Prompt deleted")
+      toast.success("Prompt deleted")
     } catch (value) {
       setError(String(value))
     } finally {
@@ -143,11 +141,6 @@ export function PromptsPage() {
         description="Global definitions are available to all workspaces; workspace definitions override names locally."
       />
       <PageError message={error} />
-      {message && (
-        <p role="status" className="text-sm text-muted-foreground">
-          {message}
-        </p>
-      )}
       <label className="block space-y-2 text-sm">
         Scope
         <select

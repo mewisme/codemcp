@@ -395,32 +395,31 @@ const components: Record<
 
 /** Apply the selected effect to the complete Desktop DOM, not a decorative hero. */
 export function DesktopCanvasShell({ children }: { children: ReactNode }) {
-  const { preferences, effectiveRenderer, webgpu, webgl2, active } =
-    useDesktopPresentation()
-  const [failedVariants, setFailedVariants] = useState<ReadonlySet<string>>(
-    () => new Set()
-  )
+  const {
+    preferences,
+    effectiveEffect,
+    effectRenderer,
+    reportEffectFailure,
+    active,
+    htmlInCanvas,
+  } = useDesktopPresentation()
   const background = useCanvasBackgroundUrl(preferences.background)
 
   if (preferences.mode !== "canvas") return <>{children}</>
 
-  const effect = preferences.effect
-  const pageBound = effect === "peel" || effect === "particle-scroll"
-  const renderer =
-    effectiveRenderer === "webgpu" && failedVariants.has(`${effect}:webgpu`)
-      ? "webgl"
-      : effectiveRenderer
-  const variantKey = `${effect}:${renderer}`
-  const running =
-    active &&
-    !failedVariants.has(variantKey) &&
-    (renderer === "webgpu"
-      ? webgpu === "available"
-      : webgl2 === "available" &&
-        (preferences.renderer === "webgl" || webgpu !== "checking"))
-  const Effect = components[effect][renderer]
-  const kind = effect === "flame-wrap" ? "spotlight" : "screen"
-  const demoProps = resolveDemoProps(effect, preferences.options)
+  const effect = effectiveEffect
+  // These effects read their own content.scrollTop. Wrapping the fixed Desktop
+  // shell instead of the page makes scrolling permanently zero.
+  const pageBound =
+    effect === "peel" ||
+    effect === "particle-scroll" ||
+    effect === "bend" ||
+    effect === "laser"
+  const renderer = effect ? effectRenderer(effect) : null
+  const variantKey = `${effect ?? "none"}:${renderer ?? "none"}`
+  const running = active && renderer !== null && effect !== null
+  const Effect = effect && renderer ? components[effect][renderer] : null
+  const demoProps = effect ? resolveDemoProps(effect, preferences.options) : {}
   const alternate = (
     <div className="relative flex size-full items-center justify-center overflow-hidden bg-background">
       {background ? (
@@ -462,9 +461,10 @@ export function DesktopCanvasShell({ children }: { children: ReactNode }) {
   return (
     <div
       data-desktop-canvas-shell
-      data-canvas-effect={effect}
-      data-canvas-renderer={renderer}
+      data-canvas-effect={effect ?? "none"}
+      data-canvas-renderer={renderer ?? "none"}
       data-canvas-active={running}
+      data-canvas-capture={htmlInCanvas}
       className="h-svh min-h-0 w-full overflow-hidden"
       style={
         {
@@ -475,47 +475,11 @@ export function DesktopCanvasShell({ children }: { children: ReactNode }) {
     >
       {pageBound ? (
         content
-      ) : kind === "spotlight" ? (
-        <div className="relative size-full">
-          {content}
-          {running ? (
-            <CanvasEffectBoundary
-              key={variantKey}
-              fallback={null}
-              onFailure={() =>
-                setFailedVariants(
-                  (previous) => new Set([...previous, variantKey])
-                )
-              }
-            >
-              <Suspense fallback={null}>
-                <div
-                  data-desktop-canvas-spotlight
-                  className="pointer-events-none absolute right-8 bottom-8 z-20 h-52 w-72"
-                >
-                  <Effect {...demoProps} className="size-full">
-                    <div className="flex size-full flex-col justify-between rounded-3xl border bg-card/85 p-6 text-card-foreground shadow-xl backdrop-blur-lg">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        CANVAS UI / FLAME WRAP
-                      </span>
-                      <span className="text-3xl font-semibold">CodeMCP</span>
-                      <span className="text-xs text-muted-foreground">
-                        Interactive material showcase
-                      </span>
-                    </div>
-                  </Effect>
-                </div>
-              </Suspense>
-            </CanvasEffectBoundary>
-          ) : null}
-        </div>
-      ) : running ? (
+      ) : running && Effect && effect && renderer ? (
         <CanvasEffectBoundary
           key={variantKey}
           fallback={content}
-          onFailure={() =>
-            setFailedVariants((previous) => new Set([...previous, variantKey]))
-          }
+          onFailure={() => reportEffectFailure(effect, renderer)}
         >
           <Suspense fallback={content}>
             <Effect
@@ -544,9 +508,8 @@ export function DesktopCanvasShell({ children }: { children: ReactNode }) {
 }
 
 /**
- * Peel must wrap the actual page, and ParticleScroll must own the scrolling
- * viewport. Wrapping the entire fixed Desktop shell leaves its scrollTop at
- * zero, so the latter would never animate when a nested ScrollArea scrolls.
+ * Scroll-dependent effects must own the page viewport. Wrapping the fixed
+ * Desktop shell hides scrolling in nested ScrollAreas and freezes the effect.
  */
 export function DesktopCanvasPageEffect({
   children,
@@ -555,32 +518,29 @@ export function DesktopCanvasPageEffect({
   children: ReactNode
   className?: string
 }) {
-  const { preferences, effectiveRenderer, webgpu, webgl2, active } =
-    useDesktopPresentation()
-  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set())
+  const {
+    preferences,
+    effectiveEffect,
+    effectRenderer,
+    reportEffectFailure,
+    active,
+  } = useDesktopPresentation()
   const background = useCanvasBackgroundUrl(
     preferences.mode === "canvas" ? preferences.background : ""
   )
-  const effect = preferences.effect
+  const effect = effectiveEffect
   const pageBound =
     preferences.mode === "canvas" &&
-    (effect === "peel" || effect === "particle-scroll")
-  const renderer =
-    effectiveRenderer === "webgpu" && failed.has(`${effect}:webgpu`)
-      ? "webgl"
-      : effectiveRenderer
-  const variant = `${effect}:${renderer}`
-  const running =
-    pageBound &&
-    active &&
-    !failed.has(variant) &&
-    (renderer === "webgpu"
-      ? webgpu === "available"
-      : webgl2 === "available" &&
-        (preferences.renderer === "webgl" || webgpu !== "checking"))
-  const Effect = components[effect][renderer]
+    (effect === "peel" ||
+      effect === "particle-scroll" ||
+      effect === "bend" ||
+      effect === "laser")
+  const renderer = effect ? effectRenderer(effect) : null
+  const variant = `${effect ?? "none"}:${renderer ?? "none"}`
+  const running = pageBound && active && renderer !== null && effect !== null
+  const Effect = effect && renderer ? components[effect][renderer] : null
   const fallback = <ScrollArea className={className}>{children}</ScrollArea>
-  if (!running) return fallback
+  if (!running || !Effect || !effect || !renderer) return fallback
 
   const under = (
     <div className="relative flex size-full items-center justify-center overflow-hidden bg-background">
@@ -600,7 +560,7 @@ export function DesktopCanvasPageEffect({
     <CanvasEffectBoundary
       key={variant}
       fallback={fallback}
-      onFailure={() => setFailed((previous) => new Set([...previous, variant]))}
+      onFailure={() => reportEffectFailure(effect, renderer)}
     >
       <Suspense fallback={fallback}>
         <Effect
@@ -645,13 +605,17 @@ function ArtContent({
         "relative flex h-full w-full min-w-0 flex-col justify-between overflow-hidden rounded-xl bg-card",
         compact ? "p-4 sm:px-6 sm:py-5" : "p-5 sm:px-7 sm:py-6",
         transparent && "bg-transparent",
-        effect === "ripple" &&
+        !transparent &&
+          effect === "ripple" &&
           "bg-[radial-gradient(ellipse_at_85%_55%,var(--color-accent),var(--color-card)_58%)]",
-        effect === "glitch" &&
+        !transparent &&
+          effect === "glitch" &&
           "bg-[repeating-linear-gradient(0deg,var(--color-card)_0px,var(--color-card)_5px,var(--color-muted)_6px)]",
-        effect === "retro-dither" &&
+        !transparent &&
+          effect === "retro-dither" &&
           "bg-[radial-gradient(var(--color-border)_1px,transparent_1px)] [background-size:9px_9px]",
-        effect === "canvas" &&
+        !transparent &&
+          effect === "canvas" &&
           "bg-[repeating-linear-gradient(105deg,var(--color-card)_0px,var(--color-card)_8px,var(--color-muted)_9px)]"
       )}
     >
@@ -659,17 +623,21 @@ function ArtContent({
         aria-hidden="true"
         className={cn(
           "pointer-events-none absolute inset-0",
-          effect === "grid" &&
+          !transparent &&
+            effect === "grid" &&
             "[background-image:linear-gradient(to_right,var(--color-border)_1px,transparent_1px),linear-gradient(to_bottom,var(--color-border)_1px,transparent_1px)] [background-size:36px_36px] opacity-40",
-          effect === "glitch" &&
+          !transparent &&
+            effect === "glitch" &&
             "[background-image:repeating-linear-gradient(to_right,var(--color-foreground)_0px,transparent_1px,transparent_13px)] opacity-25",
-          effect === "retro-dither" &&
+          !transparent &&
+            effect === "retro-dither" &&
             "[background-image:repeating-linear-gradient(0deg,transparent_0px,transparent_5px,var(--color-border)_6px)] opacity-40",
-          effect === "canvas" &&
+          !transparent &&
+            effect === "canvas" &&
             "[background-image:repeating-linear-gradient(90deg,transparent_0px,transparent_3px,var(--color-border)_4px)] opacity-20"
         )}
       />
-      {effect === "ripple" ? (
+      {!transparent && effect === "ripple" ? (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-32 -right-16 size-[28rem] rounded-full border border-foreground/10"
@@ -681,7 +649,7 @@ function ArtContent({
           </div>
         </div>
       ) : null}
-      {effect === "glitch" ? (
+      {!transparent && effect === "glitch" ? (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute top-14 right-10 flex flex-col gap-3 opacity-35"
@@ -692,26 +660,28 @@ function ArtContent({
           <div className="h-1 w-28 -translate-x-8 bg-foreground/30" />
         </div>
       ) : null}
-      <div
-        aria-hidden="true"
-        data-desktop-cm-watermark
-        className={cn(
-          "pointer-events-none absolute leading-none font-black tracking-tighter text-foreground/5 select-none",
-          sectionLabel === "DESKTOP"
-            ? "right-4 bottom-0 translate-y-9 text-[6.5rem] sm:right-6 sm:translate-y-12 sm:text-[8rem]"
-            : cn(
-                "-right-6 -bottom-12",
-                compact
-                  ? "text-[9rem] sm:text-[11rem]"
-                  : "text-[11rem] sm:text-[15rem]"
-              ),
-          effect === "retro-dither" &&
-            "font-mono tracking-[-0.18em] text-foreground/10",
-          effect === "glitch" && "-translate-x-1 text-foreground/10"
-        )}
-      >
-        CM
-      </div>
+      {!transparent ? (
+        <div
+          aria-hidden="true"
+          data-desktop-cm-watermark
+          className={cn(
+            "pointer-events-none absolute leading-none font-black tracking-tighter text-foreground/5 select-none",
+            sectionLabel === "DESKTOP"
+              ? "right-4 bottom-0 translate-y-9 text-[6.5rem] sm:right-6 sm:translate-y-12 sm:text-[8rem]"
+              : cn(
+                  "-right-6 -bottom-12",
+                  compact
+                    ? "text-[9rem] sm:text-[11rem]"
+                    : "text-[11rem] sm:text-[15rem]"
+                ),
+            effect === "retro-dither" &&
+              "font-mono tracking-[-0.18em] text-foreground/10",
+            effect === "glitch" && "-translate-x-1 text-foreground/10"
+          )}
+        >
+          CM
+        </div>
+      ) : null}
       <div className="relative flex items-center justify-between gap-3">
         <span className="flex items-center gap-2 font-mono text-[10px] font-semibold tracking-[0.2em] text-muted-foreground uppercase">
           <Blocks className="size-3.5" />
@@ -803,7 +773,8 @@ export function DesktopCanvasHero({
 }) {
   const {
     preferences,
-    effectiveRenderer,
+    effectiveEffect,
+    effectRenderer,
     webgpu,
     webgl2,
     active,
@@ -836,13 +807,16 @@ export function DesktopCanvasHero({
   // those rectangles with a canvas-in-HTML effect.
   if (preferences.mode !== "canvas" || nativeSurface) return null
 
-  const effect = preferences.effect
-  const hadWebGpuFailure = failedVariants.has(`${effect}:webgpu`)
+  const effect = effectiveEffect
+  const hadWebGpuFailure = Boolean(
+    effect && failedVariants.has(`${effect}:webgpu`)
+  )
+  const preferredRenderer = effect ? effectRenderer(effect) : null
   const renderer =
-    effectiveRenderer === "webgpu" && hadWebGpuFailure
+    preferredRenderer === "webgpu" && hadWebGpuFailure
       ? "webgl"
-      : effectiveRenderer
-  const variantKey = `${effect}:${renderer}`
+      : preferredRenderer
+  const variantKey = `${effect ?? "none"}:${renderer ?? "none"}`
   const failed = failedVariants.has(variantKey)
   const canRetry = failed || hadWebGpuFailure
   const visual = (
@@ -850,27 +824,26 @@ export function DesktopCanvasHero({
       title={title}
       subtitle={subtitle}
       target={target}
-      effect={effect}
+      effect={effect ?? preferences.effect}
       compact={compact}
     />
   )
-  const Effect = components[effect][renderer]
+  const Effect = effect && renderer ? components[effect][renderer] : null
   const running =
+    effect !== null &&
+    renderer !== null &&
     active &&
     inViewport &&
     !failed &&
-    (renderer === "webgpu"
-      ? webgpu === "available"
-      : webgl2 === "available" &&
-        (preferences.renderer === "webgl" || webgpu !== "checking"))
+    (renderer === "webgpu" ? webgpu === "available" : webgl2 === "available")
   const resetKey = `${variantKey}:${retryRevision}`
 
   return (
     <section
       ref={sectionRef}
       data-desktop-canvas-hero
-      data-canvas-effect={effect}
-      data-canvas-renderer={renderer}
+      data-canvas-effect={effect ?? "none"}
+      data-canvas-renderer={renderer ?? "none"}
       data-canvas-density={compact ? "compact" : "hero"}
       data-canvas-active={running}
       aria-label="Canvas presentation"
@@ -883,7 +856,7 @@ export function DesktopCanvasHero({
         aria-hidden="true"
         className={compact ? "h-36 w-full sm:h-40" : "h-52 w-full sm:h-56"}
       >
-        {running ? (
+        {running && Effect ? (
           <CanvasEffectBoundary
             key={resetKey}
             fallback={visual}
@@ -931,34 +904,38 @@ export function DesktopCanvasHero({
             className="border border-border bg-background/90 text-[10px]"
           >
             <Sparkles data-icon="inline-start" />
-            {effect.replace("-", " ")}
+            {effect ? effect.replace("-", " ") : "No supported effect"}
           </Badge>
           <Badge
             variant="outline"
             className="border border-border bg-background/90 text-[10px]"
           >
             <Cpu data-icon="inline-start" />
-            {!active || !inViewport
-              ? reducedMotion
-                ? "Reduced motion"
-                : "Paused"
-              : failed
-                ? "Static fallback"
-                : hadWebGpuFailure
-                  ? "WebGL fallback"
-                  : !running &&
-                      preferences.renderer !== "webgl" &&
-                      webgpu === "checking"
-                    ? "Checking GPU"
-                    : !running && webgl2 === "checking" && renderer === "webgl"
+            {!effect || !renderer
+              ? "Unavailable"
+              : !active || !inViewport
+                ? reducedMotion
+                  ? "Reduced motion"
+                  : "Paused"
+                : failed
+                  ? "Static fallback"
+                  : hadWebGpuFailure
+                    ? "WebGL fallback"
+                    : !running &&
+                        preferences.renderer !== "webgl" &&
+                        webgpu === "checking"
                       ? "Checking GPU"
                       : !running &&
-                          renderer === "webgl" &&
-                          webgl2 === "unavailable"
-                        ? "Static fallback"
-                        : renderer === "webgpu"
-                          ? "WebGPU"
-                          : "WebGL"}
+                          webgl2 === "checking" &&
+                          renderer === "webgl"
+                        ? "Checking GPU"
+                        : !running &&
+                            renderer === "webgl" &&
+                            webgl2 === "unavailable"
+                          ? "Static fallback"
+                          : renderer === "webgpu"
+                            ? "WebGPU"
+                            : "WebGL"}
           </Badge>
         </div>
       </div>
