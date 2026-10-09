@@ -68,6 +68,7 @@ import {
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { Textarea } from "@/components/ui/textarea"
 import { useIsMobile } from "@/hooks/use-mobile"
 import {
@@ -800,12 +801,12 @@ function ServerDetail({
         <PageLoading rows={4} />
       ) : (
         <Tabs defaultValue="overview">
-          <TabsList>
+          <DetailTabsList>
             <TabsTrigger value="overview">Overview</TabsTrigger>
             <TabsTrigger value="tools">Tools</TabsTrigger>
             <TabsTrigger value="oauth">OAuth</TabsTrigger>
             <TabsTrigger value="config">Configuration</TabsTrigger>
-          </TabsList>
+          </DetailTabsList>
           <TabsContent className="mt-4" value="overview">
             <div className="divide-y">
               <DetailRow

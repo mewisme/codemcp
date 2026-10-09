@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 
 import {
   DesktopCanvasHero,
@@ -8,6 +9,11 @@ import {
   DesktopPageTitle,
 } from "./canvas-hero"
 import { DEFAULT_CANVAS_BACKGROUND, PRESENTATION_STORAGE_KEY } from "./model"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 import { DesktopPresentationProvider, useDesktopPresentation } from "./state"
 
 const failures = vi.hoisted(() => ({ renders: 0 }))
@@ -149,6 +155,37 @@ describe("Canvas renderer recovery", () => {
     )
   })
 
+  it("renders Canvas wallpaper and surfaces with no effect and no GPU capture", async () => {
+    window.localStorage.setItem(
+      PRESENTATION_STORAGE_KEY,
+      JSON.stringify({
+        mode: "canvas",
+        effect: "none",
+        surfaceTransparency: 70,
+        surfaceBlur: 40,
+      })
+    )
+    render(
+      <DesktopPresentationProvider>
+        <DesktopCanvasShell>
+          <div data-slot="card">Unmodified content</div>
+        </DesktopCanvasShell>
+      </DesktopPresentationProvider>
+    )
+    const shell = document.querySelector("[data-desktop-canvas-shell]")
+    expect(shell).toHaveAttribute("data-canvas-effect", "none")
+    expect(shell).toHaveAttribute("data-canvas-renderer", "none")
+    expect(shell).toHaveStyle({
+      "--desktop-canvas-surface-opacity": "30%",
+      "--desktop-canvas-surface-blur": "12.8px",
+    })
+    expect(
+      shell?.querySelector("[data-desktop-canvas-background]")
+    ).toHaveAttribute("src", DEFAULT_CANVAS_BACKGROUND)
+    expect(screen.getByText("Unmodified content")).toBeInTheDocument()
+    expect(screen.queryByTestId("standard-grid-effect")).not.toBeInTheDocument()
+  })
+
   it("wraps the complete Desktop screen and keeps controls interactive", async () => {
     window.localStorage.setItem(
       PRESENTATION_STORAGE_KEY,
@@ -157,8 +194,8 @@ describe("Canvas renderer recovery", () => {
         renderer: "webgl",
         effect: "grid",
         animate: true,
-        cardTransparency: 75,
-        cardBlur: 25,
+        surfaceTransparency: 75,
+        surfaceBlur: 25,
         backgroundBlur: 75,
       })
     )
@@ -179,8 +216,8 @@ describe("Canvas renderer recovery", () => {
       expect(shell).toHaveAttribute("data-canvas-effect", "grid")
     )
     expect(shell).toHaveStyle({
-      "--desktop-canvas-card-opacity": "25%",
-      "--desktop-canvas-card-blur": "8px",
+      "--desktop-canvas-surface-opacity": "25%",
+      "--desktop-canvas-surface-blur": "8px",
     })
     expect(
       shell?.querySelector("[data-desktop-canvas-background]")
@@ -198,6 +235,92 @@ describe("Canvas renderer recovery", () => {
     )
     fireEvent.click(screen.getByRole("button", { name: "Screen action" }))
     expect(onClick).toHaveBeenCalledOnce()
+  })
+
+  it("places dialog content inside the Canvas shell so it inherits glass settings", async () => {
+    window.localStorage.setItem(
+      PRESENTATION_STORAGE_KEY,
+      JSON.stringify({
+        mode: "canvas",
+        renderer: "webgl",
+        effect: "grid",
+        surfaceTransparency: 75,
+        surfaceBlur: 25,
+      })
+    )
+    render(
+      <DesktopPresentationProvider>
+        <DesktopCanvasShell>
+          <Dialog open>
+            <DialogContent>
+              <DialogTitle>Canvas dialog</DialogTitle>
+            </DialogContent>
+          </Dialog>
+        </DesktopCanvasShell>
+      </DesktopPresentationProvider>
+    )
+    const shell = document.querySelector("[data-desktop-canvas-shell]")
+    expect(shell).toHaveStyle({
+      "--desktop-canvas-surface-opacity": "25%",
+      "--desktop-canvas-surface-blur": "8px",
+    })
+    await waitFor(() =>
+      expect(
+        shell?.querySelector("[data-desktop-canvas-portal-host]")
+      ).toContainElement(screen.getByRole("dialog"))
+    )
+  })
+
+  it("places floating popovers inside the Canvas capture subtree", async () => {
+    window.localStorage.setItem(
+      PRESENTATION_STORAGE_KEY,
+      JSON.stringify({ mode: "canvas", renderer: "webgl", effect: "grid" })
+    )
+    render(
+      <DesktopPresentationProvider>
+        <DesktopCanvasShell>
+          <Popover open>
+            <PopoverTrigger>Open menu</PopoverTrigger>
+            <PopoverContent>Captured popover content</PopoverContent>
+          </Popover>
+        </DesktopCanvasShell>
+      </DesktopPresentationProvider>
+    )
+    const shell = document.querySelector("[data-desktop-canvas-shell]")
+    await waitFor(() =>
+      expect(
+        shell?.querySelector("[data-desktop-canvas-portal-host]")
+      ).toContainElement(screen.getByText("Captured popover content"))
+    )
+  })
+
+  it("captures popovers in the page-specific effect for scroll-dependent Canvas effects", async () => {
+    window.localStorage.setItem(
+      PRESENTATION_STORAGE_KEY,
+      JSON.stringify({
+        mode: "canvas",
+        renderer: "webgl",
+        effect: "particle-scroll",
+      })
+    )
+    render(
+      <DesktopPresentationProvider>
+        <DesktopCanvasShell>
+          <DesktopCanvasPageEffect>
+            <Popover open>
+              <PopoverTrigger>Open page menu</PopoverTrigger>
+              <PopoverContent>Page portal menu</PopoverContent>
+            </Popover>
+          </DesktopCanvasPageEffect>
+        </DesktopCanvasShell>
+      </DesktopPresentationProvider>
+    )
+    const page = await screen.findByTestId("particle-scroll-page-effect")
+    await waitFor(() =>
+      expect(
+        page.querySelector("[data-desktop-canvas-portal-host]")
+      ).toContainElement(screen.getByText("Page portal menu"))
+    )
   })
 
   it.each(["ripple", "glitch", "retro-dither", "canvas", "glyph-rain"])(
@@ -245,7 +368,6 @@ describe("Canvas renderer recovery", () => {
     ["peel", "peel-page-effect"],
     ["particle-scroll", "particle-scroll-page-effect"],
     ["bend", "bend-page-effect"],
-    ["laser", "laser-page-effect"],
   ])(
     "applies %s to the actual page content, not to the fixed sidebar",
     async (effect, testId) => {

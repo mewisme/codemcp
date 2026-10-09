@@ -804,7 +804,7 @@ function IntegrationCard({
         <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <JsonViewer value={value} maxHeight="18rem" />
+        <JsonViewer value={value} />
         <div className="flex flex-wrap gap-2">{actions}</div>
       </CardContent>
     </Card>

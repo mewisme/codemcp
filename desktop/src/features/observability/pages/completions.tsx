@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { CircleCheckBig, CircleDot, RefreshCw, Search } from "lucide-react"
-import { DetailRow } from "@/components/display/detail-row"
+import { DetailSummary } from "@/components/display/detail-row"
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
+import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { JsonViewer } from "@/components/display/json-viewer"
 import {
   PageEmpty,
@@ -181,7 +183,7 @@ export function CompletionsPage() {
             <div className="font-medium">Completion health</div>
             <Badge variant="outline">doctor</Badge>
           </div>
-          <JsonViewer maxHeight="12rem" value={doctor} />
+          <JsonViewer value={doctor} />
         </div>
       ) : null}
       <div className="flex flex-col gap-2 lg:flex-row">
@@ -282,23 +284,44 @@ function CompletionDetail({
       title={record.title}
       description={"Agent completion · " + record.id}
     >
-      <div className="mb-3">
-        <SemanticStatusBadge status={record.status} />
-      </div>
-      <div className="divide-y">
-        <DetailRow label="Workspace" value={record.workspace_id} mono />
-        <DetailRow label="Completion" value={record.id} mono />
-        <DetailRow label="Agent" value={record.agent_id} mono />
-        <DetailRow label="Sequence" value={record.sequence} mono />
-        <DetailRow label="Source" value={record.source || "-"} mono />
-        <DetailRow label="Created" value={formatDateTime(record.created_at)} />
-        <DetailRow
-          label="Supersedes"
-          value={record.supersedes_id || "-"}
-          mono
-        />
-        <DetailRow label="Summary" value={record.summary || "-"} />
-      </div>
+      <Tabs defaultValue="overview">
+        <DetailTabsList>
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="metadata">Metadata</TabsTrigger>
+          <TabsTrigger value="raw">Raw</TabsTrigger>
+        </DetailTabsList>
+        <TabsContent className="mt-4" value="overview">
+          <DetailSummary
+            items={[
+              {
+                label: "Status",
+                value: <SemanticStatusBadge status={record.status} />,
+              },
+              { label: "Summary", value: record.summary || "-" },
+              { label: "Workspace", value: record.workspace_id, mono: true },
+            ]}
+          />
+        </TabsContent>
+        <TabsContent className="mt-4" value="metadata">
+          <DetailSummary
+            items={[
+              { label: "Completion", value: record.id, mono: true },
+              { label: "Agent", value: record.agent_id, mono: true },
+              { label: "Sequence", value: record.sequence, mono: true },
+              { label: "Source", value: record.source || "-", mono: true },
+              { label: "Created", value: formatDateTime(record.created_at) },
+              {
+                label: "Supersedes",
+                value: record.supersedes_id || "-",
+                mono: true,
+              },
+            ]}
+          />
+        </TabsContent>
+        <TabsContent className="mt-4" value="raw">
+          <JsonViewer value={record} />
+        </TabsContent>
+      </Tabs>
     </ResponsiveDialog>
   )
 }

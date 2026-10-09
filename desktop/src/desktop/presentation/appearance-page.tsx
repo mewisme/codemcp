@@ -157,7 +157,7 @@ export function DesktopAppearancePage() {
                   />
                   <FieldDescription>
                     {canvas
-                      ? "Canvas adds interactive visual effects while keeping every Desktop control accessible."
+                      ? "Canvas enables wallpaper and glass surfaces, with optional visual effects."
                       : "Standard uses the native shadcn interface without GPU effects."}
                   </FieldDescription>
                 </Field>
@@ -262,7 +262,7 @@ export function DesktopAppearancePage() {
                   <SurfacePercentage
                     id="desktop-canvas-background-blur"
                     label="Background image blur"
-                    description="0% keeps the wallpaper sharp; 100% applies a 24px blur. Card materials remain unchanged."
+                    description="0% keeps the wallpaper sharp; 100% applies a 24px blur. Surface materials remain unchanged."
                     value={preferences.backgroundBlur}
                     onChange={(backgroundBlur) => update({ backgroundBlur })}
                   />
@@ -344,32 +344,32 @@ export function DesktopAppearancePage() {
                 <CardHeader>
                   <SectionTitle
                     icon={Layers3}
-                    title="Card material"
+                    title="Surface material"
                     description="Tune the glass treatment across the interface."
                   />
                 </CardHeader>
                 <CardContent>
                   <FieldGroup className="gap-6">
                     <SurfacePercentage
-                      id="desktop-canvas-card-transparency"
-                      label="Card transparency"
+                      id="desktop-canvas-surface-transparency"
+                      label="Surface transparency"
                       description="0% is opaque; 100% lets the background show through."
-                      value={preferences.cardTransparency}
-                      onChange={(cardTransparency) =>
-                        update({ cardTransparency })
+                      value={preferences.surfaceTransparency}
+                      onChange={(surfaceTransparency) =>
+                        update({ surfaceTransparency })
                       }
                     />
                     <Separator />
                     <SurfacePercentage
-                      id="desktop-canvas-card-blur"
-                      label="Card blur"
+                      id="desktop-canvas-surface-blur"
+                      label="Surface blur"
                       description="0% is sharp; 100% applies a 32px background blur."
-                      value={preferences.cardBlur}
-                      onChange={(cardBlur) => update({ cardBlur })}
+                      value={preferences.surfaceBlur}
+                      onChange={(surfaceBlur) => update({ surfaceBlur })}
                     />
                     <FieldDescription>
-                      These settings affect cards only, not the wallpaper,
-                      header or sidebar.
+                      These settings affect cards, dialogs and floating menus,
+                      not the wallpaper, header or sidebar.
                     </FieldDescription>
                   </FieldGroup>
                 </CardContent>
@@ -420,15 +420,18 @@ export function DesktopAppearancePage() {
                       <FieldDescription className="flex flex-wrap items-center gap-2">
                         <span>Active:</span>
                         <Badge variant="outline">
-                          {!availableEffects.length
-                            ? checking
-                              ? "Checking"
-                              : "No compatible renderer"
-                            : effectiveRenderer === "webgpu"
-                              ? "WebGPU"
-                              : "WebGL"}
+                          {preferences.effect === "none"
+                            ? "Not required"
+                            : !availableEffects.length
+                              ? checking
+                                ? "Checking"
+                                : "No compatible renderer"
+                              : effectiveRenderer === "webgpu"
+                                ? "WebGPU"
+                                : "WebGL"}
                         </Badge>
-                        {preferences.renderer !== "webgl" &&
+                        {preferences.effect !== "none" &&
+                        preferences.renderer !== "webgl" &&
                         webgpu === "checking" ? (
                           <span>Checking optional WebGPU support…</span>
                         ) : null}
@@ -502,7 +505,7 @@ export function DesktopAppearancePage() {
         </div>
       </div>
 
-      {canvas && availableEffects.length > 0 ? (
+      {canvas ? (
         <Card size="sm">
           <CardHeader>
             <SectionTitle
@@ -517,83 +520,94 @@ export function DesktopAppearancePage() {
             </CardAction>
           </CardHeader>
           <CardContent className="flex min-w-0 flex-col gap-5">
-            {availableEffects.length > 0 ? (
-              <Field>
-                <FieldLabel htmlFor="desktop-canvas-effect">
-                  Canvas effect
-                </FieldLabel>
-                <Popover open={effectOpen} onOpenChange={setEffectOpen}>
-                  <PopoverTrigger asChild>
-                    <Button
-                      id="desktop-canvas-effect"
-                      role="combobox"
-                      aria-label="Canvas effect"
-                      aria-expanded={effectOpen}
-                      variant="outline"
-                      className="w-full justify-between"
-                    >
-                      {effect?.label ?? "Select an effect"}
-                      <ChevronsUpDown className="size-4 opacity-60" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent
-                    className="w-[var(--radix-popover-trigger-width)] p-0"
-                    align="start"
+            <Field>
+              <FieldLabel htmlFor="desktop-canvas-effect">
+                Canvas effect
+              </FieldLabel>
+              <Popover open={effectOpen} onOpenChange={setEffectOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    id="desktop-canvas-effect"
+                    role="combobox"
+                    aria-label="Canvas effect"
+                    aria-expanded={effectOpen}
+                    variant="outline"
+                    className="w-full justify-between"
                   >
-                    <Command>
-                      <CommandInput
-                        placeholder="Search Canvas effects…"
-                        aria-label="Search Canvas effects"
-                      />
-                      <CommandList>
-                        <CommandEmpty>
-                          No compatible effects found.
-                        </CommandEmpty>
-                        {canvasEffectGroups
-                          .filter((group) =>
-                            availableEffects.some(
-                              (item) => item.group === group
-                            )
-                          )
-                          .map((group) => (
-                            <CommandGroup key={group} heading={group}>
-                              {availableEffects
-                                .filter((item) => item.group === group)
-                                .map((item) => (
-                                  <CommandItem
-                                    key={item.id}
-                                    value={item.label}
-                                    className="w-full min-w-0"
-                                    onSelect={() => {
-                                      update({
-                                        effect: item.id as CanvasEffect,
-                                      })
-                                      setEffectOpen(false)
-                                    }}
-                                  >
-                                    <span className="min-w-0 flex-1 truncate text-left">
-                                      {item.label}
-                                    </span>
-                                    {effectiveEffect === item.id ? (
-                                      <Check className="ml-auto size-4 shrink-0" />
-                                    ) : null}
-                                  </CommandItem>
-                                ))}
-                            </CommandGroup>
-                          ))}
-                      </CommandList>
-                    </Command>
-                  </PopoverContent>
-                </Popover>
-                <FieldDescription>{effect?.description}</FieldDescription>
-              </Field>
-            ) : checking ? (
-              <SystemNoticeBanner
-                kind="info"
-                message="Checking Canvas rendering support in this WebView…"
-                className="max-w-none"
-              />
-            ) : null}
+                    {preferences.effect === "none"
+                      ? "None"
+                      : (effect?.label ?? "Select an effect")}
+                    <ChevronsUpDown className="size-4 opacity-60" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent
+                  className="w-[var(--radix-popover-trigger-width)] p-0"
+                  align="start"
+                >
+                  <Command>
+                    <CommandInput
+                      placeholder="Search Canvas effects…"
+                      aria-label="Search Canvas effects"
+                    />
+                    <CommandList>
+                      <CommandEmpty>No compatible effects found.</CommandEmpty>
+                      <CommandGroup heading="General">
+                        <CommandItem
+                          value="None"
+                          onSelect={() => {
+                            update({ effect: "none" })
+                            setEffectOpen(false)
+                          }}
+                        >
+                          <span className="min-w-0 flex-1 truncate text-left">
+                            None
+                          </span>
+                          {preferences.effect === "none" ? (
+                            <Check className="ml-auto size-4 shrink-0" />
+                          ) : null}
+                        </CommandItem>
+                      </CommandGroup>
+                      {canvasEffectGroups
+                        .filter((group) =>
+                          availableEffects.some((item) => item.group === group)
+                        )
+                        .map((group) => (
+                          <CommandGroup key={group} heading={group}>
+                            {availableEffects
+                              .filter((item) => item.group === group)
+                              .map((item) => (
+                                <CommandItem
+                                  key={item.id}
+                                  value={item.label}
+                                  className="w-full min-w-0"
+                                  onSelect={() => {
+                                    update({
+                                      effect: item.id as CanvasEffect,
+                                    })
+                                    setEffectOpen(false)
+                                  }}
+                                >
+                                  <span className="min-w-0 flex-1 truncate text-left">
+                                    {item.label}
+                                  </span>
+                                  {effectiveEffect === item.id ? (
+                                    <Check className="ml-auto size-4 shrink-0" />
+                                  ) : null}
+                                </CommandItem>
+                              ))}
+                          </CommandGroup>
+                        ))}
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+              </Popover>
+              <FieldDescription>
+                {preferences.effect === "none"
+                  ? "No animation or shader. Wallpaper and Surface material settings remain active."
+                  : (effect?.description ??
+                    "No compatible GPU effect is available.")}
+              </FieldDescription>
+            </Field>
             {effectiveEffect ? (
               <>
                 <Separator />

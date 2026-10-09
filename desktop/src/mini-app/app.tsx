@@ -1592,7 +1592,6 @@ function buildDetailSections(
             timed_out: execution.timed_out,
             finished_at: execution.finished_at,
           })}
-          maxHeight={null}
           nativeUnbounded
         />
       </div>
@@ -1672,7 +1671,7 @@ function DetailSection({
       <p className="py-3 text-sm text-muted-foreground">{empty}</p>
     ) : null
   if (isReactNode(value)) return value
-  return <JsonViewer value={value} maxHeight={null} nativeUnbounded />
+  return <JsonViewer value={value} nativeUnbounded />
 }
 
 function isReactNode(value: unknown): value is React.ReactNode {

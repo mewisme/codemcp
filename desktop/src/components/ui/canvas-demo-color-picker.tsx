@@ -20,6 +20,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react"
 import { createPortal } from "react-dom"
+import { useCanvasPortalContainer } from "./canvas-portal"
 
 type Hsv = { h: number; s: number; v: number }
 
@@ -571,6 +572,7 @@ export function ColorPopover({
   onValueChange: (hex: string) => void
   onClose: () => void
 }) {
+  const portalContainer = useCanvasPortalContainer()
   const popRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{
     top: number
@@ -773,7 +775,7 @@ export function ColorPopover({
         )}
       </div>
     </motion.div>,
-    document.body
+    portalContainer ?? document.body
   )
 }
 

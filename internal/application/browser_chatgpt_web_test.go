@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1272,7 +1273,7 @@ func TestChatGPTWebStatusPrefersReadyDesktopProfileAndAgentRuntime(t *testing.T)
 	}
 }
 
-func TestChatGPTWebStatusFallsBackToAuthenticatedBrowserWhenDesktopNeedsLogin(t *testing.T) {
+func TestChatGPTWebStatusDoesNotFallbackToAuthenticatedBrowserWhenDesktopNeedsLogin(t *testing.T) {
 	root := t.TempDir()
 	profile := applicationTestProfile(root)
 	if err := browser.PrepareProfile(profile); err != nil {
@@ -1291,8 +1292,60 @@ func TestChatGPTWebStatusFallsBackToAuthenticatedBrowserWhenDesktopNeedsLogin(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.State != chatgptweb.StateReady || status.SurfaceProvider != chatgptweb.SurfaceProviderBrowser || !status.Authenticated || !status.DesktopHostAvailable || status.DesktopProfileReady {
-		t.Fatalf("fallback status=%#v", status)
+	if status.State != chatgptweb.StateNeedsLogin || status.SurfaceProvider != chatgptweb.SurfaceProviderDesktop || status.Authenticated || !status.DesktopHostAvailable || status.DesktopProfileReady {
+		t.Fatalf("desktop login status=%#v", status)
+	}
+	settings, err := service.AgentBackendSettings(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.Available {
+		t.Fatalf("unready desktop host must not enable browser-backed agents: %#v", settings)
+	}
+	if _, err := service.AgentBrowserRuntime(t.Context(), cfg.Integrations.ChatGPTWeb.MaxAgents); err == nil {
+		t.Fatal("unready desktop host unexpectedly opened Chromium")
+	}
+}
+
+func TestChatGPTWebAgentRuntimePrefersDesktopHostAttachingDuringBrowserProbe(t *testing.T) {
+	for _, ready := range []bool{false, true} {
+		t.Run(fmt.Sprintf("desktop_ready_%t", ready), func(t *testing.T) {
+			root := t.TempDir()
+			profile := applicationTestProfile(root)
+			if err := browser.PrepareProfile(profile); err != nil {
+				t.Fatal(err)
+			}
+			if err := chatgptweb.WriteAuthMarker(root, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			cfg := applicationChatGPTWebConfig()
+			service := newApplicationChatGPTWebTestService(root, cfg, profile)
+			desktop := newFakeDesktopChatGPTRuntime(chatgptweb.DesktopProfileStatus{Capacity: 3})
+			service.SetDesktopRuntime(desktop)
+			probes := 0
+			service.Detect = func(context.Context, browser.Options) browser.Capability {
+				probes++
+				if probes == 2 {
+					desktop.mu.Lock()
+					desktop.profile.Available = true
+					desktop.profile.Ready = ready
+					desktop.mu.Unlock()
+				}
+				return applicationTestCapability(profile)
+			}
+			service.NewManager = func(browser.ManagerOptions) (chatGPTBrowserRuntime, error) {
+				t.Fatal("Chromium manager was created while Desktop host was attaching")
+				return nil, errors.New("unreachable")
+			}
+			runtime, err := service.AgentBrowserRuntime(t.Context(), cfg.Integrations.ChatGPTWeb.MaxAgents)
+			if ready {
+				if err != nil || runtime != desktop {
+					t.Fatalf("runtime=%T, err=%v; want Desktop runtime", runtime, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "needs login") {
+				t.Fatalf("unready Desktop host should prevent Chromium fallback, got %v", err)
+			}
+		})
 	}
 }
 

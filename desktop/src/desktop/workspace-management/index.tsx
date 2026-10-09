@@ -461,7 +461,7 @@ export function DesktopWorkspaceManagement({
                                 asChild
                                 className={cn(
                                   "w-full min-w-0 overflow-hidden rounded-md p-0 hover:bg-muted/60",
-                                  id === item.id && "bg-muted"
+                                  id === item.id && "desktop-selected-surface"
                                 )}
                               >
                                 <button

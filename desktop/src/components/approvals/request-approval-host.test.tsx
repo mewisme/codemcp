@@ -53,6 +53,8 @@ describe("RequestApprovalHost", () => {
       screen.getByText("Control approval request · 1 of 2")
     ).toBeInTheDocument()
     await user.click(screen.getByRole("tab", { name: "Details" }))
+    expect(screen.getByRole("tab", { name: "Tree" })).toBeInTheDocument()
+    await user.click(screen.getByRole("tab", { name: "Raw" }))
     expect(screen.getByRole("code").textContent).toContain(
       '"command": "cm update"'
     )

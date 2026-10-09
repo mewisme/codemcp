@@ -1,6 +1,21 @@
 mod native;
 pub mod protocol;
 
+use tauri_plugin_notification::NotificationExt;
+
+#[tauri::command]
+fn desktop_notify_approval(app: tauri::AppHandle, tool: String, workspace: String) -> Result<(), String> {
+    // Do not expose commands or arguments in OS notifications.
+    let tool = tool.chars().take(120).collect::<String>();
+    let workspace = workspace.chars().take(100).collect::<String>();
+    app.notification()
+        .builder()
+        .title("CodeMCP · Approval required")
+        .body(format!("{} · {}", tool, workspace))
+        .show()
+        .map_err(|error| error.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -21,6 +36,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_deep_link::init())
         .invoke_handler(tauri::generate_handler![
+            desktop_notify_approval,
             native::desktop_host_platform,
             native::lifecycle::desktop_quit,
             native::lifecycle::desktop_show,

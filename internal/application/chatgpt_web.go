@@ -149,6 +149,21 @@ func (service *ChatGPTWebService) AgentBrowserRuntime(ctx context.Context, maxAg
 	}
 	service.browserMu.Lock()
 	defer service.browserMu.Unlock()
+	// The Desktop control channel may attach while the browser capability is
+	// being probed. Recheck before creating Chromium so a newly connected
+	// WebSurface host cannot be bypassed by a stale provider snapshot.
+	if desktop := service.desktop(); desktop != nil {
+		profile := desktop.ProfileStatus()
+		if profile.Available {
+			if !profile.Ready {
+				return nil, errors.New("desktop ChatGPT profile needs login")
+			}
+			if profile.Capacity < 1 {
+				return nil, errors.New("desktop ChatGPT surface capacity is exhausted")
+			}
+			return desktop, nil
+		}
+	}
 	desiredIdentity := browserRuntimeIdentity(capability, cfg.Integrations.Browser.Minimized)
 	if service.OwnedManager != nil {
 		snapshot := service.OwnedManager.Snapshot()
@@ -358,6 +373,16 @@ func (service *ChatGPTWebService) statusFromCapability(browserLocked bool, cfg c
 		status.Reason = ""
 		return status, nil
 	}
+	// An attached Desktop host owns the ChatGPT profile even before login.
+	// Never silently redirect its agents to an independently authenticated
+	// Chromium profile while the Desktop surface is awaiting authentication.
+	if desktop.Available {
+		status.SurfaceProvider = chatgptweb.SurfaceProviderDesktop
+		status.Authenticated = false
+		status.State = chatgptweb.StateNeedsLogin
+		status.Reason = "Desktop ChatGPT profile needs login"
+		return status, nil
+	}
 	native, err := service.nativeStatusFromCapability(status, cfg, capability, browserLocked)
 	if err != nil {
 		return ChatGPTWebStatus{}, err
@@ -365,13 +390,6 @@ func (service *ChatGPTWebService) statusFromCapability(browserLocked bool, cfg c
 	if native.State == chatgptweb.StateReady || native.State == chatgptweb.StateConnectorUnavailable {
 		native.SurfaceProvider = chatgptweb.SurfaceProviderBrowser
 		return native, nil
-	}
-	if desktop.Available {
-		status.SurfaceProvider = chatgptweb.SurfaceProviderDesktop
-		status.Authenticated = false
-		status.State = chatgptweb.StateNeedsLogin
-		status.Reason = "Desktop ChatGPT profile needs login"
-		return status, nil
 	}
 	return native, nil
 }

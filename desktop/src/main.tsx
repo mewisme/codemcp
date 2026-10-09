@@ -4,6 +4,7 @@ import { RouterProvider } from "react-router-dom"
 
 import "./index.css"
 import { ThemeProvider } from "@/components/layout/theme-provider.tsx"
+import { KeyframeryTabsProvider } from "@/components/keyframery/tabs-provider"
 import { createAdminRouter } from "@/router"
 
 const router = createAdminRouter()
@@ -11,7 +12,9 @@ const router = createAdminRouter()
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ThemeProvider>
-      <RouterProvider router={router} />
+      <KeyframeryTabsProvider>
+        <RouterProvider router={router} />
+      </KeyframeryTabsProvider>
     </ThemeProvider>
   </StrictMode>
 )

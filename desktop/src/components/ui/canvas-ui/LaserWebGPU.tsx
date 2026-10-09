@@ -338,15 +338,9 @@ fn page(p: vec2f) -> vec4f {
   let dy = glUv.y - yb;
   let pxd = abs(dy) * params.resolution.y;
 
-  var col: vec3f;
-  var alpha: f32;
-  if (dy < 0.0 && params.hasContent > 0.5) {
-    col = params.bezel;
-    alpha = 1.0;
-  } else {
-    col = vec3f(0.0);
-    alpha = 0.0;
-  }
+  // Do not obscure the DOM with an opaque bezel beyond the active beam.
+  var col = vec3f(0.0);
+  var alpha = 0.0;
 
   if (dy >= 0.0 && dy < params.revealH && params.revealH > 0.0) {
     let k = dy / params.revealH;

@@ -82,7 +82,7 @@ export function parseDesktopMotionPreferences(
     ),
     tabs: oneOf(
       record.tabs,
-      ["j-cut", "whip", "fade", "none"],
+      ["j-cut", "whip", "fade"],
       defaultDesktopMotion.tabs
     ),
     toast: oneOf(

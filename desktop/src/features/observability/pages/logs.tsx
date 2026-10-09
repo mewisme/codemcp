@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from "react"
 import { RefreshCw, Trash2 } from "lucide-react"
 import { JsonViewer } from "@/components/display/json-viewer"
+import { DetailSummary } from "@/components/display/detail-row"
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
+import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import {
   PageEmpty,
   PageError,
@@ -269,7 +272,37 @@ export function LogsPage() {
           description={String(selected.timestamp ?? "")}
           scrollbars="both"
         >
-          <JsonViewer value={selected} maxHeight="32rem" />
+          <Tabs defaultValue="overview">
+            <DetailTabsList>
+              <TabsTrigger value="overview">Overview</TabsTrigger>
+              <TabsTrigger value="raw">Raw</TabsTrigger>
+            </DetailTabsList>
+            <TabsContent className="mt-4" value="overview">
+              <DetailSummary
+                items={[
+                  { label: "Level", value: String(selected.level ?? "info") },
+                  { label: "Message", value: String(selected.message ?? "-") },
+                  {
+                    label: "Component",
+                    value: String(selected.component ?? "-"),
+                    mono: true,
+                  },
+                  {
+                    label: "Timestamp",
+                    value: String(selected.timestamp ?? "-"),
+                  },
+                  {
+                    label: "Workspace",
+                    value: String(selected.workspace_id ?? "-"),
+                    mono: true,
+                  },
+                ]}
+              />
+            </TabsContent>
+            <TabsContent className="mt-4" value="raw">
+              <JsonViewer value={selected} />
+            </TabsContent>
+          </Tabs>
         </ResponsiveDialog>
       ) : null}
     </div>

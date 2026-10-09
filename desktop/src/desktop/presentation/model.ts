@@ -7,10 +7,10 @@ export type CanvasEffect = (typeof canvasEffects)[number]["id"]
 export interface DesktopPresentationPreferences {
   mode: PresentationMode
   renderer: CanvasRenderer
-  effect: CanvasEffect
+  effect: CanvasEffect | "none"
   animate: boolean
-  cardTransparency: number
-  cardBlur: number
+  surfaceTransparency: number
+  surfaceBlur: number
   backgroundBlur: number
   background: string
   options: DemoOptions
@@ -47,8 +47,8 @@ export const defaultPresentation: Readonly<DesktopPresentationPreferences> = {
   renderer: "auto",
   effect: "grid",
   animate: true,
-  cardTransparency: 24,
-  cardBlur: 50,
+  surfaceTransparency: 24,
+  surfaceBlur: 50,
   backgroundBlur: 0,
   background: DEFAULT_CANVAS_BACKGROUND,
   options: {},
@@ -79,13 +79,6 @@ export const canvasEffects = [
     label: "Ripple",
     description: "Click and hover water ripples",
     group: "Fluid & motion",
-    kind: "screen",
-  },
-  {
-    id: "hex-float",
-    label: "Hex Float",
-    description: "Shiny floating hexagonal tiles",
-    group: "Particles & structure",
     kind: "screen",
   },
   {
@@ -215,13 +208,6 @@ export const canvasEffects = [
     kind: "screen",
   },
   {
-    id: "laser",
-    label: "Laser",
-    description: "Scroll-driven revealing beam",
-    group: "Fire & energy",
-    kind: "screen",
-  },
-  {
     id: "blaze",
     label: "Blaze",
     description: "Particles, fire and rising smoke",
@@ -274,9 +260,10 @@ export const canvasEffects = [
 
 const modes: readonly PresentationMode[] = ["standard", "canvas"]
 const renderers: readonly CanvasRenderer[] = ["auto", "webgl", "webgpu"]
-const effects: readonly CanvasEffect[] = canvasEffects.map(
-  (effect) => effect.id
-)
+const effects: readonly (CanvasEffect | "none")[] = [
+  "none",
+  ...canvasEffects.map((effect) => effect.id),
+]
 
 export function parsePresentationPreferences(
   value: unknown
@@ -284,6 +271,10 @@ export function parsePresentationPreferences(
   if (!value || typeof value !== "object" || Array.isArray(value))
     return { ...defaultPresentation }
   const record = value as Record<string, unknown>
+  // Prefer current keys; read legacy Card settings from existing saved preferences.
+  const surfaceTransparency =
+    record.surfaceTransparency ?? record.cardTransparency
+  const surfaceBlur = record.surfaceBlur ?? record.cardBlur
   return {
     mode: modes.includes(record.mode as PresentationMode)
       ? (record.mode as PresentationMode)
@@ -291,27 +282,27 @@ export function parsePresentationPreferences(
     renderer: renderers.includes(record.renderer as CanvasRenderer)
       ? (record.renderer as CanvasRenderer)
       : defaultPresentation.renderer,
-    effect: effects.includes(record.effect as CanvasEffect)
-      ? (record.effect as CanvasEffect)
+    effect: effects.includes(record.effect as CanvasEffect | "none")
+      ? (record.effect as CanvasEffect | "none")
       : defaultPresentation.effect,
     animate:
       typeof record.animate === "boolean"
         ? record.animate
         : defaultPresentation.animate,
-    cardTransparency:
-      typeof record.cardTransparency === "number" &&
-      Number.isFinite(record.cardTransparency) &&
-      record.cardTransparency >= 0 &&
-      record.cardTransparency <= 100
-        ? Math.round(record.cardTransparency)
-        : defaultPresentation.cardTransparency,
-    cardBlur:
-      typeof record.cardBlur === "number" &&
-      Number.isFinite(record.cardBlur) &&
-      record.cardBlur >= 0 &&
-      record.cardBlur <= 100
-        ? Math.round(record.cardBlur)
-        : defaultPresentation.cardBlur,
+    surfaceTransparency:
+      typeof surfaceTransparency === "number" &&
+      Number.isFinite(surfaceTransparency) &&
+      surfaceTransparency >= 0 &&
+      surfaceTransparency <= 100
+        ? Math.round(surfaceTransparency)
+        : defaultPresentation.surfaceTransparency,
+    surfaceBlur:
+      typeof surfaceBlur === "number" &&
+      Number.isFinite(surfaceBlur) &&
+      surfaceBlur >= 0 &&
+      surfaceBlur <= 100
+        ? Math.round(surfaceBlur)
+        : defaultPresentation.surfaceBlur,
     backgroundBlur:
       typeof record.backgroundBlur === "number" &&
       Number.isFinite(record.backgroundBlur) &&
@@ -328,7 +319,10 @@ export function parsePresentationPreferences(
 }
 
 function migrateCanvasBackground(background: string): string {
-  const oldBundled = /^\/backgrounds\/(?:photo-)?(1782977389500-dd7adad33ebe|1782094002386-7d9ae1f49f50|1781499455083-6ccc3beb20cd|1779684474703-5c0519bcf7e8)\.webp$/.exec(background)
+  const oldBundled =
+    /^\/backgrounds\/(?:photo-)?(1782977389500-dd7adad33ebe|1782094002386-7d9ae1f49f50|1781499455083-6ccc3beb20cd|1779684474703-5c0519bcf7e8)\.webp$/.exec(
+      background
+    )
   if (oldBundled) {
     const index = [
       "1782977389500-dd7adad33ebe",

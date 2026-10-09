@@ -283,8 +283,8 @@ describe("Desktop Activity event explorer", () => {
       "[data-activity-event-detail]"
     ) as HTMLElement
     expect(within(detail).getByText("Runtime unavailable")).toBeInTheDocument()
-    expect(within(detail).getByText("result_type")).toBeInTheDocument()
-    expect(within(detail).getByText("failure")).toBeInTheDocument()
+    expect(detail).toHaveTextContent("result_type")
+    expect(detail).toHaveTextContent("failure")
     expect(within(detail).queryByText("SECRET_NOT_FOR_DESKTOP")).toBeNull()
     expect(document.querySelector("[data-activity-event-list]")).toHaveClass(
       "hidden",
@@ -350,7 +350,7 @@ describe("Desktop Activity event explorer", () => {
     expect(
       await within(detail).findByText("Sensitive values redacted")
     ).toBeInTheDocument()
-    expect(within(detail).getByText(/"accepted": true/)).toBeInTheDocument()
+    expect(within(detail).getAllByText('"accepted":').length).toBeGreaterThan(0)
     expect(readCallDetail).toHaveBeenCalledWith("call_17")
     await user.click(
       screen.getByRole("button", { name: "Close event inspector" })
@@ -420,12 +420,12 @@ describe("Desktop Activity event explorer", () => {
     expect(
       screen.getByText("Request / response unavailable")
     ).toBeInTheDocument()
-    expect(document.querySelector("[data-activity-json-tree]")).toBeNull()
+    expect(document.querySelector('[data-json-mode="tree"]')).toBeNull()
     await user.click(screen.getByRole("tab", { name: "Event metadata" }))
-    await user.click(screen.getByRole("tab", { name: "Source" }))
-    expect(
-      document.querySelector("[data-activity-json-source]")
-    ).toHaveTextContent('"call_id": "call_17"')
+    await user.click(screen.getByRole("tab", { name: "Raw" }))
+    expect(document.querySelector('[data-json-mode="raw"]')).toHaveTextContent(
+      '"call_id": "call_17"'
+    )
     await user.click(screen.getByRole("tab", { name: "Overview" }))
     expect(screen.getByText("tool.started")).toBeInTheDocument()
     expect(
@@ -467,13 +467,13 @@ describe("Desktop Activity event explorer", () => {
     ).toBeTruthy()
     await waitFor(() => expect(readCallDetail).toHaveBeenCalledWith("call_17"))
     await user.click(screen.getByRole("tab", { name: "Raw JSON" }))
-    await user.click(screen.getByRole("tab", { name: "Source" }))
-    expect(
-      document.querySelector("[data-activity-json-source]")
-    ).toHaveTextContent('"workspace_id": "work_a"')
-    expect(
-      document.querySelector("[data-activity-json-source]")
-    ).toHaveTextContent('"Canonical runtime response"')
+    await user.click(screen.getByRole("tab", { name: "Raw" }))
+    expect(document.querySelector('[data-json-mode="raw"]')).toHaveTextContent(
+      '"workspace_id": "work_a"'
+    )
+    expect(document.querySelector('[data-json-mode="raw"]')).toHaveTextContent(
+      '"Canonical runtime response"'
+    )
     await user.click(screen.getByRole("tab", { name: "Tool calls" }))
     expect(
       await screen.findByRole("button", { name: "Open event tool.completed" })
@@ -510,18 +510,18 @@ describe("Desktop Activity event explorer", () => {
     ).toBeInTheDocument()
     await user.click(within(inspector).getByRole("tab", { name: "Raw JSON" }))
     await waitFor(() =>
-      expect(inspector.querySelector("[data-activity-json-tree]")).toBeTruthy()
+      expect(inspector.querySelector('[data-json-mode="tree"]')).toBeTruthy()
     )
-    expect(inspector.querySelector("[data-activity-json-source]")).toBeNull()
+    expect(inspector.querySelector('[data-json-mode="raw"]')).toBeNull()
     expect(
       await within(inspector).findByText(
         "Canonical request arguments and response (redacted and bounded by the runtime)."
       )
     ).toBeInTheDocument()
-    await user.click(within(inspector).getByRole("tab", { name: "Source" }))
-    expect(inspector.querySelector("[data-activity-json-tree]")).toBeNull()
+    await user.click(within(inspector).getByRole("tab", { name: "Raw" }))
+    expect(inspector.querySelector('[data-json-mode="tree"]')).toBeNull()
     const source = inspector.querySelector(
-      "[data-activity-json-source]"
+      '[data-json-mode="raw"]'
     ) as HTMLElement
     expect(source).toHaveTextContent('"arguments":')
     expect(source).toHaveTextContent('"workspace_id": "work_a"')
@@ -560,10 +560,8 @@ describe("Desktop Activity event explorer", () => {
       "[data-activity-event-detail]"
     ) as HTMLElement
     await user.click(within(inspector).getByRole("tab", { name: "Raw JSON" }))
-    await user.click(within(inspector).getByRole("tab", { name: "Source" }))
-    const raw = inspector.querySelector(
-      "[data-activity-json-source]"
-    ) as HTMLElement
+    await user.click(within(inspector).getByRole("tab", { name: "Raw" }))
+    const raw = inspector.querySelector('[data-json-mode="raw"]') as HTMLElement
     expect(raw).toHaveTextContent('"result_type"')
     expect(raw).not.toHaveTextContent("SECRET_NOT_FOR_DESKTOP")
     expect(raw).not.toHaveTextContent("api_key")

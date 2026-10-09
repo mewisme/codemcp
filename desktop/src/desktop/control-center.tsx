@@ -114,6 +114,7 @@ import {
 } from "./presentation/state"
 import { useDesktopRuntimeShell, type DesktopShellPhase } from "./runtime-shell"
 import type { DesktopSetupClient } from "./setup/client"
+import { DesktopTitlebar } from "./titlebar"
 
 // Operator screens are substantial and are not required to paint Home. Keep
 // their own async bundles so startup only loads the active Desktop area.
@@ -235,12 +236,17 @@ export function DesktopControlCenter({
   return (
     <DesktopPresentationProvider>
       <DesktopCanvasShell>
-        <HashRouter>
-          <DesktopControlCenterShell
-            setupClient={setupClient}
-            runtimeClient={runtimeClient}
-          />
-        </HashRouter>
+        <div className="flex h-full min-h-0 flex-col">
+          <DesktopTitlebar />
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <HashRouter>
+              <DesktopControlCenterShell
+                setupClient={setupClient}
+                runtimeClient={runtimeClient}
+              />
+            </HashRouter>
+          </div>
+        </div>
       </DesktopCanvasShell>
     </DesktopPresentationProvider>
   )
@@ -357,7 +363,7 @@ function DesktopControlCenterShell({
         style={sidebarStyle}
         className={cn(
           "desktop-shell-sidebar h-full min-h-0 overflow-hidden bg-background",
-          preferences.mode === "canvas" && "bg-transparent"
+          preferences.mode === "canvas" && "bg-transparent desktop-canvas-mode"
         )}
       >
         <Sidebar

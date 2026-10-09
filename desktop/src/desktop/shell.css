@@ -16,13 +16,16 @@ body {
   overflow: hidden;
 }
 
-/* The sidebar is fixed to the viewport by shadcn, so align it with the
-   Desktop content wrapper rather than offsetting it a second time. */
+/* The titlebar now lives inside the Canvas shell. Anchor the sidebar to
+   its own content wrapper rather than to the window viewport, otherwise the
+   first titlebar-height of the sidebar sits behind the titlebar and clips. */
 .desktop-shell-sidebar {
+  position: relative;
   min-height: 0;
 }
 
 .desktop-shell-sidebar [data-slot="sidebar-container"] {
+  position: absolute;
   top: 0;
   bottom: 0;
   height: 100%;
@@ -30,4 +33,32 @@ body {
 
 .desktop-shell-sidebar [data-slot="sidebar-inset"] {
   min-height: 0;
+}
+
+/* Standard mode needs a visible, opaque selection in both light and dark themes. */
+.desktop-shell-sidebar:not(.desktop-canvas-mode) .desktop-selected-surface,
+.desktop-shell-sidebar:not(.desktop-canvas-mode) button[aria-current="true"],
+.desktop-shell-sidebar:not(.desktop-canvas-mode) button[aria-pressed="true"]:not([data-slot="tabs-trigger"]),
+.desktop-shell-sidebar:not(.desktop-canvas-mode) [data-slot="command-item"][data-selected="true"] {
+  background-color: color-mix(in srgb, var(--foreground) 12%, var(--background));
+  backdrop-filter: none;
+}
+
+.desktop-shell-sidebar:not(.desktop-canvas-mode) [data-slot="sidebar-menu-button"][data-active="true"] {
+  background-color: color-mix(in srgb, var(--sidebar-foreground) 14%, var(--sidebar));
+  backdrop-filter: none;
+}
+
+/* Canvas presentation uses a subtle translucent selected surface. */
+.desktop-canvas-mode .desktop-selected-surface,
+.desktop-canvas-mode [data-slot="sidebar-menu-button"][data-active="true"] {
+  background-color: color-mix(in srgb, var(--foreground) 9%, transparent);
+  backdrop-filter: blur(28px);
+}
+
+.desktop-canvas-mode button[aria-current="true"],
+.desktop-canvas-mode button[aria-pressed="true"]:not([data-slot="tabs-trigger"]),
+.desktop-canvas-mode [data-slot="command-item"][data-selected="true"] {
+  background-color: color-mix(in srgb, var(--foreground) 9%, transparent);
+  backdrop-filter: blur(28px);
 }

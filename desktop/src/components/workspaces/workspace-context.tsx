@@ -150,7 +150,7 @@ export function WorkspaceContext({ workspaceID }: { workspaceID: string }) {
               <RuleAndSkillSources result={result} />
             </TabsContent>
             <TabsContent className="mt-4" value="json">
-              <JsonViewer maxHeight="52rem" value={result} />
+              <JsonViewer value={result} />
             </TabsContent>
           </Tabs>
         </>

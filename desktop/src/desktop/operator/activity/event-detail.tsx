@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
+import { JsonViewer } from "@/components/display/json-viewer"
 import { ArrowLeft, X } from "lucide-react"
 import { cn } from "cn"
 
@@ -19,7 +20,8 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
+import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { activityStatus, type ActivityRecord } from "./records"
 import {
   publicActivityEvent,
@@ -29,7 +31,6 @@ import {
   type CanonicalCallDetail,
 } from "./public-json"
 
-const JsonTree = lazy(() => import("./json-tree"))
 const height = "h-[max(16rem,calc(100dvh-22rem))] max-h-[72rem]"
 
 function StatusBadge({ status }: { status: string }) {
@@ -45,14 +46,6 @@ function StatusBadge({ status }: { status: string }) {
     >
       {status || "unknown"}
     </Badge>
-  )
-}
-
-function JsonValue({ value }: { value: unknown }) {
-  return (
-    <pre className="max-w-full min-w-0 overflow-x-auto rounded-lg border bg-muted/30 p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">
-      {typeof value === "string" ? value : JSON.stringify(value, null, 2)}
-    </pre>
   )
 }
 
@@ -81,7 +74,6 @@ export function ActivityEventDetail({
   const event = record?.latest
   const [tab, setTab] = useState("overview")
   const [jsonSection, setJsonSection] = useState("payload")
-  const [jsonMode, setJsonMode] = useState("tree")
   const [diagnostic, setDiagnostic] = useState<CanonicalCallDetail>()
   const [diagnosticError, setDiagnosticError] = useState("")
   const [diagnosticLoading, setDiagnosticLoading] = useState(false)
@@ -212,14 +204,13 @@ export function ActivityEventDetail({
           onValueChange={setTab}
           className="flex min-h-0 flex-1 flex-col gap-0"
         >
-          <TabsList
-            variant="line"
+          <DetailTabsList
             aria-label="Event inspector views"
-            className="mx-4 h-10 shrink-0 justify-start"
+            className="mx-4 shrink-0"
           >
             <TabsTrigger value="overview">Overview</TabsTrigger>
             <TabsTrigger value="json">Raw JSON</TabsTrigger>
-          </TabsList>
+          </DetailTabsList>
           <ScrollArea className="min-h-0 flex-1">
             <TabsContent
               value="overview"
@@ -328,14 +319,18 @@ export function ActivityEventDetail({
               <Separator />
               <div className="flex flex-col gap-2">
                 <h3 className="text-sm font-medium">Message</h3>
-                <JsonValue value={event.message || "No message recorded."} />
+                <p className="rounded-lg border bg-muted/20 p-3 text-xs break-words whitespace-pre-wrap">
+                  {event.message || "No message recorded."}
+                </p>
               </div>
               {event.error ? (
                 <div className="flex flex-col gap-2">
                   <h3 className="text-sm font-medium text-destructive">
                     Error
                   </h3>
-                  <JsonValue value={event.error} />
+                  <p className="rounded-lg border bg-muted/20 p-3 text-xs break-words whitespace-pre-wrap">
+                    {event.error}
+                  </p>
                 </div>
               ) : null}
               {callId && readCallDetail ? (
@@ -379,7 +374,7 @@ export function ActivityEventDetail({
                     .map(([label, value]) => (
                       <div key={label} className="min-w-0">
                         <h4 className="mb-2 text-xs font-medium">{label}</h4>
-                        <JsonValue value={value} />
+                        <JsonViewer value={value} />
                       </div>
                     ))}
                   {diagnosticError ? (
@@ -398,33 +393,24 @@ export function ActivityEventDetail({
                 <Tabs
                   value={jsonSection}
                   onValueChange={setJsonSection}
-                  className="min-w-0 max-w-full"
+                  className="max-w-full min-w-0"
                 >
-                  <TabsList variant="line" aria-label="JSON content" className="h-auto min-w-0 flex-wrap gap-y-1">
+                  <DetailTabsList
+                    aria-label="JSON content"
+                    className="h-auto min-w-0 flex-wrap gap-y-1"
+                  >
                     <TabsTrigger value="payload">
                       Request / Response
                     </TabsTrigger>
                     <TabsTrigger value="event">Event metadata</TabsTrigger>
-                  </TabsList>
+                  </DetailTabsList>
                 </Tabs>
               ) : null}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-muted-foreground">
-                  {canReadPayload && jsonSection === "payload"
-                    ? "Canonical request arguments and response (redacted and bounded by the runtime)."
-                    : "Public event projection and available redacted diagnostics."}
-                </p>
-                <Tabs
-                  value={jsonMode}
-                  onValueChange={setJsonMode}
-                  className="w-auto"
-                >
-                  <TabsList variant="line" aria-label="JSON representation" className="h-auto min-w-0 flex-wrap gap-y-1">
-                    <TabsTrigger value="tree">Tree</TabsTrigger>
-                    <TabsTrigger value="source">Source</TabsTrigger>
-                  </TabsList>
-                </Tabs>
-              </div>
+              <p className="text-xs text-muted-foreground">
+                {canReadPayload && jsonSection === "payload"
+                  ? "Canonical request arguments and response (redacted and bounded by the runtime)."
+                  : "Public event projection and available redacted diagnostics."}
+              </p>
               {canReadPayload &&
               jsonSection === "payload" &&
               diagnosticLoading &&
@@ -453,14 +439,8 @@ export function ActivityEventDetail({
                       "The runtime did not provide request arguments or a response for this call."}
                   </p>
                 </div>
-              ) : jsonMode === "tree" ? (
-                <Suspense fallback={<Skeleton className="h-36 w-full" />}>
-                  <JsonTree value={raw} />
-                </Suspense>
               ) : (
-                <div data-activity-json-source>
-                  <JsonValue value={raw} />
-                </div>
+                <JsonViewer value={raw} />
               )}
             </TabsContent>
           </ScrollArea>

@@ -11,6 +11,7 @@
 import * as React from "react"
 import { CheckCircle2, Circle, Flag, Loader2 } from "lucide-react"
 import { cn } from "cn"
+import { JsonViewer } from "@/components/display/json-viewer"
 
 /** A step status. */
 export type TaskStepStatus = "pending" | "running" | "completed" | "error"
@@ -111,9 +112,7 @@ export function TaskItem({ step, className, ...props }: TaskItemProps) {
       {(expanded || isFinish) && (
         <div className="mt-2 space-y-2 pl-7">
           {step.toolArgs && (
-            <pre className="overflow-x-auto rounded-md border border-border bg-muted/40 p-2 text-xs">
-              <code>{JSON.stringify(step.toolArgs, null, 2)}</code>
-            </pre>
+            <JsonViewer value={step.toolArgs} />
           )}
           {step.observation && (
             <p className="text-xs [overflow-wrap:anywhere] break-words whitespace-pre-wrap text-muted-foreground">

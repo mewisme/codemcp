@@ -1,4 +1,5 @@
 import * as React from "react"
+import { useCanvasPortalContainer } from "./canvas-portal"
 import { cn } from "cn"
 import { Drawer as DrawerPrimitive } from "vaul"
 
@@ -17,7 +18,13 @@ function DrawerTrigger({
 function DrawerPortal({
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Portal>) {
-  return <DrawerPrimitive.Portal data-slot="drawer-portal" {...props} />
+  return (
+    <DrawerPrimitive.Portal
+      data-slot="drawer-portal"
+      container={useCanvasPortalContainer()}
+      {...props}
+    />
+  )
 }
 
 function DrawerClose({

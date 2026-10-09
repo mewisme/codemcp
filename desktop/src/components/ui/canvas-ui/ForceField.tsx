@@ -1032,7 +1032,8 @@ export function createForceField(
       gl!.UNSIGNED_BYTE,
       source
     )
-    sourceCtx!.clearRect(0, 0, source.width, source.height)
+    // Preserve the captured frame: clearing the source after upload can expose
+    // an empty canvas between asynchronous paint and compositing frames.
   }
 
   function drawQuad() {

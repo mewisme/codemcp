@@ -21,6 +21,10 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
+import {
+  CanvasPortalHost,
+  CanvasPortalProvider,
+} from "@/components/ui/canvas-portal"
 
 import { CanvasEffectBoundary } from "./effect-boundary"
 import { useCanvasBackgroundUrl } from "./background-storage"
@@ -64,18 +68,6 @@ const components: Record<
     webgpu: lazy(() =>
       import("@/components/ui/canvas-ui/RippleWebGPU").then((m) => ({
         default: m.Ripple as unknown as EffectComponent,
-      }))
-    ),
-  },
-  "hex-float": {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/HexFloat").then((m) => ({
-        default: m.HexFloat as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/HexFloatWebGPU").then((m) => ({
-        default: m.HexFloat as unknown as EffectComponent,
       }))
     ),
   },
@@ -295,18 +287,6 @@ const components: Record<
       }))
     ),
   },
-  laser: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Laser").then((m) => ({
-        default: m.Laser as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/LaserWebGPU").then((m) => ({
-        default: m.Laser as unknown as EffectComponent,
-      }))
-    ),
-  },
   blaze: {
     webgl: lazy(() =>
       import("@/components/ui/canvas-ui/Blaze").then((m) => ({
@@ -411,10 +391,7 @@ export function DesktopCanvasShell({ children }: { children: ReactNode }) {
   // These effects read their own content.scrollTop. Wrapping the fixed Desktop
   // shell instead of the page makes scrolling permanently zero.
   const pageBound =
-    effect === "peel" ||
-    effect === "particle-scroll" ||
-    effect === "bend" ||
-    effect === "laser"
+    effect === "peel" || effect === "particle-scroll" || effect === "bend"
   const renderer = effect ? effectRenderer(effect) : null
   const variantKey = `${effect ?? "none"}:${renderer ?? "none"}`
   const running = active && renderer !== null && effect !== null
@@ -455,55 +432,58 @@ export function DesktopCanvasShell({ children }: { children: ReactNode }) {
         />
       ) : null}
       <div className="relative h-full min-h-0 w-full">{children}</div>
+      <CanvasPortalHost />
     </div>
   )
 
   return (
-    <div
-      data-desktop-canvas-shell
-      data-canvas-effect={effect ?? "none"}
-      data-canvas-renderer={renderer ?? "none"}
-      data-canvas-active={running}
-      data-canvas-capture={htmlInCanvas}
-      className="h-full min-h-0 w-full overflow-hidden"
-      style={
-        {
-          "--desktop-canvas-card-opacity": `${100 - preferences.cardTransparency}%`,
-          "--desktop-canvas-card-blur": `${(preferences.cardBlur / 100) * 32}px`,
-        } as React.CSSProperties
-      }
-    >
-      {pageBound ? (
-        content
-      ) : running && Effect && effect && renderer ? (
-        <CanvasEffectBoundary
-          key={variantKey}
-          fallback={content}
-          onFailure={() => reportEffectFailure(effect, renderer)}
-        >
-          <Suspense fallback={content}>
-            <Effect
-              {...demoProps}
-              {...(effect === "ascii-sweep" ? { alternate } : {})}
-              {...(effect === "particle-reveal" || effect === "decrypt-reveal"
-                ? {
-                    background: document.documentElement.classList.contains(
-                      "dark"
-                    )
-                      ? "#0a0a0a"
-                      : "#ffffff",
-                  }
-                : {})}
-              className="h-full min-h-0 w-full overflow-hidden"
-            >
-              {content}
-            </Effect>
-          </Suspense>
-        </CanvasEffectBoundary>
-      ) : (
-        content
-      )}
-    </div>
+    <CanvasPortalProvider>
+      <div
+        data-desktop-canvas-shell
+        data-canvas-effect={effect ?? "none"}
+        data-canvas-renderer={renderer ?? "none"}
+        data-canvas-active={running}
+        data-canvas-capture={htmlInCanvas}
+        className="h-full min-h-0 w-full overflow-hidden"
+        style={
+          {
+            "--desktop-canvas-surface-opacity": `${100 - preferences.surfaceTransparency}%`,
+            "--desktop-canvas-surface-blur": `${(preferences.surfaceBlur / 100) * 32}px`,
+          } as React.CSSProperties
+        }
+      >
+        {pageBound ? (
+          content
+        ) : running && Effect && effect && renderer ? (
+          <CanvasEffectBoundary
+            key={variantKey}
+            fallback={content}
+            onFailure={() => reportEffectFailure(effect, renderer)}
+          >
+            <Suspense fallback={content}>
+              <Effect
+                {...demoProps}
+                {...(effect === "ascii-sweep" ? { alternate } : {})}
+                {...(effect === "particle-reveal" || effect === "decrypt-reveal"
+                  ? {
+                      background: document.documentElement.classList.contains(
+                        "dark"
+                      )
+                        ? "#0a0a0a"
+                        : "#ffffff",
+                    }
+                  : {})}
+                className="h-full min-h-0 w-full overflow-hidden"
+              >
+                {content}
+              </Effect>
+            </Suspense>
+          </CanvasEffectBoundary>
+        ) : (
+          content
+        )}
+      </div>
+    </CanvasPortalProvider>
   )
 }
 
@@ -531,10 +511,7 @@ export function DesktopCanvasPageEffect({
   const effect = effectiveEffect
   const pageBound =
     preferences.mode === "canvas" &&
-    (effect === "peel" ||
-      effect === "particle-scroll" ||
-      effect === "bend" ||
-      effect === "laser")
+    (effect === "peel" || effect === "particle-scroll" || effect === "bend")
   const renderer = effect ? effectRenderer(effect) : null
   const variant = `${effect ?? "none"}:${renderer ?? "none"}`
   const running = pageBound && active && renderer !== null && effect !== null
@@ -563,19 +540,22 @@ export function DesktopCanvasPageEffect({
       onFailure={() => reportEffectFailure(effect, renderer)}
     >
       <Suspense fallback={fallback}>
-        <Effect
-          {...resolveDemoProps(effect, preferences.options)}
-          {...(effect === "peel" ? { under } : {})}
-          className={cn("relative min-h-0 flex-1", className)}
-        >
-          {effect === "peel" ? (
-            <div className="size-full overflow-y-auto overscroll-contain">
-              {children}
-            </div>
-          ) : (
-            children
-          )}
-        </Effect>
+        <CanvasPortalProvider>
+          <Effect
+            {...resolveDemoProps(effect, preferences.options)}
+            {...(effect === "peel" ? { under } : {})}
+            className={cn("relative min-h-0 flex-1", className)}
+          >
+            {effect === "peel" ? (
+              <div className="size-full overflow-y-auto overscroll-contain">
+                {children}
+              </div>
+            ) : (
+              children
+            )}
+            <CanvasPortalHost />
+          </Effect>
+        </CanvasPortalProvider>
       </Suspense>
     </CanvasEffectBoundary>
   )
@@ -824,7 +804,7 @@ export function DesktopCanvasHero({
       title={title}
       subtitle={subtitle}
       target={target}
-      effect={effect ?? preferences.effect}
+      effect={effect ?? "canvas"}
       compact={compact}
     />
   )

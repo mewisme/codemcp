@@ -11,6 +11,7 @@
  */
 import * as React from "react"
 import { cn } from "cn"
+import { JsonViewer } from "@/components/display/json-viewer"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 /** Generation usage (mirrors `@localmode/core` `GenerationUsage`). */
@@ -178,14 +179,6 @@ export function StructuredOutputViewer({
   className,
   ...props
 }: StructuredOutputViewerProps) {
-  const json = React.useMemo(() => {
-    try {
-      return JSON.stringify(object, null, 2)
-    } catch {
-      return String(object)
-    }
-  }, [object])
-
   return (
     <div
       data-slot="structured-output-viewer"
@@ -203,9 +196,7 @@ export function StructuredOutputViewer({
           </TabsList>
         </div>
         <TabsContent value="json" className="m-0">
-          <pre className="max-h-80 overflow-auto p-3 text-xs">
-            <code>{json}</code>
-          </pre>
+          <JsonViewer value={object} />
         </TabsContent>
         <TabsContent value="schema" className="m-0">
           <div className="max-h-80 overflow-auto p-3">

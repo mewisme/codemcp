@@ -13,6 +13,7 @@
 import * as React from "react"
 import { ChevronDown, CornerDownRight, Flag, Loader2 } from "lucide-react"
 import { cn } from "cn"
+import { JsonViewer } from "@/components/display/json-viewer"
 import { Badge } from "@/components/ui/badge"
 
 /** An agent step (mirrors `@localmode/core` `AgentStep`). */
@@ -271,9 +272,7 @@ export function AgentStepCard({
       {!isFinish && open && (
         <div id={contentId} className="mt-2 space-y-2">
           {step.toolArgs && (
-            <pre className="overflow-x-auto rounded-md border border-border bg-muted/40 p-2 text-xs">
-              <code>{JSON.stringify(step.toolArgs, null, 2)}</code>
-            </pre>
+            <JsonViewer value={step.toolArgs} />
           )}
           {observation && (
             <div className="text-xs text-muted-foreground">

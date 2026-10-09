@@ -44,7 +44,6 @@ const styles = {
     ["fade", "Fade"],
     ["j-cut", "J-cut"],
     ["whip", "Whip"],
-    ["none", "None"],
   ],
   toast: [
     ["cut-on-action", "From action"],

@@ -1,4 +1,5 @@
 import * as React from "react"
+import { useCanvasPortalContainer } from "./canvas-portal"
 import { cn } from "cn"
 import { HoverCard as HoverCardPrimitive } from "radix-ui"
 
@@ -23,7 +24,10 @@ function HoverCardContent({
   ...props
 }: React.ComponentProps<typeof HoverCardPrimitive.Content>) {
   return (
-    <HoverCardPrimitive.Portal data-slot="hover-card-portal">
+    <HoverCardPrimitive.Portal
+      data-slot="hover-card-portal"
+      container={useCanvasPortalContainer()}
+    >
       <HoverCardPrimitive.Content
         data-slot="hover-card-content"
         align={align}

@@ -61,10 +61,16 @@ function QuickAppearanceControls({
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">
             <Sparkles data-icon="inline-start" />
-            {effect?.label ?? "No compatible effect"}
+            {preferences.effect === "none"
+              ? "None"
+              : (effect?.label ?? "No compatible effect")}
           </Badge>
           <Badge variant="secondary">
-            {effectiveRenderer === "webgpu" ? "WebGPU" : "WebGL"}
+            {preferences.effect === "none"
+              ? "No renderer"
+              : effectiveRenderer === "webgpu"
+                ? "WebGPU"
+                : "WebGL"}
           </Badge>
         </div>
       ) : null}

@@ -114,50 +114,63 @@ describe("Desktop presentation preferences", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("validates and persists independent card transparency and blur settings", () => {
-    expect(defaultPresentation.cardTransparency).toBe(24)
-    expect(defaultPresentation.cardBlur).toBe(50)
+  it("validates and persists independent surface transparency and blur settings", () => {
+    expect(defaultPresentation.surfaceTransparency).toBe(24)
+    expect(defaultPresentation.surfaceBlur).toBe(50)
     expect(
-      parsePresentationPreferences({ cardTransparency: -1 }).cardTransparency
+      parsePresentationPreferences({ surfaceTransparency: -1 })
+        .surfaceTransparency
     ).toBe(24)
     expect(
-      parsePresentationPreferences({ cardTransparency: 101 }).cardTransparency
+      parsePresentationPreferences({ surfaceTransparency: 101 })
+        .surfaceTransparency
     ).toBe(24)
     expect(
-      parsePresentationPreferences({ cardTransparency: Number.NaN })
-        .cardTransparency
+      parsePresentationPreferences({ surfaceTransparency: Number.NaN })
+        .surfaceTransparency
     ).toBe(24)
     expect(
-      parsePresentationPreferences({ cardTransparency: 24.8 }).cardTransparency
+      parsePresentationPreferences({ surfaceTransparency: 24.8 })
+        .surfaceTransparency
     ).toBe(25)
     expect(
-      parsePresentationPreferences({ cardTransparency: 0 }).cardTransparency
+      parsePresentationPreferences({ surfaceTransparency: 0 })
+        .surfaceTransparency
     ).toBe(0)
     expect(
-      parsePresentationPreferences({ cardTransparency: 100 }).cardTransparency
+      parsePresentationPreferences({ surfaceTransparency: 100 })
+        .surfaceTransparency
     ).toBe(100)
     expect(
-      parsePresentationPreferences({ glassBlur: 99 }).cardTransparency
+      parsePresentationPreferences({ glassBlur: 99 }).surfaceTransparency
     ).toBe(24)
-    expect(parsePresentationPreferences({ cardBlur: -1 }).cardBlur).toBe(50)
-    expect(parsePresentationPreferences({ cardBlur: 101 }).cardBlur).toBe(50)
+    expect(parsePresentationPreferences({ surfaceBlur: -1 }).surfaceBlur).toBe(
+      50
+    )
+    expect(parsePresentationPreferences({ surfaceBlur: 101 }).surfaceBlur).toBe(
+      50
+    )
     expect(
-      parsePresentationPreferences({ cardBlur: Number.NaN }).cardBlur
+      parsePresentationPreferences({ surfaceBlur: Number.NaN }).surfaceBlur
     ).toBe(50)
-    expect(parsePresentationPreferences({ cardBlur: 24.8 }).cardBlur).toBe(25)
-    expect(parsePresentationPreferences({ cardBlur: 0 }).cardBlur).toBe(0)
-    expect(parsePresentationPreferences({ cardBlur: 100 }).cardBlur).toBe(100)
+    expect(
+      parsePresentationPreferences({ surfaceBlur: 24.8 }).surfaceBlur
+    ).toBe(25)
+    expect(parsePresentationPreferences({ surfaceBlur: 0 }).surfaceBlur).toBe(0)
+    expect(parsePresentationPreferences({ surfaceBlur: 100 }).surfaceBlur).toBe(
+      100
+    )
 
     renderFixture({ mode: "canvas" })
     const transparency = screen.getByRole("slider", {
-      name: "Card transparency",
+      name: "Surface transparency",
     })
     const blur = screen.getByRole("slider", {
-      name: "Card blur",
+      name: "Surface blur",
     })
     expect(
       screen.getByText(
-        /these settings affect cards only, not the wallpaper, header or sidebar/i
+        /these settings affect cards, dialogs and floating menus, not the wallpaper, header or sidebar/i
       )
     ).toBeInTheDocument()
     expect(
@@ -180,15 +193,78 @@ describe("Desktop presentation preferences", () => {
     expect(screen.getByRole("radio", { name: "Background 4" })).toBeChecked()
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
-        .cardTransparency
+        .surfaceTransparency
     ).toBe(100)
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
-        .cardBlur
+        .surfaceBlur
     ).toBe(0)
   })
 
-  it("defaults wallpaper blur to zero and persists it without changing card blur", () => {
+  it("migrates legacy card settings without overriding newer surface settings", () => {
+    expect(
+      parsePresentationPreferences({ cardTransparency: 72, cardBlur: 38 })
+    ).toMatchObject({
+      surfaceTransparency: 72,
+      surfaceBlur: 38,
+    })
+    expect(
+      parsePresentationPreferences({
+        cardTransparency: 72,
+        cardBlur: 38,
+        surfaceTransparency: 15,
+        surfaceBlur: 65,
+      })
+    ).toMatchObject({ surfaceTransparency: 15, surfaceBlur: 65 })
+    const migrated = parsePresentationPreferences({
+      cardTransparency: 72,
+      cardBlur: 38,
+    })
+    expect(migrated).not.toHaveProperty("cardTransparency")
+    expect(migrated).not.toHaveProperty("cardBlur")
+  })
+
+  it("supports Canvas mode without a GPU effect while keeping material and wallpaper preferences", () => {
+    expect(
+      parsePresentationPreferences({ mode: "canvas", effect: "none" })
+    ).toMatchObject({
+      mode: "canvas",
+      effect: "none",
+    })
+    renderFixture({
+      mode: "canvas",
+      effect: "none",
+      surfaceTransparency: 80,
+      surfaceBlur: 65,
+    })
+    expect(screen.getByTestId("presentation-status")).toHaveTextContent(
+      "canvas:none"
+    )
+    expect(
+      screen.getByRole("slider", { name: "Surface transparency" })
+    ).toHaveAttribute("aria-valuenow", "80")
+    expect(
+      screen.getByRole("slider", { name: "Surface blur" })
+    ).toHaveAttribute("aria-valuenow", "65")
+    expect(
+      screen.getByRole("combobox", { name: "Canvas effect" })
+    ).toHaveTextContent("None")
+    expect(screen.getByText(/No animation or shader/)).toBeInTheDocument()
+    expect(screen.queryByText("Effect settings")).not.toBeInTheDocument()
+    Element.prototype.scrollIntoView = vi.fn()
+    fireEvent.click(screen.getByRole("combobox", { name: "Canvas effect" }))
+    fireEvent.click(screen.getByRole("option", { name: "None" }))
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+    ).toMatchObject({
+      mode: "canvas",
+      effect: "none",
+      surfaceTransparency: 80,
+      surfaceBlur: 65,
+    })
+  })
+
+  it("defaults wallpaper blur to zero and persists it without changing surface blur", () => {
     expect(defaultPresentation.backgroundBlur).toBe(0)
     expect(
       parsePresentationPreferences({ backgroundBlur: -1 }).backgroundBlur
@@ -211,12 +287,12 @@ describe("Desktop presentation preferences", () => {
     const blur = screen.getByRole("slider", {
       name: "Background image blur",
     })
-    const cardBlur = screen.getByRole("slider", { name: "Card blur" })
+    const surfaceBlur = screen.getByRole("slider", { name: "Surface blur" })
     expect(blur).toHaveAttribute("aria-valuenow", "0")
-    expect(cardBlur).toHaveAttribute("aria-valuenow", "50")
+    expect(surfaceBlur).toHaveAttribute("aria-valuenow", "50")
     fireEvent.keyDown(blur, { key: "End" })
     expect(blur).toHaveAttribute("aria-valuenow", "100")
-    expect(cardBlur).toHaveAttribute("aria-valuenow", "50")
+    expect(surfaceBlur).toHaveAttribute("aria-valuenow", "50")
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
         .backgroundBlur
@@ -224,7 +300,7 @@ describe("Desktop presentation preferences", () => {
   })
 
   it("registers all 29 screen effects without the 3D object showcase entries", () => {
-    expect(canvasEffects).toHaveLength(29)
+    expect(canvasEffects).toHaveLength(27)
     expect(canvasEffects.map((effect) => effect.id)).not.toContain(
       "glass-object"
     )
@@ -238,14 +314,6 @@ describe("Desktop presentation preferences", () => {
     })
     expect(resolveDemoProps("grid", {}).tint).toEqual([0, 85 / 255, 1])
     expect(resolveDemoProps("flame-wrap", {}).color).toBeDefined()
-    expect(resolveDemoProps("hex-float", {})).toHaveProperty("gapColor", "auto")
-    expect(resolveDemoProps("hex-float", {})).not.toHaveProperty("gapMode")
-    expect(resolveDemoProps("hex-float", {})).not.toHaveProperty("gapHex")
-    expect(
-      resolveDemoProps("hex-float", {
-        "hex-float": { gapMode: "custom", gapHex: "#ff8040" },
-      }).gapColor
-    ).toEqual([1, 128 / 255, 64 / 255])
     expect(resolveDemoProps("shatter", {})).toHaveProperty(
       "gapColor",
       [0, 0, 0]
@@ -266,7 +334,7 @@ describe("Desktop presentation preferences", () => {
         "bubble",
         "displacement",
       ],
-      "Fire & energy": ["blaze", "flame-wrap", "force-field", "laser"],
+      "Fire & energy": ["blaze", "flame-wrap", "force-field"],
       "Glass & optics": ["glass", "frost", "magnify", "bend", "peel", "clouds"],
       "Retro & glitch": [
         "vhs",
@@ -281,7 +349,6 @@ describe("Desktop presentation preferences", () => {
         "particle-scroll",
         "shatter",
         "grid",
-        "hex-float",
         "canvas",
       ],
       Additional: ["ascii-sweep"],
@@ -313,7 +380,7 @@ describe("Desktop presentation preferences", () => {
       </DesktopMotionProvider>
     )
     await waitFor(() =>
-      expect(screen.getByText("29 compatible effects")).toBeInTheDocument()
+      expect(screen.getByText("27 compatible effects")).toBeInTheDocument()
     )
     fireEvent.click(screen.getByRole("combobox", { name: "Canvas effect" }))
     for (const group of canvasEffectGroups) {
@@ -327,9 +394,6 @@ describe("Desktop presentation preferences", () => {
     expect(demoControls.grid.find((c) => c.key === "tileSize")?.default).toBe(
       150
     )
-    expect(
-      demoControls["hex-float"].find((c) => c.key === "size")?.default
-    ).toBe(160)
     expect(
       demoControls["glyph-rain"].find((c) => c.key === "cell")?.default
     ).toBe(15)
@@ -583,7 +647,7 @@ describe("Desktop presentation preferences", () => {
         screen.getByText(/WebGPU is unavailable in this WebView/)
       ).toBeInTheDocument()
     })
-    expect(screen.queryByText("Canvas effects")).not.toBeInTheDocument()
+    expect(screen.getByText("Canvas effects")).toBeInTheDocument()
     const hero = screen.getByLabelText("Canvas presentation")
     expect(hero).toHaveAttribute("data-canvas-effect", "none")
     expect(hero).toHaveAttribute("data-canvas-renderer", "none")
@@ -592,11 +656,11 @@ describe("Desktop presentation preferences", () => {
 
   it("hides effects when no GPU renderer is available, retaining saved preferences and wallpaper", async () => {
     renderFixture({ mode: "canvas", renderer: "webgl", effect: "glitch" })
-    expect(screen.queryByText("Canvas effects")).not.toBeInTheDocument()
-    expect(screen.queryByText("Canvas effects")).not.toBeInTheDocument()
+    expect(screen.getByText("Canvas effects")).toBeInTheDocument()
+    expect(screen.getByText("Canvas effects")).toBeInTheDocument()
     expect(
-      screen.queryByRole("combobox", { name: "Canvas effect" })
-    ).not.toBeInTheDocument()
+      screen.getByRole("combobox", { name: "Canvas effect" })
+    ).toBeEnabled()
     expect(screen.queryByText("Effect settings")).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Choose image" })).toBeEnabled()
     expect(
@@ -613,10 +677,10 @@ describe("Desktop presentation preferences", () => {
         : null) as typeof HTMLCanvasElement.prototype.getContext)
     renderFixture({ mode: "canvas", renderer: "webgl", effect: "glitch" })
     await screen.findByText(/Unsupported effects are hidden/)
-    expect(screen.queryByText("Canvas effects")).not.toBeInTheDocument()
+    expect(screen.getByText("Canvas effects")).toBeInTheDocument()
     expect(
-      screen.queryByRole("combobox", { name: "Canvas effect" })
-    ).not.toBeInTheDocument()
+      screen.getByRole("combobox", { name: "Canvas effect" })
+    ).toBeEnabled()
     expect(
       await screen.findByText(/Unsupported effects are hidden/)
     ).toBeInTheDocument()

@@ -141,7 +141,7 @@ function EntryRow({
       variant="default"
       className={cn(
         "w-full max-w-full min-w-0 overflow-hidden rounded-md p-0 hover:bg-muted/60",
-        selected && "bg-muted"
+        selected && "desktop-selected-surface"
       )}
     >
       <button

@@ -21,6 +21,7 @@ import {
   Wrench,
 } from "lucide-react"
 import { cn } from "cn"
+import { JsonViewer } from "@/components/display/json-viewer"
 import {
   Collapsible,
   CollapsibleContent,
@@ -178,19 +179,12 @@ function JsonBlock({
   value: unknown
   tone?: "error"
 }) {
-  const text =
-    typeof value === "string" ? value : JSON.stringify(value, null, 2)
   return (
     <div className="space-y-1">
       <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      <pre
-        className={cn(
-          "overflow-x-auto rounded-md border border-border bg-muted/40 p-2 text-xs",
-          tone === "error" && "border-destructive/40 text-destructive"
-        )}
-      >
-        <code>{text}</code>
-      </pre>
+      <div className={cn(tone === "error" && "text-destructive")}>
+        <JsonViewer value={value} />
+      </div>
     </div>
   )
 }

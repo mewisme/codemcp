@@ -1,4 +1,5 @@
 import * as React from "react"
+import { useCanvasPortalContainer } from "./canvas-portal"
 import { cn } from "cn"
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui"
 import { ChevronRightIcon, CheckIcon } from "lucide-react"
@@ -34,7 +35,11 @@ function ContextMenuPortal({
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Portal>) {
   return (
-    <ContextMenuPrimitive.Portal data-slot="context-menu-portal" {...props} />
+    <ContextMenuPrimitive.Portal
+      data-slot="context-menu-portal"
+      container={useCanvasPortalContainer()}
+      {...props}
+    />
   )
 }
 
@@ -62,7 +67,7 @@ function ContextMenuContent({
   side?: "top" | "right" | "bottom" | "left"
 }) {
   return (
-    <ContextMenuPrimitive.Portal>
+    <ContextMenuPrimitive.Portal container={useCanvasPortalContainer()}>
       <ContextMenuPrimitive.Content
         data-slot="context-menu-content"
         className={cn(

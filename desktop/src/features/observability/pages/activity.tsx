@@ -43,7 +43,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
+import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { streamActivity } from "@/lib/activity-stream"
 import { adminApi, type ActivityEvent, type ToolCallDetail } from "@/lib/api"
@@ -459,13 +460,13 @@ function ActivityDetailContent({
   const detail = event as ToolCallDetail
   return (
     <Tabs defaultValue="overview">
-      <TabsList className="w-full">
+      <DetailTabsList>
         <TabsTrigger value="overview">Overview</TabsTrigger>
         <TabsTrigger value="request">Request</TabsTrigger>
         <TabsTrigger value="response">Response</TabsTrigger>
         <TabsTrigger value="metadata">Metadata</TabsTrigger>
         <TabsTrigger value="raw">Raw</TabsTrigger>
-      </TabsList>
+      </DetailTabsList>
       <TabsContent className="mt-4" value="overview">
         <DetailSummary
           items={[

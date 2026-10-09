@@ -1,4 +1,5 @@
 import * as React from "react"
+import { useCanvasPortalContainer } from "./canvas-portal"
 import { cn } from "cn"
 import { Dialog as SheetPrimitive } from "radix-ui"
 
@@ -24,7 +25,13 @@ function SheetClose({
 function SheetPortal({
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Portal>) {
-  return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />
+  return (
+    <SheetPrimitive.Portal
+      data-slot="sheet-portal"
+      container={useCanvasPortalContainer()}
+      {...props}
+    />
+  )
 }
 
 function SheetOverlay({

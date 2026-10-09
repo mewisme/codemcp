@@ -189,8 +189,12 @@ describe("Desktop workspace management", () => {
       within(detail).getByRole("button", { name: "Build context" })
     )
     expect(
-      await within(detail).findByText(/"workspace_id": "ws_alpha"/)
+      await within(detail).findByRole("tab", { name: "Tree" })
     ).toBeInTheDocument()
+    await user.click(within(detail).getByRole("tab", { name: "Raw" }))
+    expect(within(detail).getByRole("code")).toHaveTextContent(
+      '"workspace_id": "ws_alpha"'
+    )
     expect(client.context).toHaveBeenCalledWith("ws_alpha")
     await user.click(
       within(detail).getByRole("button", { name: "Close workspace inspector" })

@@ -241,9 +241,12 @@ export function DesktopPresentationProvider({
     [preferences.renderer, webgl2, webgpu, htmlInCanvas, failedVariants]
   )
   const effectiveEffect =
-    availableEffects.find((effect) => effect.id === preferences.effect)?.id ??
-    availableEffects[0]?.id ??
-    null
+    preferences.effect === "none"
+      ? null
+      : (availableEffects.find((effect) => effect.id === preferences.effect)
+          ?.id ??
+        availableEffects[0]?.id ??
+        null)
   const effectRenderer = useCallback(
     (effect: CanvasEffect) =>
       compatibleCanvasVariant(

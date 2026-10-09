@@ -8,6 +8,7 @@ import { ResponsiveDialog } from "@/components/display/responsive-dialog"
 import { DetailRow } from "@/components/display/detail-row"
 import { JsonViewer } from "@/components/display/json-viewer"
 import { RequestExplanation } from "@/components/approvals/request-explanation"
+import { notifyDesktopApproval } from "@/lib/desktop-approval-notification"
 import { adminApi, type ApprovalRequest } from "@/lib/api"
 import { streamApprovals } from "@/lib/approval-stream"
 
@@ -117,6 +118,10 @@ export function RequestApprovalHost() {
               !notified.current.has(requestID)
             ) {
               notified.current.add(requestID)
+              void notifyDesktopApproval(
+                event.target_tool ?? "Tool",
+                event.workspace_id ?? "Workspace"
+              )
               toast.warning("Control approval requested", {
                 description: `${event.target_tool} · ${event.workspace_id}`,
                 duration: 10000,
@@ -192,6 +197,7 @@ export function RequestApprovalHost() {
           setSelected(requests.length > 1 ? requests[1] : null)
       }}
       title="Approval request"
+      wide
       description={`Control approval request · ${position} of ${requests.length}`}
       footer={
         <>
@@ -212,7 +218,7 @@ export function RequestApprovalHost() {
         </>
       }
     >
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border bg-muted/20 p-3">
         <Badge variant={remaining <= 10 ? "destructive" : "secondary"}>
           {remaining}s remaining
         </Badge>
@@ -223,7 +229,7 @@ export function RequestApprovalHost() {
           {error}
         </div>
       ) : null}
-      <div className="mb-4 divide-y rounded-lg border">
+      <div className="mb-4 divide-y rounded-xl border bg-muted/20 px-4">
         <DetailRow label="Agent title" value={selected.title || "-"} />
         {selected.command ? (
           <DetailRow label="Command" value={selected.command} mono />
@@ -234,7 +240,10 @@ export function RequestApprovalHost() {
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="details">Details</TabsTrigger>
         </TabsList>
-        <TabsContent className="mt-4 divide-y" value="overview">
+        <TabsContent
+          className="mt-4 divide-y rounded-xl border bg-muted/10 px-4"
+          value="overview"
+        >
           <DetailRow label="Workspace" value={selected.workspace_id} mono />
           <DetailRow label="Request" value={selected.id} mono />
           <DetailRow label="Tool" value={selected.target_tool} mono />

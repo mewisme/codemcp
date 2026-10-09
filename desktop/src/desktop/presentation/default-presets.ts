@@ -97,16 +97,6 @@ export function resolveDemoProps(
     props.simResolution = resolutions[0]
     props.dyeResolution = resolutions[1]
   }
-  if (effect === "hex-float") {
-    // The demo exposes separate auto/custom seam controls; the actual
-    // renderer accepts only a single gapColor prop.
-    props.gapColor =
-      props.gapMode === "custom" && typeof props.gapHex === "string"
-        ? rgbColor(props.gapHex)
-        : "auto"
-    delete props.gapMode
-    delete props.gapHex
-  }
   if (effect === "shatter") {
     // The demo's optional hex input is named gap, but the shader reads a
     // normalized RGB gapColor. An empty input means the default black void.

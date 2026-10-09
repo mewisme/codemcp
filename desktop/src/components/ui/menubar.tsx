@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { useCanvasPortalContainer } from "./canvas-portal"
 import { cn } from "cn"
 import { Menubar as MenubarPrimitive } from "radix-ui"
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
@@ -36,7 +37,13 @@ function MenubarGroup({
 function MenubarPortal({
   ...props
 }: React.ComponentProps<typeof MenubarPrimitive.Portal>) {
-  return <MenubarPrimitive.Portal data-slot="menubar-portal" {...props} />
+  return (
+    <MenubarPrimitive.Portal
+      data-slot="menubar-portal"
+      container={useCanvasPortalContainer()}
+      {...props}
+    />
+  )
 }
 
 function MenubarRadioGroup({

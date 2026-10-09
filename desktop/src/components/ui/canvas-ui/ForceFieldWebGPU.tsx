@@ -955,7 +955,7 @@ export function createForceField(
       [source.width, source.height]
     )
     fieldFx?.set({ uContent: texture })
-    sourceCtx!.clearRect(0, 0, source.width, source.height)
+    // Keep the captured source intact between browser paint callbacks.
   }
 
   function renderFallback() {
@@ -963,7 +963,6 @@ export function createForceField(
     contentDirty = false
     fallback2d.clearRect(0, 0, output.width, output.height)
     fallback2d.drawImage(source, 0, 0, output.width, output.height)
-    sourceCtx!.clearRect(0, 0, source.width, source.height)
   }
 
   let time = 3.7

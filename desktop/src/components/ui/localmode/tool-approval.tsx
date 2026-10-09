@@ -12,6 +12,7 @@ import * as React from "react"
 import { Check, ShieldAlert, X } from "lucide-react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
+import { JsonViewer } from "@/components/display/json-viewer"
 
 /** The decision recorded on the receipt. */
 export type ApprovalDecision = "approved" | "rejected"
@@ -61,7 +62,7 @@ export function ToolApproval({
     else onReject?.()
   }
 
-  const argsText = args ? JSON.stringify(args, null, 2) : null
+  const argsText = args ?? null
 
   // Read-only receipt once decided.
   if (decision) {
@@ -111,11 +112,7 @@ export function ToolApproval({
           <span className="font-mono break-all">{toolName}</span>
         </span>
       </div>
-      {argsText && (
-        <pre className="overflow-x-auto rounded-md border border-border bg-background p-2 text-xs">
-          <code>{argsText}</code>
-        </pre>
-      )}
+      {argsText && <JsonViewer value={argsText} />}
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" onClick={() => decide("approved")}>
           <Check className="size-4" />

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { RefreshCw, Search, ShieldCheck } from "lucide-react"
+import { ArrowLeft, RefreshCw, Search, ShieldCheck, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -16,6 +16,10 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { CopyButton } from "@/components/ui/localmode/copy-button"
 import { ToolApproval } from "@/components/ui/localmode/tool-approval"
+import { JsonViewer } from "@/components/display/json-viewer"
+import { DetailSummary } from "@/components/display/detail-row"
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
+import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -24,13 +28,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import {
   Item,
   ItemActions,
@@ -84,6 +81,82 @@ export interface DesktopApprovalsPageProps {
   onRevoke?: (request: ApprovalRequest) => Promise<void>
 }
 
+function ApprovalInspectContent({
+  request: detail,
+}: {
+  request: ApprovalRequest
+}) {
+  return (
+    <Tabs defaultValue="overview">
+      <DetailTabsList>
+        <TabsTrigger value="overview">Overview</TabsTrigger>
+        <TabsTrigger value="request">Request</TabsTrigger>
+        <TabsTrigger value="metadata">Metadata</TabsTrigger>
+        <TabsTrigger value="raw">Raw</TabsTrigger>
+      </DetailTabsList>
+      <TabsContent className="mt-4" value="overview">
+        <div className="mb-3">
+          {detail.status === "approved" || detail.status === "denied" ? (
+            <ToolApproval
+              toolName={detail.target_tool || detail.title}
+              decision={detail.status === "approved" ? "approved" : "rejected"}
+            />
+          ) : (
+            <Badge variant="outline">{detail.status}</Badge>
+          )}
+        </div>
+        <DetailSummary
+          items={[
+            { label: "Title", value: detail.title || "-" },
+            {
+              label: "Tool",
+              value: detail.target_tool || "-",
+              mono: true,
+            },
+            {
+              label: "Command",
+              value: detail.command || "-",
+              mono: true,
+            },
+            { label: "Reason", value: detail.reason || "-" },
+          ]}
+        />
+      </TabsContent>
+      <TabsContent className="mt-4" value="request">
+        <JsonViewer value={detail.arguments ?? {}} />
+      </TabsContent>
+      <TabsContent className="mt-4" value="metadata">
+        <DetailSummary
+          items={[
+            {
+              label: "Request",
+              value: (
+                <span className="inline-flex items-center gap-2 break-all">
+                  {detail.id}
+                  <CopyButton value={detail.id} />
+                </span>
+              ),
+              mono: true,
+            },
+            {
+              label: "Workspace",
+              value: detail.workspace_id || "-",
+              mono: true,
+            },
+            { label: "Source", value: detail.source || "-", mono: true },
+            { label: "Created", value: detail.created_at || "-" },
+            { label: "Expires", value: detail.expires_at || "-" },
+            { label: "Resolved", value: detail.resolved_at || "-" },
+          ]}
+        />
+      </TabsContent>
+      <TabsContent className="mt-4" value="raw">
+        <JsonViewer value={detail} />
+      </TabsContent>
+    </Tabs>
+  )
+}
+
 type Decision = "approve" | "deny" | "revoke"
 type Confirmation = {
   id: string
@@ -110,6 +183,7 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
   const [query, setQuery] = useState("")
   const [statusFilter, setStatusFilter] = useState("all")
   const epoch = useRef(0)
+  const lastFocusedRequest = useRef("")
   const active = Boolean(props.connected && props.targetId)
 
   const load = useCallback(
@@ -188,13 +262,16 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
   )
 
   useEffect(() => {
-    if (!props.focusId || !active || detail?.id === props.focusId) return
+    const focusKey = `${props.targetId ?? ""}:${props.focusId ?? ""}`
+    if (!props.focusId || !active || lastFocusedRequest.current === focusKey)
+      return
     const found = (props.requests ?? requests).find(
       (item) =>
         item.id === props.focusId &&
         (!props.workspaceId || item.workspace_id === props.workspaceId)
     )
     if (!found || !props.targetId) return
+    lastFocusedRequest.current = focusKey
     const current = epoch.current
     void viewOperatorRequest(props.targetId, found.id, {
       generation: props.generation,
@@ -284,7 +361,13 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
       setConfirmation(null)
       setReason("")
       setRevision((value) => value + 1)
-      toast.success(selected.action === "revoke" ? "Grant revoked" : selected.action === "approve" ? "Request approved" : "Request denied")
+      toast.success(
+        selected.action === "revoke"
+          ? "Grant revoked"
+          : selected.action === "approve"
+            ? "Request approved"
+            : "Request denied"
+      )
     } catch (cause) {
       if (epoch.current === current) toast.error(errorText(cause))
     } finally {
@@ -304,255 +387,262 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
 
   const canModify = Boolean(active || props.onResolve || props.onRevoke)
   return (
-    <section aria-label="Desktop approvals" className="flex flex-col gap-4">
-      <DesktopPageHeaderActions>
-        <Badge variant="secondary" className="hidden sm:inline-flex">
-          {scoped.length} requests
-        </Badge>
-        <Badge variant="outline" className="hidden md:inline-flex">
-          {scoped.filter((item) => item.status === "pending").length} pending
-        </Badge>
-        <Button
-          size="icon-sm"
-          variant="outline"
-          aria-label="Refresh approvals"
-          title="Refresh approvals"
-          disabled={!active || loading}
-          onClick={() => setRevision((value) => value + 1)}
+    <>
+      <div
+        className={
+          detail
+            ? "grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(22rem,0.9fr)]"
+            : "min-w-0"
+        }
+      >
+        <section
+          aria-label="Desktop approvals"
+          className={
+            detail
+              ? "hidden min-w-0 flex-col gap-4 lg:flex"
+              : "flex min-w-0 flex-col gap-4"
+          }
         >
-          <RefreshCw />
-        </Button>
-      </DesktopPageHeaderActions>
-      <div className="flex flex-wrap gap-2">
-        <InputGroup className="min-w-48 flex-1">
-          <InputGroupAddon>
-            <Search />
-          </InputGroupAddon>
-          <InputGroupInput
-            aria-label="Search approvals"
-            placeholder="Search requests, tools, workspaces…"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value)
-              setVisibleLimit(100)
-            }}
-          />
-        </InputGroup>
-        <NativeSelect
-          aria-label="Filter approval status"
-          className="min-w-36"
-          value={statusFilter}
-          onChange={(event) => {
-            setStatusFilter(event.target.value)
-            setVisibleLimit(100)
-          }}
-        >
-          <NativeSelectOption value="all">All statuses</NativeSelectOption>
-          {[...new Set(scoped.map((item) => item.status))]
-            .sort()
-            .map((status) => (
-              <NativeSelectOption key={status} value={status}>
-                {status}
-              </NativeSelectOption>
-            ))}
-        </NativeSelect>
-      </div>
-      {props.error || error ? (
-        <Alert variant="destructive">
-          <AlertDescription>{props.error || error}</AlertDescription>
-        </Alert>
-      ) : null}
-      {!active && !props.requests ? (
-        <Alert>
-          <AlertDescription>
-            Connect a runtime to review approvals.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      {(loading || props.loading) && visible.length === 0 ? (
-        <Skeleton className="h-24 w-full" />
-      ) : null}
-      {!loading && !props.loading && visible.length === 0 ? (
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ShieldCheck />
-            </EmptyMedia>
-            <EmptyTitle>
-              {query || statusFilter !== "all"
-                ? "No requests match these filters."
-                : "No approval requests."}
-            </EmptyTitle>
-            <EmptyDescription>
-              Review requests from the connected runtime appear here.
-            </EmptyDescription>
-          </EmptyHeader>
-          {query || statusFilter !== "all" ? (
+          <DesktopPageHeaderActions>
+            <Badge variant="secondary" className="hidden sm:inline-flex">
+              {scoped.length} requests
+            </Badge>
+            <Badge variant="outline" className="hidden md:inline-flex">
+              {scoped.filter((item) => item.status === "pending").length}{" "}
+              pending
+            </Badge>
             <Button
-              size="sm"
+              size="icon-sm"
               variant="outline"
-              onClick={() => {
-                setQuery("")
-                setStatusFilter("all")
+              aria-label="Refresh approvals"
+              title="Refresh approvals"
+              disabled={!active || loading}
+              onClick={() => setRevision((value) => value + 1)}
+            >
+              <RefreshCw />
+            </Button>
+          </DesktopPageHeaderActions>
+          <div className="flex flex-wrap gap-2">
+            <InputGroup
+              data-desktop-surface="glass"
+              className="min-w-48 flex-1"
+            >
+              <InputGroupAddon>
+                <Search />
+              </InputGroupAddon>
+              <InputGroupInput
+                aria-label="Search approvals"
+                placeholder="Search requests, tools, workspaces…"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value)
+                  setVisibleLimit(100)
+                }}
+              />
+            </InputGroup>
+            <NativeSelect
+              data-desktop-surface="glass"
+              aria-label="Filter approval status"
+              className="min-w-36"
+              value={statusFilter}
+              onChange={(event) => {
+                setStatusFilter(event.target.value)
+                setVisibleLimit(100)
               }}
             >
-              Clear filters
-            </Button>
+              <NativeSelectOption value="all">All statuses</NativeSelectOption>
+              {[...new Set(scoped.map((item) => item.status))]
+                .sort()
+                .map((status) => (
+                  <NativeSelectOption key={status} value={status}>
+                    {status}
+                  </NativeSelectOption>
+                ))}
+            </NativeSelect>
+          </div>
+          {props.error || error ? (
+            <Alert variant="destructive">
+              <AlertDescription>{props.error || error}</AlertDescription>
+            </Alert>
           ) : null}
-        </Empty>
-      ) : null}
-      <ItemGroup className="gap-1">
-        {visible.map((request) => (
-          <Item
-            key={request.id}
-            variant="outline"
-            size="sm"
-            className="min-w-0 gap-2 py-2"
-          >
-            <ItemContent className="min-w-0">
-              <ItemTitle className="flex flex-wrap items-center gap-2">
-                <span className="truncate">{request.title}</span>
-                <Badge
-                  variant={
-                    request.status === "pending" ? "outline" : "secondary"
-                  }
+          {!active && !props.requests ? (
+            <Alert>
+              <AlertDescription>
+                Connect a runtime to review approvals.
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {(loading || props.loading) && visible.length === 0 ? (
+            <Skeleton className="h-24 w-full" />
+          ) : null}
+          {!loading && !props.loading && visible.length === 0 ? (
+            <Empty className="border">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <ShieldCheck />
+                </EmptyMedia>
+                <EmptyTitle>
+                  {query || statusFilter !== "all"
+                    ? "No requests match these filters."
+                    : "No approval requests."}
+                </EmptyTitle>
+                <EmptyDescription>
+                  Review requests from the connected runtime appear here.
+                </EmptyDescription>
+              </EmptyHeader>
+              {query || statusFilter !== "all" ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setQuery("")
+                    setStatusFilter("all")
+                  }}
                 >
-                  {request.status}
-                </Badge>
-              </ItemTitle>
-              <ItemDescription className="text-xs break-all">
-                {request.target_tool} · {request.workspace_id} · {request.id}
-              </ItemDescription>
-            </ItemContent>
-            <ItemActions className="shrink-0 flex-wrap justify-end">
-              <Button
-                size="sm"
+                  Clear filters
+                </Button>
+              ) : null}
+            </Empty>
+          ) : null}
+          <ItemGroup className="gap-1">
+            {visible.map((request) => (
+              <Item
+                key={request.id}
+                data-desktop-surface="glass"
                 variant="outline"
-                disabled={!props.onReview && !active}
-                onClick={() => void review(request)}
+                size="sm"
+                className="min-w-0 gap-2 py-2"
               >
-                Review
-              </Button>
-              {request.status === "pending" && canModify ? (
-                <>
+                <ItemContent className="min-w-0">
+                  <ItemTitle className="flex flex-wrap items-center gap-2">
+                    <span className="truncate">{request.title}</span>
+                    <Badge
+                      variant={
+                        request.status === "pending" ? "outline" : "secondary"
+                      }
+                    >
+                      {request.status}
+                    </Badge>
+                  </ItemTitle>
+                  <ItemDescription className="text-xs break-all">
+                    {request.target_tool} · {request.workspace_id} ·{" "}
+                    {request.id}
+                  </ItemDescription>
+                </ItemContent>
+                <ItemActions className="shrink-0 flex-wrap justify-end">
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => ask(request, "approve")}
+                    disabled={!props.onReview && !active}
+                    onClick={() => void review(request)}
                   >
-                    Approve
+                    Review
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    onClick={() => ask(request, "deny")}
-                  >
-                    Deny
-                  </Button>
-                </>
-              ) : null}
-            </ItemActions>
-          </Item>
-        ))}
-      </ItemGroup>
-      {filtered.length > visibleLimit ? (
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setVisibleLimit((value) => Math.min(value + 100, 500))}
-        >
-          Show more approvals ({filtered.length - visibleLimit} remaining)
-        </Button>
-      ) : null}
-      <Card size="sm">
-        <CardHeader>
-          <CardTitle>Runtime session grants</CardTitle>
-          <CardDescription>
-            Active temporary grants are governed by the Go approval owner.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {!grants.length ? (
-            <p className="text-sm text-muted-foreground">No runtime grants.</p>
-          ) : (
-            <ItemGroup>
-              {grants
-                .filter((item) => item.runtime_session_grant)
-                .slice(0, 100)
-                .map((grant) => (
-                  <Item size="sm" variant="outline" key={grant.id}>
-                    <ItemContent>
-                      <ItemTitle className="break-all">
-                        {grant.title || grant.id}
-                      </ItemTitle>
-                      <ItemDescription>
-                        {grant.workspace_id} ·{" "}
-                        {grant.grant_expires_at || "Runtime scoped"}
-                      </ItemDescription>
-                    </ItemContent>
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      onClick={() => ask(grant, "revoke")}
-                      disabled={!active}
-                    >
-                      Revoke…
-                    </Button>
-                  </Item>
-                ))}
-            </ItemGroup>
-          )}
-        </CardContent>
-      </Card>
-      <Dialog
-        open={detail !== null}
-        onOpenChange={(open) => {
-          if (!open) setDetail(null)
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Approval review</DialogTitle>
-            <DialogDescription>
-              Canonical request detail. Review arguments before approval.
-            </DialogDescription>
-          </DialogHeader>
-          {detail ? (
-            <div className="flex flex-col gap-3">
-              {detail.status === "approved" || detail.status === "denied" ? (
-                <ToolApproval
-                  toolName={detail.target_tool || detail.title}
-                  decision={
-                    detail.status === "approved" ? "approved" : "rejected"
-                  }
-                />
-              ) : (
-                <Badge variant="outline">{detail.status}</Badge>
-              )}
-              <p className="text-sm break-words">{detail.title}</p>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-muted-foreground">
-                  {detail.target_tool} · {detail.workspace_id} · {detail.id}
-                </p>
-                <CopyButton value={detail.id} />
-              </div>
-              {detail.arguments ? (
-                <pre className="max-h-56 overflow-auto rounded-md bg-muted p-3 text-xs break-all whitespace-pre-wrap">
-                  {JSON.stringify(detail.arguments, null, 2)}
-                </pre>
-              ) : null}
-              {detail.command ? (
-                <pre className="max-h-36 overflow-auto rounded-md bg-muted p-3 text-xs break-all whitespace-pre-wrap">
-                  {detail.command}
-                </pre>
-              ) : null}
-              {detail.reason ? (
-                <p className="text-sm">{detail.reason}</p>
-              ) : null}
-            </div>
+                  {request.status === "pending" && canModify ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => ask(request, "approve")}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        onClick={() => ask(request, "deny")}
+                      >
+                        Deny
+                      </Button>
+                    </>
+                  ) : null}
+                </ItemActions>
+              </Item>
+            ))}
+          </ItemGroup>
+          {filtered.length > visibleLimit ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                setVisibleLimit((value) => Math.min(value + 100, 500))
+              }
+            >
+              Show more approvals ({filtered.length - visibleLimit} remaining)
+            </Button>
           ) : null}
-        </DialogContent>
-      </Dialog>
+          <Card size="sm">
+            <CardHeader>
+              <CardTitle>Runtime session grants</CardTitle>
+              <CardDescription>
+                Active temporary grants are governed by the Go approval owner.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {!grants.length ? (
+                <p className="text-sm text-muted-foreground">
+                  No runtime grants.
+                </p>
+              ) : (
+                <ItemGroup>
+                  {grants
+                    .filter((item) => item.runtime_session_grant)
+                    .slice(0, 100)
+                    .map((grant) => (
+                      <Item size="sm" variant="outline" key={grant.id}>
+                        <ItemContent>
+                          <ItemTitle className="break-all">
+                            {grant.title || grant.id}
+                          </ItemTitle>
+                          <ItemDescription>
+                            {grant.workspace_id} ·{" "}
+                            {grant.grant_expires_at || "Runtime scoped"}
+                          </ItemDescription>
+                        </ItemContent>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => ask(grant, "revoke")}
+                          disabled={!active}
+                        >
+                          Revoke…
+                        </Button>
+                      </Item>
+                    ))}
+                </ItemGroup>
+              )}
+            </CardContent>
+          </Card>
+        </section>
+        {detail ? (
+          <aside
+            aria-label="Approval inspect"
+            data-slot="card"
+            className="min-w-0 rounded-xl border bg-card p-4 shadow-sm lg:sticky lg:top-3 lg:max-h-[calc(100dvh-9rem)] lg:self-start lg:overflow-y-auto"
+          >
+            <div className="mb-4 flex items-start justify-between gap-3 border-b pb-3">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold">Approval review</h2>
+                <p className="mt-1 text-xs break-all text-muted-foreground">
+                  {detail.id}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setDetail(null)}
+                aria-label="Close approval inspect"
+              >
+                <ArrowLeft className="size-4 lg:hidden" />
+                <X className="hidden size-4 lg:block" />
+                <span className="lg:hidden">Back</span>
+                <span className="hidden lg:inline">Close</span>
+              </Button>
+            </div>
+            <ApprovalInspectContent request={detail} />
+          </aside>
+        ) : null}
+      </div>
       <AlertDialog
         open={confirmation !== null}
         onOpenChange={(open) => {
@@ -600,6 +690,6 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </section>
+    </>
   )
 }

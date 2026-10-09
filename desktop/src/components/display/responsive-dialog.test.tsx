@@ -14,7 +14,7 @@ describe("ResponsiveDialog mobile scrolling", () => {
     })
   })
 
-  it("gives a mobile drawer one native vertical scroll owner and leaves unbounded raw JSON horizontal-only", async () => {
+  it("gives a mobile drawer one vertical scroll owner and wraps unbounded raw JSON", async () => {
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       value: 390,
@@ -28,7 +28,6 @@ describe("ResponsiveDialog mobile scrolling", () => {
         description="Safe runtime projection"
       >
         <JsonViewer
-          maxHeight={null}
           nativeUnbounded
           value={{
             fields: Array.from({ length: 100 }, (_, index) => ({
@@ -60,8 +59,8 @@ describe("ResponsiveDialog mobile scrolling", () => {
     expect(scrollOwner?.querySelector('[data-slot="scroll-area"]')).toBeNull()
 
     const code = screen.getByRole("code")
-    expect(code.parentElement?.parentElement?.className).toContain(
-      "overflow-x-auto"
-    )
+    expect(code.parentElement).toHaveClass("whitespace-pre-wrap")
+    expect(code.parentElement).toHaveClass("[overflow-wrap:anywhere]")
+    expect(code.parentElement?.parentElement).not.toHaveClass("overflow-auto")
   })
 })

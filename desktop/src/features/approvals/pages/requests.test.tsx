@@ -65,6 +65,8 @@ describe("RequestsPage", () => {
       await screen.findByText(/Control approval request · req_pending/)
     ).toBeInTheDocument()
     await user.click(screen.getByRole("tab", { name: "Details" }))
+    expect(screen.getByRole("tab", { name: "Tree" })).toBeInTheDocument()
+    await user.click(screen.getByRole("tab", { name: "Raw" }))
     expect(screen.getByRole("code").textContent).toContain(
       '"command": "cm update"'
     )

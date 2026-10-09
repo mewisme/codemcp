@@ -134,14 +134,33 @@
   }
 }
 
-/* Card-only frosted glass: never blur the wallpaper or full-screen containers.
-   Unlayered rules intentionally take precedence over utility bg-card classes. */
-[data-desktop-canvas-shell] [data-slot="card"] {
+/* Canvas glass controls apply to cards and floating content surfaces, not
+   full-screen containers, wallpaper, or dialog overlays. Portal content lives
+   under the Canvas shell so the same variables reach every surface. */
+[data-desktop-canvas-shell]
+  :is(
+    [data-slot="card"],
+    [data-desktop-surface="glass"],
+    [data-slot="dialog-content"],
+    [data-slot="alert-dialog-content"],
+    [data-slot="popover-content"],
+    [data-slot="hover-card-content"],
+    [data-slot="select-content"],
+    [data-slot="dropdown-menu-content"],
+    [data-slot="dropdown-menu-sub-content"],
+    [data-slot="context-menu-content"],
+    [data-slot="context-menu-sub-content"],
+    [data-slot="menubar-content"],
+    [data-slot="menubar-sub-content"],
+    [data-slot="combobox-content"],
+    [data-slot="sheet-content"],
+    [data-slot="drawer-content"]
+  ) {
   background-color: color-mix(
     in oklab,
-    var(--card) var(--desktop-canvas-card-opacity, 76%),
+    var(--card) var(--desktop-canvas-surface-opacity, 76%),
     transparent
   );
-  -webkit-backdrop-filter: blur(var(--desktop-canvas-card-blur, 16px));
-  backdrop-filter: blur(var(--desktop-canvas-card-blur, 16px));
+  -webkit-backdrop-filter: blur(var(--desktop-canvas-surface-blur, 16px));
+  backdrop-filter: blur(var(--desktop-canvas-surface-blur, 16px));
 }

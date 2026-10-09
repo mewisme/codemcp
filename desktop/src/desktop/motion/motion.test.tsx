@@ -9,6 +9,7 @@ import {
 } from "./model"
 import { DesktopMotionSettings } from "./controls"
 import { DesktopMotionProvider, useDesktopMotion } from "./state"
+import { tabsCutOf } from "@/lib/keyframery/adapters/tabs"
 
 function MotionFixture() {
   const { active, preferences, reducedMotion } = useDesktopMotion()
@@ -132,6 +133,12 @@ describe("Desktop Keyframery integration", () => {
     expect(document.documentElement).toHaveAttribute("data-kf-dialog", "fade")
     expect(document.documentElement).toHaveAttribute("data-kf-sheet", "slide")
     expect(document.documentElement).toHaveAttribute("data-kf-tabs", "fade")
+    const detailTabs = document.createElement("div")
+    detailTabs.setAttribute("data-slot", "tabs")
+    expect(tabsCutOf(detailTabs)).toBe("fade")
+    detailTabs.setAttribute("data-cut", "none")
+    expect(tabsCutOf(detailTabs)).toBe("none")
+    expect(parseDesktopMotionPreferences({ tabs: "none" }).tabs).toBe("fade")
     expect(document.documentElement.style.getPropertyValue("--kf-pace")).toBe(
       "0.8"
     )

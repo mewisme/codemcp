@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { JsonViewer } from "@/components/display/json-viewer"
 import {
   ArrowLeft,
   CircleAlert,
@@ -20,7 +21,8 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
+import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import type { Workspace } from "@/lib/runtime-domain"
 import type { WorkspaceContainer } from "./client"
 import { panelHeight, type DangerAction, type EditorAction } from "./model"
@@ -107,8 +109,7 @@ export function WorkspaceDetail({
         onValueChange={setSection}
         className="flex min-h-0 flex-1 flex-col gap-0"
       >
-        <TabsList
-          variant="line"
+        <DetailTabsList
           aria-label="Workspace detail sections"
           className="mx-2 h-auto min-w-0 shrink-0 flex-wrap justify-start gap-y-1 sm:mx-4"
         >
@@ -124,7 +125,7 @@ export function WorkspaceDetail({
           <TabsTrigger value="context" className="text-xs sm:text-sm">
             Context
           </TabsTrigger>
-        </TabsList>
+        </DetailTabsList>
         <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!">
           <TabsContent value="overview" className="m-0 flex flex-col gap-4 p-4">
             <div className="grid gap-3">
@@ -145,7 +146,9 @@ export function WorkspaceDetail({
               {workspace.error ? (
                 <Alert variant="destructive" className="min-w-0">
                   <CircleAlert />
-                  <AlertDescription className="min-w-0 break-all whitespace-pre-wrap">{workspace.error}</AlertDescription>
+                  <AlertDescription className="min-w-0 break-all whitespace-pre-wrap">
+                    {workspace.error}
+                  </AlertDescription>
                 </Alert>
               ) : null}
               {workspace.legacy_ids?.length ? (
@@ -307,12 +310,9 @@ export function WorkspaceDetail({
               </Alert>
             ) : null}
             {context !== null && context !== undefined ? (
-              <pre
-                data-workspace-context
-                className="max-h-[38rem] min-w-0 overflow-auto rounded-md border bg-muted/20 p-3 font-mono text-xs break-all whitespace-pre-wrap"
-              >
-                {JSON.stringify(context, null, 2)}
-              </pre>
+              <div data-workspace-context>
+                <JsonViewer value={context} />
+              </div>
             ) : null}
           </TabsContent>
         </ScrollArea>
@@ -385,14 +385,13 @@ export function ContainerDetail({
         onValueChange={setSection}
         className="flex min-h-0 flex-1 flex-col gap-0"
       >
-        <TabsList
-          variant="line"
+        <DetailTabsList
           aria-label="Container detail sections"
           className="mx-4 min-w-0 shrink-0 flex-wrap justify-start gap-y-1"
         >
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="members">Members</TabsTrigger>
-        </TabsList>
+        </DetailTabsList>
         <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!">
           <TabsContent value="overview" className="m-0 flex flex-col gap-4 p-4">
             <div className="rounded-md border bg-muted/20 p-3">

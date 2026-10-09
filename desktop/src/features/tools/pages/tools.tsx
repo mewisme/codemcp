@@ -32,7 +32,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
+import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { useIsMobile } from "@/hooks/use-mobile"
 import type { Tool } from "@/lib/runtime-domain"
 import { useRuntimeClient } from "@/lib/runtime-client-context"
@@ -279,12 +280,12 @@ function ToolDetail({
       scrollbars="both"
     >
       <Tabs defaultValue="overview">
-        <TabsList>
+        <DetailTabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="input">Input schema</TabsTrigger>
           <TabsTrigger value="output">Output schema</TabsTrigger>
           <TabsTrigger value="annotations">Annotations</TabsTrigger>
-        </TabsList>
+        </DetailTabsList>
         <TabsContent className="mt-4 divide-y" value="overview">
           <DetailRow label="Name" value={tool.name} mono />
           <DetailRow label="Title" value={tool.title || "-"} />
