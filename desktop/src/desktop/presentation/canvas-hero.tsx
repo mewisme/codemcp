@@ -438,7 +438,7 @@ export function DesktopCanvasShell({ children }: { children: ReactNode }) {
     </div>
   )
   const content = (
-    <div className="relative isolate h-svh min-h-0 w-full overflow-hidden">
+    <div className="relative isolate h-full min-h-0 w-full overflow-hidden">
       {background ? (
         <img
           data-desktop-canvas-background
@@ -465,7 +465,7 @@ export function DesktopCanvasShell({ children }: { children: ReactNode }) {
       data-canvas-renderer={renderer ?? "none"}
       data-canvas-active={running}
       data-canvas-capture={htmlInCanvas}
-      className="h-svh min-h-0 w-full overflow-hidden"
+      className="h-full min-h-0 w-full overflow-hidden"
       style={
         {
           "--desktop-canvas-card-opacity": `${100 - preferences.cardTransparency}%`,
@@ -494,7 +494,7 @@ export function DesktopCanvasShell({ children }: { children: ReactNode }) {
                       : "#ffffff",
                   }
                 : {})}
-              className="h-svh min-h-0 w-full overflow-hidden"
+              className="h-full min-h-0 w-full overflow-hidden"
             >
               {content}
             </Effect>

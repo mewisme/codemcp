@@ -83,12 +83,10 @@ describe("Desktop Keyframery integration", () => {
     expect(
       screen.getByRole("switch", { name: "Enable UI animations" })
     ).toBeChecked()
-    const speed = screen.getByRole("spinbutton", {
-      name: "Animation speed multiplier",
-    })
-    expect(speed).toHaveValue(0.8)
-    fireEvent.change(speed, { target: { value: "1.25" } })
-    expect(speed).toHaveValue(1.25)
+    const speed = screen.getByRole("slider", { name: "Animation speed" })
+    expect(speed).toHaveAttribute("aria-valuenow", "0.8")
+    fireEvent.keyDown(speed, { key: "End" })
+    expect(speed).toHaveAttribute("aria-valuenow", "2")
     await user.click(screen.getByRole("switch", { name: "Animated icons" }))
     expect(
       screen.getByRole("switch", { name: "Animated icons" })
@@ -97,21 +95,21 @@ describe("Desktop Keyframery integration", () => {
       JSON.parse(
         window.localStorage.getItem(DESKTOP_MOTION_STORAGE_KEY) ?? "{}"
       )
-    ).toMatchObject({ pace: 1.25, icons: false, enabled: true })
+    ).toMatchObject({ pace: 2, icons: false, enabled: true })
     await user.click(
       screen.getByRole("switch", { name: "Enable UI animations" })
     )
     expect(screen.getByTestId("motion-state")).toHaveTextContent(
       "disabled:inactive"
     )
-    expect(speed).toBeDisabled()
+    expect(speed).toHaveAttribute("data-disabled")
     await user.click(
       screen.getByRole("button", { name: "Reset motion settings" })
     )
     expect(
       screen.getByRole("switch", { name: "Enable UI animations" })
     ).toBeChecked()
-    expect(speed).toHaveValue(0.8)
+    expect(speed).toHaveAttribute("aria-valuenow", "0.8")
   })
 
   it("mounts a single global Cuts engine only when WAAPI and motion preferences permit", async () => {
@@ -173,8 +171,8 @@ describe("Desktop Keyframery integration", () => {
       </DesktopMotionProvider>
     )
     expect(
-      screen.getByRole("spinbutton", { name: "Animation speed multiplier" })
-    ).toHaveValue(0.8)
+      screen.getByRole("slider", { name: "Animation speed" })
+    ).toHaveAttribute("aria-valuenow", "0.8")
     fireEvent(
       window,
       new StorageEvent("storage", {
@@ -192,8 +190,8 @@ describe("Desktop Keyframery integration", () => {
       )
     )
     expect(
-      screen.getByRole("spinbutton", { name: "Animation speed multiplier" })
-    ).toHaveValue(1.45)
+      screen.getByRole("slider", { name: "Animation speed" })
+    ).toHaveAttribute("aria-valuenow", "1.45")
     expect(window.localStorage.getItem(DESKTOP_MOTION_STORAGE_KEY)).toBe(
       "{broken"
     )

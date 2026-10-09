@@ -356,7 +356,7 @@ function DesktopControlCenterShell({
         onOpenChange={(sidebarOpen) => updateLayout({ sidebarOpen })}
         style={sidebarStyle}
         className={cn(
-          "h-svh min-h-0 overflow-hidden bg-background",
+          "desktop-shell-sidebar h-full min-h-0 overflow-hidden bg-background",
           preferences.mode === "canvas" && "bg-transparent"
         )}
       >

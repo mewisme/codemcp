@@ -6,6 +6,28 @@ body,
   margin: 0;
 }
 
+#desktop-root,
+[data-codemcp-desktop-root] {
+  min-height: 0;
+  overflow: hidden;
+}
+
 body {
   overflow: hidden;
+}
+
+/* The sidebar is fixed to the viewport by shadcn, so align it with the
+   Desktop content wrapper rather than offsetting it a second time. */
+.desktop-shell-sidebar {
+  min-height: 0;
+}
+
+.desktop-shell-sidebar [data-slot="sidebar-container"] {
+  top: 0;
+  bottom: 0;
+  height: 100%;
+}
+
+.desktop-shell-sidebar [data-slot="sidebar-inset"] {
+  min-height: 0;
 }

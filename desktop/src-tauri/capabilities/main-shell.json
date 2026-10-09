@@ -3,5 +3,14 @@
   "identifier": "main-shell",
   "description": "Local CodeMCP Desktop shell. Native hosting stays in Rust; remote web surfaces receive no Tauri IPC permissions.",
   "webviews": ["shell"],
-  "permissions": ["core:event:allow-listen"]
+  "permissions": [
+    "core:event:allow-listen",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-is-focused",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging"
+  ]
 }

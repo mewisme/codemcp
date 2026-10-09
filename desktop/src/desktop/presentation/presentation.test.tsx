@@ -149,11 +149,11 @@ describe("Desktop presentation preferences", () => {
     expect(parsePresentationPreferences({ cardBlur: 100 }).cardBlur).toBe(100)
 
     renderFixture({ mode: "canvas" })
-    const transparency = screen.getByRole("spinbutton", {
-      name: "Card transparency percentage",
+    const transparency = screen.getByRole("slider", {
+      name: "Card transparency",
     })
-    const blur = screen.getByRole("spinbutton", {
-      name: "Card blur percentage",
+    const blur = screen.getByRole("slider", {
+      name: "Card blur",
     })
     expect(
       screen.getByText(
@@ -167,26 +167,25 @@ describe("Desktop presentation preferences", () => {
     expect(
       document.querySelector("[data-desktop-appearance-page] .max-h-64")
     ).not.toBeInTheDocument()
-    expect(transparency).toHaveValue(24)
-    expect(blur).toHaveValue(50)
-    fireEvent.change(transparency, { target: { value: "75" } })
-    expect(transparency).toHaveValue(75)
-    expect(blur).toHaveValue(50)
-    fireEvent.change(blur, { target: { value: "80" } })
-    expect(blur).toHaveValue(80)
-    expect(transparency).toHaveValue(75)
+    expect(transparency).toHaveAttribute("aria-valuenow", "24")
+    expect(blur).toHaveAttribute("aria-valuenow", "50")
+    fireEvent.keyDown(transparency, { key: "End" })
+    expect(transparency).toHaveAttribute("aria-valuenow", "100")
+    expect(blur).toHaveAttribute("aria-valuenow", "50")
+    fireEvent.keyDown(blur, { key: "Home" })
+    expect(blur).toHaveAttribute("aria-valuenow", "0")
+    expect(transparency).toHaveAttribute("aria-valuenow", "100")
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole("radio", { name: "Background 4" }))
     expect(screen.getByRole("radio", { name: "Background 4" })).toBeChecked()
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
         .cardTransparency
-    ).toBe(75)
+    ).toBe(100)
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
         .cardBlur
-    ).toBe(80)
-    fireEvent.change(blur, { target: { value: "-1" } })
-    expect(blur).toHaveValue(80)
+    ).toBe(0)
   })
 
   it("defaults wallpaper blur to zero and persists it without changing card blur", () => {
@@ -209,23 +208,19 @@ describe("Desktop presentation preferences", () => {
     ).toBe(100)
 
     renderFixture({ mode: "canvas" })
-    const blur = screen.getByRole("spinbutton", {
-      name: "Background image blur percentage",
+    const blur = screen.getByRole("slider", {
+      name: "Background image blur",
     })
-    const cardBlur = screen.getByRole("spinbutton", {
-      name: "Card blur percentage",
-    })
-    expect(blur).toHaveValue(0)
-    expect(cardBlur).toHaveValue(50)
-    fireEvent.change(blur, { target: { value: "75" } })
-    expect(blur).toHaveValue(75)
-    expect(cardBlur).toHaveValue(50)
+    const cardBlur = screen.getByRole("slider", { name: "Card blur" })
+    expect(blur).toHaveAttribute("aria-valuenow", "0")
+    expect(cardBlur).toHaveAttribute("aria-valuenow", "50")
+    fireEvent.keyDown(blur, { key: "End" })
+    expect(blur).toHaveAttribute("aria-valuenow", "100")
+    expect(cardBlur).toHaveAttribute("aria-valuenow", "50")
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
         .backgroundBlur
-    ).toBe(75)
-    fireEvent.change(blur, { target: { value: "101" } })
-    expect(blur).toHaveValue(75)
+    ).toBe(100)
   })
 
   it("registers all 29 screen effects without the 3D object showcase entries", () => {
@@ -347,18 +342,19 @@ describe("Desktop presentation preferences", () => {
 
     renderFixture({ mode: "canvas", effect: "grid", renderer: "webgl" })
     expect(
-      await screen.findByRole("spinbutton", { name: "Tile size" })
-    ).toHaveValue(150)
-    fireEvent.change(screen.getByRole("spinbutton", { name: "Tile size" }), {
-      target: { value: "100" },
+      await screen.findByRole("slider", { name: "Tile size" })
+    ).toHaveAttribute("aria-valuenow", "150")
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Tile size" }), {
+      key: "End",
     })
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
         .options.grid.tileSize
-    ).toBe(100)
+    ).toBe(160)
     fireEvent.click(screen.getByRole("button", { name: "Reset" }))
-    expect(screen.getByRole("spinbutton", { name: "Tile size" })).toHaveValue(
-      150
+    expect(screen.getByRole("slider", { name: "Tile size" })).toHaveAttribute(
+      "aria-valuenow",
+      "150"
     )
   })
 
@@ -376,19 +372,41 @@ describe("Desktop presentation preferences", () => {
     expect(parsed.options.ripple).toEqual({ trigger: "click" })
     expect(Object.keys(parsed.options)).toEqual(["grid", "ripple"])
     renderFixture({ mode: "canvas", effect: "grid", renderer: "webgl" })
-    const tileSize = await screen.findByRole("spinbutton", {
+    const tileSize = await screen.findByRole("slider", {
       name: "Tile size",
     })
-    fireEvent.change(tileSize, { target: { value: "100" } })
+    fireEvent.keyDown(tileSize, { key: "End" })
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
         .options.grid.tileSize
-    ).toBe(100)
+    ).toBe(160)
     fireEvent.click(screen.getByRole("button", { name: "Reset" }))
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
         .options.grid
     ).toBeUndefined()
+  })
+
+  it("persists native color picker selections and restores upstream Canvas defaults", async () => {
+    simulateFullCanvasSupport()
+    renderFixture({ mode: "canvas", effect: "grid", renderer: "webgl" })
+    const tint = await screen.findByLabelText("Tint")
+    expect(tint).toHaveAttribute("type", "color")
+    expect(tint).toHaveValue("#0055ff")
+    fireEvent.change(tint, { target: { value: "#ee8822" } })
+    expect(tint).toHaveValue("#ee8822")
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+        .options.grid.tint
+    ).toBe("#ee8822")
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reset Tint to default" })
+    )
+    expect(tint).toHaveValue("#0055ff")
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+        .options.grid.tint
+    ).toBe("#0055ff")
   })
 
   it("uses the default background and exposes a device image picker instead of a URL field", async () => {

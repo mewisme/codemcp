@@ -29,6 +29,10 @@ describe("DesktopApp setup gate", () => {
     renderDesktop(client)
 
     expect(
+      document.querySelector("[data-desktop-titlebar]")
+    ).toBeInTheDocument()
+    expect(screen.getByRole("group", { name: "Window controls" })).toBeVisible()
+    expect(
       await screen.findByText("Choose a runtime target")
     ).toBeInTheDocument()
     expect(
@@ -105,6 +109,9 @@ describe("DesktopApp setup gate", () => {
 
     renderDesktop(client)
 
+    expect(
+      document.querySelector("[data-desktop-titlebar]")
+    ).toBeInTheDocument()
     expect(
       await screen.findByRole("button", { name: "Open active agents" })
     ).toBeInTheDocument()

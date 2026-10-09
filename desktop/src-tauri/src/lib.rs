@@ -21,6 +21,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_deep_link::init())
         .invoke_handler(tauri::generate_handler![
+            native::desktop_host_platform,
             native::lifecycle::desktop_quit,
             native::lifecycle::desktop_show,
             native::lifecycle::desktop_hide,

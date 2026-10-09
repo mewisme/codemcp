@@ -31,6 +31,16 @@ const MAIN_WINDOW_LABEL: &str = "main";
 const SHELL_WEBVIEW_LABEL: &str = "shell";
 
 #[tauri::command]
+pub fn desktop_host_platform() -> &'static str {
+    match state::PlatformKind::current() {
+        state::PlatformKind::Windows => "windows",
+        state::PlatformKind::MacOS => "macos",
+        state::PlatformKind::Linux => "linux",
+        state::PlatformKind::Other => "other",
+    }
+}
+
+#[tauri::command]
 pub async fn desktop_openai_state(state: State<'_, NativeState>) -> Result<Value, String> {
     state.runtime_targets().openai_state().await
 }
@@ -228,6 +238,7 @@ pub fn desktop_onboarding_save(
 pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     let window = WindowBuilder::new(app, MAIN_WINDOW_LABEL)
         .title("CodeMCP Desktop")
+        .decorations(false)
         .inner_size(1400.0, 900.0)
         .min_inner_size(960.0, 640.0)
         .resizable(true)

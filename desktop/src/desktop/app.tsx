@@ -5,6 +5,7 @@ import { DesktopMotionProvider } from "./motion/state"
 import { Toaster } from "@/components/ui/sonner"
 import { desktopSetupClient, type DesktopSetupClient } from "./setup/client"
 import { DesktopSetupWizard } from "./setup/wizard"
+import { DesktopTitlebar } from "./titlebar"
 
 export function DesktopApp({
   client = desktopSetupClient,
@@ -13,7 +14,12 @@ export function DesktopApp({
 }) {
   return (
     <DesktopMotionProvider>
-      <DesktopAppContent client={client} />
+      <div className="relative flex h-svh min-h-0 flex-col overflow-hidden bg-background">
+        <DesktopTitlebar />
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <DesktopAppContent client={client} />
+        </div>
+      </div>
       <Toaster />
     </DesktopMotionProvider>
   )
@@ -43,14 +49,14 @@ function DesktopAppContent({ client }: { client: DesktopSetupClient }) {
 
   if (ready === null)
     return (
-      <div className="flex h-svh items-center justify-center text-sm text-muted-foreground">
+      <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
         Loading Desktop setup...
       </div>
     )
 
   if (!ready)
     return (
-      <div className="h-svh min-h-0">
+      <div className="h-full min-h-0">
         {error ? (
           <div className="sr-only" role="alert">
             {error}

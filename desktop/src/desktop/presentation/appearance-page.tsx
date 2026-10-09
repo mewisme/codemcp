@@ -15,6 +15,7 @@ import { SegmentedModePicker } from "@/components/ui/localmode/segmented-mode-pi
 import { SystemNoticeBanner } from "@/components/ui/localmode/system-notice-banner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { DesktopSwitcher } from "@/components/ui/desktop-switcher"
 import { Card, CardAction, CardContent, CardHeader } from "@/components/ui/card"
 import {
   Field,
@@ -33,7 +34,6 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
-import { Switch } from "@/components/ui/switch"
 import { DesktopMotionSettings } from "../motion/controls"
 import {
   LOCAL_CANVAS_BACKGROUND,
@@ -402,21 +402,17 @@ export function DesktopAppearancePage() {
                       </FieldDescription>
                     </Field>
                     <Separator />
-                    <Field orientation="horizontal">
-                      <div className="flex min-w-0 flex-col gap-1">
-                        <FieldLabel htmlFor="desktop-canvas-animate">
-                          Animate effects
-                        </FieldLabel>
-                        <FieldDescription>
-                          Pause animation while preserving the selected effect.
-                        </FieldDescription>
-                      </div>
-                      <Switch
+                    <Field>
+                      <DesktopSwitcher
                         id="desktop-canvas-animate"
+                        label="Animate effects"
                         checked={preferences.animate}
                         onCheckedChange={(animate) => update({ animate })}
-                        aria-label="Animate Canvas effects"
+                        ariaLabel="Animate Canvas effects"
                       />
+                      <FieldDescription>
+                        Pause animation while preserving the selected effect.
+                      </FieldDescription>
                     </Field>
                     {preferences.renderer !== "webgl" &&
                     webgpu === "unavailable" ? (

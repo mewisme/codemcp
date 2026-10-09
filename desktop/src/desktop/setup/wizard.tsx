@@ -103,7 +103,7 @@ export function DesktopSetupWizard({
 
   if (setup.loading)
     return (
-      <div className="flex h-svh items-center justify-center text-sm text-muted-foreground">
+      <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
         Inspecting local setup...
       </div>
     )
@@ -131,7 +131,7 @@ export function DesktopSetupWizard({
     <SidebarProvider
       defaultOpen
       style={setupSidebarStyle}
-      className="h-svh min-h-0 overflow-hidden bg-background"
+      className="desktop-shell-sidebar h-full min-h-0 overflow-hidden bg-background"
     >
       <Sidebar
         collapsible="offcanvas"

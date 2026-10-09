@@ -13,6 +13,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { DesktopSwitcher } from "@/components/ui/desktop-switcher"
 import {
   Card,
   CardContent,
@@ -20,13 +21,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldLabel,
-} from "@/components/ui/field"
-import { Switch } from "@/components/ui/switch"
+import { Field, FieldContent, FieldDescription } from "@/components/ui/field"
 
 import {
   desktopTrayAvailable,
@@ -72,7 +67,9 @@ export function DesktopLauncherSettings() {
     setBusy(true)
     try {
       setStartup(await setLauncherStartup(enabled))
-      toast.success(enabled ? "Launch at sign-in enabled" : "Launch at sign-in disabled")
+      toast.success(
+        enabled ? "Launch at sign-in enabled" : "Launch at sign-in disabled"
+      )
     } catch (cause) {
       toast.error(message(cause))
     } finally {
@@ -89,23 +86,21 @@ export function DesktopLauncherSettings() {
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <Field orientation="horizontal">
+        <Field>
           <FieldContent>
-            <FieldLabel htmlFor="launcher-startup">
-              Launch at sign-in
-            </FieldLabel>
+            <DesktopSwitcher
+              id="launcher-startup"
+              label="Launch at sign-in"
+              checked={startup ?? false}
+              onCheckedChange={(value) => void updateStartup(value)}
+              disabled={startup === null || busy}
+              ariaLabel="Launch Desktop at sign-in"
+            />
             <FieldDescription>
               Open CodeMCP Desktop when you sign in to this computer. This does
               not start or stop the runtime.
             </FieldDescription>
           </FieldContent>
-          <Switch
-            id="launcher-startup"
-            checked={startup ?? false}
-            onCheckedChange={(value) => void updateStartup(value)}
-            disabled={startup === null || busy}
-            aria-label="Launch Desktop at sign-in"
-          />
         </Field>
         <div className="flex flex-wrap gap-2">
           <Button

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added a platform-aware custom titlebar for the Tauri Desktop window across onboarding and the control center, following the Windows/macOS layout of the Tauri template: Windows-style controls on Windows/Linux and traffic lights on macOS, with native host detection, draggable chrome, double-click maximize/restore, edge and corner resizing, and focus-aware appearance. Only the trusted local Desktop shell receives the necessary window-control permissions.
 - Added end-to-end managed-agent recovery validation and a stable operations guide covering completed-response inactivity, bounded checkpoint/tool-fact continuation, generation-scoped claims, orphan cleanup, and restart compatibility. Automatic tool facts now include conservatively allowlisted changed-file, process, and validation metadata instead of raw tool arguments or outputs.
 
 - Added a launcher-local Standard/Canvas appearance switch for CodeMCP Desktop, with 15 selectable Canvas UI effects in matching WebGL/WebGPU variants, capability probing, GPU failure fallback and manual retry, reduced-motion/visibility-aware animation pausing, and local preference persistence. Integrated Localmode status, event-log, approval, agent-result, and structured-output components into the corresponding operator screens without changing Go-owned actions or native ChatGPT WebView bounds.

@@ -3,13 +3,14 @@ import { Clapperboard, RotateCcw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { DesktopScrubber } from "@/components/ui/desktop-scrubber"
+import { DesktopSwitcher } from "@/components/ui/desktop-switcher"
 import {
   Field,
   FieldDescription,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
 import {
   Select,
   SelectContent,
@@ -18,8 +19,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Slider } from "@/components/ui/slider"
-import { Switch } from "@/components/ui/switch"
 import { SectionTitle } from "../presentation/appearance-fields"
 import { defaultDesktopMotion, type DesktopMotionPreferences } from "./model"
 import { useDesktopMotion } from "./state"
@@ -81,20 +80,18 @@ export function DesktopMotionSettings() {
       </CardHeader>
       <CardContent>
         <FieldGroup className="gap-5">
-          <Field orientation="horizontal">
-            <div className="flex min-w-0 flex-col gap-1">
-              <FieldLabel htmlFor="desktop-ui-motion">UI animations</FieldLabel>
-              <FieldDescription>
-                Animate shadcn controls, navigation panels and operational state
-                changes.
-              </FieldDescription>
-            </div>
-            <Switch
+          <Field>
+            <DesktopSwitcher
               id="desktop-ui-motion"
+              label="UI animations"
               checked={preferences.enabled}
               onCheckedChange={(enabled) => update({ enabled })}
-              aria-label="Enable UI animations"
+              ariaLabel="Enable UI animations"
             />
+            <FieldDescription>
+              Animate shadcn controls, navigation panels and operational state
+              changes.
+            </FieldDescription>
           </Field>
           {reducedMotion ? (
             <p className="text-xs text-muted-foreground" role="status">
@@ -102,43 +99,21 @@ export function DesktopMotionSettings() {
             </p>
           ) : null}
           <Field>
-            <FieldLabel htmlFor="desktop-ui-motion-pace">
-              Animation speed
-            </FieldLabel>
+            <DesktopScrubber
+              id="desktop-ui-motion-pace"
+              label="Animation speed"
+              min={0.25}
+              max={2}
+              step={0.05}
+              value={preferences.pace}
+              onValueChange={(pace) => update({ pace })}
+              suffix="×"
+              disabled={!preferences.enabled}
+            />
             <FieldDescription>
               Multiplier for all Keyframery transitions. Smaller values are
               faster.
             </FieldDescription>
-            <div className="flex items-center gap-3">
-              <Slider
-                aria-label="Animation speed"
-                min={0.25}
-                max={2}
-                step={0.05}
-                value={[preferences.pace]}
-                onValueChange={(values) => {
-                  if (values[0] !== undefined) update({ pace: values[0] })
-                }}
-                disabled={!preferences.enabled}
-                className="min-w-0 flex-1"
-              />
-              <Input
-                id="desktop-ui-motion-pace"
-                aria-label="Animation speed multiplier"
-                type="number"
-                min={0.25}
-                max={2}
-                step={0.05}
-                value={preferences.pace}
-                disabled={!preferences.enabled}
-                onChange={(event) => {
-                  const pace = event.target.valueAsNumber
-                  if (Number.isFinite(pace) && pace >= 0.25 && pace <= 2)
-                    update({ pace })
-                }}
-                className="w-20"
-              />
-            </div>
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
             {(["dialog", "sheet", "drawer", "tabs", "toast"] as const).map(
@@ -184,41 +159,34 @@ export function DesktopMotionSettings() {
               )
             )}
           </div>
-          <Field orientation="horizontal">
-            <div className="flex min-w-0 flex-col gap-1">
-              <FieldLabel htmlFor="desktop-ui-responses">
-                Interactive responses
-              </FieldLabel>
-              <FieldDescription>
-                Animate control press, toggle and focus feedback.
-              </FieldDescription>
-            </div>
-            <Switch
+          <Field>
+            <DesktopSwitcher
               id="desktop-ui-responses"
-              aria-label="Interactive motion responses"
+              label="Interactive responses"
+              ariaLabel="Interactive motion responses"
               checked={preferences.responses === "on"}
               onCheckedChange={(checked) =>
                 update({ responses: checked ? "on" : "none" })
               }
               disabled={!preferences.enabled}
             />
+            <FieldDescription>
+              Animate control press, toggle and focus feedback.
+            </FieldDescription>
           </Field>
-          <Field orientation="horizontal">
-            <div className="flex min-w-0 flex-col gap-1">
-              <FieldLabel htmlFor="desktop-ui-icons">Animated icons</FieldLabel>
-              <FieldDescription>
-                Play icon-specific moves when controls are pressed.
-              </FieldDescription>
-            </div>
-            <Switch
+          <Field>
+            <DesktopSwitcher
               id="desktop-ui-icons"
-              aria-label="Animated icons"
+              label="Animated icons"
               checked={preferences.icons}
               onCheckedChange={(icons) => update({ icons })}
               disabled={
                 !preferences.enabled || preferences.responses === "none"
               }
             />
+            <FieldDescription>
+              Play icon-specific moves when controls are pressed.
+            </FieldDescription>
           </Field>
           <p className="text-xs text-muted-foreground">
             Motion is shared by Standard and Canvas modes. Live logs, GPU
