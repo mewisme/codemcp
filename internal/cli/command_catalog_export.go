@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/commandcatalog"
+	"go.mewis.me/codemcp/internal/config"
 )
 
 // Presentation-only runnable commands are explicitly classified because they
@@ -30,6 +33,14 @@ func exportCommandCatalogFromRoot(root *cobra.Command) (commandcatalog.Manifest,
 	if root == nil {
 		return commandcatalog.Manifest{}, fmt.Errorf("cannot export nil Cobra root")
 	}
+	settings := make(map[string]config.FieldSpec)
+	for _, spec := range config.Settings() {
+		if _, exists := settings[spec.Key]; exists {
+			return commandcatalog.Manifest{}, fmt.Errorf("duplicate canonical config field %q", spec.Key)
+		}
+		settings[spec.Key] = spec
+	}
+	defaultConfig := config.Default()
 	commands := make([]commandcatalog.Command, 0, 350)
 	var walk func(*cobra.Command, string) error
 	walk = func(command *cobra.Command, parent string) error {
@@ -65,15 +76,66 @@ func exportCommandCatalogFromRoot(root *cobra.Command) (commandcatalog.Manifest,
 			if !ok {
 				return fmt.Errorf("unrecognized canonical capability for %q", path)
 			}
+			spec, found := capability.Lookup(operation)
+			if !found {
+				return fmt.Errorf("missing canonical capability for %q", path)
+			}
+			owner, owned := capability.CanonicalOwnerFor(operation)
+			if !owned || owner == "" {
+				return fmt.Errorf("missing canonical capability owner for %q (%s)", path, operation)
+			}
 			entry.Classification = commandcatalog.Operation
-			// More detailed operation/security/config joins belong to the
-			// canonical capability integration; ID is sufficient here.
-			entry.Operation = &commandcatalog.OperationRef{ID: operation}
+			entry.Operation = &commandcatalog.OperationRef{
+				ID: operation, CanonicalPath: capability.NormalizePath(spec.CLI.CanonicalPath),
+				AcceptedPath: capability.NormalizePath(spec.CLI.CanonicalPath) != capability.NormalizePath(path),
+				Owner:        owner, Kind: spec.Kind, Audience: spec.Audience,
+				Authorization: spec.Authorization, Risk: spec.Risk,
+				Confirmation: spec.Confirmation, Effects: spec.Effects,
+				MCPTools: append([]string(nil), spec.MCPTools...),
+			}
 		case canonicalNonOperationCommandRoles[path] != "":
 			entry.Classification = commandcatalog.Presentation
 			entry.PresentationRole = canonicalNonOperationCommandRoles[path]
 		default:
 			return fmt.Errorf("public runnable Cobra command %q has no canonical classification", path)
+		}
+		entry.SemanticTerms = catalogSemanticTerms(entry)
+		if command.Annotations != nil {
+			for _, key := range strings.Split(command.Annotations[scopedSettingsAnnotation], ",") {
+				key = strings.TrimSpace(key)
+				if key == "" {
+					continue
+				}
+				spec, exists := settings[key]
+				if !exists {
+					return fmt.Errorf("CLI command %q references unknown scoped setting %q", path, key)
+				}
+				if spec.InternalOnly {
+					return fmt.Errorf("CLI command %q references internal-only scoped setting %q", path, key)
+				}
+				sensitive := spec.Secret || spec.Sensitive || spec.Presentation == config.SettingPresentationMaskedPreview
+				value := commandcatalog.Value{
+					State:  commandcatalog.ValueUnknown,
+					Reason: "canonical configuration default is not statically available",
+				}
+				switch {
+				case sensitive:
+					value = commandcatalog.Value{State: commandcatalog.ValueRedacted, Reason: "credential or masked configuration default"}
+				case spec.Virtual || spec.Derived:
+					value = commandcatalog.Value{State: commandcatalog.ValueDynamic, Reason: "resource-scoped, virtual or derived configuration value"}
+				default:
+					if raw, err := config.RawValue(defaultConfig, key); err == nil {
+						value = commandcatalog.Value{State: commandcatalog.ValueKnown, Literal: raw}
+					}
+				}
+				entry.ScopedSettings = append(entry.ScopedSettings, commandcatalog.ScopedSetting{
+					Key: spec.Key, Scope: string(spec.Section), Kind: string(spec.Kind),
+					Owner: spec.ApplicationOwner, Domain: spec.Domain,
+					Options: append([]string(nil), spec.Options...), Readable: spec.Readable,
+					Writable: spec.Writable, Virtual: spec.Virtual, Derived: spec.Derived,
+					ValueRole: string(spec.ValueRole), Sensitive: sensitive, Default: value,
+				})
+			}
 		}
 		entry.Arguments, entry.Arity = catalogPositionalArguments(command)
 		if command.Args != nil {
@@ -98,6 +160,31 @@ func exportCommandCatalogFromRoot(root *cobra.Command) (commandcatalog.Manifest,
 	return commandcatalog.Seal(commandcatalog.Source{
 		Kind: "cobra", Path: "internal/cli/root.go:newRootCommand",
 	}, commands)
+}
+
+// catalogSemanticTerms indexes only words present in authoritative command
+// syntax/help and capability identity, never invented aliases or synonyms.
+func catalogSemanticTerms(command commandcatalog.Command) []string {
+	sources := []string{command.Path, command.Name, command.Short}
+	sources = append(sources, command.Aliases...)
+	if command.Operation != nil {
+		sources = append(sources, string(command.Operation.ID), command.Operation.CanonicalPath)
+	}
+	terms := make(map[string]struct{})
+	for _, source := range sources {
+		for _, term := range strings.FieldsFunc(strings.ToLower(source), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		}) {
+			if term != "" {
+				terms[term] = struct{}{}
+			}
+		}
+	}
+	result := make([]string, 0, len(terms))
+	for term := range terms {
+		result = append(result, term)
+	}
+	return result
 }
 
 // catalogPositionalArguments describes placeholders without pretending to

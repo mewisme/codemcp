@@ -136,10 +136,19 @@ type Constraint struct {
 }
 
 type ScopedSetting struct {
-	Key       string `json:"key"`
-	Scope     string `json:"scope,omitempty"`
-	Sensitive bool   `json:"sensitive,omitempty"`
-	Default   Value  `json:"default"`
+	Key       string   `json:"key"`
+	Scope     string   `json:"scope,omitempty"`
+	Kind      string   `json:"kind,omitempty"`
+	Owner     string   `json:"owner,omitempty"`
+	Domain    string   `json:"domain,omitempty"`
+	Options   []string `json:"options,omitempty"`
+	Readable  bool     `json:"readable,omitempty"`
+	Writable  bool     `json:"writable,omitempty"`
+	Virtual   bool     `json:"virtual,omitempty"`
+	Derived   bool     `json:"derived,omitempty"`
+	ValueRole string   `json:"value_role,omitempty"`
+	Sensitive bool     `json:"sensitive,omitempty"`
+	Default   Value    `json:"default"`
 }
 
 // OperationRef uses canonical capability types. The CLI path, operation ID,
@@ -169,6 +178,7 @@ type Command struct {
 	Short                 string          `json:"short,omitempty"`
 	Long                  string          `json:"long,omitempty"`
 	Examples              []string        `json:"examples,omitempty"`
+	SemanticTerms         []string        `json:"semantic_terms,omitempty"`
 	Classification        Classification  `json:"classification"`
 	Visibility            Visibility      `json:"visibility"`
 	Runnable              bool            `json:"runnable"`

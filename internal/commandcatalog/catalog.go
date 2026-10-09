@@ -72,6 +72,7 @@ func canonicalize(m Manifest) (Manifest, error) {
 		c := &result.Commands[i]
 		sort.Strings(c.Aliases)
 		// Examples are an ordered walkthrough, not a set.
+		sort.Strings(c.SemanticTerms)
 		sort.Slice(c.Flags, func(i, j int) bool {
 			if c.Flags[i].Name == c.Flags[j].Name {
 				return c.Flags[i].Scope < c.Flags[j].Scope
@@ -82,6 +83,9 @@ func canonicalize(m Manifest) (Manifest, error) {
 			sort.Strings(c.Flags[j].AllowedValues)
 		}
 		sort.Slice(c.ScopedSettings, func(i, j int) bool { return c.ScopedSettings[i].Key < c.ScopedSettings[j].Key })
+		for j := range c.ScopedSettings {
+			sort.Strings(c.ScopedSettings[j].Options)
+		}
 		for j := range c.Constraints {
 			sort.Strings(c.Constraints[j].Fields)
 			sort.Strings(c.Constraints[j].Values)
@@ -220,6 +224,9 @@ func validateManifest(m Manifest) error {
 		for _, setting := range c.ScopedSettings {
 			if setting.Key == "" {
 				return fmt.Errorf("CLI command %q has empty setting key", c.Path)
+			}
+			if setting.Scope == "" || setting.Kind == "" || setting.Owner == "" {
+				return fmt.Errorf("CLI command %q setting %q requires canonical section, kind and owner", c.Path, setting.Key)
 			}
 			if err := validateValue(setting.Default, setting.Sensitive); err != nil {
 				return fmt.Errorf("CLI command %q setting %q: %w", c.Path, setting.Key, err)

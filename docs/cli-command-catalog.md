@@ -58,11 +58,11 @@ records are independent copies of indexed data.
 
 | Contract | Contents |
 | --- | --- |
-| `Command` | Identity, canonical path, parent, alias tokens, help, examples, class, visibility, runnable status, deprecation and presentation role |
+| `Command` | Identity, canonical path, parent, alias tokens, help, examples, source-derived semantic terms, class, visibility, runnable status, deprecation and presentation role |
 | `Argument` / `Arity` | Indexed positional name, optional/variadic, known/unknown range and validator evidence |
 | `Flag` | Name, shorthand, pflag type, local/persistent/inherited scope and origin, required/hidden/deprecated/sensitive, default, allowed values and validation |
 | `Constraint` | Declarative required-together/mutual exclusion/implication/conditional restriction with validation evidence |
-| `ScopedSetting` | Canonical config key, scope, sensitive status, and safe default state |
+| `ScopedSetting` | Canonical config field key, section, kind, owner, domain, enum options, readable/writable, virtual/derived/value-role flags, sensitive state, and safe default |
 | `OperationRef` | Canonical `capability` ID, accepted path, owner, audience, kind, risk, authorization, confirmation, effects, MCP tool references |
 | `Validation` | `static`, `unknown`, or `requires_runtime_validation`, with mandatory reason for non-static cases |
 | `Value` | `known` literal, `unknown`, `dynamic`, or `redacted` with mandatory reason for nonliteral cases |
@@ -105,8 +105,44 @@ live Cobra tree.
 `internal/cli/command_catalog_export_test.go` compares generated JSON against
 the Cobra-derived manifest and verifies public-node parity, callback nonexecution
 and flag metadata. Unavailable semantic validators are explicitly unknown or
-require runtime validation. Risk, authorization and scoped-config enrichment
-remain owned by the existing capability/config registries.
+require runtime validation.
+
+## Canonical capability and scoped-config semantics
+
+Each runnable operation resolves its `cm.operation_id` against
+`capability.Lookup`. The exported record includes the authoritative canonical
+CLI path and whether this is an accepted alternate path, canonical owner,
+operation kind, audience, authorization, mutation risk, confirmation policy,
+semantic effects and declared MCP tool names. Declared MCP tools are not a
+list of *currently exposed* tools; effective MCP profile and tool
+authorization remain separate. Accepted command paths can map to the same
+operation ID (notably scoped settings backed by `config.set`). Namespace
+commands have no executable operation; `completion`, `config` and `tui`
+are explicitly classified as presentation commands.
+
+`cm.scoped_settings` annotations are joined to `config.Settings()` by
+canonical field key. The resulting `ScopedSetting` records are **config field
+metadata**, never pflags, command options or an alternate configuration
+registry. Field section, type, owner, domain, value role, enum options and
+read/write/virtual/derived attributes come from `config.FieldSpec`. Unknown
+keys and references to internal-only fields cause generation to fail.
+
+Safe, static defaults for ordinary fields use `config.Default()` and
+`config.RawValue` only; this never reads a user's configuration. Resource
+selectors and other virtual/derived fields explicitly report `dynamic`.
+Credentials and masked-preview fields report `redacted` with no literal.
+Defaults that cannot be obtained statically report `unknown`, not empty or
+false. Metadata does not assert the current user configuration, current
+credentials, or runtime readiness.
+
+Semantic search terms are deterministically derived from canonical CLI path,
+command name, authored short description, registered aliases and the
+canonical operation ID/path; this adds no synthetic aliases or replacement
+for existing `run_command` behavior.
+
+The exporter cross-checks these joins in tests against the capability,
+operation owner and config registries for every public command. No additional
+runtime mutation, capability or configuration authority is introduced.
 
 ## Consumer and rollout constraints
 

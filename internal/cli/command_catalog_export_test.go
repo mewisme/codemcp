@@ -15,6 +15,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/commandcatalog"
+	"go.mewis.me/codemcp/internal/config"
 )
 
 func TestCommandCatalogExportCoversCanonicalPublicTree(t *testing.T) {
@@ -248,6 +249,188 @@ func TestCommandCatalogUseHintsRemainUntrusted(t *testing.T) {
 		if arity.Min != testCase.min || arity.Max != testCase.max || arity.Validation.State != commandcatalog.ValidationUnknown {
 			t.Fatalf("use=%q: untrusted arity=%+v", testCase.use, arity)
 		}
+	}
+}
+
+func TestExportCommandCatalogCapabilitySecurityParity(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	manifest, err := ExportCommandCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var operations, namespaces, presentations, accepted int
+	for _, command := range manifest.Commands {
+		switch command.Classification {
+		case commandcatalog.Operation:
+			operations++
+			if command.Operation == nil {
+				t.Fatalf("missing operation for %q", command.Path)
+			}
+			got := command.Operation
+			spec, exists := capability.Lookup(got.ID)
+			if !exists {
+				t.Fatalf("missing canonical capability %q", got.ID)
+			}
+			owner, owned := capability.CanonicalOwnerFor(spec.ID)
+			if !owned || owner == "" {
+				t.Fatalf("operation %q has no canonical owner", got.ID)
+			}
+			canonicalPath := capability.NormalizePath(spec.CLI.CanonicalPath)
+			isAccepted := canonicalPath != capability.NormalizePath(command.Path)
+			if got.CanonicalPath != canonicalPath || got.AcceptedPath != isAccepted ||
+				got.Owner != owner || got.Kind != spec.Kind || got.Audience != spec.Audience ||
+				got.Authorization != spec.Authorization || got.Risk != spec.Risk ||
+				!reflect.DeepEqual(got.Confirmation, spec.Confirmation) ||
+				!reflect.DeepEqual(got.Effects, spec.Effects) ||
+				!reflect.DeepEqual(got.MCPTools, sortedAliases(spec.MCPTools)) {
+				t.Errorf("security/semantics mismatch for %q (%s): descriptor=%+v; canonical=%+v, owner=%q",
+					command.Path, got.ID, got, spec, owner)
+			}
+			if isAccepted {
+				accepted++
+			}
+		case commandcatalog.Presentation:
+			presentations++
+			if command.Operation != nil || command.PresentationRole != canonicalNonOperationCommandRoles[command.Path] {
+				t.Errorf("presentation %q owns an unintended capability or incorrect role", command.Path)
+			}
+		case commandcatalog.Namespace:
+			namespaces++
+			if command.Operation != nil || command.Runnable {
+				t.Errorf("namespace %q improperly claims an executable capability", command.Path)
+			}
+		default:
+			t.Fatalf("unclassified CLI record %q", command.Path)
+		}
+	}
+	if operations != 253 || namespaces != 75 || presentations != 3 || accepted == 0 {
+		t.Fatalf("classification coverage ops=%d namespaces=%d presentations=%d accepted=%d", operations, namespaces, presentations, accepted)
+	}
+}
+
+func TestExportCommandCatalogScopedConfigParity(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	manifest, err := ExportCommandCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := newRootCommand()
+	specs := make(map[string]config.FieldSpec)
+	for _, spec := range config.Settings() {
+		specs[spec.Key] = spec
+	}
+	var scopedCommands, sensitiveSettings, virtualSettings int
+	for _, command := range manifest.Commands {
+		cobraCommand := root
+		if command.Path != commandcatalog.RootPath {
+			cobraCommand = commandByRelativePath(root, command.Path)
+		}
+		if cobraCommand == nil {
+			t.Fatalf("missing Cobra node %q", command.Path)
+		}
+		expected := make(map[string]bool)
+		if cobraCommand.Annotations != nil {
+			for _, key := range strings.Split(cobraCommand.Annotations[scopedSettingsAnnotation], ",") {
+				if key = strings.TrimSpace(key); key != "" {
+					expected[key] = true
+				}
+			}
+		}
+		if len(expected) != len(command.ScopedSettings) {
+			t.Errorf("scoped settings mismatch at %q: annotation=%v export=%v", command.Path, expected, command.ScopedSettings)
+		}
+		if len(expected) != 0 {
+			scopedCommands++
+		}
+		for _, setting := range command.ScopedSettings {
+			spec, exists := specs[setting.Key]
+			if !exists || !expected[setting.Key] || spec.InternalOnly {
+				t.Fatalf("invalid or internal scoped setting %q for %q", setting.Key, command.Path)
+			}
+			sensitive := spec.Secret || spec.Sensitive || spec.Presentation == config.SettingPresentationMaskedPreview
+			if setting.Scope != string(spec.Section) || setting.Kind != string(spec.Kind) ||
+				setting.Owner != spec.ApplicationOwner || setting.Domain != spec.Domain ||
+				setting.Readable != spec.Readable || setting.Writable != spec.Writable ||
+				setting.Virtual != spec.Virtual || setting.Derived != spec.Derived ||
+				setting.ValueRole != string(spec.ValueRole) || setting.Sensitive != sensitive ||
+				!reflect.DeepEqual(setting.Options, sortedAliases(spec.Options)) {
+				t.Errorf("scoped setting %q metadata differs from canonical config: %+v vs %+v",
+					setting.Key, setting, spec)
+			}
+			switch {
+			case sensitive:
+				sensitiveSettings++
+				if setting.Default.State != commandcatalog.ValueRedacted || setting.Default.Literal != "" {
+					t.Errorf("sensitive default exposed for %q: %+v", setting.Key, setting.Default)
+				}
+			case spec.Virtual || spec.Derived:
+				virtualSettings++
+				if setting.Default.State != commandcatalog.ValueDynamic || setting.Default.Literal != "" {
+					t.Errorf("virtual default was claimed static for %q: %+v", setting.Key, setting.Default)
+				}
+			default:
+				raw, err := config.RawValue(config.Default(), spec.Key)
+				if err == nil && (setting.Default.State != commandcatalog.ValueKnown || setting.Default.Literal != raw) {
+					t.Errorf("static default mismatch for %q: %+v; raw=%q", setting.Key, setting.Default, raw)
+				}
+				if err != nil && setting.Default.State != commandcatalog.ValueUnknown {
+					t.Errorf("nonextractable default %q has false known state: %+v", setting.Key, setting.Default)
+				}
+			}
+		}
+	}
+	if scopedCommands == 0 || sensitiveSettings == 0 || virtualSettings == 0 {
+		t.Fatalf("insufficient scoped coverage: commands=%d sensitive=%d virtual=%d", scopedCommands, sensitiveSettings, virtualSettings)
+	}
+}
+
+func TestExportCommandCatalogSemanticTermsAreSourceDerived(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	manifest, err := ExportCommandCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range manifest.Commands {
+		want := catalogSemanticTerms(command)
+		sort.Strings(want)
+		if !reflect.DeepEqual(command.SemanticTerms, want) {
+			t.Fatalf("semantic tokens are not source-derived for %q: got %v, want %v", command.Path, command.SemanticTerms, want)
+		}
+	}
+	for _, path := range []string{"config set", "workspace show", "agent spawn", "upstream server add", "tunnel status"} {
+		command := manifest.Commands[0]
+		for _, item := range manifest.Commands {
+			if item.Path == path {
+				command = item
+				break
+			}
+		}
+		if command.Path != path || len(command.SemanticTerms) == 0 {
+			t.Fatalf("missing semantic search terms for %q", path)
+		}
+	}
+}
+
+func TestExportCommandCatalogRejectsUnknownAndInternalScopedSettings(t *testing.T) {
+	for _, key := range []string{"unknown.made_up_field", "http.mcp.auth.token_hash"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv("CM_CONFIG_DIR", t.TempDir())
+			root := &cobra.Command{Use: "cm"}
+			command := &cobra.Command{
+				Use:   "status",
+				Short: "Status",
+				RunE:  func(*cobra.Command, []string) error { return nil },
+				Annotations: map[string]string{
+					canonicalOperationAnnotation: string(capability.StatusOverview),
+					scopedSettingsAnnotation:     key,
+				},
+			}
+			root.AddCommand(command)
+			_, err := exportCommandCatalogFromRoot(root)
+			if err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("export accepted forbidden scoped config key %q: %v", key, err)
+			}
+		})
 	}
 }
 
