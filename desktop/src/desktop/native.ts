@@ -188,6 +188,19 @@ export interface DesktopOpenAIState {
   synchronized: boolean
 }
 
+export interface DesktopChatGPTStatus {
+  enabled: boolean
+  state: string
+  surface_provider?: "desktop" | "browser"
+  desktop_host_available: boolean
+  desktop_profile_ready: boolean
+  desktop_primary_attached: boolean
+  desktop_login_in_progress?: boolean
+  desktop_engine?: string
+  authenticated: boolean
+  reason?: string
+}
+
 export interface DesktopOperatorStream {
   events: Array<Record<string, unknown>>
   latest_sequence: number

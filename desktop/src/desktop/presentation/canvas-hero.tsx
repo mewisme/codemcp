@@ -494,9 +494,11 @@ export function DesktopCanvasShell({ children }: { children: ReactNode }) {
 export function DesktopCanvasPageEffect({
   children,
   className,
+  nativeSurface = false,
 }: {
   children: ReactNode
   className?: string
+  nativeSurface?: boolean
 }) {
   const {
     preferences,
@@ -517,6 +519,23 @@ export function DesktopCanvasPageEffect({
   const running = pageBound && active && renderer !== null && effect !== null
   const Effect = effect && renderer ? components[effect][renderer] : null
   const fallback = <ScrollArea className={className}>{children}</ScrollArea>
+  // Child WebView2 windows are placed in window coordinates, outside the DOM.
+  // A scrolling page (or a scroll-bound Canvas effect) moves DOM placeholders
+  // ahead of the native child IPC, exposing a stale underlay. Native routes
+  // must own a fixed, non-scrolling viewport instead.
+  if (nativeSurface) {
+    return (
+      <div
+        data-desktop-native-viewport
+        className={cn(
+          "relative flex min-h-0 flex-col overflow-hidden [&_[data-desktop-page-title]]:shrink-0",
+          className
+        )}
+      >
+        {children}
+      </div>
+    )
+  }
   if (!running || !Effect || !effect || !renderer) return fallback
 
   const under = (

@@ -445,6 +445,17 @@ impl Session {
         name: &str,
         payload: Option<Value>,
     ) -> Result<Option<Value>, ClientError> {
+        self.request_with_id_and_timeout(request_id, name, payload, REQUEST_TIMEOUT)
+            .await
+    }
+
+    async fn request_with_id_and_timeout(
+        &self,
+        request_id: &str,
+        name: &str,
+        payload: Option<Value>,
+        request_timeout: Duration,
+    ) -> Result<Option<Value>, ClientError> {
         super::contract::validate_id("request_id", request_id, "req", 8)?;
         if name.trim().is_empty() {
             return Err(ClientError::Protocol(
@@ -483,7 +494,7 @@ impl Session {
             return Err(ClientError::Disconnected);
         }
 
-        match timeout(REQUEST_TIMEOUT, receiver).await {
+        match timeout(request_timeout, receiver).await {
             Ok(Ok(response)) => response_payload(response),
             Ok(Err(_)) => Err(ClientError::Disconnected),
             Err(_) => {
@@ -964,6 +975,26 @@ impl DesktopProtocolClient {
             .clone()
             .ok_or(ClientError::Disconnected)?;
         session.request(name, payload).await
+    }
+
+    /// Only trusted native callers may grant an interactive operation a
+    /// longer deadline; ordinary Desktop requests continue using 30 seconds.
+    pub async fn request_with_timeout(
+        &self,
+        name: &str,
+        payload: Option<Value>,
+        request_timeout: Duration,
+    ) -> Result<Option<Value>, ClientError> {
+        let session = self
+            .current
+            .read()
+            .await
+            .clone()
+            .ok_or(ClientError::Disconnected)?;
+        let request_id = new_request_id();
+        session
+            .request_with_id_and_timeout(&request_id, name, payload, request_timeout)
+            .await
     }
 
     pub async fn request_with_id(

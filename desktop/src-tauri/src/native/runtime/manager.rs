@@ -387,11 +387,34 @@ impl RuntimeTargetManager {
         let Some(target_id) = selected.target_id.clone() else {
             return;
         };
+        // Periodic recovery must be cheap for a healthy Desktop connection.
+        // In WSL development, target inspection can invoke the Go toolchain.
+        {
+            let active = self.active.lock().await;
+            if active.as_ref().is_some_and(|active| {
+                !active.task.is_finished()
+                    && active.target.target_id == target_id
+                    && active.observer.snapshot().phase == ConnectionPhase::Connected
+            }) {
+                return;
+            }
+        }
         let Ok(target) = self.launcher.inspect(&selected.locator()).await else {
             return;
         };
         if target.target_id != target_id || target.state != RuntimeTargetState::Ready {
             return;
+        }
+        // The protocol client already retries a dropped control channel.
+        // Do not replace that in-flight session on every startup retry tick.
+        // A new run incarnation or a finished client must still be reattached.
+        {
+            let active = self.active.lock().await;
+            if active.as_ref().is_some_and(|active| {
+                !active.task.is_finished() && same_runtime_incarnation(&active.target, &target)
+            }) {
+                return;
+            }
         }
         if self.connected_target_result(&target).await.is_some() {
             return;
@@ -521,6 +544,17 @@ impl RuntimeTargetManager {
             }
             Value::Object(fields)
         };
+        // Login creates a primary native child WebView and waits for human
+        // interaction. Release the target switch lock so the frontend can
+        // read native surfaces and position/focus the login WebView.
+        if operation == "integration.chatgpt-web.login" {
+            drop(_guard);
+            return client
+                .request_with_timeout(operation, Some(payload), Duration::from_secs(11 * 60))
+                .await
+                .map_err(|error| error.to_string())
+                .map(|value| value.unwrap_or(Value::Null));
+        }
         client
             .request(operation, Some(payload))
             .await
@@ -871,15 +905,19 @@ impl RuntimeTargetManager {
     }
 }
 
+fn same_runtime_incarnation(current: &RuntimeTarget, inspected: &RuntimeTarget) -> bool {
+    current.target_id == inspected.target_id
+        && current.runtime_id == inspected.runtime_id
+        && current.run_id == inspected.run_id
+}
+
 fn matches_active_target(
     current: &RuntimeTarget,
     connection: &ConnectionSnapshot,
     inspected: &RuntimeTarget,
 ) -> bool {
     connection.phase == ConnectionPhase::Connected
-        && current.target_id == inspected.target_id
-        && current.runtime_id == inspected.runtime_id
-        && current.run_id == inspected.run_id
+        && same_runtime_incarnation(current, inspected)
         && connection.target_id.as_deref() == Some(inspected.target_id.as_str())
         && connection.runtime_id.as_deref() == Some(inspected.runtime_id.as_str())
         && connection.run_id.as_deref() == Some(inspected.run_id.as_str())
@@ -1095,11 +1133,14 @@ mod tests {
             ..ConnectionSnapshot::default()
         };
         assert!(matches_active_target(&current, &connection, &current));
+        assert!(same_runtime_incarnation(&current, &current));
         let mut replaced = current.clone();
         replaced.run_id = "run_fedcba9876543210".to_owned();
+        assert!(!same_runtime_incarnation(&current, &replaced));
         assert!(!matches_active_target(&current, &connection, &replaced));
         let mut disconnected = connection.clone();
         disconnected.phase = ConnectionPhase::Disconnected;
+        assert!(same_runtime_incarnation(&current, &current));
         assert!(!matches_active_target(&current, &disconnected, &current));
     }
 

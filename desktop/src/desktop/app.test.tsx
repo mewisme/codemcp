@@ -323,6 +323,12 @@ describe("DesktopApp setup gate", () => {
       expect(
         await screen.findByText("Native ChatGPT surface unavailable")
       ).toBeInTheDocument()
+      expect(
+        document.querySelector("[data-desktop-native-viewport]")
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole("region", { name: "OpenAI Workspace" })
+      ).toHaveClass("flex-1", "overflow-hidden")
     } finally {
       gpuProbe.mockRestore()
     }

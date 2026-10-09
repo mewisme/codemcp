@@ -259,7 +259,7 @@ impl TauriChildWebviewAdapter {
             }
         })?;
 
-        match receiver.recv_timeout(Duration::from_secs(5))? {
+        match receiver.recv_timeout(Duration::from_secs(20))? {
             Ok(payload) => Ok(payload),
             Err(error) => Err(io::Error::other(error).into()),
         }
@@ -357,13 +357,48 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
     }
 
     fn evaluate(&self, label: &str, script: &str) -> SurfaceResult<String> {
-        let webview = self.webview(label)?;
-        let (sender, receiver) = mpsc::sync_channel(1);
-        webview.eval_with_callback(script.to_owned(), move |value| {
-            let _ = sender.send(value);
-        })?;
-        Ok(receiver.recv_timeout(Duration::from_secs(5))?)
+        #[cfg(target_os = "windows")]
+        {
+            // ExecuteScript (and Tauri eval_with_callback) serializes a Promise
+            // before it resolves. Auth verification uses an async fetch and
+            // must await the result rather than receiving an empty object.
+            let response = self.call_devtools_method(
+                label,
+                "Runtime.evaluate",
+                &devtools_evaluation_parameters(script)?,
+            )?;
+            return parse_devtools_evaluation(&response);
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let webview = self.webview(label)?;
+            let (sender, receiver) = mpsc::sync_channel(1);
+            webview.eval_with_callback(script.to_owned(), move |value| {
+                let _ = sender.send(value);
+            })?;
+            Ok(receiver.recv_timeout(Duration::from_secs(5))?)
+        }
     }
+}
+
+fn devtools_evaluation_parameters(script: &str) -> SurfaceResult<String> {
+    Ok(serde_json::to_string(&json!({
+        "expression": script,
+        "awaitPromise": true,
+        "returnByValue": true,
+    }))?)
+}
+
+fn parse_devtools_evaluation(response: &str) -> SurfaceResult<String> {
+    let payload: Value = serde_json::from_str(response)?;
+    if payload.get("exceptionDetails").is_some() {
+        return Err(io::Error::other("native WebView JavaScript evaluation failed").into());
+    }
+    let value = payload
+        .get("result")
+        .and_then(|result| result.get("value"))
+        .ok_or_else(|| io::Error::other("native WebView JavaScript returned no value"))?;
+    Ok(serde_json::to_string(value)?)
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -1160,6 +1195,35 @@ mod tests {
     const RUNTIME_B: &str = "inst_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const PROFILE: &str = "profile_aaaaaaaaaaaaaaaa";
     const SURFACE: &str = "surface_aaaaaaaaaaaaaaaa";
+
+    #[test]
+    fn devtools_evaluation_decodes_awaited_json_and_rejects_unresolved_results() {
+        let parameters: Value =
+            serde_json::from_str(&devtools_evaluation_parameters("(async()=>42)()").unwrap())
+                .unwrap();
+        assert_eq!(parameters["expression"], "(async()=>42)()");
+        assert_eq!(parameters["awaitPromise"], true);
+        assert_eq!(parameters["returnByValue"], true);
+        let reply = r#"{"result":{"type":"object","value":{"origin_ok":true,"authenticated":true,"account":{"name":"User"}}}}"#;
+        let parsed = parse_devtools_evaluation(reply).expect("awaited result");
+        let value: Value = serde_json::from_str(&parsed).unwrap();
+        assert_eq!(value["origin_ok"], true);
+        assert_eq!(value["authenticated"], true);
+        assert_eq!(value["account"]["name"], "User");
+        assert_eq!(
+            parse_devtools_evaluation(r#"{"result":{"type":"boolean","value":false}}"#).unwrap(),
+            "false"
+        );
+        assert!(parse_devtools_evaluation(
+            r#"{"result":{"type":"object","description":"Promise"}}"#
+        )
+        .is_err());
+        assert!(parse_devtools_evaluation(
+            r#"{"exceptionDetails":{"text":"sensitive exception text"}}"#
+        )
+        .is_err());
+        assert!(parse_devtools_evaluation("not JSON").is_err());
+    }
 
     #[derive(Default)]
     struct FakeAdapterState {

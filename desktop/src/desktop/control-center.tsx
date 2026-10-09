@@ -363,7 +363,7 @@ function DesktopControlCenterShell({
         style={sidebarStyle}
         className={cn(
           "desktop-shell-sidebar h-full min-h-0 overflow-hidden bg-background",
-          preferences.mode === "canvas" && "bg-transparent desktop-canvas-mode"
+          preferences.mode === "canvas" && "desktop-canvas-mode bg-transparent"
         )}
       >
         <Sidebar
@@ -481,6 +481,7 @@ function DesktopControlCenterShell({
           />
 
           <DesktopCanvasPageEffect
+            nativeSurface={location.pathname === "/openai"}
             className={cn(
               "min-h-0 flex-1 bg-muted/25",
               preferences.mode === "canvas" && "bg-transparent"
@@ -489,7 +490,7 @@ function DesktopControlCenterShell({
             <div
               className={
                 location.pathname === "/openai"
-                  ? "mx-auto w-full p-3 sm:p-4"
+                  ? "mx-auto flex h-full min-h-0 w-full flex-col p-3 sm:p-4"
                   : "mx-auto w-full max-w-[92rem] p-4 sm:p-6 xl:px-8"
               }
             >

@@ -238,6 +238,43 @@ func TestPendingRequestBoundsCancellationTimeoutAndDisconnectCleanup(t *testing.
 	}
 }
 
+func TestInteractiveRequestTimeoutOverridePreservesRequestCancellation(t *testing.T) {
+	registry := newTestRegistry(t, RegistryOptions{RequestTimeout: 30 * time.Millisecond})
+	binding, credential := handshakeTestSession(t, registry)
+	control, err := registry.AttachChannel(binding, credential, ChannelControl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.Close()
+	id := RequestID("req_9999999999999999")
+	ctx, finish, err := registry.BeginRequestWithTimeout(t.Context(), binding, credential, id, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish()
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Until(deadline) < 4*time.Second {
+		t.Fatalf("interactive request deadline=%v, ok=%t", deadline, ok)
+	}
+	if err := registry.CancelRequest(binding, credential, id); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("interactive request ignored normal cancellation")
+	}
+	ordinary, ordinaryDone, err := registry.BeginRequest(t.Context(), binding, credential, RequestID("req_8888888888888888"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ordinaryDone()
+	ordinaryDeadline, ok := ordinary.Deadline()
+	if !ok || time.Until(ordinaryDeadline) > time.Second {
+		t.Fatalf("ordinary request no longer uses the short timeout: %v", ordinaryDeadline)
+	}
+}
+
 func TestReferenceClientPerformsBidirectionalExchange(t *testing.T) {
 	registry := newTestRegistry(t, RegistryOptions{})
 	var callbackName string

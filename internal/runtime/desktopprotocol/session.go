@@ -353,6 +353,14 @@ func (registry *Registry) Heartbeat(binding SessionBinding, credential string, r
 }
 
 func (registry *Registry) BeginRequest(ctx context.Context, binding SessionBinding, credential string, requestID RequestID) (context.Context, func(), error) {
+	return registry.BeginRequestWithTimeout(ctx, binding, credential, requestID, 0)
+}
+
+// BeginRequestWithTimeout keeps the regular request timeout unless the trusted
+// caller explicitly specifies a longer deadline for an interactive operation.
+// Authentication, pending-request limits, and disconnect cancellation remain
+// identical to ordinary requests.
+func (registry *Registry) BeginRequestWithTimeout(ctx context.Context, binding SessionBinding, credential string, requestID RequestID, requestTimeout time.Duration) (context.Context, func(), error) {
 	if registry == nil {
 		return nil, nil, validationError(ErrorUnavailable, "session_id", "desktop session registry is unavailable")
 	}
@@ -380,7 +388,10 @@ func (registry *Registry) BeginRequest(ctx context.Context, binding SessionBindi
 		registry.mu.Unlock()
 		return nil, nil, validationError(ErrorConflict, "request_id", "desktop request is already pending")
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, registry.options.RequestTimeout)
+	if requestTimeout <= 0 {
+		requestTimeout = registry.options.RequestTimeout
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	session.pending[requestID] = pendingRequest{cancel: cancel}
 	session.lastSeenAt = registry.now()
 	registry.mu.Unlock()

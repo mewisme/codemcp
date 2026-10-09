@@ -4,6 +4,8 @@ import {
   Bot,
   CircleDot,
   EyeOff,
+  GripVertical,
+  LogIn,
   PanelRightClose,
   PanelRightOpen,
   RefreshCw,
@@ -48,6 +50,7 @@ import {
   setDesktopSurfaceBounds,
   setDesktopSurfaceVisible,
   type DesktopOpenAIState,
+  type DesktopChatGPTStatus,
 } from "./native"
 import { projectOpenAIChildren } from "./openai-projection"
 import type { DesktopShellPhase } from "./runtime-shell"
@@ -122,11 +125,17 @@ function NativeSurfaceRegion({
   active,
   obscured,
   label,
+  emptyDescription,
+  resizePreview = false,
+  onNativeReady,
 }: {
   surfaceId?: string
   active: boolean
   obscured: boolean
   label: string
+  emptyDescription?: string
+  resizePreview?: boolean
+  onNativeReady?: (surfaceId: string) => void
 }) {
   const element = useRef<HTMLDivElement>(null)
 
@@ -134,44 +143,110 @@ function NativeSurfaceRegion({
     const node = element.current
     if (!surfaceId || !node || !active || obscured) return
     let cancelled = false
+    let frame = 0
+    let inFlight = false
+    let shown = false
+    let wantedVisible = false
+    type Bounds = { x: number; y: number; width: number; height: number }
+    let lastBounds: Bounds | null = null
+    let queuedBounds: Bounds | null = null
+
+    const flush = async () => {
+      if (inFlight || cancelled) return
+      inFlight = true
+      try {
+        // A wheel gesture or a layout transition can update the DOM multiple
+        // times before a Tauri command completes. Apply only the newest
+        // rectangle, in order, instead of racing stale native moves.
+        while (queuedBounds && !cancelled) {
+          const bounds = queuedBounds
+          queuedBounds = null
+          await setDesktopSurfaceBounds(surfaceId, bounds)
+        }
+        if (!cancelled && wantedVisible && !shown) {
+          await setDesktopSurfaceVisible(surfaceId, true)
+          shown = true
+          onNativeReady?.(surfaceId)
+        }
+      } catch {
+        // The runtime may detach between an active surface and a layout tick.
+      } finally {
+        inFlight = false
+        if (!cancelled && queuedBounds) void flush()
+      }
+    }
+
     const sync = () => {
       if (cancelled) return
       const rect = node.getBoundingClientRect()
-      if (rect.width < 1 || rect.height < 1) {
-        void setDesktopSurfaceVisible(surfaceId, false).catch(() => {})
+      const insideWindow =
+        rect.bottom > 0 &&
+        rect.right > 0 &&
+        rect.top < window.innerHeight &&
+        rect.left < window.innerWidth
+      if (rect.width < 1 || rect.height < 1 || !insideWindow) {
+        wantedVisible = false
+        // Re-entering the viewport must always reapply bounds before showing
+        // the native window, even if it returns to the same coordinates.
+        lastBounds = null
+        queuedBounds = null
+        if (shown) {
+          shown = false
+          void setDesktopSurfaceVisible(surfaceId, false).catch(() => {})
+        }
         return
       }
-      void setDesktopSurfaceBounds(surfaceId, {
+      wantedVisible = true
+      const bounds = {
         x: rect.left,
         y: rect.top,
         width: rect.width,
         height: rect.height,
-      })
-        .then(() => {
-          if (!cancelled) return setDesktopSurfaceVisible(surfaceId, true)
-        })
-        .catch(() => {})
+      }
+      if (
+        lastBounds?.x === bounds.x &&
+        lastBounds?.y === bounds.y &&
+        lastBounds?.width === bounds.width &&
+        lastBounds?.height === bounds.height
+      )
+        return
+      lastBounds = bounds
+      queuedBounds = bounds
+      void flush()
+    }
+    const watchLayout = () => {
+      sync()
+      frame = window.requestAnimationFrame(watchLayout)
     }
     const observer = new ResizeObserver(sync)
     observer.observe(node)
     window.addEventListener("resize", sync)
     window.addEventListener("scroll", sync, true)
     sync()
+    // ResizeObserver cannot see an element moving without changing size,
+    // e.g. when a status banner appears above the native surface. Inspect
+    // its rectangle per paint, but send IPC only if geometry has changed.
+    frame = window.requestAnimationFrame(watchLayout)
     return () => {
       cancelled = true
+      window.cancelAnimationFrame(frame)
       observer.disconnect()
       window.removeEventListener("resize", sync)
       window.removeEventListener("scroll", sync, true)
       void setDesktopSurfaceVisible(surfaceId, false).catch(() => {})
     }
-  }, [surfaceId, active, obscured])
+  }, [surfaceId, active, obscured, onNativeReady])
 
   return (
     <div
       ref={element}
       data-native-surface={surfaceId ?? "unattached"}
       aria-label={label}
-      className="relative min-h-0 flex-1 overflow-hidden rounded-lg border bg-background shadow-xs"
+      className={
+        surfaceId
+          ? "relative min-h-0 flex-1 overflow-hidden bg-transparent"
+          : "relative min-h-0 flex-1 overflow-hidden rounded-lg border bg-background shadow-xs"
+      }
     >
       {!surfaceId && (
         <Empty className="h-full min-h-[15rem] border-0">
@@ -181,11 +256,24 @@ function NativeSurfaceRegion({
             </EmptyMedia>
             <EmptyTitle>Native ChatGPT surface unavailable</EmptyTitle>
             <EmptyDescription>
-              Attach a supported Desktop runtime and complete ChatGPT setup.
-              Native surfaces are created by the Go runtime.
+              {emptyDescription ??
+                "Attach a supported Desktop runtime and complete ChatGPT setup. Native surfaces are created by the Go runtime."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
+      )}
+      {surfaceId && resizePreview && (
+        <div
+          aria-hidden="true"
+          data-native-resize-preview={surfaceId}
+          className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-lg border border-border/70 bg-card px-4 text-center text-muted-foreground"
+        >
+          <GripVertical className="size-5 opacity-60" />
+          <span className="max-w-full truncate text-sm font-medium text-foreground">
+            {label}
+          </span>
+          <span className="text-xs">Release to resize WebView</span>
+        </div>
       )}
     </div>
   )
@@ -220,8 +308,82 @@ function TargetOpenAIWorkspace({
   const [hidden, setHidden] = useState<string[]>([])
   const [cancelling, setCancelling] = useState("")
   const [actionError, setActionError] = useState("")
+  const [chatGPTStatus, setChatGPTStatus] =
+    useState<DesktopChatGPTStatus | null>(null)
+  const [statusError, setStatusError] = useState("")
+  const [signingIn, setSigningIn] = useState(false)
   const [contextOpen, setContextOpen] = useState(false)
-  const visibility = useRef<string[]>([])
+  const [resizePhase, setResizePhase] = useState<
+    "idle" | "dragging" | "settling"
+  >("idle")
+  const resizePhaseRef = useRef<"idle" | "dragging" | "settling">("idle")
+  const resizePendingRef = useRef(new Set<string>())
+  const resizeFrameRef = useRef<number | null>(null)
+  const resizeTimeoutRef = useRef<number | null>(null)
+  const loginInFlight = useRef(false)
+  const autoRestoreAttempted = useRef("")
+
+  useEffect(() => {
+    if (!connected || !targetId) return
+    let disposed = false
+    const checkStatus = async () => {
+      try {
+        const status =
+          await invokeDesktopRuntimeOperation<DesktopChatGPTStatus>(
+            "integration.chatgpt-web.status",
+            undefined,
+            false,
+            targetId,
+            data?.connection_generation,
+            data?.run_id
+          )
+        if (!disposed) {
+          setChatGPTStatus(status)
+          setStatusError("")
+        }
+      } catch (value) {
+        if (!disposed) {
+          setStatusError(value instanceof Error ? value.message : String(value))
+        }
+      }
+    }
+    void checkStatus()
+    const interval = window.setInterval(() => void checkStatus(), 5000)
+    return () => {
+      disposed = true
+      window.clearInterval(interval)
+    }
+  }, [connected, targetId, data?.connection_generation, data?.run_id])
+
+  const login = useCallback(async () => {
+    if (
+      !connected ||
+      !chatGPTStatus?.enabled ||
+      !chatGPTStatus.desktop_host_available ||
+      loginInFlight.current
+    )
+      return
+    loginInFlight.current = true
+    setSigningIn(true)
+    setActionError("")
+    try {
+      const status = await invokeDesktopRuntimeOperation<DesktopChatGPTStatus>(
+        "integration.chatgpt-web.login",
+        undefined,
+        false,
+        targetId,
+        data?.connection_generation,
+        data?.run_id
+      )
+      setChatGPTStatus(status)
+      refresh()
+    } catch (value) {
+      setActionError(value instanceof Error ? value.message : String(value))
+    } finally {
+      loginInFlight.current = false
+      setSigningIn(false)
+    }
+  }, [chatGPTStatus, connected, data, refresh, targetId])
 
   const children = useMemo(
     () =>
@@ -241,31 +403,129 @@ function TargetOpenAIWorkspace({
   )
   const fanoutVisible = children.length > 0 && !collapsed && connected
   const primaryId = primary?.surface_id
+  const verifiedSurfaceReady = Boolean(
+    chatGPTStatus?.desktop_profile_ready &&
+    (chatGPTStatus.desktop_primary_attached || primaryId)
+  )
+  useEffect(() => {
+    // The dedicated WebView2 data directory survives a Desktop reload, but
+    // the native primary surface does not. Reacquire and verify the persisted
+    // session once per bound runtime incarnation, without asking for login
+    // again. Do not race an in-progress login that already owns a surface.
+    const detached = !chatGPTStatus?.desktop_primary_attached && !primaryId
+    const orphanedLogin = Boolean(
+      chatGPTStatus?.desktop_primary_attached &&
+      !chatGPTStatus.desktop_profile_ready &&
+      chatGPTStatus.desktop_login_in_progress === false
+    )
+    if (
+      !connected ||
+      !data?.run_id ||
+      data.target_id !== targetId ||
+      !chatGPTStatus?.enabled ||
+      !chatGPTStatus.desktop_host_available ||
+      (!detached && !orphanedLogin) ||
+      loginInFlight.current
+    )
+      return
+    const attempt = `${targetId}/${data.connection_generation}/${data.run_id}`
+    if (autoRestoreAttempted.current === attempt) return
+    autoRestoreAttempted.current = attempt
+    void login()
+  }, [connected, data, chatGPTStatus, login, primaryId, targetId])
   const activeChildId =
     fanoutVisible && current?.live ? current.surfaceId : undefined
-  const visibleSurfaces = useMemo(
-    () =>
-      connected && !obscured && !contextOpen
-        ? [
-            ...(primaryId ? [primaryId] : []),
-            ...(activeChildId ? [activeChildId] : []),
-          ]
-        : [],
-    [connected, obscured, contextOpen, primaryId, activeChildId]
+  const finishNativeResize = useCallback(() => {
+    resizePhaseRef.current = "idle"
+    resizePendingRef.current.clear()
+    if (resizeFrameRef.current !== null) {
+      window.cancelAnimationFrame(resizeFrameRef.current)
+      resizeFrameRef.current = null
+    }
+    if (resizeTimeoutRef.current !== null) {
+      window.clearTimeout(resizeTimeoutRef.current)
+      resizeTimeoutRef.current = null
+    }
+    setResizePhase("idle")
+  }, [])
+
+  const nativeSurfaceReady = useCallback(
+    (surfaceId: string) => {
+      if (resizePhaseRef.current !== "settling") return
+      resizePendingRef.current.delete(surfaceId)
+      if (resizePendingRef.current.size === 0) finishNativeResize()
+    },
+    [finishNativeResize]
   )
 
+  const beginResize = useCallback(() => {
+    if (resizePhaseRef.current !== "idle") return
+    resizePhaseRef.current = "dragging"
+    setResizePhase("dragging")
+  }, [])
+
+  const endResize = useCallback(() => {
+    if (resizePhaseRef.current !== "dragging") return
+    resizePhaseRef.current = "settling"
+    resizePendingRef.current = new Set(
+      [primaryId, activeChildId].filter((id): id is string => Boolean(id))
+    )
+    if (
+      !connected ||
+      obscured ||
+      contextOpen ||
+      resizePendingRef.current.size === 0
+    ) {
+      finishNativeResize()
+      return
+    }
+    // Let react-resizable-panels commit the final layout before reattaching
+    // the native children. DOM previews remain in place until both native
+    // bounds and visibility commands acknowledge completion.
+    resizeFrameRef.current = window.requestAnimationFrame(() => {
+      resizeFrameRef.current = null
+      setResizePhase("settling")
+      // Host detachment or a failed IPC must never leave previews stuck.
+      resizeTimeoutRef.current = window.setTimeout(finishNativeResize, 2000)
+    })
+  }, [
+    activeChildId,
+    connected,
+    contextOpen,
+    finishNativeResize,
+    obscured,
+    primaryId,
+  ])
+
   useEffect(() => {
-    const previous = visibility.current
-    visibility.current = visibleSurfaces
-    for (const id of previous) {
-      if (!visibleSurfaces.includes(id))
-        void setDesktopSurfaceVisible(id, false).catch(() => {})
-    }
+    if (resizePhase !== "dragging") return
+    window.addEventListener("pointerup", endResize)
+    window.addEventListener("pointercancel", endResize)
+    window.addEventListener("blur", endResize)
     return () => {
-      for (const id of visibleSurfaces)
-        void setDesktopSurfaceVisible(id, false).catch(() => {})
+      window.removeEventListener("pointerup", endResize)
+      window.removeEventListener("pointercancel", endResize)
+      window.removeEventListener("blur", endResize)
     }
-  }, [visibleSurfaces])
+  }, [endResize, resizePhase])
+
+  useEffect(() => {
+    if (
+      resizePhaseRef.current !== "idle" &&
+      (!fanoutVisible || !connected || obscured || contextOpen)
+    )
+      finishNativeResize()
+  }, [connected, contextOpen, fanoutVisible, finishNativeResize, obscured])
+
+  useEffect(
+    () => () => {
+      if (resizeFrameRef.current !== null)
+        window.cancelAnimationFrame(resizeFrameRef.current)
+      if (resizeTimeoutRef.current !== null)
+        window.clearTimeout(resizeTimeoutRef.current)
+    },
+    []
+  )
 
   const cancelAgent = useCallback(
     async (agentId: string) => {
@@ -304,9 +564,44 @@ function TargetOpenAIWorkspace({
   return (
     <section
       aria-label="OpenAI Workspace"
-      className="flex h-[calc(100svh-8.5rem)] min-h-[26rem] flex-col gap-3"
+      className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
     >
       <DesktopPageHeaderActions>
+        {connected &&
+          chatGPTStatus?.desktop_host_available &&
+          chatGPTStatus.enabled &&
+          !chatGPTStatus.desktop_primary_attached &&
+          !primaryId && (
+            <Button
+              size="sm"
+              variant={
+                chatGPTStatus.desktop_profile_ready ? "outline" : "default"
+              }
+              disabled={signingIn}
+              onClick={() => void login()}
+            >
+              {signingIn ? <RefreshCw className="animate-spin" /> : <LogIn />}
+              {signingIn
+                ? chatGPTStatus.desktop_profile_ready
+                  ? "Restoring ChatGPT session"
+                  : "Checking ChatGPT sign-in"
+                : chatGPTStatus.desktop_profile_ready
+                  ? "Reopen ChatGPT"
+                  : "Sign in to ChatGPT"}
+            </Button>
+          )}
+        {connected && verifiedSurfaceReady && (
+          <Badge variant="secondary" className="hidden lg:inline-flex">
+            ChatGPT connected
+          </Badge>
+        )}
+        {connected &&
+          chatGPTStatus?.desktop_primary_attached &&
+          !chatGPTStatus.desktop_profile_ready && (
+            <Badge variant="outline" className="hidden lg:inline-flex">
+              Verifying ChatGPT session
+            </Badge>
+          )}
         <Badge
           variant={primary ? "secondary" : "outline"}
           className="hidden lg:inline-flex"
@@ -366,6 +661,32 @@ function TargetOpenAIWorkspace({
           </AlertDescription>
         </Alert>
       )}
+      {connected &&
+        (signingIn ||
+          (chatGPTStatus?.desktop_primary_attached &&
+            !chatGPTStatus.desktop_profile_ready)) && (
+          <Alert>
+            <AlertDescription>
+              Complete sign-in in the primary Desktop WebView if prompted.
+              CodeMCP checks the ChatGPT session automatically and saves the
+              verified profile when authentication succeeds.
+            </AlertDescription>
+          </Alert>
+        )}
+      {connected && chatGPTStatus && !chatGPTStatus.desktop_host_available && (
+        <Alert>
+          <AlertDescription>
+            A Desktop ChatGPT WebView host is not connected to this runtime.
+            Attach the Windows Desktop client to the selected runtime to sign in
+            here.
+          </AlertDescription>
+        </Alert>
+      )}
+      {connected && statusError && (
+        <Alert variant="destructive">
+          <AlertDescription>{statusError}</AlertDescription>
+        </Alert>
+      )}
       {(error || actionError || (data && !data.synchronized)) && (
         <Alert variant={error || actionError ? "destructive" : "default"}>
           <AlertDescription>
@@ -386,6 +707,7 @@ function TargetOpenAIWorkspace({
             onLayoutChanged={(_layout, meta) => {
               if (meta.isUserInteraction && meta.requestedLayout)
                 onPanelsChange(meta.requestedLayout)
+              if (meta.isUserInteraction) endResize()
             }}
           >
             <ResizablePanel
@@ -407,11 +729,31 @@ function TargetOpenAIWorkspace({
                   surfaceId={primary?.surface_id}
                   label="Primary ChatGPT surface"
                   active={connected}
-                  obscured={obscured || contextOpen}
+                  obscured={
+                    obscured || contextOpen || resizePhase === "dragging"
+                  }
+                  resizePreview={resizePhase !== "idle"}
+                  onNativeReady={nativeSurfaceReady}
+                  emptyDescription={
+                    chatGPTStatus?.desktop_host_available
+                      ? chatGPTStatus.desktop_profile_ready
+                        ? chatGPTStatus.desktop_primary_attached
+                          ? "Connecting the authenticated Desktop WebView to this workspace."
+                          : "Select Reopen ChatGPT above to restore the authenticated Desktop session."
+                        : "Select Sign in to ChatGPT above to open this WebView and log in using its private Desktop profile."
+                      : undefined
+                  }
                 />
               </div>
             </ResizablePanel>
-            <ResizableHandle withHandle />
+            <ResizableHandle
+              withHandle
+              onPointerDownCapture={(event) => {
+                if (event.button === 0) beginResize()
+              }}
+              onPointerUpCapture={endResize}
+              onPointerCancelCapture={endResize}
+            />
             <ResizablePanel
               id="fanout"
               defaultSize="35%"
@@ -504,7 +846,11 @@ function TargetOpenAIWorkspace({
                     surfaceId={current.surfaceId}
                     label={"Managed agent " + current.agent.id + " surface"}
                     active={connected}
-                    obscured={obscured || contextOpen}
+                    obscured={
+                      obscured || contextOpen || resizePhase === "dragging"
+                    }
+                    resizePreview={resizePhase !== "idle"}
+                    onNativeReady={nativeSurfaceReady}
                   />
                 ) : (
                   <Empty className="min-h-0 flex-1 border">
@@ -555,6 +901,15 @@ function TargetOpenAIWorkspace({
               label="Primary ChatGPT surface"
               active={connected}
               obscured={obscured || contextOpen}
+              emptyDescription={
+                chatGPTStatus?.desktop_host_available
+                  ? chatGPTStatus.desktop_profile_ready
+                    ? chatGPTStatus.desktop_primary_attached
+                      ? "Connecting the authenticated Desktop WebView to this workspace."
+                      : "Select Reopen ChatGPT above to restore the authenticated Desktop session."
+                    : "Select Sign in to ChatGPT above to open this WebView and log in using its private Desktop profile."
+                  : undefined
+              }
             />
           </div>
         )}

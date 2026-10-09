@@ -1390,6 +1390,12 @@ func TestChatGPTWebDesktopLoginUsesPrimarySurfaceAndDoesNotPersistNativeAuthMark
 		Available: true, Engine: "webview2", ProfileID: "profile_0123456789abcdef", Ready: false, Capacity: 4,
 	})
 	service.SetDesktopRuntime(desktop)
+	service.desktopLoginInProgress.Store(true)
+	pending, pendingErr := service.Status(t.Context())
+	if pendingErr != nil || !pending.DesktopLoginInProgress || pending.DesktopProfileReady {
+		t.Fatalf("pending Desktop login status=%#v err=%v", pending, pendingErr)
+	}
+	service.desktopLoginInProgress.Store(false)
 
 	status, err := service.Login(t.Context())
 	if err != nil {
@@ -1407,6 +1413,55 @@ func TestChatGPTWebDesktopLoginUsesPrimarySurfaceAndDoesNotPersistNativeAuthMark
 	}
 	if _, exists, err := chatgptweb.LoadAuthMarker(root); err != nil || exists {
 		t.Fatalf("native auth marker exists=%v err=%v", exists, err)
+	}
+	after, afterErr := service.Status(t.Context())
+	if afterErr != nil || after.DesktopLoginInProgress {
+		t.Fatalf("completed Desktop login still marked in progress: %#v err=%v", after, afterErr)
+	}
+}
+
+func TestChatGPTWebDesktopLoginAcceptsServerAuthenticatedWorkPage(t *testing.T) {
+	root := t.TempDir()
+	cfg := applicationChatGPTWebConfig()
+	service := NewChatGPTWebService()
+	service.Root = func() string { return root }
+	service.LoadConfig = func() (config.Config, error) { return cfg, nil }
+	service.Detect = func(context.Context, browser.Options) browser.Capability {
+		return browser.Capability{State: browser.StateUnavailable, Enabled: true, Reason: "native browser absent"}
+	}
+	// OAuth may return to the ChatGPT Work/Home interface even after opening
+	// the Temporary Chat URL. Session authentication is independent of mode.
+	service.Probe = &sequenceAuthProbe{evidence: []chatgptweb.AuthEvidence{{
+		OriginOK: true, Authenticated: true, Composer: false, TemporaryChat: false,
+	}}}
+	service.LoginTimeout = 50 * time.Millisecond
+	service.PollInterval = time.Millisecond
+	desktop := newFakeDesktopChatGPTRuntime(chatgptweb.DesktopProfileStatus{
+		Available: true, Engine: "webview2", ProfileID: "profile_0123456789abcdef", Capacity: 4,
+	})
+	service.SetDesktopRuntime(desktop)
+	status, err := service.Login(t.Context())
+	if err != nil || !status.Authenticated || !status.DesktopProfileReady {
+		t.Fatalf("server-authenticated Work page login status=%#v err=%v", status, err)
+	}
+	if navigations := desktop.primary.navigationSnapshot(); len(navigations) != 1 {
+		t.Fatalf("work page login repeatedly navigated back to Temporary Chat: %v", navigations)
+	}
+	_, verified, _ := desktop.calls()
+	if len(verified) != 1 || !verified[0] {
+		t.Fatalf("verified=%v", verified)
+	}
+}
+
+func TestChatGPTWebDesktopLoginRejectsComposerWithoutServerSession(t *testing.T) {
+	service := NewChatGPTWebService()
+	service.Probe = &sequenceAuthProbe{evidence: []chatgptweb.AuthEvidence{{
+		OriginOK: true, Composer: true, Authenticated: false,
+	}}}
+	service.PollInterval = time.Millisecond
+	_, err := service.waitForDesktopLoginAuth(t.Context(), newFakeChatGPTBrowserTab(), 5*time.Millisecond)
+	if err == nil {
+		t.Fatal("composer without a server-authenticated ChatGPT session was accepted")
 	}
 }
 

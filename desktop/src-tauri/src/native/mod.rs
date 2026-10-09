@@ -294,7 +294,15 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     let close_app = app.handle().clone();
     window.on_window_event(move |event| lifecycle::handle_window_event(event, &close_app));
     tauri::async_runtime::spawn(async move {
-        runtime_targets.attach_selected().await;
+        // The Go runtime may still be starting when the Desktop window opens.
+        // Retry attachment to the selected target instead of permanently
+        // losing WebSurface hosting after a single failed startup inspect.
+        let mut retry = tokio::time::interval(std::time::Duration::from_secs(5));
+        retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            retry.tick().await;
+            runtime_targets.attach_selected().await;
+        }
     });
 
     if probe_enabled {

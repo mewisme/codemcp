@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	managedagent "go.mewis.me/codemcp/internal/agent"
@@ -24,25 +25,26 @@ const (
 )
 
 type ChatGPTWebStatus struct {
-	Enabled              bool                    `json:"enabled"`
-	State                chatgptweb.State        `json:"state"`
-	SurfaceProvider      string                  `json:"surface_provider,omitempty"`
-	BrowserState         BrowserIntegrationState `json:"browser_state"`
-	BrowserFamily        browser.Family          `json:"browser_family,omitempty"`
-	BrowserTransport     browser.Transport       `json:"browser_transport,omitempty"`
-	DesktopHostAvailable bool                    `json:"desktop_host_available"`
-	DesktopEngine        string                  `json:"desktop_engine,omitempty"`
-	DesktopProfileID     string                  `json:"desktop_profile_id,omitempty"`
-	DesktopProfileReady  bool                    `json:"desktop_profile_ready"`
-	DesktopCapacity      int                     `json:"desktop_capacity,omitempty"`
-	DesktopPrimary       bool                    `json:"desktop_primary_attached"`
-	Authenticated        bool                    `json:"authenticated"`
-	ConnectorName        string                  `json:"connector_name"`
-	ConnectorAvailable   bool                    `json:"connector_available"`
-	MaxAgents            int                     `json:"max_agents"`
-	RuntimePending       bool                    `json:"runtime_pending"`
-	Reason               string                  `json:"reason,omitempty"`
-	loginAccount         *chatgptweb.AccountSummary
+	Enabled                bool                    `json:"enabled"`
+	State                  chatgptweb.State        `json:"state"`
+	SurfaceProvider        string                  `json:"surface_provider,omitempty"`
+	BrowserState           BrowserIntegrationState `json:"browser_state"`
+	BrowserFamily          browser.Family          `json:"browser_family,omitempty"`
+	BrowserTransport       browser.Transport       `json:"browser_transport,omitempty"`
+	DesktopHostAvailable   bool                    `json:"desktop_host_available"`
+	DesktopEngine          string                  `json:"desktop_engine,omitempty"`
+	DesktopProfileID       string                  `json:"desktop_profile_id,omitempty"`
+	DesktopProfileReady    bool                    `json:"desktop_profile_ready"`
+	DesktopCapacity        int                     `json:"desktop_capacity,omitempty"`
+	DesktopPrimary         bool                    `json:"desktop_primary_attached"`
+	DesktopLoginInProgress bool                    `json:"desktop_login_in_progress"`
+	Authenticated          bool                    `json:"authenticated"`
+	ConnectorName          string                  `json:"connector_name"`
+	ConnectorAvailable     bool                    `json:"connector_available"`
+	MaxAgents              int                     `json:"max_agents"`
+	RuntimePending         bool                    `json:"runtime_pending"`
+	Reason                 string                  `json:"reason,omitempty"`
+	loginAccount           *chatgptweb.AccountSummary
 }
 
 func (status ChatGPTWebStatus) LoginAccount() (chatgptweb.AccountSummary, bool) {
@@ -269,8 +271,9 @@ func RegisterChatGPTWebAgentBackend(manager *managedagent.Manager, service *Chat
 }
 
 type ChatGPTWebService struct {
-	browserMu sync.Mutex
-	desktopMu sync.RWMutex
+	browserMu              sync.Mutex
+	desktopMu              sync.RWMutex
+	desktopLoginInProgress atomic.Bool
 
 	LoadConfig     func() (config.Config, error)
 	Root           func() string
@@ -360,6 +363,7 @@ func (service *ChatGPTWebService) statusFromCapability(browserLocked bool, cfg c
 	status.DesktopProfileReady = desktop.Ready
 	status.DesktopCapacity = desktop.Capacity
 	status.DesktopPrimary = desktop.PrimaryAttached
+	status.DesktopLoginInProgress = service.desktopLoginInProgress.Load()
 	if desktop.Available && desktop.Ready {
 		status.SurfaceProvider = chatgptweb.SurfaceProviderDesktop
 		status.Authenticated = true
@@ -482,6 +486,8 @@ func (service *ChatGPTWebService) Login(ctx context.Context) (ChatGPTWebStatus, 
 		return ChatGPTWebStatus{}, errors.New("ChatGPT Web integration is disabled")
 	}
 	if desktop := service.desktopProfile(); desktop.Available {
+		service.desktopLoginInProgress.Store(true)
+		defer service.desktopLoginInProgress.Store(false)
 		return service.loginDesktopLocked(ctx, cfg, capability)
 	}
 	if service.RunInteractive == nil {
@@ -612,7 +618,7 @@ func (service *ChatGPTWebService) loginDesktopLocked(ctx context.Context, cfg co
 	span.End()
 
 	verifySpan := tracepkg.Start(ctx, "CHATGPT", "chatgpt.auth.desktop.verify", "Verifying Desktop ChatGPT authentication")
-	evidence, err := service.waitForAuth(ctx, tab, service.loginTimeout())
+	evidence, err := service.waitForDesktopLoginAuth(ctx, tab, service.loginTimeout())
 	if err != nil {
 		verifySpan.Fail(err)
 		_ = runtime.VerifyLogin(context.Background(), false)
@@ -930,6 +936,18 @@ func (service *ChatGPTWebService) browserRuntime(capability browser.Capability, 
 }
 
 func (service *ChatGPTWebService) waitForAuth(ctx context.Context, tab browser.BrowserTab, timeout time.Duration) (chatgptweb.AuthEvidence, error) {
+	return service.waitForAuthEvidence(ctx, tab, timeout, true)
+}
+
+// Desktop login validates the server session in its persistent WebView profile.
+// Requiring Temporary Chat here would reject a signed-in user who lands on
+// ChatGPT's Home/Work page after an OAuth redirect. The managed-agent driver
+// still enforces Temporary Chat when it starts an actual agent turn.
+func (service *ChatGPTWebService) waitForDesktopLoginAuth(ctx context.Context, tab browser.BrowserTab, timeout time.Duration) (chatgptweb.AuthEvidence, error) {
+	return service.waitForAuthEvidence(ctx, tab, timeout, false)
+}
+
+func (service *ChatGPTWebService) waitForAuthEvidence(ctx context.Context, tab browser.BrowserTab, timeout time.Duration, requireTemporaryChat bool) (chatgptweb.AuthEvidence, error) {
 	if service == nil || service.Probe == nil {
 		return chatgptweb.AuthEvidence{}, errors.New("ChatGPT Web authentication probe is unavailable")
 	}
@@ -952,10 +970,14 @@ func (service *ChatGPTWebService) waitForAuth(ctx context.Context, tab browser.B
 		evidence, err := service.Probe.Probe(probeCtx, tab)
 		if err == nil {
 			last = evidence
-			if evidence.Ready() {
+			// The Desktop profile is authenticated once ChatGPT's own session
+			// endpoint confirms an active account. Composer/Temporary Chat are
+			// execution requirements, not login requirements (the user may be
+			// on Home, Work, or an OAuth landing page after signing in).
+			if evidence.Ready() || (!requireTemporaryChat && evidence.OriginOK && evidence.Authenticated) {
 				return evidence, nil
 			}
-			if evidence.OriginOK && evidence.Authenticated && !evidence.TemporaryChat {
+			if requireTemporaryChat && evidence.OriginOK && evidence.Authenticated && !evidence.TemporaryChat {
 				if navErr := tab.Navigate(probeCtx, chatgptweb.TemporaryChatURL); navErr != nil {
 					return last, navErr
 				}

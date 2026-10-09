@@ -417,7 +417,14 @@ func (server *Server) serveControl(conn io.ReadWriteCloser, binding desktopproto
 				return
 			}
 		case desktopprotocol.KindRequest:
-			requestCtx, finish, err := server.registry.BeginRequest(ctx, binding, credential, frame.Envelope.RequestID)
+			// Interactive ChatGPT sign-in is allowed to remain pending while the
+			// user authenticates inside the Desktop WebView. Other operations
+			// retain the regular short protocol request deadline.
+			requestTimeout := time.Duration(0)
+			if frame.Envelope.Name == "integration.chatgpt-web.login" {
+				requestTimeout = 11 * time.Minute
+			}
+			requestCtx, finish, err := server.registry.BeginRequestWithTimeout(ctx, binding, credential, frame.Envelope.RequestID, requestTimeout)
 			if err != nil {
 				if writer.Write(wireFrame{Envelope: responseEnvelope(binding, frame.Envelope.RequestID, protocolErrorFromDesktopProtocol(err), nil)}) != nil {
 					return

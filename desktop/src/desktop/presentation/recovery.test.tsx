@@ -323,6 +323,42 @@ describe("Canvas renderer recovery", () => {
     )
   })
 
+  it("pins native WebView2 routes to the non-scrolling viewport instead of a Canvas scroll effect", () => {
+    window.localStorage.setItem(
+      PRESENTATION_STORAGE_KEY,
+      JSON.stringify({
+        mode: "canvas",
+        renderer: "webgl",
+        effect: "particle-scroll",
+      })
+    )
+    render(
+      <DesktopPresentationProvider>
+        <DesktopCanvasShell>
+          <DesktopCanvasPageEffect nativeSurface className="flex-1">
+            <DesktopPageTitle
+              title="OpenAI Workspace"
+              subtitle="Native session"
+            />
+            <div data-testid="native-surface-anchor">Native placeholder</div>
+          </DesktopCanvasPageEffect>
+        </DesktopCanvasShell>
+      </DesktopPresentationProvider>
+    )
+    const viewport = document.querySelector("[data-desktop-native-viewport]")
+    expect(viewport).toHaveClass("overflow-hidden", "flex", "flex-col")
+    expect(viewport).toContainElement(
+      screen.getByTestId("native-surface-anchor")
+    )
+    expect(viewport?.querySelector('[data-slot="scroll-area"]')).toBeNull()
+    expect(
+      screen.queryByTestId("particle-scroll-page-effect")
+    ).not.toBeInTheDocument()
+    expect(
+      viewport?.querySelector("[data-desktop-page-title]")
+    ).toBeInTheDocument()
+  })
+
   it.each(["ripple", "glitch", "retro-dither", "canvas", "glyph-rain"])(
     "renders %s at the screen level without synthetic artwork in the title",
     async (effect) => {
