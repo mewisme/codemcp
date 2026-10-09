@@ -4,7 +4,11 @@ pub mod protocol;
 use tauri_plugin_notification::NotificationExt;
 
 #[tauri::command]
-fn desktop_notify_approval(app: tauri::AppHandle, tool: String, workspace: String) -> Result<(), String> {
+fn desktop_notify_approval(
+    app: tauri::AppHandle,
+    tool: String,
+    workspace: String,
+) -> Result<(), String> {
     // Do not expose commands or arguments in OS notifications.
     let tool = tool.chars().take(120).collect::<String>();
     let workspace = workspace.chars().take(100).collect::<String>();
@@ -38,6 +42,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             desktop_notify_approval,
             native::desktop_host_platform,
+            native::overlay::desktop_overlay_host_status,
+            native::overlay::desktop_overlay_host_prepare,
+            native::overlay::desktop_overlay_host_dispose,
             native::lifecycle::desktop_quit,
             native::lifecycle::desktop_show,
             native::lifecycle::desktop_hide,

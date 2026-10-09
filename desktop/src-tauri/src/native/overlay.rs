@@ -1,0 +1,199 @@
+//! Launcher-owned native overlay host. Geometry and interactive routing stay
+//! disabled until their native contracts are independently validated.
+//! No remote WebView is allowed to address this host through Tauri capabilities.
+
+use serde::Serialize;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex, OnceLock,
+};
+use tauri::{AppHandle, Manager};
+
+#[cfg(target_os = "windows")]
+use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+pub const OVERLAY_WINDOW: &str = "native-overlay";
+#[cfg(any(test, target_os = "windows"))]
+pub const OVERLAY_WEBVIEW: &str = OVERLAY_WINDOW;
+
+fn host_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+static DISPOSAL_PENDING: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayHostAvailability {
+    Unsupported,
+    Available,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OverlayHostStatus {
+    pub availability: OverlayHostAvailability,
+    pub prepared: bool,
+}
+
+pub fn status(app: &AppHandle) -> OverlayHostStatus {
+    OverlayHostStatus {
+        availability: availability(),
+        prepared: app.get_window(OVERLAY_WINDOW).is_some()
+            && !DISPOSAL_PENDING.load(Ordering::Acquire),
+    }
+}
+
+pub fn availability() -> OverlayHostAvailability {
+    if cfg!(target_os = "windows") {
+        OverlayHostAvailability::Available
+    } else {
+        OverlayHostAvailability::Unsupported
+    }
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn is_trusted_overlay_url(url: &tauri::Url, dev_origin: Option<&tauri::Url>) -> bool {
+    url.path() == "/overlay.html"
+        && ((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+            || (url.scheme() == "http" && url.host_str() == Some("tauri.localhost"))
+            || (cfg!(debug_assertions)
+                && dev_origin.is_some_and(|dev| url.origin() == dev.origin())))
+}
+
+/// Prepare one initially-hidden, parent-owned native surface. The UI is only
+/// bundled local HTML, with no remote navigation or Tauri command capability.
+/// The host stays hidden until geometry and input routing can safely expose it.
+#[cfg(target_os = "windows")]
+pub fn prepare(app: &AppHandle) -> Result<OverlayHostStatus, String> {
+    let _guard = host_lock()
+        .lock()
+        .map_err(|_| "native overlay host lock poisoned")?;
+    // Window::destroy dispatches to the Tauri event loop; it may remain
+    // registered until the loop processes Destroyed. Never return a doomed
+    // window as prepared or create a replacement with the same label yet.
+    if DISPOSAL_PENDING.load(Ordering::Acquire) && app.get_window(OVERLAY_WINDOW).is_some() {
+        return Err("native overlay disposal is still in progress".into());
+    }
+    DISPOSAL_PENDING.store(false, Ordering::Release);
+    if app.get_window(OVERLAY_WINDOW).is_some() {
+        return Ok(status(app));
+    }
+    let main = app.get_window("main").ok_or("main window unavailable")?;
+    let dev_origin = app.config().build.dev_url.clone();
+    let data_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("webviews")
+        .join("native-overlay");
+    let builder =
+        WebviewWindowBuilder::new(app, OVERLAY_WINDOW, WebviewUrl::App("overlay.html".into()))
+            .data_directory(data_dir)
+            .title("CodeMCP overlay")
+            .decorations(false)
+            .shadow(false)
+            .transparent(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .focused(false)
+            .visible(false)
+            .inner_size(1.0, 1.0)
+            .owner_raw(main.hwnd().map_err(|error| error.to_string())?)
+            .on_navigation(move |url| is_trusted_overlay_url(url, dev_origin.as_ref()));
+    builder.build().map_err(|error| error.to_string())?;
+    Ok(status(app))
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn prepare(_app: &AppHandle) -> Result<OverlayHostStatus, String> {
+    Err("native overlay host is not supported on this platform".into())
+}
+
+pub fn dispose(app: &AppHandle) -> Result<(), String> {
+    let _guard = host_lock()
+        .lock()
+        .map_err(|_| "native overlay host lock poisoned")?;
+    if let Some(window) = app.get_window(OVERLAY_WINDOW) {
+        DISPOSAL_PENDING.store(true, Ordering::Release);
+        if let Err(error) = window.destroy() {
+            DISPOSAL_PENDING.store(false, Ordering::Release);
+            return Err(error.to_string());
+        }
+    } else {
+        DISPOSAL_PENDING.store(false, Ordering::Release);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn desktop_overlay_host_status(app: AppHandle) -> OverlayHostStatus {
+    status(&app)
+}
+
+#[tauri::command]
+pub fn desktop_overlay_host_prepare(app: AppHandle) -> Result<OverlayHostStatus, String> {
+    prepare(&app)
+}
+
+#[tauri::command]
+pub fn desktop_overlay_host_dispose(app: AppHandle) -> Result<(), String> {
+    dispose(&app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_names_are_distinct_from_authentication_webviews() {
+        assert_ne!(OVERLAY_WINDOW, "main");
+        assert_ne!(OVERLAY_WEBVIEW, "shell");
+        assert_ne!(OVERLAY_WEBVIEW, "primary");
+    }
+
+    #[test]
+    fn platform_availability_is_explicit() {
+        assert_eq!(
+            availability() == OverlayHostAvailability::Available,
+            cfg!(windows)
+        );
+    }
+
+    #[test]
+    fn overlay_webview_refuses_remote_and_unrelated_navigation() {
+        for accepted in [
+            "tauri://localhost/overlay.html",
+            "http://tauri.localhost/overlay.html",
+        ] {
+            assert!(
+                is_trusted_overlay_url(&tauri::Url::parse(accepted).unwrap(), None),
+                "{accepted}"
+            );
+        }
+        for rejected in [
+            "https://example.com/overlay.html",
+            "http://example.com/overlay.html",
+            "http://localhost:1420/admin",
+            "tauri://localhost/index.html",
+            "javascript:alert(1)",
+        ] {
+            assert!(
+                !is_trusted_overlay_url(&tauri::Url::parse(rejected).unwrap(), None),
+                "{rejected}"
+            );
+        }
+        let dev = tauri::Url::parse("http://localhost:1420").unwrap();
+        assert_eq!(
+            is_trusted_overlay_url(
+                &tauri::Url::parse("http://localhost:1420/overlay.html").unwrap(),
+                Some(&dev),
+            ),
+            cfg!(debug_assertions)
+        );
+        assert!(!is_trusted_overlay_url(
+            &tauri::Url::parse("http://localhost:1421/overlay.html").unwrap(),
+            Some(&dev),
+        ));
+    }
+}

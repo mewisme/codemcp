@@ -241,6 +241,7 @@ pub fn quit_desktop(app: &AppHandle) {
         return;
     }
     // Native WebSurfaces are launcher-owned; Go runtime services survive exit.
+    let _ = super::overlay::dispose(app);
     app.state::<NativeState>().surface_host().release_all();
     app.exit(0);
 }
