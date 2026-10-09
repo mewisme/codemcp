@@ -312,6 +312,17 @@ or semantic correctness. Unsupported syntax is fail-closed.
 
 `translate` accepts bounded foreign `raw_command` or `argv` as untrusted data. A narrow source adapter recognizes reviewed Claude CLI operations (`mcp add`, `mcp list`, `config get`); other source commands return `unsupported_source`. The adapter extracts source intent, then resolves the destination strictly against the current CodeMCP catalog and sends constructed target argv through nonexecuting `validate`. Unmatched source flags, missing operands, differences in config scope/auth and runtime prerequisites remain explicit. Translations are marked `partial` rather than claiming cross-provider equivalence; partial responses never contain runnable target argv if any source options could be lost. No foreign command or target command is executed. Additional source adapters require separate reviews; this is not universal third-party syntax support.
 
+Security boundaries: The resolver is strictly read-only and uses existing
+capability authorization and MCP profile filtering. Handlers never spawn
+processes, fetch URLs, expand environment variables or grant execution
+rights. Hidden internal commands are not projected. A loopback or
+metadata-service URL is treated as untrusted text, not fetched or declared
+safe. Known credential-bearing argv fields, header values and environment
+assignments are masked in returned command suggestions with `[redacted]`.
+The foreign adapter masks preserved operands and unsupported source flags;
+all responses remain size-bounded. Avoid submitting live secrets in
+`raw_command`, even though the tool does not execute the text.
+
 The MCP tool is read-only metadata access even when the inspected command
 refers to a destructive canonical operation. The actual command continues
 to require its normal authorization, confirmation and environment checks.

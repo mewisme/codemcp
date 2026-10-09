@@ -121,8 +121,8 @@ func (r *cliCommandResolver) handleTranslate(response cliResolveResponse, args m
 	}
 	tr.SourceCLI = intent.provider
 	tr.SourceIntent = intent.operation
-	tr.UnsupportedFlags = append(tr.UnsupportedFlags, intent.unknown...)
-	tr.PreservedOperands = append(tr.PreservedOperands, intent.operands...)
+	tr.UnsupportedFlags = append(tr.UnsupportedFlags, cliSanitizeArgv(intent.unknown, nil)...)
+	tr.PreservedOperands = append(tr.PreservedOperands, cliSanitizeArgv(intent.operands, nil)...)
 	tr.Differences = append(tr.Differences, intent.differences...)
 	path, alternatives := r.resolve(intent.operation)
 	if len(alternatives) > 1 {

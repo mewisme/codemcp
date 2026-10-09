@@ -315,9 +315,10 @@ func (r *cliCommandResolver) handleValidate(response cliResolveResponse, args ma
 		canonical = nil // rejected flags/options must never yield a partial runnable argv
 	}
 	response.Status = "ok"
+	safeArgv := cliSanitizeArgv(canonical, &item)
 	response.Validation = &cliCommandValidation{
-		Status: status, Command: path, CanonicalArgv: canonical,
-		Display: cliSafeDisplay(canonical), Issues: issues, RuntimePrerequisites: checked.Warnings,
+		Status: status, Command: path, CanonicalArgv: safeArgv,
+		Display: cliSafeDisplay(safeArgv), Issues: issues, RuntimePrerequisites: checked.Warnings,
 	}
 	return cliResolveResultBounded(response), nil
 }
