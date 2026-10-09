@@ -18,7 +18,6 @@ export type DesktopRoutePath = (typeof desktopRoutePaths)[number]
 export type DesktopLayoutState = {
   route: DesktopRoutePath
   sidebarOpen: boolean
-  homePanels: Record<string, number>
   openaiPanels: Record<string, number>
   openaiCollapsed: boolean
 }
@@ -28,10 +27,6 @@ const storageKey = "codemcp-desktop-layout-v1"
 const defaults: DesktopLayoutState = {
   route: "/home",
   sidebarOpen: true,
-  homePanels: {
-    primary: 68,
-    context: 32,
-  },
   openaiPanels: { primary: 65, fanout: 35 },
   openaiCollapsed: false,
 }
@@ -47,9 +42,6 @@ export function readDesktopLayoutState(): DesktopLayoutState {
         typeof value.sidebarOpen === "boolean"
           ? value.sidebarOpen
           : defaults.sidebarOpen,
-      homePanels: validPanelLayout(value.homePanels)
-        ? value.homePanels
-        : defaults.homePanels,
       openaiPanels: validOpenAIPanels(value.openaiPanels)
         ? value.openaiPanels
         : defaults.openaiPanels,
@@ -99,23 +91,5 @@ export function isDesktopRoute(value: unknown): value is DesktopRoutePath {
   return (
     typeof value === "string" &&
     desktopRoutePaths.includes(value as DesktopRoutePath)
-  )
-}
-
-function validPanelLayout(value: unknown): value is Record<string, number> {
-  if (!value || typeof value !== "object") return false
-  const layout = value as Record<string, unknown>
-  const primary = layout.primary
-  const context = layout.context
-  const collapsed = primary === 100 && context === 0
-  return (
-    (typeof primary === "number" && typeof context === "number" && collapsed) ||
-    (typeof primary === "number" &&
-      typeof context === "number" &&
-      primary >= 45 &&
-      primary <= 80 &&
-      context >= 20 &&
-      context <= 55 &&
-      Math.abs(primary + context - 100) < 0.01)
   )
 }

@@ -51,6 +51,7 @@ import {
 } from "./native"
 import { projectOpenAIChildren } from "./openai-projection"
 import type { DesktopShellPhase } from "./runtime-shell"
+import { DesktopPageHeaderActions } from "./page-header-actions"
 
 const terminalStates = new Set([
   "completed",
@@ -305,59 +306,58 @@ function TargetOpenAIWorkspace({
       aria-label="OpenAI Workspace"
       className="flex h-[calc(100svh-8.5rem)] min-h-[26rem] flex-col gap-3"
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b pb-3">
-        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-background">
-          <Sparkles className="size-4 text-foreground" />
-        </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h1 className="text-base font-semibold tracking-tight">ChatGPT</h1>
-          <p className="truncate text-xs text-muted-foreground">
-            Persistent native session · managed-agent fanout
-          </p>
-        </div>
-        <Badge variant={primary ? "secondary" : "outline"}>
+      <DesktopPageHeaderActions>
+        <Badge
+          variant={primary ? "secondary" : "outline"}
+          className="hidden lg:inline-flex"
+        >
           <CircleDot data-icon="inline-start" />
           {primary ? "Surface attached" : "Not attached"}
         </Badge>
-        <Badge variant="outline" className="hidden sm:inline-flex">
+        <Badge variant="outline" className="hidden xl:inline-flex">
           {children.length} managed agents
         </Badge>
-        <div className="ml-auto flex items-center gap-1">
-          {hidden.length > 0 && (
-            <Button size="sm" variant="ghost" onClick={() => setHidden([])}>
-              Show hidden ({hidden.length})
-            </Button>
-          )}
-          {children.length > 0 && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Toggle
-                  size="sm"
-                  variant="outline"
-                  pressed={!collapsed}
-                  onPressedChange={(pressed) => onCollapsedChange(!pressed)}
-                  aria-label={
-                    collapsed ? "Expand agent panel" : "Collapse agent panel"
-                  }
-                >
-                  {collapsed ? <PanelRightOpen /> : <PanelRightClose />}
-                </Toggle>
-              </TooltipTrigger>
-              <TooltipContent>
-                {collapsed ? "Expand agents" : "Collapse agents"}
-              </TooltipContent>
-            </Tooltip>
-          )}
+        {hidden.length > 0 && (
           <Button
-            variant="ghost"
             size="icon-sm"
-            aria-label="Refresh OpenAI workspace"
-            onClick={() => refresh()}
+            variant="ghost"
+            aria-label={`Show hidden agents (${hidden.length})`}
+            title={`Show hidden agents (${hidden.length})`}
+            onClick={() => setHidden([])}
           >
-            <RefreshCw />
+            <EyeOff />
           </Button>
-        </div>
-      </div>
+        )}
+        {children.length > 0 && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Toggle
+                size="sm"
+                variant="outline"
+                pressed={!collapsed}
+                onPressedChange={(pressed) => onCollapsedChange(!pressed)}
+                aria-label={
+                  collapsed ? "Expand agent panel" : "Collapse agent panel"
+                }
+              >
+                {collapsed ? <PanelRightOpen /> : <PanelRightClose />}
+              </Toggle>
+            </TooltipTrigger>
+            <TooltipContent>
+              {collapsed ? "Expand agents" : "Collapse agents"}
+            </TooltipContent>
+          </Tooltip>
+        )}
+        <Button
+          variant="outline"
+          size="icon-sm"
+          aria-label="Refresh OpenAI workspace"
+          title="Refresh OpenAI workspace"
+          onClick={() => refresh()}
+        >
+          <RefreshCw />
+        </Button>
+      </DesktopPageHeaderActions>
 
       {!connected && (
         <Alert>

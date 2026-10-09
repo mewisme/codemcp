@@ -7,6 +7,7 @@ import {
   useState,
   type CSSProperties,
 } from "react"
+import { cn } from "@/lib/utils"
 import {
   Activity,
   Bot,
@@ -63,7 +64,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   Select,
@@ -90,6 +90,7 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { RuntimeClient } from "@/lib/runtime-client"
 import { useRuntimeClient } from "@/lib/runtime-client-context"
@@ -109,7 +110,11 @@ import {
   type DesktopRoutePath,
   useDesktopLayoutState,
 } from "./layout-state"
-import { DesktopCanvasHero } from "./presentation/canvas-hero"
+import {
+  DesktopCanvasPageEffect,
+  DesktopCanvasShell,
+  DesktopPageTitle,
+} from "./presentation/canvas-hero"
 import {
   DesktopPresentationControls,
   DesktopPresentationSettings,
@@ -195,16 +200,36 @@ const secondaryNavigation: NavigationItem[] = [
 const navigation = [...primaryNavigation, ...secondaryNavigation]
 
 const pageDescriptions: Record<DesktopRoutePath, string> = {
-  "/home": "An overview of your local operations",
-  "/openai": "Native ChatGPT and managed execution surfaces",
-  "/workspaces": "Registered environments and project availability",
-  "/agents": "Managed executions and follow-up actions",
-  "/connections": "Service endpoints and connection health",
-  "/activity": "Live signals, journal history and events",
-  "/approvals": "Review requests and active grants",
+  "/home": "Your local CodeMCP environment, in one place",
+  "/openai": "Persistent ChatGPT sessions and managed-agent surfaces",
+  "/workspaces": "Registered project environments in the selected runtime",
+  "/agents": "Canonical managed agents, execution and follow-up actions",
+  "/connections": "Live availability of runtime-facing services",
+  "/activity": "Canonical journal history and runtime-streamed events",
+  "/approvals": "Permission requests and grants reviewed through Go",
   "/runtime": "Local runtime health and lifecycle",
-  "/advanced": "Canonical operations and diagnostics",
+  "/advanced": "Canonical Go capability inventory and diagnostics",
   "/settings": "Desktop preferences and runtime setup",
+}
+
+type SettingsSection = "appearance" | "desktop" | "setup"
+
+const settingsSections: Record<
+  SettingsSection,
+  { label: string; description: string }
+> = {
+  appearance: {
+    label: "Appearance",
+    description: "Make the workspace your own",
+  },
+  desktop: {
+    label: "Desktop",
+    description: "Launcher, startup and window preferences",
+  },
+  setup: {
+    label: "Setup",
+    description: "Runtime configuration and readiness",
+  },
 }
 
 export function DesktopControlCenter({
@@ -215,12 +240,14 @@ export function DesktopControlCenter({
   const runtimeClient = useRuntimeClient()
   return (
     <DesktopPresentationProvider>
-      <HashRouter>
-        <DesktopControlCenterShell
-          setupClient={setupClient}
-          runtimeClient={runtimeClient}
-        />
-      </HashRouter>
+      <DesktopCanvasShell>
+        <HashRouter>
+          <DesktopControlCenterShell
+            setupClient={setupClient}
+            runtimeClient={runtimeClient}
+          />
+        </HashRouter>
+      </DesktopCanvasShell>
     </DesktopPresentationProvider>
   )
 }
@@ -237,6 +264,8 @@ function DesktopControlCenterShell({
   const { state: layout, update: updateLayout } = useDesktopLayoutState()
   const [commandOpen, setCommandOpen] = useState(false)
   const [presentationOpen, setPresentationOpen] = useState(false)
+  const [settingsSection, setSettingsSection] =
+    useState<SettingsSection>("appearance")
   const { preferences } = useDesktopPresentation()
 
   const runtime = useDesktopRuntimeShell(setupClient)
@@ -298,6 +327,8 @@ function DesktopControlCenterShell({
       primaryNavigation[0],
     [location.pathname]
   )
+  const settingsContext =
+    location.pathname === "/settings" ? settingsSections[settingsSection] : null
 
   const go = useCallback(
     (path: DesktopRoutePath) => {
@@ -325,24 +356,32 @@ function DesktopControlCenterShell({
         open={layout.sidebarOpen}
         onOpenChange={(sidebarOpen) => updateLayout({ sidebarOpen })}
         style={sidebarStyle}
-        className="h-svh min-h-0 overflow-hidden bg-background"
+        className={cn(
+          "h-svh min-h-0 overflow-hidden bg-background",
+          preferences.mode === "canvas" && "bg-transparent"
+        )}
       >
         <Sidebar
           collapsible="icon"
-          className="border-r border-sidebar-border"
+          className={cn(
+            "border-r border-sidebar-border",
+            preferences.mode === "canvas" &&
+              "[&>[data-slot=sidebar-inner]]:bg-sidebar/75 [&>[data-slot=sidebar-inner]]:backdrop-blur-lg"
+          )}
           aria-label="CodeMCP Desktop navigation"
         >
-          <SidebarHeader className="border-b border-sidebar-border px-3 pt-5 pb-4">
+          <SidebarHeader className="border-b border-sidebar-border px-3 pt-5 pb-4 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-2">
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton
                   size="lg"
                   tooltip="CodeMCP Desktop"
+                  aria-label="CodeMCP Desktop"
                   onClick={() => go("/home")}
-                  className="h-12 rounded-lg px-1"
+                  className="h-12 rounded-lg px-1 group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-9! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0!"
                 >
-                  <DesktopAppIcon className="size-10 shrink-0 rounded-xl border border-sidebar-border bg-sidebar-accent object-contain p-1" />
-                  <span className="grid min-w-0 flex-1 gap-0.5 text-left leading-tight">
+                  <DesktopAppIcon className="size-10 shrink-0 rounded-xl border border-sidebar-border bg-sidebar-accent object-contain p-1 group-data-[collapsible=icon]:size-8" />
+                  <span className="grid min-w-0 flex-1 gap-0.5 text-left leading-tight group-data-[collapsible=icon]:hidden">
                     <span className="truncate text-sm font-semibold tracking-tight">
                       CodeMCP
                     </span>
@@ -370,7 +409,7 @@ function DesktopControlCenterShell({
             />
           </SidebarContent>
 
-          <SidebarFooter className="border-t border-sidebar-border p-3">
+          <SidebarFooter className="border-t border-sidebar-border p-3 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:p-2">
             <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/30 p-3 group-data-[collapsible=icon]:hidden">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-semibold tracking-widest text-sidebar-foreground/60 uppercase">
@@ -393,11 +432,14 @@ function DesktopControlCenterShell({
                 <SidebarMenuButton
                   size="sm"
                   tooltip="Runtime status"
+                  aria-label="Runtime status"
                   onClick={() => go("/runtime")}
-                  className="group-data-[collapsible=icon]:justify-center"
+                  className="group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-9! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0!"
                 >
                   <Workflow />
-                  <span>Runtime status</span>
+                  <span className="group-data-[collapsible=icon]:hidden">
+                    Runtime status
+                  </span>
                   <ChevronRight className="ml-auto group-data-[collapsible=icon]:hidden" />
                 </SidebarMenuButton>
               </SidebarMenuItem>
@@ -406,9 +448,15 @@ function DesktopControlCenterShell({
           <SidebarRail />
         </Sidebar>
 
-        <SidebarInset className="min-h-0 w-0 min-w-0 flex-1 overflow-hidden">
+        <SidebarInset
+          className={cn(
+            "min-h-0 w-0 min-w-0 flex-1 overflow-hidden",
+            preferences.mode === "canvas" && "bg-background/50"
+          )}
+        >
           <DesktopHeader
             current={current}
+            section={settingsContext}
             phase={runtime.phase}
             targets={runtime.targets}
             selectedTargetId={runtime.selectedTargetId}
@@ -417,9 +465,19 @@ function DesktopControlCenterShell({
             onOpenCommand={() => setCommandOpen(true)}
             presentationOpen={presentationOpen}
             onPresentationOpenChange={setPresentationOpen}
+            onOpenAppearance={() => {
+              setPresentationOpen(false)
+              setSettingsSection("appearance")
+              go("/settings")
+            }}
           />
 
-          <ScrollArea className="min-h-0 flex-1 bg-muted/25">
+          <DesktopCanvasPageEffect
+            className={cn(
+              "min-h-0 flex-1 bg-muted/25",
+              preferences.mode === "canvas" && "bg-transparent"
+            )}
+          >
             <div
               className={
                 location.pathname === "/openai"
@@ -439,14 +497,13 @@ function DesktopControlCenterShell({
                 onRefresh={() => void runtime.refresh()}
                 onNavigate={go}
               />
-              {location.pathname !== "/openai" ? (
-                <DesktopCanvasHero
-                  title={current.label}
-                  subtitle={pageDescriptions[current.path]}
-                  target={runtime.activeTarget?.name}
-                  compact={current.path !== "/home"}
-                />
-              ) : null}
+              <DesktopPageTitle
+                title={settingsContext?.label ?? current.label}
+                subtitle={
+                  settingsContext?.description ?? pageDescriptions[current.path]
+                }
+                target={runtime.activeTarget?.name}
+              />
               <Suspense
                 key={location.pathname}
                 fallback={
@@ -474,10 +531,6 @@ function DesktopControlCenterShell({
                         runtimeClient={boundRuntimeClient}
                         phase={runtime.phase}
                         activeTarget={runtime.activeTarget}
-                        panelLayout={layout.homePanels}
-                        onPanelLayoutChange={(homePanels) =>
-                          updateLayout({ homePanels })
-                        }
                       />
                     }
                   />
@@ -589,18 +642,18 @@ function DesktopControlCenterShell({
                   <Route
                     path="/settings"
                     element={
-                      <div className="flex flex-col gap-4">
-                        <DesktopPresentationSettings />
-                        <DesktopLauncherSettings />
-                        <DesktopSetupDashboard client={setupClient} />
-                      </div>
+                      <DesktopSettingsPage
+                        setupClient={setupClient}
+                        section={settingsSection}
+                        onSectionChange={setSettingsSection}
+                      />
                     }
                   />
                   <Route path="*" element={<Navigate replace to="/home" />} />
                 </Routes>
               </Suspense>
             </div>
-          </ScrollArea>
+          </DesktopCanvasPageEffect>
         </SidebarInset>
 
         <DesktopCommandPalette
@@ -619,6 +672,47 @@ function DesktopControlCenterShell({
         </span>
       </SidebarProvider>
     </TooltipProvider>
+  )
+}
+
+function DesktopSettingsPage({
+  setupClient,
+  section,
+  onSectionChange,
+}: {
+  setupClient: DesktopSetupClient
+  section: SettingsSection
+  onSectionChange: (section: SettingsSection) => void
+}) {
+  return (
+    <Tabs
+      value={section}
+      onValueChange={(value) => onSectionChange(value as SettingsSection)}
+      className="min-w-0 gap-4"
+    >
+      <TabsList
+        variant="line"
+        aria-label="Settings sections"
+        className="h-auto max-w-full flex-wrap justify-start gap-3"
+      >
+        <TabsTrigger value="appearance">Appearance</TabsTrigger>
+        <TabsTrigger value="desktop">Desktop</TabsTrigger>
+        <TabsTrigger value="setup">Setup</TabsTrigger>
+      </TabsList>
+      <TabsContent value="appearance">
+        <DesktopPresentationSettings />
+      </TabsContent>
+      <TabsContent value="desktop">
+        <DesktopLauncherSettings />
+      </TabsContent>
+      <TabsContent
+        forceMount
+        value="setup"
+        className="data-[state=inactive]:hidden"
+      >
+        <DesktopSetupDashboard client={setupClient} />
+      </TabsContent>
+    </Tabs>
   )
 }
 
@@ -666,6 +760,7 @@ function NavigationGroup({
 
 function DesktopHeader({
   current,
+  section,
   phase,
   targets,
   selectedTargetId,
@@ -674,8 +769,10 @@ function DesktopHeader({
   onOpenCommand,
   presentationOpen,
   onPresentationOpenChange,
+  onOpenAppearance,
 }: {
   current: NavigationItem
+  section: { label: string; description: string } | null
   phase: DesktopShellPhase
   targets: Array<{ target_id: string; name: string; distribution?: string }>
   selectedTargetId: string
@@ -684,10 +781,17 @@ function DesktopHeader({
   onOpenCommand: () => void
   presentationOpen: boolean
   onPresentationOpenChange: (open: boolean) => void
+  onOpenAppearance: () => void
 }) {
   const { preferences } = useDesktopPresentation()
   return (
-    <header className="flex h-[4.25rem] shrink-0 items-center gap-3 border-b bg-background px-3 sm:px-5">
+    <header
+      data-desktop-canvas-header
+      className={cn(
+        "flex h-[4.25rem] shrink-0 items-center gap-3 border-b bg-background px-3 sm:px-5",
+        preferences.mode === "canvas" && "bg-background/65 backdrop-blur-sm"
+      )}
+    >
       <SidebarTrigger />
       <Separator orientation="vertical" className="h-7" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -696,16 +800,28 @@ function DesktopHeader({
             <BreadcrumbItem>CodeMCP</BreadcrumbItem>
             <BreadcrumbSeparator />
             <BreadcrumbItem>
-              <BreadcrumbPage>{current.label}</BreadcrumbPage>
+              {section ? (
+                <span>{current.label}</span>
+              ) : (
+                <BreadcrumbPage>{current.label}</BreadcrumbPage>
+              )}
             </BreadcrumbItem>
+            {section ? (
+              <>
+                <BreadcrumbSeparator />
+                <BreadcrumbItem>
+                  <BreadcrumbPage>{section.label}</BreadcrumbPage>
+                </BreadcrumbItem>
+              </>
+            ) : null}
           </BreadcrumbList>
         </Breadcrumb>
         <div className="flex min-w-0 items-baseline gap-3">
           <span className="truncate text-sm font-semibold tracking-tight sm:text-base">
-            {current.label}
+            {section?.label ?? current.label}
           </span>
           <span className="hidden truncate text-xs text-muted-foreground 2xl:inline">
-            {pageDescriptions[current.path]}
+            {section?.description ?? pageDescriptions[current.path]}
           </span>
         </div>
       </div>
@@ -781,17 +897,17 @@ function DesktopHeader({
               <Palette />
             </Button>
           </PopoverTrigger>
-          <PopoverContent
-            align="end"
-            className="max-h-[min(80svh,36rem)] w-88 max-w-[calc(100vw-2rem)] overflow-y-auto"
-          >
+          <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)]">
             <div className="mb-4 flex flex-col gap-1">
               <p className="text-sm font-semibold">Display & rendering</p>
               <p className="text-xs text-muted-foreground">
                 Choose how the Desktop is presented.
               </p>
             </div>
-            <DesktopPresentationControls compact />
+            <DesktopPresentationControls
+              compact
+              onOpenAppearance={onOpenAppearance}
+            />
           </PopoverContent>
         </Popover>
 

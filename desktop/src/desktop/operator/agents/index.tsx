@@ -47,6 +47,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import type { DesktopAgentSnapshot } from "@/desktop/native"
+import { DesktopPageHeaderActions } from "../../page-header-actions"
 
 import {
   cancelOperatorAgent,
@@ -239,27 +240,24 @@ export function DesktopAgentsPage({
 
   return (
     <section aria-label="Desktop agents" className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl font-semibold tracking-tight">Agents</h2>
-            <Badge variant="secondary">{scoped.length} total</Badge>
-            <Badge variant="outline">{running} active</Badge>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Canonical managed-agent records. Sending and cancellation are
-            executed by Go.
-          </p>
-        </div>
+      <DesktopPageHeaderActions>
+        <Badge variant="secondary" className="hidden sm:inline-flex">
+          {scoped.length} total
+        </Badge>
+        <Badge variant="outline" className="hidden md:inline-flex">
+          {running} active
+        </Badge>
         <Button
-          size="sm"
+          size="icon-sm"
           variant="outline"
+          aria-label="Refresh agents"
+          title="Refresh agents"
           disabled={!active || loading}
           onClick={() => setRefreshCount((value) => value + 1)}
         >
-          <RefreshCw data-icon="inline-start" /> Refresh
+          <RefreshCw />
         </Button>
-      </div>
+      </DesktopPageHeaderActions>
       <div className="flex flex-wrap items-center gap-2">
         <InputGroup className="min-w-48 flex-1">
           <InputGroupAddon>

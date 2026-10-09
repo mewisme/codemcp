@@ -1,8 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { DesktopCanvasHero } from "./canvas-hero"
-import { PRESENTATION_STORAGE_KEY } from "./model"
+import {
+  DesktopCanvasHero,
+  DesktopCanvasPageEffect,
+  DesktopCanvasShell,
+} from "./canvas-hero"
+import { DEFAULT_CANVAS_BACKGROUND, PRESENTATION_STORAGE_KEY } from "./model"
 import { DesktopPresentationProvider } from "./state"
 
 const failures = vi.hoisted(() => ({ renders: 0 }))
@@ -17,6 +21,27 @@ vi.mock("@/components/ui/canvas-ui/GridWebGPU", () => ({
 vi.mock("@/components/ui/canvas-ui/Grid", () => ({
   Grid: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="standard-grid-effect">{children}</div>
+  ),
+}))
+
+vi.mock("@/components/ui/canvas-ui/Peel", () => ({
+  Peel: ({
+    children,
+    under,
+  }: {
+    children: React.ReactNode
+    under: React.ReactNode
+  }) => (
+    <div data-testid="peel-page-effect">
+      <div data-testid="peel-under">{under}</div>
+      {children}
+    </div>
+  ),
+}))
+
+vi.mock("@/components/ui/canvas-ui/ParticleScroll", () => ({
+  ParticleScroll: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="particle-scroll-page-effect">{children}</div>
   ),
 }))
 
@@ -60,6 +85,89 @@ describe("Canvas renderer recovery", () => {
     vi.unstubAllGlobals()
   })
 
+  it("wraps the complete Desktop screen and keeps controls interactive", async () => {
+    window.localStorage.setItem(
+      PRESENTATION_STORAGE_KEY,
+      JSON.stringify({
+        mode: "canvas",
+        renderer: "webgl",
+        effect: "grid",
+        animate: true,
+        cardTransparency: 75,
+        cardBlur: 25,
+      })
+    )
+    const onClick = vi.fn()
+    render(
+      <DesktopPresentationProvider>
+        <DesktopCanvasShell>
+          <nav aria-label="Desktop navigation">Navigation</nav>
+          <main>
+            <button onClick={onClick}>Screen action</button>
+          </main>
+        </DesktopCanvasShell>
+      </DesktopPresentationProvider>
+    )
+
+    const shell = document.querySelector("[data-desktop-canvas-shell]")
+    expect(shell).toHaveAttribute("data-canvas-effect", "grid")
+    expect(shell).toHaveStyle({
+      "--desktop-canvas-card-opacity": "25%",
+      "--desktop-canvas-card-blur": "8px",
+    })
+    expect(
+      shell?.querySelector("[data-desktop-canvas-background]")
+    ).toHaveAttribute("src", DEFAULT_CANVAS_BACKGROUND)
+    await waitFor(() =>
+      expect(screen.getByTestId("standard-grid-effect")).toContainElement(
+        screen.getByRole("navigation", { name: "Desktop navigation" })
+      )
+    )
+    expect(screen.getByTestId("standard-grid-effect")).toContainElement(
+      screen.getByRole("main")
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Screen action" }))
+    expect(onClick).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ["peel", "peel-page-effect"],
+    ["particle-scroll", "particle-scroll-page-effect"],
+  ])(
+    "applies %s to the actual page content, not to the fixed sidebar",
+    async (effect, testId) => {
+      window.localStorage.setItem(
+        PRESENTATION_STORAGE_KEY,
+        JSON.stringify({
+          mode: "canvas",
+          renderer: "webgl",
+          effect,
+          animate: true,
+        })
+      )
+      const onClick = vi.fn()
+      render(
+        <DesktopPresentationProvider>
+          <DesktopCanvasShell>
+            <nav aria-label="Desktop navigation">Navigation</nav>
+            <DesktopCanvasPageEffect className="min-h-0 flex-1">
+              <button onClick={onClick}>Page action</button>
+            </DesktopCanvasPageEffect>
+          </DesktopCanvasShell>
+        </DesktopPresentationProvider>
+      )
+      const page = await screen.findByTestId(testId)
+      expect(page).toContainElement(
+        screen.getByRole("button", { name: "Page action" })
+      )
+      expect(page).not.toContainElement(screen.getByRole("navigation"))
+      fireEvent.click(screen.getByRole("button", { name: "Page action" }))
+      expect(onClick).toHaveBeenCalledOnce()
+      if (effect === "peel")
+        expect(screen.getByTestId("peel-under")).toBeInTheDocument()
+    }
+  )
+
   it("falls back to matching WebGL effect after a WebGPU render exception and permits a manual retry", async () => {
     render(
       <DesktopPresentationProvider>
@@ -76,7 +184,9 @@ describe("Canvas renderer recovery", () => {
     expect(failures.renders).toBeGreaterThan(0)
 
     const firstAttempts = failures.renders
-    fireEvent.click(screen.getByRole("button", { name: "Retry Canvas renderer" }))
+    fireEvent.click(
+      screen.getByRole("button", { name: "Retry Canvas renderer" })
+    )
     await waitFor(() => {
       expect(failures.renders).toBeGreaterThan(firstAttempts)
       expect(hero).toHaveAttribute("data-canvas-renderer", "webgl")

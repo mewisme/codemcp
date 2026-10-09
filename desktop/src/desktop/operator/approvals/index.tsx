@@ -54,6 +54,7 @@ import {
 } from "@/components/ui/empty"
 import { Textarea } from "@/components/ui/textarea"
 import type { ApprovalRequest } from "@/lib/api"
+import { DesktopPageHeaderActions } from "../../page-header-actions"
 
 import {
   listOperatorGrants,
@@ -302,30 +303,24 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
   const canModify = Boolean(active || props.onResolve || props.onRevoke)
   return (
     <section aria-label="Desktop approvals" className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl font-semibold tracking-tight">Approvals</h2>
-            <Badge variant="secondary">{scoped.length} requests</Badge>
-            <Badge variant="outline">
-              {scoped.filter((item) => item.status === "pending").length}{" "}
-              pending
-            </Badge>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Review permission requests and grants through canonical Go
-            decisions.
-          </p>
-        </div>
+      <DesktopPageHeaderActions>
+        <Badge variant="secondary" className="hidden sm:inline-flex">
+          {scoped.length} requests
+        </Badge>
+        <Badge variant="outline" className="hidden md:inline-flex">
+          {scoped.filter((item) => item.status === "pending").length} pending
+        </Badge>
         <Button
-          size="sm"
+          size="icon-sm"
           variant="outline"
+          aria-label="Refresh approvals"
+          title="Refresh approvals"
           disabled={!active || loading}
           onClick={() => setRevision((value) => value + 1)}
         >
-          <RefreshCw data-icon="inline-start" /> Refresh
+          <RefreshCw />
         </Button>
-      </div>
+      </DesktopPageHeaderActions>
       <div className="flex flex-wrap gap-2">
         <InputGroup className="min-w-48 flex-1">
           <InputGroupAddon>

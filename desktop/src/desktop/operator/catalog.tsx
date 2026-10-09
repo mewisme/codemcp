@@ -51,6 +51,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { Search } from "lucide-react"
+import { DesktopPageHeaderActions } from "../page-header-actions"
 import {
   invokeDesktopRuntimeOperation,
   readDesktopOperationCatalog,
@@ -234,25 +235,18 @@ export function DesktopOperationBrowser({
       aria-label="Desktop advanced operations"
       className="flex flex-col gap-4"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-lg font-semibold tracking-tight">
-            Advanced operations
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Canonical Go capability inventory, separated by scope. Admin HTTP is
-            not required.
-          </p>
-        </div>
+      <DesktopPageHeaderActions>
         <Button
-          size="sm"
+          size="icon-sm"
           variant="outline"
+          aria-label="Refresh operations"
+          title="Refresh operations"
           disabled={!connected || loading}
           onClick={() => setRevision((value) => value + 1)}
         >
-          <RefreshCw data-icon="inline-start" /> Refresh
+          <RefreshCw />
         </Button>
-      </div>
+      </DesktopPageHeaderActions>
       {!connected ? (
         <Alert>
           <AlertDescription>

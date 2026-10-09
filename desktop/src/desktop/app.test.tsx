@@ -43,12 +43,55 @@ describe("DesktopApp setup gate", () => {
 
     await screen.findByLabelText("CodeMCP Desktop navigation")
     await user.click(screen.getByRole("button", { name: "Settings" }))
-
     expect(
-      await screen.findByRole("heading", { name: "Setup" })
-    ).toBeInTheDocument()
+      await screen.findByRole("tablist", { name: "Settings sections" })
+    ).toHaveAttribute("data-variant", "line")
+    await user.click(screen.getByRole("tab", { name: "Setup" }))
+
+    expect(await screen.findByLabelText("Setup page title")).toBeInTheDocument()
+    expect(
+      document.querySelector("[data-desktop-canvas-header]")
+    ).toHaveTextContent("Setup")
+    expect(
+      screen.queryByRole("heading", { name: "Setup" })
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "Setup" })).toHaveAttribute(
+      "data-state",
+      "active"
+    )
+    expect(screen.getByText("Runtime target")).toBeInTheDocument()
     expect(screen.getByText("CodeMCP runtime")).toBeInTheDocument()
     expect(screen.getByText("Cloudflare Quick Tunnel")).toBeInTheDocument()
+  })
+
+  it("keeps Setup mounted across settings tabs without reloading its initial inventory", async () => {
+    const client = setupClient(true)
+    const inspect = vi.spyOn(client, "inspect")
+    const user = userEvent.setup()
+    renderDesktop(client)
+
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    expect(await screen.findByLabelText("Appearance page title")).toBeVisible()
+    expect(screen.getByText("Display mode")).toBeInTheDocument()
+    await user.click(screen.getByRole("tab", { name: "Setup" }))
+    expect(await screen.findByLabelText("Setup page title")).toBeVisible()
+    expect(
+      screen.queryByLabelText("Loading setup status")
+    ).not.toBeInTheDocument()
+    const inspections = inspect.mock.calls.length
+
+    await user.click(screen.getByRole("tab", { name: "Desktop" }))
+    expect(screen.getByLabelText("Desktop page title")).toBeVisible()
+    expect(
+      document.querySelector("[data-desktop-canvas-header]")
+    ).toHaveTextContent("Desktop")
+    await user.click(screen.getByRole("tab", { name: "Setup" }))
+    expect(screen.getByLabelText("Setup page title")).toBeVisible()
+    expect(
+      screen.queryByLabelText("Loading setup status")
+    ).not.toBeInTheDocument()
+    expect(inspect).toHaveBeenCalledTimes(inspections)
   })
 
   it("renders the Desktop control center and routes between shell areas", async () => {
@@ -58,9 +101,35 @@ describe("DesktopApp setup gate", () => {
     renderDesktop(client)
 
     expect(await screen.findByText("Attention")).toBeInTheDocument()
+    expect(document.querySelector("[data-desktop-home-columns]")).toHaveClass(
+      "grid"
+    )
+    expect(document.getElementById("desktop-home-layout")).toBeNull()
+    expect(
+      document.querySelector("[data-desktop-page-title]")
+    ).toHaveTextContent("CM")
+    expect(
+      document.querySelector(
+        "[data-desktop-page-title] [data-desktop-cm-watermark]"
+      )
+    ).toHaveClass("right-4", "bottom-0", "sm:right-6")
+    expect(
+      document.querySelector(
+        "[data-desktop-page-title] [data-desktop-cm-watermark]"
+      )
+    ).toHaveClass(
+      "translate-y-9",
+      "sm:translate-y-12",
+      "text-[6.5rem]",
+      "sm:text-[8rem]"
+    )
+    expect(document.querySelector("[data-desktop-page-title]")).toHaveAttribute(
+      "aria-label",
+      "Home page title"
+    )
     expect(screen.getByText("Running work")).toBeInTheDocument()
     expect(screen.getByText("Runtime health")).toBeInTheDocument()
-    expect(screen.getByText("ws_test")).toBeInTheDocument()
+    expect(await screen.findByText("ws_test")).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
     expect(
@@ -68,14 +137,29 @@ describe("DesktopApp setup gate", () => {
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "Agents" }))
+    expect(document.querySelector("[data-desktop-page-title]")).toHaveAttribute(
+      "aria-label",
+      "Agents page title"
+    )
     expect(
-      await screen.findByRole("heading", { name: "Agents" })
+      await screen.findByRole("button", { name: "Refresh agents" })
     ).toBeInTheDocument()
+    expect(
+      document.querySelector(
+        "[data-desktop-page-title] [data-desktop-page-actions]"
+      )
+    ).toContainElement(screen.getByRole("button", { name: "Refresh agents" }))
+    expect(
+      screen.queryByRole("heading", { name: "Agents" })
+    ).not.toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "Activity" }))
     expect(
-      await screen.findByRole("heading", { name: "Activity & logs" })
+      await screen.findByRole("button", { name: "Refresh activity" })
     ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("heading", { name: "Activity & logs" })
+    ).not.toBeInTheDocument()
 
     expect(
       JSON.parse(
@@ -98,20 +182,62 @@ describe("DesktopApp setup gate", () => {
     ).toBeInTheDocument()
   })
 
-  it("keeps Canvas mode across Desktop routes without covering the native ChatGPT surface", async () => {
+  it("keeps the collapsed sidebar brand and runtime control centered and icon-only", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()
-    const gpuProbe = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null)
+    renderDesktop(client)
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    const appButton = screen.getByRole("button", { name: "CodeMCP Desktop" })
+    const runtimeButton = screen.getByRole("button", { name: "Runtime status" })
+    const sidebarTrigger = document.querySelector(
+      "[data-slot='sidebar-trigger']"
+    )
+    expect(sidebarTrigger).toBeInTheDocument()
+    await user.click(sidebarTrigger as HTMLElement)
+    expect(document.querySelector("[data-slot='sidebar']")).toHaveAttribute(
+      "data-collapsible",
+      "icon"
+    )
+    expect(appButton).toHaveClass(
+      "group-data-[collapsible=icon]:mx-auto",
+      "group-data-[collapsible=icon]:justify-center",
+      "group-data-[collapsible=icon]:size-9!"
+    )
+    expect(appButton.querySelector("img")).toHaveClass(
+      "group-data-[collapsible=icon]:size-8"
+    )
+    expect(runtimeButton).toHaveClass(
+      "group-data-[collapsible=icon]:mx-auto",
+      "group-data-[collapsible=icon]:size-9!"
+    )
+    expect(runtimeButton.querySelector("span")).toHaveClass(
+      "group-data-[collapsible=icon]:hidden"
+    )
+    await user.click(runtimeButton)
+    expect(document.querySelector("[data-desktop-page-title]")).toHaveAttribute(
+      "aria-label",
+      "Runtime page title"
+    )
+  })
+
+  it("keeps Canvas mode and background across all Desktop routes without capturing native ChatGPT", async () => {
+    const client = setupClient(true)
+    const user = userEvent.setup()
+    const gpuProbe = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(null)
     try {
       renderDesktop(client)
       await screen.findByLabelText("CodeMCP Desktop navigation")
       await user.click(screen.getByRole("button", { name: "Settings" }))
       await user.click(await screen.findByRole("radio", { name: "Canvas" }))
 
-      expect(screen.getByLabelText("Canvas presentation")).toHaveAttribute(
-        "data-canvas-effect",
-        "grid"
-      )
+      expect(
+        document.querySelector("[data-desktop-canvas-shell]")
+      ).toHaveAttribute("data-canvas-effect", "grid")
+      expect(
+        document.querySelector("[data-desktop-canvas-background]")
+      ).toHaveAttribute("src", "/canvas-background-1.webp")
       expect(
         JSON.parse(
           window.localStorage.getItem("codemcp-desktop-presentation-v1") ?? "{}"
@@ -119,10 +245,14 @@ describe("DesktopApp setup gate", () => {
       ).toMatchObject({ mode: "canvas", effect: "grid" })
 
       await user.click(screen.getByRole("button", { name: "Agents" }))
-      expect(screen.getByLabelText("Canvas presentation")).toBeInTheDocument()
+      expect(
+        document.querySelector("[data-desktop-canvas-shell]")
+      ).toBeInTheDocument()
 
       await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
-      expect(screen.queryByLabelText("Canvas presentation")).not.toBeInTheDocument()
+      expect(
+        document.querySelector("[data-desktop-canvas-shell]")
+      ).toBeInTheDocument()
       expect(
         await screen.findByText("Native ChatGPT surface unavailable")
       ).toBeInTheDocument()

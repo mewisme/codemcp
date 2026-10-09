@@ -12,7 +12,6 @@ describe("Desktop layout state", () => {
     expect(readDesktopLayoutState()).toEqual({
       route: "/home",
       sidebarOpen: true,
-      homePanels: { primary: 68, context: 32 },
       openaiPanels: { primary: 65, fanout: 35 },
       openaiCollapsed: false,
     })
@@ -21,7 +20,6 @@ describe("Desktop layout state", () => {
     expect(readDesktopLayoutState()).toEqual({
       route: "/home",
       sidebarOpen: true,
-      homePanels: { primary: 68, context: 32 },
       openaiPanels: { primary: 65, fanout: 35 },
       openaiCollapsed: false,
     })
@@ -34,7 +32,6 @@ describe("Desktop layout state", () => {
       result.current.update({
         route: "/activity",
         sidebarOpen: false,
-        homePanels: { primary: 60, context: 40 },
       })
     })
 
@@ -43,7 +40,6 @@ describe("Desktop layout state", () => {
     expect(JSON.parse(raw ?? "{}")).toEqual({
       route: "/activity",
       sidebarOpen: false,
-      homePanels: { primary: 60, context: 40 },
       openaiPanels: { primary: 65, fanout: 35 },
       openaiCollapsed: false,
     })
@@ -60,7 +56,7 @@ describe("Desktop layout state", () => {
     }
   })
 
-  it("accepts a collapsed secondary Home panel layout", () => {
+  it("ignores obsolete Home resizable layout preferences", () => {
     window.localStorage.setItem(
       "codemcp-desktop-layout-v1",
       JSON.stringify({
@@ -70,9 +66,6 @@ describe("Desktop layout state", () => {
       })
     )
 
-    expect(readDesktopLayoutState().homePanels).toEqual({
-      primary: 100,
-      context: 0,
-    })
+    expect(readDesktopLayoutState()).not.toHaveProperty("homePanels")
   })
 })

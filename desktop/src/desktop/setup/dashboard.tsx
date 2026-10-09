@@ -1,4 +1,4 @@
-import { RefreshCw, Settings2 } from "lucide-react"
+import { RefreshCw } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -11,7 +11,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
-import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import {
   Select,
   SelectContent,
@@ -44,44 +44,24 @@ export function DesktopSetupDashboard({
     (item) => item.target_id === setup.onboarding.selected_target_id
   )
   const requiredProgress = requiredSetupProgress(setup.inventory)
-
   if (setup.loading)
     return (
-      <div className="flex flex-col gap-3" aria-label="Loading setup status">
-        <Skeleton className="h-10 w-2/3" />
-        <Skeleton className="h-36 w-full" />
-        <Skeleton className="h-24 w-full" />
-      </div>
+      <section className="flex flex-col gap-5">
+        <div
+          role="status"
+          aria-label="Loading setup status"
+          className="flex items-center gap-3 rounded-xl border bg-card/65 p-5 text-sm text-muted-foreground"
+        >
+          <Spinner />
+          Loading runtime configuration…
+        </div>
+      </section>
     )
 
   return (
     <section
       className={compact ? "flex flex-col gap-4" : "flex w-full flex-col gap-5"}
     >
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
-            RUNTIME CONFIGURATION
-          </p>
-          <div className="flex items-center gap-2">
-            <Settings2 className="size-4 text-muted-foreground" />
-            <h1 className="text-xl font-semibold tracking-tight">Setup</h1>
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Canonical readiness and settings from the selected CodeMCP runtime.
-          </p>
-        </div>
-        <Button
-          disabled={Boolean(setup.busy)}
-          size="sm"
-          variant="outline"
-          onClick={() => void setup.refresh()}
-        >
-          <RefreshCw className={setup.busy ? "animate-spin" : ""} />
-          Refresh
-        </Button>
-      </div>
-
       {setup.error ? (
         <Alert variant="destructive">
           <AlertDescription>{setup.error}</AlertDescription>
@@ -106,6 +86,15 @@ export function DesktopSetupDashboard({
                 ? "Required setup ready"
                 : "Required setup incomplete"}
             </Badge>
+            <Button
+              disabled={setup.loading || Boolean(setup.busy)}
+              size="sm"
+              variant="outline"
+              onClick={() => void setup.refresh()}
+            >
+              <RefreshCw className={setup.busy ? "animate-spin" : ""} />
+              Refresh
+            </Button>
           </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
@@ -199,7 +188,7 @@ export function DesktopSetupDashboard({
           </p>
         </div>
         <Tabs defaultValue="runtime">
-          <TabsList className="h-auto flex-wrap justify-start">
+          <TabsList variant="line" className="h-auto flex-wrap justify-start">
             <TabsTrigger value="runtime">Runtime</TabsTrigger>
             <TabsTrigger value="access">Access</TabsTrigger>
             <TabsTrigger value="shell">Shell</TabsTrigger>

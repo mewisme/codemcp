@@ -39,11 +39,6 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item"
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "@/components/ui/resizable"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   InputGroup,
@@ -58,36 +53,23 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { useIsMobile } from "@/hooks/use-mobile"
 import type { RuntimeClient } from "@/lib/runtime-client"
 import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
 
 import type { DesktopShellPhase } from "./runtime-shell"
 import type { RuntimeTargetView } from "./native"
+import { DesktopPageHeaderActions } from "./page-header-actions"
 
 export function DesktopHomePage({
   runtimeClient,
   phase,
   activeTarget,
-  panelLayout,
-  onPanelLayoutChange,
 }: {
   runtimeClient: RuntimeClient
   phase: DesktopShellPhase
   activeTarget: RuntimeTargetView | null
-  panelLayout: Record<string, number>
-  onPanelLayoutChange: (layout: Record<string, number>) => void
 }) {
   const overview = useDesktopOverview(runtimeClient, phase)
-  const isMobile = useIsMobile()
-  const [narrowWorkspace, setNarrowWorkspace] = useState(
-    () => typeof window !== "undefined" && window.innerWidth < 1200
-  )
-  useEffect(() => {
-    const sync = () => setNarrowWorkspace(window.innerWidth < 1200)
-    window.addEventListener("resize", sync)
-    return () => window.removeEventListener("resize", sync)
-  }, [])
   const available = overview.workspaces.filter(
     (item) => item.available !== false
   ).length
@@ -137,29 +119,18 @@ export function DesktopHomePage({
   )
 
   const header = (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex flex-col gap-1">
-        <p className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
-          OPERATIONS AT A GLANCE
-        </p>
-        <h2 className="text-2xl font-semibold tracking-tight">Overview</h2>
-        <p className="text-sm text-muted-foreground">
-          Your local CodeMCP environment, in one place.
-        </p>
-      </div>
+    <DesktopPageHeaderActions>
       <Button
-        size="sm"
+        size="icon-sm"
         variant="outline"
+        aria-label="Refresh overview"
+        title="Refresh overview"
         disabled={overview.loading}
         onClick={() => void overview.refresh()}
       >
-        <RefreshCw
-          data-icon="inline-start"
-          className={overview.loading ? "animate-spin" : ""}
-        />
-        Refresh overview
+        <RefreshCw className={overview.loading ? "animate-spin" : ""} />
       </Button>
-    </div>
+    </DesktopPageHeaderActions>
   )
   const metrics = (
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -190,47 +161,17 @@ export function DesktopHomePage({
     </div>
   )
 
-  if (isMobile || narrowWorkspace) {
-    return (
-      <div className="flex flex-col gap-4">
-        {header}
-        {metrics}
-        {primary}
-        {context}
-      </div>
-    )
-  }
-
   return (
     <div className="flex flex-col gap-5">
       {header}
       {metrics}
-      <ResizablePanelGroup
-        id="desktop-home-layout"
-        orientation="horizontal"
-        defaultLayout={panelLayout}
-        onLayoutChanged={(_layout, meta) => {
-          if (meta.isUserInteraction && meta.requestedLayout) {
-            onPanelLayoutChange(meta.requestedLayout)
-          }
-        }}
-        className="min-h-[calc(100svh-19rem)]"
+      <div
+        data-desktop-home-columns
+        className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]"
       >
-        <ResizablePanel id="primary" minSize="45%" defaultSize="68%">
-          <div className="h-full pr-4">{primary}</div>
-        </ResizablePanel>
-        <ResizableHandle withHandle />
-        <ResizablePanel
-          id="context"
-          minSize="20%"
-          maxSize="55%"
-          defaultSize="32%"
-          collapsible
-          collapsedSize="0%"
-        >
-          <div className="h-full pl-4">{context}</div>
-        </ResizablePanel>
-      </ResizablePanelGroup>
+        {primary}
+        {context}
+      </div>
     </div>
   )
 }
@@ -282,18 +223,11 @@ export function DesktopWorkspacesPage({
   const [search, setSearch] = useState("")
   return (
     <section className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <p className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
-            PROJECT REGISTRY
-          </p>
-          <h2 className="text-xl font-semibold tracking-tight">Workspaces</h2>
-          <p className="text-sm text-muted-foreground">
-            Registered project environments in the selected runtime.
-          </p>
-        </div>
-        <Badge variant="outline">{overview.workspaces.length} registered</Badge>
-      </div>
+      <DesktopPageHeaderActions>
+        <Badge variant="outline" className="hidden sm:inline-flex">
+          {overview.workspaces.length} registered
+        </Badge>
+      </DesktopPageHeaderActions>
       <InputGroup className="max-w-md">
         <InputGroupAddon>
           <Search />
@@ -330,15 +264,6 @@ export function DesktopConnectionsPage({
   const overview = useDesktopOverview(runtimeClient, phase)
   return (
     <section className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <p className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
-          SERVICE TOPOLOGY
-        </p>
-        <h2 className="text-xl font-semibold tracking-tight">Connections</h2>
-        <p className="text-sm text-muted-foreground">
-          Live availability of every runtime-facing connection.
-        </p>
-      </div>
       <ConnectionsSummary
         status={overview.status}
         phase={phase}

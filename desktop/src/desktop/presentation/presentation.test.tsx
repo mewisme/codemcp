@@ -3,10 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { DesktopCanvasHero } from "./canvas-hero"
 import { DesktopPresentationControls } from "./controls"
+import { demoControls, resolveDemoProps } from "./demo-presets"
 import {
+  canvasBackgroundPresets,
+  canvasEffects,
+  DEFAULT_CANVAS_BACKGROUND,
   defaultPresentation,
   parsePresentationPreferences,
   PRESENTATION_STORAGE_KEY,
+  resolveCanvasBackground,
   resolveCanvasRenderer,
 } from "./model"
 import { DesktopPresentationProvider, useDesktopPresentation } from "./state"
@@ -86,6 +91,185 @@ describe("Desktop presentation preferences", () => {
     expect(
       screen.queryByLabelText("Canvas presentation")
     ).not.toBeInTheDocument()
+  })
+
+  it("validates and persists independent card transparency and blur settings", () => {
+    expect(defaultPresentation.cardTransparency).toBe(24)
+    expect(defaultPresentation.cardBlur).toBe(50)
+    expect(
+      parsePresentationPreferences({ cardTransparency: -1 }).cardTransparency
+    ).toBe(24)
+    expect(
+      parsePresentationPreferences({ cardTransparency: 101 }).cardTransparency
+    ).toBe(24)
+    expect(
+      parsePresentationPreferences({ cardTransparency: Number.NaN })
+        .cardTransparency
+    ).toBe(24)
+    expect(
+      parsePresentationPreferences({ cardTransparency: 24.8 }).cardTransparency
+    ).toBe(25)
+    expect(
+      parsePresentationPreferences({ cardTransparency: 0 }).cardTransparency
+    ).toBe(0)
+    expect(
+      parsePresentationPreferences({ cardTransparency: 100 }).cardTransparency
+    ).toBe(100)
+    expect(
+      parsePresentationPreferences({ glassBlur: 99 }).cardTransparency
+    ).toBe(24)
+    expect(parsePresentationPreferences({ cardBlur: -1 }).cardBlur).toBe(50)
+    expect(parsePresentationPreferences({ cardBlur: 101 }).cardBlur).toBe(50)
+    expect(
+      parsePresentationPreferences({ cardBlur: Number.NaN }).cardBlur
+    ).toBe(50)
+    expect(parsePresentationPreferences({ cardBlur: 24.8 }).cardBlur).toBe(25)
+    expect(parsePresentationPreferences({ cardBlur: 0 }).cardBlur).toBe(0)
+    expect(parsePresentationPreferences({ cardBlur: 100 }).cardBlur).toBe(100)
+
+    renderFixture({ mode: "canvas" })
+    const transparency = screen.getByRole("spinbutton", {
+      name: "Card transparency percentage",
+    })
+    const blur = screen.getByRole("spinbutton", {
+      name: "Card blur percentage",
+    })
+    expect(
+      screen.getByText(
+        /these settings affect cards only, not the wallpaper, header or sidebar/i
+      )
+    ).toBeInTheDocument()
+    expect(
+      document.querySelector("[data-desktop-appearance-preview]")
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText("Demo configuration")).not.toBeInTheDocument()
+    expect(
+      document.querySelector("[data-desktop-appearance-page] .max-h-64")
+    ).not.toBeInTheDocument()
+    expect(transparency).toHaveValue(24)
+    expect(blur).toHaveValue(50)
+    fireEvent.change(transparency, { target: { value: "75" } })
+    expect(transparency).toHaveValue(75)
+    expect(blur).toHaveValue(50)
+    fireEvent.change(blur, { target: { value: "80" } })
+    expect(blur).toHaveValue(80)
+    expect(transparency).toHaveValue(75)
+    fireEvent.click(screen.getByRole("radio", { name: "Background 4" }))
+    expect(screen.getByRole("radio", { name: "Background 4" })).toBeChecked()
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+        .cardTransparency
+    ).toBe(75)
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+        .cardBlur
+    ).toBe(80)
+    fireEvent.change(blur, { target: { value: "-1" } })
+    expect(blur).toHaveValue(80)
+  })
+
+  it("registers all 29 screen effects without the 3D object showcase entries", () => {
+    expect(canvasEffects).toHaveLength(29)
+    expect(canvasEffects.map((effect) => effect.id)).not.toContain(
+      "glass-object"
+    )
+    expect(
+      canvasEffects.filter((effect) => effect.kind === "spotlight")
+    ).toHaveLength(1)
+    for (const effect of canvasEffects) {
+      expect(demoControls[effect.id].length, effect.id).toBeGreaterThan(0)
+    }
+    expect(resolveDemoProps("liquid", {})).toMatchObject({
+      simResolution: 128,
+      dyeResolution: 512,
+    })
+    expect(resolveDemoProps("grid", {}).tint).toEqual([0, 85 / 255, 1])
+    expect(resolveDemoProps("flame-wrap", {}).color).toBeDefined()
+  })
+
+  it("persists individual demo controls per effect and rejects malformed overrides", () => {
+    const parsed = parsePresentationPreferences({
+      mode: "canvas",
+      options: {
+        grid: { tileSize: 120, gap: -50, invalid: 123 },
+        ripple: { trigger: "click" },
+        __proto__: { title: "ignored" },
+      },
+    })
+    expect(parsed.options.grid).toEqual({ tileSize: 120 })
+    expect(parsed.options.ripple).toEqual({ trigger: "click" })
+    expect(Object.keys(parsed.options)).toEqual(["grid", "ripple"])
+    renderFixture({ mode: "canvas", effect: "grid", renderer: "webgl" })
+    const tileSize = screen.getByRole("spinbutton", { name: "Tile size" })
+    fireEvent.change(tileSize, { target: { value: "100" } })
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+        .options.grid.tileSize
+    ).toBe(100)
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }))
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+        .options.grid
+    ).toBeUndefined()
+  })
+
+  it("uses the default background and exposes a device image picker instead of a URL field", async () => {
+    expect(defaultPresentation.background).toBe(DEFAULT_CANVAS_BACKGROUND)
+    expect(canvasBackgroundPresets.map((preset) => preset.src)).toEqual([
+      "/canvas-background-0.webp",
+      "/canvas-background-1.webp",
+      "/canvas-background-2.webp",
+      "/canvas-background-3.webp",
+    ])
+    expect(
+      parsePresentationPreferences({
+        background: "/canvas-background-3.png",
+      }).background
+    ).toBe("/canvas-background-3.webp")
+    expect(resolveCanvasBackground(DEFAULT_CANVAS_BACKGROUND)).toBe(
+      DEFAULT_CANVAS_BACKGROUND
+    )
+    expect(resolveCanvasBackground("https://example.com/photo.jpg")).toBe(
+      "https://example.com/photo.jpg"
+    )
+    expect(resolveCanvasBackground("javascript:alert(1)")).toBeNull()
+    expect(resolveCanvasBackground("data:image/svg+xml,<svg/>")).toBeNull()
+    expect(resolveCanvasBackground("//example.com/photo.jpg")).toBeNull()
+    expect(resolveCanvasBackground("")).toBeNull()
+
+    renderFixture()
+    fireEvent.click(screen.getByRole("radio", { name: "Canvas" }))
+    const background = screen.getByLabelText("Screen background")
+    expect(background).toHaveAttribute("type", "file")
+    const presets = screen.getByRole("radiogroup", {
+      name: "Default backgrounds",
+    })
+    expect(presets).toBeInTheDocument()
+    expect(screen.getByRole("radio", { name: "Background 2" })).toBeChecked()
+    expect(presets.querySelectorAll("img")).toHaveLength(4)
+    fireEvent.click(screen.getByRole("radio", { name: "Background 4" }))
+    expect(screen.getByRole("radio", { name: "Background 4" })).toBeChecked()
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+        .background
+    ).toBe("/canvas-background-3.webp")
+    expect(
+      screen.getByRole("button", { name: "Choose image" })
+    ).toBeInTheDocument()
+    const openPicker = vi.spyOn(background as HTMLInputElement, "click")
+    fireEvent.click(screen.getByRole("button", { name: "Choose image" }))
+    expect(openPicker).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole("button", { name: "Use default" }))
+    expect(screen.getByRole("radio", { name: "Background 2" })).toBeChecked()
+    expect(screen.getByRole("button", { name: "Use default" })).toBeDisabled()
+    fireEvent.change(background, {
+      target: {
+        files: [new File(["bad"], "test.svg", { type: "image/svg+xml" })],
+      },
+    })
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Choose a JPEG, PNG, WebP, AVIF or GIF image."
+    )
   })
 
   it("selects an effective renderer only after a real WebGPU capability check", () => {
@@ -171,7 +355,7 @@ describe("Desktop presentation preferences", () => {
     renderFixture({ mode: "canvas", renderer: "webgpu", effect: "ripple" })
     await waitFor(() => {
       expect(
-        screen.getByText(/WebGPU is not available in this WebView/)
+        screen.getByText(/WebGPU is unavailable in this WebView/)
       ).toBeInTheDocument()
     })
     const hero = screen.getByLabelText("Canvas presentation")
@@ -212,7 +396,7 @@ describe("Desktop presentation preferences", () => {
     renderFixture({ mode: "canvas", renderer: "webgpu", effect: "grid" })
     await waitFor(() =>
       expect(
-        screen.getByText(/WebGPU is not available in this WebView/)
+        screen.getByText(/WebGPU is unavailable in this WebView/)
       ).toBeInTheDocument()
     )
     expect(screen.getByLabelText("Canvas presentation")).toHaveAttribute(

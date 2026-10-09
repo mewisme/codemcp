@@ -37,6 +37,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { EventLogViewer } from "@/components/ui/localmode/event-log-viewer"
 import { toLocalmodeEvents } from "./stream-adapter"
+import { DesktopPageHeaderActions } from "../../page-header-actions"
 
 import type {
   DesktopConnectionSnapshot,
@@ -404,24 +405,18 @@ export function DesktopActivityPage({
   const streams = operator?.streams ?? {}
   return (
     <section aria-label="Desktop activity" className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-lg font-semibold tracking-tight">
-            Activity & logs
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Canonical journal history and runtime-streamed operator events.
-          </p>
-        </div>
+      <DesktopPageHeaderActions>
         <Button
-          size="sm"
+          size="icon-sm"
           variant="outline"
+          aria-label="Refresh activity"
+          title="Refresh activity"
           disabled={!active || loading}
           onClick={() => setRevision((value) => value + 1)}
         >
-          <RefreshCw data-icon="inline-start" /> Refresh
+          <RefreshCw />
         </Button>
-      </div>
+      </DesktopPageHeaderActions>
       {!active ? (
         <Alert>
           <AlertDescription>
@@ -442,7 +437,7 @@ export function DesktopActivityPage({
         </Alert>
       ) : null}
       <Tabs defaultValue="logs">
-        <TabsList className="h-auto flex-wrap">
+        <TabsList variant="line" className="h-auto flex-wrap">
           <TabsTrigger value="logs">Logs</TabsTrigger>
           <TabsTrigger value="activity">Activity</TabsTrigger>
           <TabsTrigger value="tools">Tool calls</TabsTrigger>

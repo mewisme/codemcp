@@ -1,137 +1,250 @@
+import { demoControls, type DemoOptions } from "./demo-presets"
+
 export type PresentationMode = "standard" | "canvas"
 export type CanvasRenderer = "auto" | "webgl" | "webgpu"
-export type CanvasEffect =
-  | "grid"
-  | "ripple"
-  | "hex-float"
-  | "clouds"
-  | "glitch"
-  | "retro-dither"
-  | "ascii-sweep"
-  | "glyph-rain"
-  | "decrypt-reveal"
-  | "vhs"
-  | "canvas"
-  | "glass"
-  | "frost"
-  | "liquid"
-  | "particle-reveal"
+export type CanvasEffect = (typeof canvasEffects)[number]["id"]
 
 export interface DesktopPresentationPreferences {
   mode: PresentationMode
   renderer: CanvasRenderer
   effect: CanvasEffect
   animate: boolean
+  cardTransparency: number
+  cardBlur: number
+  background: string
+  options: DemoOptions
 }
 
 export type WebGPUCapability = "checking" | "available" | "unavailable"
 
 export const PRESENTATION_STORAGE_KEY = "codemcp-desktop-presentation-v1"
 
+/** Bundled wallpapers in the Desktop Vite public directory. */
+export const canvasBackgroundPresets = [
+  { src: "/canvas-background-0.webp", label: "Background 1" },
+  { src: "/canvas-background-1.webp", label: "Background 2" },
+  { src: "/canvas-background-2.webp", label: "Background 3" },
+  { src: "/canvas-background-3.webp", label: "Background 4" },
+] as const
+
+export const DEFAULT_CANVAS_BACKGROUND = canvasBackgroundPresets[1].src
+
 export const defaultPresentation: Readonly<DesktopPresentationPreferences> = {
   mode: "standard",
   renderer: "auto",
   effect: "grid",
   animate: true,
+  cardTransparency: 24,
+  cardBlur: 50,
+  background: DEFAULT_CANVAS_BACKGROUND,
+  options: {},
 }
 
-export const canvasEffects: ReadonlyArray<{
-  id: CanvasEffect
-  label: string
-  description: string
-  group: "Spatial" | "Signal" | "Material"
-}> = [
+export const canvasEffects = [
   {
     id: "grid",
     label: "Grid",
-    description: "Responsive 3D tile ripples",
+    description: "3D tiles rippling around the cursor",
     group: "Spatial",
+    kind: "screen",
   },
   {
     id: "ripple",
     label: "Ripple",
-    description: "Interactive wave refraction",
+    description: "Click and hover water ripples",
     group: "Spatial",
+    kind: "screen",
   },
   {
     id: "hex-float",
     label: "Hex Float",
-    description: "Floating hexagonal depth field",
+    description: "Shiny floating hexagonal tiles",
     group: "Spatial",
+    kind: "screen",
   },
   {
     id: "clouds",
     label: "Clouds",
-    description: "Slow atmospheric displacement",
+    description: "Cursor-driven atmospheric mist",
     group: "Spatial",
+    kind: "screen",
+  },
+  {
+    id: "displacement",
+    label: "Displacement",
+    description: "Reactive grid shear distortion",
+    group: "Spatial",
+    kind: "screen",
+  },
+  {
+    id: "bend",
+    label: "Bend",
+    description: "Page bends during scrolling",
+    group: "Spatial",
+    kind: "screen",
+  },
+  {
+    id: "cloth",
+    label: "Cloth",
+    description: "Interactive fabric simulation",
+    group: "Spatial",
+    kind: "screen",
+  },
+  {
+    id: "droplets",
+    label: "Droplets",
+    description: "Rain refraction over the page",
+    group: "Spatial",
+    kind: "screen",
+  },
+  {
+    id: "bubble",
+    label: "Bubble",
+    description: "Cursor-following liquid metaball",
+    group: "Spatial",
+    kind: "screen",
+  },
+  {
+    id: "particle-scroll",
+    label: "Particle Scroll",
+    description: "Scroll-driven particle dissolution",
+    group: "Spatial",
+    kind: "screen",
+  },
+  {
+    id: "peel",
+    label: "Peel",
+    description: "3D page peeling interaction",
+    group: "Spatial",
+    kind: "screen",
+  },
+  {
+    id: "shatter",
+    label: "Shatter",
+    description: "Glass shard interactions",
+    group: "Spatial",
+    kind: "screen",
+  },
+  {
+    id: "force-field",
+    label: "Force Field",
+    description: "Interactive electric shielding",
+    group: "Spatial",
+    kind: "screen",
+  },
+  {
+    id: "magnify",
+    label: "Magnify",
+    description: "Scanner lens and click ripples",
+    group: "Spatial",
+    kind: "screen",
   },
   {
     id: "glitch",
     label: "Glitch",
-    description: "Digital signal disruption",
+    description: "Digital signal distortion",
     group: "Signal",
+    kind: "screen",
   },
   {
     id: "retro-dither",
     label: "Retro Dither",
-    description: "Pixel-halftone signal texture",
+    description: "Retro halftone processing",
     group: "Signal",
+    kind: "screen",
   },
   {
     id: "ascii-sweep",
     label: "ASCII Sweep",
-    description: "Character-based scan transitions",
+    description: "ASCII scan across content",
     group: "Signal",
+    kind: "screen",
   },
   {
     id: "glyph-rain",
     label: "Glyph Rain",
-    description: "Streaming terminal glyphs",
+    description: "Reactive matrix-style glyphs",
     group: "Signal",
+    kind: "screen",
   },
   {
     id: "decrypt-reveal",
     label: "Decrypt Reveal",
-    description: "Progressive decode visual",
+    description: "Cursor-controlled ASCII decrypt",
     group: "Signal",
+    kind: "screen",
   },
   {
     id: "vhs",
     label: "VHS",
-    description: "Analog scanline distortion",
+    description: "Analog videotape glitches",
     group: "Signal",
+    kind: "screen",
+  },
+  {
+    id: "asciify",
+    label: "Asciify",
+    description: "ASCII lens over content",
+    group: "Signal",
+    kind: "screen",
+  },
+  {
+    id: "laser",
+    label: "Laser",
+    description: "Scroll-driven revealing beam",
+    group: "Signal",
+    kind: "screen",
+  },
+  {
+    id: "blaze",
+    label: "Blaze",
+    description: "Particles, fire and rising smoke",
+    group: "Signal",
+    kind: "screen",
+  },
+  {
+    id: "flame-wrap",
+    label: "Flame Wrap",
+    description: "Interactive flaming card border",
+    group: "Signal",
+    kind: "spotlight",
   },
   {
     id: "canvas",
     label: "Canvas",
-    description: "Soft woven-paint material",
+    description: "Brush-driven painting texture",
     group: "Material",
+    kind: "screen",
   },
   {
     id: "glass",
     label: "Glass",
-    description: "Refractive glass layers",
+    description: "Refractive glass lens",
     group: "Material",
+    kind: "screen",
   },
   {
     id: "frost",
     label: "Frost",
-    description: "Frosted surface depth",
+    description: "Melting frozen pane",
     group: "Material",
+    kind: "screen",
   },
   {
     id: "liquid",
     label: "Liquid",
-    description: "Fluid refractive surface",
+    description: "Cursor-driven fluid simulation",
     group: "Material",
+    kind: "screen",
   },
   {
     id: "particle-reveal",
     label: "Particle Reveal",
-    description: "Particle-based content reveal",
+    description: "Reveal content from particles",
     group: "Material",
+    kind: "screen",
   },
-]
+] as const
 
 const modes: readonly PresentationMode[] = ["standard", "canvas"]
 const renderers: readonly CanvasRenderer[] = ["auto", "webgl", "webgpu"]
@@ -159,6 +272,78 @@ export function parsePresentationPreferences(
       typeof record.animate === "boolean"
         ? record.animate
         : defaultPresentation.animate,
+    cardTransparency:
+      typeof record.cardTransparency === "number" &&
+      Number.isFinite(record.cardTransparency) &&
+      record.cardTransparency >= 0 &&
+      record.cardTransparency <= 100
+        ? Math.round(record.cardTransparency)
+        : defaultPresentation.cardTransparency,
+    cardBlur:
+      typeof record.cardBlur === "number" &&
+      Number.isFinite(record.cardBlur) &&
+      record.cardBlur >= 0 &&
+      record.cardBlur <= 100
+        ? Math.round(record.cardBlur)
+        : defaultPresentation.cardBlur,
+    background:
+      typeof record.background === "string" && record.background.length <= 2048
+        ? record.background.replace(
+            /^\/canvas-background-([0-3])\.png$/,
+            "/canvas-background-$1.webp"
+          )
+        : defaultPresentation.background,
+    options: parseDemoOptions(record.options),
+  }
+}
+
+function parseDemoOptions(value: unknown): DemoOptions {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {}
+  const result: DemoOptions = {}
+  for (const effect of canvasEffects) {
+    const entry = (value as Record<string, unknown>)[effect.id]
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue
+    const fields: Record<string, string | number | boolean> = {}
+    for (const control of demoControls[effect.id]) {
+      const candidate = (entry as Record<string, unknown>)[control.key]
+      if (
+        control.kind === "number" &&
+        typeof candidate === "number" &&
+        Number.isFinite(candidate) &&
+        (control.min === undefined || candidate >= control.min) &&
+        (control.max === undefined || candidate <= control.max)
+      ) {
+        fields[control.key] = candidate
+      } else if (control.kind === "boolean" && typeof candidate === "boolean") {
+        fields[control.key] = candidate
+      } else if (
+        control.kind === "color" &&
+        typeof candidate === "string" &&
+        (/^#[0-9a-fA-F]{6}$/.test(candidate) || candidate === "auto")
+      ) {
+        fields[control.key] = candidate
+      } else if (
+        control.kind === "select" &&
+        typeof candidate === "string" &&
+        control.options?.some((option) => option.value === candidate)
+      ) {
+        fields[control.key] = candidate
+      }
+    }
+    if (Object.keys(fields).length) result[effect.id] = fields
+  }
+  return result
+}
+
+export function resolveCanvasBackground(value: string): string | null {
+  if (value.startsWith("/") && !value.startsWith("//")) return value
+  try {
+    const url = new URL(value)
+    return url.protocol === "https:" || url.protocol === "http:"
+      ? url.href
+      : null
+  } catch {
+    return null
   }
 }
 
