@@ -28,6 +28,7 @@ var canonicalTopLevelScopes = map[string]string{
 	"checkpoint":             "history",
 	"cli":                    "interface",
 	"commandalias":           "domain",
+	"commandcatalog":         "domain",
 	"commandpattern":         "domain",
 	"config":                 "domain",
 	"configbundle":           "persistence",
