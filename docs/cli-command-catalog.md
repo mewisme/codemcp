@@ -102,6 +102,14 @@ repeated inherited-flag metadata. `commandcatalog.Embedded()` decompresses,
 decodes, and verifies it; consumers receive an immutable descriptor, not the
 live Cobra tree.
 
+The generated manifest also records `source.args_source_digest`, a
+deterministic hash of Go AST expressions declaring Cobra `Args` validators
+and static Cobra positional-arity constructors. This catches changes such as
+`cobra.ExactArgs(1)` to `cobra.ExactArgs(2)`, even when both callbacks
+remain opaque at runtime. The generator and Go tests read source files; the
+production descriptor reader and CLI exporter never do. Arbitrary indirect
+application validation remains runtime-dependent.
+
 `internal/cli/command_catalog_export_test.go` compares generated JSON against
 the Cobra-derived manifest and verifies public-node parity, callback nonexecution
 and flag metadata. Unavailable semantic validators are explicitly unknown or
@@ -143,6 +151,47 @@ for existing `run_command` behavior.
 The exporter cross-checks these joins in tests against the capability,
 operation owner and config registries for every public command. No additional
 runtime mutation, capability or configuration authority is introduced.
+
+## Generated catalog drift gates
+
+The ordinary Go test suite and `make check-generated` verify that
+`internal/commandcatalog/manifest.gen.json.gz` exactly matches current
+Cobra declarations, capability/config registries, flags, aliases, constraints,
+and the Args source fingerprint. The dedicated fast check is:
+
+```sh
+make check-cli-catalog
+```
+
+The CI generated-contract check calls this target automatically. A mismatch
+fails the test with the affected command path/metadata field (or Args syntax
+fingerprint), plus the regeneration command:
+
+```sh
+go run ./internal/cli/cmd/cataloggen -output internal/commandcatalog/manifest.gen.json.gz
+```
+
+Mutation fixtures prove that adding, removing, renaming or revealing a command,
+changing aliases, flag types/defaults/required annotations, opaque validator
+presence or capability IDs either changes the manifest digest or fails export.
+The signature tests additionally detect arity changes inside source-declared
+validators without invoking the callbacks. There is no dependency on a
+running service, a packaged desktop build or an installed `cm` executable.
+
+The embedded loader rejects a compressed payload exceeding 512 KiB or
+decoded JSON exceeding 8 MiB. Public catalogs omit hidden command subtrees
+and redact sensitive flag defaults and example flag values, including
+hyphenated credentials such as `--api-key`.
+
+`commandcatalog.CoverageOf` reports **structural** classification separately
+from **semantic** certainty. The current frozen CLI baseline contains
+331/331 classified public paths, 256 runnable paths, 245 opaque Args
+callbacks, five reviewed static arity contracts and four commands with
+recorded declarative constraints. These figures do not mean that all 256
+runnable commands have statically verified application semantics: unresolved
+runtime and custom validation remains explicitly reported. Neither an
+unchanged fingerprint nor a complete tree proves arbitrary opaque handler
+behavior.
 
 ## Declarative constraints and nonexecuting preflight
 

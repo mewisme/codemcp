@@ -13,6 +13,8 @@ import (
 	"os"
 
 	"go.mewis.me/codemcp/internal/cli"
+	"go.mewis.me/codemcp/internal/cli/catalogsignature"
+	"go.mewis.me/codemcp/internal/commandcatalog"
 )
 
 func main() {
@@ -25,6 +27,17 @@ func main() {
 	manifest, err := cli.ExportCommandCatalog()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "export CLI catalog: %v\n", err)
+		os.Exit(1)
+	}
+	signature, err := catalogsignature.Digest("internal/cli")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fingerprint CLI Args source: %v\n", err)
+		os.Exit(1)
+	}
+	manifest.Source.ArgsSourceDigest = signature
+	manifest, err = commandcatalog.Seal(manifest.Source, manifest.Commands)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "seal CLI source catalog: %v\n", err)
 		os.Exit(1)
 	}
 	data, err := json.MarshalIndent(manifest, "", "  ")

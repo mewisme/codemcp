@@ -13,9 +13,10 @@ const SchemaVersion = 1
 const RootPath = "<root>"
 
 type Source struct {
-	Kind     string `json:"kind"`               // cobra
-	Path     string `json:"path"`               // e.g. internal/cli/root.go:newRootCommand
-	Revision string `json:"revision,omitempty"` // build identity, if known
+	Kind             string `json:"kind"`                         // cobra
+	Path             string `json:"path"`                         // e.g. internal/cli/root.go:newRootCommand
+	Revision         string `json:"revision,omitempty"`           // build identity, if known
+	ArgsSourceDigest string `json:"args_source_digest,omitempty"` // generator-time syntax fingerprint
 }
 
 // Manifest is a generated projection, NOT an editable command registry.

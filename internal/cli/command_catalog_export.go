@@ -59,7 +59,7 @@ func exportCommandCatalogFromRoot(root *cobra.Command) (commandcatalog.Manifest,
 		entry := commandcatalog.Command{
 			ID: path, Path: path, ParentPath: parent, Name: name,
 			Use: command.Use, Aliases: append([]string(nil), command.Aliases...),
-			Short: command.Short, Long: command.Long, Examples: catalogExamples(command.Example),
+			Short: catalogRedactText(command.Short), Long: catalogRedactText(command.Long), Examples: catalogExamples(command.Example),
 			Visibility: commandcatalog.Public, Runnable: command.Runnable(),
 			Deprecated:            command.Deprecated,
 			HasArgumentCompletion: command.ValidArgsFunction != nil,
@@ -269,7 +269,7 @@ func catalogEffectiveFlags(command, root *cobra.Command) []commandcatalog.Flag {
 			_, hasCompletion := command.GetFlagCompletionFunc(flag.Name)
 			flags = append(flags, commandcatalog.Flag{
 				Name: flag.Name, Shorthand: flag.Shorthand, Type: flag.Value.Type(),
-				Usage: flag.Usage, Scope: scope, DefinedAt: definedAt,
+				Usage: catalogRedactText(flag.Usage), Scope: scope, DefinedAt: definedAt,
 				Required:   len(flag.Annotations[cobra.BashCompOneRequiredFlag]) != 0,
 				Deprecated: flag.Deprecated, Hidden: flag.Hidden, Sensitive: sensitive,
 				Changed: flag.Changed, HasCompletion: hasCompletion,
@@ -312,7 +312,11 @@ func catalogPath(command, root *cobra.Command) string {
 }
 
 var catalogSecretFlagPattern = regexp.MustCompile(`(?i)(?:token|secret|password|credential|api[-_]?key|authorization|^env$|^header$|^bearer)`)
-var catalogSecretExamplePattern = regexp.MustCompile(`(?i)(--(?:\w*token\w*|\w*secret\w*|\w*password\w*|\w*key\w*|header|env)(?:=|\s+)\S+|bearer\s+\S+)`)
+var catalogSecretExamplePattern = regexp.MustCompile(`(?i)(--[a-z0-9_-]*(?:token|secret|password|key|credential)[a-z0-9_-]*(?:=|\s+)\S+|--(?:header|env)(?:=|\s+)\S+|bearer\s+\S+)`)
+
+func catalogRedactText(source string) string {
+	return catalogSecretExamplePattern.ReplaceAllString(source, "[redacted]")
+}
 
 func catalogSensitiveFlag(name string) bool {
 	return catalogSecretFlagPattern.MatchString(name)
@@ -323,7 +327,7 @@ func catalogExamples(raw string) []string {
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
 		if line != "" {
-			examples = append(examples, catalogSecretExamplePattern.ReplaceAllString(line, "[redacted]"))
+			examples = append(examples, catalogRedactText(line))
 		}
 	}
 	return examples

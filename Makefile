@@ -19,7 +19,7 @@ FRONTEND_BUILD = $(PNPM) --dir desktop build:embedded
 CM_COMMANDS = install upgrade init uninit down logs request llm tui config auth tools execution process workspace skills prompt upstream mcp tunnel http permissions shell notification telemetry telegram integration status health network activity doctor agent completion version
 CM_FRONTEND_COMMANDS = up restart serve
 CM_PASSTHROUGH_TARGETS = run $(CM_COMMANDS) $(CM_FRONTEND_COMMANDS)
-CM_DEVELOPER_TARGETS = help bootstrap frontend-build check test test-race test-installer build frontend-dev generate check-generated install-local release-smoke security-gosec security-baseline
+CM_DEVELOPER_TARGETS = help bootstrap frontend-build check test test-race test-installer build frontend-dev generate check-generated check-cli-catalog install-local release-smoke security-gosec security-baseline
 CM_KNOWN_TARGETS = $(CM_DEVELOPER_TARGETS) $(CM_PASSTHROUGH_TARGETS)
 CM_PRIMARY_GOAL := $(firstword $(MAKECMDGOALS))
 CM_FORWARDING := $(filter $(CM_PRIMARY_GOAL),$(CM_PASSTHROUGH_TARGETS))
@@ -42,8 +42,9 @@ help:
 		'  test-race      Run race-sensitive Go packages with isolated config' \
 		'  test-installer Validate the Unix installer contract' \
 		'  build          Build local dist/cm' \
-		'  generate       Regenerate committed product presentation output' \
-		'  check-generated Regenerate and fail if committed output drifts' \
+		'  generate       Regenerate product presentation and CLI catalog output' \
+		'  check-generated Verify committed generated presentation and CLI output' \
+		'  check-cli-catalog Verify generated CLI catalog against Cobra source' \
 		'  install-local  Build/install source locally; pass ARGS="..."' \
 		'  release-smoke  Run built-binary smoke; override BINARY=path' \
 		'  security-gosec Check the canonical gosec baseline' \
@@ -88,8 +89,12 @@ build: frontend-build
 
 generate:
 	$(GO) generate ./internal/productadapter
+	$(GO) run ./internal/cli/cmd/cataloggen -output internal/commandcatalog/manifest.gen.json.gz
 
-check-generated:
+check-cli-catalog:
+	$(GO) test -count=1 -run '^TestGeneratedCommandCatalogBytesMatchExporter$$' ./internal/cli
+
+check-generated: check-cli-catalog
 	$(GO) generate ./internal/productadapter
 	$(GIT) diff --exit-code -- desktop/src/lib/operation-presentation.generated.ts
 

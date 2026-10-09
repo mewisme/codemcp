@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"go.mewis.me/codemcp/internal/capability"
+	"go.mewis.me/codemcp/internal/cli/catalogsignature"
 	"go.mewis.me/codemcp/internal/commandcatalog"
 	"go.mewis.me/codemcp/internal/config"
 )
@@ -440,6 +441,15 @@ func TestGeneratedCommandCatalogBytesMatchExporter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	argsDigest, err := catalogsignature.Digest(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Source.ArgsSourceDigest = argsDigest
+	manifest, err = commandcatalog.Seal(manifest.Source, manifest.Commands)
+	if err != nil {
+		t.Fatal(err)
+	}
 	expected, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -462,6 +472,69 @@ func TestGeneratedCommandCatalogBytesMatchExporter(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(actual, expected) {
-		t.Fatalf("committed generated command manifest is stale; run: go run ./internal/cli/cmd/cataloggen -output internal/commandcatalog/manifest.gen.json.gz")
+		t.Fatalf("generated public CLI catalog is stale (%s); regenerate from repository root with: go run ./internal/cli/cmd/cataloggen -output internal/commandcatalog/manifest.gen.json.gz", describeGeneratedCatalogDifference(actual, expected))
 	}
+}
+
+func describeGeneratedCatalogDifference(actual, expected []byte) string {
+	var current, source commandcatalog.Manifest
+	if err := json.Unmarshal(actual, &current); err != nil {
+		return "committed catalog JSON cannot be decoded: " + err.Error()
+	}
+	if err := json.Unmarshal(expected, &source); err != nil {
+		return "source catalog JSON cannot be decoded: " + err.Error()
+	}
+	if current.Source.ArgsSourceDigest != source.Source.ArgsSourceDigest {
+		return "Cobra Args validation source fingerprint differs"
+	}
+	oldCommands := make(map[string]commandcatalog.Command, len(current.Commands))
+	for _, command := range current.Commands {
+		oldCommands[command.Path] = command
+	}
+	for _, command := range source.Commands {
+		prior, ok := oldCommands[command.Path]
+		if !ok {
+			return "new CLI command path " + command.Path
+		}
+		oldJSON, _ := json.Marshal(prior)
+		newJSON, _ := json.Marshal(command)
+		if !reflect.DeepEqual(oldJSON, newJSON) {
+			return "changed command metadata at " + command.Path + ": " + firstChangedJSONField(oldJSON, newJSON)
+		}
+		delete(oldCommands, command.Path)
+	}
+	if len(oldCommands) != 0 {
+		removed := make([]string, 0, len(oldCommands))
+		for path := range oldCommands {
+			removed = append(removed, path)
+		}
+		sort.Strings(removed)
+		return "deleted CLI command path " + removed[0]
+	}
+	return "catalog source/version/digest differs"
+}
+
+func firstChangedJSONField(old, current []byte) string {
+	var a, b map[string]json.RawMessage
+	if json.Unmarshal(old, &a) != nil || json.Unmarshal(current, &b) != nil {
+		return "unreadable command fields"
+	}
+	keys := make([]string, 0, len(a)+len(b))
+	seen := make(map[string]bool)
+	for k := range a {
+		seen[k] = true
+	}
+	for k := range b {
+		seen[k] = true
+	}
+	for k := range seen {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if !reflect.DeepEqual(a[key], b[key]) {
+			return key
+		}
+	}
+	return "unidentified field"
 }
