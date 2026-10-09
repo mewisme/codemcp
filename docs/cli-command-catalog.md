@@ -292,9 +292,26 @@ when uncertainty remains. Foreign CLI text is untrusted search text, **not**
 evidence of an equivalent CodeMCP command or proof of safe argv mapping.
 The `intent` field remains separate from `command`.
 
-`validate` and `translate` are reserved modes and continue to return
-`status=not_implemented` and `error.code=not_implemented` until safe argv
-parsing and external-CLI intent translation are implemented.
+`validate` accepts exactly one of `raw_command` (a bounded, conservative
+literal `cm` command) or `argv` (pre-tokenized, bounded string array).
+It never invokes a shell, command handler, completion callback, runtime
+config reader or application mutation. It rejects shell operators,
+substitution, unquoted globbing, multiline commands, malformed quotes,
+unknown command paths, unsupported flags, and inputs outside the public
+catalog. Aliases are resolved to canonical paths; inherited and repeated
+flags are included in a nonexecuting pflag-style preflight.
+
+The structured validation result distinguishes `syntax_validated`,
+`invalid`, `requires_runtime_validation`, `ambiguous` and
+`unsupported`. It includes actionable issues, remaining runtime checks,
+canonical argv, and a separately escaped POSIX shell display. A rejected
+argument set never receives a partial runnable canonical argv. A
+`syntax_validated` result means *only* that known static constraints
+passed; it does not establish resource existence, authorization, approval
+or semantic correctness. Unsupported syntax is fail-closed.
+
+`translate` is still reserved and returns `not_implemented`. Foreign
+CLI commands must not be presented as validated `cm` argv.
 
 The MCP tool is read-only metadata access even when the inspected command
 refers to a destructive canonical operation. The actual command continues

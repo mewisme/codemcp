@@ -218,7 +218,7 @@ func TestCLICommandResolverRejectsInvalidInputsAndCursorReuse(t *testing.T) {
 
 func TestCLICommandResolverReservedModesDoNotInventBehavior(t *testing.T) {
 	r := testCLIResolver(t)
-	for _, mode := range []string{"validate", "translate"} {
+	for _, mode := range []string{"translate"} {
 		response := callCLIResolver(t, r, map[string]any{"mode": mode, "intent": "claude mcp add --transport http example https://example.com/mcp"})
 		if response.Status != "not_implemented" || response.Error == nil || response.Error.Code != "not_implemented" ||
 			response.Matched != nil || len(response.Commands) != 0 {

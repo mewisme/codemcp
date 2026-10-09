@@ -23,9 +23,9 @@ const (
 
 // This is the one public tool surface for the CLI resolver. Validation and
 // external CLI translation remain separate from read-only semantic lookup.
-const cliResolveInputSchema = `{"type":"object","properties":{"mode":{"type":"string","enum":["list","inspect","search","explain","validate","translate"]},"command":{"type":"string","maxLength":256,"description":"Canonical or aliased cm command path, not a shell command."},"intent":{"type":"string","maxLength":1024,"description":"Natural-language or external-CLI intent, separate from a command path."},"namespace":{"type":"string","maxLength":256,"description":"List commands under this canonical or aliased CLI namespace."},"category":{"type":"string","enum":["all","namespace","operation","presentation"],"default":"all"},"limit":{"type":"integer","minimum":1,"maximum":25,"default":15},"cursor":{"type":"string","maxLength":512}},"required":["mode"],"additionalProperties":false}`
+const cliResolveInputSchema = `{"type":"object","properties":{"mode":{"type":"string","enum":["list","inspect","search","explain","validate","translate"]},"command":{"type":"string","maxLength":256,"description":"Canonical or aliased cm command path, not a shell command."},"intent":{"type":"string","maxLength":1024,"description":"Natural-language or external-CLI intent, separate from a command path."},"namespace":{"type":"string","maxLength":256,"description":"List commands under this canonical or aliased CLI namespace."},"category":{"type":"string","enum":["all","namespace","operation","presentation"],"default":"all"},"limit":{"type":"integer","minimum":1,"maximum":25,"default":15},"cursor":{"type":"string","maxLength":512},"raw_command":{"type":"string","maxLength":4096},"argv":{"type":"array","items":{"type":"string","maxLength":4096},"maxItems":128}},"required":["mode"],"additionalProperties":false}`
 
-const cliResolveOutputSchema = `{"type":"object","properties":{"mode":{"type":"string"},"status":{"type":"string","enum":["ok","error","not_implemented"]},"source":{"type":"object","properties":{"version":{"type":"integer"},"digest":{"type":"string"},"authority":{"type":"string"}},"required":["version","digest","authority"],"additionalProperties":false},"matched":{"type":"object","additionalProperties":true},"commands":{"type":"array","items":{"type":"object","additionalProperties":true},"maxItems":25},"matches":{"type":"array","items":{"type":"object","additionalProperties":true},"maxItems":25},"explanation":{"type":"object","additionalProperties":true},"alternatives":{"type":"array","items":{"type":"string"},"maxItems":10},"total":{"type":"integer"},"next_cursor":{"type":"string"},"error":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"}},"required":["code","message"],"additionalProperties":false}},"required":["mode","status","source"],"additionalProperties":false}`
+const cliResolveOutputSchema = `{"type":"object","properties":{"mode":{"type":"string"},"status":{"type":"string","enum":["ok","error","not_implemented"]},"source":{"type":"object","properties":{"version":{"type":"integer"},"digest":{"type":"string"},"authority":{"type":"string"}},"required":["version","digest","authority"],"additionalProperties":false},"matched":{"type":"object","additionalProperties":true},"commands":{"type":"array","items":{"type":"object","additionalProperties":true},"maxItems":25},"matches":{"type":"array","items":{"type":"object","additionalProperties":true},"maxItems":25},"explanation":{"type":"object","additionalProperties":true},"alternatives":{"type":"array","items":{"type":"string"},"maxItems":10},"total":{"type":"integer"},"next_cursor":{"type":"string"},"validation":{"type":"object","additionalProperties":true},"error":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"}},"required":["code","message"],"additionalProperties":false}},"required":["mode","status","source"],"additionalProperties":false}`
 
 type cliResolveSource struct {
 	Version   int    `json:"version"`
@@ -56,6 +56,7 @@ type cliResolveResponse struct {
 	Commands     []cliResolveSummary     `json:"commands,omitempty"`
 	Matches      []cliSemanticMatch      `json:"matches,omitempty"`
 	Explanation  *cliCommandExplanation  `json:"explanation,omitempty"`
+	Validation   *cliCommandValidation   `json:"validation,omitempty"`
 	Alternatives []string                `json:"alternatives,omitempty"`
 	Total        int                     `json:"total,omitempty"`
 	NextCursor   string                  `json:"next_cursor,omitempty"`
@@ -92,7 +93,7 @@ func RegisterCLICommandResolver(registry *Registry) error {
 	return registry.Register(CLICommandResolveTool, Schema{
 		Name:         CLICommandResolveTool,
 		Title:        "Resolve CLI Commands",
-		Description:  "Read-only CodeMCP CLI catalog. List/inspect public command paths, search deterministic source-backed keyword matches or explain syntax, effects and runtime constraints. Search is lexical, not an AI translator. Validate and translate explicitly return not_implemented. Never executes commands.",
+		Description:  "Read-only CodeMCP CLI catalog. List/inspect public command paths, search deterministic source-backed keyword matches or explain syntax, effects and runtime constraints. Search is lexical, not an AI translator. Validate checks cm argv without execution; translate remains not_implemented. Never executes commands.",
 		InputSchema:  json.RawMessage(cliResolveInputSchema),
 		OutputSchema: json.RawMessage(cliResolveOutputSchema),
 		Annotations:  ToolAnnotations(RiskRead),
@@ -148,7 +149,7 @@ func (r *cliCommandResolver) handle(_ context.Context, arguments map[string]any)
 	}
 	for name, raw := range arguments {
 		switch name {
-		case "mode", "command", "intent", "namespace", "category", "cursor":
+		case "mode", "command", "intent", "namespace", "category", "cursor", "raw_command":
 			value, ok := raw.(string)
 			if !ok {
 				return failure("invalid_argument", name+" must be a string")
@@ -160,6 +161,9 @@ func (r *cliCommandResolver) handle(_ context.Context, arguments map[string]any)
 			if name == "cursor" {
 				max = cliResolveMaxCursorLength
 			}
+			if name == "raw_command" {
+				max = 4096
+			}
 			if len(value) > max {
 				return failure("invalid_argument", name+" is too long")
 			}
@@ -167,6 +171,11 @@ func (r *cliCommandResolver) handle(_ context.Context, arguments map[string]any)
 			n, ok := cliResolveInteger(raw)
 			if !ok || n < 1 || n > cliResolveMaxLimit {
 				return failure("invalid_argument", "limit must be an integer from 1 to 25")
+			}
+		case "argv":
+			v, ok := cliArgvInput(raw)
+			if !ok || len(v) > 128 {
+				return failure("invalid_argument", "argv must have at most 128 string tokens of 4096 bytes")
 			}
 		default:
 			return failure("invalid_argument", "unsupported argument "+name)
@@ -185,11 +194,22 @@ func (r *cliCommandResolver) handle(_ context.Context, arguments map[string]any)
 	if command != "" && intent != "" {
 		return failure("invalid_argument", "command and intent are distinct inputs and cannot be supplied together")
 	}
+	if mode != "validate" {
+		if _, exists := arguments["raw_command"]; exists {
+			return failure("invalid_argument", "raw_command is only accepted by validate")
+		}
+		if _, exists := arguments["argv"]; exists {
+			return failure("invalid_argument", "argv is only accepted by validate")
+		}
+	}
 	if mode != "list" && mode != "search" && (namespace != "" || cliResolveText(arguments, "cursor") != "" || category != "all") {
 		return failure("invalid_argument", "namespace, category and cursor are only available in list or search mode")
 	}
 	if mode == "search" || mode == "explain" {
 		return r.handleSemantic(response, arguments, command, intent, namespace, category)
+	}
+	if mode == "validate" {
+		return r.handleValidate(response, arguments)
 	}
 	if mode != "list" && mode != "inspect" {
 		response.Status = "not_implemented"
@@ -363,6 +383,7 @@ func cliResolveResultBounded(response cliResolveResponse) Result {
 	response.Matched = nil
 	response.Matches = nil
 	response.Explanation = nil
+	response.Validation = nil
 	response.Alternatives = nil
 	response.NextCursor = ""
 	response.Error = &cliResolveError{Code: "response_too_large", Message: "CLI catalog result exceeds 96 KiB; narrow the request"}
