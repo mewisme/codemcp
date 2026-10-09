@@ -26,7 +26,7 @@ func continuationContextLocked(item *entry) string {
 		text.WriteString("\n")
 	}
 	if len(item.continuationFacts) != 0 {
-		text.WriteString("Recent server-observed successful tool categories (not proof of lasting state):\n")
+		text.WriteString("Recent server-observed tool metadata (not proof of lasting state):\n")
 		for _, fact := range item.continuationFacts {
 			text.WriteString("- ")
 			text.WriteString(fact)
@@ -74,6 +74,11 @@ func (manager *Manager) RecordToolFact(binding ClaimBinding, fact string) {
 	}
 	fact = boundUTF8(strings.TrimSpace(fact), MaxContinuationFactBytes)
 	if fact == "" {
+		return
+	}
+	// Compact consecutive duplicate observations rather than evicting useful
+	// changed-path/process metadata during repeated validations.
+	if length := len(item.continuationFacts); length > 0 && item.continuationFacts[length-1] == fact {
 		return
 	}
 	item.continuationFacts = append(item.continuationFacts, fact)

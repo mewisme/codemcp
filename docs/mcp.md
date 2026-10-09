@@ -112,4 +112,12 @@ The retired `cm mcp server ...` path is replaced by `cm upstream server ...`.
 
 Compatible agents may treat the exact standalone token `/plan` as planning-only intent. `create_plan` is the canonical plan mutation tool; later implementation uses the normal workspace, filesystem, Git, and execution tools.
 
+Managed child agents use trusted session-bound `agent_claim` authorization,
+`agent_checkpoint` for bounded recovery progress, and `agent_complete` for
+canonical durable terminal reporting. After 10 minutes without a completed
+tool response and with no in-flight calls, a claimed working child can be
+retried under the same public AgentID in a new backend execution. See
+[Managed agents and recovery](managed-agents.md) for authority, limits, and
+continuation semantics.
+
 Canonical plans are scoped to the resolved Git worktree. `project_context` uses its explicit `path` when supplied, otherwise the persisted shell cwd, and returns active plans by default. Completed plans are archived and can be inspected explicitly with `plan_view=done`; execution bindings remain limited to active plans in the current worktree.

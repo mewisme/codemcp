@@ -511,9 +511,8 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 			defer r.Agents.FinishClaimActivity(stateIdentity)
 		}
 		if trackedCall && !result.IsError {
-			switch name {
-			case "apply_patch", "edit_file", "multi_edit", "write_file", "move_file", "delete_file", "git_commit", "run_command", "start_process", "process_status":
-				r.Agents.RecordToolFact(trackedBinding, name+": completed successfully")
+			for _, fact := range completedManagedToolFacts(name, args, result) {
+				r.Agents.RecordToolFact(trackedBinding, fact)
 			}
 		}
 		finishRaw["status"] = status

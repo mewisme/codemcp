@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added end-to-end managed-agent recovery validation and a stable operations guide covering completed-response inactivity, bounded checkpoint/tool-fact continuation, generation-scoped claims, orphan cleanup, and restart compatibility. Automatic tool facts now include conservatively allowlisted changed-file, process, and validation metadata instead of raw tool arguments or outputs.
+
 - Added a launcher-local Standard/Canvas appearance switch for CodeMCP Desktop, with 15 selectable Canvas UI effects in matching WebGL/WebGPU variants, capability probing, GPU failure fallback and manual retry, reduced-motion/visibility-aware animation pausing, and local preference persistence. Integrated Localmode status, event-log, approval, agent-result, and structured-output components into the corresponding operator screens without changing Go-owned actions or native ChatGPT WebView bounds.
 - Added automatic managed-child retry continuation after inactivity fencing. Replacement generations use fresh ChatGPT Web tabs and one-time claims under the same public AgentID, with bounded checkpoint/tool facts, current-state verification instructions, capped retry backoff, and deterministic failure on exhaustion. Existing workspace mutations are preserved without rollback.
 - Added trusted managed-child MCP response activity accounting and a bounded `agent_checkpoint` tool, with generation-fenced progress snapshots and a compact allowlisted continuation journal for bounded recovery. Tool request starts do not refresh activity timestamps.

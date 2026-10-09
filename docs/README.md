@@ -11,6 +11,7 @@ Start with [Getting started](getting-started.md). Use the other guides when you 
 | Understand registered workspaces and additional roots | [Workspaces](workspaces.md) |
 | Manage workspace/global Agent Skills and GitHub-backed skills | [Skills](skills.md) |
 | Run the service, inspect logs, update, and use operator UIs | [Operations](operations.md) |
+| Understand managed-agent claims, inactivity recovery, retry limits, and browser cleanup | [Managed agents and recovery](managed-agents.md) |
 | Work with config roots, settings, auth, and managed secrets | [Configuration](configuration.md) |
 | Configure RTK, CodeGraph, TypeSafe/SystemOne, LLM providers, or Telegram | [Integrations](integrations.md) |
 | Review approvals, containment, network policy, telemetry, and privacy | [Security](security.md) |

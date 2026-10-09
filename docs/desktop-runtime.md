@@ -78,6 +78,15 @@ runtime shutdown release or fail leases deterministically. If a complete
 Desktop host contract is unavailable, the existing Chromium/CDP provider
 remains the fallback.
 
+When a managed child stalls, Go may create a replacement generation with a
+new physical WebSurface resource key but the **same public AgentID**. The
+previous surface is fenced and cleaned up asynchronously with bounded orphan
+accounting; a late close of the old surface cannot release the new lease.
+Healthy direct-agent follow-ups retain the existing surface/conversation.
+The launcher renders these Go-owned lifecycle updates but never decides
+whether a generation is stale or may be retried. See
+[Managed agents and recovery](managed-agents.md).
+
 ## Setup and notifications
 
 Desktop setup composes the existing install, configuration, migration,

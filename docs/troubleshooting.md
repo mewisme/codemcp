@@ -28,6 +28,22 @@ cm workspace show ws_...
 
 Register the project explicitly instead of widening access unnecessarily.
 
+## Managed child appears stuck or retries repeatedly
+
+Inspect the agent's recovery state and attempt generation through the operator
+UI or managed-agent tools, then verify `cm status`, `cm doctor`, and
+`cm logs -f`. A claimed working child with no completed tool response for
+10 minutes and no in-flight tool calls can be retried automatically. A
+replacement may have a new tab while the previous attempt's browser or
+Desktop WebSurface is still being cleaned up.
+
+Recovery carries only a bounded checkpoint and server-observed progress
+facts, not the old browser conversation or hidden reasoning. Check current
+workspace files, Git state, and process results before retrying an operation.
+Repeated physical cleanup failures can reach the independent orphan ceiling,
+temporarily delaying further replacements; do not reuse the old claimed
+session. See [Managed agents and recovery](managed-agents.md).
+
 ## Telegram token change failed
 
 Token changes reconcile the running runtime. On failure, CodeMCP attempts to restore the prior credential and reports rollback/reconciliation status.

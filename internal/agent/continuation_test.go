@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -66,7 +67,7 @@ func TestToolActivityAndBoundedContinuation(t *testing.T) {
 	}
 	b, _ := manager.BeginToolCall("child")
 	for i := 0; i < MaxContinuationFacts+12; i++ {
-		manager.RecordToolFact(b, strings.Repeat("x", MaxContinuationFactBytes+50))
+		manager.RecordToolFact(b, fmt.Sprintf("%03d", i)+strings.Repeat("x", MaxContinuationFactBytes+50))
 	}
 	manager.FinishToolCall(b)
 	checkpoint, facts, err := manager.Continuation(spawned.ID)
@@ -83,5 +84,44 @@ func TestToolActivityAndBoundedContinuation(t *testing.T) {
 	}
 	if err := manager.SaveCheckpoint("child", "late"); err == nil {
 		t.Fatal("terminal checkpoint accepted")
+	}
+}
+
+func TestContinuationFactCompactionPreservesUsefulRecentMetadata(t *testing.T) {
+	clock := newRecoveryTestClock()
+	manager := newTestManager(t, ManagerOptions{Now: clock.Now}, newManagerTestBackend("test", 5))
+	owner, _ := NewMCPController("parent")
+	spawned := claimedRecoveryAgent(t, manager, owner, "compaction-child")
+	call, ok := manager.BeginToolCall("compaction-child")
+	if !ok {
+		t.Fatal("claimed tool not authorized")
+	}
+	manager.RecordToolFact(call, "changed path: src/feature.go")
+	for i := 0; i < MaxContinuationFacts*5; i++ {
+		manager.RecordToolFact(call, "validation completed: exit_code=0")
+	}
+	_, facts, err := manager.Continuation(spawned.ID)
+	if err != nil || len(facts) != 2 || facts[0] != "changed path: src/feature.go" ||
+		facts[1] != "validation completed: exit_code=0" {
+		t.Fatalf("repeated validation evicted path fact: %#v err=%v", facts, err)
+	}
+	for i := 0; i < MaxContinuationFacts+8; i++ {
+		manager.RecordToolFact(call, fmt.Sprintf("changed path: src/file-%03d.go", i))
+	}
+	_, facts, err = manager.Continuation(spawned.ID)
+	if err != nil || len(facts) != MaxContinuationFacts || facts[0] != "changed path: src/file-008.go" {
+		t.Fatalf("journal failed to compact to bounded tail: %#v err=%v", facts, err)
+	}
+	manager.FinishToolCall(call)
+	clock.Advance(11 * time.Minute)
+	if manager.SweepStalled() != 1 {
+		t.Fatal("missing fence after completed tool")
+	}
+	manager.mu.RLock()
+	text := continuationContextLocked(manager.entries[spawned.ID])
+	manager.mu.RUnlock()
+	if len(text) > MaxContinuationContextBytes || strings.Contains(text, "src/feature.go") ||
+		!strings.Contains(text, "src/file-039.go") {
+		t.Fatalf("replacement context not safely compacted: bytes=%d text=%q", len(text), text)
 	}
 }

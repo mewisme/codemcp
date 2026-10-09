@@ -1,0 +1,93 @@
+# Managed agents and recovery
+
+Managed agents are owned by the Go AgentManager, not by a ChatGPT browser tab,
+Desktop WebSurface, or launcher UI. A delegated task has one stable public
+AgentID. Each backend execution of that task has an internal attempt generation
+starting at 1. The original delegation, workspace, model selection, and
+parent-agent relationship remain unchanged across recovery attempts.
+
+## Claim, activity, and inactivity
+
+Each backend attempt receives a fresh single-use `agent_claim` token. After
+claiming, the child may use only its bound workspace; authorization comes from
+the trusted MCP session, never from a supplied AgentID or workspace string.
+Successful claims initialize the inactivity clock.
+
+`last_activity_at` is refreshed **when a tool response completes**, not when
+the tool is invoked. In-flight tools are counted independently. The watchdog
+checks every 5 seconds by default and fences a claimed, working generation
+after **10 minutes** without a completed tool response, provided no tool calls
+are in flight. An unclaimed or completion-pending agent is not considered a
+stalled working generation.
+
+When a generation is fenced, its claim/session authority is revoked atomically
+before any replacement is authorized. Old MCP sessions cannot access the
+workspace, call further tools, write checkpoints, or persist `agent_complete`.
+Late provider snapshots and tool responses cannot mutate the new generation.
+
+## Retry and continuation
+
+Recovery is automatic while the Go runtime remains active. The retry worker
+retains the same public AgentID and increments `attempt_generation`. It opens
+a new browser tab or Desktop WebSurface rather than reusing the old model
+conversation. The default policy allows up to **3 generations**, with capped
+exponential backoff (starting at 2 seconds, maximum 30 seconds). Exhausted
+attempts fail terminally and require a new delegated task.
+
+A claimed child can save progress with `agent_checkpoint`. Its current
+checkpoint is limited to **8 KiB**. CodeMCP also keeps a compact private
+journal of up to **32** server-observed tool facts (up to **512 bytes** each).
+The journal records allowlisted changed-file metadata, process IDs/status,
+validation exit status, and safe operation categories, never arbitrary tool
+output, command text, patch bodies, raw credentials, or hidden reasoning.
+Repeated identical adjacent facts are compacted. The replacement prompt
+includes the original delegated task plus this bounded information and
+requires a fresh `project_context` read.
+
+**Continuation is a recovery hint, not an execution replay or proof of
+persisted state.** The new child must inspect the current filesystem, Git
+worktree, processes, and runtime state before repeating mutations. CodeMCP
+does not transfer hidden model reasoning or the complete prior conversation,
+and it does not roll back already completed workspace mutations.
+
+The parent may continue to use agent list/detail/wait and the existing stable
+AgentID throughout retries. `agent_send` is intentionally unavailable while
+recovering; a healthy idle agent still follows up in its existing conversation.
+`agent_complete` remains the canonical persisted completion boundary, with
+generation checks preventing stale acceptance.
+
+## Provider resources, shutdown, and limits
+
+The browser and Desktop host use **attempt-specific physical resource keys**.
+Cleanup of a fenced tab/surface is asynchronous: slow driver cancellation or
+surface close must not block the replacement's logical work. Failed cleanup
+is reaped on a separate bounded schedule. The default orphan safety ceiling
+is **8** outstanding resources; when full, the manager delays additional
+replacement allocation instead of growing orphaned resources indefinitely.
+The cleanup deadline is 5 seconds per provider operation and failed cleanup is
+retried after 30 seconds by default. Provider cleanup failures are not proof
+that stale model processes have exited, but their CodeMCP tool authority is
+already revoked.
+
+Runtime cancellation and shutdown revoke managed-agent authority and attempt
+bounded cleanup of current and orphaned resources. A provider that refuses to
+close may cause shutdown to report a cleanup error instead of waiting forever.
+On runtime restart, in-memory managed-agent claims, retry workers, and
+generation authority are **not resumed automatically**. Workspace mutations
+and canonical persisted agent completions remain separate durable concerns.
+The launcher displays canonical Go-owned state; it must not run its own
+watchdog, retry policy, or generation authorization.
+
+## Diagnosis
+
+Use `cm status`, `cm doctor`, and `cm logs -f` to inspect runtime/provider
+availability, then inspect the managed agent's state, attempt generation, and
+recovery reason in the operator interface or agent tools. If an attempt is
+`fencing`, `backoff`, or `spawning`, avoid assuming a new tab has already
+claimed. If retries are exhausted, inspect the workspace for existing
+changes before delegating again. If cleanup is delayed, verify browser/Desktop
+host health rather than attempting to reuse a stale session.
+
+Historical log query and per-agent log filtering are independent of this
+recovery lifecycle; neither log content nor log cursors establish claim
+authority or the continuation journal.
