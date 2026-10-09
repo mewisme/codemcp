@@ -2,6 +2,7 @@ import { useRef, useState } from "react"
 import {
   Activity,
   Check,
+  ChevronsUpDown,
   Cpu,
   ImagePlus,
   Layers3,
@@ -29,11 +30,23 @@ import {
   SelectContent,
   SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command"
 import { DesktopMotionSettings } from "../motion/controls"
 import {
   LOCAL_CANVAS_BACKGROUND,
@@ -78,6 +91,8 @@ export function DesktopAppearancePage() {
   const fileInput = useRef<HTMLInputElement>(null)
   const [backgroundError, setBackgroundError] = useState("")
   const [backgroundBusy, setBackgroundBusy] = useState(false)
+  const [effectOpen, setEffectOpen] = useState(false)
+  const [presetsExpanded, setPresetsExpanded] = useState(true)
   const backgroundUrl = useCanvasBackgroundUrl(preferences.background)
   const canvas = preferences.mode === "canvas"
   const effect = availableEffects.find((item) => item.id === effectiveEffect)
@@ -165,68 +180,84 @@ export function DesktopAppearancePage() {
                     <FieldLabel htmlFor="desktop-canvas-background">
                       Screen background
                     </FieldLabel>
-                    <RadioGroup
-                      aria-label="Default backgrounds"
-                      value={
-                        canvasBackgroundPresets.some(
-                          (preset) => preset.src === preferences.background
-                        )
-                          ? preferences.background
-                          : ""
+                    <Button
+                      type="button"
+                      variant="outline"
+                      aria-expanded={presetsExpanded}
+                      aria-controls="desktop-canvas-background-presets"
+                      className="w-full justify-between"
+                      onClick={() =>
+                        setPresetsExpanded((expanded) => !expanded)
                       }
-                      onValueChange={(background) => {
-                        update({ background })
-                        setBackgroundError("")
-                      }}
-                      className="grid grid-cols-2 gap-3"
                     >
-                      {canvasBackgroundPresets.map((preset, index) => {
-                        const selected = preferences.background === preset.src
-                        const id = `desktop-canvas-preset-${index}`
-                        return (
-                          <label
-                            key={preset.src}
-                            htmlFor={id}
-                            data-selected={selected}
-                            className="group relative cursor-pointer overflow-hidden rounded-xl border bg-card p-1.5 transition-colors hover:border-primary/50 has-data-checked:border-primary has-data-checked:ring-1 has-data-checked:ring-primary/40"
-                          >
-                            <div className="relative overflow-hidden rounded-lg">
-                              <img
-                                src={preset.src}
-                                alt=""
-                                draggable={false}
-                                loading="lazy"
-                                className="aspect-video w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
-                              />
-                              {preset.src === DEFAULT_CANVAS_BACKGROUND ? (
-                                <Badge
-                                  variant="secondary"
-                                  className="absolute bottom-2 left-2 border border-border/50 bg-background/85 text-[10px]"
-                                >
-                                  Default
-                                </Badge>
-                              ) : null}
-                              {selected ? (
-                                <span
-                                  aria-hidden="true"
-                                  className="absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm"
-                                >
-                                  <Check className="size-3.5" />
-                                </span>
-                              ) : null}
-                            </div>
-                            <span className="flex min-w-0 items-center gap-2 px-1 pt-2 pb-1 text-xs">
-                              <RadioGroupItem
-                                id={id}
-                                value={preset.src}
-                                aria-label={preset.label}
-                              />
-                              <span className="truncate">{preset.label}</span>
-                            </span>
-                          </label>
-                        )
-                      })}
-                    </RadioGroup>
+                      Default backgrounds
+                      <ChevronsUpDown className="size-4" />
+                    </Button>
+                    {presetsExpanded ? (
+                      <RadioGroup
+                        id="desktop-canvas-background-presets"
+                        aria-label="Default backgrounds"
+                        value={
+                          canvasBackgroundPresets.some(
+                            (preset) => preset.src === preferences.background
+                          )
+                            ? preferences.background
+                            : ""
+                        }
+                        onValueChange={(background) => {
+                          update({ background })
+                          setBackgroundError("")
+                        }}
+                        className="grid grid-cols-2 gap-3"
+                      >
+                        {canvasBackgroundPresets.map((preset, index) => {
+                          const selected = preferences.background === preset.src
+                          const id = `desktop-canvas-preset-${index}`
+                          return (
+                            <label
+                              key={preset.src}
+                              htmlFor={id}
+                              data-selected={selected}
+                              className="group relative cursor-pointer overflow-hidden rounded-xl border bg-card p-1.5 transition-colors hover:border-primary/50 has-data-checked:border-primary has-data-checked:ring-1 has-data-checked:ring-primary/40"
+                            >
+                              <div className="relative overflow-hidden rounded-lg">
+                                <img
+                                  src={preset.src}
+                                  alt=""
+                                  draggable={false}
+                                  loading="lazy"
+                                  className="aspect-video w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                                />
+                                {preset.src === DEFAULT_CANVAS_BACKGROUND ? (
+                                  <Badge
+                                    variant="secondary"
+                                    className="absolute bottom-2 left-2 border border-border/50 bg-background/85 text-[10px]"
+                                  >
+                                    Default
+                                  </Badge>
+                                ) : null}
+                                {selected ? (
+                                  <span
+                                    aria-hidden="true"
+                                    className="absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm"
+                                  >
+                                    <Check className="size-3.5" />
+                                  </span>
+                                ) : null}
+                              </div>
+                              <span className="flex min-w-0 items-center gap-2 px-1 pt-2 pb-1 text-xs">
+                                <RadioGroupItem
+                                  id={id}
+                                  value={preset.src}
+                                  aria-label={preset.label}
+                                />
+                                <span className="truncate">{preset.label}</span>
+                              </span>
+                            </label>
+                          )
+                        })}
+                      </RadioGroup>
+                    ) : null}
                   </Field>
                   <SurfacePercentage
                     id="desktop-canvas-background-blur"
@@ -378,9 +409,11 @@ export function DesktopAppearancePage() {
                             <SelectItem value="webgl">
                               Standard · WebGL
                             </SelectItem>
-                            <SelectItem value="webgpu">
-                              WebGPU · accelerated
-                            </SelectItem>
+                            {webgpu === "available" ? (
+                              <SelectItem value="webgpu">
+                                WebGPU · accelerated
+                              </SelectItem>
+                            ) : null}
                           </SelectGroup>
                         </SelectContent>
                       </Select>
@@ -469,7 +502,7 @@ export function DesktopAppearancePage() {
         </div>
       </div>
 
-      {canvas ? (
+      {canvas && availableEffects.length > 0 ? (
         <Card size="sm">
           <CardHeader>
             <SectionTitle
@@ -489,50 +522,78 @@ export function DesktopAppearancePage() {
                 <FieldLabel htmlFor="desktop-canvas-effect">
                   Canvas effect
                 </FieldLabel>
-                <Select
-                  value={effectiveEffect ?? ""}
-                  onValueChange={(value) =>
-                    update({ effect: value as CanvasEffect })
-                  }
-                >
-                  <SelectTrigger
-                    id="desktop-canvas-effect"
-                    className="w-full sm:max-w-md"
+                <Popover open={effectOpen} onOpenChange={setEffectOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      id="desktop-canvas-effect"
+                      role="combobox"
+                      aria-label="Canvas effect"
+                      aria-expanded={effectOpen}
+                      variant="outline"
+                      className="w-full justify-between"
+                    >
+                      {effect?.label ?? "Select an effect"}
+                      <ChevronsUpDown className="size-4 opacity-60" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    className="w-[var(--radix-popover-trigger-width)] p-0"
+                    align="start"
                   >
-                    <SelectValue placeholder="Select an effect" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {canvasEffectGroups
-                      .filter((group) =>
-                        availableEffects.some((item) => item.group === group)
-                      )
-                      .map((group) => (
-                        <SelectGroup key={group}>
-                          <SelectLabel>{group}</SelectLabel>
-                          {availableEffects
-                            .filter((item) => item.group === group)
-                            .map((item) => (
-                              <SelectItem key={item.id} value={item.id}>
-                                {item.label}
-                              </SelectItem>
-                            ))}
-                        </SelectGroup>
-                      ))}
-                  </SelectContent>
-                </Select>
+                    <Command>
+                      <CommandInput
+                        placeholder="Search Canvas effects…"
+                        aria-label="Search Canvas effects"
+                      />
+                      <CommandList>
+                        <CommandEmpty>
+                          No compatible effects found.
+                        </CommandEmpty>
+                        {canvasEffectGroups
+                          .filter((group) =>
+                            availableEffects.some(
+                              (item) => item.group === group
+                            )
+                          )
+                          .map((group) => (
+                            <CommandGroup key={group} heading={group}>
+                              {availableEffects
+                                .filter((item) => item.group === group)
+                                .map((item) => (
+                                  <CommandItem
+                                    key={item.id}
+                                    value={item.label}
+                                    className="w-full min-w-0"
+                                    onSelect={() => {
+                                      update({
+                                        effect: item.id as CanvasEffect,
+                                      })
+                                      setEffectOpen(false)
+                                    }}
+                                  >
+                                    <span className="min-w-0 flex-1 truncate text-left">
+                                      {item.label}
+                                    </span>
+                                    {effectiveEffect === item.id ? (
+                                      <Check className="ml-auto size-4 shrink-0" />
+                                    ) : null}
+                                  </CommandItem>
+                                ))}
+                            </CommandGroup>
+                          ))}
+                      </CommandList>
+                    </Command>
+                  </PopoverContent>
+                </Popover>
                 <FieldDescription>{effect?.description}</FieldDescription>
               </Field>
-            ) : (
+            ) : checking ? (
               <SystemNoticeBanner
                 kind="info"
-                message={
-                  checking
-                    ? "Checking Canvas rendering support in this WebView…"
-                    : "No fully supported Canvas effects are available in this WebView. Wallpaper and glass settings remain available."
-                }
+                message="Checking Canvas rendering support in this WebView…"
                 className="max-w-none"
               />
-            )}
+            ) : null}
             {effectiveEffect ? (
               <>
                 <Separator />
@@ -567,7 +628,7 @@ export function DesktopAppearancePage() {
                     </Button>
                   </div>
                 </div>
-                <FieldGroup className="gap-5 md:grid md:grid-cols-2 md:items-start md:gap-x-8 md:gap-y-6">
+                <FieldGroup className="gap-3 md:grid md:grid-cols-2 md:items-start md:gap-3">
                   {controls.map((control) => (
                     <EffectParameter
                       key={control.key}

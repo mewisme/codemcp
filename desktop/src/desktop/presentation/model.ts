@@ -20,22 +20,22 @@ export type WebGPUCapability = "checking" | "available" | "unavailable"
 
 export const PRESENTATION_STORAGE_KEY = "codemcp-desktop-presentation-v1"
 
-/** Remote default wallpapers in the order displayed in Appearance. */
+/** Bundled WebP wallpapers, available offline. */
 export const canvasBackgroundPresets = [
   {
-    src: "https://images.unsplash.com/photo-1782977389500-dd7adad33ebe?q=80&w=2032&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+    src: "/backgrounds/background-1.webp",
     label: "Background 1",
   },
   {
-    src: "https://images.unsplash.com/photo-1782094002386-7d9ae1f49f50?q=80&w=1817&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+    src: "/backgrounds/background-2.webp",
     label: "Background 2",
   },
   {
-    src: "https://images.unsplash.com/photo-1781499455083-6ccc3beb20cd?q=80&w=1809&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+    src: "/backgrounds/background-3.webp",
     label: "Background 3",
   },
   {
-    src: "https://images.unsplash.com/photo-1779684474703-5c0519bcf7e8?q=80&w=2703&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+    src: "/backgrounds/background-4.webp",
     label: "Background 4",
   },
 ] as const
@@ -328,6 +328,29 @@ export function parsePresentationPreferences(
 }
 
 function migrateCanvasBackground(background: string): string {
+  const oldBundled = /^\/backgrounds\/(?:photo-)?(1782977389500-dd7adad33ebe|1782094002386-7d9ae1f49f50|1781499455083-6ccc3beb20cd|1779684474703-5c0519bcf7e8)\.webp$/.exec(background)
+  if (oldBundled) {
+    const index = [
+      "1782977389500-dd7adad33ebe",
+      "1782094002386-7d9ae1f49f50",
+      "1781499455083-6ccc3beb20cd",
+      "1779684474703-5c0519bcf7e8",
+    ].indexOf(oldBundled[1])
+    return canvasBackgroundPresets[index].src
+  }
+  const remote =
+    /photo-(1782977389500-dd7adad33ebe|1782094002386-7d9ae1f49f50|1781499455083-6ccc3beb20cd|1779684474703-5c0519bcf7e8)/.exec(
+      background
+    )
+  if (remote) {
+    const index = [
+      "1782977389500-dd7adad33ebe",
+      "1782094002386-7d9ae1f49f50",
+      "1781499455083-6ccc3beb20cd",
+      "1779684474703-5c0519bcf7e8",
+    ].indexOf(remote[1])
+    return canvasBackgroundPresets[index].src
+  }
   const legacyPreset = /^\/canvas-background-([0-3])\.(?:png|webp)$/.exec(
     background
   )

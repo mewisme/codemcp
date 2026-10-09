@@ -49,17 +49,20 @@ describe("Desktop track controls", () => {
     expect(screen.getByTestId("enabled")).toHaveTextContent("false")
   })
 
-  it("keeps a native color picker and a non-editable hex readout", () => {
+  it("uses the Canvas UI color wheel while keeping the compact color readout", () => {
     render(<Controls />)
-    const input = screen.getByLabelText("Particle color")
-    expect(input).toHaveAttribute("type", "color")
-    expect(input).toHaveValue("#33cc88")
+    const trigger = screen.getByRole("button", { name: "Particle color color" })
+    expect(trigger).toHaveAttribute("aria-haspopup", "dialog")
+    expect(trigger).toHaveTextContent("#33cc88")
     expect(
       document.querySelector("[data-slot=desktop-color-picker]")
     ).toHaveTextContent("#33cc88")
-    fireEvent.change(input, { target: { value: "#ff5500" } })
+    fireEvent.click(trigger)
+    const hex = screen.getByRole("textbox", { name: "Hex color" })
+    fireEvent.change(hex, { target: { value: "#ff5500" } })
+    fireEvent.blur(hex)
     expect(screen.getByTestId("color")).toHaveTextContent("#ff5500")
-    expect(input).toHaveValue("#ff5500")
+    expect(trigger).toHaveTextContent("#ff5500")
     fireEvent.click(
       screen.getByRole("button", { name: "Reset Particle color to default" })
     )
@@ -83,9 +86,12 @@ describe("Desktop track controls", () => {
     }
     render(<AutomaticPicker />)
     expect(screen.getByText("auto")).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText("Seam color"), {
+    fireEvent.click(screen.getByRole("button", { name: "Seam color color" }))
+    const hex = screen.getByRole("textbox", { name: "Hex color" })
+    fireEvent.change(hex, {
       target: { value: "#775533" },
     })
+    fireEvent.blur(hex)
     expect(screen.getByText("#775533")).toBeInTheDocument()
     await user.click(
       screen.getByRole("button", { name: "Reset Seam color to default" })

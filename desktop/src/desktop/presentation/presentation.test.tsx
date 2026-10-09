@@ -315,9 +315,7 @@ describe("Desktop presentation preferences", () => {
     await waitFor(() =>
       expect(screen.getByText("29 compatible effects")).toBeInTheDocument()
     )
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Canvas effect" }), {
-      key: "ArrowDown",
-    })
+    fireEvent.click(screen.getByRole("combobox", { name: "Canvas effect" }))
     for (const group of canvasEffectGroups) {
       expect(screen.getByText(group)).toBeInTheDocument()
     }
@@ -387,14 +385,26 @@ describe("Desktop presentation preferences", () => {
     ).toBeUndefined()
   })
 
-  it("persists native color picker selections and restores upstream Canvas defaults", async () => {
+  it("persists Canvas UI color wheel selections and restores upstream Canvas defaults", async () => {
     simulateFullCanvasSupport()
     renderFixture({ mode: "canvas", effect: "grid", renderer: "webgl" })
-    const tint = await screen.findByLabelText("Tint")
-    expect(tint).toHaveAttribute("type", "color")
-    expect(tint).toHaveValue("#0055ff")
-    fireEvent.change(tint, { target: { value: "#ee8822" } })
-    expect(tint).toHaveValue("#ee8822")
+    const tint = await screen.findByRole("button", { name: "Tint color" })
+    expect(tint).toHaveTextContent("#0055ff")
+    expect(tint).toHaveAttribute("aria-haspopup", "dialog")
+    fireEvent.click(tint)
+    expect(
+      screen.getByRole("dialog", { name: "Color picker" })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("slider", { name: "Hue and saturation" })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("slider", { name: "Brightness" })
+    ).toBeInTheDocument()
+    const hex = screen.getByRole("textbox", { name: "Hex color" })
+    fireEvent.change(hex, { target: { value: "#ee8822" } })
+    fireEvent.blur(hex)
+    expect(tint).toHaveTextContent("#ee8822")
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
         .options.grid.tint
@@ -402,7 +412,7 @@ describe("Desktop presentation preferences", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Reset Tint to default" })
     )
-    expect(tint).toHaveValue("#0055ff")
+    expect(tint).toHaveTextContent("#0055ff")
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
         .options.grid.tint
@@ -412,10 +422,10 @@ describe("Desktop presentation preferences", () => {
   it("uses the default background and exposes a device image picker instead of a URL field", async () => {
     expect(defaultPresentation.background).toBe(DEFAULT_CANVAS_BACKGROUND)
     expect(canvasBackgroundPresets.map((preset) => preset.src)).toEqual([
-      "https://images.unsplash.com/photo-1782977389500-dd7adad33ebe?q=80&w=2032&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
-      "https://images.unsplash.com/photo-1782094002386-7d9ae1f49f50?q=80&w=1817&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
-      "https://images.unsplash.com/photo-1781499455083-6ccc3beb20cd?q=80&w=1809&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
-      "https://images.unsplash.com/photo-1779684474703-5c0519bcf7e8?q=80&w=2703&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+      "/backgrounds/background-1.webp",
+      "/backgrounds/background-2.webp",
+      "/backgrounds/background-3.webp",
+      "/backgrounds/background-4.webp",
     ])
     expect(
       parsePresentationPreferences({
@@ -573,9 +583,7 @@ describe("Desktop presentation preferences", () => {
         screen.getByText(/WebGPU is unavailable in this WebView/)
       ).toBeInTheDocument()
     })
-    expect(
-      await screen.findByText(/No fully supported Canvas effects are available/)
-    ).toBeInTheDocument()
+    expect(screen.queryByText("Canvas effects")).not.toBeInTheDocument()
     const hero = screen.getByLabelText("Canvas presentation")
     expect(hero).toHaveAttribute("data-canvas-effect", "none")
     expect(hero).toHaveAttribute("data-canvas-renderer", "none")
@@ -584,12 +592,8 @@ describe("Desktop presentation preferences", () => {
 
   it("hides effects when no GPU renderer is available, retaining saved preferences and wallpaper", async () => {
     renderFixture({ mode: "canvas", renderer: "webgl", effect: "glitch" })
-    expect(
-      await screen.findByText(
-        /No fully supported Canvas effects are available in this WebView/
-      )
-    ).toBeInTheDocument()
-    expect(screen.getByText("0 compatible effects")).toBeInTheDocument()
+    expect(screen.queryByText("Canvas effects")).not.toBeInTheDocument()
+    expect(screen.queryByText("Canvas effects")).not.toBeInTheDocument()
     expect(
       screen.queryByRole("combobox", { name: "Canvas effect" })
     ).not.toBeInTheDocument()
@@ -608,7 +612,8 @@ describe("Desktop presentation preferences", () => {
         ? { getExtension: () => null }
         : null) as typeof HTMLCanvasElement.prototype.getContext)
     renderFixture({ mode: "canvas", renderer: "webgl", effect: "glitch" })
-    expect(await screen.findByText("0 compatible effects")).toBeInTheDocument()
+    await screen.findByText(/Unsupported effects are hidden/)
+    expect(screen.queryByText("Canvas effects")).not.toBeInTheDocument()
     expect(
       screen.queryByRole("combobox", { name: "Canvas effect" })
     ).not.toBeInTheDocument()

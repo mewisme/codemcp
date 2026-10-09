@@ -6,7 +6,7 @@ function Sync-DesktopSources {
     [Parameter(Mandatory = $true)][string]$Destination
   )
 
-  foreach ($relativePath in @("src", "src-tauri\src")) {
+  foreach ($relativePath in @("src", "src-tauri\src", "public")) {
     $from = Join-Path $Source $relativePath
     $to = Join-Path $Destination $relativePath
     if (-not (Test-Path -LiteralPath $from -PathType Container)) {
@@ -25,7 +25,7 @@ function Get-DesktopSourceSnapshot {
   param([Parameter(Mandatory = $true)][string]$Source)
 
   $entries = [System.Collections.Generic.List[string]]::new()
-  foreach ($relativePath in @("src", "src-tauri\src")) {
+  foreach ($relativePath in @("src", "src-tauri\src", "public")) {
     $folder = Join-Path $Source $relativePath
     if (-not (Test-Path -LiteralPath $folder -PathType Container)) {
       throw "Missing source directory: $folder"

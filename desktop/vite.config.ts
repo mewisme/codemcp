@@ -5,6 +5,9 @@ import { sharedViteConfig } from "./vite.shared.ts"
 export default defineConfig(
   mergeConfig(sharedViteConfig("node_modules/.vite-desktop"), {
     root: path.resolve(import.meta.dirname, "src/desktop"),
+    // Vite's root is src/desktop, but wallpapers live in desktop/public.
+    // Without an explicit publicDir, /backgrounds/*.webp returns 404.
+    publicDir: path.resolve(import.meta.dirname, "public"),
     server: {
       host: "127.0.0.1",
       port: 1420,

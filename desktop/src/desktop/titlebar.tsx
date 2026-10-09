@@ -1,6 +1,6 @@
 import { isTauri, invoke } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
-import { Minus, Square, SquareStack, X } from "lucide-react"
+import { Copy, Minus, Square, X } from "lucide-react"
 import { useCallback, useEffect, useState, type MouseEvent } from "react"
 import { toast } from "sonner"
 
@@ -299,7 +299,7 @@ function WindowsButton({
       : action === "minimize"
         ? Minus
         : maximized
-          ? SquareStack
+          ? Copy
           : Square
   const label =
     action === "maximize" && maximized

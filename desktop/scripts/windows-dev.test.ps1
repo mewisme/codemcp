@@ -31,11 +31,11 @@ try {
 
   & (Join-Path $PSScriptRoot "windows-dev.ps1") -WindowsWorkDir $destination -SyncOnly
 
-  if ($global:windowsDevTestCopies.Count -ne 2) {
-    throw "Expected two source-only sync operations; got $($global:windowsDevTestCopies.Count)"
+  if ($global:windowsDevTestCopies.Count -ne 3) {
+    throw "Expected three source-only sync operations; got $($global:windowsDevTestCopies.Count)"
   }
-  foreach ($index in 0..1) {
-    $relative = @("src", "src-tauri/src")[$index]
+  foreach ($index in 0..2) {
+    $relative = @("src", "src-tauri/src", "public")[$index]
     $copy = $global:windowsDevTestCopies[$index]
     $expectedFrom = [System.IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $PSScriptRoot) $relative))
     $expectedTo = [System.IO.Path]::GetFullPath((Join-Path $destination $relative))
@@ -81,11 +81,13 @@ try {
   $sourceFixture = Join-Path $temporary "fixture"
   $uiFixture = Join-Path $sourceFixture "src"
   $rustFixture = Join-Path $sourceFixture "src-tauri/src"
-  New-Item -ItemType Directory -Force -Path $uiFixture, $rustFixture | Out-Null
+  $publicFixture = Join-Path $sourceFixture "public"
+  New-Item -ItemType Directory -Force -Path $uiFixture, $rustFixture, $publicFixture | Out-Null
   $uiFile = Join-Path $uiFixture "index.ts"
   $renamedFile = Join-Path $uiFixture "renamed.ts"
   Set-Content -LiteralPath $uiFile -Value "export const start = true"
   Set-Content -LiteralPath (Join-Path $rustFixture "main.rs") -Value "fn main() {}"
+  Set-Content -LiteralPath (Join-Path $publicFixture "wallpaper.webp") -Value "wallpaper"
 
   $before = Get-DesktopSourceSnapshot -Source $sourceFixture
   Set-Content -LiteralPath $renamedFile -Value "export const added = 1"
@@ -119,8 +121,8 @@ try {
   if (-not $stopped -or $global:windowsDevWatchTicks -ne 6) {
     throw "Source watcher did not stay alive for subsequent changes"
   }
-  if ($global:windowsDevTestCopies.Count -ne 4) {
-    throw "Expected two change batches of frontend and Rust source mirroring, got $($global:windowsDevTestCopies.Count)"
+  if ($global:windowsDevTestCopies.Count -ne 6) {
+    throw "Expected two change batches of frontend, Rust and public source mirroring, got $($global:windowsDevTestCopies.Count)"
   }
   foreach ($copy in $global:windowsDevTestCopies) {
     if ($copy.Options -notcontains "/MIR") { throw "Watcher must mirror source deletes and renames" }
@@ -141,7 +143,7 @@ try {
     $stopped = $_.Exception.Message -like "*EXPECTED_ATTACH_STOP*"
   }
   Remove-Item Function:Start-Sleep
-  if (-not $stopped -or $global:windowsDevTestCopies.Count -ne 2) {
+  if (-not $stopped -or $global:windowsDevTestCopies.Count -ne 3) {
     throw "-SyncOnly -Watch must perform a source-only initial sync, then watch without starting native dev"
   }
 

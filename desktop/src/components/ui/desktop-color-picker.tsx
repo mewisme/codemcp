@@ -1,14 +1,18 @@
 "use client"
 
+import { useCallback, useId, useRef, useState } from "react"
+import { AnimatePresence } from "motion/react"
 import { cn } from "cn"
 import { RotateCcw } from "lucide-react"
+
+import { ColorPopover } from "./canvas-demo-color-picker"
 import { DesktopControlTrack } from "./desktop-control-track"
 import { Button } from "./button"
 
 /**
- * A compact, accessible native color picker with the same visual surface as
- * DesktopScrubber and DesktopSwitcher. The hexadecimal value is a display,
- * not a second editable input.
+ * Canvas UI's perceptual color wheel, embedded in the compact Desktop
+ * control row. The actual picker is portaled so Canvas/WebGPU containers and
+ * overflow-clipped Settings cards cannot crop it.
  */
 export function DesktopColorPicker({
   id,
@@ -27,11 +31,19 @@ export function DesktopColorPicker({
   disabled?: boolean
   className?: string
 }) {
-  const color = /^#[0-9a-fA-F]{6}$/.test(value) ? value : "#ffffff"
-  const automatic = !/^#[0-9a-fA-F]{6}$/.test(value)
+  const [open, setOpen] = useState(false)
+  const anchorRef = useRef<HTMLButtonElement>(null)
+  const popoverId = useId()
+  const valid = /^#[0-9a-fA-F]{6}$/.test(value)
+  const swatch = valid ? value : "#ffffff"
   const canReset =
     defaultValue !== undefined &&
     value.toLowerCase() !== defaultValue.toLowerCase()
+
+  const close = useCallback(() => {
+    setOpen(false)
+    anchorRef.current?.focus({ preventScroll: true })
+  }, [])
 
   return (
     <DesktopControlTrack
@@ -47,12 +59,6 @@ export function DesktopColorPicker({
       >
         {label}
       </label>
-      <output
-        aria-label={`${label} color value`}
-        className="min-w-0 shrink-0 font-mono text-xs text-muted-foreground tabular-nums"
-      >
-        {value || "None"}
-      </output>
       {canReset ? (
         <Button
           type="button"
@@ -66,18 +72,44 @@ export function DesktopColorPicker({
           <RotateCcw />
         </Button>
       ) : null}
-      <input
+      <button
         id={id}
-        aria-label={label}
-        type="color"
-        value={color}
-        onChange={(event) => onValueChange(event.target.value)}
+        ref={anchorRef}
+        type="button"
+        aria-label={`${label} color`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-controls={open ? popoverId : undefined}
         disabled={disabled}
-        className={cn(
-          "size-7 shrink-0 cursor-pointer rounded-md border border-border bg-transparent p-0.5 disabled:cursor-not-allowed",
-          automatic && "border-dashed opacity-60"
-        )}
-      />
+        onClick={() => setOpen((previous) => !previous)}
+        className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md outline-offset-2 transition-transform focus-visible:outline-2 focus-visible:outline-ring active:scale-95 disabled:cursor-not-allowed"
+      >
+        <span
+          className="max-w-28 truncate font-mono text-xs text-muted-foreground tabular-nums"
+          aria-label={`${label} color value`}
+        >
+          {value || "None"}
+        </span>
+        <span
+          aria-hidden="true"
+          className={cn(
+            "size-4.5 rounded-full border border-border/70",
+            !valid && "border-dashed opacity-60"
+          )}
+          style={{ backgroundColor: swatch }}
+        />
+      </button>
+      <AnimatePresence>
+        {open && !disabled ? (
+          <ColorPopover
+            id={popoverId}
+            anchorRef={anchorRef}
+            value={swatch}
+            onValueChange={onValueChange}
+            onClose={close}
+          />
+        ) : null}
+      </AnimatePresence>
     </DesktopControlTrack>
   )
 }
