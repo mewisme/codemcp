@@ -25,7 +25,7 @@ const (
 // external CLI translation remain separate from read-only semantic lookup.
 const cliResolveInputSchema = `{"type":"object","properties":{"mode":{"type":"string","enum":["list","inspect","search","explain","validate","translate"]},"command":{"type":"string","maxLength":256,"description":"Canonical or aliased cm command path, not a shell command."},"intent":{"type":"string","maxLength":1024,"description":"Natural-language or external-CLI intent, separate from a command path."},"namespace":{"type":"string","maxLength":256,"description":"List commands under this canonical or aliased CLI namespace."},"category":{"type":"string","enum":["all","namespace","operation","presentation"],"default":"all"},"limit":{"type":"integer","minimum":1,"maximum":25,"default":15},"cursor":{"type":"string","maxLength":512},"raw_command":{"type":"string","maxLength":4096},"argv":{"type":"array","items":{"type":"string","maxLength":4096},"maxItems":128}},"required":["mode"],"additionalProperties":false}`
 
-const cliResolveOutputSchema = `{"type":"object","properties":{"mode":{"type":"string"},"status":{"type":"string","enum":["ok","error","not_implemented"]},"source":{"type":"object","properties":{"version":{"type":"integer"},"digest":{"type":"string"},"authority":{"type":"string"}},"required":["version","digest","authority"],"additionalProperties":false},"matched":{"type":"object","additionalProperties":true},"commands":{"type":"array","items":{"type":"object","additionalProperties":true},"maxItems":25},"matches":{"type":"array","items":{"type":"object","additionalProperties":true},"maxItems":25},"explanation":{"type":"object","additionalProperties":true},"alternatives":{"type":"array","items":{"type":"string"},"maxItems":10},"total":{"type":"integer"},"next_cursor":{"type":"string"},"validation":{"type":"object","additionalProperties":true},"error":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"}},"required":["code","message"],"additionalProperties":false}},"required":["mode","status","source"],"additionalProperties":false}`
+const cliResolveOutputSchema = `{"type":"object","properties":{"mode":{"type":"string"},"status":{"type":"string","enum":["ok","error","not_implemented"]},"source":{"type":"object","properties":{"version":{"type":"integer"},"digest":{"type":"string"},"authority":{"type":"string"}},"required":["version","digest","authority"],"additionalProperties":false},"matched":{"type":"object","additionalProperties":true},"commands":{"type":"array","items":{"type":"object","additionalProperties":true},"maxItems":25},"matches":{"type":"array","items":{"type":"object","additionalProperties":true},"maxItems":25},"explanation":{"type":"object","additionalProperties":true},"alternatives":{"type":"array","items":{"type":"string"},"maxItems":10},"total":{"type":"integer"},"next_cursor":{"type":"string"},"validation":{"type":"object","additionalProperties":true},"translation":{"type":"object","additionalProperties":true},"error":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"}},"required":["code","message"],"additionalProperties":false}},"required":["mode","status","source"],"additionalProperties":false}`
 
 type cliResolveSource struct {
 	Version   int    `json:"version"`
@@ -57,6 +57,7 @@ type cliResolveResponse struct {
 	Matches      []cliSemanticMatch      `json:"matches,omitempty"`
 	Explanation  *cliCommandExplanation  `json:"explanation,omitempty"`
 	Validation   *cliCommandValidation   `json:"validation,omitempty"`
+	Translation  *cliCommandTranslation  `json:"translation,omitempty"`
 	Alternatives []string                `json:"alternatives,omitempty"`
 	Total        int                     `json:"total,omitempty"`
 	NextCursor   string                  `json:"next_cursor,omitempty"`
@@ -194,7 +195,7 @@ func (r *cliCommandResolver) handle(_ context.Context, arguments map[string]any)
 	if command != "" && intent != "" {
 		return failure("invalid_argument", "command and intent are distinct inputs and cannot be supplied together")
 	}
-	if mode != "validate" {
+	if mode != "validate" && mode != "translate" {
 		if _, exists := arguments["raw_command"]; exists {
 			return failure("invalid_argument", "raw_command is only accepted by validate")
 		}
@@ -210,6 +211,9 @@ func (r *cliCommandResolver) handle(_ context.Context, arguments map[string]any)
 	}
 	if mode == "validate" {
 		return r.handleValidate(response, arguments)
+	}
+	if mode == "translate" {
+		return r.handleTranslate(response, arguments)
 	}
 	if mode != "list" && mode != "inspect" {
 		response.Status = "not_implemented"
@@ -384,6 +388,7 @@ func cliResolveResultBounded(response cliResolveResponse) Result {
 	response.Matches = nil
 	response.Explanation = nil
 	response.Validation = nil
+	response.Translation = nil
 	response.Alternatives = nil
 	response.NextCursor = ""
 	response.Error = &cliResolveError{Code: "response_too_large", Message: "CLI catalog result exceeds 96 KiB; narrow the request"}

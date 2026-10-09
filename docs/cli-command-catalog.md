@@ -310,8 +310,7 @@ argument set never receives a partial runnable canonical argv. A
 passed; it does not establish resource existence, authorization, approval
 or semantic correctness. Unsupported syntax is fail-closed.
 
-`translate` is still reserved and returns `not_implemented`. Foreign
-CLI commands must not be presented as validated `cm` argv.
+`translate` accepts bounded foreign `raw_command` or `argv` as untrusted data. A narrow source adapter recognizes reviewed Claude CLI operations (`mcp add`, `mcp list`, `config get`); other source commands return `unsupported_source`. The adapter extracts source intent, then resolves the destination strictly against the current CodeMCP catalog and sends constructed target argv through nonexecuting `validate`. Unmatched source flags, missing operands, differences in config scope/auth and runtime prerequisites remain explicit. Translations are marked `partial` rather than claiming cross-provider equivalence; partial responses never contain runnable target argv if any source options could be lost. No foreign command or target command is executed. Additional source adapters require separate reviews; this is not universal third-party syntax support.
 
 The MCP tool is read-only metadata access even when the inspected command
 refers to a destructive canonical operation. The actual command continues
