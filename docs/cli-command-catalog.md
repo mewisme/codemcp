@@ -235,12 +235,11 @@ owners before any real mutation.
 ## Consumer and rollout constraints
 
 The contract provides only metadata. The MCP resolver uses the embedded
-CLI-owned manifest for public command browsing and inspection, with later
-semantic modes reserved. A consumer must never use `OperationRef` to execute
-a CLI command or bypass canonical
-authorization/approval policy.
+CLI-owned manifest for public command browsing, inspection, keyword-based
+search and explanations. A consumer must never use `OperationRef` to execute
+a CLI command or bypass canonical authorization/approval policy.
 
-### MCP resolver entrypoint (Phase 7)
+### MCP resolver entrypoint
 
 The backend now registers **one** read-only MCP tool,
 `cli_command_resolve`, under the existing `cli` capability domain. It
@@ -248,7 +247,7 @@ reads only the verified embedded catalog; it neither parses shell commands
 nor invokes Cobra handlers or live runtime/config APIs. The canonical MCP
 profile projection controls both discovery and call eligibility.
 
-The tool's `mode` supports `list` and `inspect`. `list` accepts a
+The tool's `mode` supports `list`, `inspect`, `search` and `explain`. `list` accepts a
 canonical/aliased `namespace`, optional `category` (all, namespace,
 operation, presentation), `limit` (1–25, default 15) and opaque `cursor`.
 Pages are sorted by canonical CLI path and include public-only summaries.
@@ -264,12 +263,38 @@ Input lengths, cursors, page sizes and serialized responses are bounded.
 Output uses stable structured status/error codes and explicit provenance.
 Unknown commands and hidden internal paths are never resolved.
 
-The shared input schema also reserves `search`, `explain`, `validate`
-and `translate` for upcoming phases. Those modes currently return
-`status=not_implemented` and `error.code=not_implemented`; no search
-result, validation assertion or external CLI translation is fabricated.
-The optional `intent` field is separate from `command` to avoid treating
-untrusted shell text as already parsed CodeMCP argv.
+`search` takes `intent` (not `command`), optionally scoped by a verified
+namespace and category, and returns ranked, bounded matches with source
+evidence, confidence labels and a query/catalog-bound cursor. Each match
+points to an actual public command; no generated flag, permission or
+operation ID is inferred. Exact canonical paths and registered aliases rank
+above other lexical matches, followed by weighted terms in capability IDs,
+help descriptions, flag metadata and scoped settings. Ties are sorted
+deterministically; near-equal top matches carry an ambiguity marker. An
+unrelated query returns `no_match`, not a fabricated fallback command.
+
+`explain` takes either an exact/aliased `command` path or a search `intent`.
+Exact inspection is labeled `exact_command`; a ranked intent match remains
+`lexical_candidate`, and a materially ambiguous intent returns
+`ambiguous_intent` with alternative paths. Explanations project source-owned
+positional arity, required options, constraints, effects, authorization,
+confirmation, scoped settings, safe examples, and known runtime-validation
+limitations. Listed alternatives are **not** claimed equivalent to the
+selected path. No code is executed and no actual runtime readiness or access
+approval is inferred.
+
+Search normalizes Unicode and recognizes a small documented set of
+Vietnamese vocabulary equivalents for concepts present in the catalog,
+such as `liệt kê` → `list`, `cấu hình` → `config`, and `máy chủ` →
+`server`. This is **not** a general multilingual natural-language engine:
+the agent must reason about returned evidence and ask for clarification
+when uncertainty remains. Foreign CLI text is untrusted search text, **not**
+evidence of an equivalent CodeMCP command or proof of safe argv mapping.
+The `intent` field remains separate from `command`.
+
+`validate` and `translate` are reserved modes and continue to return
+`status=not_implemented` and `error.code=not_implemented` until safe argv
+parsing and external-CLI intent translation are implemented.
 
 The MCP tool is read-only metadata access even when the inspected command
 refers to a destructive canonical operation. The actual command continues
@@ -286,5 +311,4 @@ round trips, schema/version tampering, classification and parent invariants,
 unknown/dynamic/redacted defaults, separate operation identities, pagination
 and immutable results. Package compilation with the CLI and tools packages
 checks for Go import cycles. Catalog generation parity and cross-command
-constraint extraction are separate concerns and must be tested against the
-actual Cobra tree when those implementations are added.
+constraint extraction are separately tested against the actual Cobra tree.
