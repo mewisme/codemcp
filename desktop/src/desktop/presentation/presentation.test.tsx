@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { DesktopCanvasHero } from "./canvas-hero"
 import { DesktopPresentationControls } from "./controls"
-import { demoControls, resolveDemoProps } from "./demo-presets"
+import {
+  compactGeometryDefaults,
+  demoControls,
+  resolveDemoProps,
+} from "./default-presets"
 import {
   canvasBackgroundPresets,
   canvasEffects,
@@ -168,6 +172,45 @@ describe("Desktop presentation preferences", () => {
     expect(blur).toHaveValue(80)
   })
 
+  it("defaults wallpaper blur to zero and persists it without changing card blur", () => {
+    expect(defaultPresentation.backgroundBlur).toBe(0)
+    expect(
+      parsePresentationPreferences({ backgroundBlur: -1 }).backgroundBlur
+    ).toBe(0)
+    expect(
+      parsePresentationPreferences({ backgroundBlur: 101 }).backgroundBlur
+    ).toBe(0)
+    expect(
+      parsePresentationPreferences({ backgroundBlur: Number.NaN })
+        .backgroundBlur
+    ).toBe(0)
+    expect(
+      parsePresentationPreferences({ backgroundBlur: 45.7 }).backgroundBlur
+    ).toBe(46)
+    expect(
+      parsePresentationPreferences({ backgroundBlur: 100 }).backgroundBlur
+    ).toBe(100)
+
+    renderFixture({ mode: "canvas" })
+    const blur = screen.getByRole("spinbutton", {
+      name: "Background image blur percentage",
+    })
+    const cardBlur = screen.getByRole("spinbutton", {
+      name: "Card blur percentage",
+    })
+    expect(blur).toHaveValue(0)
+    expect(cardBlur).toHaveValue(50)
+    fireEvent.change(blur, { target: { value: "75" } })
+    expect(blur).toHaveValue(75)
+    expect(cardBlur).toHaveValue(50)
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+        .backgroundBlur
+    ).toBe(75)
+    fireEvent.change(blur, { target: { value: "101" } })
+    expect(blur).toHaveValue(75)
+  })
+
   it("registers all 29 screen effects without the 3D object showcase entries", () => {
     expect(canvasEffects).toHaveLength(29)
     expect(canvasEffects.map((effect) => effect.id)).not.toContain(
@@ -185,6 +228,66 @@ describe("Desktop presentation preferences", () => {
     })
     expect(resolveDemoProps("grid", {}).tint).toEqual([0, 85 / 255, 1])
     expect(resolveDemoProps("flame-wrap", {}).color).toBeDefined()
+  })
+
+  it("uses smaller, valid Desktop geometry defaults without overwriting saved sizes", () => {
+    expect(demoControls.grid.find((c) => c.key === "tileSize")?.default).toBe(
+      106
+    )
+    expect(
+      demoControls["hex-float"].find((c) => c.key === "size")?.default
+    ).toBe(112)
+    expect(
+      demoControls.shatter.find((c) => c.key === "tileSize")?.default
+    ).toBe(90)
+    expect(
+      demoControls["glyph-rain"].find((c) => c.key === "cell")?.default
+    ).toBe(12)
+    expect(resolveDemoProps("grid", {}).tileSize).toBe(106)
+    expect(resolveDemoProps("grid", { grid: { tileSize: 150 } }).tileSize).toBe(
+      150
+    )
+    expect(resolveDemoProps("grid", {}).speed).toBe(
+      demoControls.grid.find((c) => c.key === "speed")?.default
+    )
+    for (const [effect, overrides] of Object.entries(compactGeometryDefaults)) {
+      for (const [key, value] of Object.entries(overrides)) {
+        const control = demoControls[effect as keyof typeof demoControls].find(
+          (candidate) => candidate.key === key
+        )
+        expect(control, `${effect}.${key}`).toBeDefined()
+        expect(control?.kind, `${effect}.${key}`).toBe("number")
+        expect(control?.default, `${effect}.${key}`).toBe(value)
+        expect(value, `${effect}.${key} min`).toBeGreaterThanOrEqual(
+          control?.min ?? -Infinity
+        )
+        expect(value, `${effect}.${key} max`).toBeLessThanOrEqual(
+          control?.max ?? Infinity
+        )
+        const relativeStep =
+          (value - (control?.min ?? 0)) / (control?.step ?? 1)
+        expect(
+          Math.abs(relativeStep - Math.round(relativeStep)),
+          `${effect}.${key} step`
+        ).toBeLessThan(1e-7)
+      }
+    }
+
+    renderFixture({ mode: "canvas", effect: "grid", renderer: "webgl" })
+    expect(screen.getByRole("spinbutton", { name: "Tile size" })).toHaveValue(
+      106
+    )
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Tile size" }), {
+      target: { value: "150" },
+    })
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+        .options.grid.tileSize
+    ).toBe(150)
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }))
+    expect(screen.getByRole("spinbutton", { name: "Tile size" })).toHaveValue(
+      106
+    )
   })
 
   it("persists individual demo controls per effect and rejects malformed overrides", () => {
@@ -216,16 +319,24 @@ describe("Desktop presentation preferences", () => {
   it("uses the default background and exposes a device image picker instead of a URL field", async () => {
     expect(defaultPresentation.background).toBe(DEFAULT_CANVAS_BACKGROUND)
     expect(canvasBackgroundPresets.map((preset) => preset.src)).toEqual([
-      "/canvas-background-0.webp",
-      "/canvas-background-1.webp",
-      "/canvas-background-2.webp",
-      "/canvas-background-3.webp",
+      "https://images.unsplash.com/photo-1782977389500-dd7adad33ebe?q=80&w=2032&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+      "https://images.unsplash.com/photo-1782094002386-7d9ae1f49f50?q=80&w=1817&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+      "https://images.unsplash.com/photo-1781499455083-6ccc3beb20cd?q=80&w=1809&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+      "https://images.unsplash.com/photo-1779684474703-5c0519bcf7e8?q=80&w=2703&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
     ])
     expect(
       parsePresentationPreferences({
         background: "/canvas-background-3.png",
       }).background
-    ).toBe("/canvas-background-3.webp")
+    ).toBe(canvasBackgroundPresets[3].src)
+    expect(
+      parsePresentationPreferences({
+        background: "/canvas-background-1.webp",
+      }).background
+    ).toBe(DEFAULT_CANVAS_BACKGROUND)
+    expect(
+      parsePresentationPreferences({ background: "local" }).background
+    ).toBe("local")
     expect(resolveCanvasBackground(DEFAULT_CANVAS_BACKGROUND)).toBe(
       DEFAULT_CANVAS_BACKGROUND
     )
@@ -247,12 +358,19 @@ describe("Desktop presentation preferences", () => {
     expect(presets).toBeInTheDocument()
     expect(screen.getByRole("radio", { name: "Background 2" })).toBeChecked()
     expect(presets.querySelectorAll("img")).toHaveLength(4)
+    expect(presets.querySelectorAll("img")[1]).toHaveAttribute(
+      "src",
+      DEFAULT_CANVAS_BACKGROUND
+    )
+    expect(
+      screen.getByText("Unsplash backgrounds require an internet connection.")
+    ).toBeInTheDocument()
     fireEvent.click(screen.getByRole("radio", { name: "Background 4" }))
     expect(screen.getByRole("radio", { name: "Background 4" })).toBeChecked()
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
         .background
-    ).toBe("/canvas-background-3.webp")
+    ).toBe(canvasBackgroundPresets[3].src)
     expect(
       screen.getByRole("button", { name: "Choose image" })
     ).toBeInTheDocument()

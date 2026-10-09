@@ -12,6 +12,14 @@ export interface ActivityEvent {
   tool?: string
   status?: string
   error?: string
+  call_id?: string
+  execution_id?: string
+  completion_id?: string
+  phase?: string
+  source?: string
+  method?: string
+  duration_ms?: number
+  fields?: Array<{ key: string; value?: unknown; visibility?: string }>
 }
 
 export interface ActivityHistory {

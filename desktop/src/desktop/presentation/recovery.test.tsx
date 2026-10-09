@@ -5,9 +5,10 @@ import {
   DesktopCanvasHero,
   DesktopCanvasPageEffect,
   DesktopCanvasShell,
+  DesktopPageTitle,
 } from "./canvas-hero"
 import { DEFAULT_CANVAS_BACKGROUND, PRESENTATION_STORAGE_KEY } from "./model"
-import { DesktopPresentationProvider } from "./state"
+import { DesktopPresentationProvider, useDesktopPresentation } from "./state"
 
 const failures = vi.hoisted(() => ({ renders: 0 }))
 
@@ -44,6 +45,15 @@ vi.mock("@/components/ui/canvas-ui/ParticleScroll", () => ({
     <div data-testid="particle-scroll-page-effect">{children}</div>
   ),
 }))
+
+function SwitchCanvasEffect() {
+  const { update } = useDesktopPresentation()
+  return (
+    <button onClick={() => update({ effect: "glitch" })}>
+      Switch to Glitch
+    </button>
+  )
+}
 
 describe("Canvas renderer recovery", () => {
   beforeEach(() => {
@@ -95,6 +105,7 @@ describe("Canvas renderer recovery", () => {
         animate: true,
         cardTransparency: 75,
         cardBlur: 25,
+        backgroundBlur: 75,
       })
     )
     const onClick = vi.fn()
@@ -118,6 +129,9 @@ describe("Canvas renderer recovery", () => {
     expect(
       shell?.querySelector("[data-desktop-canvas-background]")
     ).toHaveAttribute("src", DEFAULT_CANVAS_BACKGROUND)
+    expect(
+      shell?.querySelector("[data-desktop-canvas-background]")
+    ).toHaveStyle({ filter: "blur(18px)", transform: "scale(1.04)" })
     await waitFor(() =>
       expect(screen.getByTestId("standard-grid-effect")).toContainElement(
         screen.getByRole("navigation", { name: "Desktop navigation" })
@@ -129,6 +143,44 @@ describe("Canvas renderer recovery", () => {
     fireEvent.click(screen.getByRole("button", { name: "Screen action" }))
     expect(onClick).toHaveBeenCalledOnce()
   })
+
+  it.each(["ripple", "glitch", "retro-dither", "canvas", "glyph-rain"])(
+    "renders %s at the screen level without changing the CM header artwork",
+    (effect) => {
+      window.localStorage.setItem(
+        PRESENTATION_STORAGE_KEY,
+        JSON.stringify({
+          mode: "canvas",
+          renderer: "webgl",
+          effect,
+          animate: false,
+        })
+      )
+      render(
+        <DesktopPresentationProvider>
+          <DesktopCanvasShell>
+            <DesktopPageTitle
+              title="Agents"
+              subtitle="Managed agents and follow-up actions"
+            />
+          </DesktopCanvasShell>
+        </DesktopPresentationProvider>
+      )
+      const shell = document.querySelector("[data-desktop-canvas-shell]")
+      const title = document.querySelector("[data-desktop-page-title]")
+      expect(shell).toHaveAttribute("data-canvas-effect", effect)
+      expect(title?.querySelector("[data-canvas-art]")).toHaveAttribute(
+        "data-canvas-art",
+        "grid"
+      )
+      expect(title?.querySelector("[data-desktop-cm-watermark]")).toHaveClass(
+        "sm:translate-y-12"
+      )
+      expect(title?.querySelector("[data-canvas-art]")).not.toHaveClass(
+        "bg-[repeating-linear-gradient(0deg,var(--color-card)_0px,var(--color-card)_5px,var(--color-muted)_6px)]"
+      )
+    }
+  )
 
   it.each([
     ["peel", "peel-page-effect"],
@@ -167,6 +219,38 @@ describe("Canvas renderer recovery", () => {
         expect(screen.getByTestId("peel-under")).toBeInTheDocument()
     }
   )
+
+  it("changes the screen effect live without changing the title card", async () => {
+    window.localStorage.setItem(
+      PRESENTATION_STORAGE_KEY,
+      JSON.stringify({ mode: "canvas", renderer: "webgl", effect: "ripple" })
+    )
+    render(
+      <DesktopPresentationProvider>
+        <DesktopCanvasShell>
+          <DesktopPageTitle title="Home" subtitle="Local operations" />
+          <SwitchCanvasEffect />
+        </DesktopCanvasShell>
+      </DesktopPresentationProvider>
+    )
+    expect(
+      document.querySelector("[data-desktop-canvas-shell]")
+    ).toHaveAttribute("data-canvas-effect", "ripple")
+    fireEvent.click(screen.getByRole("button", { name: "Switch to Glitch" }))
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-desktop-canvas-shell]")
+      ).toHaveAttribute("data-canvas-effect", "glitch")
+    )
+    expect(
+      document.querySelector("[data-desktop-page-title] [data-canvas-art]")
+    ).toHaveAttribute("data-canvas-art", "grid")
+    expect(
+      document.querySelector(
+        "[data-desktop-page-title] [data-desktop-cm-watermark]"
+      )
+    ).toHaveTextContent("CM")
+  })
 
   it("falls back to matching WebGL effect after a WebGPU render exception and permits a manual retry", async () => {
     render(

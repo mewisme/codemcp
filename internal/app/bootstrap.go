@@ -147,6 +147,7 @@ func (a *App) Bootstrap() error {
 			a.Notifications.Register(notification.NewDesktopProvider())
 		}
 		if err := application.BindRemoteOperatorOperations(a.Operations, application.RemoteOperatorServices{
+			Activity:  a.Activity,
 			Processes: a.Tools.Processes, Notifications: a.Notifications,
 			OAuth: a.OAuth, OAuthFlows: a.OAuthFlows, Upstream: a.Tools.Upstream,
 		}); err != nil {

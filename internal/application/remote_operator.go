@@ -12,6 +12,7 @@ import (
 	mcpnetwork "go.mewis.me/codemcp/internal/network"
 	"go.mewis.me/codemcp/internal/notification"
 	mcpoauth "go.mewis.me/codemcp/internal/oauth"
+	"go.mewis.me/codemcp/internal/runtime/activity"
 	shellruntime "go.mewis.me/codemcp/internal/runtime/shell"
 	"go.mewis.me/codemcp/internal/tunnel"
 	"go.mewis.me/codemcp/internal/upstream"
@@ -81,11 +82,16 @@ type UpstreamOAuthInput struct {
 }
 
 type RemoteOperatorServices struct {
+	Activity      *activity.Stream
 	Processes     *shellruntime.ProcessManager
 	Notifications *notification.Coordinator
 	OAuth         *mcpoauth.Store
 	OAuthFlows    *mcpoauth.FlowManager
 	Upstream      *upstream.Manager
+}
+
+type ActivityViewInput struct {
+	CallID string `json:"call_id"`
 }
 
 func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperatorServices) error {
@@ -97,6 +103,20 @@ func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperato
 		id      capability.ID
 		handler OperationHandler
 	}{
+		{capability.ActivityView, typedOperation[ActivityViewInput](capability.ActivityView, func(_ context.Context, input ActivityViewInput) (any, error) {
+			id := strings.TrimSpace(input.CallID)
+			if id == "" {
+				return nil, operationError(capability.ActivityView, ErrorInvalidArgument, errors.New("call_id is required"))
+			}
+			if services.Activity == nil {
+				return nil, operationError(capability.ActivityView, ErrorUnavailable, errors.New("activity stream unavailable"))
+			}
+			detail, ok := services.Activity.FindCallDetail(id)
+			if !ok {
+				return nil, operationError(capability.ActivityView, ErrorNotFound, errors.New("tool call not found"))
+			}
+			return activity.PublicToolCallDetail(detail), nil
+		})},
 		{capability.CompletionCurrent, typedOperation[CompletionWorkspaceInput](capability.CompletionCurrent, func(ctx context.Context, input CompletionWorkspaceInput) (any, error) {
 			return CurrentCompletion(ctx, input.WorkspaceID)
 		})},

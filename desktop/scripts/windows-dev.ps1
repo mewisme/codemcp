@@ -1,20 +1,23 @@
 param(
   [string]$WindowsWorkDir = (Join-Path $env:LOCALAPPDATA "CodeMCP\desktop-dev"),
   [switch]$UseInstalledRuntime,
-  [switch]$SyncOnly
+  [switch]$SyncOnly,
+  [switch]$Watch,
+  [ValidateRange(250, 60000)][int]$WatchIntervalMilliseconds = 1000
 )
 
 $ErrorActionPreference = "Stop"
 $source = Split-Path -Parent $PSScriptRoot
 $repo = Split-Path -Parent $source
+. (Join-Path $PSScriptRoot "windows-dev-sync.ps1")
 $destination = [System.IO.Path]::GetFullPath($WindowsWorkDir)
 if ($destination.StartsWith($source.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -or
     $destination -eq $source) {
   throw "WindowsWorkDir must be outside the source tree."
 }
 
-# Source-only synchronization is invoked from another PowerShell session while
-# the original pnpm native:dev process continues watching the Windows copy.
+# Source-only synchronization can be invoked once or watched continuously in
+# another session. -Watch on the main launcher starts the same watcher as a job.
 $prerequisites = if ($SyncOnly) { @("robocopy.exe") } else { @("pnpm.cmd", "cargo.exe", "robocopy.exe") }
 foreach ($command in $prerequisites) {
   if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
@@ -49,20 +52,14 @@ if ($SyncOnly) {
     throw "Windows dev copy is not initialized at $destination. Run windows-dev.ps1 without -SyncOnly first."
   }
 
-  foreach ($relativePath in @("src", "src-tauri\src")) {
-    $from = Join-Path $source $relativePath
-    $to = Join-Path $destination $relativePath
-    if (-not (Test-Path -LiteralPath $from -PathType Container)) {
-      throw "Missing source directory: $from"
-    }
-    # Mirror only source directories to pick up deletes/renames as well as
-    # edits. Never mirror the Windows workspace root or src-tauri/target.
-    & robocopy.exe $from $to /MIR /NFL /NDL /NJH /NJS /NP /XD node_modules target dist .git /XF *.tsbuildinfo
-    if ($LASTEXITCODE -ge 8) { throw "Source synchronization failed for $relativePath (robocopy exit $LASTEXITCODE)" }
-  }
+  Sync-DesktopSources -Source $source -Destination $destination
 
   Write-Host "Synced frontend and Rust sources to $destination."
-  Write-Host "If pnpm native:dev is running, Vite/Tauri will pick up the changes. No process was stopped or started."
+  if ($Watch) {
+    Watch-DesktopSources -Source $source -Destination $destination -IntervalMilliseconds $WatchIntervalMilliseconds
+  } else {
+    Write-Host "If pnpm native:dev is running, Vite/Tauri will pick up the changes. No process was stopped or started."
+  }
   return
 }
 
@@ -73,6 +70,7 @@ New-Item -ItemType Directory -Force -Path $destination | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Source synchronization failed (robocopy exit $LASTEXITCODE)" }
 
 Push-Location $destination
+$watchJob = $null
 try {
   if (-not (Test-Path "node_modules/.bin/tauri.cmd")) {
     & pnpm.cmd install --frozen-lockfile
@@ -80,9 +78,30 @@ try {
   }
 
   Write-Host "Starting Windows Tauri development from $destination"
-  Write-Host "Stop with Ctrl+C. Use -SyncOnly in another PowerShell to sync WSL source edits without restarting dev."
+  if ($Watch) {
+    # Run the same source-only watcher in its own PowerShell job while pnpm
+    # blocks the main session. The job is always stopped with native:dev.
+    $watchLog = Join-Path $destination "windows-dev-watch.log"
+    $scriptPath = $PSCommandPath
+    $watchJob = Start-Job -Name "CodeMCP-Desktop-Source-Watch" -ScriptBlock {
+      param($ScriptPath, $WorkDir, $Interval, $LogPath)
+      try {
+        & $ScriptPath -WindowsWorkDir $WorkDir -SyncOnly -Watch -WatchIntervalMilliseconds $Interval *> $LogPath
+      } catch {
+        "Source watcher stopped: $($_.Exception.Message)" | Out-File -FilePath $LogPath -Append -Encoding UTF8
+        throw
+      }
+    } -ArgumentList $scriptPath, $destination, $WatchIntervalMilliseconds, $watchLog
+    Write-Host "Automatic WSL source sync enabled. Watcher log: $watchLog"
+  } else {
+    Write-Host "Stop with Ctrl+C. Use -SyncOnly -Watch in another PowerShell to sync edits automatically."
+  }
   & pnpm.cmd native:dev
   if ($LASTEXITCODE -ne 0) { throw "Tauri dev exited with code $LASTEXITCODE" }
 } finally {
+  if ($null -ne $watchJob) {
+    Stop-Job -Job $watchJob -ErrorAction SilentlyContinue
+    Remove-Job -Job $watchJob -Force -ErrorAction SilentlyContinue
+  }
   Pop-Location
 }

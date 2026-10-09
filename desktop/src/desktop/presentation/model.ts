@@ -1,4 +1,4 @@
-import { demoControls, type DemoOptions } from "./demo-presets"
+import { demoControls, type DemoOptions } from "./default-presets"
 
 export type PresentationMode = "standard" | "canvas"
 export type CanvasRenderer = "auto" | "webgl" | "webgpu"
@@ -11,6 +11,7 @@ export interface DesktopPresentationPreferences {
   animate: boolean
   cardTransparency: number
   cardBlur: number
+  backgroundBlur: number
   background: string
   options: DemoOptions
 }
@@ -19,12 +20,24 @@ export type WebGPUCapability = "checking" | "available" | "unavailable"
 
 export const PRESENTATION_STORAGE_KEY = "codemcp-desktop-presentation-v1"
 
-/** Bundled wallpapers in the Desktop Vite public directory. */
+/** Remote default wallpapers in the order displayed in Appearance. */
 export const canvasBackgroundPresets = [
-  { src: "/canvas-background-0.webp", label: "Background 1" },
-  { src: "/canvas-background-1.webp", label: "Background 2" },
-  { src: "/canvas-background-2.webp", label: "Background 3" },
-  { src: "/canvas-background-3.webp", label: "Background 4" },
+  {
+    src: "https://images.unsplash.com/photo-1782977389500-dd7adad33ebe?q=80&w=2032&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+    label: "Background 1",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1782094002386-7d9ae1f49f50?q=80&w=1817&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+    label: "Background 2",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1781499455083-6ccc3beb20cd?q=80&w=1809&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+    label: "Background 3",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1779684474703-5c0519bcf7e8?q=80&w=2703&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+    label: "Background 4",
+  },
 ] as const
 
 export const DEFAULT_CANVAS_BACKGROUND = canvasBackgroundPresets[1].src
@@ -36,6 +49,7 @@ export const defaultPresentation: Readonly<DesktopPresentationPreferences> = {
   animate: true,
   cardTransparency: 24,
   cardBlur: 50,
+  backgroundBlur: 0,
   background: DEFAULT_CANVAS_BACKGROUND,
   options: {},
 }
@@ -286,15 +300,28 @@ export function parsePresentationPreferences(
       record.cardBlur <= 100
         ? Math.round(record.cardBlur)
         : defaultPresentation.cardBlur,
+    backgroundBlur:
+      typeof record.backgroundBlur === "number" &&
+      Number.isFinite(record.backgroundBlur) &&
+      record.backgroundBlur >= 0 &&
+      record.backgroundBlur <= 100
+        ? Math.round(record.backgroundBlur)
+        : defaultPresentation.backgroundBlur,
     background:
       typeof record.background === "string" && record.background.length <= 2048
-        ? record.background.replace(
-            /^\/canvas-background-([0-3])\.png$/,
-            "/canvas-background-$1.webp"
-          )
+        ? migrateCanvasBackground(record.background)
         : defaultPresentation.background,
     options: parseDemoOptions(record.options),
   }
+}
+
+function migrateCanvasBackground(background: string): string {
+  const legacyPreset = /^\/canvas-background-([0-3])\.(?:png|webp)$/.exec(
+    background
+  )
+  return legacyPreset
+    ? canvasBackgroundPresets[Number(legacyPreset[1])].src
+    : background
 }
 
 function parseDemoOptions(value: unknown): DemoOptions {

@@ -1,4 +1,4 @@
-# Portable smoke test for -SyncOnly. Run with:
+# Portable smoke tests for -SyncOnly and -Watch. Run with:
 # pwsh -NoProfile -File desktop/scripts/windows-dev.test.ps1
 $ErrorActionPreference = "Stop"
 
@@ -74,10 +74,142 @@ try {
     throw "-SyncOnly must fail immediately when robocopy reports an error"
   }
 
-  Write-Output "windows-dev.ps1 -SyncOnly: PASS"
+  # The continuous watcher is deliberately polled, not FileSystemWatcher-
+  # based: a WSL UNC source might not emit reliable Windows file events.
+  # Exercise it on temporary source trees, not on real repository files.
+  . (Join-Path $PSScriptRoot "windows-dev-sync.ps1")
+  $sourceFixture = Join-Path $temporary "fixture"
+  $uiFixture = Join-Path $sourceFixture "src"
+  $rustFixture = Join-Path $sourceFixture "src-tauri/src"
+  New-Item -ItemType Directory -Force -Path $uiFixture, $rustFixture | Out-Null
+  $uiFile = Join-Path $uiFixture "index.ts"
+  $renamedFile = Join-Path $uiFixture "renamed.ts"
+  Set-Content -LiteralPath $uiFile -Value "export const start = true"
+  Set-Content -LiteralPath (Join-Path $rustFixture "main.rs") -Value "fn main() {}"
+
+  $before = Get-DesktopSourceSnapshot -Source $sourceFixture
+  Set-Content -LiteralPath $renamedFile -Value "export const added = 1"
+  $added = Get-DesktopSourceSnapshot -Source $sourceFixture
+  if ($before -ceq $added) { throw "Watch snapshot must notice added files" }
+  Move-Item -LiteralPath $renamedFile -Destination (Join-Path $uiFixture "moved.ts")
+  $moved = Get-DesktopSourceSnapshot -Source $sourceFixture
+  if ($added -ceq $moved) { throw "Watch snapshot must notice renamed files" }
+  Remove-Item -LiteralPath (Join-Path $uiFixture "moved.ts")
+  $deleted = Get-DesktopSourceSnapshot -Source $sourceFixture
+  if ($before -cne $deleted) { throw "Watch snapshot must notice deletions" }
+
+  $global:windowsDevTestCopies = @()
+  $global:windowsDevTestRobocopyExit = 1
+  $global:windowsDevWatchTicks = 0
+  function Start-Sleep {
+    param([int]$Milliseconds)
+    $global:windowsDevWatchTicks++
+    switch ($global:windowsDevWatchTicks) {
+      1 { Set-Content -LiteralPath $uiFile -Value "export const updated = 'different length'" }
+      3 { Set-Content -LiteralPath (Join-Path $uiFixture "added.ts") -Value "export const added = true" }
+      6 { throw "EXPECTED_WATCH_STOP" }
+    }
+  }
+  $stopped = $false
+  try {
+    Watch-DesktopSources -Source $sourceFixture -Destination $destination -IntervalMilliseconds 250 -DebounceMilliseconds 250
+  } catch {
+    $stopped = $_.Exception.Message -like "*EXPECTED_WATCH_STOP*"
+  }
+  if (-not $stopped -or $global:windowsDevWatchTicks -ne 6) {
+    throw "Source watcher did not stay alive for subsequent changes"
+  }
+  if ($global:windowsDevTestCopies.Count -ne 4) {
+    throw "Expected two change batches of frontend and Rust source mirroring, got $($global:windowsDevTestCopies.Count)"
+  }
+  foreach ($copy in $global:windowsDevTestCopies) {
+    if ($copy.Options -notcontains "/MIR") { throw "Watcher must mirror source deletes and renames" }
+  }
+  Remove-Item Function:Start-Sleep
+
+  # -SyncOnly -Watch must attach to an existing dev copy, sync once, and
+  # remain active without invoking pnpm or restarting the native process.
+  $global:windowsDevTestCopies = @()
+  function Start-Sleep {
+    param([int]$Milliseconds)
+    throw "EXPECTED_ATTACH_STOP"
+  }
+  $stopped = $false
+  try {
+    & (Join-Path $PSScriptRoot "windows-dev.ps1") -WindowsWorkDir $destination -SyncOnly -Watch
+  } catch {
+    $stopped = $_.Exception.Message -like "*EXPECTED_ATTACH_STOP*"
+  }
+  Remove-Item Function:Start-Sleep
+  if (-not $stopped -or $global:windowsDevTestCopies.Count -ne 2) {
+    throw "-SyncOnly -Watch must perform a source-only initial sync, then watch without starting native dev"
+  }
+
+  # The full -Watch launcher also manages its watcher job lifecycle; it
+  # must not start a second native:dev instance in the job.
+  New-Item -ItemType Directory -Force -Path (Join-Path $destination "node_modules/.bin") | Out-Null
+  Set-Content -LiteralPath (Join-Path $destination "node_modules/.bin/tauri.cmd") -Value ""
+  $global:windowsDevTestCopies = @()
+  $global:windowsDevTestNativeDevCalls = 0
+  $global:windowsDevWatchJobStarted = 0
+  $global:windowsDevWatchJobStopped = 0
+  $global:windowsDevWatchJobRemoved = 0
+  function pnpm.cmd {
+    param([string]$Action)
+    if ($Action -ne "native:dev") { throw "Unexpected pnpm action in -Watch: $Action" }
+    $global:windowsDevTestNativeDevCalls++
+    $global:LASTEXITCODE = 0
+  }
+  function Start-Job {
+    param([string]$Name, [scriptblock]$ScriptBlock, [object[]]$ArgumentList)
+    $global:windowsDevWatchJobStarted++
+    if ($Name -ne "CodeMCP-Desktop-Source-Watch" -or $ArgumentList.Count -ne 4) {
+      throw "Unexpected watcher job configuration"
+    }
+    return [pscustomobject]@{ Id = 1 }
+  }
+  function Stop-Job {
+    param($Job)
+    $global:windowsDevWatchJobStopped++
+  }
+  function Remove-Job {
+    param($Job, [switch]$Force)
+    $global:windowsDevWatchJobRemoved++
+  }
+  & (Join-Path $PSScriptRoot "windows-dev.ps1") -WindowsWorkDir $destination -UseInstalledRuntime -Watch
+  if ($global:windowsDevTestNativeDevCalls -ne 1 -or
+      $global:windowsDevWatchJobStarted -ne 1 -or
+      $global:windowsDevWatchJobStopped -ne 1 -or
+      $global:windowsDevWatchJobRemoved -ne 1) {
+    throw "Full -Watch must launch native:dev once and stop its watcher job afterward"
+  }
+
+  # Even when native:dev fails, the managed watcher must be stopped.
+  function pnpm.cmd {
+    param([string]$Action)
+    if ($Action -ne "native:dev") { throw "Unexpected pnpm action: $Action" }
+    throw "EXPECTED_NATIVE_DEV_FAILURE"
+  }
+  $failed = $false
+  try {
+    & (Join-Path $PSScriptRoot "windows-dev.ps1") -WindowsWorkDir $destination -UseInstalledRuntime -Watch
+  } catch {
+    $failed = $_.Exception.Message -like "*EXPECTED_NATIVE_DEV_FAILURE*"
+  }
+  if (-not $failed -or
+      $global:windowsDevWatchJobStarted -ne 2 -or
+      $global:windowsDevWatchJobStopped -ne 2 -or
+      $global:windowsDevWatchJobRemoved -ne 2) {
+    throw "-Watch must stop and remove its background job when native:dev fails"
+  }
+
+  Write-Output "windows-dev.ps1 -SyncOnly and -Watch: PASS"
 } finally {
   Remove-Variable -Name windowsDevTestCopies -Scope Global -ErrorAction SilentlyContinue
   Remove-Variable -Name windowsDevTestRobocopyExit -Scope Global -ErrorAction SilentlyContinue
+  foreach ($name in @("windowsDevWatchTicks", "windowsDevTestNativeDevCalls", "windowsDevWatchJobStarted", "windowsDevWatchJobStopped", "windowsDevWatchJobRemoved")) {
+    Remove-Variable -Name $name -Scope Global -ErrorAction SilentlyContinue
+  }
   if (Test-Path -LiteralPath $temporary) {
     Remove-Item -LiteralPath $temporary -Recurse -Force
   }

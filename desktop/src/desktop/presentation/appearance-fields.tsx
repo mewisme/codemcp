@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/select"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
-import type { DemoControl } from "./demo-presets"
+import type { DemoControl } from "./default-presets"
 import type { CanvasEffect } from "./model"
 
 export function SectionTitle({

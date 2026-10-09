@@ -40,7 +40,7 @@ import {
   saveCanvasBackground,
   useCanvasBackgroundUrl,
 } from "./background-storage"
-import { demoControls } from "./demo-presets"
+import { demoControls } from "./default-presets"
 import {
   EffectParameter,
   SectionTitle,
@@ -146,7 +146,7 @@ export function DesktopAppearancePage() {
                 <SectionTitle
                   icon={Palette}
                   title="Wallpaper"
-                  description="Choose a built-in scene or use a local image."
+                  description="Choose a wallpaper or use a local image."
                 />
               </CardHeader>
               <CardContent>
@@ -170,9 +170,9 @@ export function DesktopAppearancePage() {
                       }}
                       className="grid grid-cols-2 gap-3"
                     >
-                      {canvasBackgroundPresets.map((preset) => {
+                      {canvasBackgroundPresets.map((preset, index) => {
                         const selected = preferences.background === preset.src
-                        const id = `desktop-canvas-preset-${preset.src.split("/").pop()}`
+                        const id = `desktop-canvas-preset-${index}`
                         return (
                           <label
                             key={preset.src}
@@ -218,6 +218,13 @@ export function DesktopAppearancePage() {
                       })}
                     </RadioGroup>
                   </Field>
+                  <SurfacePercentage
+                    id="desktop-canvas-background-blur"
+                    label="Background image blur"
+                    description="0% keeps the wallpaper sharp; 100% applies a 24px blur. Card materials remain unchanged."
+                    value={preferences.backgroundBlur}
+                    onChange={(backgroundBlur) => update({ backgroundBlur })}
+                  />
                   {preferences.background === LOCAL_CANVAS_BACKGROUND &&
                   backgroundUrl ? (
                     <div className="overflow-hidden rounded-lg border">
@@ -252,7 +259,7 @@ export function DesktopAppearancePage() {
                   ) : null}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs text-muted-foreground">
-                      Built-in images are available offline.
+                      Unsplash backgrounds require an internet connection.
                     </span>
                     <div className="flex flex-wrap gap-2">
                       <Button

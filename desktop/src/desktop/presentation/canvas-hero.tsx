@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils"
 import { CanvasEffectBoundary } from "./effect-boundary"
 import { useCanvasBackgroundUrl } from "./background-storage"
 import type { CanvasEffect } from "./model"
-import { resolveDemoProps } from "./demo-presets"
+import { resolveDemoProps } from "./default-presets"
 import { useDesktopPresentation } from "./state"
 
 type EffectProps = {
@@ -448,6 +448,11 @@ export function DesktopCanvasShell({ children }: { children: ReactNode }) {
           aria-hidden="true"
           draggable={false}
           className="pointer-events-none absolute inset-0 -z-10 size-full object-cover object-center select-none"
+          style={{
+            filter: `blur(${(preferences.backgroundBlur / 100) * 24}px)`,
+            transform:
+              preferences.backgroundBlur > 0 ? "scale(1.04)" : undefined,
+          }}
         />
       ) : null}
       <div className="relative h-full min-h-0 w-full">{children}</div>
@@ -745,7 +750,12 @@ function ArtContent({
   )
 }
 
-/** Shared editorial title card from the original Desktop canvas hero design. */
+/**
+ * Shared editorial title card. The selected Canvas effect is rendered once by
+ * DesktopCanvasShell (or DesktopCanvasPageEffect for scroll-bound effects).
+ * Never couple this artwork to the selected effect: doing so previously made
+ * Ripple, Glitch, Retro Dither and Canvas appear to affect only the title card.
+ */
 export function DesktopPageTitle({
   title,
   subtitle,
@@ -768,7 +778,7 @@ export function DesktopPageTitle({
         subtitle={subtitle}
         target={target}
         sectionLabel="DESKTOP"
-        effect={preferences.mode === "canvas" ? preferences.effect : "grid"}
+        effect="grid"
         compact
         transparent={preferences.mode === "canvas"}
       />

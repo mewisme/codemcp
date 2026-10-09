@@ -11,9 +11,53 @@ import (
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
+	"go.mewis.me/codemcp/internal/runtime/activity"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
 	"go.mewis.me/codemcp/internal/workspace"
 )
+
+func TestDesktopActivityViewReturnsCanonicalRequestAndResponse(t *testing.T) {
+	stream := activity.NewStream()
+	stream.Publish(activity.Event{
+		CallID: "call_desktop", Kind: string(activity.EventToolCall), Phase: "start", Tool: "project_context", Status: "running",
+		Raw: map[string]any{"arguments": map[string]any{"workspace_id": "ws_desktop", "token": "SECRET_REQUEST"}},
+	})
+	stream.Publish(activity.Event{
+		CallID: "call_desktop", Kind: string(activity.EventToolCall), Phase: "finish", Tool: "project_context", Status: "ok",
+		Raw: map[string]any{"result": map[string]any{"output": "canonical response", "api_key": "SECRET_RESPONSE"}},
+	})
+	dispatcher := application.NewDispatcher()
+	if err := application.BindRemoteOperatorOperations(dispatcher, application.RemoteOperatorServices{Activity: stream}); err != nil {
+		t.Fatal(err)
+	}
+	input := json.RawMessage(`{"call_id":"call_desktop"}`)
+	payload, err := json.Marshal(InvokePayload{Input: input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := dispatchDesktopOperation(t.Context(), dispatcher, string(capability.ActivityView), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Request  map[string]any `json:"request"`
+		Response map[string]any `json:"response"`
+	}
+	if err := json.Unmarshal(encoded, &got); err != nil {
+		t.Fatal(err)
+	}
+	arguments, ok := got.Request["arguments"].(map[string]any)
+	if !ok || arguments["workspace_id"] != "ws_desktop" || arguments["token"] != "<redacted>" {
+		t.Fatalf("desktop request arguments invalid: %#v", got.Request)
+	}
+	if got.Response["output"] != "canonical response" || got.Response["api_key"] != "<redacted>" {
+		t.Fatalf("desktop response invalid: %#v", got.Response)
+	}
+}
 
 type fakeOperationDispatcher struct {
 	mu      sync.Mutex

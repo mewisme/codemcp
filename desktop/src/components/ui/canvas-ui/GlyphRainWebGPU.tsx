@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react"
+import { GlyphRain as GlyphRainWebGL } from "./GlyphRain"
 
 const canvasDimensionLimits = new WeakMap<
   WebGLRenderingContext | WebGL2RenderingContext,
@@ -523,7 +524,8 @@ function buildAtlas(charset: string): {
 
 export function createGlyphRain(
   elements: GlyphRainElements,
-  options: GlyphRainOptions = {}
+  options: GlyphRainOptions = {},
+  onUnavailable?: () => void
 ): GlyphRainInstance | null {
   if (!supportsWebGPU()) return null
   const config = { ...DEFAULTS, ...options }
@@ -947,8 +949,15 @@ export function createGlyphRain(
     const delta = Math.min((now - lastTime) / 1000, 1 / 30)
     lastTime = now
     if (!reducedMotion) time += delta
-    stepWake(delta)
-    render()
+    try {
+      stepWake(delta)
+      render()
+    } catch (error) {
+      console.warn("GlyphRain: WebGPU rendering failed, using WebGL.", error)
+      running = false
+      onUnavailable?.()
+      return
+    }
     if (reducedMotion && !contentDirty) {
       running = false
       return
@@ -1000,13 +1009,14 @@ export function createGlyphRain(
     })
     .catch((error) => {
       if (destroyed) return
-      console.warn(
-        "GlyphRain: WebGPU unavailable, showing content without the effect.",
-        error
-      )
-      fallback2d = output.getContext("2d")
-      contentDirty = true
-      start()
+      console.warn("GlyphRain: WebGPU unavailable, using WebGL.", error)
+      if (onUnavailable) {
+        onUnavailable()
+      } else {
+        fallback2d = output.getContext("2d")
+        contentDirty = true
+        start()
+      }
     })
 
   function onMotionChange() {
@@ -1150,6 +1160,7 @@ export function GlyphRain({
   const instanceRef = useRef<GlyphRainInstance | null>(null)
   const [initialOptions] = useState(options)
   const [failed, setFailed] = useState(false)
+  const [webGpuFailed, setWebGpuFailed] = useState(false)
 
   const supported = useSyncExternalStore(
     emptySubscribe,
@@ -1163,10 +1174,17 @@ export function GlyphRain({
     const content = contentRef.current
     const output = outputRef.current
     if (!source || !content || !output) return
-    instanceRef.current = createGlyphRain(
-      { source, content, output },
-      initialOptions
-    )
+    try {
+      instanceRef.current = createGlyphRain(
+        { source, content, output },
+        initialOptions,
+        () => setWebGpuFailed(true)
+      )
+    } catch (error) {
+      console.warn("GlyphRain: WebGPU setup failed, using WebGL.", error)
+      setWebGpuFailed(true)
+    }
+    if (!instanceRef.current) setWebGpuFailed(true)
     if (native && !instanceRef.current) setFailed(true)
     return () => {
       instanceRef.current?.destroy()
@@ -1177,6 +1195,14 @@ export function GlyphRain({
   useEffect(() => {
     instanceRef.current?.setOptions(options)
   })
+
+  if (webGpuFailed) {
+    return (
+      <GlyphRainWebGL className={className} style={style} {...options}>
+        {children}
+      </GlyphRainWebGL>
+    )
+  }
 
   return (
     <div className={className} style={{ position: "relative", ...style }}>

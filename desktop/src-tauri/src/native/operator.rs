@@ -142,6 +142,8 @@ fn sanitize_event(topic: &str, input: &Value) -> Option<Value> {
             "kind",
             "phase",
             "call_id",
+            "duration_ms",
+            "source",
             "method",
             "message",
             "type",
@@ -181,6 +183,8 @@ fn sanitize_event(topic: &str, input: &Value) -> Option<Value> {
             "sequence",
             "time",
             "timestamp",
+            "id",
+            "name",
             "workspace_id",
             "completion_id",
             "status",
@@ -198,6 +202,8 @@ fn sanitize_event(topic: &str, input: &Value) -> Option<Value> {
             "message",
             "workspace_id",
             "call_id",
+            "duration_ms",
+            "source",
             "tool",
             "status",
             "state",
@@ -399,12 +405,29 @@ mod tests {
                 "message": {"token": "hidden"},
                 "raw": {"key": "hidden"},
                 "status": "success",
+                "source": "mcp",
+                "duration_ms": 41,
             }),
         )
         .expect("safe public fields");
         assert!(nested.get("raw").is_none());
         assert!(nested.get("message").is_none());
         assert_eq!(nested["call_id"], "call_123");
+        assert_eq!(nested["duration_ms"], 41);
+        assert_eq!(nested["source"], "mcp");
+        let completion = sanitize_event(
+            "runtime.completions",
+            &serde_json::json!({
+                "sequence": 6,
+                "id": "completion-event:abc",
+                "name": "completion.accepted",
+                "record": { "summary": "private nested content" },
+            }),
+        )
+        .expect("public completion identifier");
+        assert_eq!(completion["id"], "completion-event:abc");
+        assert_eq!(completion["name"], "completion.accepted");
+        assert!(completion.get("record").is_none());
         for i in 2..260 {
             value.apply(batch(
                 "runtime.events",

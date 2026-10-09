@@ -40,13 +40,6 @@ import {
 import { useTheme } from "@/components/layout/theme-provider"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
 import {
   Command,
@@ -130,7 +123,7 @@ import type { DesktopSetupClient } from "./setup/client"
 // their own async bundles so startup only loads the active Desktop area.
 const DesktopActivityPage = lazy(() =>
   import("./operator/activity").then((module) => ({
-    default: module.DesktopActivityPage,
+    default: module.DesktopActivityRoute,
   }))
 )
 const DesktopAgentsPage = lazy(() =>
@@ -321,11 +314,14 @@ function DesktopControlCenterShell({
     return () => window.removeEventListener("keydown", handleKeyDown)
   }, [])
 
+  const activePath = location.pathname.startsWith("/activity/events/")
+    ? "/activity"
+    : location.pathname
   const current = useMemo(
     () =>
-      navigation.find((item) => item.path === location.pathname) ??
+      navigation.find((item) => item.path === activePath) ??
       primaryNavigation[0],
-    [location.pathname]
+    [activePath]
   )
   const settingsContext =
     location.pathname === "/settings" ? settingsSections[settingsSection] : null
@@ -392,19 +388,23 @@ function DesktopControlCenterShell({
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
+            <SidebarTrigger
+              data-desktop-sidebar-trigger="sidebar"
+              className="mx-auto hidden size-9! group-data-[collapsible=icon]:flex"
+            />
           </SidebarHeader>
 
           <SidebarContent className="gap-3 px-2 pt-3">
             <NavigationGroup
               label="WORKSPACE"
               items={primaryNavigation}
-              activePath={location.pathname}
+              activePath={activePath}
               onNavigate={go}
             />
             <NavigationGroup
               label="OPERATIONS"
               items={secondaryNavigation}
-              activePath={location.pathname}
+              activePath={activePath}
               onNavigate={go}
             />
           </SidebarContent>
@@ -455,8 +455,7 @@ function DesktopControlCenterShell({
           )}
         >
           <DesktopHeader
-            current={current}
-            section={settingsContext}
+            sidebarOpen={layout.sidebarOpen}
             phase={runtime.phase}
             targets={runtime.targets}
             selectedTargetId={runtime.selectedTargetId}
@@ -505,7 +504,7 @@ function DesktopControlCenterShell({
                 target={runtime.activeTarget?.name}
               />
               <Suspense
-                key={location.pathname}
+                key={activePath}
                 fallback={
                   <div
                     role="status"
@@ -589,7 +588,7 @@ function DesktopControlCenterShell({
                     }
                   />
                   <Route
-                    path="/activity"
+                    path="/activity/*"
                     element={
                       <DesktopActivityPage
                         key={operatorKey}
@@ -761,8 +760,7 @@ function NavigationGroup({
 }
 
 function DesktopHeader({
-  current,
-  section,
+  sidebarOpen,
   phase,
   targets,
   selectedTargetId,
@@ -773,8 +771,7 @@ function DesktopHeader({
   onPresentationOpenChange,
   onOpenAppearance,
 }: {
-  current: NavigationItem
-  section: { label: string; description: string } | null
+  sidebarOpen: boolean
   phase: DesktopShellPhase
   targets: Array<{ target_id: string; name: string; distribution?: string }>
   selectedTargetId: string
@@ -790,59 +787,34 @@ function DesktopHeader({
     <header
       data-desktop-canvas-header
       className={cn(
-        "flex h-[4.25rem] shrink-0 items-center gap-3 border-b bg-background px-3 sm:px-5",
+        "relative flex h-14 shrink-0 items-center gap-3 border-b bg-background px-3 sm:px-5",
         preferences.mode === "canvas" && "bg-background/65 backdrop-blur-sm"
       )}
     >
-      <SidebarTrigger />
-      <Separator orientation="vertical" className="h-7" />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <Breadcrumb className="hidden sm:block">
-          <BreadcrumbList className="text-[11px]">
-            <BreadcrumbItem>CodeMCP</BreadcrumbItem>
-            <BreadcrumbSeparator />
-            <BreadcrumbItem>
-              {section ? (
-                <span>{current.label}</span>
-              ) : (
-                <BreadcrumbPage>{current.label}</BreadcrumbPage>
-              )}
-            </BreadcrumbItem>
-            {section ? (
-              <>
-                <BreadcrumbSeparator />
-                <BreadcrumbItem>
-                  <BreadcrumbPage>{section.label}</BreadcrumbPage>
-                </BreadcrumbItem>
-              </>
-            ) : null}
-          </BreadcrumbList>
-        </Breadcrumb>
-        <div className="flex min-w-0 items-baseline gap-3">
-          <span className="truncate text-sm font-semibold tracking-tight sm:text-base">
-            {section?.label ?? current.label}
-          </span>
-          <span className="hidden truncate text-xs text-muted-foreground 2xl:inline">
-            {section?.description ?? pageDescriptions[current.path]}
-          </span>
-        </div>
-      </div>
+      <SidebarTrigger
+        data-desktop-sidebar-trigger="header"
+        className={cn(!sidebarOpen && "md:hidden")}
+      />
+      <Separator
+        orientation="vertical"
+        className={cn("h-5! self-center!", !sidebarOpen && "md:hidden")}
+      />
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label="Jump to"
+        className="pointer-events-auto absolute left-1/2 hidden -translate-x-1/2 md:inline-flex md:size-7 md:p-0 lg:h-8 lg:w-40 lg:justify-start lg:gap-2 lg:rounded-md lg:bg-background/80 lg:px-3 lg:text-muted-foreground lg:shadow-xs lg:hover:text-foreground 2xl:w-56"
+        onClick={onOpenCommand}
+      >
+        <Search data-icon="inline-start" />
+        <span className="hidden lg:inline">Jump to</span>
+        <Kbd className="ml-auto hidden lg:inline-flex">Ctrl K</Kbd>
+      </Button>
 
       <div className="ml-auto flex min-w-0 items-center gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          className="hidden 2xl:inline-flex"
-          onClick={onOpenCommand}
-        >
-          <Search data-icon="inline-start" />
-          Jump to
-          <Kbd>Ctrl K</Kbd>
-        </Button>
-
         <Badge
           variant={phase === "degraded" ? "destructive" : "outline"}
-          className="hidden md:inline-flex"
+          className="hidden 2xl:inline-flex"
         >
           {phaseLabel(phase)}
         </Badge>
@@ -855,7 +827,7 @@ function DesktopHeader({
           onValueChange={onSelectTarget}
         >
           <SelectTrigger
-            className="w-[8rem] sm:w-[12rem] xl:w-[14rem]"
+            className="w-[8rem] lg:w-[12rem] xl:w-[14rem]"
             aria-label="Active runtime target"
           >
             <SelectValue placeholder="Runtime target" />

@@ -78,18 +78,20 @@ cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D wa
 For native development on a Windows host with the checkout in WSL, run from Windows PowerShell:
 
 ```powershell
-.\desktop\scripts\windows-dev.ps1
+.\desktop\scripts\windows-dev.ps1 -Watch
 ```
 
-The script copies Desktop UI/Tauri source to `%LOCALAPPDATA%\CodeMCP\desktop-dev`, installs Windows dependencies on first run, and launches `pnpm native:dev` (Vite plus the real Tauri window). In development mode it detects the WSL distribution and Go project directory from the source UNC path and runs all WSL Desktop adapter commands via `go run . _desktop ...` from that Go source tree; it does not use, build, replace, or modify the installed release `cm` binary. Only the matching WSL development target is discovered, and the already running Go service is not restarted just to inspect it. Cargo build output and Node caches stay on the Windows filesystem rather than a WSL UNC share. Stop with Ctrl+C.
+The script copies Desktop UI/Tauri source to `%LOCALAPPDATA%\CodeMCP\desktop-dev`, installs Windows dependencies on first run, and launches `pnpm native:dev` (Vite plus the real Tauri window). **`-Watch` also starts a managed source-sync watcher**, so subsequent edits under `desktop/src/` and `desktop/src-tauri/src/` are automatically mirrored into the Windows-local copy without restarting the dev command. Vite performs frontend HMR; Tauri rebuilds/relaunches when Rust source changes. The watcher polls file names, sizes, and timestamps (including added, renamed, and removed files), with a short debounce, because Windows filesystem notifications across WSL UNC paths may be unreliable. Sync occurs only when changes are found; the watcher is stopped when `native:dev` exits. Its output is available at `%LOCALAPPDATA%\CodeMCP\desktop-dev\windows-dev-watch.log`. Omit `-Watch` to retain the original non-watching launcher behavior.
 
-After the first launch, keep that PowerShell window running and synchronize WSL edits from **another** PowerShell window:
+In development mode it detects the WSL distribution and Go project directory from the source UNC path and runs all WSL Desktop adapter commands via `go run . _desktop ...` from that Go source tree; it does not use, build, replace, or modify the installed release `cm` binary. Only the matching WSL development target is discovered, and the already running Go service is not restarted just to inspect it. Cargo build output and Node caches stay on the Windows filesystem rather than a WSL UNC share. Stop with Ctrl+C.
+
+If dev is already running **without** `-Watch`, attach a foreground source watcher from another PowerShell window without restarting Tauri:
 
 ```powershell
-.\desktop\scripts\windows-dev.ps1 -SyncOnly
+.\desktop\scripts\windows-dev.ps1 -SyncOnly -Watch
 ```
 
-`-SyncOnly` mirrors only `desktop/src/` (frontend and public assets) and `desktop/src-tauri/src/` (Rust code) into the existing Windows-local copy, including deleted/renamed files. Vite HMR updates the UI; `tauri dev` notices Rust source changes and rebuilds/relaunches the native app when required. It does **not** terminate or start the running dev supervisor, install dependencies, or restart the Go runtime. Source edits in WSL still require explicitly rerunning `-SyncOnly`; it is not a continuous sync watcher. Changes to `package.json`, lockfiles, Tauri configuration, Cargo manifests, or other files outside these two source directories still require restarting the launcher with a full sync. Pass `-WindowsWorkDir C:\path\to\dev` to either command to override the local copy destination (use the same path for both). Pass `-UseInstalledRuntime` on the initial launch to explicitly use production target discovery instead of `go run`. Windows Node.js, pnpm, Rust, WSL, and Tauri prerequisites are required for the initial launch; `-SyncOnly` requires only `robocopy.exe` and an initialized copy.
+`-SyncOnly` without `-Watch` remains a one-time sync. Neither sync-only mode stops or starts Tauri, installs dependencies, or restarts the Go runtime. You can tune polling with `-WatchIntervalMilliseconds 1500` (default: 1000). Changes to `package.json`, lockfiles, Tauri configuration, Cargo manifests, or other files outside the two watched source directories still require restarting the launcher with a full sync. Pass `-WindowsWorkDir C:\path\to\dev` to either command to override the local copy destination (use the same path for both). Pass `-UseInstalledRuntime` on the initial launch to explicitly use production target discovery instead of `go run`. Windows Node.js, pnpm, Rust, WSL, and Tauri prerequisites are required for the initial launch; `-SyncOnly` requires only `robocopy.exe` and an initialized copy.
 
 The main React shell receives only Tauri's minimal core event-listen permission for native navigation. Native child WebViews are not included in any capability and therefore receive no Tauri IPC access.
 

@@ -8,6 +8,7 @@ import type { RuntimeClient } from "@/lib/runtime-client"
 import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
 
 import { DesktopApp } from "./app"
+import { DEFAULT_CANVAS_BACKGROUND } from "./presentation/model"
 import type { DesktopSetupClient } from "./setup/client"
 import type { LauncherOnboardingState, SetupInventory } from "./setup/types"
 
@@ -49,9 +50,13 @@ describe("DesktopApp setup gate", () => {
     await user.click(screen.getByRole("tab", { name: "Setup" }))
 
     expect(await screen.findByLabelText("Setup page title")).toBeInTheDocument()
-    expect(
-      document.querySelector("[data-desktop-canvas-header]")
-    ).toHaveTextContent("Setup")
+    const toolbar = document.querySelector("[data-desktop-canvas-header]")
+    expect(toolbar).not.toHaveTextContent("Setup")
+    expect(toolbar?.querySelector("[data-slot='breadcrumb']")).toBeNull()
+    expect(toolbar?.querySelector("[data-slot='separator']")).toHaveClass(
+      "h-5!",
+      "self-center!"
+    )
     expect(
       screen.queryByRole("heading", { name: "Setup" })
     ).not.toBeInTheDocument()
@@ -85,7 +90,7 @@ describe("DesktopApp setup gate", () => {
     expect(screen.getByLabelText("Desktop page title")).toBeVisible()
     expect(
       document.querySelector("[data-desktop-canvas-header]")
-    ).toHaveTextContent("Desktop")
+    ).not.toHaveTextContent("Launcher, startup and window preferences")
     await user.click(screen.getByRole("tab", { name: "Setup" }))
     expect(screen.getByLabelText("Setup page title")).toBeVisible()
     expect(
@@ -179,6 +184,29 @@ describe("DesktopApp setup gate", () => {
     renderDesktop(client)
     await screen.findByRole("button", { name: "Open active agents" })
 
+    const jump = screen.getByRole("button", { name: /Jump to/i })
+    expect(jump).toHaveClass(
+      "absolute",
+      "left-1/2",
+      "-translate-x-1/2",
+      "md:inline-flex",
+      "lg:w-40",
+      "2xl:w-56",
+      "lg:justify-start"
+    )
+    await user.click(jump)
+    expect(
+      await screen.findByPlaceholderText("Search Desktop areas...")
+    ).toBeInTheDocument()
+  })
+
+  it("opens the Desktop command palette from the keyboard shortcut", async () => {
+    const client = setupClient(true)
+    const user = userEvent.setup()
+
+    renderDesktop(client)
+    await screen.findByRole("button", { name: "Open active agents" })
+
     await user.keyboard("{Control>}k{/Control}")
 
     expect(
@@ -193,15 +221,40 @@ describe("DesktopApp setup gate", () => {
     await screen.findByLabelText("CodeMCP Desktop navigation")
     const appButton = screen.getByRole("button", { name: "CodeMCP Desktop" })
     const runtimeButton = screen.getByRole("button", { name: "Runtime status" })
-    const sidebarTrigger = document.querySelector(
-      "[data-slot='sidebar-trigger']"
+    const headerTrigger = document.querySelector(
+      "[data-desktop-sidebar-trigger='header']"
     )
+    const sidebarTrigger = document.querySelector(
+      "[data-desktop-sidebar-trigger='sidebar']"
+    )
+    expect(headerTrigger).toBeInTheDocument()
     expect(sidebarTrigger).toBeInTheDocument()
-    await user.click(sidebarTrigger as HTMLElement)
+    expect(sidebarTrigger).toHaveClass(
+      "hidden",
+      "group-data-[collapsible=icon]:flex",
+      "mx-auto"
+    )
+    expect(sidebarTrigger?.parentElement).toBe(
+      document.querySelector("[data-slot='sidebar-header']")
+    )
+    await user.click(headerTrigger as HTMLElement)
     expect(document.querySelector("[data-slot='sidebar']")).toHaveAttribute(
       "data-collapsible",
       "icon"
     )
+    expect(headerTrigger).toHaveClass("md:hidden")
+    expect(
+      document.querySelector(
+        "[data-desktop-canvas-header] [data-slot='separator']"
+      )
+    ).toHaveClass("md:hidden")
+    await user.click(sidebarTrigger as HTMLElement)
+    expect(document.querySelector("[data-slot='sidebar']")).toHaveAttribute(
+      "data-state",
+      "expanded"
+    )
+    expect(headerTrigger).not.toHaveClass("md:hidden")
+    await user.click(headerTrigger as HTMLElement)
     expect(appButton).toHaveClass(
       "group-data-[collapsible=icon]:mx-auto",
       "group-data-[collapsible=icon]:justify-center",
@@ -241,7 +294,7 @@ describe("DesktopApp setup gate", () => {
       ).toHaveAttribute("data-canvas-effect", "grid")
       expect(
         document.querySelector("[data-desktop-canvas-background]")
-      ).toHaveAttribute("src", "/canvas-background-1.webp")
+      ).toHaveAttribute("src", DEFAULT_CANVAS_BACKGROUND)
       expect(
         JSON.parse(
           window.localStorage.getItem("codemcp-desktop-presentation-v1") ?? "{}"
@@ -276,7 +329,11 @@ describe("DesktopApp setup gate", () => {
     renderDesktop(client)
     await screen.findByRole("button", { name: "Open active agents" })
 
-    await user.click(screen.getByRole("button", { name: "Toggle Sidebar" }))
+    await user.click(
+      document.querySelector(
+        "[data-desktop-sidebar-trigger='header']"
+      ) as HTMLElement
+    )
     await user.click(
       await screen.findByRole("button", { name: "OpenAI Workspace" })
     )
