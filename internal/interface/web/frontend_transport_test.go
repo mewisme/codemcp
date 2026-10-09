@@ -43,6 +43,20 @@ func TestBrowserProductionFetchesStayBehindCanonicalTransportOwner(t *testing.T)
 			}
 			return nil
 		}
+		// Asset loaders fetch model bytes, not CodeMCP control-plane data.
+		// Keep this exemption deliberately narrow: a single fetch(src) in
+		// known canvas model components. Other fetches still require the
+		// canonical operation transport and will fail this test.
+		if isCanvasModelAssetFetch(relative, text) {
+			return nil
+		}
+		// This helper converts an in-memory data: URL into a downloadable
+		// Blob. It cannot dispatch a CodeMCP backend operation.
+		if relative == "lib/browser-utils.ts" &&
+			strings.Count(text, "fetch(") == 1 &&
+			strings.Contains(text, "fetch(dataUrl)") {
+			return nil
+		}
 		if !strings.Contains(text, "adminRequestHeaders(") {
 			t.Errorf("%s uses direct fetch without canonical browser operation headers", relative)
 		}
@@ -51,6 +65,26 @@ func TestBrowserProductionFetchesStayBehindCanonicalTransportOwner(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func isCanvasModelAssetFetch(relative, body string) bool {
+	if !strings.HasPrefix(relative, "components/canvasui/") &&
+		!strings.HasPrefix(relative, "components/ui/canvas-ui/") {
+		return false
+	}
+	name := filepath.Base(relative)
+	switch name {
+	case "AsciiObject.tsx", "AsciiObjectWebGPU.tsx",
+		"DitheredObject.tsx", "DitheredObjectWebGPU.tsx",
+		"GlassObject.tsx", "GlassObjectWebGPU.tsx",
+		"InkObject.tsx", "InkObjectWebGPU.tsx",
+		"LiquidObject.tsx", "LiquidObjectWebGPU.tsx",
+		"ParticleObject.tsx", "ParticleObjectWebGPU.tsx":
+		return strings.Count(body, "fetch(") == 1 &&
+			strings.Contains(body, "fetch(src)") &&
+			strings.Contains(body, "response.arrayBuffer()")
+	}
+	return false
 }
 
 func webRepositoryRoot(t *testing.T) string {
