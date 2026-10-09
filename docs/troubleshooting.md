@@ -32,9 +32,13 @@ Register the project explicitly instead of widening access unnecessarily.
 
 Inspect the agent's recovery state and attempt generation through the operator
 UI or managed-agent tools, then verify `cm status`, `cm doctor`, and
-`cm logs -f`. A claimed working child with no completed tool response for
-10 minutes and no in-flight tool calls can be retried automatically. A
-replacement may have a new tab while the previous attempt's browser or
+`cm logs -f`. A child which has not finished `agent_claim` within the
+default 2-minute token lifetime is retried, even if its browser is already
+idle. For a claimed working child, the normal no-tool-response timeout is
+10 minutes with no in-flight tool calls. Verified ChatGPT Web generating/tool
+activity may extend that window to a hard limit of 30 minutes, but a stale
+browser tab or a frozen generating indicator cannot extend it indefinitely.
+A replacement may have a new tab while the previous attempt's browser or
 Desktop WebSurface is still being cleaned up.
 
 Recovery carries only a bounded checkpoint and server-observed progress

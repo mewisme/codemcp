@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed managed-agent liveness after spawn: unclaimed attempts (including browser-idle children) now retry at the claim deadline; claimed ChatGPT Web children with verified generating/tool activity get bounded protection from false 10-minute tool-response stalls, up to an absolute 30-minute no-response ceiling. Stale provider evidence cannot revive fenced generations or change canonical MCP activity timestamps.
 - Decoupled managed-agent retry from stale ChatGPT Web tab and Desktop WebSurface cleanup. Each backend generation owns a separate physical lease while retaining the same public AgentID; slow or failed close operations are handled by bounded orphan cleanup and reaping, with a separate resource ceiling and bounded runtime shutdown instead of blocking replacement work.
 - Hardened managed-agent recovery by fencing claimed generations after 10 minutes without completed MCP tool responses, while allowing in-flight calls to finish. Stale sessions lose tool, workspace, checkpoint, and completion authority before another generation can proceed; backend callbacks and runtime shutdown cannot revive fenced attempts.
 - Fixed Windows Desktop setup reporting `endpoint_target_mismatch` against a running WSL systemd service: managed environment snapshots now preserve the stable `WSL_DISTRO_NAME` identity across service restarts without persisting session-scoped `WSL_INTEROP` handles, keeping service endpoint discovery and CLI inspection target IDs consistent.

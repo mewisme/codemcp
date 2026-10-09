@@ -123,6 +123,7 @@ func (manager *Manager) runRecovery(ctx context.Context, id ID, item *entry, gen
 			item.record.RecoveryState == RecoverySpawning
 		if valid && spawnErr == nil {
 			item.handle = handle
+			item.record.AttemptStartedAt = manager.now().UTC()
 			item.record.RecoveryState = RecoveryNone
 			item.record.RecoveryReason = ""
 			item.changedLocked(manager.now())
@@ -164,6 +165,10 @@ func (manager *Manager) runRecovery(ctx context.Context, id ID, item *entry, gen
 		generation = item.record.AttemptGeneration
 		item.record.ClaimedAt = time.Time{}
 		item.record.LastActivityAt = time.Time{}
+		item.record.AttemptStartedAt = time.Time{}
+		item.record.ProviderActive = false
+		item.record.ProviderObservedAt = time.Time{}
+		item.record.ProviderProgressAt = time.Time{}
 		item.record.InflightToolCalls = 0
 		item.record.RecoveryReason = reason
 		item.changedLocked(manager.now())

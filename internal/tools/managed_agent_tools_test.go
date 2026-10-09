@@ -32,6 +32,24 @@ func TestManagedAgentToolSchemasAreStrictAndBounded(t *testing.T) {
 	}
 }
 
+func TestManagedAgentSnapshotSchemaPublishesGenerationAndProviderLiveness(t *testing.T) {
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(managedAgentSnapshotSchema), &schema); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		"attempt_generation", "attempt_started_at", "claimed_at",
+		"last_activity_at", "inflight_tool_calls", "provider_active",
+		"provider_observed_at", "provider_progress_at", "recovery_state", "recovery_reason",
+	} {
+		if len(schema.Properties[key]) == 0 {
+			t.Errorf("agent snapshot output schema missing %s", key)
+		}
+	}
+}
+
 func TestManagedAgentSpawnDescriptionStaysConciseAndAlignedWithFanout(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	runtime := NewRuntime()

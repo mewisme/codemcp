@@ -85,6 +85,9 @@ func (manager *Manager) IssueClaim(id ID) (ClaimCredential, error) {
 		(item.record.RecoveryState != RecoveryNone && item.record.RecoveryState != RecoverySpawning) {
 		return ClaimCredential{}, ErrClaimRejected
 	}
+	if manager.unclaimedDeadlineReachedLocked(&item.record, now) {
+		return ClaimCredential{}, ErrClaimRejected
+	}
 	if item.hasClaimedSession {
 		return ClaimCredential{}, ErrClaimRejected
 	}
@@ -116,6 +119,9 @@ func (manager *Manager) ConsumeClaim(id ID, token, sessionID string) (ClaimBindi
 	item := manager.entries[id]
 	if item == nil || item.record.State.Terminal() ||
 		(item.record.RecoveryState != RecoveryNone && item.record.RecoveryState != RecoverySpawning) {
+		return ClaimBinding{}, ErrClaimRejected
+	}
+	if manager.unclaimedDeadlineReachedLocked(&item.record, now) {
 		return ClaimBinding{}, ErrClaimRejected
 	}
 	// A session can never be reused after a generation was fenced, including
@@ -306,8 +312,9 @@ func (manager *Manager) forgetClaimBindingLocked(item *entry) {
 // after the previous session has been atomically made inactive.
 func (manager *Manager) advanceAttemptGenerationLocked(item *entry, expected uint64, reason string) (uint64, error) {
 	if manager.closed || item == nil || manager.entries[item.record.ID] != item ||
-		item.record.State != StateWorking || item.record.State == StateCompletionPending ||
-		!item.hasClaimedSession || item.record.AttemptGeneration != expected || expected == 0 ||
+		(item.record.State != StateWorking &&
+			!(item.record.State == StateIdle && item.record.ClaimedAt.IsZero())) ||
+		item.record.AttemptGeneration != expected || expected == 0 ||
 		item.record.RecoveryState != RecoveryNone || item.record.InflightToolCalls != 0 {
 		return 0, ErrClaimRejected
 	}
@@ -318,8 +325,16 @@ func (manager *Manager) advanceAttemptGenerationLocked(item *entry, expected uin
 	item.hasClaimedSession = false
 	item.claimedSession = [sha256.Size]byte{}
 	item.record.AttemptGeneration++
+	// A provider can finish a browser turn without the child claiming at all.
+	// Preserve the legacy idle projection until the deadline, then restore the
+	// working lifecycle before scheduling its replacement generation.
+	item.record.State = StateWorking
 	item.record.ClaimedAt = time.Time{}
 	item.record.LastActivityAt = time.Time{}
+	item.record.AttemptStartedAt = time.Time{}
+	item.record.ProviderActive = false
+	item.record.ProviderObservedAt = time.Time{}
+	item.record.ProviderProgressAt = time.Time{}
 	item.record.InflightToolCalls = 0
 	item.record.RecoveryState = RecoveryFencing
 	item.record.RecoveryReason = BoundErrorText(reason)

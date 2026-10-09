@@ -133,48 +133,56 @@ func NormalizeSpawnInput(input SpawnInput) (SpawnInput, error) {
 }
 
 type Record struct {
-	ID                ID            `json:"id"`
-	Backend           BackendID     `json:"backend"`
-	WorkspaceID       string        `json:"workspace_id"`
-	ParentID          ID            `json:"parent_id,omitempty"`
-	Depth             int           `json:"depth"`
-	Model             string        `json:"model,omitempty"`
-	State             State         `json:"state"`
-	CreatedAt         time.Time     `json:"created_at"`
-	UpdatedAt         time.Time     `json:"updated_at"`
-	Turn              uint64        `json:"turn"`
-	Revision          uint64        `json:"revision"`
-	AttemptGeneration uint64        `json:"attempt_generation,omitempty"`
-	ClaimedAt         time.Time     `json:"-"`
-	LastActivityAt    time.Time     `json:"-"`
-	InflightToolCalls int           `json:"-"`
-	RecoveryState     RecoveryState `json:"-"`
-	RecoveryReason    string        `json:"-"`
-	Result            string        `json:"result,omitempty"`
-	Error             string        `json:"error,omitempty"`
-	Owner             Controller    `json:"-"`
+	ID                 ID            `json:"id"`
+	Backend            BackendID     `json:"backend"`
+	WorkspaceID        string        `json:"workspace_id"`
+	ParentID           ID            `json:"parent_id,omitempty"`
+	Depth              int           `json:"depth"`
+	Model              string        `json:"model,omitempty"`
+	State              State         `json:"state"`
+	CreatedAt          time.Time     `json:"created_at"`
+	UpdatedAt          time.Time     `json:"updated_at"`
+	Turn               uint64        `json:"turn"`
+	Revision           uint64        `json:"revision"`
+	AttemptGeneration  uint64        `json:"attempt_generation,omitempty"`
+	AttemptStartedAt   time.Time     `json:"-"`
+	ClaimedAt          time.Time     `json:"-"`
+	LastActivityAt     time.Time     `json:"-"`
+	ProviderActive     bool          `json:"-"`
+	ProviderObservedAt time.Time     `json:"-"`
+	ProviderProgressAt time.Time     `json:"-"`
+	InflightToolCalls  int           `json:"-"`
+	RecoveryState      RecoveryState `json:"-"`
+	RecoveryReason     string        `json:"-"`
+	Result             string        `json:"result,omitempty"`
+	Error              string        `json:"error,omitempty"`
+	Owner              Controller    `json:"-"`
 }
 
 type Snapshot struct {
-	ID                ID            `json:"id"`
-	Backend           BackendID     `json:"backend"`
-	WorkspaceID       string        `json:"workspace_id"`
-	ParentID          ID            `json:"parent_id,omitempty"`
-	Depth             int           `json:"depth"`
-	Model             string        `json:"model,omitempty"`
-	State             State         `json:"state"`
-	CreatedAt         time.Time     `json:"created_at"`
-	UpdatedAt         time.Time     `json:"updated_at"`
-	Turn              uint64        `json:"turn"`
-	Revision          uint64        `json:"revision"`
-	AttemptGeneration uint64        `json:"attempt_generation,omitempty"`
-	ClaimedAt         *time.Time    `json:"claimed_at,omitempty"`
-	LastActivityAt    *time.Time    `json:"last_activity_at,omitempty"`
-	InflightToolCalls int           `json:"inflight_tool_calls,omitempty"`
-	RecoveryState     RecoveryState `json:"recovery_state,omitempty"`
-	RecoveryReason    string        `json:"recovery_reason,omitempty"`
-	Result            string        `json:"result,omitempty"`
-	Error             string        `json:"error,omitempty"`
+	ID                 ID            `json:"id"`
+	Backend            BackendID     `json:"backend"`
+	WorkspaceID        string        `json:"workspace_id"`
+	ParentID           ID            `json:"parent_id,omitempty"`
+	Depth              int           `json:"depth"`
+	Model              string        `json:"model,omitempty"`
+	State              State         `json:"state"`
+	CreatedAt          time.Time     `json:"created_at"`
+	UpdatedAt          time.Time     `json:"updated_at"`
+	Turn               uint64        `json:"turn"`
+	Revision           uint64        `json:"revision"`
+	AttemptGeneration  uint64        `json:"attempt_generation,omitempty"`
+	AttemptStartedAt   *time.Time    `json:"attempt_started_at,omitempty"`
+	ClaimedAt          *time.Time    `json:"claimed_at,omitempty"`
+	LastActivityAt     *time.Time    `json:"last_activity_at,omitempty"`
+	ProviderActive     bool          `json:"provider_active,omitempty"`
+	ProviderObservedAt *time.Time    `json:"provider_observed_at,omitempty"`
+	ProviderProgressAt *time.Time    `json:"provider_progress_at,omitempty"`
+	InflightToolCalls  int           `json:"inflight_tool_calls,omitempty"`
+	RecoveryState      RecoveryState `json:"recovery_state,omitempty"`
+	RecoveryReason     string        `json:"recovery_reason,omitempty"`
+	Result             string        `json:"result,omitempty"`
+	Error              string        `json:"error,omitempty"`
 }
 
 func (record Record) Snapshot() Snapshot {
@@ -184,8 +192,21 @@ func (record Record) Snapshot() Snapshot {
 		State:     record.State,
 		CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, Turn: record.Turn, Revision: record.Revision,
 		AttemptGeneration: record.AttemptGeneration, InflightToolCalls: record.InflightToolCalls,
-		RecoveryState: record.RecoveryState, RecoveryReason: BoundErrorText(record.RecoveryReason),
+		ProviderActive: record.ProviderActive,
+		RecoveryState:  record.RecoveryState, RecoveryReason: BoundErrorText(record.RecoveryReason),
 		Result: BoundResult(record.Result), Error: BoundErrorText(record.Error),
+	}
+	if !record.AttemptStartedAt.IsZero() {
+		started := record.AttemptStartedAt.UTC()
+		snapshot.AttemptStartedAt = &started
+	}
+	if !record.ProviderObservedAt.IsZero() {
+		observed := record.ProviderObservedAt.UTC()
+		snapshot.ProviderObservedAt = &observed
+	}
+	if !record.ProviderProgressAt.IsZero() {
+		progress := record.ProviderProgressAt.UTC()
+		snapshot.ProviderProgressAt = &progress
 	}
 	if !record.ClaimedAt.IsZero() {
 		claimed := record.ClaimedAt.UTC()

@@ -35,6 +35,13 @@ type DriverOptions struct {
 	CloseTimeout           time.Duration
 }
 
+// TurnLiveness contains provider-observed status, never answer text, DOM
+// content, request arguments, or credentials.
+type TurnLiveness struct {
+	Busy       bool
+	Progressed bool
+}
+
 type Driver struct {
 	tab                    browser.BrowserTab
 	auth                   AuthProbe
@@ -48,13 +55,41 @@ type Driver struct {
 	pollInterval           time.Duration
 	closeTimeout           time.Duration
 
-	opMu       sync.Mutex
-	mu         sync.Mutex
-	started    bool
-	closed     bool
-	turnCancel context.CancelFunc
-	request    TurnRequest
-	state      TurnState
+	opMu             sync.Mutex
+	mu               sync.Mutex
+	started          bool
+	closed           bool
+	turnCancel       context.CancelFunc
+	request          TurnRequest
+	state            TurnState
+	livenessObserver func(TurnLiveness)
+}
+
+// SetLivenessObserver is installed by the managed backend before a turn
+// starts. Observations are derived from verified ChatGPT DOM state only.
+func (driver *Driver) SetLivenessObserver(observer func(TurnLiveness)) {
+	if driver == nil {
+		return
+	}
+	driver.mu.Lock()
+	driver.livenessObserver = observer
+	driver.mu.Unlock()
+}
+
+func (driver *Driver) observeLiveness(current, previous domSnapshot) {
+	driver.mu.Lock()
+	observer := driver.livenessObserver
+	driver.mu.Unlock()
+	if observer == nil {
+		return
+	}
+	busy := current.Generating || current.ToolActive
+	observer(TurnLiveness{
+		Busy: busy,
+		Progressed: busy && (current.AssistantTurns > previous.AssistantTurns ||
+			current.LatestAssistantText != previous.LatestAssistantText ||
+			current.ToolActive != previous.ToolActive),
+	})
 }
 
 func NewDriver(tab browser.BrowserTab, options DriverOptions) (*Driver, error) {
@@ -302,6 +337,7 @@ func (driver *Driver) waitSubmissionAccepted(ctx context.Context, baseline domSn
 			if err != nil {
 				return err
 			}
+			driver.observeLiveness(snapshot, baseline)
 			if snapshot.UserTurns > baseline.UserTurns || snapshot.AssistantTurns > baseline.AssistantTurns || snapshot.Generating {
 				driver.setState(TurnGenerating)
 				return nil
@@ -319,6 +355,7 @@ func (driver *Driver) waitFinal(ctx context.Context, baseline domSnapshot) (Turn
 	var emptySince time.Time
 	var missingSince time.Time
 	toolObserved := false
+	previous := baseline
 	for {
 		select {
 		case <-ctx.Done():
@@ -330,6 +367,8 @@ func (driver *Driver) waitFinal(ctx context.Context, baseline domSnapshot) (Turn
 			if err != nil {
 				return TurnResult{}, err
 			}
+			driver.observeLiveness(snapshot, previous)
+			previous = snapshot
 			if snapshot.AssistantTurns < baseline.AssistantTurns {
 				return TurnResult{}, uiContractError("turn", "assistant turn count moved backwards")
 			}

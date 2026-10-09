@@ -189,6 +189,10 @@ func TestDriverStartUsesFreshTemporaryChatAndStableFinal(t *testing.T) {
 	tab.attachConnectorCount = 1
 
 	driver := testDriver(t, tab)
+	var liveness []TurnLiveness
+	driver.SetLivenessObserver(func(sample TurnLiveness) {
+		liveness = append(liveness, sample)
+	})
 	result, err := driver.Start(context.Background(), TurnRequest{
 		Bootstrap: "bootstrap", Prompt: "task", WorkspaceID: "ws_test", Model: "GPT-5.6 Sol",
 		ConnectorName: "CodeMCP", RequireConnector: true,
@@ -210,6 +214,15 @@ func TestDriverStartUsesFreshTemporaryChatAndStableFinal(t *testing.T) {
 	driver.mu.Unlock()
 	if retained.Bootstrap != "" || retained.Prompt != "" {
 		t.Fatalf("driver retained private initial prompt material: %#v", retained)
+	}
+	busy, progressed, idle := false, false, false
+	for _, sample := range liveness {
+		busy = busy || sample.Busy
+		progressed = progressed || sample.Progressed
+		idle = idle || !sample.Busy
+	}
+	if !busy || !progressed || !idle {
+		t.Fatalf("driver did not report live DOM activity and completion: %#v", liveness)
 	}
 }
 

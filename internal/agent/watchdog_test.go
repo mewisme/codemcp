@@ -104,7 +104,7 @@ func TestWatchdogRequiresClaimCompletedResponseAndNoInflightCalls(t *testing.T) 
 	}
 }
 
-func TestWatchdogIgnoresUnclaimedAndCompletionPendingAgents(t *testing.T) {
+func TestWatchdogRecoversUnclaimedAttemptsAndIgnoresCompletionPending(t *testing.T) {
 	clock := newRecoveryTestClock()
 	manager := newTestManager(t, ManagerOptions{Now: clock.Now}, newManagerTestBackend("test", 5))
 	owner, _ := NewMCPController("parent")
@@ -126,12 +126,13 @@ func TestWatchdogIgnoresUnclaimedAndCompletionPendingAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.Advance(24 * time.Hour)
-	if got := manager.SweepStalled(); got != 0 {
-		t.Fatalf("non-working/unclaimed agents fenced=%d", got)
+	if got := manager.SweepStalled(); got != 2 {
+		t.Fatalf("unclaimed attempts fenced=%d, want 2", got)
 	}
 	for _, id := range []ID{neverClaimed.ID, claimedWithoutResponse.ID} {
 		snapshot, err := manager.Get(t.Context(), owner, id)
-		if err != nil || snapshot.AttemptGeneration != 1 || snapshot.RecoveryState != RecoveryNone {
+		if err != nil || snapshot.AttemptGeneration != 2 || snapshot.RecoveryState != RecoveryFencing ||
+			!strings.Contains(snapshot.RecoveryReason, "did not complete its claim") {
 			t.Fatalf("unexpected recovery %#v err=%v", snapshot, err)
 		}
 	}

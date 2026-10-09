@@ -45,10 +45,12 @@ func (manager *Manager) StartWatchdog() error {
 	return nil
 }
 
-// SweepStalled tests only claimed, actively working, current generations.
-// It never interprets a request start as activity, and it never fences while
-// any tool response is in flight. The clock can be injected for deterministic
-// threshold/race tests. One lock protects eligibility, fencing, and revision.
+// SweepStalled detects both unclaimed generations that missed their claim
+// deadline (including idle browser turns) and claimed working generations
+// missing completed tool responses. Fresh, bounded provider observations can
+// protect legitimate long-running model turns, but never an unclaimed child
+// or an indefinitely frozen provider. One lock serializes eligibility,
+// fencing, completion, cancellation, and revision publication.
 func (manager *Manager) SweepStalled() int {
 	if manager == nil {
 		return 0
@@ -67,10 +69,8 @@ func (manager *Manager) SweepStalled() int {
 	fenced := 0
 	for _, item := range manager.entries {
 		record := &item.record
-		if record.State != StateWorking || record.RecoveryState != RecoveryNone ||
-			!item.hasClaimedSession || record.ClaimedAt.IsZero() ||
-			record.LastActivityAt.IsZero() || record.InflightToolCalls != 0 ||
-			now.Sub(record.LastActivityAt) < manager.stallTimeout {
+		reason := manager.stallReasonLocked(record, now)
+		if reason == "" {
 			continue
 		}
 		generation := record.AttemptGeneration
@@ -79,7 +79,7 @@ func (manager *Manager) SweepStalled() int {
 			backend, handle := item.backend, item.handle
 			tracked := handle != nil && manager.trackOrphanLocked(item.record.ID, generation, backend, handle)
 			if manager.markTerminalLocked(item, StateFailed, record.Result,
-				"managed agent recovery attempts exhausted: "+stalledAttemptReason, now) == nil {
+				"managed agent recovery attempts exhausted: "+reason, now) == nil {
 				fenced++
 				if handle != nil && !tracked {
 					closings = append(closings, closing{backend: backend, handle: handle})
@@ -88,7 +88,7 @@ func (manager *Manager) SweepStalled() int {
 			}
 			continue
 		}
-		if _, err := manager.advanceAttemptGenerationLocked(item, generation, stalledAttemptReason); err == nil {
+		if _, err := manager.advanceAttemptGenerationLocked(item, generation, reason); err == nil {
 			fenced++
 		}
 	}

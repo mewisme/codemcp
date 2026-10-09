@@ -91,7 +91,10 @@ func TestClaimExpiryAndPurge(t *testing.T) {
 	manager := newTestManager(t, ManagerOptions{
 		GlobalCapacity: Capacity{MaxParallel: 5},
 		ClaimTTL:       2 * time.Minute,
-		Now:            func() time.Time { return now },
+		// This test isolates credential expiry/reissue independently of the
+		// shorter default generation deadline enforced by the watchdog.
+		UnclaimedTimeout: 10 * time.Minute,
+		Now:              func() time.Time { return now },
 	}, backend)
 	owner, _ := NewMCPController("parent-session")
 	spawned := spawnTestAgent(t, manager, owner, "")

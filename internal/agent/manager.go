@@ -22,6 +22,8 @@ var (
 	DefaultIdleTTL              = 15 * time.Minute
 	DefaultPollInterval         = 100 * time.Millisecond
 	DefaultStallTimeout         = 10 * time.Minute
+	DefaultProviderGraceTimeout = 30 * time.Minute
+	DefaultProviderEvidenceTTL  = 30 * time.Second
 	DefaultWatchdogInterval     = 5 * time.Second
 	DefaultOrphanCleanupTimeout = 5 * time.Second
 	DefaultOrphanRetryInterval  = 30 * time.Second
@@ -38,6 +40,9 @@ type ManagerOptions struct {
 	PollInterval         time.Duration
 	ClaimTTL             time.Duration
 	StallTimeout         time.Duration
+	UnclaimedTimeout     time.Duration
+	ProviderGraceTimeout time.Duration
+	ProviderEvidenceTTL  time.Duration
 	WatchdogInterval     time.Duration
 	MaxOrphans           int
 	OrphanCleanupTimeout time.Duration
@@ -75,6 +80,9 @@ type Manager struct {
 	pollInterval         time.Duration
 	claimTTL             time.Duration
 	stallTimeout         time.Duration
+	unclaimedTimeout     time.Duration
+	providerGraceTimeout time.Duration
+	providerEvidenceTTL  time.Duration
 	watchdogInterval     time.Duration
 	watchdogStop         chan struct{}
 	watchdogDone         chan struct{}
@@ -141,6 +149,25 @@ func NewManager(options ManagerOptions) (*Manager, error) {
 	if options.StallTimeout < 0 {
 		return nil, errors.New("stall timeout cannot be negative")
 	}
+	if options.UnclaimedTimeout == 0 {
+		// A backend cannot claim after its initial single-use credential expires.
+		options.UnclaimedTimeout = options.ClaimTTL
+	}
+	if options.UnclaimedTimeout < 0 {
+		return nil, errors.New("unclaimed timeout cannot be negative")
+	}
+	if options.ProviderGraceTimeout == 0 {
+		options.ProviderGraceTimeout = DefaultProviderGraceTimeout
+	}
+	if options.ProviderGraceTimeout < 0 {
+		return nil, errors.New("provider grace timeout cannot be negative")
+	}
+	if options.ProviderEvidenceTTL == 0 {
+		options.ProviderEvidenceTTL = DefaultProviderEvidenceTTL
+	}
+	if options.ProviderEvidenceTTL < 0 {
+		return nil, errors.New("provider evidence ttl cannot be negative")
+	}
 	if options.WatchdogInterval == 0 {
 		options.WatchdogInterval = DefaultWatchdogInterval
 	}
@@ -189,7 +216,9 @@ func NewManager(options ManagerOptions) (*Manager, error) {
 		defaultBackend: options.DefaultBackend, globalCapacity: options.GlobalCapacity,
 		maxTerminal: options.MaxTerminal, terminalTTL: options.TerminalTTL,
 		idleTTL: options.IdleTTL, pollInterval: options.PollInterval, claimTTL: options.ClaimTTL,
-		stallTimeout: options.StallTimeout, watchdogInterval: options.WatchdogInterval, maxAttempts: options.MaxAttempts,
+		stallTimeout: options.StallTimeout, unclaimedTimeout: options.UnclaimedTimeout,
+		providerGraceTimeout: options.ProviderGraceTimeout, providerEvidenceTTL: options.ProviderEvidenceTTL,
+		watchdogInterval: options.WatchdogInterval, maxAttempts: options.MaxAttempts,
 		maxOrphans: options.MaxOrphans, orphanCleanupTimeout: options.OrphanCleanupTimeout,
 		orphanRetryInterval: options.OrphanRetryInterval, orphans: map[string]*orphanAttempt{},
 		retryBackoff: options.RetryBackoff, maxRetryBackoff: options.MaxRetryBackoff,
@@ -431,6 +460,7 @@ func (manager *Manager) Spawn(ctx context.Context, controller Controller, reques
 	}
 	current.handle = handle
 	current.record.Turn = 1
+	current.record.AttemptStartedAt = now.UTC()
 	if err := current.transitionLocked(StateWorking, now); err != nil {
 		manager.mu.Unlock()
 		_ = backend.Close(context.Background(), handle)

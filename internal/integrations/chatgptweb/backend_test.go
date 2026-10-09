@@ -161,6 +161,187 @@ type backendTestDriver struct {
 	state          TurnState
 }
 
+// A controllable provider implementing the same optional liveness capability
+// as the real DOM driver. It verifies the backend wires observations to the
+// authoritative generation rather than treating browser lease Touch as work.
+type livenessBackendTestDriver struct {
+	backendTestDriver
+	observer   func(TurnLiveness)
+	observerMu sync.Mutex
+}
+
+func (driver *livenessBackendTestDriver) SetLivenessObserver(observer func(TurnLiveness)) {
+	driver.observerMu.Lock()
+	driver.observer = observer
+	driver.observerMu.Unlock()
+}
+
+func (driver *livenessBackendTestDriver) emit(sample TurnLiveness) {
+	driver.observerMu.Lock()
+	observer := driver.observer
+	driver.observerMu.Unlock()
+	if observer != nil {
+		observer(sample)
+	}
+}
+
+func TestChatGPTWebBackendLivenessFencesOnlyAfterBoundedProviderGrace(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 10, 9, 0, 0, 0, 0, time.UTC).UnixNano())
+	now := func() time.Time { return time.Unix(0, clock.Load()).UTC() }
+	manager, err := managedagent.NewManager(managedagent.ManagerOptions{
+		DefaultBackend: AgentBackendID, Now: now, MaxAttempts: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := newBackendTestRuntime()
+	started := make(chan struct{}, 1)
+	startGate := make(chan struct{})
+	defer close(startGate)
+	var driver *livenessBackendTestDriver
+	registerBackendTestAdapter(t, manager, runtime, 2, func(browser.BrowserTab) (AgentTurnDriver, error) {
+		driver = &livenessBackendTestDriver{backendTestDriver: backendTestDriver{
+			startCalled: started, startGate: startGate,
+			startResult: TurnResult{State: TurnFinal},
+		}}
+		return driver, nil
+	})
+	owner := managedagent.OperatorController()
+	spawned, err := manager.Spawn(context.Background(), owner, managedagent.ManagedSpawnRequest{
+		Input: managedagent.SpawnInput{WorkspaceID: "ws_test", Prompt: "reasoning test", Backend: AgentBackendID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("backend model turn did not begin")
+	}
+	bootstrap := driver.request().Bootstrap
+	token := regexp.MustCompile(`one-time token: ([A-Za-z0-9_-]+)\.`).FindStringSubmatch(bootstrap)
+	if len(token) != 2 {
+		t.Fatal("missing claim token")
+	}
+	if _, err := manager.ConsumeClaim(spawned.ID, token[1], "slow-model-child"); err != nil {
+		t.Fatal(err)
+	}
+	manager.FinishClaimActivity("slow-model-child")
+	claimed, err := manager.Get(t.Context(), owner, spawned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Add(int64(11 * time.Minute))
+	driver.emit(TurnLiveness{Busy: true, Progressed: true})
+	if count := manager.SweepStalled(); count != 0 {
+		t.Fatalf("backend generating caused false recovery: %d", count)
+	}
+	active, err := manager.Get(t.Context(), owner, spawned.ID)
+	if err != nil || !active.ProviderActive || active.ProviderProgressAt == nil ||
+		!active.LastActivityAt.Equal(*claimed.LastActivityAt) {
+		t.Fatalf("backend did not forward provider evidence: %#v err=%v", active, err)
+	}
+	clock.Add(int64(19 * time.Minute))
+	driver.emit(TurnLiveness{Busy: true})
+	if count := manager.SweepStalled(); count != 1 {
+		t.Fatalf("provider activity bypassed hard ceiling: %d", count)
+	}
+	old, err := manager.Get(t.Context(), owner, spawned.ID)
+	if err != nil || old.AttemptGeneration != 2 || old.ProviderActive {
+		t.Fatalf("failed to fence old backend generation: %#v err=%v", old, err)
+	}
+	driver.emit(TurnLiveness{Busy: true, Progressed: true})
+	latest, err := manager.Get(t.Context(), owner, spawned.ID)
+	if err != nil || latest.Revision != old.Revision || latest.ProviderActive {
+		t.Fatalf("stale driver revived fenced generation: %#v err=%v", latest, err)
+	}
+	if err := manager.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChatGPTWebUnclaimedFinishedTurnRetriesWithNewPhysicalTab(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 10, 9, 0, 0, 0, 0, time.UTC).UnixNano())
+	manager, err := managedagent.NewManager(managedagent.ManagerOptions{
+		DefaultBackend: AgentBackendID,
+		Now:            func() time.Time { return time.Unix(0, clock.Load()).UTC() },
+		RetryBackoff:   time.Millisecond, MaxRetryBackoff: 5 * time.Millisecond,
+		WatchdogInterval: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+	runtime := newBackendTestRuntime()
+	started := make(chan struct{}, 3)
+	var driversMu sync.Mutex
+	var drivers []*backendTestDriver
+	registerBackendTestAdapter(t, manager, runtime, 2, func(browser.BrowserTab) (AgentTurnDriver, error) {
+		driver := &backendTestDriver{startCalled: started, startResult: TurnResult{State: TurnFinal, Text: "I did not claim"}}
+		driversMu.Lock()
+		drivers = append(drivers, driver)
+		driversMu.Unlock()
+		return driver, nil
+	})
+	owner := managedagent.OperatorController()
+	spawned, err := manager.Spawn(context.Background(), owner, managedagent.ManagedSpawnRequest{
+		Input: managedagent.SpawnInput{WorkspaceID: "ws_test", Prompt: "claim before working", Backend: AgentBackendID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("initial turn never ran")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		state, err := manager.Get(t.Context(), owner, spawned.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.State == managedagent.StateIdle {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("unclaimed provider did not finish browser turn: %#v", state)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	clock.Add(int64(managedagent.DefaultClaimTTL))
+	if count := manager.SweepStalled(); count != 1 {
+		t.Fatalf("unclaimed idle agent escaped fencing: %d", count)
+	}
+	if err := manager.StartWatchdog(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("unclaimed replacement never started")
+	}
+	driversMu.Lock()
+	if len(drivers) != 2 {
+		t.Fatalf("driver count=%d", len(drivers))
+	}
+	first, second := drivers[0], drivers[1]
+	driversMu.Unlock()
+	if !strings.Contains(second.request().Bootstrap, "generation 2") ||
+		first.request().Bootstrap == second.request().Bootstrap {
+		t.Fatal("replacement did not get fresh recovery bootstrap")
+	}
+	if _, ok := runtime.Tab(managedagent.AttemptResourceKey(spawned.ID, 2)); !ok {
+		t.Fatal("replacement did not acquire generation-specific browser tab")
+	}
+	status, err := manager.Get(t.Context(), owner, spawned.ID)
+	if err != nil || status.AttemptGeneration != 2 || status.ID != spawned.ID {
+		t.Fatalf("unclaimed browser retry identity=%#v err=%v", status, err)
+	}
+}
+
 func (driver *backendTestDriver) Start(ctx context.Context, request TurnRequest) (TurnResult, error) {
 	driver.mu.Lock()
 	driver.startRequest = request

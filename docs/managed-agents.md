@@ -15,10 +15,29 @@ Successful claims initialize the inactivity clock.
 
 `last_activity_at` is refreshed **when a tool response completes**, not when
 the tool is invoked. In-flight tools are counted independently. The watchdog
-checks every 5 seconds by default and fences a claimed, working generation
-after **10 minutes** without a completed tool response, provided no tool calls
-are in flight. An unclaimed or completion-pending agent is not considered a
-stalled working generation.
+checks every 5 seconds by default. There are two separate deadlines:
+
+- **Before claim:** A generation which has not completed `agent_claim`
+  within its claim deadline (2 minutes by default, matching the initial
+  one-time token TTL) is fenced and retried. This also applies when the model
+  has finished its browser turn without claiming and the agent appears
+  `idle`; neither an idle browser nor a visible spinner extends claim authority.
+- **After claim:** Without an in-flight tool response, the normal inactivity
+  threshold is **10 minutes** since the last completed MCP response.
+  However, recent **verified provider-generating/tool-active DOM observations**
+  can defer recovery for a genuinely running model turn, up to an **absolute
+  30-minute ceiling** without a completed MCP response. Observations must be
+  fresh (30 seconds by default) and come from the current trusted backend
+  generation. An unchanged generating indicator is not proof of progress and
+  cannot extend the ceiling indefinitely. If the provider stops reporting
+  activity, the 10-minute MCP timeout applies again.
+
+Provider observations update separate `provider_active`,
+`provider_observed_at`, and `provider_progress_at` diagnostics. They **never
+refresh `last_activity_at`**, and a browser tab existing or being polled is
+not sufficient evidence of a running model turn. Unsupported/custom backends
+without verified busy observations continue using the completed-MCP-response
+timeout. An accepted completion in `completion_pending` is never retried.
 
 When a generation is fenced, its claim/session authority is revoked atomically
 before any replacement is authorized. Old MCP sessions cannot access the
@@ -81,8 +100,9 @@ watchdog, retry policy, or generation authorization.
 ## Diagnosis
 
 Use `cm status`, `cm doctor`, and `cm logs -f` to inspect runtime/provider
-availability, then inspect the managed agent's state, attempt generation, and
-recovery reason in the operator interface or agent tools. If an attempt is
+availability, then inspect the managed agent's state, attempt generation,
+claim/response timestamps, provider activity evidence, and recovery reason
+in the operator interface or agent tools. If an attempt is
 `fencing`, `backoff`, or `spawning`, avoid assuming a new tab has already
 claimed. If retries are exhausted, inspect the workspace for existing
 changes before delegating again. If cleanup is delayed, verify browser/Desktop

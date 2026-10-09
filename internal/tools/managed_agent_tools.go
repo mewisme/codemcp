@@ -19,7 +19,7 @@ const (
 	AgentCancelToolName = "agent_cancel"
 )
 
-const managedAgentSnapshotSchema = `{"type":"object","properties":{"id":{"type":"string","pattern":"^agent_[0-9a-f]{16}$"},"backend":{"type":"string"},"workspace_id":{"type":"string"},"parent_id":{"type":"string"},"depth":{"type":"integer"},"model":{"type":"string"},"state":{"type":"string"},"created_at":{"type":"string"},"updated_at":{"type":"string"},"turn":{"type":"integer"},"revision":{"type":"integer"},"result":{"type":"string"},"error":{"type":"string"}},"required":["id","backend","workspace_id","depth","state","created_at","updated_at","turn","revision"],"additionalProperties":false}`
+const managedAgentSnapshotSchema = `{"type":"object","properties":{"id":{"type":"string","pattern":"^agent_[0-9a-f]{16}$"},"backend":{"type":"string"},"workspace_id":{"type":"string"},"parent_id":{"type":"string"},"depth":{"type":"integer"},"model":{"type":"string"},"state":{"type":"string"},"created_at":{"type":"string"},"updated_at":{"type":"string"},"turn":{"type":"integer"},"revision":{"type":"integer"},"attempt_generation":{"type":"integer","minimum":1},"attempt_started_at":{"type":"string"},"claimed_at":{"type":"string"},"last_activity_at":{"type":"string"},"provider_active":{"type":"boolean"},"provider_observed_at":{"type":"string"},"provider_progress_at":{"type":"string"},"inflight_tool_calls":{"type":"integer","minimum":0},"recovery_state":{"type":"string"},"recovery_reason":{"type":"string"},"result":{"type":"string"},"error":{"type":"string"}},"required":["id","backend","workspace_id","depth","state","created_at","updated_at","turn","revision"],"additionalProperties":false}`
 
 func RegisterManagedAgentTools(registry *Registry, runtime *Runtime) {
 	if registry == nil {

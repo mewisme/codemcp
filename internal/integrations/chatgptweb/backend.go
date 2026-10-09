@@ -333,6 +333,12 @@ func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request mana
 		backend.finishFailure(handle, err)
 		return
 	}
+	if observable, ok := driver.(interface{ SetLivenessObserver(func(TurnLiveness)) }); ok {
+		observable.SetLivenessObserver(func(observation TurnLiveness) {
+			backend.manager.ObserveBackendLiveness(request.AgentID, request.AttemptGeneration,
+				observation.Busy, observation.Progressed)
+		})
+	}
 	handle.mu.Lock()
 	if handle.closed {
 		handle.mu.Unlock()
