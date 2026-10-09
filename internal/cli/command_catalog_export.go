@@ -146,6 +146,9 @@ func exportCommandCatalogFromRoot(root *cobra.Command) (commandcatalog.Manifest,
 			entry.Validation = commandcatalog.Validation{State: commandcatalog.ValidationStatic}
 		}
 		entry.Flags = catalogEffectiveFlags(command, root)
+		if err := catalogApplyConstraints(command, &entry); err != nil {
+			return err
+		}
 		commands = append(commands, entry)
 		for _, child := range command.Commands() {
 			if err := walk(child, path); err != nil {

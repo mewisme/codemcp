@@ -144,6 +144,45 @@ The exporter cross-checks these joins in tests against the capability,
 operation owner and config registries for every public command. No additional
 runtime mutation, capability or configuration authority is introduced.
 
+## Declarative constraints and nonexecuting preflight
+
+`internal/cli/command_catalog_constraints.go` extracts Cobra's required-group,
+one-required, and mutually-exclusive flag annotations without invoking
+callbacks or handlers. For explicitly reviewed command contracts, it records
+supported enums, exact positional arity, and transport-dependent rules:
+
+- `upstream server add`: one server ID, transport `http` or `stdio`,
+  `--url` required for HTTP, `--command` required for stdio; auth and
+  exposure modes have explicitly reviewed allowed values.
+- `upstream server configure`: one server ID and the same enum choices,
+  but transport-dependent fields may already exist in stored server state;
+  these conditions **require runtime validation** and cannot be rejected
+  simply for omitting the flag from an update.
+- `llm provider add/configure`: one provider ID, reviewed protocol,
+  authentication and discovery enums; required flags remain sourced from
+  the Cobra flag annotations.
+- `tunnel create`: `cobra.NoArgs`, with required flags obtained from Cobra.
+- `logs`: Cobra's mutually exclusive `--all` and `--session` flags.
+
+The review map describes only explicitly audited exceptions. Other public
+commands retain `unknown` or `requires_runtime_validation` when an
+arbitrary Go `Args` callback or application constraint cannot be safely
+classified; 100% syntax-tree coverage does **not** imply 100% statically
+provable semantics. Primitive pflag types and reviewed allowed values can be
+checked statically, whereas dynamic completion is never treated as an
+authoritative enum validator.
+
+`commandcatalog.CheckParsedArguments` accepts a selected descriptor,
+already-tokenized flag occurrences and a positional count. It returns one
+of `syntax_validated`, `invalid` or
+`requires_runtime_validation`, with failures and advisory warnings kept
+separate. The helper is **not** a shell parser, command executor, or
+authorization check. The CLI argv resolver is responsible for tokenization,
+aliases, shorthands and quoting before invoking this helper. Even when
+preflight reports `syntax_validated`, application authorization, resource
+existence, and runtime semantics must still be checked by their canonical
+owners before any real mutation.
+
 ## Consumer and rollout constraints
 
 The contract provides only metadata. A future MCP resolver can use it for

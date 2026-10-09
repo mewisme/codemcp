@@ -238,6 +238,27 @@ func validateManifest(m Manifest) error {
 			default:
 				return fmt.Errorf("CLI command %q has an unknown constraint kind %q", c.Path, constraint.Kind)
 			}
+			if len(constraint.Fields) == 0 {
+				return fmt.Errorf("CLI command %q has an empty constraint", c.Path)
+			}
+			knownFields := make(map[string]bool, len(constraint.Fields))
+			for _, name := range constraint.Fields {
+				if !flags[name] {
+					return fmt.Errorf("CLI command %q constraint refers to unknown flag --%s", c.Path, name)
+				}
+				if knownFields[name] {
+					return fmt.Errorf("CLI command %q constraint repeats flag --%s", c.Path, name)
+				}
+				knownFields[name] = true
+			}
+			if constraint.Kind == ConstraintConditional {
+				key, value, ok := strings.Cut(constraint.Condition, "=")
+				if !ok || !flags[key] || value == "" {
+					return fmt.Errorf("CLI command %q has invalid conditional trigger %q", c.Path, constraint.Condition)
+				}
+			} else if constraint.Condition != "" {
+				return fmt.Errorf("CLI command %q has unexpected constraint condition %q", c.Path, constraint.Condition)
+			}
 			if err := validateValidation(constraint.Validation); err != nil {
 				return fmt.Errorf("CLI command %q constraint: %w", c.Path, err)
 			}

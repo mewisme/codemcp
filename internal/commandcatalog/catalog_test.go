@@ -230,3 +230,25 @@ func TestIndexCapsPageSizeAndNeverSkipsOrDuplicates(t *testing.T) {
 		t.Fatalf("out-of-range listing: size=%d total=%d error=%v", len(page), total, err)
 	}
 }
+
+func TestSealRejectsBrokenFlagConstraintReferences(t *testing.T) {
+	tests := []struct {
+		name       string
+		constraint Constraint
+	}{
+		{"unknown member", Constraint{Kind: ConstraintMutuallyExclusive, Fields: []string{"verbose", "missing"}, Validation: Validation{State: ValidationStatic}}},
+		{"duplicate member", Constraint{Kind: ConstraintOneOf, Fields: []string{"verbose", "verbose"}, Validation: Validation{State: ValidationStatic}}},
+		{"unknown trigger", Constraint{Kind: ConstraintConditional, Condition: "missing=http", Fields: []string{"verbose"}, Validation: Validation{State: ValidationStatic}}},
+		{"missing condition value", Constraint{Kind: ConstraintConditional, Condition: "verbose=", Fields: []string{"verbose"}, Validation: Validation{State: ValidationStatic}}},
+		{"condition on unrelated kind", Constraint{Kind: ConstraintMutuallyExclusive, Condition: "verbose=true", Fields: []string{"verbose", "config-dir"}, Validation: Validation{State: ValidationStatic}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			commands := fixture()
+			commands[0].Constraints = []Constraint{tc.constraint}
+			if _, err := Seal(Source{Kind: "cobra", Path: "root.go"}, commands); err == nil {
+				t.Fatalf("invalid constraint %+v accepted", tc.constraint)
+			}
+		})
+	}
+}
