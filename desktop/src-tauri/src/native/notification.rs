@@ -171,6 +171,11 @@ impl CallbackHandler for NotificationCallbacks {
                 )
             })?;
         message.validate()?;
+        if !super::notification_preferences::allows(&self.app, &message.kind)
+            .map_err(|_| error(ErrorCode::Internal, "notification preferences unavailable"))?
+        {
+            return Ok(Some(json!({"delivered": false, "suppressed": true})));
+        }
         // Native OS actions never mutate Go state: notification actions are
         // only represented by their canonical review/deep-link destinations.
         let mut seen = self.delivered.lock().await;
@@ -193,13 +198,32 @@ impl CallbackHandler for NotificationCallbacks {
                 stale: true,
             });
         }
+        // Recheck the local preference after waiting for the delivery lock;
+        // the user may have disabled a category while another toast was queued.
+        if !super::notification_preferences::allows(&self.app, &message.kind)
+            .map_err(|_| error(ErrorCode::Internal, "notification preferences unavailable"))?
+        {
+            return Ok(Some(json!({"delivered": false, "suppressed": true})));
+        }
         let app = self.app.clone();
+        let kind = message.kind.clone();
         let title = message.title.clone();
         let body = message.body.clone();
         // A failure remains a notification failure. It never executes a
         // request approval or changes runtime state.
-        tokio::task::spawn_blocking(move || {
-            app.notification().builder().title(title).body(body).show()
+        let delivered = tokio::task::spawn_blocking(move || -> Result<bool, String> {
+            // The executor may start later than this callback's policy check.
+            // Recheck directly before touching the host notification API.
+            if !super::notification_preferences::allows(&app, &kind)? {
+                return Ok(false);
+            }
+            app.notification()
+                .builder()
+                .title(title)
+                .body(body)
+                .show()
+                .map_err(|error| error.to_string())?;
+            Ok(true)
         })
         .await
         .map_err(|_| error(ErrorCode::Internal, "native notification delivery failed"))?
@@ -209,6 +233,9 @@ impl CallbackHandler for NotificationCallbacks {
                 "native notification delivery unavailable",
             )
         })?;
+        if !delivered {
+            return Ok(Some(json!({"delivered": false, "suppressed": true})));
+        }
         // Retain the Go-authored destination for the next explicit user
         // navigation; do not automatically bring the app to the foreground.
         if let Some(link) = message

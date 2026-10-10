@@ -91,6 +91,7 @@ import { DesktopConnectionsPage, DesktopHomePage } from "./home"
 import { DesktopRuntimeClient } from "./runtime-client"
 import { DesktopApprovalAttention } from "./approval-attention"
 import { DesktopLauncherSettings } from "./lifecycle/settings"
+import { DesktopNotificationSettings } from "./lifecycle/notification-settings"
 import { DesktopRuntimeToast } from "./runtime-toast"
 import { DesktopAppIcon } from "./app-icon"
 import { useDesktopNativeNavigation } from "./lifecycle/navigation"
@@ -208,7 +209,7 @@ const pageDescriptions: Record<DesktopRoutePath, string> = {
   "/settings": "Desktop preferences and runtime setup",
 }
 
-type SettingsSection = "appearance" | "desktop" | "setup"
+type SettingsSection = "appearance" | "desktop" | "notifications" | "setup"
 
 const settingsSections: Record<
   SettingsSection,
@@ -221,6 +222,10 @@ const settingsSections: Record<
   desktop: {
     label: "Desktop",
     description: "Launcher, startup and window preferences",
+  },
+  notifications: {
+    label: "Notifications",
+    description: "Native desktop alerts and attention preferences",
   },
   setup: {
     label: "Setup",
@@ -725,6 +730,7 @@ function DesktopSettingsPage({
       >
         <TabsTrigger value="appearance">Appearance</TabsTrigger>
         <TabsTrigger value="desktop">Desktop</TabsTrigger>
+        <TabsTrigger value="notifications">Notifications</TabsTrigger>
         <TabsTrigger value="setup">Setup</TabsTrigger>
       </TabsList>
       <TabsContent value="appearance">
@@ -732,6 +738,9 @@ function DesktopSettingsPage({
       </TabsContent>
       <TabsContent value="desktop">
         <DesktopLauncherSettings />
+      </TabsContent>
+      <TabsContent value="notifications">
+        <DesktopNotificationSettings />
       </TabsContent>
       <TabsContent
         forceMount

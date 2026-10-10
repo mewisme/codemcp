@@ -13,7 +13,8 @@ import (
 const NotificationShowCallback = "notification.show"
 
 type NotificationShowResponse struct {
-	Delivered bool `json:"delivered"`
+	Delivered  bool `json:"delivered"`
+	Suppressed bool `json:"suppressed,omitempty"`
 }
 
 type DesktopNotificationBridge struct {
@@ -59,6 +60,9 @@ func (bridge *DesktopNotificationBridge) Notify(ctx context.Context, message not
 	var response NotificationShowResponse
 	if err := decodeNotificationResponse(responsePayload, &response); err != nil {
 		return err
+	}
+	if response.Suppressed && !response.Delivered {
+		return notification.ErrProviderSuppressed
 	}
 	if !response.Delivered {
 		return errors.New("launcher did not confirm native notification delivery")

@@ -9,6 +9,11 @@ fn desktop_notify_approval(
     tool: String,
     workspace: String,
 ) -> Result<(), String> {
+    // This is a native-toast fallback for an approval dialog, not the dialog
+    // itself. Disabling OS notifications must not disable approval review.
+    if !native::notification_preferences::allows(&app, "approval.pending")? {
+        return Ok(());
+    }
     // Do not expose commands or arguments in OS notifications.
     let tool = tool.chars().take(120).collect::<String>();
     let workspace = workspace.chars().take(100).collect::<String>();
@@ -41,6 +46,8 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .invoke_handler(tauri::generate_handler![
             desktop_notify_approval,
+            native::notification_preferences::desktop_notification_preferences_get,
+            native::notification_preferences::desktop_notification_preferences_set,
             native::desktop_host_platform,
             native::overlay::desktop_overlay_host_status,
             native::overlay::desktop_overlay_host_prepare,

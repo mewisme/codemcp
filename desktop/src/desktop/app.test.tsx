@@ -103,6 +103,28 @@ describe("DesktopApp setup gate", () => {
     expect(inspect).toHaveBeenCalledTimes(inspections)
   })
 
+  it("exposes local OS notification preferences as an independent Settings section", async () => {
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    await user.click(screen.getByRole("tab", { name: "Notifications" }))
+
+    expect(screen.getByRole("tab", { name: "Notifications" })).toHaveAttribute(
+      "data-state",
+      "active"
+    )
+    expect(
+      screen.getByRole("switch", {
+        name: "Enable Desktop system notifications",
+      })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Shell and Telegram channels are managed separately/)
+    ).toBeInTheDocument()
+  })
+
   it("renders the Desktop control center and routes between shell areas", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()

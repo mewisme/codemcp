@@ -75,6 +75,15 @@ cargo fmt --manifest-path desktop/src-tauri/Cargo.toml -- --check
 cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
+On Windows, the installed Desktop app uses its CodeMCP application identifier,
+name, and bundled icon for OS notifications. Build the NSIS installer from a
+Windows environment with `pnpm --dir desktop native:package:windows`, then
+install and launch that package to verify Windows notification branding.
+Tauri's notification plugin uses **Windows PowerShell** as the sender for
+`tauri dev` builds; development notifications cannot be renamed through the
+regular notification title or icon API. Desktop Settings → Notifications can
+turn those OS toasts off independently of Shell and Telegram.
+
 For native development on a Windows host with the checkout in WSL, run from Windows PowerShell:
 
 ```powershell

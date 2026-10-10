@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Audited Desktop operation input/output contracts and added regression fixtures for 30 concrete canonical operation input shapes, JSON key validation, representative output DTOs, and empty request/grant arrays. Empty approval collections now serialize as `[]` rather than `null` for Desktop list consumers.
+
+- Fixed the Desktop Run a Prompt dialog failing with `InvalidArgument` during Prompt inventory loading: `prompt.list` now accepts the canonical `workspace_id` JSON field, with regression coverage for strict Desktop dispatch and rendered `prompt.get`.
+
 - Desktop OpenAI Workspace now automatically removes finished managed-agent tabs after their native WebViews are released or their agents disappear from the runtime snapshot, preserving active sessions and removing the redundant Focus agent footer so both panels align at the bottom.
 - Fixed shell OS notifications continuing after disabling `notifications.*.shell`: delivery now rechecks both live and persisted policy before invoking Windows PowerShell (including WSL), macOS `osascript`, or Linux `notify-send`, and does not misreport suppressed sends as delivered. Removed a server-side Shell provider re-registration that bypassed the policy guard, and made the runtime notification-status operation report active provider preferences rather than only persisted settings; Desktop and Telegram delivery remain independent.
 - Telegram Assets now receives native-resolution lossless screenshot PNGs rather than the potentially JPEG-compressed or downscaled MCP inline preview (now capped at 10 MiB rather than 4 MiB). Outbound Telegram document uploads use the Bot API's separate 50 MiB boundary while inbound downloads remain limited to 20 MiB.
@@ -37,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hardened Desktop runtime transport isolation and launcher-hosted WebSurface cleanup: WSL loopback is available only from WSL runtimes, macOS Unix sockets verify the connecting peer belongs to the current user, and idle/cancelled/shutdown managed-agent WebSurface leases release capacity deterministically.
 
 ### Added
+
+- Desktop Settings now includes launcher-local controls for native OS notifications: a master switch, independent approval/completion/background-job event switches, and optional suppression while Desktop is focused. Disabling Desktop toasts does not affect approval dialogs or the backend's Shell and Telegram notification channels. A Windows-specific NSIS bundle uses the CodeMCP Desktop application identity and icons for installed native notifications; regular Tauri development builds continue to use Windows PowerShell branding.
 
 - ChatGPT Web managed agents now capture the generated conversation title after their initial prompt, wait for title changes to settle, and publish a bounded, generation-scoped `title` in canonical agent snapshots and events. Desktop Agents displays and searches these titles while retaining agent IDs; recovery attempts clear stale titles, and other clients can read the same metadata.
 - `cm doctor --cleanup-services` previews verified broken CodeMCP per-user service definitions on Linux (systemd), macOS (launchd), and Windows (Task Scheduler), including historical `chatgpt-mcp-user-*` entries from previous configuration roots. A selected service can be removed using `--service-id <id> --apply`; cleanup verifies ownership and executable/launcher failures, rejects active/current or ambiguous services, rechecks state before deletion, and preserves runtime configuration and healthy services.

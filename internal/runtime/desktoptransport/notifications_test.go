@@ -85,6 +85,39 @@ func TestDesktopNotificationBridgeClassifiesLauncherDisconnect(t *testing.T) {
 	}
 }
 
+func TestDesktopNotificationBridgeTreatsUserSuppressionAsIntentional(t *testing.T) {
+	registry := newCallbackTestRegistry(t)
+	broker := newDesktopCallbackBroker(registry)
+	defer broker.close()
+	session := attachCallbackTestSession(t, registry, broker)
+	bridge := newDesktopNotificationBridge(broker)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- bridge.Notify(context.Background(), notification.LauncherNotification{
+			ID: "completion:cmp_1", Kind: notification.KindCompletionAccepted, Title: "Agent completed",
+		})
+	}()
+	request, err := readWireFrame(session.clientConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := json.Marshal(NotificationShowResponse{Suppressed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := broker.resolve(session.info.Binding.SessionID, callbackResponse(session.info.Binding, request.Envelope.RequestID, response)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, notification.ErrProviderSuppressed) {
+			t.Fatalf("user suppression should not be a transport failure: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("suppressed notification callback did not complete")
+	}
+}
+
 func TestDesktopNotificationBridgeRequiresAdvertisedCapability(t *testing.T) {
 	registry := newCallbackTestRegistry(t)
 	broker := newDesktopCallbackBroker(registry)

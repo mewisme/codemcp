@@ -23,6 +23,7 @@
     "native": "tauri",
     "native:dev": "tauri dev",
     "native:build": "tauri build --no-bundle",
+    "native:package:windows": "tauri build --bundles nsis",
     "native:info": "tauri info",
     "lint": "eslint .",
     "test": "vitest run",

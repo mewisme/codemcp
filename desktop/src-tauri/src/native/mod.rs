@@ -1,6 +1,7 @@
 pub(crate) mod lifecycle;
 pub(crate) mod navigation;
 mod notification;
+pub(crate) mod notification_preferences;
 mod openai;
 mod operator;
 pub(crate) mod overlay;
