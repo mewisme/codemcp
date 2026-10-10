@@ -1477,6 +1477,49 @@ impl DesktopSurfaceHost {
         Ok(())
     }
 
+    /// Apply a limited visual companion to the primary ChatGPT surface.
+    /// Only allowlisted identifiers reach the initialization script; never
+    /// evaluate user-supplied JS, transfer Desktop pixels or affect agents.
+    pub fn set_local_canvas_effect(
+        &self,
+        runtime_id: &str,
+        surface_id: &str,
+        effect: &str,
+        animate: bool,
+    ) -> Result<(), ProtocolError> {
+        if !self.is_primary_surface(runtime_id, surface_id)
+            || !matches!(
+                effect,
+                "none" | "grid" | "ripple" | "clouds" | "glitch" | "vhs"
+            )
+        {
+            return Err(callback_error(
+                ErrorCode::InvalidArgument,
+                "invalid primary Canvas effect",
+                false,
+            ));
+        }
+        let label = self.surface_label(runtime_id, surface_id)?;
+        let script = format!(
+            "(() => {{ if (location.origin !== 'https://chatgpt.com') return false; if (!window.__codemcpCanvasEffect) {{ {} }} return window.__codemcpCanvasEffect?.({}, {}) === true; }})()",
+            APPEARANCE_BOOTSTRAP,
+            serde_json::to_string(effect).expect("allowlisted effect is valid JSON"),
+            animate
+        );
+        let applied = self
+            .adapter
+            .evaluate(&label, &script)
+            .map_err(|error| native_callback_error("apply primary Canvas effect", error, true))?;
+        if applied != "true" {
+            return Err(callback_error(
+                ErrorCode::Unavailable,
+                "primary ChatGPT document is not ready for Canvas effect",
+                true,
+            ));
+        }
+        Ok(())
+    }
+
     pub fn set_local_bounds(
         &self,
         runtime_id: &str,
@@ -2479,6 +2522,68 @@ mod tests {
 
         host.release_runtime(RUNTIME_A);
         assert!(host.preferred_color_schemes.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn canvas_effect_companion_is_primary_only_and_allowlisted() {
+        let adapter = FakeAdapter::supported();
+        let host = DesktopSurfaceHost::new(
+            adapter.clone(),
+            PROFILE.to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({"surface_id": SURFACE, "owner": "launcher_primary"})),
+            )
+            .await
+            .unwrap();
+        let managed_id = "surface_bbbbbbbbbbbbbbbb";
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": managed_id,
+                    "owner": "managed_agent",
+                    "agent_id": "agent_bbbbbbbbbbbbbbbb",
+                    "workspace_id": "ws_test"
+                })),
+            )
+            .await
+            .unwrap();
+        adapter.state.lock().unwrap().evaluation_result = "true".to_owned();
+        host.set_local_canvas_effect(RUNTIME_A, SURFACE, "grid", true)
+            .unwrap();
+        host.set_local_canvas_effect(RUNTIME_A, SURFACE, "none", false)
+            .unwrap();
+        let state = adapter.state.lock().unwrap();
+        assert!(state.evaluated_scripts[0].contains("window.__codemcpCanvasEffect"));
+        assert!(state.evaluated_scripts[0].contains("\"grid\", true"));
+        assert!(state.evaluated_scripts[1].contains("\"none\", false"));
+        drop(state);
+
+        assert!(host
+            .set_local_canvas_effect(RUNTIME_A, managed_id, "grid", true)
+            .is_err());
+        assert!(host
+            .set_local_canvas_effect(RUNTIME_B, SURFACE, "grid", true)
+            .is_err());
+        assert!(host
+            .set_local_canvas_effect(RUNTIME_A, SURFACE, "alert(1)", true)
+            .is_err());
+        assert!(host
+            .set_local_canvas_effect(RUNTIME_A, SURFACE, "shatter", true)
+            .is_err());
+        adapter.state.lock().unwrap().evaluation_result = "false".to_owned();
+        let error = host
+            .set_local_canvas_effect(RUNTIME_A, SURFACE, "ripple", true)
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Unavailable);
+        assert!(error.retryable);
     }
 
     #[tokio::test]

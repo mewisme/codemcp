@@ -19,6 +19,7 @@ import {
   setDesktopSurfaceAppearance,
   setDesktopSurfaceColorScheme,
   setDesktopSurfaceCanvasWallpaper,
+  setDesktopSurfaceCanvasEffect,
   setDesktopSurfaceBounds,
   setDesktopSurfaceVisible,
 } from "./native"
@@ -32,6 +33,9 @@ import { projectOpenAIChildren } from "./openai-projection"
 const mockPresentation = vi.hoisted(() => ({
   mode: "standard" as "standard" | "canvas",
   surfaceTransparency: 24,
+  syncCanvasToWebView: false,
+  currentEffect: "grid" as "grid" | "vhs" | "shatter" | null,
+  active: true,
 }))
 const mockTheme = vi.hoisted(() => ({
   current: "light" as "light" | "dark" | "system",
@@ -53,6 +57,8 @@ vi.mock("@/components/layout/theme-provider", () => ({
 vi.mock("./presentation/state", () => ({
   useDesktopPresentation: () => ({
     preferences: mockPresentation,
+    effectiveEffect: mockPresentation.currentEffect,
+    active: mockPresentation.active,
   }),
 }))
 vi.mock("./presentation/native-wallpaper", () => ({
@@ -64,6 +70,7 @@ vi.mock("./native", () => ({
   setDesktopSurfaceAppearance: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceColorScheme: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceCanvasWallpaper: vi.fn().mockResolvedValue(undefined),
+  setDesktopSurfaceCanvasEffect: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceBounds: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceVisible: vi.fn().mockResolvedValue(undefined),
   focusDesktopSurface: vi.fn().mockResolvedValue(undefined),
@@ -98,6 +105,97 @@ const firstSurface: DesktopAgentSurface = {
 }
 
 describe("Desktop native OpenAI child binding", () => {
+  it("syncs an opted-in Canvas effect only to the primary and cleans up when disabled", async () => {
+    mockPresentation.mode = "canvas"
+    mockPresentation.syncCanvasToWebView = true
+    mockPresentation.currentEffect = "grid"
+    mockPresentation.active = true
+    vi.mocked(setDesktopSurfaceCanvasEffect).mockClear()
+    const surfaceId = "surface_effect_primary"
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue({
+      target_id: "target_effect",
+      run_id: "run_effect",
+      connection_generation: 1,
+      synchronized: true,
+      agents: [first],
+      surfaces: [
+        {
+          surface_id: surfaceId,
+          owner: "launcher_primary",
+          agent_id: "",
+          workspace_id: "",
+          state: "acquired",
+        },
+        firstSurface,
+      ],
+    })
+    const element = () => (
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_effect"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    const view = render(element())
+    try {
+      await waitFor(() =>
+        expect(setDesktopSurfaceCanvasEffect).toHaveBeenCalledWith(
+          surfaceId,
+          "grid",
+          true
+        )
+      )
+      expect(
+        vi
+          .mocked(setDesktopSurfaceCanvasEffect)
+          .mock.calls.every(([id]) => id === surfaceId)
+      ).toBe(true)
+
+      mockPresentation.currentEffect = "shatter"
+      act(() => view.rerender(element()))
+      await waitFor(() =>
+        expect(setDesktopSurfaceCanvasEffect).toHaveBeenCalledWith(
+          surfaceId,
+          "none",
+          true
+        )
+      )
+
+      mockPresentation.currentEffect = "vhs"
+      mockPresentation.active = false
+      act(() => view.rerender(element()))
+      await waitFor(() =>
+        expect(setDesktopSurfaceCanvasEffect).toHaveBeenCalledWith(
+          surfaceId,
+          "vhs",
+          false
+        )
+      )
+
+      mockPresentation.syncCanvasToWebView = false
+      act(() => view.rerender(element()))
+      await waitFor(() =>
+        expect(setDesktopSurfaceCanvasEffect).toHaveBeenLastCalledWith(
+          surfaceId,
+          "none",
+          false
+        )
+      )
+    } finally {
+      view.unmount()
+      mockPresentation.mode = "standard"
+      mockPresentation.syncCanvasToWebView = false
+      mockPresentation.currentEffect = "grid"
+      mockPresentation.active = true
+    }
+  })
+
   it("serializes fast theme changes so the latest agent color scheme wins", async () => {
     mockTheme.current = "dark"
     let finishFirst!: () => void
@@ -228,6 +326,7 @@ describe("Desktop native OpenAI child binding", () => {
   it("synchronizes dark/light to all acquired agents without enabling Canvas", async () => {
     mockTheme.current = "dark"
     mockPresentation.mode = "canvas"
+    mockPresentation.syncCanvasToWebView = false
     mockPresentation.surfaceTransparency = 48
     vi.mocked(setDesktopSurfaceColorScheme).mockClear()
     vi.mocked(setDesktopSurfaceAppearance).mockClear()
@@ -288,7 +387,7 @@ describe("Desktop native OpenAI child binding", () => {
         expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
           primaryId,
           "dark",
-          true,
+          false,
           48
         )
       })
@@ -306,6 +405,21 @@ describe("Desktop native OpenAI child binding", () => {
           .mocked(setDesktopSurfaceAppearance)
           .mock.calls.some(([surfaceId]) => surfaceId !== primaryId)
       ).toBe(false)
+
+      // Turning Canvas sync on enables it only on the primary; the agent
+      // color scheme is independent and must not be resent for this change.
+      vi.mocked(setDesktopSurfaceColorScheme).mockClear()
+      mockPresentation.syncCanvasToWebView = true
+      act(() => view.rerender(element()))
+      await waitFor(() =>
+        expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+          primaryId,
+          "dark",
+          true,
+          48
+        )
+      )
+      expect(setDesktopSurfaceColorScheme).not.toHaveBeenCalled()
 
       mockTheme.current = "light"
       act(() => view.rerender(element()))
@@ -346,27 +460,62 @@ describe("Desktop native OpenAI child binding", () => {
       )
 
       vi.mocked(setDesktopSurfaceColorScheme).mockClear()
+      mockPresentation.syncCanvasToWebView = false
+      act(() => view.rerender(element()))
+      await waitFor(() =>
+        expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+          primaryId,
+          "light",
+          false,
+          48
+        )
+      )
+      expect(setDesktopSurfaceColorScheme).not.toHaveBeenCalled()
+
       mockPresentation.surfaceTransparency = 74
       act(() => view.rerender(element()))
       await waitFor(() =>
         expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
           primaryId,
           "light",
-          true,
+          false,
           74
         )
       )
       expect(setDesktopSurfaceColorScheme).not.toHaveBeenCalled()
+
+      // Theme keeps syncing to both the primary and managed agents with
+      // Desktop in Canvas mode but ChatGPT Canvas sync switched off.
+      mockTheme.current = "dark"
+      act(() => view.rerender(element()))
+      await waitFor(() => {
+        expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+          primaryId,
+          "dark",
+          false,
+          74
+        )
+        expect(setDesktopSurfaceColorScheme).toHaveBeenCalledWith(
+          firstSurface.surface_id,
+          "dark"
+        )
+        expect(setDesktopSurfaceColorScheme).toHaveBeenCalledWith(
+          secondSurface.surface_id,
+          "dark"
+        )
+      })
     } finally {
       view.unmount()
       mockTheme.current = "light"
       mockPresentation.mode = "standard"
+      mockPresentation.syncCanvasToWebView = false
       mockPresentation.surfaceTransparency = 24
     }
   })
 
   it("sends the Canvas wallpaper in Desktop coordinates to the primary surface only", async () => {
     mockPresentation.mode = "canvas"
+    mockPresentation.syncCanvasToWebView = false
     mockCanvasWallpaper.current = {
       image: "data:image/webp;base64,AAAA",
       left: 20,
@@ -391,7 +540,7 @@ describe("Desktop native OpenAI child binding", () => {
         },
       ],
     })
-    const view = render(
+    const element = () => (
       <TooltipProvider>
         <DesktopOpenAIWorkspace
           phase="connected"
@@ -404,6 +553,7 @@ describe("Desktop native OpenAI child binding", () => {
         />
       </TooltipProvider>
     )
+    const view = render(element())
     try {
       const region = await screen.findByLabelText("Primary ChatGPT surface")
       let left = 300
@@ -418,6 +568,20 @@ describe("Desktop native OpenAI child binding", () => {
         height: 400,
         toJSON: () => ({}),
       }))
+      window.dispatchEvent(new Event("scroll"))
+      // Even if a previously rasterized wallpaper is available, leaving the
+      // option off must not send pixels into the ChatGPT WebView.
+      await waitFor(() =>
+        expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+          "surface_wallpaper",
+          "light",
+          false,
+          24
+        )
+      )
+      expect(setDesktopSurfaceCanvasWallpaper).not.toHaveBeenCalled()
+      mockPresentation.syncCanvasToWebView = true
+      act(() => view.rerender(element()))
       window.dispatchEvent(new Event("scroll"))
       await waitFor(() =>
         expect(setDesktopSurfaceCanvasWallpaper).toHaveBeenCalledWith(
@@ -441,15 +605,35 @@ describe("Desktop native OpenAI child binding", () => {
           -100
         )
       )
+
+      // Disabling Canvas sync must stop wallpaper transfers while keeping
+      // Desktop itself in Canvas mode.
+      mockPresentation.syncCanvasToWebView = false
+      act(() => view.rerender(element()))
+      await waitFor(() =>
+        expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+          "surface_wallpaper",
+          "light",
+          false,
+          24
+        )
+      )
+      const sent = vi.mocked(setDesktopSurfaceCanvasWallpaper).mock.calls.length
+      left = 420
+      window.dispatchEvent(new Event("scroll"))
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 500))
+      expect(setDesktopSurfaceCanvasWallpaper).toHaveBeenCalledTimes(sent)
     } finally {
       view.unmount()
       mockCanvasWallpaper.current = null
+      mockPresentation.syncCanvasToWebView = false
       mockPresentation.mode = "standard"
     }
   })
 
   it("coalesces Canvas opacity changes and updates only the primary native surface", async () => {
     mockPresentation.mode = "canvas"
+    mockPresentation.syncCanvasToWebView = true
     mockPresentation.surfaceTransparency = 35
     vi.mocked(setDesktopSurfaceAppearance).mockClear()
     vi.mocked(readDesktopOpenAIState).mockResolvedValue({
@@ -536,6 +720,7 @@ describe("Desktop native OpenAI child binding", () => {
     } finally {
       view.unmount()
       mockPresentation.mode = "standard"
+      mockPresentation.syncCanvasToWebView = false
       mockPresentation.surfaceTransparency = 24
     }
   })

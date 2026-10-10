@@ -9,6 +9,7 @@ export interface DesktopPresentationPreferences {
   renderer: CanvasRenderer
   effect: CanvasEffect | "none"
   animate: boolean
+  syncCanvasToWebView: boolean
   compactPageHeader: boolean
   surfaceTransparency: number
   surfaceBlur: number
@@ -48,6 +49,7 @@ export const defaultPresentation: Readonly<DesktopPresentationPreferences> = {
   renderer: "auto",
   effect: "grid",
   animate: true,
+  syncCanvasToWebView: false,
   compactPageHeader: false,
   surfaceTransparency: 24,
   surfaceBlur: 50,
@@ -291,6 +293,14 @@ export function parsePresentationPreferences(
       typeof record.animate === "boolean"
         ? record.animate
         : defaultPresentation.animate,
+    // Preserve opt-in made under the previous effect-only setting; the new
+    // setting governs wallpaper, translucent surfaces, and effects together.
+    syncCanvasToWebView:
+      typeof record.syncCanvasToWebView === "boolean"
+        ? record.syncCanvasToWebView
+        : typeof record.syncCanvasEffectToWebView === "boolean"
+          ? record.syncCanvasEffectToWebView
+          : defaultPresentation.syncCanvasToWebView,
     compactPageHeader:
       typeof record.compactPageHeader === "boolean"
         ? record.compactPageHeader

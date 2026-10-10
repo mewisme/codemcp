@@ -70,6 +70,10 @@ import {
 } from "./model"
 import { canvasCompatibilityChecking } from "./capabilities"
 import { useDesktopPresentation } from "./state"
+import {
+  supportsWebViewCanvasEffect,
+  webviewCanvasEffects,
+} from "./webview-effect-sync"
 
 const renderModes: Array<{ id: PresentationMode; label: string }> = [
   { id: "standard", label: "Standard" },
@@ -160,6 +164,33 @@ export function DesktopAppearancePage() {
                       ? "Canvas enables wallpaper and glass surfaces, with optional visual effects."
                       : "Standard uses the native shadcn interface without GPU effects."}
                   </FieldDescription>
+                </Field>
+                <Separator />
+                <Field>
+                  <DesktopSwitcher
+                    id="desktop-canvas-sync-webview"
+                    label="Sync Canvas to ChatGPT"
+                    checked={preferences.syncCanvasToWebView}
+                    onCheckedChange={(syncCanvasToWebView) =>
+                      update({ syncCanvasToWebView })
+                    }
+                    ariaLabel="Sync Canvas to ChatGPT WebView"
+                  />
+                  <FieldDescription>
+                    Theme always follows CodeMCP on primary and subagent
+                    WebViews. When enabled, Canvas also mirrors wallpaper,
+                    transparent surfaces, and supported visual effects to the
+                    primary ChatGPT WebView. Managed agents never receive
+                    Canvas.
+                  </FieldDescription>
+                  {canvas && preferences.syncCanvasToWebView && (
+                    <FieldDescription>
+                      {effectiveEffect &&
+                      !supportsWebViewCanvasEffect(effectiveEffect)
+                        ? "The selected effect has no WebView companion yet; wallpaper and glass surfaces still sync."
+                        : `Effect companions: ${webviewCanvasEffects.join(", ")}.`}
+                    </FieldDescription>
+                  )}
                 </Field>
                 <Separator />
                 <Field>

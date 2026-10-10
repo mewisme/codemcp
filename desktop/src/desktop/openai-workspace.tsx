@@ -3,6 +3,10 @@ import { useTheme } from "@/components/layout/theme-provider"
 import { useDesktopPresentation } from "./presentation/state"
 import { useDesktopCanvasWallpaper } from "./presentation/native-wallpaper"
 import {
+  resolveWebViewCanvasEffect,
+  shouldSyncCanvasToWebView,
+} from "./presentation/webview-effect-sync"
+import {
   ArrowUpRight,
   Bot,
   CircleCheck,
@@ -59,6 +63,7 @@ import {
   setDesktopSurfaceAppearance,
   setDesktopSurfaceColorScheme,
   setDesktopSurfaceCanvasWallpaper,
+  setDesktopSurfaceCanvasEffect,
   type DesktopOpenAIState,
   type DesktopChatGPTStatus,
 } from "./native"
@@ -332,9 +337,16 @@ function TargetOpenAIWorkspace({
   onCollapsedChange,
 }: WorkspaceProps) {
   const { theme } = useTheme()
-  const { preferences } = useDesktopPresentation()
+  const {
+    preferences,
+    effectiveEffect,
+    active: canvasEffectActive,
+  } = useDesktopPresentation()
+  // Only Canvas needs opt-in; prefers-color-scheme is always synchronized,
+  // irrespective of both Desktop display mode and this setting.
+  const syncCanvas = shouldSyncCanvasToWebView(preferences)
   const canvasWallpaper = useDesktopCanvasWallpaper(
-    preferences.mode === "canvas",
+    syncCanvas,
     preferences.background,
     preferences.backgroundBlur
   )
@@ -364,6 +376,10 @@ function TargetOpenAIWorkspace({
   const [wallpaperStatus, setWallpaperStatus] = useState<
     "pending" | "injected" | "retrying"
   >("pending")
+  const [effectStatus, setEffectStatus] = useState<{
+    key: string
+    status: "pending" | "applied" | "retrying"
+  }>({ key: "", status: "pending" })
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [tabMenuOpen, setTabMenuOpen] = useState(false)
   // Native WebView2 children are composited above HTML portals. While a menu
@@ -619,7 +635,7 @@ function TargetOpenAIWorkspace({
               await setDesktopSurfaceAppearance(
                 primaryId,
                 resolved,
-                preferences.mode === "canvas",
+                syncCanvas,
                 preferences.surfaceTransparency
               )
               return
@@ -641,7 +657,7 @@ function TargetOpenAIWorkspace({
     primaryId,
     theme,
     systemDark,
-    preferences.mode,
+    syncCanvas,
     preferences.surfaceTransparency,
     primaryRevealNonce,
     chatGPTStatus?.authenticated,
@@ -649,14 +665,57 @@ function TargetOpenAIWorkspace({
     data?.connection_generation,
     data?.run_id,
   ])
+  const webviewEffect = resolveWebViewCanvasEffect(preferences, effectiveEffect)
+  const effectStatusKey = `${primaryId ?? ""}:${webviewEffect}:${canvasEffectActive}`
+  const currentEffectStatus =
+    effectStatus.key === effectStatusKey ? effectStatus.status : "pending"
+  const effectGeneration = useRef(0)
   useEffect(() => {
-    if (
-      !connected ||
-      !primaryId ||
-      !canvasWallpaper ||
-      preferences.mode !== "canvas"
-    )
-      return
+    const generation = ++effectGeneration.current
+    if (!connected || !primaryId) return
+    let disposed = false
+    // Serialize behind the Canvas on/off command. Never send effect scripts to
+    // agent WebViews; the Rust host separately enforces primary-only access.
+    appearanceSequence.current = appearanceSequence.current
+      .catch(() => undefined)
+      .then(async () => {
+        for (let attempt = 0; attempt < 9; attempt++) {
+          if (disposed || generation !== effectGeneration.current) return
+          try {
+            await setDesktopSurfaceCanvasEffect(
+              primaryId,
+              webviewEffect,
+              canvasEffectActive
+            )
+            if (!disposed && generation === effectGeneration.current)
+              setEffectStatus({ key: effectStatusKey, status: "applied" })
+            return
+          } catch {
+            if (!disposed && generation === effectGeneration.current)
+              setEffectStatus({ key: effectStatusKey, status: "retrying" })
+            if (attempt === 8) return
+            await new Promise<void>((resolve) =>
+              window.setTimeout(resolve, 750)
+            )
+          }
+        }
+      })
+    return () => {
+      disposed = true
+    }
+  }, [
+    connected,
+    primaryId,
+    webviewEffect,
+    canvasEffectActive,
+    effectStatusKey,
+    data?.connection_generation,
+    data?.run_id,
+    primaryRevealNonce,
+    chatGPTStatus?.authenticated,
+  ])
+  useEffect(() => {
+    if (!connected || !primaryId || !canvasWallpaper || !syncCanvas) return
     setWallpaperStatus("pending")
     let disposed = false
     let lastApplied = ""
@@ -716,7 +775,7 @@ function TargetOpenAIWorkspace({
     connected,
     primaryId,
     canvasWallpaper,
-    preferences.mode,
+    syncCanvas,
     data?.connection_generation,
     primaryRevealNonce,
   ])
@@ -960,6 +1019,16 @@ function TargetOpenAIWorkspace({
             {preferences.mode === "canvas" && (
               <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-2 py-1 text-xs">
                 <span className="truncate text-muted-foreground">
+                  Canvas sync
+                </span>
+                <span className="text-right font-medium whitespace-nowrap">
+                  {syncCanvas ? "On" : "Off"}
+                </span>
+              </div>
+            )}
+            {syncCanvas && (
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-2 py-1 text-xs">
+                <span className="truncate text-muted-foreground">
                   Canvas wallpaper
                 </span>
                 <span className="text-right font-medium whitespace-nowrap">
@@ -968,6 +1037,24 @@ function TargetOpenAIWorkspace({
                     : wallpaperStatus === "injected"
                       ? "Injected"
                       : wallpaperStatus === "retrying"
+                        ? "Retrying"
+                        : "Applying"}
+                </span>
+              </div>
+            )}
+            {syncCanvas && (
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-2 py-1 text-xs">
+                <span className="truncate text-muted-foreground">
+                  Canvas effect sync
+                </span>
+                <span className="text-right font-medium whitespace-nowrap">
+                  {webviewEffect === "none"
+                    ? "Not supported or selected"
+                    : currentEffectStatus === "applied"
+                      ? canvasEffectActive
+                        ? "Applied"
+                        : "Paused"
+                      : currentEffectStatus === "retrying"
                         ? "Retrying"
                         : "Applying"}
                 </span>

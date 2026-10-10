@@ -319,6 +319,18 @@ export function setDesktopSurfaceCanvasWallpaper(
   })
 }
 
+export function setDesktopSurfaceCanvasEffect(
+  surfaceId: string,
+  effect: "none" | "grid" | "ripple" | "clouds" | "glitch" | "vhs",
+  animate: boolean
+) {
+  return invoke<void>("desktop_surface_set_canvas_effect", {
+    surface_id: surfaceId,
+    effect,
+    animate,
+  })
+}
+
 export function focusDesktopSurface(surfaceId: string) {
   return invoke<void>("desktop_surface_focus", { surface_id: surfaceId })
 }

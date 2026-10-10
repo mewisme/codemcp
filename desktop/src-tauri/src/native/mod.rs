@@ -233,6 +233,20 @@ pub async fn desktop_surface_set_canvas_wallpaper(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_surface_set_canvas_effect(
+    state: State<'_, NativeState>,
+    surface_id: String,
+    effect: String,
+    animate: bool,
+) -> Result<(), String> {
+    let runtime_id = state.runtime_targets().active_runtime_id().await?;
+    state
+        .surface_host()
+        .set_local_canvas_effect(&runtime_id, &surface_id, &effect, animate)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn desktop_surface_focus(
     state: State<'_, NativeState>,
     surface_id: String,

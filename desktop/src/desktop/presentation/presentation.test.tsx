@@ -114,6 +114,45 @@ describe("Desktop presentation preferences", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("keeps the entire ChatGPT Canvas sync disabled by default and migrates the old effect setting", () => {
+    expect(defaultPresentation.syncCanvasToWebView).toBe(false)
+    expect(
+      parsePresentationPreferences({ syncCanvasToWebView: "true" })
+        .syncCanvasToWebView
+    ).toBe(false)
+    expect(
+      parsePresentationPreferences({ syncCanvasToWebView: true })
+        .syncCanvasToWebView
+    ).toBe(true)
+    expect(
+      parsePresentationPreferences({ syncCanvasEffectToWebView: true })
+        .syncCanvasToWebView
+    ).toBe(true)
+    expect(
+      parsePresentationPreferences({
+        syncCanvasToWebView: false,
+        syncCanvasEffectToWebView: true,
+      }).syncCanvasToWebView
+    ).toBe(false)
+    expect(
+      parsePresentationPreferences({ syncCanvasEffectToWebView: true })
+    ).not.toHaveProperty("syncCanvasEffectToWebView")
+    renderFixture({ mode: "canvas" })
+    const toggle = screen.getByRole("switch", {
+      name: "Sync Canvas to ChatGPT WebView",
+    })
+    expect(toggle).not.toBeChecked()
+    expect(
+      screen.getByText(/Theme always follows CodeMCP on primary and subagent/i)
+    ).toBeInTheDocument()
+    fireEvent.click(toggle)
+    expect(toggle).toBeChecked()
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+        .syncCanvasToWebView
+    ).toBe(true)
+  })
+
   it("validates and persists independent surface transparency and blur settings", () => {
     expect(defaultPresentation.surfaceTransparency).toBe(24)
     expect(defaultPresentation.surfaceBlur).toBe(50)

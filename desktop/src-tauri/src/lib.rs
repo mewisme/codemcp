@@ -65,6 +65,7 @@ pub fn run() {
             native::desktop_surface_set_bounds,
             native::desktop_surface_set_visible,
             native::desktop_surface_set_appearance,
+            native::desktop_surface_set_canvas_effect,
             native::desktop_surface_set_color_scheme,
             native::desktop_surface_set_canvas_wallpaper,
             native::desktop_surface_focus,
