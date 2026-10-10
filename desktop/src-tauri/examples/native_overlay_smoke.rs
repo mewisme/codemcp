@@ -13,6 +13,8 @@ unsafe extern "system" {
     fn WindowFromPoint(point: WinPoint) -> *mut std::ffi::c_void;
     fn GetAncestor(hwnd: *mut std::ffi::c_void, flags: u32) -> *mut std::ffi::c_void;
     fn GetForegroundWindow() -> *mut std::ffi::c_void;
+    fn IsWindowVisible(hwnd: *mut std::ffi::c_void) -> i32;
+    fn ShowWindow(hwnd: *mut std::ffi::c_void, command: i32) -> i32;
     fn SetForegroundWindow(hwnd: *mut std::ffi::c_void) -> i32;
     fn SetWindowPos(
         hwnd: *mut std::ffi::c_void,
@@ -394,22 +396,38 @@ fn verify_input(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
         std::thread::sleep(std::time::Duration::from_millis(60));
     }
     std::thread::sleep(std::time::Duration::from_millis(80));
-    if let Some(child) = app.get_webview("smoke-shell") {
+    if let Some(child) = app.get_webview("shell") {
         child.set_focus().map_err(|e| e.to_string())?;
     }
     std::thread::sleep(std::time::Duration::from_millis(200));
     let _ = eval_browser(
         app,
-        "smoke-shell",
+        "shell",
         "document.body.innerHTML = '<input id=\"native-focus-target\" aria-label=\"Shell focus test\" autofocus>';document.getElementById('native-focus-target').focus();true",
     )?;
-    let can_test_foreground = unsafe { GetForegroundWindow() } == owner_hwnd;
-    let shell_focus_before =
-        eval_browser(app, "smoke-shell", "document.hasFocus()")? == serde_json::Value::Bool(true);
+    // WebView2's child focus transition is asynchronous and a competing
+    // foreground notification may arrive after the first owner check.
+    let focus_deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let (can_test_foreground, shell_focus_before) = loop {
+        let active = unsafe { GetForegroundWindow() } == owner_hwnd;
+        let shell_focus =
+            eval_browser(app, "shell", "document.hasFocus()")? == serde_json::Value::Bool(true);
+        if active && shell_focus || std::time::Instant::now() > focus_deadline {
+            break (active, shell_focus);
+        }
+        owner.set_focus().map_err(|e| e.to_string())?;
+        unsafe {
+            SetForegroundWindow(owner_hwnd);
+        }
+        if let Some(child) = app.get_webview("shell") {
+            child.set_focus().map_err(|e| e.to_string())?;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(45));
+    };
     let invalid_source_rejected =
         overlay::input::capture_with_target(app, Some(overlay::OVERLAY_WEBVIEW)).is_err()
             && overlay::input::capture_with_target(app, Some("unknown-webview")).is_err();
-    overlay::input::capture_with_target(app, Some("smoke-shell"))?;
+    overlay::input::capture_with_target(app, Some("shell"))?;
     overlay::input::set_mode(app, InputMode::Modal)?;
     let (focus_taken, focus_restored, native_child_restored, browser_keys, accessible) =
         if can_test_foreground {
@@ -500,8 +518,8 @@ fn verify_input(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
                 "document.getElementById('overlay-ime').value === 'Tiếng Việt'",
             )? == serde_json::Value::Bool(true);
             overlay::input::deactivate(app)?;
-            let browser_focus = eval_browser(app, "smoke-shell", "document.hasFocus()")?
-                == serde_json::Value::Bool(true);
+            let browser_focus =
+                eval_browser(app, "shell", "document.hasFocus()")? == serde_json::Value::Bool(true);
             (
                 taken,
                 unsafe { GetForegroundWindow() } == owner_hwnd,
@@ -555,6 +573,288 @@ fn verify_input(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
 }
 
 #[cfg(windows)]
+fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+    use tauri::{Listener, Manager};
+    let shell = app
+        .get_webview("shell")
+        .ok_or("trusted smoke shell missing")?;
+    let owner = app.get_window("main").ok_or("smoke owner window missing")?;
+    let owner_hwnd = owner.hwnd().map_err(|e| e.to_string())?.0;
+    // The preceding focus test intentionally restores a different app.
+    // Native hit-testing requires the isolated smoke window to be uncovered.
+    let foreground_deadline = Instant::now() + Duration::from_secs(3);
+    while unsafe { GetForegroundWindow() } != owner_hwnd {
+        owner.set_focus().map_err(|e| e.to_string())?;
+        unsafe {
+            SetForegroundWindow(owner_hwnd);
+        }
+        if Instant::now() > foreground_deadline {
+            return Err("could not bring isolated smoke window to foreground".into());
+        }
+        std::thread::sleep(Duration::from_millis(55));
+    }
+    let overlay_webview = app
+        .get_webview(overlay::OVERLAY_WEBVIEW)
+        .ok_or("native overlay WebView missing")?;
+
+    // The separate Vite entry must actually load and initialize its React
+    // renderer from packaged assets, not merely exist in the dist directory.
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while eval_browser(
+        app,
+        overlay::OVERLAY_WEBVIEW,
+        "typeof window.__codemcpOverlayReceive === 'function'",
+    )? != serde_json::Value::Bool(true)
+    {
+        if Instant::now() > deadline {
+            return Err(format!(
+                "React overlay never initialized: {}",
+                eval_browser(app, overlay::OVERLAY_WEBVIEW,
+                    "({url:location.href,html:document.body.innerHTML.slice(0,500),tauri:typeof window.__TAURI_INTERNALS__})")?
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    let (ready_sender, ready_receiver) = mpsc::sync_channel::<String>(1);
+    let ready_listener = app.listen_any("codemcp:native-overlay:ready", move |event| {
+        let _ = ready_sender.try_send(event.payload().to_owned());
+    });
+    let _ = eval_browser(
+        app,
+        overlay::OVERLAY_WEBVIEW,
+        "(()=>{window.__overlayReadySmoke='pending';window.__TAURI_INTERNALS__?.invoke('desktop_overlay_host_ready').then(()=>{window.__overlayReadySmoke='ok'}).catch(error=>{window.__overlayReadySmoke=String(error)});return true})()",
+    )?;
+    ready_receiver
+        .recv_timeout(Duration::from_secs(3))
+        .map_err(|_| "React overlay did not emit ready through trusted Tauri IPC")?;
+    app.unlisten(ready_listener);
+    if eval_browser(app, overlay::OVERLAY_WEBVIEW, "window.__overlayReadySmoke")?
+        != serde_json::Value::String("ok".into())
+    {
+        return Err("React overlay ready command was rejected".into());
+    }
+    let (sender, receiver) = mpsc::sync_channel::<String>(2);
+    let listener = app.listen_any("codemcp:native-overlay:action", move |event| {
+        let _ = sender.try_send(event.payload().to_owned());
+    });
+    let frame: overlay::bridge::Frame = serde_json::from_value(serde_json::json!({
+        "session": "smoke-react",
+        "revision": 14,
+        "theme": {
+            "scheme": "dark", "mode": "canvas",
+            "surfaceTransparency": 24, "surfaceBlur": 50, "reducedMotion": true
+        },
+        "surfaces": [{
+            "id": "confirmation", "kind": "dialog",
+            "title": "Native React bridge smoke",
+            "description": "A local presentation test",
+            "dismissible": true,
+            "options": [{"id":"accept", "label":"Accept test"}]
+        }]
+    }))
+    .map_err(|e| e.to_string())?;
+    let wrong_source_denied = overlay::bridge::desktop_overlay_host_present(
+        app.clone(),
+        overlay_webview.clone(),
+        frame.clone(),
+    )
+    .is_err();
+    if !wrong_source_denied {
+        return Err("overlay WebView invoked shell-only present command".into());
+    }
+    overlay::bridge::desktop_overlay_host_present(app.clone(), shell.clone(), frame)?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let (rendered, theme) = loop {
+        let visible = eval_browser(
+            app,
+            overlay::OVERLAY_WEBVIEW,
+            "Boolean(document.querySelector('[data-slot=dialog-content]')?.textContent?.includes('Native React bridge smoke'))",
+        )? == serde_json::Value::Bool(true);
+        if visible {
+            let theme = eval_browser(app, overlay::OVERLAY_WEBVIEW,
+                "({dark:document.documentElement.classList.contains('dark'),canvas:document.body.hasAttribute('data-desktop-canvas-shell'),reduced:document.documentElement.classList.contains('native-overlay-reduced-motion')})")?;
+            break (true, theme);
+        }
+        if Instant::now() > deadline {
+            return Err(format!(
+                "React dialog failed to render: {}",
+                eval_browser(
+                    app,
+                    overlay::OVERLAY_WEBVIEW,
+                    "({body:document.body.innerHTML.slice(0,600),url:location.href})"
+                )?
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    };
+    if theme["dark"] != true || theme["canvas"] != true || theme["reduced"] != true {
+        return Err(format!("React overlay theme mismatch: {theme}"));
+    }
+    let bounds = eval_browser(
+        app,
+        overlay::OVERLAY_WEBVIEW,
+        "(()=>{const r=document.querySelector('[data-slot=dialog-footer] button').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()",
+    )?;
+    let (x, y) = (
+        bounds["x"].as_f64().ok_or("missing button x")?,
+        bounds["y"].as_f64().ok_or("missing button y")?,
+    );
+    for event in ["mousePressed", "mouseReleased"] {
+        devtools(
+            app,
+            overlay::OVERLAY_WEBVIEW,
+            "Input.dispatchMouseEvent",
+            serde_json::json!({
+                "type": event, "x":x, "y":y, "button":"left", "buttons":if event=="mousePressed" {1} else {0},
+                "clickCount":1
+            }),
+        )?;
+    }
+    let action = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| "React overlay button did not dispatch action to Desktop shell")?;
+    let action_json: serde_json::Value =
+        serde_json::from_str(&action).map_err(|e| e.to_string())?;
+    let rejected_action: overlay::bridge::Action =
+        serde_json::from_value(action_json.clone()).map_err(|e| e.to_string())?;
+    if overlay::bridge::desktop_overlay_host_action(app.clone(), shell.clone(), rejected_action)
+        .is_ok()
+    {
+        return Err("shell illegally invoked overlay-origin action command".into());
+    }
+    if action_json["session"] != "smoke-react"
+        || action_json["revision"] != 14
+        || action_json["surfaceId"] != "confirmation"
+        || action_json["actionId"] != "accept"
+    {
+        return Err(format!("incorrect React overlay action: {action_json}"));
+    }
+    app.unlisten(listener);
+    overlay::bridge::desktop_overlay_host_dismiss(app.clone(), shell.clone())?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let hidden = loop {
+        let hidden = !app
+            .get_window(overlay::OVERLAY_WINDOW)
+            .ok_or("native overlay window disappeared")?
+            .is_visible()
+            .map_err(|e| e.to_string())?;
+        if hidden || Instant::now() > deadline {
+            break hidden;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    };
+    if !hidden {
+        let overlay = app
+            .get_window(overlay::OVERLAY_WINDOW)
+            .ok_or("native overlay window disappeared")?;
+        overlay.hide().map_err(|e| e.to_string())?;
+        std::thread::sleep(Duration::from_millis(150));
+        let manual_hidden = !overlay.is_visible().map_err(|e| e.to_string())?;
+        let hwnd = overlay.hwnd().map_err(|e| e.to_string())?.0;
+        let visible_before = unsafe { IsWindowVisible(hwnd) } != 0;
+        unsafe {
+            ShowWindow(hwnd, 0);
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        let visible_after = unsafe { IsWindowVisible(hwnd) } != 0;
+        return Err(format!("Native overlay did not hide after bridge dismiss; manual_hidden={manual_hidden}, native_before={visible_before}, native_after={visible_after}"));
+    }
+    let mut verified = Vec::new();
+    for (revision, kind, selector) in [
+        (15, "command", "[data-slot=command-input]"),
+        (16, "popover", "[data-slot=popover-content]"),
+        (17, "menu", "[data-slot=dropdown-menu-content]"),
+    ] {
+        let frame: overlay::bridge::Frame = serde_json::from_value(serde_json::json!({
+            "session":"smoke-react",
+            "revision": revision,
+            "theme": {
+                "scheme":"light", "mode":"standard",
+                "surfaceTransparency": 0, "surfaceBlur": 0,
+                "reducedMotion": false
+            },
+            "surfaces": [{
+                "id":kind, "kind":kind, "title":"React surface smoke",
+                "anchor": if kind == "command" { serde_json::Value::Null } else {
+                    serde_json::json!({"x":150,"y":130,"width":40,"height":32})
+                },
+                "options":[{"id":"test", "label":"Native test item"}]
+            }]
+        }))
+        .map_err(|e| e.to_string())?;
+        overlay::bridge::desktop_overlay_host_present(app.clone(), shell.clone(), frame)?;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let rendered = loop {
+            let present = eval_browser(
+                app,
+                overlay::OVERLAY_WEBVIEW,
+                &format!("Boolean(document.querySelector('{}'))", selector),
+            )? == serde_json::Value::Bool(true);
+            if present || Instant::now() > deadline {
+                break present;
+            }
+            std::thread::sleep(Duration::from_millis(35));
+        };
+        if !rendered {
+            return Err(format!("React {kind} surface failed to render"));
+        }
+        let standard = eval_browser(app, overlay::OVERLAY_WEBVIEW,
+            "(!document.documentElement.classList.contains('dark') && !document.body.hasAttribute('data-desktop-canvas-shell') && !document.documentElement.classList.contains('native-overlay-reduced-motion'))")?
+            == serde_json::Value::Bool(true);
+        if !standard {
+            return Err(format!(
+                "React {kind} failed to switch back to Standard/light"
+            ));
+        }
+        if kind != "command" {
+            let native = app
+                .get_window(overlay::OVERLAY_WINDOW)
+                .ok_or("native overlay unavailable during anchored rendering")?;
+            let origin = native.outer_position().map_err(|e| e.to_string())?;
+            let rect = eval_browser(app, overlay::OVERLAY_WEBVIEW, &format!(
+                "(()=>{{const r=document.querySelector('{}').getBoundingClientRect();return {{x:r.x+r.width/2,y:r.y+r.height/2}}}})()",
+                selector
+            ))?;
+            let point = WinPoint {
+                x: origin.x + rect["x"].as_f64().ok_or("missing overlay popup x")? as i32,
+                y: origin.y + rect["y"].as_f64().ok_or("missing overlay popup y")? as i32,
+            };
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let interactive = loop {
+                let top = unsafe { GetAncestor(WindowFromPoint(point), 2) };
+                if top == native.hwnd().map_err(|e| e.to_string())?.0 {
+                    break true;
+                }
+                if Instant::now() > deadline {
+                    break false;
+                }
+                std::thread::sleep(Duration::from_millis(45));
+            };
+            if !interactive {
+                let debug = eval_browser(app, overlay::OVERLAY_WEBVIEW,
+                    &format!("(()=>{{const r=document.querySelector('{}').getBoundingClientRect();const d=window.devicePixelRatio;window.__probeRegionResult='pending';window.__TAURI_INTERNALS__?.invoke('desktop_overlay_host_regions',{{session:'smoke-react',revision:{},regions:[{{x:Math.floor(r.left*d),y:Math.floor(r.top*d),width:Math.ceil(r.width*d),height:Math.ceil(r.height*d)}}]}}).then(()=>window.__probeRegionResult='ok').catch(e=>window.__probeRegionResult=String(e));return {{rect:[r.x,r.y,r.width,r.height],dpr:d,ready:typeof window.__codemcpOverlayReceive}}}})()", selector, revision)
+                )?;
+                std::thread::sleep(Duration::from_millis(180));
+                let region_result =
+                    eval_browser(app, overlay::OVERLAY_WEBVIEW, "window.__probeRegionResult")?;
+                let now = unsafe { GetAncestor(WindowFromPoint(point), 2) };
+                return Err(format!("React {kind} was visible but native hit region did not cover it; debug={debug}, region={region_result}, hit={now:p}"));
+            }
+        }
+        verified.push(kind);
+        overlay::bridge::desktop_overlay_host_dismiss(app.clone(), shell.clone())?;
+    }
+    let _ = overlay_webview;
+    Ok(serde_json::json!({
+        "rendered":rendered, "theme_synced":true, "action_roundtrip":true,
+        "dismissed":hidden,
+        "surface_types":verified,
+    }))
+}
+
+#[cfg(windows)]
 fn verify(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
     use tauri::Manager;
 
@@ -595,6 +895,7 @@ fn verify(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
     }
     let geometry = verify_geometry(app)?;
     let input = verify_input(app)?;
+    let react = verify_react_bridge(app)?;
     overlay::dispose(app)?;
     if overlay::status(app).prepared {
         return Err("disposing overlay is still reported as prepared".into());
@@ -620,7 +921,8 @@ fn verify(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
         "ok": true, "prepared": true, "reused": reused,
         "hidden": true, "disposed": disposed, "recreated": recreated,
-        "owned": owned, "geometry_test": geometry, "input_test": input
+        "owned": owned, "geometry_test": geometry, "input_test": input,
+        "react_bridge": react,
     }))
 }
 
@@ -633,6 +935,13 @@ fn main() {
 
     let _ = std::fs::remove_file(result_path());
     let run = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            overlay::bridge::desktop_overlay_host_ready,
+            overlay::bridge::desktop_overlay_host_present,
+            overlay::bridge::desktop_overlay_host_action,
+            overlay::bridge::desktop_overlay_host_regions,
+            overlay::bridge::desktop_overlay_host_dismiss,
+        ])
         .setup(|app| {
             let main = WindowBuilder::new(app, "main")
                 .title("CodeMCP native overlay smoke")
@@ -644,7 +953,7 @@ fn main() {
                 .join("webviews")
                 .join("native-overlay-smoke-shell");
             main.add_child(
-                WebviewBuilder::new("smoke-shell", WebviewUrl::App("overlay.html".into()))
+                WebviewBuilder::new("shell", WebviewUrl::App("overlay.html".into()))
                     .data_directory(child_profile)
                     .auto_resize()
                     .focused(true),

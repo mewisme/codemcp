@@ -12,6 +12,8 @@ use tauri::{AppHandle, Manager};
 #[cfg(target_os = "windows")]
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
+#[path = "overlay_bridge.rs"]
+pub mod bridge;
 #[path = "overlay_geometry.rs"]
 pub mod geometry;
 #[path = "overlay_input.rs"]
@@ -127,6 +129,7 @@ pub fn dispose(app: &AppHandle) -> Result<(), String> {
         .lock()
         .map_err(|_| "native overlay host lock poisoned")?;
     if let Some(window) = app.get_window(OVERLAY_WINDOW) {
+        bridge::reset();
         #[cfg(windows)]
         let _ = input::deactivate(app);
         input::reset(app);

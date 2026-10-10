@@ -112,6 +112,7 @@ import {
   DesktopPresentationProvider,
   useDesktopPresentation,
 } from "./presentation/state"
+import { DesktopNativeOverlayProvider } from "./native-overlay-provider"
 import { useDesktopRuntimeShell, type DesktopShellPhase } from "./runtime-shell"
 import type { DesktopSetupClient } from "./setup/client"
 import { DesktopTitlebar } from "./titlebar"
@@ -235,19 +236,21 @@ export function DesktopControlCenter({
   const runtimeClient = useRuntimeClient()
   return (
     <DesktopPresentationProvider>
-      <DesktopCanvasShell>
-        <div className="flex h-full min-h-0 flex-col">
-          <DesktopTitlebar />
-          <div className="min-h-0 flex-1 overflow-hidden">
-            <HashRouter>
-              <DesktopControlCenterShell
-                setupClient={setupClient}
-                runtimeClient={runtimeClient}
-              />
-            </HashRouter>
+      <DesktopNativeOverlayProvider>
+        <DesktopCanvasShell>
+          <div className="flex h-full min-h-0 flex-col">
+            <DesktopTitlebar />
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <HashRouter>
+                <DesktopControlCenterShell
+                  setupClient={setupClient}
+                  runtimeClient={runtimeClient}
+                />
+              </HashRouter>
+            </div>
           </div>
-        </div>
-      </DesktopCanvasShell>
+        </DesktopCanvasShell>
+      </DesktopNativeOverlayProvider>
     </DesktopPresentationProvider>
   )
 }

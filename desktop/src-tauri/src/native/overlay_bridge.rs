@@ -1,0 +1,375 @@
+//! Typed, local-only bridge from the trusted Desktop shell to its owned overlay.
+//! Actions return to the shell as presentation IDs; no approval or Go domain
+//! authority is present in the overlay WebView.
+use serde::{Deserialize, Serialize};
+use std::sync::{Mutex, OnceLock};
+use tauri::{AppHandle, Emitter, Manager, Webview};
+
+#[cfg(windows)]
+use super::geometry;
+use super::{input, OVERLAY_WINDOW};
+
+const MAX_FRAME_BYTES: usize = 32_000;
+const MAX_SURFACES: usize = 12;
+const MAX_OPTIONS: usize = 32;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Anchor {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptionItem {
+    id: String,
+    label: String,
+    description: Option<String>,
+    shortcut: Option<String>,
+    disabled: Option<bool>,
+    destructive: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Surface {
+    id: String,
+    kind: String,
+    title: String,
+    description: Option<String>,
+    options: Option<Vec<OptionItem>>,
+    anchor: Option<Anchor>,
+    dismissible: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Theme {
+    scheme: String,
+    mode: String,
+    surface_transparency: f64,
+    surface_blur: f64,
+    reduced_motion: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Frame {
+    session: String,
+    revision: u64,
+    surfaces: Vec<Surface>,
+    theme: Theme,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Action {
+    session: String,
+    revision: u64,
+    surface_id: String,
+    action_id: String,
+}
+
+fn current_frame() -> &'static Mutex<Option<Frame>> {
+    static STATE: OnceLock<Mutex<Option<Frame>>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(None))
+}
+
+fn token(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 96
+        && s.bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn validate(frame: &Frame) -> Result<(), String> {
+    let bytes = serde_json::to_vec(frame).map_err(|e| e.to_string())?;
+    if bytes.len() > MAX_FRAME_BYTES
+        || frame.surfaces.len() > MAX_SURFACES
+        || !token(&frame.session)
+    {
+        return Err("native overlay frame exceeds limits".into());
+    }
+    if !matches!(frame.theme.scheme.as_str(), "light" | "dark")
+        || !matches!(frame.theme.mode.as_str(), "standard" | "canvas")
+        || !frame.theme.surface_transparency.is_finite()
+        || !(0.0..=100.0).contains(&frame.theme.surface_transparency)
+        || !frame.theme.surface_blur.is_finite()
+        || !(0.0..=100.0).contains(&frame.theme.surface_blur)
+    {
+        return Err("invalid native overlay theme".into());
+    }
+    let mut ids = std::collections::HashSet::new();
+    for surface in &frame.surfaces {
+        if !token(&surface.id)
+            || !ids.insert(surface.id.as_str())
+            || !matches!(
+                surface.kind.as_str(),
+                "dialog" | "command" | "popover" | "menu"
+            )
+            || surface.title.len() > 250
+            || surface.description.as_ref().is_some_and(|s| s.len() > 2000)
+        {
+            return Err("invalid native overlay surface".into());
+        }
+        if matches!(surface.kind.as_str(), "popover" | "menu") && surface.anchor.is_none() {
+            return Err("anchored native overlay requires an anchor".into());
+        }
+        if let Some(anchor) = &surface.anchor {
+            if ![anchor.x, anchor.y, anchor.width, anchor.height]
+                .into_iter()
+                .all(|n| n.is_finite() && n.abs() <= 100_000.0)
+                || anchor.width < 0.0
+                || anchor.height < 0.0
+            {
+                return Err("invalid native overlay anchor".into());
+            }
+        }
+        let options = surface.options.as_deref().unwrap_or_default();
+        if options.len() > MAX_OPTIONS {
+            return Err("too many native overlay options".into());
+        }
+        let mut option_ids = std::collections::HashSet::new();
+        for option in options {
+            if !token(&option.id)
+                || !option_ids.insert(option.id.as_str())
+                || option.label.len() > 250
+                || option.description.as_ref().is_some_and(|s| s.len() > 1000)
+                || option.shortcut.as_ref().is_some_and(|s| s.len() > 30)
+            {
+                return Err("invalid native overlay option".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn shell_only(webview: &Webview) -> Result<(), String> {
+    if webview.label() == "shell" && webview.window().label() == "main" {
+        Ok(())
+    } else {
+        Err("native overlay commands require the trusted Desktop shell".into())
+    }
+}
+
+fn overlay_only(webview: &Webview) -> Result<(), String> {
+    if webview.label() == OVERLAY_WINDOW && webview.window().label() == OVERLAY_WINDOW {
+        Ok(())
+    } else {
+        Err("native overlay action requires the isolated overlay WebView".into())
+    }
+}
+
+pub fn reset() {
+    if let Ok(mut frame) = current_frame().lock() {
+        *frame = None;
+    }
+}
+
+#[tauri::command]
+pub fn desktop_overlay_host_ready(app: AppHandle, webview: Webview) -> Result<(), String> {
+    overlay_only(&webview)?;
+    app.emit_to("shell", "codemcp:native-overlay:ready", ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn desktop_overlay_host_present(
+    app: AppHandle,
+    webview: Webview,
+    frame: Frame,
+) -> Result<(), String> {
+    shell_only(&webview)?;
+    validate(&frame)?;
+    if frame.surfaces.is_empty() {
+        return Err("empty native overlay presentations must be dismissed".into());
+    }
+    if !super::status(&app).prepared {
+        return Err("native overlay host is not prepared".into());
+    }
+    #[cfg(windows)]
+    geometry::synchronize(&app)?;
+    // A modal or command overlay blocks its entire owner. Anchored content
+    // starts click-through until the renderer reports measured regions.
+    let modal = frame
+        .surfaces
+        .iter()
+        .any(|surface| matches!(surface.kind.as_str(), "dialog" | "command"));
+    input::set_mode(
+        &app,
+        if modal {
+            input::InputMode::Modal
+        } else {
+            input::InputMode::Passthrough
+        },
+    )?;
+    let encoded = serde_json::to_string(&frame).map_err(|e| e.to_string())?;
+    let overlay = app
+        .get_webview(OVERLAY_WINDOW)
+        .ok_or("native overlay unavailable")?;
+    overlay
+        .eval(format!("window.__codemcpOverlayReceive?.({encoded});"))
+        .map_err(|e| e.to_string())?;
+
+    {
+        let mut guard = current_frame()
+            .lock()
+            .map_err(|_| "overlay frame lock poisoned")?;
+        *guard = Some(frame);
+    }
+    #[cfg(windows)]
+    {
+        if let Err(error) = input::activate(&app) {
+            reset();
+            let _ = input::deactivate(&app);
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn desktop_overlay_host_regions(
+    app: AppHandle,
+    webview: Webview,
+    session: String,
+    revision: u64,
+    regions: Vec<input::InputRect>,
+) -> Result<(), String> {
+    overlay_only(&webview)?;
+    input::validate_regions(&regions)?;
+    let guard = current_frame()
+        .lock()
+        .map_err(|_| "overlay frame lock poisoned")?;
+    let frame = guard.as_ref().ok_or("no active native overlay")?;
+    if frame.session != session || frame.revision != revision {
+        return Err("stale overlay hit-region update".into());
+    }
+    if frame
+        .surfaces
+        .iter()
+        .any(|s| matches!(s.kind.as_str(), "dialog" | "command"))
+    {
+        return input::set_mode(&app, input::InputMode::Modal);
+    }
+    input::set_mode(&app, input::InputMode::Regions(regions))
+}
+
+#[tauri::command]
+pub fn desktop_overlay_host_action(
+    app: AppHandle,
+    webview: Webview,
+    action: Action,
+) -> Result<(), String> {
+    overlay_only(&webview)?;
+    let guard = current_frame()
+        .lock()
+        .map_err(|_| "overlay frame lock poisoned")?;
+    let frame = guard.as_ref().ok_or("no active native overlay")?;
+    if frame.session != action.session || frame.revision != action.revision {
+        return Err("stale native overlay action".into());
+    }
+    let surface = frame
+        .surfaces
+        .iter()
+        .find(|s| s.id == action.surface_id)
+        .ok_or("unknown native overlay surface")?;
+    if action.action_id != "dismiss" {
+        if !surface
+            .options
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .any(|o| o.id == action.action_id && o.disabled != Some(true))
+        {
+            return Err("unknown native overlay action".into());
+        }
+    } else if surface.dismissible == Some(false) {
+        return Err("native overlay cannot be dismissed".into());
+    }
+    app.emit_to("shell", "codemcp:native-overlay:action", action)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn desktop_overlay_host_dismiss(app: AppHandle, webview: Webview) -> Result<(), String> {
+    shell_only(&webview)?;
+    reset();
+    #[cfg(windows)]
+    input::deactivate(&app)?;
+    if app.get_window(OVERLAY_WINDOW).is_some() {
+        input::set_mode(&app, input::InputMode::Passthrough)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn empty_frame() -> Frame {
+        Frame {
+            session: "session-1".into(),
+            revision: 3,
+            surfaces: vec![],
+            theme: Theme {
+                scheme: "dark".into(),
+                mode: "canvas".into(),
+                surface_transparency: 24.0,
+                surface_blur: 50.0,
+                reduced_motion: false,
+            },
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_kind_duplicate_surface_and_large_payload() {
+        let mut frame = empty_frame();
+        assert!(validate(&frame).is_ok());
+        frame.surfaces.push(Surface {
+            id: "a".into(),
+            kind: "dialog".into(),
+            title: "Example".into(),
+            description: None,
+            options: None,
+            anchor: None,
+            dismissible: None,
+        });
+        assert!(validate(&frame).is_ok());
+        frame.surfaces.push(frame.surfaces[0].clone());
+        assert!(validate(&frame).is_err());
+        frame.surfaces.pop();
+        frame.surfaces[0].kind = "javascript".into();
+        assert!(validate(&frame).is_err());
+        frame.surfaces[0].kind = "dialog".into();
+        frame.surfaces[0].title = "x".repeat(MAX_FRAME_BYTES);
+        assert!(validate(&frame).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_anchor_and_untrusted_tokens() {
+        let mut frame = empty_frame();
+        frame.session = "../session".into();
+        assert!(validate(&frame).is_err());
+        frame.session = "safe".into();
+        frame.surfaces.push(Surface {
+            id: "menu".into(),
+            kind: "menu".into(),
+            title: "Menu".into(),
+            description: None,
+            options: None,
+            anchor: None,
+            dismissible: Some(true),
+        });
+        assert!(validate(&frame).is_err());
+        frame.surfaces[0].anchor = Some(Anchor {
+            x: 0.0,
+            y: 0.0,
+            width: f64::NAN,
+            height: 1.0,
+        });
+        assert!(validate(&frame).is_err());
+    }
+}

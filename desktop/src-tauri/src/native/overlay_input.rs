@@ -108,6 +108,7 @@ mod windows {
     const RGN_OR: i32 = 2;
     const GA_ROOT: u32 = 2;
     const SW_SHOWNOACTIVATE: i32 = 4;
+    const SW_HIDE: i32 = 0;
 
     #[link(name = "gdi32")]
     unsafe extern "system" {
@@ -416,6 +417,19 @@ mod windows {
                 || GetForegroundWindow() == hwnd.0
         }
     }
+
+    pub fn hide_native<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+        if let Some(overlay) = app.get_window(super::super::OVERLAY_WINDOW) {
+            let hwnd = overlay.hwnd().map_err(|e| e.to_string())?.0;
+            // Tauri Window::hide may report success without removing WS_VISIBLE
+            // for owner-attached WebviewWindows. The Win32 owner/window is the
+            // compositor authority; use the native path after Tauri hide.
+            unsafe {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+        Ok(())
+    }
 }
 
 pub fn set_mode<R: tauri::Runtime>(app: &AppHandle<R>, mode: InputMode) -> Result<(), String> {
@@ -480,10 +494,14 @@ pub use windows::{
 
 #[cfg(windows)]
 pub fn deactivate<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    // Restore focus while the owned popup still exists, then hide last.
+    // Windows may re-show an owned popup when its owner gets activated.
+    let restored = windows::restore(app);
     if let Some(overlay) = app.get_window(super::OVERLAY_WINDOW) {
         overlay.hide().map_err(|e| e.to_string())?;
+        windows::hide_native(app)?;
     }
-    windows::restore(app)
+    restored
 }
 
 #[cfg(test)]
