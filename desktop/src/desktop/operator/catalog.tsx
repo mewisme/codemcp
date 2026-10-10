@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { AlignLeft, Play, RefreshCw, Search } from "lucide-react"
 
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -46,6 +45,7 @@ import {
 } from "@/components/ui/input-group"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { DesktopPageHeaderActions } from "../page-header-actions"
+import { useStatusToast } from "../use-status-toast"
 import {
   invokeDesktopRuntimeOperation,
   readDesktopOperationCatalog,
@@ -246,6 +246,7 @@ export function DesktopOperationBrowser({
     selected.readiness.ready &&
     selected.presentation.input !== "protected-secret"
   )
+  useStatusToast({ id: "desktop-advanced-catalog-error", message: error })
   return (
     <section
       aria-label="Desktop advanced operations"
@@ -263,18 +264,6 @@ export function DesktopOperationBrowser({
           <RefreshCw />
         </Button>
       </DesktopPageHeaderActions>
-      {!connected ? (
-        <Alert>
-          <AlertDescription>
-            Connect a runtime before opening advanced operations.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      {error ? (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
       <Card size="sm">
         <CardHeader>
           <CardTitle>
@@ -442,22 +431,17 @@ export function DesktopOperationBrowser({
                       </Badge>
                     </div>
                   </div>
-                  {!selected.readiness.ready && (
-                    <Alert>
-                      <AlertDescription>
-                        Runtime reports this operation as unavailable. Inspect
-                        its metadata or choose another operation.
-                      </AlertDescription>
-                    </Alert>
-                  )}
-                  {selected.presentation.input === "protected-secret" && (
-                    <Alert>
-                      <AlertDescription>
-                        Protected credentials must be edited through canonical
-                        Settings, not this JSON editor.
-                      </AlertDescription>
-                    </Alert>
-                  )}
+                  {!selected.readiness.ready ? (
+                    <p className="text-sm text-muted-foreground">
+                      Runtime reports this operation as unavailable. Inspect its
+                      metadata or choose another operation.
+                    </p>
+                  ) : selected.presentation.input === "protected-secret" ? (
+                    <p className="text-sm text-muted-foreground">
+                      Protected credentials must be edited through canonical
+                      Settings, not this JSON editor.
+                    </p>
+                  ) : null}
                   <Tabs
                     value={inspectorTab}
                     onValueChange={setInspectorTab}

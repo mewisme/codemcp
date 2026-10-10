@@ -1,6 +1,17 @@
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { toast } from "sonner"
+
+vi.mock("sonner", () => ({
+  toast: {
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+    success: vi.fn(),
+    dismiss: vi.fn(),
+  },
+}))
 
 import { ThemeProvider } from "@/components/layout/theme-provider"
 import type { SettingResult } from "@/lib/api"
@@ -24,6 +35,7 @@ import { DesktopSetupWizard } from "./wizard"
 import { configGroup } from "./model"
 
 describe("DesktopSetupWizard", () => {
+  beforeEach(() => vi.clearAllMocks())
   it("groups canonical configuration keys into smaller namespace pages", () => {
     expect(configGroup("http.mcp.port")).toBe("http.mcp")
     expect(configGroup("http.admin.port")).toBe("http.admin")
@@ -49,9 +61,12 @@ describe("DesktopSetupWizard", () => {
       renderWizard(client, vi.fn())
       await screen.findByText("Choose a runtime target")
       expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled()
-      expect(
-        screen.getByText(new RegExp("Diagnostics: " + diagnostic))
-      ).toBeInTheDocument()
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(
+          expect.stringContaining("Diagnostics: " + diagnostic),
+          expect.objectContaining({ id: "desktop-setup-blocked-target" })
+        )
+      )
       expect(client.onboarding.last_step).toBe("welcome")
     }
   )
@@ -85,7 +100,12 @@ describe("DesktopSetupWizard", () => {
     renderWizard(client, vi.fn())
     await screen.findByText("Choose a runtime target")
     expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled()
-    expect(screen.getByText(/owned by a different process/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining("owned by a different process"),
+        expect.objectContaining({ id: "desktop-setup-blocked-target" })
+      )
+    )
   })
 
   it("completes fresh native Windows required setup and verifies before finish", async () => {
@@ -272,9 +292,12 @@ describe("DesktopSetupWizard", () => {
     await screen.findByText("Desktop preferences")
     await user.click(screen.getByRole("button", { name: "Apply setup" }))
 
-    expect(
-      await screen.findByText("CodeMCP runtime is not ready yet")
-    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "CodeMCP runtime is not ready yet",
+        expect.objectContaining({ id: "desktop-setup-wizard-error" })
+      )
+    )
     expect(client.activateCalls).toHaveLength(0)
     expect(client.onboarding.completed).toBe(false)
   })
@@ -290,9 +313,12 @@ describe("DesktopSetupWizard", () => {
 
     renderWizard(client, vi.fn())
 
-    expect(
-      await screen.findByText(/does not yet define a wizard scope for: future/)
-    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringMatching(/does not yet define a wizard scope for: future/),
+        expect.objectContaining({ id: "desktop-setup-config-runtime" })
+      )
+    )
     expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled()
   })
 })

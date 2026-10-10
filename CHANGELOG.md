@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop runtime, workspace, operator, OpenAI, and setup notices now use deduplicated Sonner toasts instead of transient inline banners. When an approval dialog, inspector, or status surface already displays the same information, redundant toasts are suppressed; recovery actions and distinct operation errors remain available.
+
 - Desktop primary ChatGPT WebView now restores its last safe conversation path across restarts instead of reopening Temporary Chat. Reauthentication preserves an already open primary page, while managed-agent Temporary Chat isolation remains unchanged; logout clears the saved path.
 
 ### Added

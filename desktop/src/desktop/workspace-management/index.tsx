@@ -11,7 +11,6 @@ import { toast } from "sonner"
 import {
   ArrowRight,
   Boxes,
-  CircleAlert,
   FolderKanban,
   FolderPlus,
   Plus,
@@ -22,7 +21,6 @@ import { cn } from "cn"
 import { ListCut } from "@/components/keyframery/list-cut"
 import { MatchCut } from "@/components/keyframery/match-cut"
 import { LoadCut } from "@/components/keyframery/load-cut"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -53,6 +51,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { Workspace } from "@/lib/runtime-domain"
 import type { DesktopShellPhase } from "../runtime-shell"
 import { DesktopPageHeaderActions } from "../page-header-actions"
+import { useStatusToast } from "../use-status-toast"
 import {
   createWorkspaceManagementClient,
   workspaceMutationInput,
@@ -149,6 +148,8 @@ export function DesktopWorkspaceManagement({
   const [contextLoading, setContextLoading] = useState(false)
   const [contextError, setContextError] = useState("")
   const requestEpoch = useRef(0)
+
+  useStatusToast({ id: "desktop-workspace-management-error", message: error })
 
   const refresh = useCallback(async () => {
     const epoch = ++requestEpoch.current
@@ -249,7 +250,7 @@ export function DesktopWorkspaceManagement({
       ) {
         navigate(resourcePath(kind), { replace: true })
       }
-      toast.success(`${operation} completed.`)
+      // The refreshed workspace list already reflects successful mutations.
       await refresh()
     } catch (cause) {
       toast.error(`${action}: ${displayError(cause)}`)
@@ -312,23 +313,6 @@ export function DesktopWorkspaceManagement({
           <TabsTrigger value="containers">Containers</TabsTrigger>
         </TabsList>
       </Tabs>
-      {error ? (
-        <Alert variant="destructive" className="min-w-0">
-          <CircleAlert />
-          <AlertDescription className="min-w-0 break-all whitespace-pre-wrap">
-            {error}
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      {!connected ? (
-        <Alert>
-          <CircleAlert />
-          <AlertDescription>
-            Connect to a runtime to manage workspaces and containers.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
       <div
         data-workspace-management-columns
         className={cn(

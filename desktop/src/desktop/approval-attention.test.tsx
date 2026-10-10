@@ -1,6 +1,7 @@
 import { render, screen, waitFor, act } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { toast } from "sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { ApprovalRequest } from "@/lib/api"
 import { listOperatorRequests } from "./operator/client"
@@ -64,6 +65,7 @@ describe("DesktopApprovalAttention", () => {
       runId: "run_a",
     })
     expect(onOpenChange).toHaveBeenCalledWith(true)
+    expect(toast.warning).not.toHaveBeenCalled()
     await userEvent
       .setup()
       .click(screen.getByRole("button", { name: "Review request" }))

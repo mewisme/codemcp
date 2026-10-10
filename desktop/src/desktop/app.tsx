@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { toast } from "sonner"
 
 import { DesktopControlCenter } from "./control-center"
 import { DesktopMotionProvider } from "./motion/state"
@@ -44,6 +45,14 @@ function DesktopAppContent({ client }: { client: DesktopSetupClient }) {
     }
   }, [client])
 
+  useEffect(() => {
+    if (error) toast.error(error, { id: "desktop-onboarding-error" })
+    else toast.dismiss("desktop-onboarding-error")
+    return () => {
+      toast.dismiss("desktop-onboarding-error")
+    }
+  }, [error])
+
   if (ready === null)
     return (
       <>
@@ -59,11 +68,6 @@ function DesktopAppContent({ client }: { client: DesktopSetupClient }) {
       <>
         <DesktopTitlebar />
         <div className="min-h-0 flex-1 overflow-hidden">
-          {error ? (
-            <div className="sr-only" role="alert">
-              {error}
-            </div>
-          ) : null}
           <DesktopSetupWizard
             client={client}
             onComplete={() => setReady(true)}

@@ -38,7 +38,6 @@ import {
 } from "react-router-dom"
 
 import { useTheme } from "@/components/layout/theme-provider"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -93,7 +92,7 @@ import { DesktopRuntimeClient } from "./runtime-client"
 import { DesktopApprovalAttention } from "./approval-attention"
 import type { ApprovalRequest } from "@/lib/api"
 import { DesktopLauncherSettings } from "./lifecycle/settings"
-import { desktopRecovery } from "./recovery"
+import { DesktopRuntimeToast } from "./runtime-toast"
 import { DesktopAppIcon } from "./app-icon"
 import { useDesktopNativeNavigation } from "./lifecycle/navigation"
 import {
@@ -505,7 +504,7 @@ function DesktopControlCenterShell({
                   : "mx-auto w-full max-w-[92rem] p-4 sm:p-6 xl:px-8"
               }
             >
-              <ShellStateNotice
+              <DesktopRuntimeToast
                 phase={runtime.phase}
                 error={runtime.error}
                 target={
@@ -996,54 +995,6 @@ function DesktopCommandPalette({
         </CommandList>
       </Command>
     </CommandDialog>
-  )
-}
-
-function ShellStateNotice({
-  phase,
-  error,
-  target,
-  connection,
-  onRefresh,
-  onNavigate,
-}: {
-  phase: DesktopShellPhase
-  error: string
-  target: import("./native").RuntimeTargetView | null
-  connection: import("./native").DesktopConnectionSnapshot
-  onRefresh: () => void
-  onNavigate: (path: DesktopRoutePath) => void
-}) {
-  const recovery = desktopRecovery(phase, error, target, connection)
-  if (!recovery) return null
-
-  return (
-    <Alert variant={recovery.severity} className="mb-4">
-      <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-        <span>{recovery.message}</span>
-        {recovery.action ? (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={
-              recovery.action === "refresh"
-                ? onRefresh
-                : () =>
-                    onNavigate(
-                      recovery.action === "settings" ? "/settings" : "/runtime"
-                    )
-            }
-          >
-            {recovery.action === "refresh" ? <RefreshCw /> : <Settings2 />}
-            {recovery.action === "settings"
-              ? "Open setup"
-              : recovery.action === "runtime"
-                ? "Runtime details"
-                : "Retry"}
-          </Button>
-        ) : null}
-      </AlertDescription>
-    </Alert>
   )
 }
 

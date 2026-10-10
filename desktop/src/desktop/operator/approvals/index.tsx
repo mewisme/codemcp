@@ -53,6 +53,7 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import type { ApprovalRequest } from "@/lib/api"
 import { DesktopPageHeaderActions } from "../../page-header-actions"
+import { useStatusToast } from "../../use-status-toast"
 
 import {
   listOperatorGrants,
@@ -185,6 +186,11 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
   const epoch = useRef(0)
   const lastFocusedRequest = useRef("")
   const active = Boolean(props.connected && props.targetId)
+
+  useStatusToast({
+    id: "desktop-approvals-list-error",
+    message: props.error || error,
+  })
 
   const load = useCallback(
     async (current: number) => {
@@ -460,18 +466,6 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
                 ))}
             </NativeSelect>
           </div>
-          {props.error || error ? (
-            <Alert variant="destructive">
-              <AlertDescription>{props.error || error}</AlertDescription>
-            </Alert>
-          ) : null}
-          {!active && !props.requests ? (
-            <Alert>
-              <AlertDescription>
-                Connect a runtime to review approvals.
-              </AlertDescription>
-            </Alert>
-          ) : null}
           {(loading || props.loading) && visible.length === 0 ? (
             <Skeleton className="h-24 w-full" />
           ) : null}

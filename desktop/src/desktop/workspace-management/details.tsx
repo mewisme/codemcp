@@ -2,7 +2,6 @@ import { useState } from "react"
 import { JsonViewer } from "@/components/display/json-viewer"
 import {
   ArrowLeft,
-  CircleAlert,
   Copy,
   LoaderCircle,
   Plus,
@@ -11,7 +10,6 @@ import {
   X,
 } from "lucide-react"
 import { cn } from "cn"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -26,6 +24,7 @@ import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import type { Workspace } from "@/lib/runtime-domain"
 import type { WorkspaceContainer } from "./client"
 import { panelHeight, type DangerAction, type EditorAction } from "./model"
+import { useStatusToast } from "../use-status-toast"
 
 export function WorkspaceDetail({
   workspace,
@@ -58,6 +57,14 @@ export function WorkspaceDetail({
   contextError: string
 }) {
   const [section, setSection] = useState("overview")
+  useStatusToast({
+    id: `desktop-workspace-${workspace.id}-error`,
+    message: workspace.error ? `${workspace.id}: ${workspace.error}` : null,
+  })
+  useStatusToast({
+    id: `desktop-workspace-${workspace.id}-context-error`,
+    message: contextError,
+  })
   const membership = containers.filter((container) =>
     container.workspace_ids?.includes(workspace.id)
   )
@@ -143,14 +150,6 @@ export function WorkspaceDetail({
                   {workspace.allow_dirs?.length ?? 0}
                 </p>
               </div>
-              {workspace.error ? (
-                <Alert variant="destructive" className="min-w-0">
-                  <CircleAlert />
-                  <AlertDescription className="min-w-0 break-all whitespace-pre-wrap">
-                    {workspace.error}
-                  </AlertDescription>
-                </Alert>
-              ) : null}
               {workspace.legacy_ids?.length ? (
                 <div className="rounded-lg border p-3">
                   <p className="text-xs text-muted-foreground">
@@ -304,11 +303,6 @@ export function WorkspaceDetail({
               )}
               Build context
             </Button>
-            {contextError ? (
-              <Alert variant="destructive">
-                <AlertDescription>{contextError}</AlertDescription>
-              </Alert>
-            ) : null}
             {context !== null && context !== undefined ? (
               <div data-workspace-context>
                 <JsonViewer value={context} />

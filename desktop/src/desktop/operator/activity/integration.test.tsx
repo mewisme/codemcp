@@ -1,5 +1,15 @@
 import { act, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
+import { toast } from "sonner"
+vi.mock("sonner", () => ({
+  toast: {
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+    success: vi.fn(),
+    dismiss: vi.fn(),
+  },
+}))
 import { DesktopActivityPage } from "./index"
 import type {
   DesktopConnectionSnapshot,
@@ -44,7 +54,7 @@ function operator(
 }
 
 describe("Desktop Activity live recovery", () => {
-  it("shows synthetic overflow and clears the banner only after journal and snapshot reconciliation", async () => {
+  it("shows synthetic overflow and clears the toast only after journal and snapshot reconciliation", async () => {
     const overflow = operator({})
     const recovered = operator({ synchronized: true, resync_required: false })
     const readOperator = vi
@@ -63,17 +73,18 @@ describe("Desktop Activity live recovery", () => {
       />
     )
 
-    expect(
-      await screen.findByText(
-        /Stream overflow: waiting for an authoritative resync/
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /Stream overflow: waiting for an authoritative resync/
+        ),
+        expect.objectContaining({ id: "desktop-activity-gap" })
       )
-    ).toBeInTheDocument()
+    )
     await waitFor(
       () => {
         expect(readOperator).toHaveBeenCalledTimes(2)
-        expect(
-          screen.queryByText(/Stream overflow: waiting/)
-        ).not.toBeInTheDocument()
+        expect(toast.dismiss).toHaveBeenCalledWith("desktop-activity-gap")
       },
       { timeout: 4500 }
     )

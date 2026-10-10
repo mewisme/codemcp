@@ -1,7 +1,7 @@
 import { useState } from "react"
+import { toast } from "sonner"
 import { JsonViewer } from "@/components/display/json-viewer"
 import {
-  AlertTriangle,
   ArrowUpCircle,
   ChevronDown,
   RefreshCw,
@@ -14,7 +14,6 @@ import {
   Wrench,
 } from "lucide-react"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -65,6 +64,7 @@ import {
   startRuntimeTarget,
 } from "../native"
 import type { DesktopShellPhase } from "../runtime-shell"
+import { useStatusToast } from "../use-status-toast"
 
 type RuntimeAction = "restart" | "down" | "update"
 
@@ -83,8 +83,6 @@ export function DesktopRuntimeOperatorPage({
 }) {
   const [busy, setBusy] = useState(false)
   const [action, setAction] = useState<RuntimeAction | null>(null)
-  const [error, setError] = useState("")
-  const [notice, setNotice] = useState("")
   const [update, setUpdate] = useState<unknown>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
 
@@ -108,6 +106,19 @@ export function DesktopRuntimeOperatorPage({
   const allReady =
     connected && readiness.length > 0 && readyCount === readiness.length
 
+  useStatusToast({
+    id: "desktop-runtime-ownership-conflict",
+    message: target?.ownership_conflict
+      ? "Runtime ownership conflict: managed actions are disabled for this target."
+      : null,
+  })
+  useStatusToast({
+    id: "desktop-runtime-diagnostics",
+    message: target?.diagnostics.length
+      ? `Runtime diagnostics: ${target.diagnostics.map((item) => item.code).join(", ")}`
+      : null,
+  })
+
   async function targetStillSelected(id: string) {
     const latest = await readRuntimeTargets()
     if (latest.active_target_id !== id && latest.selected?.target_id !== id) {
@@ -120,13 +131,12 @@ export function DesktopRuntimeOperatorPage({
   async function launch() {
     if (!target || !canStart || busy) return
     setBusy(true)
-    setError("")
     try {
       await startRuntimeTarget(target.target_id)
-      setNotice("Runtime started. The connection is being refreshed.")
+      toast.success("Runtime started. The connection is being refreshed.")
       await onRefresh()
     } catch (value) {
-      setError(errorText(value))
+      toast.error("Runtime start failed", { description: errorText(value) })
     } finally {
       setBusy(false)
     }
@@ -135,13 +145,12 @@ export function DesktopRuntimeOperatorPage({
   async function retry() {
     if (!target || busy) return
     setBusy(true)
-    setError("")
     try {
       await retryRuntimeTarget(target.target_id)
-      setNotice("Target discovery and attachment were retried.")
+      toast.success("Target discovery and attachment were retried.")
       await onRefresh()
     } catch (value) {
-      setError(errorText(value))
+      toast.error("Runtime retry failed", { description: errorText(value) })
     } finally {
       setBusy(false)
     }
@@ -150,7 +159,6 @@ export function DesktopRuntimeOperatorPage({
   async function checkUpdate() {
     if (!target || !connected || busy) return
     setBusy(true)
-    setError("")
     setUpdate(null)
     try {
       await targetStillSelected(target.target_id)
@@ -164,7 +172,7 @@ export function DesktopRuntimeOperatorPage({
       )
       setUpdate(response)
     } catch (value) {
-      setError(errorText(value))
+      toast.error("Update check failed", { description: errorText(value) })
     } finally {
       setBusy(false)
     }
@@ -176,7 +184,6 @@ export function DesktopRuntimeOperatorPage({
     if (!target || !selected || busy || (selected === "update" && !connected))
       return
     setBusy(true)
-    setError("")
     try {
       await targetStillSelected(target.target_id)
       const operation =
@@ -201,7 +208,7 @@ export function DesktopRuntimeOperatorPage({
           runId
         )
       }
-      setNotice(
+      toast.success(
         selected === "down"
           ? "Runtime stop requested."
           : selected === "restart"
@@ -210,7 +217,7 @@ export function DesktopRuntimeOperatorPage({
       )
       await onRefresh()
     } catch (value) {
-      setError(errorText(value))
+      toast.error("Runtime action failed", { description: errorText(value) })
     } finally {
       setBusy(false)
     }
@@ -325,34 +332,6 @@ export function DesktopRuntimeOperatorPage({
               </DropdownMenu>
             </div>
           </div>
-          {error ? (
-            <Alert variant="destructive">
-              <AlertTriangle />
-              <AlertTitle>Runtime action failed</AlertTitle>
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          ) : null}
-          {notice ? (
-            <Alert>
-              <AlertDescription>{notice}</AlertDescription>
-            </Alert>
-          ) : null}
-          {target?.ownership_conflict ? (
-            <Alert variant="destructive">
-              <AlertDescription>
-                Runtime ownership conflict: managed actions are disabled for
-                this target.
-              </AlertDescription>
-            </Alert>
-          ) : null}
-          {target?.diagnostics.length ? (
-            <Alert variant="destructive">
-              <AlertTitle>Runtime diagnostics</AlertTitle>
-              <AlertDescription>
-                {target.diagnostics.map((item) => item.code).join(", ")}
-              </AlertDescription>
-            </Alert>
-          ) : null}
           <Separator className="my-3" />
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 space-y-0.5">

@@ -2,6 +2,11 @@ import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { describe, expect, it, vi } from "vitest"
+import { toast } from "sonner"
+
+vi.mock("sonner", () => ({
+  toast: { error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
+}))
 
 import type { ApprovalRequest } from "@/lib/api"
 import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
@@ -262,9 +267,10 @@ describe("Desktop Home command dashboard", () => {
     const readers = createReaders({ failing: true })
     render(<Fixture readers={readers} />)
     await waitFor(() =>
-      expect(
-        screen.getByText("Some operational data could not be loaded.")
-      ).toBeInTheDocument()
+      expect(toast.error).toHaveBeenCalledWith(
+        "Some operational data could not be loaded.",
+        expect.objectContaining({ id: "desktop-home-load-error" })
+      )
     )
     expect(
       screen.getByRole("button", { name: "Open active agents" })
@@ -290,8 +296,8 @@ describe("Desktop Home command dashboard", () => {
       />
     )
     expect(
-      await screen.findByText("Connect to a runtime to see current operations.")
-    ).toBeInTheDocument()
+      screen.queryByText("Connect to a runtime to see current operations.")
+    ).not.toBeInTheDocument()
     expect(readers.agents).not.toHaveBeenCalled()
     expect(readers.requests).not.toHaveBeenCalled()
     expect(readers.operator).not.toHaveBeenCalled()

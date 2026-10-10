@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
+import { toast } from "sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { DesktopOpenAIWorkspace } from "./openai-workspace"
 import {
@@ -15,6 +16,10 @@ import type {
   DesktopChatGPTStatus,
 } from "./native"
 import { projectOpenAIChildren } from "./openai-projection"
+
+vi.mock("sonner", () => ({
+  toast: { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
+}))
 
 vi.mock("./native", () => ({
   readDesktopOpenAIState: vi.fn(),
@@ -803,9 +808,11 @@ describe("Desktop native OpenAI child binding", () => {
         "run_login"
       )
     )
-    expect(
-      screen.getByText(/Complete sign-in in the primary Desktop WebView/)
-    ).toBeInTheDocument()
+    // Header and native WebView already communicate the sign-in state.
+    expect(toast.info).not.toHaveBeenCalledWith(
+      expect.stringMatching(/Complete sign-in in the primary Desktop WebView/),
+      expect.objectContaining({ id: "desktop-openai-sign-in" })
+    )
     state.surfaces = [
       {
         surface_id: "surface_login",

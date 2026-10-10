@@ -9,7 +9,6 @@ import {
   Sparkles,
 } from "lucide-react"
 
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { StateCut } from "@/components/keyframery/state-cut"
 import { Button } from "@/components/ui/button"
@@ -223,12 +222,14 @@ function ConnectionsSummary({
             ))}
           </ItemGroup>
         ) : (
-          <Alert>
-            <AlertDescription>
-              Connection summary is unavailable until runtime control is
-              connected.
-            </AlertDescription>
-          </Alert>
+          <Empty className="py-3">
+            <EmptyHeader>
+              <EmptyTitle>No connection data</EmptyTitle>
+              <EmptyDescription>
+                Service readiness will appear when a runtime is connected.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         )}
       </CardContent>
     </Card>

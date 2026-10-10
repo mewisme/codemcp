@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react"
 import { ShieldCheck } from "lucide-react"
-import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { ResponsiveDialog } from "@/components/display/responsive-dialog"
@@ -64,17 +63,7 @@ export function DesktopApprovalAttention({
             first.target_tool || "Tool",
             first.workspace_id || "Workspace"
           )
-          toast.warning("Control approval requested", {
-            description: first.title || first.target_tool,
-            duration: 10000,
-            action: {
-              label: "Review",
-              onClick: () => {
-                setOpen(false)
-                onReview(first)
-              },
-            },
-          })
+          // The foreground approval dialog already contains this request.
           setOpen(true)
         }
       } catch {

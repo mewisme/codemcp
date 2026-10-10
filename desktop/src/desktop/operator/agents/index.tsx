@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Bot, CircleX, RefreshCw, Search, Send } from "lucide-react"
 import { toast } from "sonner"
 
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -51,6 +50,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import type { DesktopAgentSnapshot } from "@/desktop/native"
 import { DesktopPageHeaderActions } from "../../page-header-actions"
+import { useStatusToast } from "../../use-status-toast"
 
 import {
   cancelOperatorAgent,
@@ -105,6 +105,11 @@ export function DesktopAgentsPage({
   const epoch = useRef(0)
 
   const active = Boolean(targetId && connected)
+
+  useStatusToast({
+    id: "desktop-agent-list-error",
+    message: error || externalError,
+  })
   const refresh = useCallback(
     async (current: number) => {
       if (!targetId || !connected || provided) return
@@ -297,18 +302,6 @@ export function DesktopAgentsPage({
           ))}
         </NativeSelect>
       </div>
-      {!active && !provided ? (
-        <Alert>
-          <AlertDescription>
-            Connect a runtime to inspect managed agents.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      {error || externalError ? (
-        <Alert variant="destructive">
-          <AlertDescription>{error || externalError}</AlertDescription>
-        </Alert>
-      ) : null}
       {(loading || externalLoading) && visible.length === 0 ? (
         <Skeleton className="h-28 w-full" />
       ) : null}

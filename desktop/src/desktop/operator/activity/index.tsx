@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { RefreshCw } from "lucide-react"
 import { useLocation, useNavigate } from "react-router-dom"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ActivityEventExplorer } from "./event-explorer"
 import { DesktopPageHeaderActions } from "../../page-header-actions"
+import { useStatusToast } from "../../use-status-toast"
 
 import type {
   DesktopConnectionSnapshot,
@@ -430,6 +430,26 @@ export function DesktopActivityPage({
   }
 
   const streams = operator?.streams ?? {}
+  const resyncStreams = Object.entries(streamTabs)
+    .filter(([, name]) => streams[name]?.resync_required)
+    .map(([tab]) => tab)
+    .join(", ")
+  useStatusToast({
+    id: "desktop-activity-query-error",
+    message: error ? `Cannot read logs: ${error}` : null,
+  })
+  useStatusToast({
+    id: "desktop-activity-gap",
+    message: gapNotice ? `Stream recovery: ${gapNotice}` : null,
+    level: "warning",
+  })
+  useStatusToast({
+    id: "desktop-activity-resync",
+    message: resyncStreams
+      ? `Stream resynchronization required (${resyncStreams}). Recent entries may be incomplete.`
+      : null,
+    level: "warning",
+  })
   // Match the TUI Runtime tab: tool.call.* belongs to the grouped Tool Calls
   // stream, not the general runtime journal view.
   const runtimeEvents = events.filter(
@@ -449,18 +469,6 @@ export function DesktopActivityPage({
           <RefreshCw />
         </Button>
       </DesktopPageHeaderActions>
-      {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Cannot read logs</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
-      {gapNotice ? (
-        <Alert variant="destructive">
-          <AlertTitle>Stream recovery</AlertTitle>
-          <AlertDescription>{gapNotice}</AlertDescription>
-        </Alert>
-      ) : null}
       <Tabs
         value={tab}
         onValueChange={(value) => changeTab(value as ActivityTab)}
@@ -500,14 +508,6 @@ export function DesktopActivityPage({
             value={name}
             className="flex min-w-0 flex-col gap-3"
           >
-            {streams[stream]?.resync_required ? (
-              <Alert>
-                <AlertDescription>
-                  Stream resynchronization is required. Recent entries may be
-                  incomplete.
-                </AlertDescription>
-              </Alert>
-            ) : null}
             <StreamItems
               stream={streams[stream]}
               streamName={stream}

@@ -1,15 +1,7 @@
 import { useState } from "react"
-import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  RotateCcw,
-  Save,
-  ShieldCheck,
-} from "lucide-react"
+import { Check, ChevronLeft, ChevronRight, RotateCcw, Save } from "lucide-react"
 
 import { CanonicalSettingInput } from "@/components/settings/canonical-setting-input"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -31,6 +23,7 @@ import {
 import type { SettingResult } from "@/lib/api"
 
 import { configGroup, settingsForStep } from "./model"
+import { useSetupErrorToast } from "./use-setup-error-toast"
 import type { OnboardingStepId } from "./types"
 
 export function ConfigScopeStep({
@@ -56,6 +49,7 @@ export function ConfigScopeStep({
   pendingSettings?: Record<string, { value: string; action: string }>
   deferred?: boolean
 }) {
+  useSetupErrorToast(`desktop-setup-config-${step}`, error)
   const scoped = settingsForStep(settings, step)
   const groups = Array.from(
     new Set(scoped.map((item) => configGroup(item.Spec.Key)))
@@ -80,11 +74,7 @@ export function ConfigScopeStep({
   }
 
   if (error) {
-    return (
-      <Alert variant="destructive">
-        <AlertDescription>{error}</AlertDescription>
-      </Alert>
-    )
+    return null
   }
 
   return (
@@ -156,11 +146,9 @@ export function ConfigScopeStep({
             ))}
           </ItemGroup>
         ) : (
-          <Alert>
-            <AlertDescription>
-              This canonical scope currently has no user-facing config keys.
-            </AlertDescription>
-          </Alert>
+          <p className="text-sm text-muted-foreground">
+            This canonical scope currently has no user-facing config keys.
+          </p>
         )}
       </CardContent>
     </Card>
@@ -236,15 +224,11 @@ function ConfigSettingEditor({
         ) : null}
 
         {dynamic ? (
-          <Alert>
-            <ShieldCheck />
-            <AlertDescription>
-              This template is managed per{" "}
-              {spec.Selector?.Resource || "resource"}. It is included in wizard
-              coverage now; concrete instances are edited from their resource
-              workflow after the resource exists.
-            </AlertDescription>
-          </Alert>
+          <p className="text-sm text-muted-foreground">
+            This template is managed per {spec.Selector?.Resource || "resource"}
+            . It is included in wizard coverage now; concrete instances are
+            edited from their resource workflow after the resource exists.
+          </p>
         ) : derived || !spec.Writable ? (
           <ReadOnlyValue item={item} />
         ) : (

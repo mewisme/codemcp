@@ -11,7 +11,6 @@ import {
 } from "lucide-react"
 
 import { useTheme } from "@/components/layout/theme-provider"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -58,6 +57,7 @@ import {
 import type { DesktopSetupClient } from "./client"
 import type { RuntimeTargetView } from "../native"
 import { DesktopAppIcon } from "../app-icon"
+import { useStatusToast } from "../use-status-toast"
 import { ConfigScopeStep } from "./config-scope"
 import { useDesktopSetupController } from "./controller"
 import {
@@ -70,6 +70,7 @@ import {
   stepIndex,
 } from "./model"
 import { SetupStepCard } from "./step-card"
+import { useSetupErrorToast } from "./use-setup-error-toast"
 import type { OnboardingStepId, SetupComponent } from "./types"
 
 const setupSidebarStyle = {
@@ -85,6 +86,7 @@ export function DesktopSetupWizard({
   onComplete: () => void
 }) {
   const setup = useDesktopSetupController(client, true)
+  useSetupErrorToast("desktop-setup-wizard-error", setup.error)
   const current = setup.onboarding.last_step
   const currentIndex = Math.max(0, stepIndex(current))
   const currentMeta = onboardingSteps[currentIndex] ?? onboardingSteps[0]
@@ -238,12 +240,6 @@ export function DesktopSetupWizard({
               </p>
             </div>
 
-            {setup.error ? (
-              <Alert variant="destructive">
-                <AlertDescription>{setup.error}</AlertDescription>
-              </Alert>
-            ) : null}
-
             {current === "welcome" ? (
               <WelcomeStep
                 busy={Boolean(setup.busy)}
@@ -272,12 +268,10 @@ export function DesktopSetupWizard({
                 ) : (
                   <MissingInventory />
                 )}
-                <Alert>
-                  <AlertDescription>
-                    Runtime installation and configuration changes are only
-                    applied after you review the setup and select Apply setup.
-                  </AlertDescription>
-                </Alert>
+                <p className="text-sm text-muted-foreground">
+                  Runtime installation and configuration changes are applied
+                  only after you review the setup and select Apply setup.
+                </p>
                 <ConfigScopeStep
                   step="runtime"
                   settings={setup.settings}
@@ -484,6 +478,56 @@ function WelcomeStep({
 }) {
   const selectedTarget = targets.find((target) => target.target_id === selected)
   const targetBlocked = selectedTarget && !canReviewRuntimeSetup(selectedTarget)
+  const blockedMessage =
+    targetBlocked && selectedTarget
+      ? [
+          selectedTarget.ownership_conflict
+            ? "This runtime is owned by a different process. Resolve the ownership conflict before continuing."
+            : selectedTarget.state === "unavailable"
+              ? "The runtime was detected but its health could not be verified. Refresh targets after resolving the reported diagnostics."
+              : selectedTarget.state === "incompatible"
+                ? "The runtime uses an incompatible Desktop protocol. Update it before continuing."
+                : "The runtime is changing state. Wait until it is stopped or ready, then refresh targets.",
+          selectedTarget.diagnostics.length
+            ? `Diagnostics: ${selectedTarget.diagnostics.map((item) => item.code).join(", ")}.`
+            : "",
+          selectedTarget.diagnostics.some((item) =>
+            [
+              "stale_endpoint_discovery",
+              "invalid_endpoint_discovery",
+              "endpoint_target_mismatch",
+              "endpoint_run_mismatch",
+              "endpoint_pid_mismatch",
+              "endpoint_runtime_mismatch",
+            ].includes(item.code)
+          )
+            ? "The Desktop endpoint metadata does not match the running CodeMCP process. Restart the managed runtime in the selected WSL distribution, then refresh targets."
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : null
+  useStatusToast({
+    id: "desktop-setup-blocked-target",
+    message: blockedMessage,
+    action: { label: "Refresh targets", onClick: onRefresh },
+  })
+  useStatusToast({
+    id: "desktop-setup-no-runtime-targets",
+    level: "warning",
+    message:
+      !busy && !targets.length
+        ? "No runtime target is discoverable yet. Make CodeMCP available on this host, then refresh targets. For WSL, verify the installed CLI is available."
+        : null,
+    action: { label: "Refresh targets", onClick: onRefresh },
+  })
+  useStatusToast({
+    id: "desktop-setup-discovery-issues",
+    level: "warning",
+    message: issues.length
+      ? `Target discovery diagnostics: ${issues.join(", ")}.`
+      : null,
+  })
   return (
     <div className="flex flex-col gap-4">
       <Card size="sm">
@@ -527,55 +571,6 @@ function WelcomeStep({
               state.
             </FieldDescription>
           </Field>
-          {targetBlocked ? (
-            <Alert variant="destructive" className="mt-4">
-              <AlertDescription>
-                {selectedTarget.ownership_conflict
-                  ? "This runtime is owned by a different process. Resolve the ownership conflict before continuing."
-                  : selectedTarget.state === "unavailable"
-                    ? "The runtime was detected but its health could not be verified. Refresh targets after resolving the reported diagnostics."
-                    : selectedTarget.state === "incompatible"
-                      ? "The runtime uses an incompatible Desktop protocol. Update it before continuing."
-                      : "The runtime is changing state. Wait until it is stopped or ready, then refresh targets."}
-                {selectedTarget.diagnostics.length > 0
-                  ? " Diagnostics: " +
-                    selectedTarget.diagnostics
-                      .map((item) => item.code)
-                      .join(", ") +
-                    "."
-                  : ""}
-                {selectedTarget.diagnostics.some((item) =>
-                  [
-                    "stale_endpoint_discovery",
-                    "invalid_endpoint_discovery",
-                    "endpoint_target_mismatch",
-                    "endpoint_run_mismatch",
-                    "endpoint_pid_mismatch",
-                    "endpoint_runtime_mismatch",
-                  ].includes(item.code)
-                )
-                  ? " The Desktop endpoint metadata does not match the running CodeMCP process. Restart the managed runtime in the selected WSL distribution using the current source, then refresh targets."
-                  : ""}
-              </AlertDescription>
-            </Alert>
-          ) : null}
-          {!targets.length ? (
-            <Alert className="mt-4">
-              <AlertDescription>
-                No runtime target is discoverable yet. Make the CodeMCP runtime
-                available on this host, then refresh targets. For WSL, verify
-                that the installed CodeMCP CLI is available to the selected
-                distribution.
-              </AlertDescription>
-            </Alert>
-          ) : null}
-          {issues.length > 0 ? (
-            <Alert className="mt-4">
-              <AlertDescription>
-                Target discovery diagnostics: {issues.join(", ")}.
-              </AlertDescription>
-            </Alert>
-          ) : null}
         </CardContent>
       </Card>
       <div className="grid gap-3 sm:grid-cols-3" aria-label="How setup works">
@@ -759,6 +754,15 @@ function FinishStep({
     existing: boolean
   }>
 }) {
+  useStatusToast({
+    id: "desktop-setup-finish-readiness",
+    level: ready ? "success" : "error",
+    duration: ready ? 4500 : Infinity,
+    represented: ready,
+    message: ready
+      ? "Required setup currently reports ready."
+      : "Required setup is not healthy. Return to the preceding steps and retry Apply setup.",
+  })
   return (
     <Card>
       <CardHeader>
@@ -769,13 +773,6 @@ function FinishStep({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <Alert variant={ready ? "default" : "destructive"}>
-          <AlertDescription>
-            {ready
-              ? "Required setup currently reports ready."
-              : "Required setup is not healthy. Return to the preceding steps and retry Apply setup."}
-          </AlertDescription>
-        </Alert>
         <ItemGroup className="gap-2">
           {requiredSteps.map((step) => (
             <Item key={step.id} variant="muted">
@@ -808,13 +805,11 @@ function Summary({ label, value }: { label: string; value: string }) {
 }
 
 function MissingInventory() {
-  return (
-    <Alert variant="destructive">
-      <AlertDescription>
-        Required runtime setup inventory is unavailable for this target.
-      </AlertDescription>
-    </Alert>
-  )
+  useStatusToast({
+    id: "desktop-setup-missing-inventory",
+    message: "Required runtime setup inventory is unavailable for this target.",
+  })
+  return null
 }
 
 function isSkippablePresentationStep(step: OnboardingStepId) {

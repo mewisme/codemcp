@@ -16,7 +16,6 @@ import {
   X,
 } from "lucide-react"
 
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -65,6 +64,7 @@ import {
 } from "./openai-projection"
 import type { DesktopShellPhase } from "./runtime-shell"
 import { DesktopPageHeaderActions } from "./page-header-actions"
+import { useStatusToast } from "./use-status-toast"
 
 // Closing a tab only dismisses presentation history. Transitional states
 // are not terminal and must not expose a misleading Close action.
@@ -354,6 +354,34 @@ function TargetOpenAIWorkspace({
   const tabIncarnationRef = useRef("")
   const loginInFlight = useRef(false)
   const autoRestoreAttempted = useRef("")
+
+  useStatusToast({
+    id: "desktop-openai-sign-in",
+    level: "info",
+    represented: Boolean(signingIn || chatGPTStatus?.desktop_primary_attached),
+    message:
+      connected &&
+      (signingIn ||
+        (chatGPTStatus?.desktop_primary_attached &&
+          !chatGPTStatus.desktop_profile_ready))
+        ? "Complete sign-in in the primary Desktop WebView if prompted. The verified profile is saved automatically."
+        : null,
+  })
+  useStatusToast({
+    id: "desktop-openai-status-error",
+    message: connected ? statusError : null,
+  })
+  useStatusToast({
+    id: "desktop-openai-state",
+    level: actionError || error ? "error" : "info",
+    message:
+      connected &&
+      (actionError ||
+        error ||
+        (data &&
+          !data.synchronized &&
+          "Synchronizing native managed-agent state with the active runtime.")),
+  })
 
   useEffect(() => {
     if (!connected || !targetId) return
@@ -754,49 +782,6 @@ function TargetOpenAIWorkspace({
         </DropdownMenu>
       </DesktopPageHeaderActions>
 
-      {!connected && (
-        <Alert>
-          <AlertDescription>
-            Native surfaces unavailable while runtime is {phase}.
-          </AlertDescription>
-        </Alert>
-      )}
-      {connected &&
-        (signingIn ||
-          (chatGPTStatus?.desktop_primary_attached &&
-            !chatGPTStatus.desktop_profile_ready)) && (
-          <Alert>
-            <AlertDescription>
-              Complete sign-in in the primary Desktop WebView if prompted.
-              CodeMCP checks the ChatGPT session automatically and saves the
-              verified profile when authentication succeeds.
-            </AlertDescription>
-          </Alert>
-        )}
-      {connected && chatGPTStatus && !chatGPTStatus.desktop_host_available && (
-        <Alert>
-          <AlertDescription>
-            A Desktop ChatGPT WebView host is not connected to this runtime.
-            Attach the Windows Desktop client to the selected runtime to sign in
-            here.
-          </AlertDescription>
-        </Alert>
-      )}
-      {connected && statusError && (
-        <Alert variant="destructive">
-          <AlertDescription>{statusError}</AlertDescription>
-        </Alert>
-      )}
-      {(error || actionError || (data && !data.synchronized)) && (
-        <Alert variant={error || actionError ? "destructive" : "default"}>
-          <AlertDescription>
-            {actionError ||
-              error ||
-              "Synchronizing native managed-agent state with the active runtime."}
-          </AlertDescription>
-        </Alert>
-      )}
-
       <div className="flex min-h-0 flex-1 flex-col">
         {fanoutVisible ? (
           <ResizablePanelGroup
@@ -837,13 +822,17 @@ function TargetOpenAIWorkspace({
                   resizePreview={resizePhase !== "idle"}
                   onNativeReady={nativeSurfaceReady}
                   emptyDescription={
-                    chatGPTStatus?.desktop_host_available
-                      ? chatGPTStatus.desktop_profile_ready
-                        ? chatGPTStatus.desktop_primary_attached
-                          ? "Connecting the authenticated Desktop WebView to this workspace."
-                          : "Select Reopen ChatGPT above to restore the authenticated Desktop session."
-                        : "Select Sign in to ChatGPT above to open this WebView and log in using its private Desktop profile."
-                      : undefined
+                    connected &&
+                    chatGPTStatus &&
+                    !chatGPTStatus.desktop_host_available
+                      ? "No Desktop ChatGPT WebView host is attached to this runtime. Connect a supported Desktop client to sign in here."
+                      : chatGPTStatus?.desktop_host_available
+                        ? chatGPTStatus.desktop_profile_ready
+                          ? chatGPTStatus.desktop_primary_attached
+                            ? "Connecting the authenticated Desktop WebView to this workspace."
+                            : "Select Reopen ChatGPT above to restore the authenticated Desktop session."
+                          : "Select Sign in to ChatGPT above to open this WebView and log in using its private Desktop profile."
+                        : undefined
                   }
                 />
               </div>
@@ -1049,13 +1038,17 @@ function TargetOpenAIWorkspace({
               revealNonce={primaryRevealNonce}
               obscured={obscured || menuOccluded}
               emptyDescription={
-                chatGPTStatus?.desktop_host_available
-                  ? chatGPTStatus.desktop_profile_ready
-                    ? chatGPTStatus.desktop_primary_attached
-                      ? "Connecting the authenticated Desktop WebView to this workspace."
-                      : "Select Reopen ChatGPT above to restore the authenticated Desktop session."
-                    : "Select Sign in to ChatGPT above to open this WebView and log in using its private Desktop profile."
-                  : undefined
+                connected &&
+                chatGPTStatus &&
+                !chatGPTStatus.desktop_host_available
+                  ? "No Desktop ChatGPT WebView host is attached to this runtime. Connect a supported Desktop client to sign in here."
+                  : chatGPTStatus?.desktop_host_available
+                    ? chatGPTStatus.desktop_profile_ready
+                      ? chatGPTStatus.desktop_primary_attached
+                        ? "Connecting the authenticated Desktop WebView to this workspace."
+                        : "Select Reopen ChatGPT above to restore the authenticated Desktop session."
+                      : "Select Sign in to ChatGPT above to open this WebView and log in using its private Desktop profile."
+                    : undefined
               }
             />
           </div>

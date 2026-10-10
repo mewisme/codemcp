@@ -1,4 +1,6 @@
+import { useEffect } from "react"
 import { useNavigate } from "react-router-dom"
+import { toast } from "sonner"
 import {
   Activity,
   ArrowRight,
@@ -6,11 +8,9 @@ import {
   CircleAlert,
   CircleCheck,
   FolderKanban,
-  ServerCog,
   ShieldCheck,
 } from "lucide-react"
 
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -161,7 +161,6 @@ function ServiceFootnote({
 
 export function DesktopHomeDashboard({
   phase,
-  activeTarget,
   workspaces,
   status,
   overviewLoading,
@@ -195,14 +194,36 @@ export function DesktopHomeDashboard({
       ].filter(Boolean)
     : []
   const hasIssues =
-    !connected ||
-    activeTarget?.degraded ||
-    (status !== null && !status.runtime_running) ||
     unavailable.length > 0 ||
     serviceIssues.length > 0 ||
-    Boolean(overviewError || insights.error) ||
     pendingRequests.length > 0
   const importantWorkspaces = [...unavailable, ...available].slice(0, 4)
+  const loadError = overviewError || insights.error
+  const runtimeStopped = connected && status !== null && !status.runtime_running
+
+  useEffect(() => {
+    if (loadError) toast.error(loadError, { id: "desktop-home-load-error" })
+    else toast.dismiss("desktop-home-load-error")
+    return () => {
+      toast.dismiss("desktop-home-load-error")
+    }
+  }, [loadError])
+
+  useEffect(() => {
+    if (runtimeStopped) {
+      toast.warning("The selected runtime reports not running.", {
+        id: "desktop-home-runtime-stopped",
+        duration: Infinity,
+        action: {
+          label: "Open runtime",
+          onClick: () => navigate("/runtime"),
+        },
+      })
+    } else toast.dismiss("desktop-home-runtime-stopped")
+    return () => {
+      toast.dismiss("desktop-home-runtime-stopped")
+    }
+  }, [runtimeStopped, navigate])
 
   return (
     <section
@@ -267,28 +288,6 @@ export function DesktopHomeDashboard({
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-2">
-                {(!connected ||
-                  activeTarget?.degraded ||
-                  (status && !status.runtime_running)) && (
-                  <Alert>
-                    <ServerCog />
-                    <AlertDescription>
-                      {activeTarget?.degraded
-                        ? "The selected runtime is degraded."
-                        : !connected
-                          ? "Connect to a runtime to see current operations."
-                          : "The selected runtime reports not running."}
-                      <Button
-                        variant="link"
-                        size="sm"
-                        className="ml-1 h-auto p-0"
-                        onClick={() => navigate("/runtime")}
-                      >
-                        Open runtime
-                      </Button>
-                    </AlertDescription>
-                  </Alert>
-                )}
                 {unavailable.length > 0 && (
                   <Item size="sm" variant="muted" asChild>
                     <button
@@ -374,13 +373,6 @@ export function DesktopHomeDashboard({
                   >
                     Review all {pendingRequests.length} approvals
                   </Button>
-                )}
-                {(overviewError || insights.error) && (
-                  <Alert variant="destructive">
-                    <AlertDescription>
-                      {overviewError || insights.error}
-                    </AlertDescription>
-                  </Alert>
                 )}
               </CardContent>
             </Card>

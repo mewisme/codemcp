@@ -1,6 +1,5 @@
 import { RefreshCw } from "lucide-react"
 
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -31,6 +30,8 @@ import {
   requiredSetupReady,
 } from "./model"
 import { SetupStepCard } from "./step-card"
+import { useSetupErrorToast } from "./use-setup-error-toast"
+import { useStatusToast } from "../use-status-toast"
 
 export function DesktopSetupDashboard({
   client,
@@ -40,6 +41,16 @@ export function DesktopSetupDashboard({
   compact?: boolean
 }) {
   const setup = useDesktopSetupController(client)
+  useSetupErrorToast("desktop-setup-dashboard-error", setup.error)
+  useStatusToast({
+    id: "desktop-setup-dashboard-no-targets",
+    level: "warning",
+    message:
+      !setup.loading && !setup.inventory && !setup.targets.length
+        ? "No runtime target is currently discoverable. Install or expose the CodeMCP runtime binary for this host, then refresh."
+        : null,
+    action: { label: "Refresh targets", onClick: () => void setup.refresh() },
+  })
   const target = setup.targets.find(
     (item) => item.target_id === setup.onboarding.selected_target_id
   )
@@ -62,12 +73,6 @@ export function DesktopSetupDashboard({
     <section
       className={compact ? "flex flex-col gap-4" : "flex w-full flex-col gap-5"}
     >
-      {setup.error ? (
-        <Alert variant="destructive">
-          <AlertDescription>{setup.error}</AlertDescription>
-        </Alert>
-      ) : null}
-
       <Card size="sm">
         <CardHeader className="pb-2">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -165,15 +170,6 @@ export function DesktopSetupDashboard({
           ))}
         </div>
       </div>
-
-      {!setup.inventory && setup.targets.length === 0 ? (
-        <Alert>
-          <AlertDescription>
-            No runtime target is currently discoverable. Install or expose the
-            CodeMCP runtime binary for this host, then refresh.
-          </AlertDescription>
-        </Alert>
-      ) : null}
 
       <Separator />
 
