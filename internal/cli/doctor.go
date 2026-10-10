@@ -85,7 +85,7 @@ func doctorCommand() *cobra.Command {
 		},
 	}
 	addJSONResultFlag(cmd, &outputJSON)
-	cmd.Flags().BoolVar(&cleanupServices, "cleanup-services", false, "Inspect broken CodeMCP systemd user-service definitions (dry run)")
+	cmd.Flags().BoolVar(&cleanupServices, "cleanup-services", false, "Inspect broken CodeMCP managed user-service definitions (dry run)")
 	cmd.Flags().BoolVar(&apply, "apply", false, "Remove one verified broken service (requires --service-id)")
 	cmd.Flags().StringVar(&serviceID, "service-id", "", "Inspect or remove one managed user-service ID")
 	return cmd

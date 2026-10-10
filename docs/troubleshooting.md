@@ -11,15 +11,16 @@ cm tunnel status
 cm logs -f
 ```
 
-## Broken historical systemd service keeps restarting
+## Broken historical managed service keeps restarting
 
-An old user-service definition may still reference an executable that was
-removed by a later installation or a Go development rebuild. `cm restart`
+An old user-service definition may still reference an executable or launcher
+removed by a later installation or a development rebuild. `cm restart`
 and `cm down` operate on the **current** configuration root; neither removes
 service definitions owned by another historical root.
 
-On Linux, preview only CodeMCP-owned user-service definitions whose executable
-is missing/unusable or reported by systemd as `203/EXEC`:
+On Linux, macOS, and Windows, preview verified CodeMCP-managed per-user service
+definitions with an unusable executable or launcher. Linux also recognizes
+systemd `203/EXEC` failures:
 
 ```bash
 cm doctor --cleanup-services
@@ -33,12 +34,11 @@ cm doctor --cleanup-services --service-id chatgpt-mcp-user-aa20d6b03be1 --apply
 ```
 
 The preview is read-only. Cleanup requires an explicit service ID, verifies
-its embedded config-root hash and managed startup command, and rechecks that
-the service has no live process before disabling and removing its user unit. Active,
-unverified, and current-runtime services are never automatically deleted;
-configurations, logs, and healthy services are preserved. macOS launchd,
-Windows Scheduled Tasks, and system-scope services are not yet supported by
-this cleanup command.
+its embedded config-root hash and managed startup command, and rechecks the
+native service manager's inactive state before removing the user unit or
+scheduled task. Active, unverified, and current-runtime services are never
+automatically deleted; configurations, logs, and healthy services are preserved.
+System-scope services are not included in this cleanup operation.
 
 ## Tunnel enabled but not connected
 

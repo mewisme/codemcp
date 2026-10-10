@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin && !windows
 
 package service
 
@@ -8,5 +8,5 @@ import (
 )
 
 func cleanupBrokenServiceDefinitions(context.Context, ServiceCleanupOptions) ([]BrokenServiceDefinition, error) {
-	return nil, errors.New("managed service definition cleanup currently supports Linux systemd user services only")
+	return nil, errors.New("managed service definition cleanup is not supported on this operating system")
 }
