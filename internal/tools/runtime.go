@@ -63,6 +63,7 @@ type Runtime struct {
 	Semantic             *semantic.Manager
 	semanticApproval     semanticApprovalSlot
 	protocolFeatures     protocolFeatureSlot
+	browserScreenshots   browserScreenshotSlot
 	sessionMu            sync.Mutex
 	configReadMu         sync.RWMutex
 	configReads          ConfigReadProvider
@@ -178,6 +179,7 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 		environment = environments[0]
 	}
 	registerCoreWithManagersAndBroker(registry, workspaces, checkpoints, environment, shell, processes, backgroundDeliveries, codeGraphProjectContextProviders(runtime))
+	RegisterScreenshotTools(registry, runtime)
 	RegisterTempDirectoryTools(registry, runtime.TempDirectories)
 	RegisterInstructionAuthoringTools(registry, runtime)
 	RegisterPlanAuthoringTool(registry, runtime)
@@ -633,6 +635,10 @@ func (r *Runtime) nextCallID() string {
 }
 
 func observedResult(name string, result Result) any {
+	if name == "screenshot" {
+		// Screen pixels must never enter the activity journal or tool-call logs.
+		return map[string]any{"result_type": result.ResultType, "is_error": result.IsError, "content_blocks": len(result.Content)}
+	}
 	if name != "run_command" {
 		return result
 	}

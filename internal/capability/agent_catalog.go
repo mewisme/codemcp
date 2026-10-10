@@ -80,9 +80,11 @@ const (
 	AgentConfigGet                  ID = "agent.config.get"
 	AgentConfigSet                  ID = "agent.config.set"
 	CLICommandResolve               ID = "cli.command.resolve"
+	ScreenshotCapture               ID = "screenshot.capture"
 )
 
 var mcpToolBindings = map[ID][]string{
+	ScreenshotCapture:               {"screenshot"},
 	CLICommandResolve:               {"cli_command_resolve"},
 	AgentComplete:                   {"agent_complete"},
 	AgentClaim:                      {"agent_claim"},
@@ -175,6 +177,7 @@ var plannedMCPToolBindings = map[ID][]string{}
 
 func agentOnlySpecs() []Spec {
 	return []Spec{
+		agentScreenshotSpec(),
 		agentQuerySpec(CLICommandResolve, false),
 		agentMutationSpec(AgentComplete, RiskState, false),
 		agentMutationSpec(AgentClaim, RiskSensitive, false),
@@ -255,6 +258,12 @@ func agentOnlySpecs() []Spec {
 		agentQuerySpec(AgentConfigGet, false),
 		agentConfigMutationSpec(AgentConfigSet),
 	}
+}
+
+func agentScreenshotSpec() Spec {
+	spec := agentMutationSpec(ScreenshotCapture, RiskSensitive, true)
+	spec.Confirmation = ConfirmationPolicy{Mode: ConfirmationRequired, ControlApproval: true}
+	return spec
 }
 
 func agentQuerySpec(id ID, openWorld bool) Spec {

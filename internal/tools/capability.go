@@ -10,6 +10,7 @@ const (
 	CapabilityDomainAgents       = "agents"
 	CapabilityDomainCodeGraph    = "codegraph"
 	CapabilityDomainCLI          = "cli"
+	CapabilityDomainCapture      = "capture"
 	CapabilityDomainConfig       = "config"
 	CapabilityDomainContext      = "context"
 	CapabilityDomainFilesystem   = "filesystem"

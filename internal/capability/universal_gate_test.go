@@ -15,10 +15,10 @@ import (
 	"testing"
 )
 
-// Reconciled after Desktop setup/catalog/dispatch and workspace-clean
-// application exports were added through their canonical capability owners.
-const applicationExportFingerprint = "b092bdec7aafa3a33c43ae784bc47bcc" +
-	"482a4eee00daa22a10ed13d5ad72c182"
+// Reconciled after the screenshot.capture capability gained bounded,
+// owner-scoped Chromium screenshot provider and lease accessors.
+const applicationExportFingerprint = "4ff6e540c599ec378e37c707e4038db" +
+	"7dcdb167ebc7bff0d8cd59dd1491dfb00"
 
 func TestUniversalOperationAndSurfaceGate(t *testing.T) {
 	operations := All()

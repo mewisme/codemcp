@@ -208,6 +208,7 @@ func TestFirstPartyApprovableToolsAdvertiseInlineApproval(t *testing.T) {
 		"git_restore":   true,
 		"rewind":        true,
 		"run_command":   true,
+		"screenshot":    true,
 		"start_process": true,
 	}
 	got := map[string]bool{}

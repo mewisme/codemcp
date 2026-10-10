@@ -26,6 +26,7 @@ const (
 	MutationOwnerFilesystem              MutationOwner = "tools.filesystem"
 	MutationOwnerGit                     MutationOwner = "tools.git"
 	MutationOwnerShell                   MutationOwner = "runtime.shell"
+	MutationOwnerScreenshot              MutationOwner = "runtime.screenshot"
 	MutationOwnerProcess                 MutationOwner = "runtime.process"
 	MutationOwnerJSRuntime               MutationOwner = "jsruntime"
 	MutationOwnerInstructionAuthoring    MutationOwner = "instruction-authoring"
@@ -123,6 +124,7 @@ func buildMutationOwners() map[ID]MutationOwner {
 	)
 	add(MutationOwnerGit, GitAdd, GitCommit, GitCheckout, GitReset, GitRestore, GitStash, GitPull, GitPush)
 	add(MutationOwnerShell, ShellReset, ShellRun)
+	add(MutationOwnerScreenshot, ScreenshotCapture)
 	add(MutationOwnerProcess, ProcessStart, ProcessStop, ProcessClearFinished)
 	add(MutationOwnerJSRuntime, NodeREPL)
 	add(MutationOwnerInstructionAuthoring, InstructionRuleCreate, InstructionSkillCreate)
