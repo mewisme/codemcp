@@ -12,6 +12,7 @@ import (
 
 const (
 	ProviderDesktop  = "desktop"
+	ProviderShell    = "shell"
 	ProviderTelegram = "telegram"
 )
 

@@ -311,28 +311,28 @@ func normalizeSettingSpec(spec FieldSpec) FieldSpec {
 	case "notifications.approval.resolved":
 		spec.ApplicationOwner = "notifications.approval"
 		spec.ScopedCommands = []string{"notification approval resolved enable", "notification approval resolved disable"}
-	case "notifications.approval.desktop_enabled":
+	case "notifications.approval.shell":
 		spec.ApplicationOwner = "notifications.approval"
-		spec.ScopedCommands = []string{"notification desktop enable", "notification desktop disable"}
-	case "notifications.approval.telegram_enabled":
+		spec.ScopedCommands = []string{"notification shell enable", "notification shell disable"}
+	case "notifications.approval.telegram":
 		spec.ApplicationOwner = "notifications.approval"
 		spec.ScopedCommands = []string{"notification telegram enable", "notification telegram disable"}
 	case "notifications.completion.enabled":
 		spec.ApplicationOwner = "notifications.completion"
 		spec.ScopedCommands = []string{"notification completion enable", "notification completion disable"}
-	case "notifications.completion.desktop_enabled":
+	case "notifications.completion.shell":
 		spec.ApplicationOwner = "notifications.completion"
-		spec.ScopedCommands = []string{"notification completion desktop enable", "notification completion desktop disable"}
-	case "notifications.completion.telegram_enabled":
+		spec.ScopedCommands = []string{"notification completion shell enable", "notification completion shell disable"}
+	case "notifications.completion.telegram":
 		spec.ApplicationOwner = "notifications.completion"
 		spec.ScopedCommands = []string{"notification completion telegram enable", "notification completion telegram disable"}
 	case "notifications.background_job.enabled":
 		spec.ApplicationOwner = "notifications.background_job"
 		spec.ScopedExemption = "generic config set is the canonical operator facade for background-job notification policy"
-	case "notifications.background_job.desktop_enabled":
+	case "notifications.background_job.shell":
 		spec.ApplicationOwner = "notifications.background_job"
 		spec.ScopedExemption = "generic config set is the canonical operator facade for background-job notification policy"
-	case "notifications.background_job.telegram_enabled":
+	case "notifications.background_job.telegram":
 		spec.ApplicationOwner = "notifications.background_job"
 		spec.ScopedExemption = "generic config set is the canonical operator facade for background-job notification policy"
 	case "integrations.ponytail.active":

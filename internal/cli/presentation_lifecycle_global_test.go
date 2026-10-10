@@ -38,7 +38,7 @@ func TestPresentationFamilyRepresentativesCoverTopLevelCommands(t *testing.T) {
 		"logs":         "logs path",
 		"mcp":          "mcp stdio",
 		"network":      "network interfaces",
-		"notification": "notification desktop disable",
+		"notification": "notification shell disable",
 		"permissions":  "permissions allow dir add",
 		"prompt":       "prompt list",
 		"process":      "process list",

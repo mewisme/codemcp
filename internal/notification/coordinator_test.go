@@ -390,7 +390,6 @@ func TestCoordinatorDiagnosticsDistinguishDisconnectedFromUnavailableAndFailure(
 func TestLauncherProviderCannotBypassManagedChildNotificationSuppression(t *testing.T) {
 	launcher := &fakeLauncherNotifier{available: true}
 	provider := NewDesktopProviderWithLauncher(launcher)
-	provider.goos = "plan9"
 	coordinator := NewCoordinator(CoordinatorOptions{Attempts: 1})
 	coordinator.Register(provider)
 	defer coordinator.Stop()
@@ -404,6 +403,61 @@ func TestLauncherProviderCannotBypassManagedChildNotificationSuppression(t *test
 	time.Sleep(20 * time.Millisecond)
 	if len(launcher.messages) != 0 || len(coordinator.Diagnostics()) != 0 {
 		t.Fatalf("suppressed child event reached launcher: messages=%#v diagnostics=%#v", launcher.messages, coordinator.Diagnostics())
+	}
+}
+
+func TestShellAndDesktopNotificationPoliciesAreIndependent(t *testing.T) {
+	launcher := &fakeLauncherNotifier{available: true}
+	shell := NewShellProvider()
+	shell.goos, shell.wsl = "linux", false
+	shell.lookPath = func(string) (string, error) { return "/usr/bin/notify-send", nil }
+	shellCalls := 0
+	shell.run = func(context.Context, string, ...string) error {
+		shellCalls++
+		return nil
+	}
+	coordinator := NewCoordinator(CoordinatorOptions{Attempts: 1})
+	coordinator.Register(NewDesktopProviderWithLauncher(launcher))
+	coordinator.Register(shell)
+	defer coordinator.Stop()
+	message := Message{Kind: KindApprovalPending, Title: "Approval", Body: "Review"}
+
+	// When both independent clients opt in, both receive the event.
+	if err := coordinator.Dispatch(t.Context(), message, map[string]bool{ProviderDesktop: true, ProviderShell: true}); err != nil {
+		t.Fatal(err)
+	}
+	coordinator.wg.Wait()
+	if len(launcher.messages) != 1 || shellCalls != 1 {
+		t.Fatalf("both enabled: launcher=%d shell=%d", len(launcher.messages), shellCalls)
+	}
+	// Disabling shell must never send a native shell command or affect Desktop.
+	if err := coordinator.Dispatch(t.Context(), message, map[string]bool{ProviderDesktop: true, ProviderShell: false}); err != nil {
+		t.Fatal(err)
+	}
+	coordinator.wg.Wait()
+	if len(launcher.messages) != 2 || shellCalls != 1 {
+		t.Fatalf("shell disabled: launcher=%d shell=%d", len(launcher.messages), shellCalls)
+	}
+	// Desktop disconnects and preferences must not suppress shell.
+	launcher.available = false
+	if err := coordinator.Dispatch(t.Context(), message, map[string]bool{ProviderDesktop: false, ProviderShell: true}); err != nil {
+		t.Fatal(err)
+	}
+	coordinator.wg.Wait()
+	if len(launcher.messages) != 2 || shellCalls != 2 {
+		t.Fatalf("desktop disabled: launcher=%d shell=%d", len(launcher.messages), shellCalls)
+	}
+	if err := coordinator.Dispatch(t.Context(), message, map[string]bool{ProviderDesktop: false, ProviderShell: false}); err != nil {
+		t.Fatal(err)
+	}
+	coordinator.wg.Wait()
+	if len(launcher.messages) != 2 || shellCalls != 2 {
+		t.Fatalf("both disabled: launcher=%d shell=%d", len(launcher.messages), shellCalls)
+	}
+	for _, status := range coordinator.Status(map[string]bool{ProviderDesktop: false, ProviderShell: true}).Providers {
+		if status.Provider == ProviderShell && (!status.Enabled || !status.Available || status.Health != ProviderHealthHealthy) {
+			t.Fatalf("shell status=%#v", status)
+		}
 	}
 }
 

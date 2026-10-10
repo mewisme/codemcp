@@ -68,7 +68,7 @@ var defaultOnCapabilityContracts = []DefaultOnCapabilityContract{
 		ExplicitDisableBehavior:     "suppress approval notification delivery without hiding approval review state",
 	},
 	{
-		Key: "notifications.approval.telegram_enabled", FreshDefault: true,
+		Key: "notifications.approval.telegram", FreshDefault: true,
 		Prerequisite:                "available authorized Telegram notification transport",
 		ConfiguredState:             "Telegram approval delivery is enabled",
 		EffectiveState:              "approval notifications can be delivered through Telegram",
@@ -84,7 +84,7 @@ var defaultOnCapabilityContracts = []DefaultOnCapabilityContract{
 		ExplicitDisableBehavior:     "suppress completion notification delivery without changing completion records",
 	},
 	{
-		Key: "notifications.completion.telegram_enabled", FreshDefault: true,
+		Key: "notifications.completion.telegram", FreshDefault: true,
 		Prerequisite:                "available authorized Telegram notification transport",
 		ConfiguredState:             "Telegram completion delivery is enabled",
 		EffectiveState:              "completion notifications can be delivered through Telegram",

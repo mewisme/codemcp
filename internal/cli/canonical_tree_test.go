@@ -194,18 +194,18 @@ notification approval resolved disable | operation:config.set:accepted-path
 notification approval resolved enable | operation:config.set:accepted-path
 notification approval resolved | namespace
 notification approval | namespace
-notification completion desktop disable | operation:config.set:accepted-path
-notification completion desktop enable | operation:config.set:accepted-path
-notification completion desktop | namespace
 notification completion disable | operation:config.set:accepted-path
 notification completion enable | operation:config.set:accepted-path
+notification completion shell disable | operation:config.set:accepted-path
+notification completion shell enable | operation:config.set:accepted-path
+notification completion shell | namespace
 notification completion telegram disable | operation:config.set:accepted-path
 notification completion telegram enable | operation:config.set:accepted-path
 notification completion telegram | namespace
 notification completion | namespace
-notification desktop disable | operation:config.set:accepted-path
-notification desktop enable | operation:config.set:accepted-path
-notification desktop | namespace
+notification shell disable | operation:config.set:accepted-path
+notification shell enable | operation:config.set:accepted-path
+notification shell | namespace
 notification status | operation:notification.status
 notification telegram disable | operation:config.set:accepted-path
 notification telegram enable | operation:config.set:accepted-path

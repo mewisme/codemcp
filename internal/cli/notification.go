@@ -8,8 +8,8 @@ func notificationSettingsCommand() *cobra.Command {
 		notificationStatusCommand(),
 		notificationApprovalCommand(),
 		notificationCompletionCommand(),
-		notificationProviderCommand("desktop", "notifications.approval.desktop_enabled"),
-		notificationProviderCommand("telegram", "notifications.approval.telegram_enabled"),
+		notificationProviderCommand("shell", "notifications.approval.shell"),
+		notificationProviderCommand("telegram", "notifications.approval.telegram"),
 	)
 	return cmd
 }
@@ -19,8 +19,8 @@ func notificationCompletionCommand() *cobra.Command {
 	cmd.AddCommand(
 		scopedToggleCommand("enable", "Enable completion notifications", "Completion notifications enabled", "notifications.completion.enabled", true),
 		scopedToggleCommand("disable", "Disable completion notifications", "Completion notifications disabled", "notifications.completion.enabled", false),
-		notificationCompletionProviderCommand("desktop", "notifications.completion.desktop_enabled"),
-		notificationCompletionProviderCommand("telegram", "notifications.completion.telegram_enabled"),
+		notificationCompletionProviderCommand("shell", "notifications.completion.shell"),
+		notificationCompletionProviderCommand("telegram", "notifications.completion.telegram"),
 	)
 	return cmd
 }

@@ -315,14 +315,14 @@ func notificationStatusCommand() *cobra.Command {
 			return err
 		}
 		value := map[string]bool{
-			"approval_enabled":            cfg.Notifications.Approval.Enabled,
-			"approval_pending":            cfg.Notifications.Approval.Pending,
-			"approval_resolved":           cfg.Notifications.Approval.Resolved,
-			"desktop_enabled":             cfg.Notifications.Approval.DesktopEnabled,
-			"telegram_enabled":            cfg.Notifications.Approval.TelegramEnabled,
-			"completion_enabled":          cfg.Notifications.Completion.Enabled,
-			"completion_desktop_enabled":  cfg.Notifications.Completion.DesktopEnabled,
-			"completion_telegram_enabled": cfg.Notifications.Completion.TelegramEnabled,
+			"approval_enabled":    cfg.Notifications.Approval.Enabled,
+			"approval_pending":    cfg.Notifications.Approval.Pending,
+			"approval_resolved":   cfg.Notifications.Approval.Resolved,
+			"shell":               cfg.Notifications.Approval.Shell,
+			"telegram":            cfg.Notifications.Approval.Telegram,
+			"completion_enabled":  cfg.Notifications.Completion.Enabled,
+			"completion_shell":    cfg.Notifications.Completion.Shell,
+			"completion_telegram": cfg.Notifications.Completion.Telegram,
 		}
 		if asJSON {
 			return writeResultJSON(cmd, value)
@@ -330,8 +330,8 @@ func notificationStatusCommand() *cobra.Command {
 		p := commandPresenter(cmd)
 		p.Fields(
 			presentation.Field{Label: "approval", Value: value["approval_enabled"]},
-			presentation.Field{Label: "desktop", Value: value["desktop_enabled"]},
-			presentation.Field{Label: "telegram", Value: value["telegram_enabled"]},
+			presentation.Field{Label: "shell", Value: value["shell"]},
+			presentation.Field{Label: "telegram", Value: value["telegram"]},
 			presentation.Field{Label: "completion", Value: value["completion_enabled"]},
 		)
 		return nil

@@ -55,8 +55,8 @@ func TestCompletionNotificationPolicyEnablesSharedProviderStatus(t *testing.T) {
 	cfg := config.Default()
 	cfg.Notifications.Approval.Enabled = false
 	cfg.Notifications.Completion.Enabled = true
-	cfg.Notifications.Completion.DesktopEnabled = true
-	cfg.Notifications.Completion.TelegramEnabled = false
+	cfg.Notifications.Completion.Shell = false
+	cfg.Notifications.Completion.Telegram = false
 
 	coordinator := notification.NewCoordinator(notification.CoordinatorOptions{})
 	coordinator.Register(adminNotificationProvider{name: notification.ProviderDesktop, available: true})
@@ -78,6 +78,9 @@ func TestCompletionNotificationPolicyEnablesSharedProviderStatus(t *testing.T) {
 	}
 	if desktop := statuses[notification.ProviderDesktop]; !desktop.Enabled || !desktop.Registered || desktop.Health != notification.ProviderHealthHealthy {
 		t.Fatalf("desktop=%#v", desktop)
+	}
+	if shell := statuses[notification.ProviderShell]; shell.Enabled {
+		t.Fatalf("shell=%#v", shell)
 	}
 	if telegram := statuses[notification.ProviderTelegram]; telegram.Enabled {
 		t.Fatalf("telegram=%#v", telegram)
@@ -130,10 +133,11 @@ func TestBackgroundDiagnosticsExposeAggregateStateWithoutDeliveryIdentity(t *tes
 func TestNotificationStatusEndpointExposesProviderHealth(t *testing.T) {
 	cfg := config.Default()
 	cfg.Notifications.Approval.Enabled = true
-	cfg.Notifications.Approval.DesktopEnabled = true
-	cfg.Notifications.Approval.TelegramEnabled = true
+	cfg.Notifications.Approval.Shell = true
+	cfg.Notifications.Approval.Telegram = true
 	coordinator := notification.NewCoordinator(notification.CoordinatorOptions{})
 	coordinator.Register(adminNotificationProvider{name: notification.ProviderDesktop, available: true})
+	coordinator.Register(adminNotificationProvider{name: notification.ProviderShell, available: true})
 	defer coordinator.Stop()
 	handler := New(API{Config: config.NewRuntimeStore(cfg), Notifications: coordinator})
 	recorder := httptest.NewRecorder()
@@ -145,7 +149,7 @@ func TestNotificationStatusEndpointExposesProviderHealth(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &snapshot); err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Providers) != 2 {
+	if len(snapshot.Providers) != 3 {
 		t.Fatalf("providers=%#v", snapshot.Providers)
 	}
 	statuses := map[string]notification.ProviderStatus{}
@@ -155,8 +159,41 @@ func TestNotificationStatusEndpointExposesProviderHealth(t *testing.T) {
 	if desktop := statuses[notification.ProviderDesktop]; !desktop.Enabled || !desktop.Registered || desktop.Health != notification.ProviderHealthHealthy {
 		t.Fatalf("desktop=%#v", desktop)
 	}
+	if shell := statuses[notification.ProviderShell]; !shell.Enabled || !shell.Registered || shell.Health != notification.ProviderHealthHealthy {
+		t.Fatalf("shell=%#v", shell)
+	}
 	if telegram := statuses[notification.ProviderTelegram]; !telegram.Enabled || telegram.Registered || telegram.Health != notification.ProviderHealthUnavailable {
 		t.Fatalf("telegram=%#v", telegram)
+	}
+}
+
+func TestNotificationStatusIncludesBackgroundJobAndDesktopIndependentlyOfShell(t *testing.T) {
+	cfg := config.Default()
+	cfg.Notifications.Approval.Enabled = false
+	cfg.Notifications.Completion.Enabled = false
+	cfg.Notifications.BackgroundJob.Enabled = true
+	cfg.Notifications.BackgroundJob.Shell = false
+	cfg.Notifications.BackgroundJob.Telegram = true
+	coordinator := notification.NewCoordinator(notification.CoordinatorOptions{})
+	coordinator.Register(adminNotificationProvider{name: notification.ProviderDesktop, available: true})
+	coordinator.Register(adminNotificationProvider{name: notification.ProviderShell, available: true})
+	defer coordinator.Stop()
+
+	recorder := httptest.NewRecorder()
+	New(API{Config: config.NewRuntimeStore(cfg), Notifications: coordinator}).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/notifications", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%q", recorder.Code, recorder.Body.String())
+	}
+	var snapshot notification.StatusSnapshot
+	if err := json.Unmarshal(recorder.Body.Bytes(), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	statuses := make(map[string]notification.ProviderStatus)
+	for _, status := range snapshot.Providers {
+		statuses[status.Provider] = status
+	}
+	if !statuses[notification.ProviderDesktop].Enabled || statuses[notification.ProviderShell].Enabled || !statuses[notification.ProviderTelegram].Enabled {
+		t.Fatalf("background-only channels=%#v", statuses)
 	}
 }
 

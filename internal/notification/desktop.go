@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os/exec"
-	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -56,19 +53,10 @@ type LauncherNotifier interface {
 type DesktopProvider struct {
 	launcherMu sync.RWMutex
 	launcher   LauncherNotifier
-	goos       string
-	lookPath   func(string) (string, error)
-	run        func(context.Context, string, ...string) error
 }
 
 func NewDesktopProvider() *DesktopProvider {
-	return &DesktopProvider{
-		goos:     runtime.GOOS,
-		lookPath: exec.LookPath,
-		run: func(ctx context.Context, name string, args ...string) error {
-			return exec.CommandContext(ctx, name, args...).Run()
-		},
-	}
+	return &DesktopProvider{}
 }
 
 func NewDesktopProviderWithLauncher(launcher LauncherNotifier) *DesktopProvider {
@@ -98,25 +86,8 @@ func (p *DesktopProvider) launcherSnapshot() LauncherNotifier {
 func (p *DesktopProvider) Name() string { return ProviderDesktop }
 
 func (p *DesktopProvider) Available() bool {
-	if p == nil {
-		return false
-	}
-	if launcher := p.launcherSnapshot(); launcher != nil && launcher.Available() {
-		return true
-	}
-	return p.shellAvailable()
-}
-
-func (p *DesktopProvider) shellAvailable() bool {
-	if p == nil {
-		return false
-	}
-	name, _, ok := desktopCommand(p.goos, Message{})
-	if !ok {
-		return false
-	}
-	_, err := p.lookPath(name)
-	return err == nil
+	launcher := p.launcherSnapshot()
+	return launcher != nil && launcher.Available()
 }
 
 func (p *DesktopProvider) Notify(ctx context.Context, message Message) error {
@@ -126,30 +97,14 @@ func (p *DesktopProvider) Notify(ctx context.Context, message Message) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if launcher := p.launcherSnapshot(); launcher != nil && launcher.Available() {
-		projected := projectLauncherNotification(message)
-		if err := launcher.Notify(ctx, projected); err == nil {
-			return nil
-		} else if !errors.Is(err, ErrProviderDisconnected) || !p.shellAvailable() {
-			return err
-		}
-	}
-	return p.notifyShell(ctx, message)
-}
-
-func (p *DesktopProvider) notifyShell(ctx context.Context, message Message) error {
-	if p == nil {
+	launcher := p.launcherSnapshot()
+	if launcher == nil {
 		return ErrProviderUnavailable
 	}
-	name, args, ok := desktopCommand(p.goos, message)
-	if !ok {
-		return ErrProviderUnavailable
+	if !launcher.Available() {
+		return ErrProviderDisconnected
 	}
-	path, err := p.lookPath(name)
-	if err != nil {
-		return ErrProviderUnavailable
-	}
-	return p.run(ctx, path, args...)
+	return launcher.Notify(ctx, projectLauncherNotification(message))
 }
 
 func projectLauncherNotification(message Message) LauncherNotification {
@@ -205,18 +160,4 @@ func projectApprovalAction(action Action, requestID string) (LauncherAction, boo
 	return LauncherAction{
 		ID: strings.TrimSpace(action.ID), Label: notificationText(action.Label), Operation: operation, Input: input,
 	}, true
-}
-
-func desktopCommand(goos string, message Message) (string, []string, bool) {
-	title := strings.TrimSpace(message.Title)
-	body := strings.TrimSpace(message.Body)
-	switch goos {
-	case "linux":
-		return "notify-send", []string{"--app-name", "CodeMCP", title, body}, true
-	case "darwin":
-		script := "display notification " + strconv.Quote(body) + " with title " + strconv.Quote(title)
-		return "osascript", []string{"-e", script}, true
-	default:
-		return "", nil, false
-	}
 }

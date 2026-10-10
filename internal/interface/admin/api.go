@@ -251,17 +251,25 @@ func (api API) handleNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 	enabled := map[string]bool{
 		notification.ProviderDesktop:  false,
+		notification.ProviderShell:    false,
 		notification.ProviderTelegram: false,
 	}
 	if api.Config != nil {
 		cfg := api.Config.Snapshot().Notifications
 		if cfg.Approval.Enabled {
-			enabled[notification.ProviderDesktop] = cfg.Approval.DesktopEnabled
-			enabled[notification.ProviderTelegram] = cfg.Approval.TelegramEnabled
+			enabled[notification.ProviderDesktop] = true
+			enabled[notification.ProviderShell] = cfg.Approval.Shell
+			enabled[notification.ProviderTelegram] = cfg.Approval.Telegram
 		}
 		if cfg.Completion.Enabled {
-			enabled[notification.ProviderDesktop] = enabled[notification.ProviderDesktop] || cfg.Completion.DesktopEnabled
-			enabled[notification.ProviderTelegram] = enabled[notification.ProviderTelegram] || cfg.Completion.TelegramEnabled
+			enabled[notification.ProviderDesktop] = true
+			enabled[notification.ProviderShell] = enabled[notification.ProviderShell] || cfg.Completion.Shell
+			enabled[notification.ProviderTelegram] = enabled[notification.ProviderTelegram] || cfg.Completion.Telegram
+		}
+		if cfg.BackgroundJob.Enabled {
+			enabled[notification.ProviderDesktop] = true
+			enabled[notification.ProviderShell] = enabled[notification.ProviderShell] || cfg.BackgroundJob.Shell
+			enabled[notification.ProviderTelegram] = enabled[notification.ProviderTelegram] || cfg.BackgroundJob.Telegram
 		}
 	}
 	status := notification.StatusSnapshot{}

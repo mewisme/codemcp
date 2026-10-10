@@ -106,23 +106,23 @@ type NotificationsConfig struct {
 }
 
 type ApprovalNotificationConfig struct {
-	Enabled         bool `json:"enabled"`
-	Pending         bool `json:"pending"`
-	Resolved        bool `json:"resolved"`
-	DesktopEnabled  bool `json:"desktop_enabled"`
-	TelegramEnabled bool `json:"telegram_enabled"`
+	Enabled  bool `json:"enabled"`
+	Pending  bool `json:"pending"`
+	Resolved bool `json:"resolved"`
+	Shell    bool `json:"shell"`
+	Telegram bool `json:"telegram"`
 }
 
 type CompletionNotificationConfig struct {
-	Enabled         bool `json:"enabled"`
-	DesktopEnabled  bool `json:"desktop_enabled"`
-	TelegramEnabled bool `json:"telegram_enabled"`
+	Enabled  bool `json:"enabled"`
+	Shell    bool `json:"shell"`
+	Telegram bool `json:"telegram"`
 }
 
 type BackgroundJobNotificationConfig struct {
-	Enabled         bool `json:"enabled"`
-	DesktopEnabled  bool `json:"desktop_enabled"`
-	TelegramEnabled bool `json:"telegram_enabled"`
+	Enabled  bool `json:"enabled"`
+	Shell    bool `json:"shell"`
+	Telegram bool `json:"telegram"`
 }
 
 type HTTPConfig struct {
@@ -212,11 +212,11 @@ func Default() Config {
 		Shell:       ShellConfig{Path: []string{}},
 		Notifications: NotificationsConfig{
 			Approval: ApprovalNotificationConfig{
-				Enabled: true, Pending: true, Resolved: true, DesktopEnabled: true, TelegramEnabled: true,
+				Enabled: true, Pending: true, Resolved: true, Shell: true, Telegram: true,
 			},
-			Completion: CompletionNotificationConfig{Enabled: true, DesktopEnabled: true, TelegramEnabled: true},
+			Completion: CompletionNotificationConfig{Enabled: true, Shell: true, Telegram: true},
 			BackgroundJob: BackgroundJobNotificationConfig{
-				Enabled: false, DesktopEnabled: true, TelegramEnabled: true,
+				Enabled: false, Shell: true, Telegram: true,
 			},
 		},
 		Approval: ApprovalConfig{
@@ -376,6 +376,10 @@ func loadAtWithTunnelSecretPolicy(configPath, secretPath string, policy tunnelSe
 	if err := configformat.Unmarshal(configformat.JSON, data, &cfg); err != nil {
 		return cfg, err
 	}
+	legacyNotifications, err := migrateLegacyNotificationConfig(data, &cfg)
+	if err != nil {
+		return cfg, err
+	}
 	legacyHTTP, err := migrateLegacyHTTPConfig(data, &cfg)
 	if err != nil {
 		return cfg, err
@@ -398,12 +402,71 @@ func loadAtWithTunnelSecretPolicy(configPath, secretPath string, policy tunnelSe
 	if err != nil {
 		return cfg, err
 	}
-	if legacyHTTP || legacyExplain || migrateSecrets || legacyRuntime != "" || legacyAdmin != "" {
+	if legacyNotifications || legacyHTTP || legacyExplain || migrateSecrets || legacyRuntime != "" || legacyAdmin != "" {
 		if err := saveAt(configPath, secretPath, cfg); err != nil {
 			return cfg, fmt.Errorf("migrate configuration: %w", err)
 		}
 	}
 	return cfg, nil
+}
+
+// migrateLegacyNotificationConfig preserves explicitly disabled provider preferences
+// from released configurations and rewrites them under their canonical keys.
+func migrateLegacyNotificationConfig(data []byte, cfg *Config) (bool, error) {
+	rootValue, err := configformat.DecodeGeneric(configformat.JSON, data)
+	if err != nil {
+		return false, err
+	}
+	root, ok := rootValue.(map[string]any)
+	if !ok {
+		return false, errors.New("configuration must be an object")
+	}
+	notifications, ok := root["notifications"].(map[string]any)
+	if !ok {
+		return false, nil
+	}
+	groups := map[string]map[string]*bool{
+		"approval": {
+			"desktop_enabled":  &cfg.Notifications.Approval.Shell,
+			"telegram_enabled": &cfg.Notifications.Approval.Telegram,
+		},
+		"completion": {
+			"desktop_enabled":  &cfg.Notifications.Completion.Shell,
+			"telegram_enabled": &cfg.Notifications.Completion.Telegram,
+		},
+		"background_job": {
+			"desktop_enabled":  &cfg.Notifications.BackgroundJob.Shell,
+			"telegram_enabled": &cfg.Notifications.BackgroundJob.Telegram,
+		},
+	}
+	migrated := false
+	for groupName, oldFields := range groups {
+		group, ok := notifications[groupName].(map[string]any)
+		if !ok {
+			continue
+		}
+		for legacyKey, target := range oldFields {
+			raw, exists := group[legacyKey]
+			if !exists {
+				continue
+			}
+			canonicalKey := "telegram"
+			if legacyKey == "desktop_enabled" {
+				canonicalKey = "shell"
+			}
+			value, valid := raw.(bool)
+			if !valid {
+				return false, fmt.Errorf("notifications.%s.%s must be a boolean", groupName, legacyKey)
+			}
+			// A previous save may have written the canonical default while
+			// retaining the old key. Prefer the explicit canonical value.
+			if _, exists := group[canonicalKey]; !exists {
+				*target = value
+			}
+			migrated = true
+		}
+	}
+	return migrated, nil
 }
 
 func migrateLegacyExplainConfig(data []byte, cfg *Config) (bool, error) {
@@ -698,6 +761,15 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 	delete(merged, "auth")
 	if approvalObject, ok := merged["approval"].(map[string]any); ok {
 		delete(approvalObject, "explain")
+	}
+	// MergeGeneric retains unrecognized old keys unless they are explicitly retired.
+	if notifications, ok := merged["notifications"].(map[string]any); ok {
+		for _, name := range []string{"approval", "completion", "background_job"} {
+			if group, ok := notifications[name].(map[string]any); ok {
+				delete(group, "desktop_enabled")
+				delete(group, "telegram_enabled")
+			}
+		}
 	}
 	return configformat.EncodeGeneric(configformat.JSON, merged)
 }

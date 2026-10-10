@@ -214,8 +214,8 @@ func TestReloadConfigKeepsTelegramNotificationProviderRegisteredAcrossAvailabili
 	assertTelegramProvider(true)
 
 	disabled := cfg
-	disabled.Notifications.Approval.TelegramEnabled = false
-	disabled.Notifications.Completion.TelegramEnabled = false
+	disabled.Notifications.Approval.Telegram = false
+	disabled.Notifications.Completion.Telegram = false
 	if err := app.ReloadConfig(disabled); err != nil {
 		t.Fatal(err)
 	}

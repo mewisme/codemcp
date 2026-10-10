@@ -146,6 +146,7 @@ func (a *App) Bootstrap() error {
 		if a.Notifications == nil {
 			a.Notifications = notification.NewCoordinator(notification.CoordinatorOptions{})
 			a.Notifications.Register(notification.NewDesktopProvider())
+			a.Notifications.Register(notification.NewShellProvider())
 		}
 		if err := application.BindRemoteOperatorOperations(a.Operations, application.RemoteOperatorServices{
 			Activity:  a.Activity,
@@ -157,6 +158,12 @@ func (a *App) Bootstrap() error {
 		}
 		if a.Telegram != nil {
 			a.Notifications.Register(notification.NewTelegramProvider(a.Telegram))
+			a.Tools.SetScreenshotAssetPublisher(func(ctx context.Context, workspaceID, target string, data []byte, mimeType string) error {
+				if !a.Telegram.Available() || !a.Telegram.Health().TopicsEffective {
+					return nil
+				}
+				return a.Telegram.PublishScreenshot(ctx, workspaceID, target, data, mimeType)
+			})
 			if a.TelegramPairing == nil {
 				a.TelegramPairing = telegram.NewPairingStore(config.RootPath())
 			}
@@ -176,8 +183,9 @@ func (a *App) Bootstrap() error {
 					return notification.ApprovalPolicy{
 						Enabled: cfg.Enabled, Pending: cfg.Pending, Resolved: cfg.Resolved,
 						Providers: map[string]bool{
-							notification.ProviderDesktop:  cfg.DesktopEnabled,
-							notification.ProviderTelegram: cfg.TelegramEnabled,
+							notification.ProviderDesktop:  cfg.Enabled,
+							notification.ProviderShell:    cfg.Shell,
+							notification.ProviderTelegram: cfg.Telegram,
 						},
 					}
 				},
@@ -190,8 +198,9 @@ func (a *App) Bootstrap() error {
 					return notification.CompletionPolicy{
 						Enabled: cfg.Enabled,
 						Providers: map[string]bool{
-							notification.ProviderDesktop:  cfg.DesktopEnabled,
-							notification.ProviderTelegram: cfg.TelegramEnabled,
+							notification.ProviderDesktop:  cfg.Enabled,
+							notification.ProviderShell:    cfg.Shell,
+							notification.ProviderTelegram: cfg.Telegram,
 						},
 					}
 				},
@@ -213,8 +222,9 @@ func (a *App) Bootstrap() error {
 					return notification.BackgroundJobPolicy{
 						Enabled: cfg.Enabled, Explain: snapshot.Explain.Mode == config.ExplainAuto,
 						Providers: map[string]bool{
-							notification.ProviderDesktop:  cfg.DesktopEnabled,
-							notification.ProviderTelegram: cfg.TelegramEnabled,
+							notification.ProviderDesktop:  cfg.Enabled,
+							notification.ProviderShell:    cfg.Shell,
+							notification.ProviderTelegram: cfg.Telegram,
 						},
 					}
 				},

@@ -98,9 +98,9 @@ func TestRuntimeLifecycleStartingStopsAfterCoreRuntimeIsReady(t *testing.T) {
 func TestRuntimeReadinessComponentsUseNotificationServiceReadiness(t *testing.T) {
 	cfg := config.Default()
 	cfg.Notifications.Approval.Enabled = true
-	cfg.Notifications.Approval.DesktopEnabled = true
+	cfg.Notifications.Approval.Shell = true
 	cfg.Notifications.Completion.Enabled = true
-	cfg.Notifications.Completion.DesktopEnabled = true
+	cfg.Notifications.Completion.Shell = true
 	overview := application.StatusOverview{
 		RuntimeRunning:               false,
 		ApprovalNotificationsReady:   true,

@@ -52,6 +52,17 @@ func (p *failingCompletionNotificationProvider) Notify(_ context.Context, messag
 	return errors.New("provider failed with private delivery detail")
 }
 
+type recordingNotificationProvider struct {
+	name   string
+	called chan notification.Message
+}
+
+func (p *recordingNotificationProvider) Name() string { return p.name }
+func (p *recordingNotificationProvider) Notify(_ context.Context, message notification.Message) error {
+	p.called <- message
+	return nil
+}
+
 func TestBootstrapRegistersTelegramNotificationProvider(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg := config.Default()
@@ -164,7 +175,7 @@ func TestRunRuntimeStartupTasksSeparatesFatalAndDegradedFailures(t *testing.T) {
 func TestAcceptedCompletionNotificationFailureDoesNotChangeCompletionTruth(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg := config.Default()
-	cfg.Notifications.Completion.TelegramEnabled = false
+	cfg.Notifications.Completion.Telegram = false
 	app, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -216,9 +227,8 @@ func TestAcceptedCompletionNotificationFailureDoesNotChangeCompletionTruth(t *te
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		diagnostics := app.Notifications.Diagnostics()
-		if len(diagnostics) > 0 {
-			last := diagnostics[len(diagnostics)-1]
-			if last.CompletionID == record.ID {
+		for _, last := range diagnostics {
+			if last.CompletionID == record.ID && last.Provider == notification.ProviderDesktop {
 				if last.Status != notification.DiagnosticFailed {
 					t.Fatalf("completion notification diagnostic=%#v", last)
 				}
@@ -232,6 +242,57 @@ func TestAcceptedCompletionNotificationFailureDoesNotChangeCompletionTruth(t *te
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("completion notification failure diagnostic was not recorded")
+}
+
+func TestReloadedShellDisableDoesNotDisableIndependentDesktopClient(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	cfg := config.Default()
+	cfg.HTTP.MCP.Auth.Enabled = false
+	cfg.HTTP.Admin.Auth.Enabled = false
+	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
+	cfg.Notifications.Completion.Telegram = false
+	application, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(application.Tools.CompletionHooks.Stop)
+	desktop := &recordingNotificationProvider{name: notification.ProviderDesktop, called: make(chan notification.Message, 2)}
+	shell := &recordingNotificationProvider{name: notification.ProviderShell, called: make(chan notification.Message, 2)}
+	application.Notifications.Register(desktop)
+	application.Notifications.Register(shell)
+	next := cfg
+	next.Notifications.Approval.Shell = false
+	next.Notifications.Completion.Shell = false
+	next.Notifications.BackgroundJob.Shell = false
+	if err := application.ReloadConfig(next); err != nil {
+		t.Fatal(err)
+	}
+	if application.Config.Snapshot().Notifications.Completion.Shell {
+		t.Fatal("shell remained enabled after runtime reload")
+	}
+	item, err := application.Tools.Workspaces.Register(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := agentcompletion.Identity{
+		AgentID: agentcompletion.DeriveAgentID("shell-disable-client-isolation", "generation"), Source: "mcp",
+	}
+	if _, created, err := application.Tools.Completions.Accept(identity, agentcompletion.Input{
+		WorkspaceID: item.ID, Status: agentcompletion.StatusCompleted, Title: "Finished", Summary: "Done",
+	}); err != nil || !created {
+		t.Fatalf("accept completion: created=%t err=%v", created, err)
+	}
+	select {
+	case <-desktop.called:
+	case <-time.After(time.Second):
+		t.Fatal("Desktop client did not receive its independent notification")
+	}
+	application.Notifications.Stop()
+	select {
+	case message := <-shell.called:
+		t.Fatalf("disabled shell received completion notification: %#v", message)
+	default:
+	}
 }
 
 func TestNewSharesToolRuntime(t *testing.T) {

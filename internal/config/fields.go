@@ -139,17 +139,17 @@ var fieldSpecs = []FieldSpec{
 	{Key: "approval.semantic.high_action", Label: "High-risk semantic action", Section: FieldSectionAccess, Description: "maps high semantic risk to a canonical policy action", Details: "The default escalates high risk to canonical human approval. Mapping may only preserve or tighten native allow behavior.", Kind: FieldEnum, Options: []string{"allow", "require_approval", "deny"}, Values: semanticApprovalActionValues(), Editable: true},
 	{Key: "approval.semantic.critical_action", Label: "Critical-risk semantic action", Section: FieldSectionAccess, Description: "maps critical semantic risk to a canonical policy action", Details: "The default denies critical risk. Semantic output never executes a side effect or creates an approval capability directly.", Kind: FieldEnum, Options: []string{"allow", "require_approval", "deny"}, Values: semanticApprovalActionValues(), Editable: true},
 	{Key: "explain.mode", Label: "AI explanation mode", Section: FieldSectionRuntime, Description: "controls optional LLM explanations for supported CodeMCP operations", Details: "Off disables explanations. Manual allows supported surfaces to request one. Auto allows eligible lifecycle consumers, such as approval reviews and background-process notifications, to enrich their presentation asynchronously. Enabling manual or auto requires the active LLM provider to be configured and pass an explicit probe before the setting is persisted.", Kind: FieldEnum, Options: []string{"off", "manual", "auto"}, Values: []FieldValueSpec{{Value: "off", Description: "Do not generate LLM explanations."}, {Value: "manual", Description: "Generate explanations only when explicitly requested."}, {Value: "auto", Description: "Allow eligible lifecycle consumers to generate explanations asynchronously."}}, Editable: true},
-	{Key: "notifications.approval.enabled", Label: "Approval notifications", Section: FieldSectionRuntime, Description: "controls whether approval lifecycle notifications are delivered to configured providers", Details: "Enabled by default. Review surfaces remain independent of notification delivery; provider availability never consumes or hides canonical approval events.", Kind: FieldBool, Editable: true, Related: []string{"notifications.approval.pending", "notifications.approval.resolved", "notifications.approval.desktop_enabled", "notifications.approval.telegram_enabled"}},
+	{Key: "notifications.approval.enabled", Label: "Approval notifications", Section: FieldSectionRuntime, Description: "controls whether approval lifecycle notifications are delivered to configured providers", Details: "Enabled by default. Review surfaces remain independent of notification delivery; provider availability never consumes or hides canonical approval events.", Kind: FieldBool, Editable: true, Related: []string{"notifications.approval.pending", "notifications.approval.resolved", "notifications.approval.shell", "notifications.approval.telegram"}},
 	{Key: "notifications.approval.pending", Label: "Pending approval notifications", Section: FieldSectionRuntime, Description: "controls notification delivery when a request becomes pending", Details: "This policy only controls outbound notification delivery. Pending requests remain visible through every review surface regardless of notification state.", Kind: FieldBool, Editable: true, Related: []string{"notifications.approval.enabled"}},
 	{Key: "notifications.approval.resolved", Label: "Resolved approval notifications", Section: FieldSectionRuntime, Description: "controls notification delivery for terminal approval outcomes", Details: "Resolved notifications cover approved, denied, expired, cancelled, and revoked outcomes. They do not alter canonical approval state.", Kind: FieldBool, Editable: true, Related: []string{"notifications.approval.enabled"}},
-	{Key: "notifications.approval.desktop_enabled", Label: "Desktop approval notifications", Section: FieldSectionRuntime, Description: "enables native desktop approval notifications when the host supports them", Details: "Linux uses notify-send when available and macOS uses osascript. Unsupported or unavailable native notification facilities are reported as delivery diagnostics and never fail approval state changes.", Kind: FieldBool, Editable: true, Related: []string{"notifications.approval.enabled"}},
-	{Key: "notifications.approval.telegram_enabled", Label: "Telegram approval notifications", Section: FieldSectionRuntime, Description: "enables Telegram approval notifications when a Telegram sender is configured", Details: "Enabled by default. The Telegram interface supplies the provider transport once configured; missing transport is unavailable delivery, not an approval failure.", Kind: FieldBool, Editable: true, Related: []string{"notifications.approval.enabled"}},
-	{Key: "notifications.completion.enabled", Label: "Completion notifications", Section: FieldSectionRuntime, Description: "controls whether accepted agent completion records are delivered to configured notification providers", Details: "Enabled by default. Completion truth is already durable before notification delivery begins; provider failures never change the accepted completion record.", Kind: FieldBool, Editable: true, Related: []string{"notifications.completion.desktop_enabled", "notifications.completion.telegram_enabled"}},
-	{Key: "notifications.completion.desktop_enabled", Label: "Desktop completion notifications", Section: FieldSectionRuntime, Description: "enables native desktop notifications for accepted agent completions", Details: "Notifications include only the bounded completion status, title, and sanitized summary. Unsupported or unavailable desktop facilities are recorded as delivery diagnostics without changing completion truth.", Kind: FieldBool, Editable: true, Related: []string{"notifications.completion.enabled"}},
-	{Key: "notifications.completion.telegram_enabled", Label: "Telegram completion notifications", Section: FieldSectionRuntime, Description: "enables Telegram notifications for accepted agent completions when a Telegram sender is configured", Details: "Enabled by default. Missing Telegram transport is treated as unavailable delivery and never changes durable completion truth.", Kind: FieldBool, Editable: true, Related: []string{"notifications.completion.enabled"}},
-	{Key: "notifications.background_job.enabled", Label: "Background job notifications", Section: FieldSectionRuntime, Description: "controls whether terminal background-job lifecycle notifications are delivered to configured providers", Details: "Disabled by default. Background execution state and lifecycle-driven parent feedback remain available regardless of notification delivery.", Kind: FieldBool, Editable: true, Related: []string{"notifications.background_job.desktop_enabled", "notifications.background_job.telegram_enabled"}},
-	{Key: "notifications.background_job.desktop_enabled", Label: "Desktop background job notifications", Section: FieldSectionRuntime, Description: "enables native desktop notifications for terminal background jobs when background-job notifications are enabled", Details: "Enabled as a provider preference by default, while the background-job notification category itself remains disabled by default.", Kind: FieldBool, Editable: true, Related: []string{"notifications.background_job.enabled"}},
-	{Key: "notifications.background_job.telegram_enabled", Label: "Telegram background job notifications", Section: FieldSectionRuntime, Description: "enables Telegram notifications for terminal background jobs when background-job notifications are enabled", Details: "Enabled as a provider preference by default, while the background-job notification category itself remains disabled by default.", Kind: FieldBool, Editable: true, Related: []string{"notifications.background_job.enabled"}},
+	{Key: "notifications.approval.shell", Label: "Shell approval notifications", Section: FieldSectionRuntime, Description: "enables shell-delivered approval notifications when the host supports them", Details: "Linux uses notify-send, macOS uses osascript, and Windows (including WSL when interop is available) uses PowerShell. Shell notifications do not depend on Desktop launcher connectivity. Unavailable native facilities are recorded as delivery diagnostics without failing approval state changes.", Kind: FieldBool, Editable: true, Related: []string{"notifications.approval.enabled"}},
+	{Key: "notifications.approval.telegram", Label: "Telegram approval notifications", Section: FieldSectionRuntime, Description: "enables Telegram approval notifications when a Telegram sender is configured", Details: "Enabled by default. The Telegram interface supplies the provider transport once configured; missing transport is unavailable delivery, not an approval failure.", Kind: FieldBool, Editable: true, Related: []string{"notifications.approval.enabled"}},
+	{Key: "notifications.completion.enabled", Label: "Completion notifications", Section: FieldSectionRuntime, Description: "controls whether accepted agent completion records are delivered to configured notification providers", Details: "Enabled by default. Completion truth is already durable before notification delivery begins; provider failures never change the accepted completion record.", Kind: FieldBool, Editable: true, Related: []string{"notifications.completion.shell", "notifications.completion.telegram"}},
+	{Key: "notifications.completion.shell", Label: "Shell completion notifications", Section: FieldSectionRuntime, Description: "enables shell-delivered notifications for accepted agent completions", Details: "Notifications include only the bounded completion status, title, and sanitized summary. Unsupported or unavailable shell notification commands are recorded as delivery diagnostics without changing completion truth.", Kind: FieldBool, Editable: true, Related: []string{"notifications.completion.enabled"}},
+	{Key: "notifications.completion.telegram", Label: "Telegram completion notifications", Section: FieldSectionRuntime, Description: "enables Telegram notifications for accepted agent completions when a Telegram sender is configured", Details: "Enabled by default. Missing Telegram transport is treated as unavailable delivery and never changes durable completion truth.", Kind: FieldBool, Editable: true, Related: []string{"notifications.completion.enabled"}},
+	{Key: "notifications.background_job.enabled", Label: "Background job notifications", Section: FieldSectionRuntime, Description: "controls whether terminal background-job lifecycle notifications are delivered to configured providers", Details: "Disabled by default. Background execution state and lifecycle-driven parent feedback remain available regardless of notification delivery.", Kind: FieldBool, Editable: true, Related: []string{"notifications.background_job.shell", "notifications.background_job.telegram"}},
+	{Key: "notifications.background_job.shell", Label: "Shell background job notifications", Section: FieldSectionRuntime, Description: "enables shell-delivered notifications for terminal background jobs when background-job notifications are enabled", Details: "Enabled as a provider preference by default, while the background-job notification category itself remains disabled by default.", Kind: FieldBool, Editable: true, Related: []string{"notifications.background_job.enabled"}},
+	{Key: "notifications.background_job.telegram", Label: "Telegram background job notifications", Section: FieldSectionRuntime, Description: "enables Telegram notifications for terminal background jobs when background-job notifications are enabled", Details: "Enabled as a provider preference by default, while the background-job notification category itself remains disabled by default.", Kind: FieldBool, Editable: true, Related: []string{"notifications.background_job.enabled"}},
 	{Key: "integrations.ponytail.active", Label: "Ponytail active", Section: FieldSectionIntegrations, Description: "controls whether Ponytail guidance is active by default", Details: "Ponytail biases coding work toward the smallest correct solution: reuse existing code, prefer standard/platform features, avoid speculative abstractions, and minimize unnecessary implementation.", Kind: FieldBool, Editable: true, Related: []string{"integrations.ponytail.mode"}},
 	{Key: "integrations.ponytail.mode", Label: "Ponytail mode", Section: FieldSectionIntegrations, Description: "sets the default Ponytail intensity", Details: "This persisted value selects the default runtime intensity when Ponytail is active. Session-only modes such as review/off are not valid persisted values.", Kind: FieldEnum, Options: []string{"lite", "full", "ultra"}, Values: []FieldValueSpec{{Value: "lite", Description: "Build the requested solution but point out a simpler alternative when useful."}, {Value: "full", Description: "Enforce the reuse/stdlib/native-first ladder and prefer the shortest correct implementation."}, {Value: "ultra", Description: "Apply aggressive YAGNI pressure, favor deletion or minimal implementation, and challenge unnecessary scope."}}, Editable: true, Related: []string{"integrations.ponytail.active"}},
 	{Key: "integrations.caveman.active", Label: "Caveman active", Section: FieldSectionIntegrations, Description: "controls whether Caveman response style is active by default", Details: "Caveman compresses assistant prose while preserving technical meaning, exact code, commands, numbers, and safety-critical clarity.", Kind: FieldBool, Editable: true, Related: []string{"integrations.caveman.mode"}},
@@ -514,54 +514,54 @@ func SetValue(cfg *Config, key, raw string) error {
 			return err
 		}
 		cfg.Notifications.Approval.Resolved = value
-	case "notifications.approval.desktop_enabled":
+	case "notifications.approval.shell":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
-		cfg.Notifications.Approval.DesktopEnabled = value
-	case "notifications.approval.telegram_enabled":
+		cfg.Notifications.Approval.Shell = value
+	case "notifications.approval.telegram":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
-		cfg.Notifications.Approval.TelegramEnabled = value
+		cfg.Notifications.Approval.Telegram = value
 	case "notifications.completion.enabled":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
 		cfg.Notifications.Completion.Enabled = value
-	case "notifications.completion.desktop_enabled":
+	case "notifications.completion.shell":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
-		cfg.Notifications.Completion.DesktopEnabled = value
-	case "notifications.completion.telegram_enabled":
+		cfg.Notifications.Completion.Shell = value
+	case "notifications.completion.telegram":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
-		cfg.Notifications.Completion.TelegramEnabled = value
+		cfg.Notifications.Completion.Telegram = value
 	case "notifications.background_job.enabled":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
 		cfg.Notifications.BackgroundJob.Enabled = value
-	case "notifications.background_job.desktop_enabled":
+	case "notifications.background_job.shell":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
-		cfg.Notifications.BackgroundJob.DesktopEnabled = value
-	case "notifications.background_job.telegram_enabled":
+		cfg.Notifications.BackgroundJob.Shell = value
+	case "notifications.background_job.telegram":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
-		cfg.Notifications.BackgroundJob.TelegramEnabled = value
+		cfg.Notifications.BackgroundJob.Telegram = value
 	case "integrations.ponytail.active":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
@@ -817,22 +817,22 @@ func RawValue(cfg Config, key string) (string, error) {
 		return strconv.FormatBool(cfg.Notifications.Approval.Pending), nil
 	case "notifications.approval.resolved":
 		return strconv.FormatBool(cfg.Notifications.Approval.Resolved), nil
-	case "notifications.approval.desktop_enabled":
-		return strconv.FormatBool(cfg.Notifications.Approval.DesktopEnabled), nil
-	case "notifications.approval.telegram_enabled":
-		return strconv.FormatBool(cfg.Notifications.Approval.TelegramEnabled), nil
+	case "notifications.approval.shell":
+		return strconv.FormatBool(cfg.Notifications.Approval.Shell), nil
+	case "notifications.approval.telegram":
+		return strconv.FormatBool(cfg.Notifications.Approval.Telegram), nil
 	case "notifications.completion.enabled":
 		return strconv.FormatBool(cfg.Notifications.Completion.Enabled), nil
-	case "notifications.completion.desktop_enabled":
-		return strconv.FormatBool(cfg.Notifications.Completion.DesktopEnabled), nil
-	case "notifications.completion.telegram_enabled":
-		return strconv.FormatBool(cfg.Notifications.Completion.TelegramEnabled), nil
+	case "notifications.completion.shell":
+		return strconv.FormatBool(cfg.Notifications.Completion.Shell), nil
+	case "notifications.completion.telegram":
+		return strconv.FormatBool(cfg.Notifications.Completion.Telegram), nil
 	case "notifications.background_job.enabled":
 		return strconv.FormatBool(cfg.Notifications.BackgroundJob.Enabled), nil
-	case "notifications.background_job.desktop_enabled":
-		return strconv.FormatBool(cfg.Notifications.BackgroundJob.DesktopEnabled), nil
-	case "notifications.background_job.telegram_enabled":
-		return strconv.FormatBool(cfg.Notifications.BackgroundJob.TelegramEnabled), nil
+	case "notifications.background_job.shell":
+		return strconv.FormatBool(cfg.Notifications.BackgroundJob.Shell), nil
+	case "notifications.background_job.telegram":
+		return strconv.FormatBool(cfg.Notifications.BackgroundJob.Telegram), nil
 	case "integrations.ponytail.active":
 		return strconv.FormatBool(cfg.Integrations.Ponytail.Active), nil
 	case "integrations.ponytail.mode":

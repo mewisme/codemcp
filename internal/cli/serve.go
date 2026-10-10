@@ -244,6 +244,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	}
 	if runtime.Notifications != nil {
 		runtime.Notifications.Register(notification.NewDesktopProviderWithLauncher(desktop.Notifications()))
+		runtime.Notifications.Register(notification.NewShellProvider())
 	}
 	if err := runtime.BindChatGPTWebDesktopRuntime(desktop.WebSurfaces()); err != nil {
 		return err
@@ -657,11 +658,11 @@ func runtimeReadinessComponents(cfg config.Config, overview application.StatusOv
 		add("telegram-logs-mini-app", "Telegram Logs Mini App", overview.TelegramConfigured && overview.LogsMiniAppAvailable, overview.LogsMiniAppEffective)
 	}
 	if cfg.Notifications.Approval.Enabled {
-		configured := cfg.Notifications.Approval.DesktopEnabled || (cfg.Notifications.Approval.TelegramEnabled && overview.TelegramConfigured)
+		configured := cfg.Notifications.Approval.Shell || (cfg.Notifications.Approval.Telegram && overview.TelegramConfigured) || overview.ApprovalNotificationsReady
 		add("approval-notifications", "Approval notifications", configured, overview.ApprovalNotificationsReady)
 	}
 	if cfg.Notifications.Completion.Enabled {
-		configured := cfg.Notifications.Completion.DesktopEnabled || (cfg.Notifications.Completion.TelegramEnabled && overview.TelegramConfigured)
+		configured := cfg.Notifications.Completion.Shell || (cfg.Notifications.Completion.Telegram && overview.TelegramConfigured) || overview.CompletionNotificationsReady
 		add("completion-notifications", "Completion notifications", configured, overview.CompletionNotificationsReady)
 	}
 	if overview.TunnelEnabled {

@@ -11,10 +11,10 @@ import (
 
 func TestFieldSetValuePreservesTypedBehavior(t *testing.T) {
 	cfg := Default()
-	if !cfg.Notifications.Completion.Enabled || !cfg.Notifications.Completion.DesktopEnabled || !cfg.Notifications.Completion.TelegramEnabled {
+	if !cfg.Notifications.Completion.Enabled || !cfg.Notifications.Completion.Shell || !cfg.Notifications.Completion.Telegram {
 		t.Fatalf("completion notification defaults are not enabled: %#v", cfg.Notifications.Completion)
 	}
-	if cfg.Notifications.BackgroundJob.Enabled || !cfg.Notifications.BackgroundJob.DesktopEnabled || !cfg.Notifications.BackgroundJob.TelegramEnabled {
+	if cfg.Notifications.BackgroundJob.Enabled || !cfg.Notifications.BackgroundJob.Shell || !cfg.Notifications.BackgroundJob.Telegram {
 		t.Fatalf("background job notification defaults are invalid: %#v", cfg.Notifications.BackgroundJob)
 	}
 	cfg.HTTP.MCP.Auth.Enabled = false
@@ -27,14 +27,14 @@ func TestFieldSetValuePreservesTypedBehavior(t *testing.T) {
 		"integrations.rtk.enabled": "false", "integrations.rtk.path": "/opt/rtk/bin/rtk",
 		"integrations.codegraph.enabled": "true", "integrations.codegraph.path": "/opt/codegraph/bin/codegraph",
 		"permissions.allow_dirs": "/tmp\n/var/tmp", "shell.path": "/opt/tools,/usr/local/custom/bin",
-		"notifications.completion.enabled": "true", "notifications.completion.desktop_enabled": "false", "notifications.completion.telegram_enabled": "true",
-		"notifications.background_job.enabled": "true", "notifications.background_job.desktop_enabled": "false", "notifications.background_job.telegram_enabled": "true",
+		"notifications.completion.enabled": "true", "notifications.completion.shell": "false", "notifications.completion.telegram": "true",
+		"notifications.background_job.enabled": "true", "notifications.background_job.shell": "false", "notifications.background_job.telegram": "true",
 	} {
 		if err := SetValue(&cfg, key, value); err != nil {
 			t.Fatalf("%s: %v", key, err)
 		}
 	}
-	if cfg.HTTP.MCP.Port != 4000 || cfg.HTTP.Exposure.Mode != ExposureWildcard || cfg.HTTP.Admin.Enabled || cfg.Integrations.Ponytail.Active || cfg.Integrations.Ponytail.Mode != "ultra" || cfg.Integrations.Caveman.Active || cfg.Integrations.Caveman.Mode != "wenyan-ultra" || cfg.Integrations.Fanout.Active || cfg.Integrations.Fanout.Mode != "aggressive" || cfg.Integrations.RTK.Enabled || cfg.Integrations.RTK.Path != "/opt/rtk/bin/rtk" || !cfg.Integrations.CodeGraph.Enabled || cfg.Integrations.CodeGraph.Path != "/opt/codegraph/bin/codegraph" || len(cfg.Permissions.AllowDirs) != 2 || len(cfg.Shell.Path) != 2 || !cfg.Notifications.Completion.Enabled || cfg.Notifications.Completion.DesktopEnabled || !cfg.Notifications.Completion.TelegramEnabled || !cfg.Notifications.BackgroundJob.Enabled || cfg.Notifications.BackgroundJob.DesktopEnabled || !cfg.Notifications.BackgroundJob.TelegramEnabled {
+	if cfg.HTTP.MCP.Port != 4000 || cfg.HTTP.Exposure.Mode != ExposureWildcard || cfg.HTTP.Admin.Enabled || cfg.Integrations.Ponytail.Active || cfg.Integrations.Ponytail.Mode != "ultra" || cfg.Integrations.Caveman.Active || cfg.Integrations.Caveman.Mode != "wenyan-ultra" || cfg.Integrations.Fanout.Active || cfg.Integrations.Fanout.Mode != "aggressive" || cfg.Integrations.RTK.Enabled || cfg.Integrations.RTK.Path != "/opt/rtk/bin/rtk" || !cfg.Integrations.CodeGraph.Enabled || cfg.Integrations.CodeGraph.Path != "/opt/codegraph/bin/codegraph" || len(cfg.Permissions.AllowDirs) != 2 || len(cfg.Shell.Path) != 2 || !cfg.Notifications.Completion.Enabled || cfg.Notifications.Completion.Shell || !cfg.Notifications.Completion.Telegram || !cfg.Notifications.BackgroundJob.Enabled || cfg.Notifications.BackgroundJob.Shell || !cfg.Notifications.BackgroundJob.Telegram {
 		t.Fatalf("cfg=%#v", cfg)
 	}
 	if value, err := RawValue(cfg, "shell.path"); err != nil || value != "/opt/tools,/usr/local/custom/bin" {
