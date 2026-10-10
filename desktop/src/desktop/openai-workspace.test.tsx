@@ -23,6 +23,7 @@ import {
   setDesktopSurfaceCanvasEffect,
   setDesktopSurfaceSlashPrompts,
   takeDesktopSurfaceSlashPrompt,
+  applyDesktopSurfaceSlashPrompt,
   setDesktopSurfaceBounds,
   setDesktopSurfaceVisible,
 } from "./native"
@@ -76,6 +77,7 @@ vi.mock("./native", () => ({
   setDesktopSurfaceCanvasEffect: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceSlashPrompts: vi.fn().mockResolvedValue(undefined),
   takeDesktopSurfaceSlashPrompt: vi.fn().mockResolvedValue(null),
+  applyDesktopSurfaceSlashPrompt: vi.fn().mockResolvedValue(true),
   setDesktopSurfaceBounds: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceVisible: vi.fn().mockResolvedValue(undefined),
   focusDesktopSurface: vi.fn().mockResolvedValue(undefined),
@@ -110,7 +112,8 @@ const firstSurface: DesktopAgentSurface = {
 }
 
 describe("Desktop native OpenAI child binding", () => {
-  it("opens the Prompt launcher for an allowlisted primary composer command", async () => {
+  it("expands an exact primary slash Prompt in the composer without spawning an agent", async () => {
+    vi.mocked(applyDesktopSurfaceSlashPrompt).mockClear()
     vi.mocked(setDesktopSurfaceSlashPrompts).mockClear()
     vi.mocked(takeDesktopSurfaceSlashPrompt)
       .mockReset()
@@ -120,6 +123,17 @@ describe("Desktop native OpenAI child binding", () => {
       async (operation) => {
         if (operation === "workspace.list")
           return [{ id: "ws_example", path: "/project" }]
+        if (operation === "skill.inventory.list")
+          return { effective: true, skills: [{ name: "review" }] }
+        if (operation === "prompt.get")
+          return {
+            messages: [
+              {
+                role: "user",
+                content: { type: "text", text: "Commit changes" },
+              },
+            ],
+          }
         if (operation === "prompt.list")
           return [
             {
@@ -134,6 +148,10 @@ describe("Desktop native OpenAI child binding", () => {
                   },
                 ],
               },
+            },
+            {
+              scope: "global",
+              definition: { version: 1, name: "review", messages: [] },
             },
           ]
         return undefined
@@ -177,13 +195,21 @@ describe("Desktop native OpenAI child binding", () => {
           ),
         { timeout: 4000 }
       )
+      await waitFor(
+        () =>
+          expect(applyDesktopSurfaceSlashPrompt).toHaveBeenCalledWith(
+            "surface_slash_primary",
+            "commit",
+            "Commit changes"
+          ),
+        { timeout: 4500 }
+      )
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
       expect(
-        await screen.findByRole(
-          "textbox",
-          { name: "Slash Prompt" },
-          { timeout: 4500 }
-        )
-      ).toHaveValue("/commit")
+        vi
+          .mocked(invokeDesktopRuntimeOperation)
+          .mock.calls.some(([operation]) => operation === "managed-agent.spawn")
+      ).toBe(false)
     } finally {
       view.unmount()
     }

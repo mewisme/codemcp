@@ -13,7 +13,7 @@ type RuntimeActionInput struct {
 }
 
 type PromptListInput struct {
-	WorkspaceID string
+	WorkspaceID string `json:"workspace_id"`
 }
 
 type PromptGetInput struct {

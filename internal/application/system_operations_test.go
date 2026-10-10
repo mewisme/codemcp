@@ -47,6 +47,25 @@ func TestPromptGetOperationRendersOnlyWithExplicitArguments(t *testing.T) {
 	if err := BindSystemOperations(dispatcher, SystemOperationServices{Prompts: &PromptService{Workspaces: manager}}); err != nil {
 		t.Fatal(err)
 	}
+	inputJSON, err := json.Marshal(map[string]string{"workspace_id": item.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := dispatcher.Dispatch(t.Context(), DispatchRequest{Operation: capability.PromptList, Input: json.RawMessage(inputJSON)})
+	if err != nil {
+		t.Fatalf("Desktop prompt.list rejected workspace_id input: %v", err)
+	}
+	available, ok := list.Value.([]instructioncontext.ScopedPrompt)
+	if !ok || len(available) != 1 || available[0].Definition.Name != "review" {
+		t.Fatalf("Desktop prompt.list result: %#v", list.Value)
+	}
+	invalidInput, err := json.Marshal(map[string]any{"workspace_id": item.ID, "unexpected": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dispatcher.Dispatch(t.Context(), DispatchRequest{Operation: capability.PromptList, Input: json.RawMessage(invalidInput)}); ErrorCodeOf(err) != ErrorInvalidArgument {
+		t.Fatalf("Desktop prompt.list accepted unknown field: %v", err)
+	}
 	get := func(input any) (any, error) {
 		result, err := dispatcher.Dispatch(t.Context(), DispatchRequest{Operation: capability.PromptGet, Input: input})
 		return result.Value, err

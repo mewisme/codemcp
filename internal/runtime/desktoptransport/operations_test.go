@@ -11,10 +11,68 @@ import (
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
+	"go.mewis.me/codemcp/internal/instructioncontext"
 	"go.mewis.me/codemcp/internal/runtime/activity"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
 	"go.mewis.me/codemcp/internal/workspace"
 )
+
+func TestDesktopPromptListAndRenderedGetWirePayload(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
+	item, err := manager.Register(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := instructioncontext.NewPromptStore(item.Path)
+	_, err = store.Save(instructioncontext.PromptScopeWorkspace, instructioncontext.PromptDefinition{
+		Version: 1, Name: "commit", Messages: []instructioncontext.PromptMessage{
+			{Role: "user", Content: instructioncontext.PromptTextContent{Type: "text", Text: "Commit related files"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := application.NewDispatcher()
+	if err := application.BindSystemOperations(dispatcher, application.SystemOperationServices{
+		Prompts: &application.PromptService{Workspaces: manager},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	invoke := func(op capability.ID, input any) (any, error) {
+		encoded, err := json.Marshal(input)
+		if err != nil {
+			return nil, err
+		}
+		payload, err := json.Marshal(InvokePayload{Input: encoded})
+		if err != nil {
+			return nil, err
+		}
+		return dispatchDesktopOperation(t.Context(), dispatcher, string(op), payload)
+	}
+	items, err := invoke(capability.PromptList, map[string]string{"workspace_id": item.ID})
+	if err != nil {
+		t.Fatalf("Desktop prompt.list: %v", err)
+	}
+	list, ok := items.([]instructioncontext.ScopedPrompt)
+	if !ok || len(list) != 1 || list[0].Definition.Name != "commit" {
+		t.Fatalf("Desktop Prompt inventory: %#v", items)
+	}
+	rendered, err := invoke(capability.PromptGet, map[string]any{
+		"workspace_id": item.ID, "name": "commit", "arguments": map[string]string{},
+	})
+	if err != nil {
+		t.Fatalf("Desktop prompt.get: %v", err)
+	}
+	value, ok := rendered.(map[string]any)
+	if !ok {
+		t.Fatalf("Desktop render result: %#v", rendered)
+	}
+	messages, ok := value["messages"].([]instructioncontext.PromptMessage)
+	if !ok || len(messages) != 1 || messages[0].Content.Text != "Commit related files" {
+		t.Fatalf("Desktop rendered Prompt: %#v", rendered)
+	}
+}
 
 func TestDesktopActivityViewReturnsCanonicalRequestAndResponse(t *testing.T) {
 	stream := activity.NewStream()

@@ -33,6 +33,8 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
@@ -67,6 +69,7 @@ import {
   setDesktopSurfaceCanvasEffect,
   setDesktopSurfaceSlashPrompts,
   takeDesktopSurfaceSlashPrompt,
+  applyDesktopSurfaceSlashPrompt,
   type DesktopOpenAIState,
   type DesktopChatGPTStatus,
 } from "./native"
@@ -78,7 +81,7 @@ import {
 } from "./openai-projection"
 import type { DesktopShellPhase } from "./runtime-shell"
 import { DesktopPageHeaderActions } from "./page-header-actions"
-import { DesktopPromptLauncher } from "./prompt-launcher"
+import { toast } from "sonner"
 import type { ScopedPrompt } from "@/lib/api"
 import { useStatusToast } from "./use-status-toast"
 
@@ -386,13 +389,18 @@ function TargetOpenAIWorkspace({
     status: "pending" | "applied" | "retrying"
   }>({ key: "", status: "pending" })
   const [detailsOpen, setDetailsOpen] = useState(false)
-  const [promptLauncherOpen, setPromptLauncherOpen] = useState(false)
-  const [requestedPromptName, setRequestedPromptName] = useState("")
+  const [promptScopeMenuOpen, setPromptScopeMenuOpen] = useState(false)
+  const [promptWorkspaces, setPromptWorkspaces] = useState<
+    { id: string; path: string }[]
+  >([])
+  const [promptWorkspaceId, setPromptWorkspaceId] = useState("")
+  const promptScopeExplicit = useRef(false)
+  const [promptDefinitions, setPromptDefinitions] = useState<ScopedPrompt[]>([])
   const [tabMenuOpen, setTabMenuOpen] = useState(false)
   // Native WebView2 children are composited above HTML portals. While a menu
   // overlaps their bounds, suspend the surface instead of rendering the menu
   // behind an opaque child window. Reactivate it when the menu closes.
-  const menuOccluded = detailsOpen || tabMenuOpen || promptLauncherOpen
+  const menuOccluded = detailsOpen || tabMenuOpen || promptScopeMenuOpen
   const [resizePhase, setResizePhase] = useState<
     "idle" | "dragging" | "settling"
   >("idle")
@@ -586,16 +594,16 @@ function TargetOpenAIWorkspace({
   ).length
   const primaryId = primary?.surface_id
 
-  // The page does not receive mutation APIs. Desktop supplies an exact Prompt
-  // allowlist, and only the native primary surface may capture those tokens.
+  // The primary composer receives only an exact allowlist of saved Prompt
+  // names. The workspace override is selected explicitly in the header;
+  // empty workspace ID means global-only, never a guessed workspace.
   useEffect(() => {
-    if (!connected || !primaryId || !data?.synchronized || !data.run_id) return
+    if (!connected || !primaryId || !data?.synchronized) return
     let cancelled = false
-    async function armSlashPrompts() {
-      if (!primaryId || cancelled) return
+    async function reload() {
       try {
-        const workspaces = await invokeDesktopRuntimeOperation<
-          { id: string }[]
+        const items = await invokeDesktopRuntimeOperation<
+          { id: string; path: string }[]
         >(
           "workspace.list",
           {},
@@ -604,50 +612,104 @@ function TargetOpenAIWorkspace({
           data?.connection_generation,
           data?.run_id
         )
-        if (!Array.isArray(workspaces) || workspaces.length > 16) return
-        const scoped = await Promise.all(
-          workspaces.map((workspace) =>
-            invokeDesktopRuntimeOperation<ScopedPrompt[]>(
-              "prompt.list",
-              { workspace_id: workspace.id },
-              false,
-              targetId,
-              data?.connection_generation,
-              data?.run_id
-            )
-          )
-        )
-        if (cancelled) return
-        const reserved = new Set([
-          "plan",
-          "create-plan",
-          "skill",
-          "create-skill",
-          "rule",
-          "create-rule",
-          "fanout",
-        ])
-        const names = Array.from(
-          new Set(
-            scoped.flatMap((list) =>
-              Array.isArray(list)
-                ? list.map((item) => item.definition.name)
-                : []
-            )
-          )
-        ).filter(
-          (name) =>
-            !reserved.has(name) && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)
-        )
-        if (names.length > 128) return
-        await setDesktopSurfaceSlashPrompts(primaryId, names)
+        if (cancelled || !Array.isArray(items)) return
+        const available = items.filter((item) => item.id && item.path)
+        setPromptWorkspaces(available)
+        setPromptWorkspaceId((current) => {
+          if (promptScopeExplicit.current) {
+            return !current || available.some((item) => item.id === current)
+              ? current
+              : ""
+          }
+          if (current && available.some((item) => item.id === current))
+            return current
+          const bound = primary?.workspace_id
+          if (bound && available.some((item) => item.id === bound)) return bound
+          return available.length === 1 ? available[0].id : ""
+        })
       } catch {
-        // Native WebView or runtime may be restarting. Never block the normal
-        // ChatGPT composer when the optional Prompt bridge is unavailable.
+        // Optional autocomplete does not interrupt native ChatGPT input.
       }
     }
-    void armSlashPrompts()
-    const interval = window.setInterval(() => void armSlashPrompts(), 30000)
+    void reload()
+    const interval = window.setInterval(() => void reload(), 30000)
+    return () => {
+      cancelled = true
+      window.clearInterval(interval)
+    }
+  }, [
+    connected,
+    primaryId,
+    primary?.workspace_id,
+    data?.synchronized,
+    data?.connection_generation,
+    data?.run_id,
+    targetId,
+  ])
+
+  useEffect(() => {
+    if (!connected || !primaryId || !data?.synchronized) return
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) setPromptDefinitions([])
+    })
+    // Clear the prior workspace allowlist before changing scope.
+    void setDesktopSurfaceSlashPrompts(primaryId, []).catch(() => {})
+    async function reload() {
+      try {
+        const [items, inventory] = await Promise.all([
+          invokeDesktopRuntimeOperation<ScopedPrompt[]>(
+            "prompt.list",
+            { workspace_id: promptWorkspaceId },
+            false,
+            targetId,
+            data?.connection_generation,
+            data?.run_id
+          ),
+          invokeDesktopRuntimeOperation<{ skills: { name: string }[] }>(
+            "skill.inventory.list",
+            {
+              scope: promptWorkspaceId
+                ? { workspace_id: promptWorkspaceId }
+                : { global: true },
+            },
+            false,
+            targetId,
+            data?.connection_generation,
+            data?.run_id
+          ),
+        ])
+        if (
+          cancelled ||
+          !Array.isArray(items) ||
+          !Array.isArray(inventory?.skills)
+        )
+          return
+        // Built-in directives > Skills > workspace Prompts > global Prompts.
+        const skills = new Set(inventory.skills.map((skill) => skill.name))
+        const eligible = items.filter(
+          (item) => !skills.has(item.definition?.name)
+        )
+        const names = Array.from(
+          new Set(
+            eligible
+              .map((item) => item.definition?.name)
+              .filter(
+                (name): name is string =>
+                  typeof name === "string" &&
+                  /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)
+              )
+          )
+        ).slice(0, 128)
+        if (!primaryId || cancelled) return
+        await setDesktopSurfaceSlashPrompts(primaryId, names)
+        if (!cancelled) setPromptDefinitions(eligible)
+      } catch {
+        if (!cancelled) setPromptDefinitions([])
+      }
+    }
+    void reload()
+    const interval = window.setInterval(() => void reload(), 30000)
     return () => {
       cancelled = true
       window.clearInterval(interval)
@@ -656,37 +718,92 @@ function TargetOpenAIWorkspace({
   }, [
     connected,
     primaryId,
+    promptWorkspaceId,
     data?.synchronized,
-    data?.run_id,
     data?.connection_generation,
+    data?.run_id,
     targetId,
   ])
 
   useEffect(() => {
-    if (!connected || !primaryId || promptLauncherOpen || !data?.synchronized)
-      return
+    if (!connected || !primaryId || !data?.synchronized) return
     let cancelled = false
     let pending = false
     const interval = window.setInterval(async () => {
       if (cancelled || pending) return
       pending = true
+      let name = ""
       try {
-        const name = await takeDesktopSurfaceSlashPrompt(primaryId)
-        if (!cancelled && name && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)) {
-          setRequestedPromptName(name)
-          setPromptLauncherOpen(true)
+        name = (await takeDesktopSurfaceSlashPrompt(primaryId)) ?? ""
+        if (!name || cancelled) return
+        // Never expand a stale name from a different workspace or native
+        // built-in directive. The Go runtime remains the template renderer.
+        if (!promptDefinitions.some((item) => item.definition?.name === name)) {
+          await applyDesktopSurfaceSlashPrompt(primaryId, name, "")
+          return
         }
-      } catch {
-        // No user-visible error: this is an optional native bridge.
+        const result = await invokeDesktopRuntimeOperation<{
+          messages: { role: string; content: { type: string; text: string } }[]
+        }>(
+          "prompt.get",
+          {
+            workspace_id: promptWorkspaceId,
+            name,
+            arguments: {},
+          },
+          false,
+          targetId,
+          data?.connection_generation,
+          data?.run_id
+        )
+        const messages = result?.messages
+        if (
+          !Array.isArray(messages) ||
+          messages.length !== 1 ||
+          messages[0]?.role !== "user" ||
+          messages[0]?.content?.type !== "text" ||
+          !messages[0]?.content?.text?.trim()
+        ) {
+          throw new Error(
+            "Only single-message text Prompts can expand in ChatGPT"
+          )
+        }
+        if (cancelled) return
+        const applied = await applyDesktopSurfaceSlashPrompt(
+          primaryId,
+          name,
+          messages[0].content.text
+        )
+        if (!applied)
+          toast.error("Composer changed before the Prompt could expand")
+      } catch (error) {
+        if (name && !cancelled) {
+          await applyDesktopSurfaceSlashPrompt(primaryId, name, "").catch(
+            () => {}
+          )
+          toast.error(`Cannot expand /${name}`, {
+            description: error instanceof Error ? error.message : String(error),
+          })
+        }
       } finally {
         pending = false
       }
-    }, 850)
+    }, 350)
     return () => {
       cancelled = true
       window.clearInterval(interval)
     }
-  }, [connected, primaryId, promptLauncherOpen, data?.synchronized])
+  }, [
+    connected,
+    primaryId,
+    promptWorkspaceId,
+    promptDefinitions,
+    data?.synchronized,
+    data?.connection_generation,
+    data?.run_id,
+    targetId,
+  ])
+
   // All acquired agent surfaces receive theme updates, including tabs that
   // are hidden, collapsed, or not currently selected in the fanout.
   const agentSurfaceKey = Array.from(
@@ -1057,15 +1174,60 @@ function TargetOpenAIWorkspace({
     >
       <DesktopPageHeaderActions>
         {connected && (
-          <Button
-            size="sm"
-            variant="outline"
-            aria-label="Run slash Prompt"
-            onClick={() => setPromptLauncherOpen(true)}
-          >
-            <TerminalSquare />
-            <span className="hidden md:inline">Prompts</span>
-          </Button>
+          <DropdownMenu onOpenChange={setPromptScopeMenuOpen}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label="Select Prompt workspace"
+                title="Use /name followed by Space in the primary ChatGPT composer"
+              >
+                <TerminalSquare />
+                <span className="hidden md:inline">
+                  Prompts ·{" "}
+                  {promptWorkspaceId
+                    ? (promptWorkspaces
+                        .find((item) => item.id === promptWorkspaceId)
+                        ?.path.split("/")
+                        .filter(Boolean)
+                        .at(-1) ?? "Workspace")
+                    : "Global"}
+                </span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="max-h-80 w-72 overflow-y-auto"
+            >
+              <DropdownMenuLabel>Prompt expansion scope</DropdownMenuLabel>
+              <div className="px-2 pb-2 text-xs text-muted-foreground">
+                Type /c for suggestions, then /name and Space to insert.
+                Workspace Prompts override global Prompts with the same name.
+              </div>
+              <DropdownMenuRadioGroup
+                value={promptWorkspaceId}
+                onValueChange={(value) => {
+                  promptScopeExplicit.current = true
+                  setPromptWorkspaceId(value)
+                }}
+              >
+                <DropdownMenuRadioItem value="">
+                  Global only
+                </DropdownMenuRadioItem>
+                {promptWorkspaces.map((item) => (
+                  <DropdownMenuRadioItem key={item.id} value={item.id}>
+                    <span className="truncate" title={item.path}>
+                      {item.path}
+                    </span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+              <DropdownMenuSeparator />
+              <div className="px-2 py-1 text-xs text-muted-foreground">
+                {promptDefinitions.length} available Prompts
+              </div>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
         {connected &&
           chatGPTStatus?.desktop_host_available &&
@@ -1227,20 +1389,6 @@ function TargetOpenAIWorkspace({
           </DropdownMenuContent>
         </DropdownMenu>
       </DesktopPageHeaderActions>
-
-      <DesktopPromptLauncher
-        key={requestedPromptName || "manual"}
-        open={promptLauncherOpen && connected}
-        onOpenChange={(next) => {
-          setPromptLauncherOpen(next)
-          if (!next) setRequestedPromptName("")
-        }}
-        targetId={targetId}
-        initialName={requestedPromptName || undefined}
-        generation={data?.connection_generation}
-        runId={data?.run_id}
-        onStarted={refresh}
-      />
 
       <div className="flex min-h-0 flex-1 flex-col">
         {hasFanout ? (

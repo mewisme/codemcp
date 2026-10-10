@@ -175,7 +175,11 @@ func decodeJSONInput[T any](operation capability.ID, raw json.RawMessage) (T, er
 	if len(trimmed) == 0 {
 		trimmed = []byte("{}")
 	}
-	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	normalized, err := normalizeApplicationInput[T](trimmed)
+	if err != nil {
+		return value, operationError(operation, ErrorInvalidArgument, err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(normalized))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&value); err != nil {
 		return value, operationError(operation, ErrorInvalidArgument, fmt.Errorf("invalid JSON input for %s: %w", operation, err))

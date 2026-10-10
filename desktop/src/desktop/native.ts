@@ -374,6 +374,19 @@ export function takeDesktopSurfaceSlashPrompt(surfaceId: string) {
   })
 }
 
+/** Applies a trusted Go-rendered Prompt to the primary composer without sending it. */
+export function applyDesktopSurfaceSlashPrompt(
+  surfaceId: string,
+  name: string,
+  text: string
+) {
+  return invoke<boolean>("desktop_surface_apply_slash_prompt", {
+    surface_id: surfaceId,
+    name,
+    text,
+  })
+}
+
 export function focusDesktopSurface(surfaceId: string) {
   return invoke<void>("desktop_surface_focus", { surface_id: surfaceId })
 }

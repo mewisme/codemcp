@@ -55,6 +55,15 @@ func (subscription *ApprovalSubscription) Close() error {
 	return subscription.closeErr
 }
 
+// Desktop operator list consumers require an array even when the control
+// backend responds with JSON null for an empty collection.
+func nonNilApprovalRequests(items []approval.Request) []approval.Request {
+	if items == nil {
+		return []approval.Request{}
+	}
+	return items
+}
+
 func ListApprovalRequests(ctx context.Context) ([]approval.Request, error) {
 	span := tracepkg.Start(ctx, "REQUEST", "request.list", "Listing control approval requests")
 	var result []approval.Request
@@ -70,7 +79,7 @@ func ListApprovalRequests(ctx context.Context) ([]approval.Request, error) {
 		}
 	}
 	span.EndMessage("Control approval requests listed", tracepkg.Int("count", len(result)), tracepkg.Int("pending_count", pending))
-	return result, nil
+	return nonNilApprovalRequests(result), nil
 }
 
 func GetApprovalRequest(ctx context.Context, id string) (approval.Request, error) {
@@ -226,5 +235,5 @@ func ListRuntimeGrants(ctx context.Context, workspaceID string) ([]approval.Requ
 		return result, err
 	}
 	span.EndMessage("Runtime session grants listed", tracepkg.Int("count", len(result)))
-	return result, nil
+	return nonNilApprovalRequests(result), nil
 }

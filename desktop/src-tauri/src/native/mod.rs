@@ -273,6 +273,20 @@ pub async fn desktop_surface_take_slash_prompt(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_surface_apply_slash_prompt(
+    state: State<'_, NativeState>,
+    surface_id: String,
+    name: String,
+    text: String,
+) -> Result<bool, String> {
+    let runtime_id = state.runtime_targets().active_runtime_id().await?;
+    state
+        .surface_host()
+        .apply_local_slash_prompt(&runtime_id, &surface_id, &name, &text)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn desktop_surface_focus(
     state: State<'_, NativeState>,
     surface_id: String,

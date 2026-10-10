@@ -9,9 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Canonical operation input decoding now accepts known snake_case and legacy PascalCase aliases (including nested input structs) without accepting unknown or duplicate/conflicting fields; adds regression coverage for workspace, config, upstream, approvals, and Skill scope contracts while preserving existing callers.
+
 - Audited Desktop operation input/output contracts and added regression fixtures for 30 concrete canonical operation input shapes, JSON key validation, representative output DTOs, and empty request/grant arrays. Empty approval collections now serialize as `[]` rather than `null` for Desktop list consumers.
 
-- Fixed the Desktop Run a Prompt dialog failing with `InvalidArgument` during Prompt inventory loading: `prompt.list` now accepts the canonical `workspace_id` JSON field, with regression coverage for strict Desktop dispatch and rendered `prompt.get`.
+- Fixed `prompt.list` failing with `InvalidArgument` for Desktop's canonical `workspace_id` payload; added regression coverage for strict Desktop dispatch and rendered `prompt.get`.
 
 - Desktop OpenAI Workspace now automatically removes finished managed-agent tabs after their native WebViews are released or their agents disappear from the runtime snapshot, preserving active sessions and removing the redundant Focus agent footer so both panels align at the bottom.
 - Fixed shell OS notifications continuing after disabling `notifications.*.shell`: delivery now rechecks both live and persisted policy before invoking Windows PowerShell (including WSL), macOS `osascript`, or Linux `notify-send`, and does not misreport suppressed sends as delivered. Removed a server-side Shell provider re-registration that bypassed the policy guard, and made the runtime notification-status operation report active provider preferences rather than only persisted settings; Desktop and Telegram delivery remain independent.
@@ -42,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Desktop primary ChatGPT composer now offers inline slash Prompt prefix autocomplete (`/c`) and expands an exact `/name` on Space to Go-rendered text without sending a chat message or creating a managed agent. The old Prompt dialog is removed; users select global/workspace scope in the header, with built-in directives and Skills taking precedence.
+
 - Desktop Settings now includes launcher-local controls for native OS notifications: a master switch, independent approval/completion/background-job event switches, and optional suppression while Desktop is focused. Disabling Desktop toasts does not affect approval dialogs or the backend's Shell and Telegram notification channels. A Windows-specific NSIS bundle uses the CodeMCP Desktop application identity and icons for installed native notifications; regular Tauri development builds continue to use Windows PowerShell branding.
 
 - ChatGPT Web managed agents now capture the generated conversation title after their initial prompt, wait for title changes to settle, and publish a bounded, generation-scoped `title` in canonical agent snapshots and events. Desktop Agents displays and searches these titles while retaining agent IDs; recovery attempts clear stale titles, and other clients can read the same metadata.
@@ -49,7 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The Desktop primary ChatGPT composer can recognize exact workspace Prompt slash names and open the existing confirmation dialog without submitting them as chat messages. The native bridge exposes only the matched name, preserving normal chat input and managed-agent separation.
 
-- Desktop OpenAI Workspace now has a target-bound slash Prompt launcher with workspace selection, exact name matching, required argument fields, Go-owned rendering, and managed-agent execution. Authorized Telegram users can preview a saved workspace Prompt with `/name ws:ws_id [key=value]`; Telegram's dynamic command fallback remains read-only and respects built-in command precedence and bot identity.
+- Authorized Telegram users can preview a saved workspace Prompt with `/name ws:ws_id [key=value]`; Telegram's dynamic command fallback remains read-only and respects built-in command precedence and bot identity. The Desktop OpenAI composer uses inline Prompt expansion rather than a separate managed-agent launcher.
 
 - Operators can execute saved single-message workspace or global Prompts through `cm prompt run <name> --workspace <id>`, passing template arguments with `--arg`. The command reuses managed-agent spawn and rejects multi-message transcripts instead of flattening conversation roles; regular agent approvals still apply.
 

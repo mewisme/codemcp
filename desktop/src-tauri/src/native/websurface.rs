@@ -1721,6 +1721,60 @@ impl DesktopSurfaceHost {
         Ok(value.filter(|name| !name.is_empty() && name.len() <= 72))
     }
 
+    /// Replace an exact typed slash token inside the primary composer.
+    /// Only trusted Desktop runtime code may supply already-rendered text.
+    /// Neither this method nor the page sends a ChatGPT message.
+    pub fn apply_local_slash_prompt(
+        &self,
+        runtime_id: &str,
+        surface_id: &str,
+        name: &str,
+        text: &str,
+    ) -> Result<bool, ProtocolError> {
+        if !self.is_primary_surface(runtime_id, surface_id)
+            || name.is_empty()
+            || name.len() > 72
+            || !name.bytes().enumerate().all(|(i, byte)| {
+                byte.is_ascii_alphanumeric() || (i > 0 && matches!(byte, b'.' | b'_' | b'-'))
+            })
+            || text.len() > 65536
+        {
+            return Err(callback_error(
+                ErrorCode::InvalidArgument,
+                "invalid primary slash Prompt expansion",
+                false,
+            ));
+        }
+        let label = self.surface_label(runtime_id, surface_id)?;
+        let encoded_name = serde_json::to_string(name).map_err(|_| {
+            callback_error(
+                ErrorCode::InvalidArgument,
+                "invalid slash Prompt name",
+                false,
+            )
+        })?;
+        let action = if text.is_empty() {
+            format!("window.__codemcpSlashPromptBridge?.fail({encoded_name}) === true")
+        } else {
+            let encoded_text = serde_json::to_string(text).map_err(|_| {
+                callback_error(
+                    ErrorCode::InvalidArgument,
+                    "invalid slash Prompt content",
+                    false,
+                )
+            })?;
+            format!(
+                "window.__codemcpSlashPromptBridge?.apply({encoded_name}, {encoded_text}) === true"
+            )
+        };
+        let script = format!("(() => location.origin === 'https://chatgpt.com' && ({action}))()");
+        let result = self
+            .adapter
+            .evaluate(&label, &script)
+            .map_err(|error| native_callback_error("expand primary slash Prompt", error, true))?;
+        Ok(result == "true")
+    }
+
     pub fn set_local_bounds(
         &self,
         runtime_id: &str,
