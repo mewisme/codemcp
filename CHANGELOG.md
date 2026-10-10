@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop Workspace Context now loads large canonical project context responses through reusable, session-bound chunk transfers instead of failing at the 48 KiB protocol frame limit. Transfers verify SHA-256 integrity, spill larger snapshots to restricted temporary files, enforce per-session/resource quotas, and support visible download progress and cancellation without truncating instructions or rules.
 - Desktop OpenAI Workspace now synchronizes CodeMCP Light, Dark, and System color preferences to primary and managed-agent native ChatGPT WebViews using per-surface `prefers-color-scheme` emulation. Active, collapsed, and newly created agent surfaces receive theme changes without inheriting primary-only Canvas transparency or wallpaper.
 - Desktop primary ChatGPT Canvas appearance now includes a bounded, position-aligned wallpaper mirroring path with stylesheet and image-source fallbacks, session reload restoration, and live transparency adjustments. The wallpaper remains isolated from managed-agent WebViews.
 

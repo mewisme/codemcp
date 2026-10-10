@@ -19,6 +19,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Progress } from "@/components/ui/progress"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import type { Workspace } from "@/lib/runtime-domain"
@@ -36,8 +37,10 @@ export function WorkspaceDetail({
   onMember,
   onClose,
   onContext,
+  onCancelContext,
   context,
   contextLoading,
+  contextProgress,
   contextError,
 }: {
   workspace: Workspace
@@ -52,8 +55,10 @@ export function WorkspaceDetail({
   ) => void
   onClose: () => void
   onContext: () => void
+  onCancelContext: () => void
   context: unknown
   contextLoading: boolean
+  contextProgress: number | null
   contextError: string
 }) {
   const [section, setSection] = useState("overview")
@@ -289,20 +294,42 @@ export function WorkspaceDetail({
               Build the canonical project context from the selected runtime on
               demand.
             </p>
-            <Button
-              variant="outline"
-              size="sm"
-              className="self-start"
-              disabled={busy || contextLoading}
-              onClick={onContext}
-            >
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || contextLoading}
+                onClick={onContext}
+              >
+                {contextLoading ? (
+                  <LoaderCircle className="animate-spin" />
+                ) : (
+                  <RefreshCw />
+                )}
+                Build context
+              </Button>
               {contextLoading ? (
-                <LoaderCircle className="animate-spin" />
-              ) : (
-                <RefreshCw />
-              )}
-              Build context
-            </Button>
+                <Button variant="ghost" size="sm" onClick={onCancelContext}>
+                  Cancel transfer
+                </Button>
+              ) : null}
+            </div>
+            {contextLoading ? (
+              <div
+                role="status"
+                className="flex flex-col gap-2 text-xs text-muted-foreground"
+              >
+                {contextProgress === null
+                  ? "Building context on the runtime…"
+                  : `Receiving context · ${contextProgress}%`}
+                {contextProgress !== null ? (
+                  <Progress
+                    value={contextProgress}
+                    aria-label="Context transfer progress"
+                  />
+                ) : null}
+              </div>
+            ) : null}
             {context !== null && context !== undefined ? (
               <div data-workspace-context>
                 <JsonViewer value={context} />

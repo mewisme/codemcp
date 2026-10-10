@@ -292,6 +292,11 @@ func protocolErrorFromDesktopProtocol(err error) *desktopprotocol.ProtocolError 
 		switch validation.Code {
 		case desktopprotocol.ErrorTooLarge:
 			message = "desktop request is too large"
+			if strings.HasPrefix(validation.Detail, "response payload exceeds") ||
+				strings.HasPrefix(validation.Detail, "project context exceeds") ||
+				strings.HasPrefix(validation.Detail, "desktop transfer exceeded") {
+				message = "desktop response is too large"
+			}
 		case desktopprotocol.ErrorConflict:
 			message = "desktop request conflicts with current state"
 		case desktopprotocol.ErrorUnavailable:

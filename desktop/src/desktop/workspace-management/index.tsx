@@ -147,7 +147,10 @@ export function DesktopWorkspaceManagement({
   const [context, setContext] = useState<unknown>(null)
   const [contextLoading, setContextLoading] = useState(false)
   const [contextError, setContextError] = useState("")
+  const [contextProgress, setContextProgress] = useState<number | null>(null)
   const requestEpoch = useRef(0)
+  const contextEpoch = useRef(0)
+  const contextAbort = useRef<AbortController | null>(null)
 
   useStatusToast({ id: "desktop-workspace-management-error", message: error })
 
@@ -195,10 +198,14 @@ export function DesktopWorkspaceManagement({
   }, [refresh])
 
   useEffect(() => {
+    contextAbort.current?.abort()
+    contextAbort.current = null
+    contextEpoch.current += 1
     queueMicrotask(() => {
       setContext(null)
       setContextError("")
       setContextLoading(false)
+      setContextProgress(null)
     })
   }, [id, kind, binding.runId])
 
@@ -261,15 +268,43 @@ export function DesktopWorkspaceManagement({
 
   async function readContext() {
     if (!selectedWorkspace || contextLoading) return
+    const epoch = ++contextEpoch.current
+    const controller = new AbortController()
+    contextAbort.current = controller
     setContextLoading(true)
     setContextError("")
+    setContextProgress(null)
     try {
-      setContext(await client.context(selectedWorkspace.id))
+      const result = await client.context(
+        selectedWorkspace.id,
+        (received, total) => {
+          if (epoch === contextEpoch.current && total > 0) {
+            setContextProgress(Math.floor((received / total) * 100))
+          }
+        },
+        controller.signal
+      )
+      if (epoch === contextEpoch.current) setContext(result)
     } catch (cause) {
-      setContextError(displayError(cause))
+      if (epoch === contextEpoch.current && !controller.signal.aborted) {
+        setContextError(displayError(cause))
+      }
     } finally {
-      setContextLoading(false)
+      if (contextAbort.current === controller) contextAbort.current = null
+      if (epoch === contextEpoch.current) {
+        setContextLoading(false)
+        setContextProgress(null)
+      }
     }
+  }
+
+  function cancelContext() {
+    contextEpoch.current += 1
+    contextAbort.current?.abort()
+    contextAbort.current = null
+    setContextLoading(false)
+    setContextProgress(null)
+    setContextError("")
   }
 
   return (
@@ -547,8 +582,10 @@ export function DesktopWorkspaceManagement({
                 }
                 onClose={() => navigate(resourcePath(kind))}
                 onContext={() => void readContext()}
+                onCancelContext={cancelContext}
                 context={context}
                 contextLoading={contextLoading}
+                contextProgress={contextProgress}
                 contextError={contextError}
               />
             </MatchCut>

@@ -1,5 +1,8 @@
 import { invokeDesktopRuntimeOperation } from "@/desktop/native"
+import { readDesktopTransfer, type TransferProgress } from "@/desktop/transfer"
 import type { Workspace } from "@/lib/runtime-domain"
+
+export { readDesktopTransfer } from "@/desktop/transfer"
 
 export type WorkspaceContainer = {
   id: string
@@ -23,7 +26,11 @@ export type WorkspaceOperation =
 export interface WorkspaceManagementClient {
   list(): Promise<Workspace[]>
   containers(): Promise<WorkspaceContainer[]>
-  context(workspaceId: string): Promise<unknown>
+  context(
+    workspaceId: string,
+    onProgress?: TransferProgress,
+    signal?: AbortSignal
+  ): Promise<unknown>
   mutate(
     operation: WorkspaceOperation,
     input: Record<string, unknown>,
@@ -59,11 +66,14 @@ export function createWorkspaceManagementClient({
   return {
     list: () => invoke<Workspace[]>("workspace.list"),
     containers: () => invoke<WorkspaceContainer[]>("workspace.container.list"),
-    context: (workspaceId) =>
-      invoke<unknown>("project.context.read", {
-        WorkspaceID: workspaceId,
-        Options: {},
-      }),
+    context: (workspaceId, onProgress, signal) =>
+      readDesktopTransfer(
+        invoke,
+        "project.context.read",
+        { WorkspaceID: workspaceId, Options: {} },
+        onProgress,
+        signal
+      ),
     mutate: (operation, input, confirmed) =>
       invoke(operation, input, confirmed),
   }

@@ -59,6 +59,8 @@ type Server struct {
 	streamWG        sync.WaitGroup
 	connMu          sync.Mutex
 	conns           map[io.ReadWriteCloser]struct{}
+	transferOnce    sync.Once
+	transfers       *desktopTransferManager
 }
 
 func Start(ctx context.Context, options Options) (*Server, error) {
@@ -133,6 +135,21 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 		semaphore:       make(chan struct{}, maxOpenConnections),
 		conns:           map[io.ReadWriteCloser]struct{}{},
 	}
+	server.desktopTransferStore()
+	server.wg.Add(1)
+	go func() {
+		defer server.wg.Done()
+		ticker := time.NewTicker(desktopTransferSweepInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-serverCtx.Done():
+				return
+			case <-ticker.C:
+				server.desktopTransferStore().sweep()
+			}
+		}
+	}()
 	server.discovery = Discovery{
 		RuntimeVersion: version.Version,
 		Platform:       runtime.GOOS,
@@ -224,6 +241,7 @@ func (server *Server) Close() error {
 		server.agentSurfaces.Close()
 		server.wg.Wait()
 		server.streamWG.Wait()
+		server.desktopTransferStore().close()
 		if data, err := os.ReadFile(server.discoveryPath); err == nil {
 			var current Discovery
 			if json.Unmarshal(data, &current) == nil && current.Generation == server.discovery.Generation {
@@ -448,6 +466,9 @@ func (server *Server) serveControl(conn io.ReadWriteCloser, binding desktopproto
 }
 
 func (server *Server) handleRequest(ctx context.Context, binding desktopprotocol.SessionBinding, request desktopprotocol.Envelope) desktopprotocol.Envelope {
+	if request.Name == DesktopTransferOpenRequest || request.Name == DesktopTransferReadRequest || request.Name == DesktopTransferCancelRequest {
+		return server.handleDesktopTransfer(ctx, binding, request)
+	}
 	if request.Name == TargetInspectRequest || request.Name == TargetPrepareRequest {
 		value, err := server.handleTargetRequest(ctx, binding, request)
 		if err != nil {

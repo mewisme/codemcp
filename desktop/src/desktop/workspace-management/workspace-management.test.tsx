@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { describe, expect, it, vi } from "vitest"
@@ -165,6 +165,67 @@ function setup({
 }
 
 describe("Desktop workspace management", () => {
+  it("shows context transfer progress and cancels an ongoing download", async () => {
+    const { client } = createClient()
+    let complete: ((value: unknown) => void) | undefined
+    vi.mocked(client.context).mockImplementation((_workspaceId, onProgress) => {
+      onProgress?.(12, 48)
+      return new Promise((resolve) => {
+        complete = resolve
+      })
+    })
+    const { user } = setup({ client })
+    await user.click(
+      await screen.findByRole("button", { name: "Inspect workspace ws_alpha" })
+    )
+    await user.click(screen.getByRole("tab", { name: "Context" }))
+    await user.click(screen.getByRole("button", { name: "Build context" }))
+    expect(screen.getByText("Receiving context · 25%")).toBeInTheDocument()
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "25"
+    )
+    const signal = vi.mocked(client.context).mock.calls[0][2]
+    expect(signal?.aborted).toBe(false)
+    await user.click(screen.getByRole("button", { name: "Cancel transfer" }))
+    expect(signal?.aborted).toBe(true)
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()
+    await act(async () => {
+      complete?.({
+        workspace_id: "ws_alpha",
+        instructions_text: "stale after cancel",
+      })
+    })
+    expect(document.querySelector("[data-workspace-context]")).toBeNull()
+    expect(screen.getByRole("button", { name: "Build context" })).toBeEnabled()
+  })
+
+  it("discards a context snapshot if the inspected workspace changes while downloading", async () => {
+    const { client } = createClient()
+    let finishContext: ((value: unknown) => void) | undefined
+    vi.mocked(client.context).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishContext = resolve
+        })
+    )
+    const { user } = setup({ client })
+    await user.click(
+      await screen.findByRole("button", { name: "Inspect workspace ws_alpha" })
+    )
+    await user.click(screen.getByRole("tab", { name: "Context" }))
+    await user.click(screen.getByRole("button", { name: "Build context" }))
+    await user.click(
+      screen.getByRole("button", { name: "Inspect workspace ws_beta" })
+    )
+    await act(async () => {
+      finishContext?.({ workspace_id: "ws_alpha", instructions_text: "stale" })
+    })
+    expect(screen.getByTestId("workspace-route")).toHaveTextContent(
+      "/workspaces/ws_beta"
+    )
+    expect(document.querySelector("[data-workspace-context]")).toBeNull()
+  })
   it("opens a workspace child route with overview, access, containers and context", async () => {
     const { user, client } = setup()
     expect(
@@ -195,7 +256,11 @@ describe("Desktop workspace management", () => {
     expect(within(detail).getByRole("code")).toHaveTextContent(
       '"workspace_id": "ws_alpha"'
     )
-    expect(client.context).toHaveBeenCalledWith("ws_alpha")
+    expect(client.context).toHaveBeenCalledWith(
+      "ws_alpha",
+      expect.any(Function),
+      expect.any(AbortSignal)
+    )
     await user.click(
       within(detail).getByRole("button", { name: "Close workspace inspector" })
     )
@@ -398,11 +463,7 @@ describe("Desktop workspace management", () => {
 
   it("does not issue queries or enable mutations while disconnected", async () => {
     const { client } = setup({ phase: "disconnected" })
-    expect(
-      await screen.findByText(
-        "Connect to a runtime to manage workspaces and containers."
-      )
-    ).toBeInTheDocument()
+    expect(await screen.findByText("No workspaces yet")).toBeInTheDocument()
     expect(client.list).not.toHaveBeenCalled()
     expect(client.containers).not.toHaveBeenCalled()
     expect(screen.getByRole("button", { name: /^Register$/ })).toBeDisabled()
