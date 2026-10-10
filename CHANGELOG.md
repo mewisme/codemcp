@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Desktop now opens centered and raises its main window to the foreground once at startup, without keeping it always on top or blocking other applications.
+
 ### Added
+
+- The Desktop primary ChatGPT composer can recognize exact workspace Prompt slash names and open the existing confirmation dialog without submitting them as chat messages. The native bridge exposes only the matched name, preserving normal chat input and managed-agent separation.
+
+- Desktop OpenAI Workspace now has a target-bound slash Prompt launcher with workspace selection, exact name matching, required argument fields, Go-owned rendering, and managed-agent execution. Authorized Telegram users can preview a saved workspace Prompt with `/name ws:ws_id [key=value]`; Telegram's dynamic command fallback remains read-only and respects built-in command precedence and bot identity.
+
+- Operators can execute saved single-message workspace or global Prompts through `cm prompt run <name> --workspace <id>`, passing template arguments with `--arg`. The command reuses managed-agent spawn and rejects multi-message transcripts instead of flattening conversation roles; regular agent approvals still apply.
 
 - Telegram managed topics now separate Requests, Completions, Agents, Processes, Workspaces, Network, Integrations, Runtime / System, Activity, and Assets. Approved screenshots are also delivered to authorized users' Assets topics when Telegram topics are active, with protected content, no fallback to General chat, and independent error handling; outbound media supports common image, video, PDF, and ZIP types without expanding inbound document permissions.
 

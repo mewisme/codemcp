@@ -247,6 +247,31 @@ pub async fn desktop_surface_set_canvas_effect(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_surface_set_slash_prompts(
+    state: State<'_, NativeState>,
+    surface_id: String,
+    names: Vec<String>,
+) -> Result<(), String> {
+    let runtime_id = state.runtime_targets().active_runtime_id().await?;
+    state
+        .surface_host()
+        .set_local_slash_prompt_names(&runtime_id, &surface_id, names)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_surface_take_slash_prompt(
+    state: State<'_, NativeState>,
+    surface_id: String,
+) -> Result<Option<String>, String> {
+    let runtime_id = state.runtime_targets().active_runtime_id().await?;
+    state
+        .surface_host()
+        .take_local_slash_prompt(&runtime_id, &surface_id)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn desktop_surface_focus(
     state: State<'_, NativeState>,
     surface_id: String,
@@ -308,6 +333,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
         .title("CodeMCP Desktop")
         .decorations(false)
         .inner_size(1400.0, 900.0)
+        .center()
         .min_inner_size(960.0, 640.0)
         .resizable(true)
         .build()?;

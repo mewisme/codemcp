@@ -71,6 +71,8 @@ pub fn run() {
             native::desktop_surface_set_visible,
             native::desktop_surface_set_appearance,
             native::desktop_surface_set_canvas_effect,
+            native::desktop_surface_set_slash_prompts,
+            native::desktop_surface_take_slash_prompt,
             native::desktop_surface_set_color_scheme,
             native::desktop_surface_set_canvas_wallpaper,
             native::desktop_surface_focus,
@@ -81,6 +83,12 @@ pub fn run() {
             native::desktop_onboarding_save
         ])
         .setup(native::setup)
-        .run(tauri::generate_context!())
-        .expect("failed to run CodeMCP Desktop");
+        .build(tauri::generate_context!())
+        .expect("failed to build CodeMCP Desktop")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Ready) {
+                // Bring the launcher forward once; do not keep it always on top.
+                native::lifecycle::show_main(app);
+            }
+        });
 }
