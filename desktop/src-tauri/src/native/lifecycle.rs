@@ -232,6 +232,7 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+        super::overlay::geometry::request(app);
     }
 }
 
@@ -256,6 +257,7 @@ pub fn handle_window_event(event: &WindowEvent, app: &AppHandle) {
             api.prevent_close();
             if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
                 let _ = window.hide();
+                super::overlay::geometry::request(app);
             }
         }
     }

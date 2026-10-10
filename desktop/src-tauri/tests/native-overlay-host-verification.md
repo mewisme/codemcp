@@ -30,6 +30,14 @@ The example starts a separate, temporary Tauri main window with no CodeMCP runti
 
 The native Windows smoke test completed **three successive runs** with exit code 0 and all seven result fields true. Focused overlay unit tests passed **3/3 on Linux and 3/3 on Windows**; Desktop TypeScript typecheck and frontend build also passed. The Windows app launcher running before the test was not stopped or modified.
 
+## Owner client geometry and display synchronization
+
+- `src/native/overlay_geometry.rs` derives the overlay rectangle exclusively from Tauri's `owner.inner_position()` and `owner.inner_size()`, both **screen-space physical pixels**. It does not reapply `scale_factor`, which would double-scale the window on HiDPI monitors. Signed screen coordinates preserve monitors to the left/above the primary display.
+- Main-window `Moved`, `Resized`, `ScaleFactorChanged`, `Focused` and `CloseRequested` events enqueue native bounds synchronization. A single worker coalesces bursts at approximately 16 ms intervals, serializes native geometry writes, and re-reads the current owner rectangle so stale intermediate events cannot overwrite final bounds.
+- The explicit show/tray-close lifecycle also requests synchronization. Hidden or minimized owners suspend the overlay; the overlay is **not automatically shown** by geometry synchronization. An unavailable/destroyed owner or zero-sized client area is never treated as a drawable region.
+- An isolated Windows smoke-test registers actual Tauri native window callbacks and observes overlay bounds **without directly invoking the geometry setter** in its wait loop. Verified move/resize, maximize/unmaximize, fullscreen enter/exit, minimize/restore, hide/show, 24 rapid move/resize pairs and position/bounds after visiting both available display monitors. Three successive native test runs completed with matching bounds.
+- The test host reported two monitors with effective Tauri scale factors `[1.0, 1.0]`. Unit tests also cover signed negative monitor coordinates, hidden/minimized/zero-size owners and physical bounds corresponding to a hypothetical 150% display. Real switching between **different** monitor scale factors remains unverified; the design relies on Tauri's native physical-coordinate contracts and the ScaleFactorChanged event.
+
 ## Windows startup failure diagnosis and resolution
 
 - Initial smoke executable exited with NTSTATUS `0xC0000139` before entering Rust main. `tests/native-overlay-import-check.ps1` identified missing `comctl32.dll!TaskDialogIndirect`. Cargo examples did not inherit Tauri's Common Controls v6 application manifest, so the Windows loader bound to Common Controls v5.

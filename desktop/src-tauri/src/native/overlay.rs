@@ -12,6 +12,9 @@ use tauri::{AppHandle, Manager};
 #[cfg(target_os = "windows")]
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
+#[path = "overlay_geometry.rs"]
+pub mod geometry;
+
 pub const OVERLAY_WINDOW: &str = "native-overlay";
 #[cfg(any(test, target_os = "windows"))]
 pub const OVERLAY_WEBVIEW: &str = OVERLAY_WINDOW;
@@ -36,7 +39,7 @@ pub struct OverlayHostStatus {
     pub prepared: bool,
 }
 
-pub fn status(app: &AppHandle) -> OverlayHostStatus {
+pub fn status<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayHostStatus {
     OverlayHostStatus {
         availability: availability(),
         prepared: app.get_window(OVERLAY_WINDOW).is_some()
@@ -102,6 +105,7 @@ pub fn prepare(app: &AppHandle) -> Result<OverlayHostStatus, String> {
             .owner_raw(main.hwnd().map_err(|error| error.to_string())?)
             .on_navigation(move |url| is_trusted_overlay_url(url, dev_origin.as_ref()));
     builder.build().map_err(|error| error.to_string())?;
+    geometry::request(app);
     Ok(status(app))
 }
 
