@@ -155,6 +155,27 @@ describe("DesktopAgentsPage", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("shows and searches the captured ChatGPT conversation title", () => {
+    render(
+      <DesktopAgentsPage
+        agents={[
+          { ...agent, title: "Investigate Desktop WebView" },
+          { ...agent, id: "agent_other", title: "Another task" },
+        ]}
+      />
+    )
+    expect(screen.getByText("Investigate Desktop WebView")).toBeInTheDocument()
+    fireEvent.change(screen.getByRole("textbox", { name: "Filter agents" }), {
+      target: { value: "Investigate Desktop" },
+    })
+    expect(
+      screen.getByRole("button", { name: "Inspect agent agent_one" })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Inspect agent agent_other" })
+    ).toBeNull()
+  })
+
   it("offers Cancel only for running agents and keeps its action separate from Inspect", () => {
     render(
       <DesktopAgentsPage

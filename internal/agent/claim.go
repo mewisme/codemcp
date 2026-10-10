@@ -386,6 +386,7 @@ func (manager *Manager) advanceAttemptGenerationLocked(item *entry, expected uin
 	item.hasClaimedSession = false
 	item.claimedSession = [sha256.Size]byte{}
 	item.record.AttemptGeneration++
+	item.record.Title = "" // New browser attempt may generate a different conversation title.
 	// A provider can finish a browser turn without the child claiming at all.
 	// Preserve the legacy idle projection until the deadline, then restore the
 	// working lifecycle before scheduling its replacement generation.

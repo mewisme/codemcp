@@ -7,7 +7,6 @@ import {
   shouldSyncCanvasToWebView,
 } from "./presentation/webview-effect-sync"
 import {
-  ArrowUpRight,
   Bot,
   CircleCheck,
   Eye,
@@ -57,7 +56,6 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 import {
-  focusDesktopSurface,
   invokeDesktopRuntimeOperation,
   readDesktopOpenAIState,
   setDesktopSurfaceBounds,
@@ -515,38 +513,41 @@ function TargetOpenAIWorkspace({
       setDismissedTabs([])
     }
     setRetainedTabs((previous) => {
+      const activeSurfaces = new Map(
+        data.surfaces
+          .filter(
+            (surface) =>
+              surface.owner === "managed_agent" && surface.state === "acquired"
+          )
+          .map((surface) => [surface.agent_id, surface])
+      )
       const known = new Map(
         (changedRun ? [] : previous).map((tab) => [tab.agent.id, tab])
       )
       for (const tab of runningChildren) known.set(tab.agent.id, tab)
       for (const agent of data.agents) {
-        const old = known.get(agent.id)
-        if (!old) continue
-        const surface = data.surfaces.find(
-          (item) =>
-            item.owner === "managed_agent" &&
-            item.agent_id === agent.id &&
-            item.state === "acquired"
-        )
+        if (!known.has(agent.id)) continue
+        const surface = activeSurfaces.get(agent.id)
+        if (
+          !surface ||
+          (!isExecutingOpenAIAgent(agent.state) &&
+            !isClosableAgent(agent.state))
+        ) {
+          known.delete(agent.id)
+          continue
+        }
         known.set(agent.id, {
           agent,
-          surfaceId: surface?.surface_id ?? old.surfaceId,
-          live: Boolean(surface && isExecutingOpenAIAgent(agent.state)),
+          surfaceId: surface.surface_id,
+          live: isExecutingOpenAIAgent(agent.state),
         })
       }
-      // Completed/failed agents may disappear from the live snapshot entirely.
-      // Retain their tabs, but never keep a detached native surface alive.
+      // Preserve a terminal tab only while the runtime still owns its native
+      // surface. Once the surface is released (or the agent disappears), its
+      // presentation history belongs in Agents, not the live WebView fanout.
       const present = new Set(data.agents.map((agent) => agent.id))
-      const next = Array.from(known.values()).map((tab) =>
-        present.has(tab.agent.id)
-          ? tab
-          : {
-              ...tab,
-              agent: isExecutingOpenAIAgent(tab.agent.state)
-                ? { ...tab.agent, state: "released" }
-                : tab.agent,
-              live: false,
-            }
+      const next = Array.from(known.values()).filter(
+        (tab) => present.has(tab.agent.id) && activeSurfaces.has(tab.agent.id)
       )
       return JSON.stringify(previous) === JSON.stringify(next) ? previous : next
     })
@@ -1442,24 +1443,6 @@ function TargetOpenAIWorkspace({
                       </EmptyDescription>
                     </EmptyHeader>
                   </Empty>
-                )}
-                {current && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="self-start"
-                    onClick={() =>
-                      void focusDesktopSurface(current.surfaceId).catch(
-                        () => {}
-                      )
-                    }
-                    disabled={
-                      !current.live ||
-                      !isExecutingOpenAIAgent(current.agent.state)
-                    }
-                  >
-                    Focus agent <ArrowUpRight />
-                  </Button>
                 )}
               </div>
             </ResizablePanel>

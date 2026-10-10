@@ -111,6 +111,7 @@ fn sanitize_agent(value: &Value) -> Value {
             "id",
             "workspace_id",
             "backend",
+            "title",
             "state",
             "turn",
             "revision",
@@ -321,10 +322,10 @@ mod tests {
 
     #[test]
     fn sanitize_drops_agent_result() {
-        let agent = serde_json::json!({"id":"a", "result":"secret", "state":"running"});
+        let agent = serde_json::json!({"id":"a", "result":"secret", "title":"Agent conversation", "state":"running"});
         assert_eq!(
             sanitize_agent(&agent),
-            serde_json::json!({"id":"a", "state":"running"})
+            serde_json::json!({"id":"a", "title":"Agent conversation", "state":"running"})
         );
     }
 }

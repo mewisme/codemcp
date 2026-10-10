@@ -18,6 +18,7 @@ const (
 	DefaultTurnTimeout            = 30 * time.Minute
 	DefaultCompletionProofTimeout = 60 * time.Second
 	DefaultStableFinalFor         = 1500 * time.Millisecond
+	DefaultTitleStableFor         = 1200 * time.Millisecond
 	DefaultDriverPollInterval     = 150 * time.Millisecond
 	DefaultDriverCloseTimeout     = 3 * time.Second
 )
@@ -31,6 +32,7 @@ type DriverOptions struct {
 	TurnTimeout            time.Duration
 	CompletionProofTimeout time.Duration
 	StableFinalFor         time.Duration
+	TitleStableFor         time.Duration
 	PollInterval           time.Duration
 	CloseTimeout           time.Duration
 }
@@ -52,6 +54,7 @@ type Driver struct {
 	turnTimeout            time.Duration
 	completionProofTimeout time.Duration
 	stableFinalFor         time.Duration
+	titleStableFor         time.Duration
 	pollInterval           time.Duration
 	closeTimeout           time.Duration
 
@@ -63,6 +66,56 @@ type Driver struct {
 	request          TurnRequest
 	state            TurnState
 	livenessObserver func(TurnLiveness)
+	titleObserver    func(string)
+}
+
+// Title observations are made only after the initial prompt was accepted.
+// Multiple page-title changes may occur; every distinct stable candidate
+// replaces the previous metadata value, including a later generated title.
+type titleTracker struct {
+	initial   string
+	candidate string
+	since     time.Time
+	published string
+	stableFor time.Duration
+	emit      func(string)
+}
+
+func (tracker *titleTracker) observe(snapshot domSnapshot, now time.Time) {
+	if tracker == nil || tracker.emit == nil || snapshot.Origin != "https://chatgpt.com" {
+		return
+	}
+	title := strings.TrimSpace(snapshot.Title)
+	plain := strings.ToLower(title)
+	for _, suffix := range []string{" - chatgpt", " | chatgpt", " — chatgpt"} {
+		plain = strings.TrimSuffix(plain, suffix)
+	}
+	plain = strings.TrimSpace(plain)
+	if title == "" || title == tracker.initial ||
+		plain == "chatgpt" || plain == "new chat" || plain == "temporary chat" {
+		tracker.candidate = ""
+		return
+	}
+	if title != tracker.candidate {
+		tracker.candidate = title
+		tracker.since = now
+		return
+	}
+	if title != tracker.published && now.Sub(tracker.since) >= tracker.stableFor {
+		tracker.published = title
+		tracker.emit(title)
+	}
+}
+
+// SetTitleObserver receives untrusted page-title text for the first turn.
+// The managed backend binds it to the already-authenticated agent attempt.
+func (driver *Driver) SetTitleObserver(observer func(string)) {
+	if driver == nil {
+		return
+	}
+	driver.mu.Lock()
+	driver.titleObserver = observer
+	driver.mu.Unlock()
 }
 
 // SetLivenessObserver is installed by the managed backend before a turn
@@ -123,18 +176,21 @@ func NewDriver(tab browser.BrowserTab, options DriverOptions) (*Driver, error) {
 	if options.StableFinalFor == 0 {
 		options.StableFinalFor = DefaultStableFinalFor
 	}
+	if options.TitleStableFor == 0 {
+		options.TitleStableFor = DefaultTitleStableFor
+	}
 	if options.PollInterval == 0 {
 		options.PollInterval = DefaultDriverPollInterval
 	}
 	if options.CloseTimeout == 0 {
 		options.CloseTimeout = DefaultDriverCloseTimeout
 	}
-	for name, value := range map[string]time.Duration{"surface timeout": options.SurfaceTimeout, "control timeout": options.ControlTimeout, "submit timeout": options.SubmitTimeout, "turn timeout": options.TurnTimeout, "completion proof timeout": options.CompletionProofTimeout, "stable final duration": options.StableFinalFor, "poll interval": options.PollInterval, "close timeout": options.CloseTimeout} {
+	for name, value := range map[string]time.Duration{"surface timeout": options.SurfaceTimeout, "control timeout": options.ControlTimeout, "submit timeout": options.SubmitTimeout, "turn timeout": options.TurnTimeout, "completion proof timeout": options.CompletionProofTimeout, "stable final duration": options.StableFinalFor, "title stable duration": options.TitleStableFor, "poll interval": options.PollInterval, "close timeout": options.CloseTimeout} {
 		if value <= 0 {
 			return nil, fmt.Errorf("ChatGPT Web %s must be positive", name)
 		}
 	}
-	return &Driver{tab: tab, auth: options.AuthProbe, maxPromptBytes: options.MaxPromptBytes, surfaceTimeout: options.SurfaceTimeout, controlTimeout: options.ControlTimeout, submitTimeout: options.SubmitTimeout, turnTimeout: options.TurnTimeout, completionProofTimeout: options.CompletionProofTimeout, stableFinalFor: options.StableFinalFor, pollInterval: options.PollInterval, closeTimeout: options.CloseTimeout, state: TurnPreparing}, nil
+	return &Driver{tab: tab, auth: options.AuthProbe, maxPromptBytes: options.MaxPromptBytes, surfaceTimeout: options.SurfaceTimeout, controlTimeout: options.ControlTimeout, submitTimeout: options.SubmitTimeout, turnTimeout: options.TurnTimeout, completionProofTimeout: options.CompletionProofTimeout, stableFinalFor: options.StableFinalFor, titleStableFor: options.TitleStableFor, pollInterval: options.PollInterval, closeTimeout: options.CloseTimeout, state: TurnPreparing}, nil
 }
 
 func (driver *Driver) Start(ctx context.Context, request TurnRequest) (TurnResult, error) {
@@ -172,7 +228,7 @@ func (driver *Driver) Start(ctx context.Context, request TurnRequest) (TurnResul
 	driver.request = request
 	driver.started = true
 	driver.mu.Unlock()
-	return driver.runTurn(turnCtx, request, prompt)
+	return driver.runTurn(turnCtx, request, prompt, true)
 }
 
 func (driver *Driver) FollowUp(ctx context.Context, prompt string) (TurnResult, error) {
@@ -213,7 +269,7 @@ func (driver *Driver) FollowUp(ctx context.Context, prompt string) (TurnResult, 
 	if err := driver.assertRetainedSurface(turnCtx); err != nil {
 		return TurnResult{}, err
 	}
-	return driver.runTurn(turnCtx, request, prompt)
+	return driver.runTurn(turnCtx, request, prompt, false)
 }
 
 func (driver *Driver) Cancel(ctx context.Context) error {
@@ -250,7 +306,7 @@ func (driver *Driver) State() TurnState {
 	return driver.state
 }
 
-func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt string) (TurnResult, error) {
+func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt string, initial bool) (TurnResult, error) {
 	turnCtx, cancel := context.WithTimeout(ctx, driver.turnTimeout)
 	defer cancel()
 	baseline, err := driver.inspectHealthy(turnCtx, "preflight")
@@ -262,6 +318,13 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 	}
 	if baseline.ComposerCount != 1 {
 		return TurnResult{}, uiContractError("preflight", "expected exactly one visible composer, found %d", baseline.ComposerCount)
+	}
+	var titles *titleTracker
+	if initial {
+		driver.mu.Lock()
+		observer := driver.titleObserver
+		driver.mu.Unlock()
+		titles = &titleTracker{initial: strings.TrimSpace(baseline.Title), stableFor: driver.titleStableFor, emit: observer}
 	}
 
 	driver.setState(TurnPreparing)
@@ -307,10 +370,10 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 		return TurnResult{}, driverError(ErrorSubmissionAmbiguous, "submit", "Send activation was not proven; the prompt will not be resent", nil)
 	}
 
-	if err := driver.waitSubmissionAccepted(turnCtx, baseline); err != nil {
+	if err := driver.waitSubmissionAccepted(turnCtx, baseline, titles); err != nil {
 		return TurnResult{}, err
 	}
-	result, err := driver.waitFinal(turnCtx, baseline)
+	result, err := driver.waitFinal(turnCtx, baseline, titles)
 	if err != nil {
 		return TurnResult{}, err
 	}
@@ -319,7 +382,7 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 	return result, nil
 }
 
-func (driver *Driver) waitSubmissionAccepted(ctx context.Context, baseline domSnapshot) error {
+func (driver *Driver) waitSubmissionAccepted(ctx context.Context, baseline domSnapshot, titles *titleTracker) error {
 	deadline := time.NewTimer(driver.submitTimeout)
 	defer deadline.Stop()
 	ticker := time.NewTicker(driver.pollInterval)
@@ -339,6 +402,7 @@ func (driver *Driver) waitSubmissionAccepted(ctx context.Context, baseline domSn
 			}
 			driver.observeLiveness(snapshot, baseline)
 			if snapshot.UserTurns > baseline.UserTurns || snapshot.AssistantTurns > baseline.AssistantTurns || snapshot.Generating {
+				titles.observe(snapshot, time.Now())
 				driver.setState(TurnGenerating)
 				return nil
 			}
@@ -346,7 +410,7 @@ func (driver *Driver) waitSubmissionAccepted(ctx context.Context, baseline domSn
 	}
 }
 
-func (driver *Driver) waitFinal(ctx context.Context, baseline domSnapshot) (TurnResult, error) {
+func (driver *Driver) waitFinal(ctx context.Context, baseline domSnapshot, titles *titleTracker) (TurnResult, error) {
 	ticker := time.NewTicker(driver.pollInterval)
 	defer ticker.Stop()
 	stableText := ""
@@ -368,6 +432,7 @@ func (driver *Driver) waitFinal(ctx context.Context, baseline domSnapshot) (Turn
 				return TurnResult{}, err
 			}
 			driver.observeLiveness(snapshot, previous)
+			titles.observe(snapshot, time.Now())
 			previous = snapshot
 			if snapshot.AssistantTurns < baseline.AssistantTurns {
 				return TurnResult{}, uiContractError("turn", "assistant turn count moved backwards")

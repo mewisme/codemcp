@@ -44,6 +44,31 @@ func (manager *Manager) ObserveBackendLiveness(id ID, generation uint64, busy, p
 	}
 }
 
+// ObserveBackendTitle accepts presentation text only from the backend that
+// owns the current attempt. Browser content cannot select an agent identity
+// or write across recovery generations.
+func (manager *Manager) ObserveBackendTitle(id ID, generation uint64, title string) {
+	if manager == nil || generation == 0 {
+		return
+	}
+	title = NormalizeTitle(title)
+	if title == "" {
+		return
+	}
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	item := manager.entries[id]
+	if manager.closed || item == nil || item.record.State.Terminal() ||
+		item.record.RecoveryState != RecoveryNone ||
+		item.record.AttemptGeneration != generation ||
+		item.record.Backend != BackendID("chatgpt-web") ||
+		item.record.Title == title {
+		return
+	}
+	item.record.Title = title
+	item.changedLocked(manager.now().UTC())
+}
+
 // stallReasonLocked is only called while holding Manager.mu. A claimed agent
 // is protected by in-flight tool calls, or by fresh, bounded provider busy
 // observations. An unclaimed agent must not hold capacity forever, even when

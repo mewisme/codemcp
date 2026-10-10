@@ -57,6 +57,7 @@ export async function listOperatorAgents(
     ({
       id,
       backend,
+      title,
       workspace_id,
       state,
       depth,
@@ -70,6 +71,7 @@ export async function listOperatorAgents(
     }) => ({
       id,
       backend,
+      title: typeof title === "string" ? title : undefined,
       workspace_id,
       state,
       depth,

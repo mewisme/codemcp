@@ -339,6 +339,11 @@ func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request mana
 				observation.Busy, observation.Progressed)
 		})
 	}
+	if observable, ok := driver.(interface{ SetTitleObserver(func(string)) }); ok {
+		observable.SetTitleObserver(func(title string) {
+			backend.manager.ObserveBackendTitle(request.AgentID, request.AttemptGeneration, title)
+		})
+	}
 	handle.mu.Lock()
 	if handle.closed {
 		handle.mu.Unlock()

@@ -289,6 +289,7 @@ export function DesktopAgentsPage({
       if (!query.trim()) return true
       return [
         agent.id,
+        agent.title,
         agent.backend,
         agent.model,
         agent.workspace_id,
@@ -358,7 +359,7 @@ export function DesktopAgentsPage({
                   setQuery(event.target.value)
                   setVisibleLimit(100)
                 }}
-                placeholder="Search agents, model, backend, workspace…"
+                placeholder="Search agents, title, model, backend, workspace…"
               />
             </InputGroup>
             <NativeSelect
@@ -439,8 +440,16 @@ export function DesktopAgentsPage({
                   <ItemContent className="min-w-0 gap-2">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <ItemTitle className="max-w-full min-w-0">
+                        {agent.title ? (
+                          <span
+                            className="block min-w-0 truncate"
+                            title={agent.title}
+                          >
+                            {agent.title}
+                          </span>
+                        ) : null}
                         <span
-                          className="block min-w-0 truncate font-mono text-xs"
+                          className="block min-w-0 truncate font-mono text-xs text-muted-foreground"
                           title={agent.id}
                         >
                           {agent.id}

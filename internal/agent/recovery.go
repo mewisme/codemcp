@@ -162,6 +162,7 @@ func (manager *Manager) runRecovery(ctx context.Context, id ID, item *entry, gen
 			return
 		}
 		item.record.AttemptGeneration++
+		item.record.Title = ""
 		generation = item.record.AttemptGeneration
 		item.record.ClaimedAt = time.Time{}
 		item.record.LastActivityAt = time.Time{}

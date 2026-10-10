@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop OpenAI Workspace now automatically removes finished managed-agent tabs after their native WebViews are released or their agents disappear from the runtime snapshot, preserving active sessions and removing the redundant Focus agent footer so both panels align at the bottom.
 - Fixed shell OS notifications continuing after disabling `notifications.*.shell`: delivery now rechecks both live and persisted policy before invoking Windows PowerShell (including WSL), macOS `osascript`, or Linux `notify-send`, and does not misreport suppressed sends as delivered. Removed a server-side Shell provider re-registration that bypassed the policy guard, and made the runtime notification-status operation report active provider preferences rather than only persisted settings; Desktop and Telegram delivery remain independent.
 - Telegram Assets now receives native-resolution lossless screenshot PNGs rather than the potentially JPEG-compressed or downscaled MCP inline preview (now capped at 10 MiB rather than 4 MiB). Outbound Telegram document uploads use the Bot API's separate 50 MiB boundary while inbound downloads remain limited to 20 MiB.
 - Desktop now opens centered and raises its main window to the foreground once at startup, without keeping it always on top or blocking other applications.
@@ -37,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- ChatGPT Web managed agents now capture the generated conversation title after their initial prompt, wait for title changes to settle, and publish a bounded, generation-scoped `title` in canonical agent snapshots and events. Desktop Agents displays and searches these titles while retaining agent IDs; recovery attempts clear stale titles, and other clients can read the same metadata.
 - `cm doctor --cleanup-services` previews verified broken CodeMCP per-user service definitions on Linux (systemd), macOS (launchd), and Windows (Task Scheduler), including historical `chatgpt-mcp-user-*` entries from previous configuration roots. A selected service can be removed using `--service-id <id> --apply`; cleanup verifies ownership and executable/launcher failures, rejects active/current or ambiguous services, rechecks state before deletion, and preserves runtime configuration and healthy services.
 
 - The Desktop primary ChatGPT composer can recognize exact workspace Prompt slash names and open the existing confirmation dialog without submitting them as chat messages. The native bridge exposes only the matched name, preserving normal chat input and managed-agent separation.

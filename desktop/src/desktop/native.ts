@@ -161,6 +161,7 @@ export interface RuntimeSwitchResult {
 
 export interface DesktopAgentSnapshot {
   id: string
+  title?: string
   parent_id?: string
   depth: number
   workspace_id: string
@@ -332,13 +333,21 @@ export function setDesktopSurfaceCanvasEffect(
 }
 
 /** Only exact allowlisted Prompt names are intercepted in the native primary composer. */
-export function setDesktopSurfaceSlashPrompts(surfaceId: string, names: string[]) {
-  return invoke<void>("desktop_surface_set_slash_prompts", { surface_id: surfaceId, names })
+export function setDesktopSurfaceSlashPrompts(
+  surfaceId: string,
+  names: string[]
+) {
+  return invoke<void>("desktop_surface_set_slash_prompts", {
+    surface_id: surfaceId,
+    names,
+  })
 }
 
 /** Drains only a Prompt name, never a ChatGPT conversation or draft. */
 export function takeDesktopSurfaceSlashPrompt(surfaceId: string) {
-  return invoke<string | null>("desktop_surface_take_slash_prompt", { surface_id: surfaceId })
+  return invoke<string | null>("desktop_surface_take_slash_prompt", {
+    surface_id: surfaceId,
+  })
 }
 
 export function focusDesktopSurface(surfaceId: string) {

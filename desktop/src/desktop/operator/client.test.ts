@@ -75,10 +75,18 @@ describe("Desktop canonical operator target binding", () => {
 
   it("rejects malformed or oversized canonical lists rather than projecting them", async () => {
     invoke.mockResolvedValueOnce([
-      { id: "agent_a", workspace_id: "ws_a", state: "running" },
+      {
+        id: "agent_a",
+        workspace_id: "ws_a",
+        state: "running",
+        title: "Created conversation",
+        result: "private response",
+      },
     ])
     const agents = await listOperatorAgents("target_a", "ws_a", binding)
     expect(agents).toHaveLength(1)
+    expect(agents[0].title).toBe("Created conversation")
+    expect(agents[0]).not.toHaveProperty("result")
     expect(invoke).toHaveBeenLastCalledWith(
       "managed-agent.list",
       { workspace_id: "ws_a" },

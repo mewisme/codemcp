@@ -1399,7 +1399,7 @@ describe("Desktop native OpenAI child binding", () => {
     ).toBe(false)
   })
 
-  it("retains terminal agent tabs until dismissed and supports closing all finished tabs", async () => {
+  it("keeps terminal tabs with acquired surfaces until manually dismissed", async () => {
     const other = {
       ...firstSurface,
       surface_id: "surface_other_active",
@@ -1473,19 +1473,6 @@ describe("Desktop native OpenAI child binding", () => {
         screen.getByRole("button", { name: `Close agent ${first.id}` })
       ).toBeInTheDocument()
     })
-    // A subsequent runtime snapshot can omit terminal agents entirely.
-    // The retained tabs must still be closable without reviving WebViews.
-    state.agents = []
-    state.surfaces = state.surfaces.slice(0, 1)
-    await user.click(
-      screen.getByRole("button", { name: "Refresh OpenAI workspace" })
-    )
-    expect(
-      screen.getByRole("button", { name: `Close agent ${second.id}` })
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByLabelText(`Managed agent ${second.id} surface`)
-    ).not.toBeInTheDocument()
     await user.click(
       screen.getByRole("button", { name: `Close agent ${second.id}` })
     )
@@ -1511,6 +1498,89 @@ describe("Desktop native OpenAI child binding", () => {
         .mock.calls.some(([operation]) => operation === "managed-agent.cancel")
     ).toBe(false)
   })
+
+  it.each(["completed", "failed", "partial"])(
+    "removes a %s agent tab when its WebView is released, preserving running agents",
+    async (terminalState) => {
+      const other = {
+        ...firstSurface,
+        surface_id: "surface_other_active",
+        agent_id: second.id,
+      }
+      const primary = {
+        ...firstSurface,
+        surface_id: "surface_primary",
+        owner: "launcher_primary" as const,
+        agent_id: "",
+      }
+      const state = {
+        target_id: "target_release",
+        run_id: "run_release",
+        connection_generation: 1,
+        synchronized: true,
+        agents: [first, { ...second, state: "working" }],
+        surfaces: [primary, firstSurface, other],
+      }
+      vi.mocked(readDesktopOpenAIState).mockImplementation(async () => ({
+        ...state,
+      }))
+      const user = userEvent.setup()
+      render(
+        <TooltipProvider>
+          <DesktopOpenAIWorkspace
+            phase="connected"
+            targetId="target_release"
+            panels={{ primary: 65, fanout: 35 }}
+            collapsed={false}
+            obscured={false}
+            onPanelsChange={vi.fn()}
+            onCollapsedChange={vi.fn()}
+          />
+        </TooltipProvider>
+      )
+      await expectAgentCount(2)
+      expect(screen.queryByRole("button", { name: /focus agent/i })).toBeNull()
+
+      state.agents = [first, { ...second, state: terminalState }]
+      await user.click(
+        screen.getByRole("button", { name: "Refresh OpenAI workspace" })
+      )
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: `Close agent ${second.id}` })
+        ).toBeInTheDocument()
+      )
+      await expectAgentCount(2)
+
+      // The terminal notification can arrive before native host cleanup.
+      state.surfaces = [primary, firstSurface]
+      await user.click(
+        screen.getByRole("button", { name: "Refresh OpenAI workspace" })
+      )
+      await waitFor(() =>
+        expect(screen.queryByRole("tab", { name: /543210/ })).toBeNull()
+      )
+      await expectAgentCount(1)
+      expect(
+        screen.getByLabelText(`Managed agent ${first.id} surface`)
+      ).toHaveAttribute("data-native-surface", firstSurface.surface_id)
+
+      // An agent absent from the authoritative snapshot cannot own a tab,
+      // even if its last acquired surface has not been cleaned up yet.
+      state.agents = []
+      state.surfaces = [primary, firstSurface]
+      await user.click(
+        screen.getByRole("button", { name: "Refresh OpenAI workspace" })
+      )
+      await waitFor(() =>
+        expect(screen.queryByText("MANAGED AGENTS")).toBeNull()
+      )
+      expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
+        "data-native-surface",
+        "surface_primary"
+      )
+    }
+  )
 
   it("automatically opens the Desktop primary WebView and waits for verified status", async () => {
     const status: DesktopChatGPTStatus = {

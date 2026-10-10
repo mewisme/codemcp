@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"go.mewis.me/codemcp/internal/idgen"
@@ -17,6 +18,7 @@ const (
 	MaxResultBytes   = 256 * 1024
 	MaxErrorBytes    = 4 * 1024
 	MaxModelBytes    = 128
+	MaxTitleBytes    = 256
 	InitialMaxDepth  = 1
 	MaxParallelLimit = 128
 )
@@ -139,6 +141,7 @@ type Record struct {
 	ParentID           ID            `json:"parent_id,omitempty"`
 	Depth              int           `json:"depth"`
 	Model              string        `json:"model,omitempty"`
+	Title              string        `json:"title,omitempty"`
 	State              State         `json:"state"`
 	CreatedAt          time.Time     `json:"created_at"`
 	UpdatedAt          time.Time     `json:"updated_at"`
@@ -166,6 +169,7 @@ type Snapshot struct {
 	ParentID           ID            `json:"parent_id,omitempty"`
 	Depth              int           `json:"depth"`
 	Model              string        `json:"model,omitempty"`
+	Title              string        `json:"title,omitempty"`
 	State              State         `json:"state"`
 	CreatedAt          time.Time     `json:"created_at"`
 	UpdatedAt          time.Time     `json:"updated_at"`
@@ -188,7 +192,7 @@ type Snapshot struct {
 func (record Record) Snapshot() Snapshot {
 	snapshot := Snapshot{
 		ID: record.ID, Backend: record.Backend, WorkspaceID: record.WorkspaceID,
-		ParentID: record.ParentID, Depth: record.Depth, Model: record.Model,
+		ParentID: record.ParentID, Depth: record.Depth, Model: record.Model, Title: record.Title,
 		State:     record.State,
 		CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, Turn: record.Turn, Revision: record.Revision,
 		AttemptGeneration: record.AttemptGeneration, InflightToolCalls: record.InflightToolCalls,
@@ -243,6 +247,18 @@ func BoundError(err error) string {
 
 func BoundErrorText(value string) string {
 	return boundUTF8(strings.TrimSpace(value), MaxErrorBytes)
+}
+
+// NormalizeTitle bounds untrusted browser page text before exposing it as
+// presentation-only agent metadata.
+func NormalizeTitle(value string) string {
+	value = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, value)
+	return boundUTF8(strings.Join(strings.Fields(value), " "), MaxTitleBytes)
 }
 
 func ValidateDelegation(parentID ID, depth int) error {
