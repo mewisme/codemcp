@@ -11,12 +11,15 @@ import {
 
 import {
   defaultPresentation,
+  recentCanvasBackgrounds,
+  isLocalCanvasBackground,
   parsePresentationPreferences,
   PRESENTATION_STORAGE_KEY,
   resolveCanvasRenderer,
   type DesktopPresentationPreferences,
   type WebGPUCapability,
 } from "./model"
+import { clearCanvasBackground } from "./background-storage"
 import {
   compatibleCanvasEffects,
   compatibleCanvasVariant,
@@ -204,12 +207,31 @@ export function DesktopPresentationProvider({
 
   const update = useCallback(
     (next: Partial<DesktopPresentationPreferences>) => {
+      const previous = preferencesRef.current
+      const recentBackgrounds =
+        next.background && next.background !== previous.background
+          ? recentCanvasBackgrounds(
+              next.background,
+              previous.background,
+              ...previous.recentBackgrounds
+            )
+          : previous.recentBackgrounds
       const updated = parsePresentationPreferences({
-        ...preferencesRef.current,
+        ...previous,
         ...next,
+        recentBackgrounds,
       })
       preferencesRef.current = updated
       setPreferences(updated)
+      for (const background of previous.recentBackgrounds) {
+        if (
+          isLocalCanvasBackground(background) &&
+          !updated.recentBackgrounds.includes(background) &&
+          background !== updated.background
+        ) {
+          void clearCanvasBackground(background).catch(() => {})
+        }
+      }
       try {
         window.localStorage.setItem(
           PRESENTATION_STORAGE_KEY,

@@ -11,8 +11,10 @@ import {
   canvasEffects,
   DEFAULT_CANVAS_BACKGROUND,
   defaultPresentation,
+  MAX_RECENT_CANVAS_BACKGROUNDS,
   parsePresentationPreferences,
   PRESENTATION_STORAGE_KEY,
+  recentCanvasBackgrounds,
   resolveCanvasBackground,
   resolveCanvasRenderer,
 } from "./model"
@@ -47,6 +49,15 @@ function renderFixture(preferences?: unknown) {
       </DesktopPresentationProvider>
     </DesktopMotionProvider>
   )
+}
+
+function openAppearanceTab(
+  name: "General" | "Wallpaper & surfaces" | "Effects & rendering"
+) {
+  const tab = screen.getByRole("tab", { name })
+  fireEvent.mouseDown(tab, { button: 0, ctrlKey: false })
+  fireEvent.click(tab)
+  expect(tab).toHaveAttribute("aria-selected", "true")
 }
 
 function reducedMotion(enabled = true) {
@@ -153,6 +164,43 @@ describe("Desktop presentation preferences", () => {
     ).toBe(true)
   })
 
+  it("groups Appearance in responsive child tabs without changing the saved presentation", () => {
+    renderFixture()
+    expect(
+      screen.getByRole("tablist", { name: "Appearance categories" })
+    ).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "General" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    expect(
+      screen.queryByRole("tab", { name: "Wallpaper & surfaces" })
+    ).not.toBeInTheDocument()
+    expect(screen.getByText("Motion & interactions")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("radio", { name: "Canvas" }))
+    openAppearanceTab("Wallpaper & surfaces")
+    expect(screen.getByText("Surface material")).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Choose image" })
+    ).toBeInTheDocument()
+    expect(screen.queryByText("Motion & interactions")).not.toBeInTheDocument()
+
+    openAppearanceTab("Effects & rendering")
+    expect(screen.getByText("Canvas effects")).toBeInTheDocument()
+    expect(screen.getByText("Rendering")).toBeInTheDocument()
+    expect(screen.queryByText("Surface material")).not.toBeInTheDocument()
+
+    openAppearanceTab("General")
+    fireEvent.click(screen.getByRole("radio", { name: "Standard" }))
+    expect(
+      screen.queryByRole("tab", { name: "Effects & rendering" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/Standard uses the native shadcn interface/)
+    ).toBeInTheDocument()
+  })
+
   it("validates and persists independent surface transparency and blur settings", () => {
     expect(defaultPresentation.surfaceTransparency).toBe(24)
     expect(defaultPresentation.surfaceBlur).toBe(50)
@@ -201,6 +249,7 @@ describe("Desktop presentation preferences", () => {
     )
 
     renderFixture({ mode: "canvas" })
+    openAppearanceTab("Wallpaper & surfaces")
     const transparency = screen.getByRole("slider", {
       name: "Surface transparency",
     })
@@ -276,6 +325,7 @@ describe("Desktop presentation preferences", () => {
       surfaceTransparency: 80,
       surfaceBlur: 65,
     })
+    openAppearanceTab("Wallpaper & surfaces")
     expect(screen.getByTestId("presentation-status")).toHaveTextContent(
       "canvas:none"
     )
@@ -285,6 +335,7 @@ describe("Desktop presentation preferences", () => {
     expect(
       screen.getByRole("slider", { name: "Surface blur" })
     ).toHaveAttribute("aria-valuenow", "65")
+    openAppearanceTab("Effects & rendering")
     expect(
       screen.getByRole("combobox", { name: "Canvas effect" })
     ).toHaveTextContent("None")
@@ -323,6 +374,7 @@ describe("Desktop presentation preferences", () => {
     ).toBe(100)
 
     renderFixture({ mode: "canvas" })
+    openAppearanceTab("Wallpaper & surfaces")
     const blur = screen.getByRole("slider", {
       name: "Background image blur",
     })
@@ -418,6 +470,7 @@ describe("Desktop presentation preferences", () => {
         </DesktopPresentationProvider>
       </DesktopMotionProvider>
     )
+    openAppearanceTab("Effects & rendering")
     await waitFor(() =>
       expect(screen.getByText("27 compatible effects")).toBeInTheDocument()
     )
@@ -442,6 +495,7 @@ describe("Desktop presentation preferences", () => {
     )
 
     renderFixture({ mode: "canvas", effect: "grid", renderer: "webgl" })
+    openAppearanceTab("Effects & rendering")
     expect(
       await screen.findByRole("slider", { name: "Tile size" })
     ).toHaveAttribute("aria-valuenow", "150")
@@ -473,6 +527,7 @@ describe("Desktop presentation preferences", () => {
     expect(parsed.options.ripple).toEqual({ trigger: "click" })
     expect(Object.keys(parsed.options)).toEqual(["grid", "ripple"])
     renderFixture({ mode: "canvas", effect: "grid", renderer: "webgl" })
+    openAppearanceTab("Effects & rendering")
     const tileSize = await screen.findByRole("slider", {
       name: "Tile size",
     })
@@ -491,6 +546,7 @@ describe("Desktop presentation preferences", () => {
   it("persists Canvas UI color wheel selections and restores upstream Canvas defaults", async () => {
     simulateFullCanvasSupport()
     renderFixture({ mode: "canvas", effect: "grid", renderer: "webgl" })
+    openAppearanceTab("Effects & rendering")
     const tint = await screen.findByRole("button", { name: "Tint color" })
     expect(tint).toHaveTextContent("#0055ff")
     expect(tint).toHaveAttribute("aria-haspopup", "dialog")
@@ -556,6 +612,7 @@ describe("Desktop presentation preferences", () => {
 
     renderFixture()
     fireEvent.click(screen.getByRole("radio", { name: "Canvas" }))
+    openAppearanceTab("Wallpaper & surfaces")
     const background = screen.getByLabelText("Screen background")
     expect(background).toHaveAttribute("type", "file")
     const presets = screen.getByRole("radiogroup", {
@@ -594,6 +651,63 @@ describe("Desktop presentation preferences", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Choose a JPEG, PNG, WebP, AVIF or GIF image."
     )
+  })
+
+  it("remembers recent wallpaper selections across mounts and moves reselected items to the front", () => {
+    const view = renderFixture({ mode: "canvas" })
+    openAppearanceTab("Wallpaper & surfaces")
+    expect(
+      screen.queryByRole("group", { name: "Recent backgrounds" })
+    ).toBeNull()
+
+    fireEvent.click(screen.getByRole("radio", { name: "Background 4" }))
+    expect(
+      screen.getByRole("group", { name: "Recent backgrounds" })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Use recent Background 4" })
+    ).toHaveAttribute("aria-pressed", "true")
+    fireEvent.click(screen.getByRole("radio", { name: "Background 1" }))
+    fireEvent.click(
+      screen.getByRole("button", { name: "Use recent Background 4" })
+    )
+
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+        .recentBackgrounds
+    ).toEqual([
+      canvasBackgroundPresets[3].src,
+      canvasBackgroundPresets[0].src,
+      DEFAULT_CANVAS_BACKGROUND,
+    ])
+    view.unmount()
+    renderFixture()
+    expect(screen.getByRole("radio", { name: "Canvas" })).toBeChecked()
+    openAppearanceTab("Wallpaper & surfaces")
+    expect(
+      screen.getByRole("button", { name: "Use recent Background 4" })
+    ).toHaveAttribute("aria-pressed", "true")
+  })
+
+  it("limits recents to eight unique supported backgrounds and rejects invalid saved IDs", () => {
+    const localIDs = Array.from(
+      { length: 12 },
+      (_, index) => `local:${String(index).padStart(36, "0")}`
+    )
+    expect(recentCanvasBackgrounds(...localIDs, localIDs[0])).toEqual(
+      localIDs.slice(0, MAX_RECENT_CANVAS_BACKGROUNDS)
+    )
+    expect(
+      parsePresentationPreferences({
+        recentBackgrounds: [
+          "local:../escape",
+          "javascript:alert(1)",
+          localIDs[0],
+          localIDs[0],
+          DEFAULT_CANVAS_BACKGROUND,
+        ],
+      }).recentBackgrounds
+    ).toEqual([localIDs[0], DEFAULT_CANVAS_BACKGROUND])
   })
 
   it("selects an effective renderer only after a real WebGPU capability check", () => {
@@ -654,10 +768,12 @@ describe("Desktop presentation preferences", () => {
     expect(screen.getByTestId("presentation-status")).toHaveTextContent(
       "canvas:vhs:webgl:false"
     )
+    openAppearanceTab("Effects & rendering")
     expect(
       screen.getByRole("switch", { name: "Animate Canvas effects" })
     ).not.toBeChecked()
     expect(write).not.toHaveBeenCalled()
+    openAppearanceTab("General")
     fireEvent.click(screen.getByRole("radio", { name: "Standard" }))
     expect(write).toHaveBeenCalledTimes(1)
     expect(JSON.parse(write.mock.calls[0][1])).toMatchObject({
@@ -681,6 +797,7 @@ describe("Desktop presentation preferences", () => {
 
   it("hides incomplete effects when WebGPU is missing and HTML capture is unavailable", async () => {
     renderFixture({ mode: "canvas", renderer: "webgpu", effect: "ripple" })
+    openAppearanceTab("Effects & rendering")
     await waitFor(() => {
       expect(
         screen.getByText(/WebGPU is unavailable in this WebView/)
@@ -695,12 +812,14 @@ describe("Desktop presentation preferences", () => {
 
   it("hides effects when no GPU renderer is available, retaining saved preferences and wallpaper", async () => {
     renderFixture({ mode: "canvas", renderer: "webgl", effect: "glitch" })
+    openAppearanceTab("Effects & rendering")
     expect(screen.getByText("Canvas effects")).toBeInTheDocument()
     expect(screen.getByText("Canvas effects")).toBeInTheDocument()
     expect(
       screen.getByRole("combobox", { name: "Canvas effect" })
     ).toBeEnabled()
     expect(screen.queryByText("Effect settings")).not.toBeInTheDocument()
+    openAppearanceTab("Wallpaper & surfaces")
     expect(screen.getByRole("button", { name: "Choose image" })).toBeEnabled()
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
@@ -715,6 +834,7 @@ describe("Desktop presentation preferences", () => {
         ? { getExtension: () => null }
         : null) as typeof HTMLCanvasElement.prototype.getContext)
     renderFixture({ mode: "canvas", renderer: "webgl", effect: "glitch" })
+    openAppearanceTab("Effects & rendering")
     await screen.findByText(/Unsupported effects are hidden/)
     expect(screen.getByText("Canvas effects")).toBeInTheDocument()
     expect(
@@ -724,6 +844,7 @@ describe("Desktop presentation preferences", () => {
       await screen.findByText(/Unsupported effects are hidden/)
     ).toBeInTheDocument()
     expect(screen.queryByText("Effect settings")).not.toBeInTheDocument()
+    openAppearanceTab("Wallpaper & surfaces")
     expect(screen.getByRole("button", { name: "Choose image" })).toBeEnabled()
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
@@ -762,6 +883,7 @@ describe("Desktop presentation preferences", () => {
       },
     })
     renderFixture({ mode: "canvas", renderer: "webgpu", effect: "grid" })
+    openAppearanceTab("Effects & rendering")
     await waitFor(() =>
       expect(
         screen.getByText(/WebGPU is unavailable in this WebView/)
@@ -782,6 +904,7 @@ describe("Desktop presentation preferences", () => {
       effect: "glass",
       animate: false,
     })
+    openAppearanceTab("Effects & rendering")
     const hero = screen.getByLabelText("Canvas presentation")
     const animationToggle = screen.getByRole("switch", {
       name: "Animate Canvas effects",

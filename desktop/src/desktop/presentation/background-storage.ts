@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 
-import { resolveCanvasBackground } from "./model"
+import { isLocalCanvasBackground, resolveCanvasBackground } from "./model"
 
 export const LOCAL_CANVAS_BACKGROUND = "local"
 export const CANVAS_BACKGROUND_CHANGED = "codemcp-canvas-background-changed"
@@ -59,27 +59,33 @@ async function accessBackground(
   }
 }
 
-export async function saveCanvasBackground(file: File): Promise<void> {
+export async function saveCanvasBackground(file: File): Promise<string> {
   if (!SUPPORTED_TYPES.has(file.type)) {
     throw new Error("Choose a JPEG, PNG, WebP, AVIF or GIF image.")
   }
   if (file.size === 0 || file.size > MAX_IMAGE_BYTES) {
     throw new Error("Choose an image smaller than 20 MB.")
   }
+  const background = `local:${crypto.randomUUID()}`
+  await accessBackground("readwrite", (store) => store.put(file, background))
+  window.dispatchEvent(new Event(CANVAS_BACKGROUND_CHANGED))
+  return background
+}
+
+export async function clearCanvasBackground(background: string): Promise<void> {
+  if (!isLocalCanvasBackground(background)) return
   await accessBackground("readwrite", (store) =>
-    store.put(file, BACKGROUND_KEY)
+    store.delete(
+      background === LOCAL_CANVAS_BACKGROUND ? BACKGROUND_KEY : background
+    )
   )
-  window.dispatchEvent(new Event(CANVAS_BACKGROUND_CHANGED))
 }
 
-export async function clearCanvasBackground(): Promise<void> {
-  await accessBackground("readwrite", (store) => store.delete(BACKGROUND_KEY))
-  window.dispatchEvent(new Event(CANVAS_BACKGROUND_CHANGED))
-}
-
-async function readCanvasBackground(): Promise<Blob | null> {
+async function readCanvasBackground(background: string): Promise<Blob | null> {
   const stored = await accessBackground("readonly", (store) =>
-    store.get(BACKGROUND_KEY)
+    store.get(
+      background === LOCAL_CANVAS_BACKGROUND ? BACKGROUND_KEY : background
+    )
   )
   return stored instanceof Blob ? stored : null
 }
@@ -88,12 +94,12 @@ async function readCanvasBackground(): Promise<Blob | null> {
 export function useCanvasBackgroundUrl(preference: string): string | null {
   const [localUrl, setLocalUrl] = useState<string | null>(null)
   useEffect(() => {
-    if (preference !== LOCAL_CANVAS_BACKGROUND) return
+    if (!isLocalCanvasBackground(preference)) return
     let disposed = false
     let currentUrl: string | null = null
     const refresh = async () => {
       try {
-        const image = await readCanvasBackground()
+        const image = await readCanvasBackground(preference)
         if (disposed) return
         const nextUrl = image ? URL.createObjectURL(image) : null
         const previous = currentUrl
@@ -113,7 +119,7 @@ export function useCanvasBackgroundUrl(preference: string): string | null {
     }
   }, [preference])
 
-  return preference === LOCAL_CANVAS_BACKGROUND
+  return isLocalCanvasBackground(preference)
     ? localUrl
     : resolveCanvasBackground(preference)
 }

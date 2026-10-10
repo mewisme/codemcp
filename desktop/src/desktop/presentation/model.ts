@@ -15,6 +15,7 @@ export interface DesktopPresentationPreferences {
   surfaceBlur: number
   backgroundBlur: number
   background: string
+  recentBackgrounds: string[]
   options: DemoOptions
 }
 
@@ -43,6 +44,26 @@ export const canvasBackgroundPresets = [
 ] as const
 
 export const DEFAULT_CANVAS_BACKGROUND = canvasBackgroundPresets[1].src
+export const MAX_RECENT_CANVAS_BACKGROUNDS = 8
+
+export function isLocalCanvasBackground(value: string): boolean {
+  return value === "local" || /^local:[0-9a-f-]{36}$/.test(value)
+}
+
+function validRecentBackground(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    (isLocalCanvasBackground(value) ||
+      canvasBackgroundPresets.some((preset) => preset.src === value))
+  )
+}
+
+export function recentCanvasBackgrounds(...values: string[]): string[] {
+  return [...new Set(values.filter(validRecentBackground))].slice(
+    0,
+    MAX_RECENT_CANVAS_BACKGROUNDS
+  )
+}
 
 export const defaultPresentation: Readonly<DesktopPresentationPreferences> = {
   mode: "standard",
@@ -55,6 +76,7 @@ export const defaultPresentation: Readonly<DesktopPresentationPreferences> = {
   surfaceBlur: 50,
   backgroundBlur: 0,
   background: DEFAULT_CANVAS_BACKGROUND,
+  recentBackgrounds: [],
   options: {},
 }
 
@@ -330,6 +352,9 @@ export function parsePresentationPreferences(
       typeof record.background === "string" && record.background.length <= 2048
         ? migrateCanvasBackground(record.background)
         : defaultPresentation.background,
+    recentBackgrounds: Array.isArray(record.recentBackgrounds)
+      ? recentCanvasBackgrounds(...record.recentBackgrounds.slice(0, 64))
+      : [],
     options: parseDemoOptions(record.options),
   }
 }

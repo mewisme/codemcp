@@ -1,6 +1,5 @@
 import { useRef, useState } from "react"
 import {
-  Activity,
   Check,
   ChevronsUpDown,
   Cpu,
@@ -34,6 +33,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
+import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Popover,
   PopoverContent,
@@ -49,8 +50,6 @@ import {
 } from "@/components/ui/command"
 import { DesktopMotionSettings } from "../motion/controls"
 import {
-  LOCAL_CANVAS_BACKGROUND,
-  clearCanvasBackground,
   saveCanvasBackground,
   useCanvasBackgroundUrl,
 } from "./background-storage"
@@ -64,6 +63,7 @@ import {
   canvasBackgroundPresets,
   canvasEffectGroups,
   DEFAULT_CANVAS_BACKGROUND,
+  isLocalCanvasBackground,
   type CanvasEffect,
   type CanvasRenderer,
   type PresentationMode,
@@ -79,6 +79,59 @@ const renderModes: Array<{ id: PresentationMode; label: string }> = [
   { id: "standard", label: "Standard" },
   { id: "canvas", label: "Canvas" },
 ]
+
+function RecentBackground({
+  background,
+  index,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  background: string
+  index: number
+  selected: boolean
+  disabled: boolean
+  onSelect: (background: string) => void
+}) {
+  const source = useCanvasBackgroundUrl(background)
+  const label =
+    canvasBackgroundPresets.find((preset) => preset.src === background)
+      ?.label ?? `Local image ${index + 1}`
+
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      aria-label={`Use recent ${label}`}
+      aria-pressed={selected}
+      disabled={disabled || !source}
+      onClick={() => onSelect(background)}
+      className="h-auto min-w-0 flex-col items-stretch gap-1.5 rounded-xl p-1.5 text-left"
+    >
+      <span className="relative overflow-hidden rounded-lg bg-muted">
+        {source ? (
+          <img
+            src={source}
+            alt=""
+            draggable={false}
+            loading="lazy"
+            className="aspect-video w-full object-cover"
+          />
+        ) : (
+          <span className="flex aspect-video items-center justify-center text-xs text-muted-foreground">
+            Unavailable
+          </span>
+        )}
+        {selected ? (
+          <span className="absolute top-1 right-1 rounded-full bg-primary p-1 text-primary-foreground">
+            <Check className="size-3" />
+          </span>
+        ) : null}
+      </span>
+      <span className="w-full truncate px-1 text-xs">{label}</span>
+    </Button>
+  )
+}
 
 export function DesktopAppearancePage() {
   const {
@@ -97,6 +150,9 @@ export function DesktopAppearancePage() {
   const [backgroundBusy, setBackgroundBusy] = useState(false)
   const [effectOpen, setEffectOpen] = useState(false)
   const [presetsExpanded, setPresetsExpanded] = useState(true)
+  const [detailTab, setDetailTab] = useState<
+    "general" | "wallpaper" | "effects"
+  >("general")
   const backgroundUrl = useCanvasBackgroundUrl(preferences.background)
   const canvas = preferences.mode === "canvas"
   const effect = availableEffects.find((item) => item.id === effectiveEffect)
@@ -111,8 +167,8 @@ export function DesktopAppearancePage() {
     setBackgroundBusy(true)
     setBackgroundError("")
     try {
-      await saveCanvasBackground(file)
-      update({ background: LOCAL_CANVAS_BACKGROUND })
+      const background = await saveCanvasBackground(file)
+      update({ background })
     } catch (error) {
       setBackgroundError(
         error instanceof Error ? error.message : "Could not save the image."
@@ -139,253 +195,317 @@ export function DesktopAppearancePage() {
       data-desktop-appearance-page
       className="flex min-w-0 flex-col gap-4"
     >
-      <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
-        <div className="flex min-w-0 flex-col gap-4">
-          <Card size="sm">
-            <CardHeader>
-              <SectionTitle
-                icon={Monitor}
-                title="Display mode"
-                description="Choose the presentation layer for this Desktop."
-              />
-            </CardHeader>
-            <CardContent>
-              <FieldGroup className="gap-3">
-                <Field>
-                  <FieldLabel>Desktop display mode</FieldLabel>
-                  <SegmentedModePicker
-                    aria-label="Desktop display mode"
-                    items={renderModes}
-                    selectedId={preferences.mode}
-                    onSelect={(mode) => update({ mode })}
-                  />
-                  <FieldDescription>
-                    {canvas
-                      ? "Canvas enables wallpaper and glass surfaces, with optional visual effects."
-                      : "Standard uses the native shadcn interface without GPU effects."}
-                  </FieldDescription>
-                </Field>
-                <Separator />
-                <Field>
-                  <DesktopSwitcher
-                    id="desktop-canvas-sync-webview"
-                    label="Sync Canvas to ChatGPT"
-                    checked={preferences.syncCanvasToWebView}
-                    onCheckedChange={(syncCanvasToWebView) =>
-                      update({ syncCanvasToWebView })
-                    }
-                    ariaLabel="Sync Canvas to ChatGPT WebView"
-                  />
-                  <FieldDescription>
-                    Theme always follows CodeMCP on primary and subagent
-                    WebViews. When enabled, Canvas also mirrors wallpaper,
-                    transparent surfaces, and supported visual effects to the
-                    primary ChatGPT WebView. Managed agents never receive
-                    Canvas.
-                  </FieldDescription>
-                  {canvas && preferences.syncCanvasToWebView && (
-                    <FieldDescription>
-                      {effectiveEffect &&
-                      !supportsWebViewCanvasEffect(effectiveEffect)
-                        ? "The selected effect has no WebView companion yet; wallpaper and glass surfaces still sync."
-                        : `Effect companions: ${webviewCanvasEffects.join(", ")}.`}
-                    </FieldDescription>
-                  )}
-                </Field>
-                <Separator />
-                <Field>
-                  <DesktopSwitcher
-                    id="desktop-compact-page-header"
-                    label="Compact page headers"
-                    checked={preferences.compactPageHeader}
-                    onCheckedChange={(compactPageHeader) =>
-                      update({ compactPageHeader })
-                    }
-                    ariaLabel="Compact page headers"
-                  />
-                  <FieldDescription>
-                    Reduce the height of page title headers while keeping essential page information visible.
-                  </FieldDescription>
-                </Field>
-              </FieldGroup>
-            </CardContent>
-          </Card>
-
-          {canvas ? (
+      <Tabs
+        value={canvas ? detailTab : "general"}
+        onValueChange={(value) => setDetailTab(value as typeof detailTab)}
+        className="min-w-0 gap-4"
+      >
+        <ScrollArea className="w-full min-w-0 pb-1">
+          <TabsList
+            variant="line"
+            aria-label="Appearance categories"
+            className="h-auto w-max min-w-full justify-start gap-3"
+          >
+            <TabsTrigger value="general" className="flex-none shrink-0 px-3">
+              General
+            </TabsTrigger>
+            {canvas ? (
+              <>
+                <TabsTrigger
+                  value="wallpaper"
+                  className="flex-none shrink-0 px-3"
+                >
+                  Wallpaper & surfaces
+                </TabsTrigger>
+                <TabsTrigger
+                  value="effects"
+                  className="flex-none shrink-0 px-3"
+                >
+                  Effects & rendering
+                </TabsTrigger>
+              </>
+            ) : null}
+          </TabsList>
+          <ScrollBar orientation="horizontal" />
+        </ScrollArea>
+        <TabsContent value="general" className="min-w-0">
+          <div className="grid min-w-0 items-start gap-4 2xl:grid-cols-2">
             <Card size="sm">
               <CardHeader>
                 <SectionTitle
-                  icon={Palette}
-                  title="Wallpaper"
-                  description="Choose a wallpaper or use a local image."
+                  icon={Monitor}
+                  title="Display mode"
+                  description="Choose the presentation layer for this Desktop."
                 />
               </CardHeader>
               <CardContent>
-                <FieldGroup className="gap-4">
+                <FieldGroup className="gap-3">
                   <Field>
-                    <FieldLabel htmlFor="desktop-canvas-background">
-                      Screen background
-                    </FieldLabel>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      aria-expanded={presetsExpanded}
-                      aria-controls="desktop-canvas-background-presets"
-                      className="w-full justify-between"
-                      onClick={() =>
-                        setPresetsExpanded((expanded) => !expanded)
-                      }
-                    >
-                      Default backgrounds
-                      <ChevronsUpDown className="size-4" />
-                    </Button>
-                    {presetsExpanded ? (
-                      <RadioGroup
-                        id="desktop-canvas-background-presets"
-                        aria-label="Default backgrounds"
-                        value={
-                          canvasBackgroundPresets.some(
-                            (preset) => preset.src === preferences.background
-                          )
-                            ? preferences.background
-                            : ""
-                        }
-                        onValueChange={(background) => {
-                          update({ background })
-                          setBackgroundError("")
-                        }}
-                        className="grid grid-cols-2 gap-3"
-                      >
-                        {canvasBackgroundPresets.map((preset, index) => {
-                          const selected = preferences.background === preset.src
-                          const id = `desktop-canvas-preset-${index}`
-                          return (
-                            <label
-                              key={preset.src}
-                              htmlFor={id}
-                              data-selected={selected}
-                              className="group relative cursor-pointer overflow-hidden rounded-xl border bg-card p-1.5 transition-colors hover:border-primary/50 has-data-checked:border-primary has-data-checked:ring-1 has-data-checked:ring-primary/40"
-                            >
-                              <div className="relative overflow-hidden rounded-lg">
-                                <img
-                                  src={preset.src}
-                                  alt=""
-                                  draggable={false}
-                                  loading="lazy"
-                                  className="aspect-video w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
-                                />
-                                {preset.src === DEFAULT_CANVAS_BACKGROUND ? (
-                                  <Badge
-                                    variant="secondary"
-                                    className="absolute bottom-2 left-2 border border-border/50 bg-background/85 text-[10px]"
-                                  >
-                                    Default
-                                  </Badge>
-                                ) : null}
-                                {selected ? (
-                                  <span
-                                    aria-hidden="true"
-                                    className="absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm"
-                                  >
-                                    <Check className="size-3.5" />
-                                  </span>
-                                ) : null}
-                              </div>
-                              <span className="flex min-w-0 items-center gap-2 px-1 pt-2 pb-1 text-xs">
-                                <RadioGroupItem
-                                  id={id}
-                                  value={preset.src}
-                                  aria-label={preset.label}
-                                />
-                                <span className="truncate">{preset.label}</span>
-                              </span>
-                            </label>
-                          )
-                        })}
-                      </RadioGroup>
-                    ) : null}
+                    <FieldLabel>Desktop display mode</FieldLabel>
+                    <SegmentedModePicker
+                      aria-label="Desktop display mode"
+                      items={renderModes}
+                      selectedId={preferences.mode}
+                      onSelect={(mode) => update({ mode })}
+                    />
+                    <FieldDescription>
+                      {canvas
+                        ? "Canvas enables wallpaper and glass surfaces, with optional visual effects."
+                        : "Standard uses the native shadcn interface without GPU effects."}
+                    </FieldDescription>
                   </Field>
-                  <SurfacePercentage
-                    id="desktop-canvas-background-blur"
-                    label="Background image blur"
-                    description="0% keeps the wallpaper sharp; 100% applies a 24px blur. Surface materials remain unchanged."
-                    value={preferences.backgroundBlur}
-                    onChange={(backgroundBlur) => update({ backgroundBlur })}
-                  />
-                  {preferences.background === LOCAL_CANVAS_BACKGROUND &&
-                  backgroundUrl ? (
-                    <div className="overflow-hidden rounded-lg border">
-                      <img
-                        src={backgroundUrl}
-                        alt="Screen background preview"
-                        className="aspect-[16/7] w-full object-cover"
-                      />
-                      <div className="flex items-center justify-between gap-2 px-3 py-2">
-                        <span className="text-xs text-muted-foreground">
-                          Your image
-                        </span>
-                        <Badge variant="outline">Active</Badge>
-                      </div>
-                    </div>
-                  ) : null}
-                  <input
-                    ref={fileInput}
-                    id="desktop-canvas-background"
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
-                    className="sr-only"
-                    onChange={(event) => {
-                      void chooseBackground(event.target.files?.[0])
-                      event.target.value = ""
-                    }}
-                  />
-                  {backgroundError ? (
-                    <p role="alert" className="text-xs text-destructive">
-                      {backgroundError}
-                    </p>
-                  ) : null}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">
-                      Unsplash backgrounds require an internet connection.
-                    </span>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={backgroundBusy}
-                        onClick={() => fileInput.current?.click()}
-                      >
-                        <ImagePlus data-icon="inline-start" />
-                        Choose image
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={
-                          backgroundBusy ||
-                          preferences.background === DEFAULT_CANVAS_BACKGROUND
-                        }
-                        onClick={() => {
-                          update({ background: DEFAULT_CANVAS_BACKGROUND })
-                          setBackgroundError("")
-                          void clearCanvasBackground().catch(() => {})
-                        }}
-                      >
-                        Use default
-                      </Button>
-                    </div>
-                  </div>
+                  <Separator />
+                  <Field>
+                    <DesktopSwitcher
+                      id="desktop-canvas-sync-webview"
+                      label="Sync Canvas to ChatGPT"
+                      checked={preferences.syncCanvasToWebView}
+                      onCheckedChange={(syncCanvasToWebView) =>
+                        update({ syncCanvasToWebView })
+                      }
+                      ariaLabel="Sync Canvas to ChatGPT WebView"
+                    />
+                    <FieldDescription>
+                      Theme always follows CodeMCP on primary and subagent
+                      WebViews. When enabled, Canvas also mirrors wallpaper,
+                      transparent surfaces, and supported visual effects to the
+                      primary ChatGPT WebView. Managed agents never receive
+                      Canvas.
+                    </FieldDescription>
+                    {canvas && preferences.syncCanvasToWebView && (
+                      <FieldDescription>
+                        {effectiveEffect &&
+                        !supportsWebViewCanvasEffect(effectiveEffect)
+                          ? "The selected effect has no WebView companion yet; wallpaper and glass surfaces still sync."
+                          : `Effect companions: ${webviewCanvasEffects.join(", ")}.`}
+                      </FieldDescription>
+                    )}
+                  </Field>
+                  <Separator />
+                  <Field>
+                    <DesktopSwitcher
+                      id="desktop-compact-page-header"
+                      label="Compact page headers"
+                      checked={preferences.compactPageHeader}
+                      onCheckedChange={(compactPageHeader) =>
+                        update({ compactPageHeader })
+                      }
+                      ariaLabel="Compact page headers"
+                    />
+                    <FieldDescription>
+                      Reduce the height of page title headers while keeping
+                      essential page information visible.
+                    </FieldDescription>
+                  </Field>
                 </FieldGroup>
               </CardContent>
             </Card>
-          ) : null}
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-4">
-          {canvas ? (
-            <>
+            <DesktopMotionSettings />
+          </div>
+        </TabsContent>
+        {canvas ? (
+          <TabsContent value="wallpaper" className="min-w-0">
+            <div className="grid min-w-0 items-start gap-4 2xl:grid-cols-[minmax(0,1.55fr)_minmax(18rem,0.85fr)]">
+              <Card size="sm">
+                <CardHeader>
+                  <SectionTitle
+                    icon={Palette}
+                    title="Wallpaper"
+                    description="Choose a wallpaper or use a local image."
+                  />
+                </CardHeader>
+                <CardContent>
+                  <FieldGroup className="gap-4">
+                    <Field>
+                      <FieldLabel htmlFor="desktop-canvas-background">
+                        Screen background
+                      </FieldLabel>
+                      {preferences.recentBackgrounds.length > 0 ? (
+                        <div className="flex flex-col gap-2">
+                          <span className="text-xs font-medium text-muted-foreground">
+                            Recents
+                          </span>
+                          <div
+                            role="group"
+                            aria-label="Recent backgrounds"
+                            className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+                          >
+                            {preferences.recentBackgrounds.map(
+                              (background, index) => (
+                                <RecentBackground
+                                  key={background}
+                                  background={background}
+                                  index={index}
+                                  selected={
+                                    preferences.background === background
+                                  }
+                                  disabled={backgroundBusy}
+                                  onSelect={(value) => {
+                                    update({ background: value })
+                                    setBackgroundError("")
+                                  }}
+                                />
+                              )
+                            )}
+                          </div>
+                        </div>
+                      ) : null}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        aria-expanded={presetsExpanded}
+                        aria-controls="desktop-canvas-background-presets"
+                        className="w-full justify-between"
+                        onClick={() =>
+                          setPresetsExpanded((expanded) => !expanded)
+                        }
+                      >
+                        Default backgrounds
+                        <ChevronsUpDown className="size-4" />
+                      </Button>
+                      {presetsExpanded ? (
+                        <RadioGroup
+                          id="desktop-canvas-background-presets"
+                          aria-label="Default backgrounds"
+                          value={
+                            canvasBackgroundPresets.some(
+                              (preset) => preset.src === preferences.background
+                            )
+                              ? preferences.background
+                              : ""
+                          }
+                          onValueChange={(background) => {
+                            update({ background })
+                            setBackgroundError("")
+                          }}
+                          className="grid grid-cols-2 gap-3"
+                        >
+                          {canvasBackgroundPresets.map((preset, index) => {
+                            const selected =
+                              preferences.background === preset.src
+                            const id = `desktop-canvas-preset-${index}`
+                            return (
+                              <label
+                                key={preset.src}
+                                htmlFor={id}
+                                data-selected={selected}
+                                className="group relative cursor-pointer overflow-hidden rounded-xl border bg-card p-1.5 transition-colors hover:border-primary/50 has-data-checked:border-primary has-data-checked:ring-1 has-data-checked:ring-primary/40"
+                              >
+                                <div className="relative overflow-hidden rounded-lg">
+                                  <img
+                                    src={preset.src}
+                                    alt=""
+                                    draggable={false}
+                                    loading="lazy"
+                                    className="aspect-video w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                                  />
+                                  {preset.src === DEFAULT_CANVAS_BACKGROUND ? (
+                                    <Badge
+                                      variant="secondary"
+                                      className="absolute bottom-2 left-2 border border-border/50 bg-background/85 text-[10px]"
+                                    >
+                                      Default
+                                    </Badge>
+                                  ) : null}
+                                  {selected ? (
+                                    <span
+                                      aria-hidden="true"
+                                      className="absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm"
+                                    >
+                                      <Check className="size-3.5" />
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <span className="flex min-w-0 items-center gap-2 px-1 pt-2 pb-1 text-xs">
+                                  <RadioGroupItem
+                                    id={id}
+                                    value={preset.src}
+                                    aria-label={preset.label}
+                                  />
+                                  <span className="truncate">
+                                    {preset.label}
+                                  </span>
+                                </span>
+                              </label>
+                            )
+                          })}
+                        </RadioGroup>
+                      ) : null}
+                    </Field>
+                    <SurfacePercentage
+                      id="desktop-canvas-background-blur"
+                      label="Background image blur"
+                      description="0% keeps the wallpaper sharp; 100% applies a 24px blur. Surface materials remain unchanged."
+                      value={preferences.backgroundBlur}
+                      onChange={(backgroundBlur) => update({ backgroundBlur })}
+                    />
+                    {isLocalCanvasBackground(preferences.background) &&
+                    backgroundUrl ? (
+                      <div className="overflow-hidden rounded-lg border">
+                        <img
+                          src={backgroundUrl}
+                          alt="Screen background preview"
+                          className="aspect-[16/7] w-full object-cover"
+                        />
+                        <div className="flex items-center justify-between gap-2 px-3 py-2">
+                          <span className="text-xs text-muted-foreground">
+                            Your image
+                          </span>
+                          <Badge variant="outline">Active</Badge>
+                        </div>
+                      </div>
+                    ) : null}
+                    <input
+                      ref={fileInput}
+                      id="desktop-canvas-background"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+                      className="sr-only"
+                      onChange={(event) => {
+                        void chooseBackground(event.target.files?.[0])
+                        event.target.value = ""
+                      }}
+                    />
+                    {backgroundError ? (
+                      <p role="alert" className="text-xs text-destructive">
+                        {backgroundError}
+                      </p>
+                    ) : null}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-muted-foreground">
+                        Unsplash backgrounds require an internet connection.
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={backgroundBusy}
+                          onClick={() => fileInput.current?.click()}
+                        >
+                          <ImagePlus data-icon="inline-start" />
+                          Choose image
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={
+                            backgroundBusy ||
+                            preferences.background === DEFAULT_CANVAS_BACKGROUND
+                          }
+                          onClick={() => {
+                            update({ background: DEFAULT_CANVAS_BACKGROUND })
+                            setBackgroundError("")
+                          }}
+                        >
+                          Use default
+                        </Button>
+                      </div>
+                    </div>
+                  </FieldGroup>
+                </CardContent>
+              </Card>
               <Card size="sm">
                 <CardHeader>
                   <SectionTitle
@@ -420,13 +540,18 @@ export function DesktopAppearancePage() {
                   </FieldGroup>
                 </CardContent>
               </Card>
-
-              <Card size="sm">
+            </div>
+          </TabsContent>
+        ) : null}
+        {canvas ? (
+          <TabsContent value="effects" className="min-w-0">
+            <div className="grid min-w-0 items-start gap-4 2xl:grid-cols-[minmax(0,1.45fr)_minmax(18rem,0.85fr)]">
+              <Card size="sm" className="2xl:col-start-2 2xl:row-start-1">
                 <CardHeader>
                   <SectionTitle
                     icon={Cpu}
                     title="Rendering"
-                    description="Graphics acceleration and motion preferences."
+                    description="Graphics acceleration and Canvas animation."
                   />
                 </CardHeader>
                 <CardContent>
@@ -529,182 +654,169 @@ export function DesktopAppearancePage() {
                   </FieldGroup>
                 </CardContent>
               </Card>
-            </>
-          ) : (
-            <Card size="sm">
-              <CardHeader>
-                <SectionTitle
-                  icon={Activity}
-                  title="Simple by default"
-                  description="Your Desktop uses the familiar native visual style."
-                />
-              </CardHeader>
-              <CardContent>
-                <p className="text-sm leading-relaxed text-muted-foreground">
-                  Switch to Canvas to personalize the wallpaper, glass surfaces
-                  and interactive effects. Your previous Canvas settings are
-                  preserved.
-                </p>
-              </CardContent>
-            </Card>
-          )}
-        </div>
-      </div>
-
-      {canvas ? (
-        <Card size="sm">
-          <CardHeader>
-            <SectionTitle
-              icon={Sparkles}
-              title="Canvas effects"
-              description="Choose how the workspace responds to your input."
-            />
-            <CardAction>
-              <Badge variant="outline">
-                {availableEffects.length} compatible effects
-              </Badge>
-            </CardAction>
-          </CardHeader>
-          <CardContent className="flex min-w-0 flex-col gap-5">
-            <Field>
-              <FieldLabel htmlFor="desktop-canvas-effect">
-                Canvas effect
-              </FieldLabel>
-              <Popover open={effectOpen} onOpenChange={setEffectOpen}>
-                <PopoverTrigger asChild>
-                  <Button
-                    id="desktop-canvas-effect"
-                    role="combobox"
-                    aria-label="Canvas effect"
-                    aria-expanded={effectOpen}
-                    variant="outline"
-                    className="w-full justify-between"
-                  >
-                    {preferences.effect === "none"
-                      ? "None"
-                      : (effect?.label ?? "Select an effect")}
-                    <ChevronsUpDown className="size-4 opacity-60" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent
-                  className="w-[var(--radix-popover-trigger-width)] p-0"
-                  align="start"
-                >
-                  <Command>
-                    <CommandInput
-                      placeholder="Search Canvas effects…"
-                      aria-label="Search Canvas effects"
-                    />
-                    <CommandList>
-                      <CommandEmpty>No compatible effects found.</CommandEmpty>
-                      <CommandGroup heading="General">
-                        <CommandItem
-                          value="None"
-                          onSelect={() => {
-                            update({ effect: "none" })
-                            setEffectOpen(false)
-                          }}
+              <Card size="sm" className="2xl:col-start-1 2xl:row-start-1">
+                <CardHeader>
+                  <SectionTitle
+                    icon={Sparkles}
+                    title="Canvas effects"
+                    description="Choose how the workspace responds to your input."
+                  />
+                  <CardAction>
+                    <Badge variant="outline">
+                      {availableEffects.length} compatible effects
+                    </Badge>
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="flex min-w-0 flex-col gap-5">
+                  <Field>
+                    <FieldLabel htmlFor="desktop-canvas-effect">
+                      Canvas effect
+                    </FieldLabel>
+                    <Popover open={effectOpen} onOpenChange={setEffectOpen}>
+                      <PopoverTrigger asChild>
+                        <Button
+                          id="desktop-canvas-effect"
+                          role="combobox"
+                          aria-label="Canvas effect"
+                          aria-expanded={effectOpen}
+                          variant="outline"
+                          className="w-full justify-between"
                         >
-                          <span className="min-w-0 flex-1 truncate text-left">
-                            None
-                          </span>
-                          {preferences.effect === "none" ? (
-                            <Check className="ml-auto size-4 shrink-0" />
-                          ) : null}
-                        </CommandItem>
-                      </CommandGroup>
-                      {canvasEffectGroups
-                        .filter((group) =>
-                          availableEffects.some((item) => item.group === group)
-                        )
-                        .map((group) => (
-                          <CommandGroup key={group} heading={group}>
-                            {availableEffects
-                              .filter((item) => item.group === group)
-                              .map((item) => (
-                                <CommandItem
-                                  key={item.id}
-                                  value={item.label}
-                                  className="w-full min-w-0"
-                                  onSelect={() => {
-                                    update({
-                                      effect: item.id as CanvasEffect,
-                                    })
-                                    setEffectOpen(false)
-                                  }}
-                                >
-                                  <span className="min-w-0 flex-1 truncate text-left">
-                                    {item.label}
-                                  </span>
-                                  {effectiveEffect === item.id ? (
-                                    <Check className="ml-auto size-4 shrink-0" />
-                                  ) : null}
-                                </CommandItem>
+                          {preferences.effect === "none"
+                            ? "None"
+                            : (effect?.label ?? "Select an effect")}
+                          <ChevronsUpDown className="size-4 opacity-60" />
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent
+                        className="w-[var(--radix-popover-trigger-width)] p-0"
+                        align="start"
+                      >
+                        <Command>
+                          <CommandInput
+                            placeholder="Search Canvas effects…"
+                            aria-label="Search Canvas effects"
+                          />
+                          <CommandList>
+                            <CommandEmpty>
+                              No compatible effects found.
+                            </CommandEmpty>
+                            <CommandGroup heading="General">
+                              <CommandItem
+                                value="None"
+                                onSelect={() => {
+                                  update({ effect: "none" })
+                                  setEffectOpen(false)
+                                }}
+                              >
+                                <span className="min-w-0 flex-1 truncate text-left">
+                                  None
+                                </span>
+                                {preferences.effect === "none" ? (
+                                  <Check className="ml-auto size-4 shrink-0" />
+                                ) : null}
+                              </CommandItem>
+                            </CommandGroup>
+                            {canvasEffectGroups
+                              .filter((group) =>
+                                availableEffects.some(
+                                  (item) => item.group === group
+                                )
+                              )
+                              .map((group) => (
+                                <CommandGroup key={group} heading={group}>
+                                  {availableEffects
+                                    .filter((item) => item.group === group)
+                                    .map((item) => (
+                                      <CommandItem
+                                        key={item.id}
+                                        value={item.label}
+                                        className="w-full min-w-0"
+                                        onSelect={() => {
+                                          update({
+                                            effect: item.id as CanvasEffect,
+                                          })
+                                          setEffectOpen(false)
+                                        }}
+                                      >
+                                        <span className="min-w-0 flex-1 truncate text-left">
+                                          {item.label}
+                                        </span>
+                                        {effectiveEffect === item.id ? (
+                                          <Check className="ml-auto size-4 shrink-0" />
+                                        ) : null}
+                                      </CommandItem>
+                                    ))}
+                                </CommandGroup>
                               ))}
-                          </CommandGroup>
+                          </CommandList>
+                        </Command>
+                      </PopoverContent>
+                    </Popover>
+                    <FieldDescription>
+                      {preferences.effect === "none"
+                        ? "No animation or shader. Wallpaper and Surface material settings remain active."
+                        : (effect?.description ??
+                          "No compatible GPU effect is available.")}
+                    </FieldDescription>
+                  </Field>
+                  {effectiveEffect ? (
+                    <>
+                      <Separator />
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
+                            <SlidersHorizontal className="size-4 text-muted-foreground" />
+                          </div>
+                          <div className="flex min-w-0 flex-col gap-1">
+                            <h3 className="text-sm font-semibold">
+                              Effect settings
+                            </h3>
+                            <p className="text-xs text-muted-foreground">
+                              Fine-tune {effect?.label ?? "the effect"}. Values
+                              are saved per effect.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Badge variant="outline">
+                            {controls.length} settings
+                          </Badge>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!Object.keys(overrides).length}
+                            onClick={() => {
+                              const options = { ...preferences.options }
+                              delete options[effectiveEffect]
+                              update({ options })
+                            }}
+                          >
+                            <RotateCcw data-icon="inline-start" />
+                            Reset
+                          </Button>
+                        </div>
+                      </div>
+                      <FieldGroup className="gap-3 md:grid md:grid-cols-2 md:items-start md:gap-3">
+                        {controls.map((control) => (
+                          <EffectParameter
+                            key={control.key}
+                            effect={effectiveEffect}
+                            control={control}
+                            value={overrides[control.key] ?? control.default}
+                            onChange={(value) => setControl(control.key, value)}
+                          />
                         ))}
-                    </CommandList>
-                  </Command>
-                </PopoverContent>
-              </Popover>
-              <FieldDescription>
-                {preferences.effect === "none"
-                  ? "No animation or shader. Wallpaper and Surface material settings remain active."
-                  : (effect?.description ??
-                    "No compatible GPU effect is available.")}
-              </FieldDescription>
-            </Field>
-            {effectiveEffect ? (
-              <>
-                <Separator />
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-start gap-3">
-                    <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
-                      <SlidersHorizontal className="size-4 text-muted-foreground" />
-                    </div>
-                    <div className="flex min-w-0 flex-col gap-1">
-                      <h3 className="text-sm font-semibold">Effect settings</h3>
-                      <p className="text-xs text-muted-foreground">
-                        Fine-tune {effect?.label ?? "the effect"}. Values are
-                        saved per effect.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Badge variant="outline">{controls.length} settings</Badge>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={!Object.keys(overrides).length}
-                      onClick={() => {
-                        const options = { ...preferences.options }
-                        delete options[effectiveEffect]
-                        update({ options })
-                      }}
-                    >
-                      <RotateCcw data-icon="inline-start" />
-                      Reset
-                    </Button>
-                  </div>
-                </div>
-                <FieldGroup className="gap-3 md:grid md:grid-cols-2 md:items-start md:gap-3">
-                  {controls.map((control) => (
-                    <EffectParameter
-                      key={control.key}
-                      effect={effectiveEffect}
-                      control={control}
-                      value={overrides[control.key] ?? control.default}
-                      onChange={(value) => setControl(control.key, value)}
-                    />
-                  ))}
-                </FieldGroup>
-              </>
-            ) : null}
-          </CardContent>
-        </Card>
-      ) : null}
-      <DesktopMotionSettings />
+                      </FieldGroup>
+                    </>
+                  ) : null}
+                </CardContent>
+              </Card>
+            </div>
+          </TabsContent>
+        ) : null}
+      </Tabs>
       <p className="px-1 text-xs text-muted-foreground">
         Appearance is saved on this Desktop. It does not change runtime
         settings, agent execution or your ChatGPT profile.
