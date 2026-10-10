@@ -13,7 +13,10 @@ use std::{
 use async_trait::async_trait;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{webview::Webview, AppHandle, LogicalPosition, LogicalSize, Manager, Url, Window};
+use tauri::{
+    utils::config::Color, webview::Webview, AppHandle, LogicalPosition, LogicalSize, Manager, Url,
+    Window,
+};
 
 #[cfg(target_os = "windows")]
 use tauri::{
@@ -35,8 +38,16 @@ const MAX_KNOWN_RUNTIME_AGENTS: usize = 256;
 const MAX_SURFACE_URL_BYTES: usize = 8 * 1024;
 const MAX_SURFACE_EXPRESSION_BYTES: usize = 32 * 1024;
 const MAX_SURFACE_RESULT_BYTES: usize = 40 * 1024;
+// A compressed wallpaper thumbnail is mirrored into the primary WebView so
+// Canvas does not depend on cross-WebView HWND transparency.
+const MAX_CANVAS_WALLPAPER_BYTES: usize = 1_250_000;
+const CANVAS_WALLPAPER_PREFIX: &str = "data:image/webp;base64,";
 const MAX_SURFACE_COORDINATE: f64 = 65_536.0;
 const MAX_SURFACE_DIMENSION: f64 = 32_768.0;
+// Background managed agents must have a usable layout viewport even before
+// their panel is selected. The initial 1x1 surface is hidden immediately.
+const BACKGROUND_SURFACE_WIDTH: f64 = 1024.0;
+const BACKGROUND_SURFACE_HEIGHT: f64 = 768.0;
 const SURFACE_CREATE_CALLBACK: &str = "surface.create";
 const SURFACE_NAVIGATE_CALLBACK: &str = "surface.navigate";
 const SURFACE_EVALUATE_CALLBACK: &str = "surface.evaluate";
@@ -54,6 +65,7 @@ const PROFILE_LOGIN_PREPARE_CALLBACK: &str = "profile.login.prepare";
 const PROFILE_LOGIN_VERIFY_CALLBACK: &str = "profile.login.verify";
 const PROFILE_LOGOUT_CALLBACK: &str = "profile.logout";
 const PRIMARY_HOME_URL: &str = "https://chatgpt.com/";
+const APPEARANCE_BOOTSTRAP: &str = include_str!("canvas_appearance.js");
 
 pub type SurfaceResult<T> = Result<T, Box<dyn Error>>;
 
@@ -67,7 +79,7 @@ pub struct SurfaceBounds {
 
 pub trait NativeWebSurfaceAdapter: Send + Sync {
     fn supported(&self) -> bool;
-    fn create(&self, label: &str) -> SurfaceResult<()>;
+    fn create(&self, label: &str, primary: bool) -> SurfaceResult<()>;
     fn close(&self, label: &str) -> SurfaceResult<()>;
     fn clear_all_browsing_data(&self, label: &str) -> SurfaceResult<()>;
     fn set_bounds(&self, label: &str, bounds: SurfaceBounds) -> SurfaceResult<()>;
@@ -85,6 +97,8 @@ pub trait NativeWebSurfaceAdapter: Send + Sync {
     fn devtools(&self, _label: &str, _method: &str, _params: &str) -> SurfaceResult<String> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "DevTools unavailable").into())
     }
+    fn set_preferred_color_scheme(&self, label: &str, theme: &str) -> SurfaceResult<()>;
+    fn set_canvas_transparent(&self, label: &str, enabled: bool, theme: &str) -> SurfaceResult<()>;
 }
 
 #[derive(Clone)]
@@ -306,7 +320,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
         cfg!(target_os = "windows")
     }
 
-    fn create(&self, label: &str) -> SurfaceResult<()> {
+    fn create(&self, label: &str, primary: bool) -> SurfaceResult<()> {
         #[cfg(target_os = "windows")]
         {
             let builder = WebviewBuilder::new(
@@ -316,20 +330,41 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
             .data_directory(self.profile_root.clone())
             .enable_clipboard_access()
             .focused(false)
+            // Only the primary ChatGPT surface can reveal the Desktop wallpaper.
+            // Managed agents and temporary profile cleanup surfaces remain opaque.
+            .transparent(primary)
             .on_navigation(surface_navigation_allowed)
             .on_new_window(|_, _| NewWindowResponse::Deny)
             .on_download(|_, _| false);
+            let builder = if primary {
+                builder.initialization_script(APPEARANCE_BOOTSTRAP)
+            } else {
+                builder
+            };
             let webview = self.window.add_child(
                 builder,
                 LogicalPosition::new(0.0, 0.0),
                 LogicalSize::new(1.0, 1.0),
             )?;
-            webview.hide()?;
+            // Agent automation inspects visible DOM controls while the
+            // WebView is hidden. A 1x1 viewport can collapse the composer,
+            // causing fresh-chat readiness to fail before the prompt is sent.
+            // React will replace this with actual panel bounds when shown.
+            if let Err(error) = webview.hide().and_then(|_| {
+                webview.set_size(LogicalSize::new(
+                    BACKGROUND_SURFACE_WIDTH,
+                    BACKGROUND_SURFACE_HEIGHT,
+                ))
+            }) {
+                // Do not leave an orphaned WebView after partial creation.
+                let _ = webview.close();
+                return Err(error.into());
+            }
             return Ok(());
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = label;
+            let _ = (label, primary);
             Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "production native WebSurface hosting is not proven on this platform",
@@ -404,6 +439,74 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
             Ok(receiver.recv_timeout(Duration::from_secs(5))?)
         }
     }
+
+    fn set_preferred_color_scheme(&self, label: &str, theme: &str) -> SurfaceResult<()> {
+        #[cfg(target_os = "windows")]
+        {
+            // Emulate system media per WebView. The native WebView2 profile is
+            // shared with agent surfaces, so changing its PreferredColorScheme
+            // would also change every managed agent's appearance.
+            let response = self.call_devtools_method(
+                label,
+                "Emulation.setEmulatedMedia",
+                &color_scheme_media_parameters(theme)?,
+            )?;
+            let payload: Value = serde_json::from_str(&response)?;
+            if payload.get("error").is_some() {
+                return Err(
+                    io::Error::other("native WebView color scheme emulation failed").into(),
+                );
+            }
+            return Ok(());
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (label, theme);
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "native color scheme emulation is only supported on Windows WebView2",
+            )
+            .into())
+        }
+    }
+
+    fn set_canvas_transparent(&self, label: &str, enabled: bool, theme: &str) -> SurfaceResult<()> {
+        // WebView2 only supports alpha 0 or 255 for its native backing color.
+        // Intermediate Canvas opacity is applied to the ChatGPT CSS surfaces.
+        let color = if enabled {
+            Color(0, 0, 0, 0)
+        } else if theme == "dark" {
+            Color(18, 18, 20, 255)
+        } else {
+            Color(255, 255, 255, 255)
+        };
+        self.webview(label)?.set_background_color(Some(color))?;
+        Ok(())
+    }
+}
+
+fn color_scheme_media_parameters(theme: &str) -> SurfaceResult<String> {
+    if !matches!(theme, "light" | "dark") {
+        return Err(
+            io::Error::new(io::ErrorKind::InvalidInput, "invalid WebView color scheme").into(),
+        );
+    }
+    Ok(json!({
+        "features": [{ "name": "prefers-color-scheme", "value": theme }],
+    })
+    .to_string())
+}
+
+fn valid_canvas_wallpaper(image: &str) -> bool {
+    let Some(encoded) = image.strip_prefix(CANVAS_WALLPAPER_PREFIX) else {
+        return false;
+    };
+    !encoded.is_empty()
+        && image.len() <= MAX_CANVAS_WALLPAPER_BYTES
+        && encoded.len() % 4 == 0
+        && encoded
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
 }
 
 fn devtools_evaluation_parameters(script: &str) -> SurfaceResult<String> {
@@ -601,6 +704,7 @@ pub struct DesktopSurfaceHost {
     surfaces: Mutex<HashMap<SurfaceKey, SurfaceRecord>>,
     screenshots: Mutex<HashMap<String, ScreenshotRecord>>,
     known_agents: Mutex<HashMap<String, VecDeque<String>>>,
+    preferred_color_schemes: Mutex<HashMap<String, String>>,
 }
 
 impl std::fmt::Debug for DesktopSurfaceHost {
@@ -652,6 +756,7 @@ impl DesktopSurfaceHost {
             surfaces: Mutex::new(HashMap::new()),
             screenshots: Mutex::new(HashMap::new()),
             known_agents: Mutex::new(HashMap::new()),
+            preferred_color_schemes: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -690,6 +795,9 @@ impl DesktopSurfaceHost {
     }
 
     pub fn release_runtime(&self, runtime_id: &str) {
+        if let Ok(mut schemes) = self.preferred_color_schemes.lock() {
+            schemes.remove(runtime_id);
+        }
         if let Ok(mut cache) = self.screenshots.lock() {
             cache.retain(|_, item| item.key.runtime_id != runtime_id);
         }
@@ -715,6 +823,9 @@ impl DesktopSurfaceHost {
     }
 
     pub fn release_all(&self) {
+        if let Ok(mut schemes) = self.preferred_color_schemes.lock() {
+            schemes.clear();
+        }
         if let Ok(mut cache) = self.screenshots.lock() {
             cache.clear();
         }
@@ -840,7 +951,10 @@ impl DesktopSurfaceHost {
                 },
             );
         }
-        if let Err(error) = self.adapter.create(&label) {
+        if let Err(error) = self
+            .adapter
+            .create(&label, request.owner == "launcher_primary")
+        {
             if let Ok(mut surfaces) = self.surfaces.lock() {
                 surfaces.remove(&key);
             }
@@ -849,6 +963,18 @@ impl DesktopSurfaceHost {
                 error,
                 true,
             ));
+        }
+        // Apply the current Desktop theme before the new agent navigates.
+        // This also covers agents created while their UI tab is not visible.
+        if let Some(theme) = self
+            .preferred_color_schemes
+            .lock()
+            .ok()
+            .and_then(|schemes| schemes.get(runtime_id).cloned())
+        {
+            // Emulation is best-effort during creation: a newly created target
+            // may not have DevTools ready yet. The UI retries after it appears.
+            let _ = self.adapter.set_preferred_color_scheme(&label, &theme);
         }
         if request.owner == "managed_agent" {
             if let Ok(mut known) = self.known_agents.lock() {
@@ -1217,6 +1343,140 @@ impl DesktopSurfaceHost {
         self.set_local_visibility(runtime_id, &request.surface_id, request.visible)
     }
 
+    /// Update the emulated OS color preference of any owned native surface.
+    /// Managed agents use this path without Canvas or background injection.
+    pub fn set_local_color_scheme(
+        &self,
+        runtime_id: &str,
+        surface_id: &str,
+        theme: &str,
+    ) -> Result<(), ProtocolError> {
+        if !matches!(theme, "light" | "dark") {
+            return Err(callback_error(
+                ErrorCode::InvalidArgument,
+                "invalid native color scheme",
+                false,
+            ));
+        }
+        let label = self.surface_label(runtime_id, surface_id)?;
+        self.adapter
+            .set_preferred_color_scheme(&label, theme)
+            .map_err(|error| {
+                native_callback_error("set native preferred color scheme", error, true)
+            })?;
+        if let Ok(mut schemes) = self.preferred_color_schemes.lock() {
+            schemes.insert(runtime_id.to_owned(), theme.to_owned());
+        }
+        Ok(())
+    }
+
+    pub fn set_local_appearance(
+        &self,
+        runtime_id: &str,
+        surface_id: &str,
+        theme: &str,
+        canvas: bool,
+        transparency: u8,
+    ) -> Result<(), ProtocolError> {
+        if !matches!(theme, "light" | "dark")
+            || transparency > 100
+            || !self.is_primary_surface(runtime_id, surface_id)
+        {
+            return Err(callback_error(
+                ErrorCode::InvalidArgument,
+                "invalid primary appearance",
+                false,
+            ));
+        }
+        self.set_local_color_scheme(runtime_id, surface_id, theme)?;
+        let label = self.surface_label(runtime_id, surface_id)?;
+
+        // Restore an opaque backing before removing the Canvas CSS, avoiding
+        // translucent remnants after disabling Canvas or changing the theme.
+        if !canvas {
+            self.adapter
+                .set_canvas_transparent(&label, false, theme)
+                .map_err(|error| {
+                    native_callback_error("restore primary opaque background", error, true)
+                })?;
+        }
+
+        // Let ChatGPT react to the emulated OS preference using its own
+        // styles and matchMedia handlers. CSS only handles Canvas surfaces.
+        let script = format!(
+            "(() => {{ if (location.origin !== 'https://chatgpt.com') return false; if (!window.__codemcpCanvas) {{ {} }} return window.__codemcpCanvas?.({}, {}) === true; }})()",
+            APPEARANCE_BOOTSTRAP, canvas, transparency
+        );
+        let applied = self.adapter.evaluate(&label, &script).map_err(|error| {
+            native_callback_error("apply primary Canvas background", error, true)
+        })?;
+        if applied != "true" {
+            return Err(callback_error(
+                ErrorCode::Unavailable,
+                "primary ChatGPT document is not ready for Canvas appearance",
+                true,
+            ));
+        }
+        if canvas {
+            // Switch the native child window to alpha 0 only after its page
+            // background has been made translucent. The Desktop wallpaper is
+            // rendered underneath the child WebView, not duplicated into it.
+            self.adapter
+                .set_canvas_transparent(&label, true, theme)
+                .map_err(|error| {
+                    native_callback_error("enable primary transparent background", error, true)
+                })?;
+        }
+        Ok(())
+    }
+
+    pub fn set_local_canvas_wallpaper(
+        &self,
+        runtime_id: &str,
+        surface_id: &str,
+        image: &str,
+        width: f64,
+        height: f64,
+        offset_x: f64,
+        offset_y: f64,
+    ) -> Result<(), ProtocolError> {
+        if !self.is_primary_surface(runtime_id, surface_id)
+            || (!image.is_empty() && !valid_canvas_wallpaper(image))
+            || ![width, height, offset_x, offset_y]
+                .iter()
+                .all(|value| value.is_finite())
+            || !(1.0..=32768.0).contains(&width)
+            || !(1.0..=32768.0).contains(&height)
+            || offset_x.abs() > 65536.0
+            || offset_y.abs() > 65536.0
+        {
+            return Err(callback_error(
+                ErrorCode::InvalidArgument,
+                "invalid primary Canvas wallpaper",
+                false,
+            ));
+        }
+        let label = self.surface_label(runtime_id, surface_id)?;
+        let image_json = serde_json::to_string(image).map_err(|_| {
+            callback_error(ErrorCode::InvalidArgument, "invalid wallpaper image", false)
+        })?;
+        let script = format!(
+            "(() => {{ if (location.origin !== 'https://chatgpt.com') return false; if (!window.__codemcpCanvasWallpaper) {{ {} }} return window.__codemcpCanvasWallpaper?.({}, {}, {}, {}, {}); }})()",
+            APPEARANCE_BOOTSTRAP, image_json, width, height, offset_x, offset_y
+        );
+        let result = self.adapter.evaluate(&label, &script).map_err(|error| {
+            native_callback_error("apply primary Canvas wallpaper", error, true)
+        })?;
+        if result != "true" {
+            return Err(callback_error(
+                ErrorCode::Unavailable,
+                "primary ChatGPT document is not ready for Canvas wallpaper",
+                true,
+            ));
+        }
+        Ok(())
+    }
+
     pub fn set_local_bounds(
         &self,
         runtime_id: &str,
@@ -1311,9 +1571,11 @@ impl DesktopSurfaceHost {
         self.validate_profile_id(&request.profile_id)?;
         self.release_all();
         let cleanup_label = profile_cleanup_label(&self.profile_id)?;
-        self.adapter.create(&cleanup_label).map_err(|error| {
-            native_callback_error("create Desktop profile cleanup surface", error, false)
-        })?;
+        self.adapter
+            .create(&cleanup_label, false)
+            .map_err(|error| {
+                native_callback_error("create Desktop profile cleanup surface", error, false)
+            })?;
         let clear_result = self.adapter.clear_all_browsing_data(&cleanup_label);
         let close_result = self.adapter.close(&cleanup_label);
         if let Err(error) = clear_result {
@@ -1691,6 +1953,14 @@ mod tests {
     const SURFACE: &str = "surface_aaaaaaaaaaaaaaaa";
 
     #[test]
+    fn hidden_agent_surface_has_usable_layout_viewport() {
+        // Hidden agent tabs must not rely on an open React panel to render
+        // their composer at a usable CSS viewport size.
+        assert!(BACKGROUND_SURFACE_WIDTH >= 640.0);
+        assert!(BACKGROUND_SURFACE_HEIGHT >= 480.0);
+    }
+
+    #[test]
     fn screenshot_bounds_are_bounded_and_finite() {
         assert_eq!(
             screenshot_clip(&json!({"x":2,"y":3,"width":10,"height":4})).unwrap()["scale"],
@@ -1842,6 +2112,40 @@ mod tests {
         assert!(parse_devtools_evaluation("not JSON").is_err());
     }
 
+    #[test]
+    fn color_scheme_emulation_sets_system_media_without_overriding_chatgpt_theme() {
+        for theme in ["light", "dark"] {
+            let parameters: Value =
+                serde_json::from_str(&color_scheme_media_parameters(theme).unwrap()).unwrap();
+            assert_eq!(
+                parameters,
+                json!({"features":[{"name":"prefers-color-scheme","value":theme}]})
+            );
+        }
+        assert!(color_scheme_media_parameters("system").is_err());
+        assert!(!APPEARANCE_BOOTSTRAP.contains("classList"));
+        assert!(!APPEARANCE_BOOTSTRAP.contains("data-theme"));
+        assert!(APPEARANCE_BOOTSTRAP.contains("@media(prefers-color-scheme:dark)"));
+        assert!(APPEARANCE_BOOTSTRAP.contains("--main-surface-primary"));
+        assert!(APPEARANCE_BOOTSTRAP.contains("--sidebar-surface-primary"));
+        assert!(APPEARANCE_BOOTSTRAP.contains("background-color:transparent!important"));
+        assert!(APPEARANCE_BOOTSTRAP.contains("style?.remove()"));
+    }
+
+    #[test]
+    fn canvas_wallpaper_payload_accepts_bounded_webp_data_only() {
+        assert!(valid_canvas_wallpaper("data:image/webp;base64,AAAA"));
+        assert!(!valid_canvas_wallpaper("data:image/png;base64,AAAA"));
+        assert!(!valid_canvas_wallpaper("https://example.com/image.webp"));
+        assert!(!valid_canvas_wallpaper("data:image/webp;base64,"));
+        assert!(!valid_canvas_wallpaper("data:image/webp;base64,A;();"));
+        assert!(!valid_canvas_wallpaper(&format!(
+            "{}{}",
+            CANVAS_WALLPAPER_PREFIX,
+            "A".repeat(MAX_CANVAS_WALLPAPER_BYTES)
+        )));
+    }
+
     #[derive(Default)]
     struct FakeAdapterState {
         labels: HashSet<String>,
@@ -1852,6 +2156,10 @@ mod tests {
         closed: Vec<String>,
         cleared: Vec<String>,
         evaluation_result: String,
+        color_schemes: Vec<(String, String)>,
+        canvas_backdrops: Vec<(String, bool, String)>,
+        created_surfaces: Vec<(String, bool)>,
+        appearance_events: Vec<&'static str>,
         evaluated_scripts: Vec<String>,
     }
 
@@ -1884,19 +2192,10 @@ mod tests {
             self.supported
         }
 
-        fn devtools(&self, _label: &str, method: &str, _params: &str) -> SurfaceResult<String> {
-            match method {
-                "Page.captureScreenshot" => Ok(json!({"data":"QUFBQQ=="}).to_string()),
-                "Page.getLayoutMetrics" => Ok(json!({
-                    "cssContentSize": {"width": 20, "height": 10}
-                })
-                .to_string()),
-                _ => Err(io::Error::other("unknown test DevTools method").into()),
-            }
-        }
-
-        fn create(&self, label: &str) -> SurfaceResult<()> {
-            self.state.lock().unwrap().labels.insert(label.to_owned());
+        fn create(&self, label: &str, primary: bool) -> SurfaceResult<()> {
+            let mut state = self.state.lock().unwrap();
+            state.labels.insert(label.to_owned());
+            state.created_surfaces.push((label.to_owned(), primary));
             Ok(())
         }
 
@@ -1958,9 +2257,292 @@ mod tests {
 
         fn evaluate(&self, _label: &str, script: &str) -> SurfaceResult<String> {
             let mut state = self.state.lock().unwrap();
+            state.appearance_events.push("evaluate");
             state.evaluated_scripts.push(script.to_owned());
             Ok(state.evaluation_result.clone())
         }
+
+        fn devtools(&self, _label: &str, method: &str, _params: &str) -> SurfaceResult<String> {
+            match method {
+                "Page.captureScreenshot" => Ok(json!({"data":"QUFBQQ=="}).to_string()),
+                "Page.getLayoutMetrics" => Ok(json!({
+                    "cssContentSize": {"width": 20, "height": 10}
+                })
+                .to_string()),
+                _ => Err(io::Error::other("unknown test DevTools method").into()),
+            }
+        }
+
+        fn set_preferred_color_scheme(&self, label: &str, theme: &str) -> SurfaceResult<()> {
+            self.state
+                .lock()
+                .unwrap()
+                .color_schemes
+                .push((label.to_owned(), theme.to_owned()));
+            Ok(())
+        }
+
+        fn set_canvas_transparent(
+            &self,
+            label: &str,
+            enabled: bool,
+            theme: &str,
+        ) -> SurfaceResult<()> {
+            let mut state = self.state.lock().unwrap();
+            state.appearance_events.push("native_background");
+            state
+                .canvas_backdrops
+                .push((label.to_owned(), enabled, theme.to_owned()));
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn appearance_emulates_media_for_primary_only_and_requires_canvas_acknowledgment() {
+        let adapter = FakeAdapter::supported();
+        let host = DesktopSurfaceHost::new(
+            adapter.clone(),
+            PROFILE.to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({"surface_id": SURFACE, "owner": "launcher_primary"})),
+            )
+            .await
+            .unwrap();
+        let managed_id = "surface_bbbbbbbbbbbbbbbb";
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": managed_id,
+                    "owner": "managed_agent",
+                    "agent_id": "agent_bbbbbbbbbbbbbbbb",
+                    "workspace_id": "ws_test"
+                })),
+            )
+            .await
+            .unwrap();
+        adapter.state.lock().unwrap().evaluation_result = "true".to_owned();
+        host.set_local_appearance(RUNTIME_A, SURFACE, "light", false, 25)
+            .unwrap();
+        host.set_local_appearance(RUNTIME_A, SURFACE, "dark", true, 75)
+            .unwrap();
+        host.set_local_appearance(RUNTIME_A, SURFACE, "light", false, 25)
+            .unwrap();
+        assert_eq!(
+            adapter.state.lock().unwrap().appearance_events,
+            vec![
+                "native_background",
+                "evaluate",
+                "evaluate",
+                "native_background",
+                "native_background",
+                "evaluate",
+            ]
+        );
+        let label = surface_label(RUNTIME_A, SURFACE).unwrap();
+        let managed_label = surface_label(RUNTIME_A, managed_id).unwrap();
+        assert_eq!(
+            adapter.state.lock().unwrap().created_surfaces,
+            vec![(label.clone(), true), (managed_label, false)]
+        );
+        assert_eq!(
+            adapter.state.lock().unwrap().color_schemes,
+            vec![
+                (label.clone(), "light".to_owned()),
+                (label.clone(), "dark".to_owned()),
+                (label.clone(), "light".to_owned())
+            ]
+        );
+        assert_eq!(
+            adapter.state.lock().unwrap().canvas_backdrops,
+            vec![
+                (label.clone(), false, "light".to_owned()),
+                (label.clone(), true, "dark".to_owned()),
+                (label, false, "light".to_owned())
+            ]
+        );
+        assert!(host
+            .set_local_appearance(RUNTIME_A, managed_id, "dark", true, 75)
+            .is_err());
+        assert!(host
+            .set_local_appearance(RUNTIME_A, SURFACE, "system", false, 25)
+            .is_err());
+        assert!(host
+            .set_local_appearance(RUNTIME_A, SURFACE, "dark", false, 101)
+            .is_err());
+        assert!(host
+            .set_local_appearance(RUNTIME_B, SURFACE, "dark", false, 25)
+            .is_err());
+
+        adapter.state.lock().unwrap().evaluation_result = "false".to_owned();
+        let error = host
+            .set_local_appearance(RUNTIME_A, SURFACE, "light", true, 25)
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Unavailable);
+        assert!(error.retryable);
+        assert_eq!(adapter.state.lock().unwrap().canvas_backdrops.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn managed_agents_inherit_color_scheme_without_canvas_or_wallpaper() {
+        let adapter = FakeAdapter::supported();
+        let host = DesktopSurfaceHost::new(
+            adapter.clone(),
+            PROFILE.to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({"surface_id": SURFACE, "owner": "launcher_primary"})),
+            )
+            .await
+            .unwrap();
+        host.set_local_color_scheme(RUNTIME_A, SURFACE, "dark")
+            .unwrap();
+
+        let first_agent = "surface_bbbbbbbbbbbbbbbb";
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": first_agent,
+                    "owner": "managed_agent",
+                    "agent_id": "agent_bbbbbbbbbbbbbbbb",
+                    "workspace_id": "ws_test"
+                })),
+            )
+            .await
+            .unwrap();
+
+        let primary_label = surface_label(RUNTIME_A, SURFACE).unwrap();
+        let first_label = surface_label(RUNTIME_A, first_agent).unwrap();
+        assert_eq!(
+            adapter.state.lock().unwrap().color_schemes,
+            vec![
+                (primary_label, "dark".to_owned()),
+                (first_label.clone(), "dark".to_owned()),
+            ]
+        );
+
+        host.set_local_color_scheme(RUNTIME_A, first_agent, "light")
+            .unwrap();
+        let second_agent = "surface_cccccccccccccccc";
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": second_agent,
+                    "owner": "managed_agent",
+                    "agent_id": "agent_cccccccccccccccc",
+                    "workspace_id": "ws_test"
+                })),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            adapter.state.lock().unwrap().color_schemes.last(),
+            Some(&(
+                surface_label(RUNTIME_A, second_agent).unwrap(),
+                "light".to_owned()
+            ))
+        );
+
+        let state = adapter.state.lock().unwrap();
+        assert!(state.appearance_events.is_empty());
+        assert!(state.canvas_backdrops.is_empty());
+        assert!(state.evaluated_scripts.is_empty());
+        drop(state);
+
+        assert!(host
+            .set_local_appearance(RUNTIME_A, first_agent, "dark", false, 0)
+            .is_err());
+        assert!(host
+            .set_local_color_scheme(RUNTIME_A, first_agent, "system")
+            .is_err());
+        assert!(host
+            .set_local_color_scheme(RUNTIME_B, first_agent, "dark")
+            .is_err());
+        assert!(host
+            .set_local_color_scheme(RUNTIME_A, "surface_dddddddddddddddd", "dark")
+            .is_err());
+
+        host.release_runtime(RUNTIME_A);
+        assert!(host.preferred_color_schemes.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn wallpaper_is_applied_only_to_primary_and_validates_geometry() {
+        let adapter = FakeAdapter::supported();
+        let host = DesktopSurfaceHost::new(
+            adapter.clone(),
+            PROFILE.to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({"surface_id": SURFACE, "owner": "launcher_primary"})),
+            )
+            .await
+            .unwrap();
+        adapter.state.lock().unwrap().evaluation_result = "true".to_owned();
+        let wallpaper = "data:image/webp;base64,AAAA";
+        host.set_local_canvas_wallpaper(
+            RUNTIME_A, SURFACE, wallpaper, 1920.0, 1080.0, -200.0, -120.0,
+        )
+        .unwrap();
+        let state = adapter.state.lock().unwrap();
+        let script = state.evaluated_scripts.last().unwrap();
+        assert!(script.contains("window.__codemcpCanvasWallpaper"));
+        assert!(script.contains("data:image/webp;base64,AAAA"));
+        assert!(script.contains("-200"));
+        drop(state);
+        assert!(host
+            .set_local_canvas_wallpaper(RUNTIME_B, SURFACE, wallpaper, 1920.0, 1080.0, 0.0, 0.0)
+            .is_err());
+        assert!(host
+            .set_local_canvas_wallpaper(
+                RUNTIME_A,
+                "surface_non_primary",
+                wallpaper,
+                1920.0,
+                1080.0,
+                0.0,
+                0.0
+            )
+            .is_err());
+        assert!(host
+            .set_local_canvas_wallpaper(
+                RUNTIME_A,
+                SURFACE,
+                "data:text/html;base64,AAAA",
+                1920.0,
+                1080.0,
+                0.0,
+                0.0
+            )
+            .is_err());
+        assert!(host
+            .set_local_canvas_wallpaper(RUNTIME_A, SURFACE, wallpaper, f64::NAN, 1080.0, 0.0, 0.0)
+            .is_err());
+        adapter.state.lock().unwrap().evaluation_result = "false".to_owned();
+        assert!(host
+            .set_local_canvas_wallpaper(RUNTIME_A, SURFACE, wallpaper, 1920.0, 1080.0, 0.0, 0.0)
+            .is_err());
     }
 
     #[test]

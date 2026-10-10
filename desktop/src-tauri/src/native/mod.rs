@@ -180,6 +180,59 @@ pub async fn desktop_surface_set_visible(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_surface_set_color_scheme(
+    state: State<'_, NativeState>,
+    surface_id: String,
+    theme: String,
+) -> Result<(), String> {
+    let runtime_id = state.runtime_targets().active_runtime_id().await?;
+    state
+        .surface_host()
+        .set_local_color_scheme(&runtime_id, &surface_id, &theme)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_surface_set_appearance(
+    state: State<'_, NativeState>,
+    surface_id: String,
+    theme: String,
+    canvas: bool,
+    transparency: u8,
+) -> Result<(), String> {
+    let runtime_id = state.runtime_targets().active_runtime_id().await?;
+    state
+        .surface_host()
+        .set_local_appearance(&runtime_id, &surface_id, &theme, canvas, transparency)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_surface_set_canvas_wallpaper(
+    state: State<'_, NativeState>,
+    surface_id: String,
+    image: String,
+    width: f64,
+    height: f64,
+    offset_x: f64,
+    offset_y: f64,
+) -> Result<(), String> {
+    let runtime_id = state.runtime_targets().active_runtime_id().await?;
+    state
+        .surface_host()
+        .set_local_canvas_wallpaper(
+            &runtime_id,
+            &surface_id,
+            &image,
+            width,
+            height,
+            offset_x,
+            offset_y,
+        )
+        .map_err(|error| error.message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn desktop_surface_focus(
     state: State<'_, NativeState>,
     surface_id: String,

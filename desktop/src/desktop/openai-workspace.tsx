@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useTheme } from "@/components/layout/theme-provider"
+import { useDesktopPresentation } from "./presentation/state"
+import { useDesktopCanvasWallpaper } from "./presentation/native-wallpaper"
 import {
   ArrowUpRight,
   Bot,
@@ -53,6 +56,9 @@ import {
   invokeDesktopRuntimeOperation,
   readDesktopOpenAIState,
   setDesktopSurfaceBounds,
+  setDesktopSurfaceAppearance,
+  setDesktopSurfaceColorScheme,
+  setDesktopSurfaceCanvasWallpaper,
   type DesktopOpenAIState,
   type DesktopChatGPTStatus,
 } from "./native"
@@ -325,6 +331,23 @@ function TargetOpenAIWorkspace({
   onPanelsChange,
   onCollapsedChange,
 }: WorkspaceProps) {
+  const { theme } = useTheme()
+  const { preferences } = useDesktopPresentation()
+  const canvasWallpaper = useDesktopCanvasWallpaper(
+    preferences.mode === "canvas",
+    preferences.background,
+    preferences.backgroundBlur
+  )
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false
+  )
+  useEffect(() => {
+    const query = window.matchMedia?.("(prefers-color-scheme: dark)")
+    if (!query) return
+    const changed = () => setSystemDark(query.matches)
+    query.addEventListener("change", changed)
+    return () => query.removeEventListener("change", changed)
+  }, [])
   const connected = phase === "connected"
   const { data, error, refresh } = useOpenAIState(connected, targetId)
   const [selected, setSelected] = useState("")
@@ -338,6 +361,9 @@ function TargetOpenAIWorkspace({
   const [statusError, setStatusError] = useState("")
   const [signingIn, setSigningIn] = useState(false)
   const [primaryRevealNonce, setPrimaryRevealNonce] = useState(0)
+  const [wallpaperStatus, setWallpaperStatus] = useState<
+    "pending" | "injected" | "retrying"
+  >("pending")
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [tabMenuOpen, setTabMenuOpen] = useState(false)
   // Native WebView2 children are composited above HTML portals. While a menu
@@ -351,6 +377,13 @@ function TargetOpenAIWorkspace({
   const resizePendingRef = useRef(new Set<string>())
   const resizeFrameRef = useRef<number | null>(null)
   const resizeTimeoutRef = useRef<number | null>(null)
+  // Canvas sliders can emit changes faster than WebView2 IPC completes.
+  // Serialize updates and discard queued snapshots after a newer change.
+  const appearanceSequence = useRef<Promise<void>>(Promise.resolve())
+  const appearanceGeneration = useRef(0)
+  // Independent chains keep theme changes ordered per agent, without
+  // blocking primary Canvas updates or native wallpaper transfers.
+  const agentThemeSequences = useRef(new Map<string, Promise<void>>())
   const tabIncarnationRef = useRef("")
   const loginInFlight = useRef(false)
   const autoRestoreAttempted = useRef("")
@@ -513,6 +546,180 @@ function TargetOpenAIWorkspace({
     hidden.includes(agent.id)
   ).length
   const primaryId = primary?.surface_id
+  // All acquired agent surfaces receive theme updates, including tabs that
+  // are hidden, collapsed, or not currently selected in the fanout.
+  const agentSurfaceKey = Array.from(
+    new Set(
+      (data?.surfaces ?? [])
+        .filter(
+          (surface) =>
+            surface.owner === "managed_agent" && surface.state === "acquired"
+        )
+        .map((surface) => surface.surface_id)
+    )
+  )
+    .sort()
+    .join("|")
+  useEffect(() => {
+    if (!connected || !agentSurfaceKey) return
+    const resolved =
+      theme === "system" ? (systemDark ? "dark" : "light") : theme
+    let disposed = false
+
+    for (const surfaceId of agentSurfaceKey.split("|")) {
+      const preceding =
+        agentThemeSequences.current.get(surfaceId) ?? Promise.resolve()
+      const job = preceding
+        .catch(() => undefined)
+        .then(async () => {
+          for (let attempt = 0; attempt <= 12; attempt++) {
+            if (disposed) return
+            try {
+              await setDesktopSurfaceColorScheme(surfaceId, resolved)
+              return
+            } catch {
+              if (attempt === 12) return
+              await new Promise<void>((resolve) =>
+                window.setTimeout(resolve, 1000)
+              )
+            }
+          }
+        })
+      agentThemeSequences.current.set(surfaceId, job)
+      void job.finally(() => {
+        if (agentThemeSequences.current.get(surfaceId) === job) {
+          agentThemeSequences.current.delete(surfaceId)
+        }
+      })
+    }
+
+    return () => {
+      disposed = true
+    }
+  }, [
+    connected,
+    agentSurfaceKey,
+    theme,
+    systemDark,
+    data?.connection_generation,
+    data?.run_id,
+  ])
+  useEffect(() => {
+    const generation = ++appearanceGeneration.current
+    if (!connected || !primaryId) return
+    const resolved =
+      theme === "system" ? (systemDark ? "dark" : "light") : theme
+    const timer = window.setTimeout(() => {
+      appearanceSequence.current = appearanceSequence.current
+        .catch(() => undefined)
+        .then(async () => {
+          for (let attempt = 0; attempt <= 12; attempt++) {
+            if (generation !== appearanceGeneration.current) return
+            try {
+              await setDesktopSurfaceAppearance(
+                primaryId,
+                resolved,
+                preferences.mode === "canvas",
+                preferences.surfaceTransparency
+              )
+              return
+            } catch {
+              if (attempt === 12) return
+              await new Promise<void>((resolve) =>
+                window.setTimeout(resolve, 1000)
+              )
+            }
+          }
+        })
+    }, 100)
+    return () => {
+      appearanceGeneration.current++
+      window.clearTimeout(timer)
+    }
+  }, [
+    connected,
+    primaryId,
+    theme,
+    systemDark,
+    preferences.mode,
+    preferences.surfaceTransparency,
+    primaryRevealNonce,
+    chatGPTStatus?.authenticated,
+    chatGPTStatus?.desktop_profile_ready,
+    data?.connection_generation,
+    data?.run_id,
+  ])
+  useEffect(() => {
+    if (
+      !connected ||
+      !primaryId ||
+      !canvasWallpaper ||
+      preferences.mode !== "canvas"
+    )
+      return
+    setWallpaperStatus("pending")
+    let disposed = false
+    let lastApplied = ""
+    let imageSent = false
+
+    const sync = () => {
+      const element = Array.from(
+        document.querySelectorAll<HTMLElement>("[data-native-surface]")
+      ).find((node) => node.dataset.nativeSurface === primaryId)
+      if (!element) return
+      const bounds = element.getBoundingClientRect()
+      if (bounds.width < 1 || bounds.height < 1) return
+      const offsetX = Math.round((canvasWallpaper.left - bounds.left) * 10) / 10
+      const offsetY = Math.round((canvasWallpaper.top - bounds.top) * 10) / 10
+      const marker = `${offsetX}:${offsetY}:${canvasWallpaper.width}:${canvasWallpaper.height}`
+      if (lastApplied === marker) return
+      lastApplied = marker
+
+      // Wallpaper IPC is queued behind appearance updates, including the
+      // initial prefers-color-scheme emulation and native transparency.
+      appearanceSequence.current = appearanceSequence.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (disposed) return
+          try {
+            await setDesktopSurfaceCanvasWallpaper(
+              primaryId,
+              imageSent ? "" : canvasWallpaper.image,
+              canvasWallpaper.width,
+              canvasWallpaper.height,
+              offsetX,
+              offsetY
+            )
+            imageSent = true
+            setWallpaperStatus("injected")
+          } catch {
+            if (!disposed) {
+              lastApplied = ""
+              imageSent = false
+              setWallpaperStatus("retrying")
+            }
+          }
+        })
+    }
+
+    sync()
+    const interval = window.setInterval(sync, 450)
+    window.addEventListener("scroll", sync, true)
+    window.addEventListener("resize", sync)
+    return () => {
+      disposed = true
+      window.clearInterval(interval)
+      window.removeEventListener("scroll", sync, true)
+      window.removeEventListener("resize", sync)
+    }
+  }, [
+    connected,
+    primaryId,
+    canvasWallpaper,
+    preferences.mode,
+    data?.connection_generation,
+    primaryRevealNonce,
+  ])
   const verifiedSurfaceReady = Boolean(
     chatGPTStatus?.desktop_profile_ready &&
     (chatGPTStatus.desktop_primary_attached || primaryId)
@@ -750,6 +957,22 @@ function TargetOpenAIWorkspace({
                 {primary ? "Attached" : "Not attached"}
               </span>
             </div>
+            {preferences.mode === "canvas" && (
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-2 py-1 text-xs">
+                <span className="truncate text-muted-foreground">
+                  Canvas wallpaper
+                </span>
+                <span className="text-right font-medium whitespace-nowrap">
+                  {!canvasWallpaper
+                    ? "Preparing image"
+                    : wallpaperStatus === "injected"
+                      ? "Injected"
+                      : wallpaperStatus === "retrying"
+                        ? "Retrying"
+                        : "Applying"}
+                </span>
+              </div>
+            )}
             <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-2 py-1 text-xs">
               <span className="truncate text-muted-foreground">
                 Managed agents

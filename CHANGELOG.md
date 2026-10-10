@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop OpenAI Workspace now synchronizes CodeMCP Light, Dark, and System color preferences to primary and managed-agent native ChatGPT WebViews using per-surface `prefers-color-scheme` emulation. Active, collapsed, and newly created agent surfaces receive theme changes without inheriting primary-only Canvas transparency or wallpaper.
+- Desktop primary ChatGPT Canvas appearance now includes a bounded, position-aligned wallpaper mirroring path with stylesheet and image-source fallbacks, session reload restoration, and live transparency adjustments. The wallpaper remains isolated from managed-agent WebViews.
+
 - Desktop runtime, workspace, operator, OpenAI, and setup notices now use deduplicated Sonner toasts instead of transient inline banners. When an approval dialog, inspector, or status surface already displays the same information, redundant toasts are suppressed; recovery actions and distinct operation errors remain available.
 
 - Desktop primary ChatGPT WebView now restores its last safe conversation path across restarts instead of reopening Temporary Chat. Reauthentication preserves an already open primary page, while managed-agent Temporary Chat isolation remains unchanged; logout clears the saved path.

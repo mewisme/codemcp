@@ -3,10 +3,22 @@ import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 import { toast } from "sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
+vi.mock("sonner", () => ({
+  toast: {
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+    success: vi.fn(),
+    dismiss: vi.fn(),
+  },
+}))
 import { DesktopOpenAIWorkspace } from "./openai-workspace"
 import {
   invokeDesktopRuntimeOperation,
   readDesktopOpenAIState,
+  setDesktopSurfaceAppearance,
+  setDesktopSurfaceColorScheme,
+  setDesktopSurfaceCanvasWallpaper,
   setDesktopSurfaceBounds,
   setDesktopSurfaceVisible,
 } from "./native"
@@ -17,12 +29,41 @@ import type {
 } from "./native"
 import { projectOpenAIChildren } from "./openai-projection"
 
-vi.mock("sonner", () => ({
-  toast: { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
+const mockPresentation = vi.hoisted(() => ({
+  mode: "standard" as "standard" | "canvas",
+  surfaceTransparency: 24,
+}))
+const mockTheme = vi.hoisted(() => ({
+  current: "light" as "light" | "dark" | "system",
+}))
+const mockCanvasWallpaper = vi.hoisted(() => ({
+  current: null as null | {
+    image: string
+    left: number
+    top: number
+    width: number
+    height: number
+  },
+}))
+
+vi.mock("@/components/layout/theme-provider", () => ({
+  useTheme: () => ({ theme: mockTheme.current }),
+}))
+
+vi.mock("./presentation/state", () => ({
+  useDesktopPresentation: () => ({
+    preferences: mockPresentation,
+  }),
+}))
+vi.mock("./presentation/native-wallpaper", () => ({
+  useDesktopCanvasWallpaper: () => mockCanvasWallpaper.current,
 }))
 
 vi.mock("./native", () => ({
   readDesktopOpenAIState: vi.fn(),
+  setDesktopSurfaceAppearance: vi.fn().mockResolvedValue(undefined),
+  setDesktopSurfaceColorScheme: vi.fn().mockResolvedValue(undefined),
+  setDesktopSurfaceCanvasWallpaper: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceBounds: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceVisible: vi.fn().mockResolvedValue(undefined),
   focusDesktopSurface: vi.fn().mockResolvedValue(undefined),
@@ -57,6 +98,448 @@ const firstSurface: DesktopAgentSurface = {
 }
 
 describe("Desktop native OpenAI child binding", () => {
+  it("serializes fast theme changes so the latest agent color scheme wins", async () => {
+    mockTheme.current = "dark"
+    let finishFirst!: () => void
+    vi.mocked(setDesktopSurfaceColorScheme)
+      .mockReset()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishFirst = resolve
+          })
+      )
+      .mockResolvedValue(undefined)
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue({
+      target_id: "target_theme_race",
+      run_id: "run_theme_race",
+      connection_generation: 1,
+      synchronized: true,
+      agents: [first],
+      surfaces: [firstSurface],
+    })
+    const element = () => (
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_theme_race"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    const view = render(element())
+    try {
+      await waitFor(() =>
+        expect(setDesktopSurfaceColorScheme).toHaveBeenCalledWith(
+          firstSurface.surface_id,
+          "dark"
+        )
+      )
+      mockTheme.current = "light"
+      act(() => view.rerender(element()))
+      expect(setDesktopSurfaceColorScheme).toHaveBeenCalledTimes(1)
+      await act(async () => finishFirst())
+      await waitFor(() =>
+        expect(setDesktopSurfaceColorScheme).toHaveBeenLastCalledWith(
+          firstSurface.surface_id,
+          "light"
+        )
+      )
+    } finally {
+      view.unmount()
+      mockTheme.current = "light"
+      vi.mocked(setDesktopSurfaceColorScheme)
+        .mockReset()
+        .mockResolvedValue(undefined)
+    }
+  })
+
+  it("tracks OS prefers-color-scheme changes for managed agents in System mode", async () => {
+    const originalMatchMedia = window.matchMedia
+    let systemDark = false
+    const subscribers = new Set<EventListener>()
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: (query: string) => ({
+        media: query,
+        get matches() {
+          return systemDark && query === "(prefers-color-scheme: dark)"
+        },
+        addEventListener: (_type: string, listener: EventListener) =>
+          subscribers.add(listener),
+        removeEventListener: (_type: string, listener: EventListener) =>
+          subscribers.delete(listener),
+      }),
+    })
+    mockTheme.current = "system"
+    vi.mocked(setDesktopSurfaceColorScheme).mockClear()
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue({
+      target_id: "target_system_theme",
+      run_id: "run_system_theme",
+      connection_generation: 1,
+      synchronized: true,
+      agents: [first],
+      surfaces: [firstSurface],
+    })
+    const view = render(
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_system_theme"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    try {
+      await waitFor(() =>
+        expect(setDesktopSurfaceColorScheme).toHaveBeenCalledWith(
+          firstSurface.surface_id,
+          "light"
+        )
+      )
+      act(() => {
+        systemDark = true
+        subscribers.forEach((listener) => listener(new Event("change")))
+      })
+      await waitFor(() =>
+        expect(setDesktopSurfaceColorScheme).toHaveBeenCalledWith(
+          firstSurface.surface_id,
+          "dark"
+        )
+      )
+    } finally {
+      view.unmount()
+      mockTheme.current = "light"
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: originalMatchMedia,
+      })
+    }
+  })
+
+  it("synchronizes dark/light to all acquired agents without enabling Canvas", async () => {
+    mockTheme.current = "dark"
+    mockPresentation.mode = "canvas"
+    mockPresentation.surfaceTransparency = 48
+    vi.mocked(setDesktopSurfaceColorScheme).mockClear()
+    vi.mocked(setDesktopSurfaceAppearance).mockClear()
+    const primaryId = "surface_theme_primary"
+    const secondSurface = {
+      ...firstSurface,
+      surface_id: "surface_theme_second",
+      agent_id: second.id,
+    }
+    const firstState = {
+      target_id: "target_agent_theme",
+      run_id: "run_agent_theme",
+      connection_generation: 1,
+      synchronized: true,
+      agents: [first, { ...second, state: "working" }],
+      surfaces: [
+        {
+          surface_id: primaryId,
+          owner: "launcher_primary" as const,
+          agent_id: "",
+          workspace_id: "",
+          state: "acquired" as const,
+        },
+        firstSurface,
+        secondSurface,
+        {
+          ...firstSurface,
+          surface_id: "surface_released",
+          state: "released" as const,
+        },
+      ],
+    }
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue(firstState)
+    const element = () => (
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_agent_theme"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    const view = render(element())
+    try {
+      await waitFor(() => {
+        expect(setDesktopSurfaceColorScheme).toHaveBeenCalledWith(
+          firstSurface.surface_id,
+          "dark"
+        )
+        expect(setDesktopSurfaceColorScheme).toHaveBeenCalledWith(
+          secondSurface.surface_id,
+          "dark"
+        )
+        expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+          primaryId,
+          "dark",
+          true,
+          48
+        )
+      })
+      // Collapsed/unselected agent surfaces still receive the same OS media.
+      expect(
+        vi
+          .mocked(setDesktopSurfaceColorScheme)
+          .mock.calls.some(
+            ([surfaceId]) =>
+              surfaceId === primaryId || surfaceId === "surface_released"
+          )
+      ).toBe(false)
+      expect(
+        vi
+          .mocked(setDesktopSurfaceAppearance)
+          .mock.calls.some(([surfaceId]) => surfaceId !== primaryId)
+      ).toBe(false)
+
+      mockTheme.current = "light"
+      act(() => view.rerender(element()))
+      await waitFor(() => {
+        expect(setDesktopSurfaceColorScheme).toHaveBeenCalledWith(
+          firstSurface.surface_id,
+          "light"
+        )
+        expect(setDesktopSurfaceColorScheme).toHaveBeenCalledWith(
+          secondSurface.surface_id,
+          "light"
+        )
+        expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+          primaryId,
+          "light",
+          true,
+          48
+        )
+      })
+
+      const newSurface = {
+        ...firstSurface,
+        surface_id: "surface_theme_new",
+        agent_id: "agent_3333333333333333",
+      }
+      vi.mocked(readDesktopOpenAIState).mockResolvedValue({
+        ...firstState,
+        surfaces: [...firstState.surfaces, newSurface],
+      })
+      fireEvent.click(
+        screen.getByRole("button", { name: "Refresh OpenAI workspace" })
+      )
+      await waitFor(() =>
+        expect(setDesktopSurfaceColorScheme).toHaveBeenCalledWith(
+          newSurface.surface_id,
+          "light"
+        )
+      )
+
+      vi.mocked(setDesktopSurfaceColorScheme).mockClear()
+      mockPresentation.surfaceTransparency = 74
+      act(() => view.rerender(element()))
+      await waitFor(() =>
+        expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+          primaryId,
+          "light",
+          true,
+          74
+        )
+      )
+      expect(setDesktopSurfaceColorScheme).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      mockTheme.current = "light"
+      mockPresentation.mode = "standard"
+      mockPresentation.surfaceTransparency = 24
+    }
+  })
+
+  it("sends the Canvas wallpaper in Desktop coordinates to the primary surface only", async () => {
+    mockPresentation.mode = "canvas"
+    mockCanvasWallpaper.current = {
+      image: "data:image/webp;base64,AAAA",
+      left: 20,
+      top: 10,
+      width: 1440,
+      height: 900,
+    }
+    vi.mocked(setDesktopSurfaceCanvasWallpaper).mockClear()
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue({
+      target_id: "target_wallpaper",
+      run_id: "run_wallpaper",
+      connection_generation: 1,
+      synchronized: true,
+      agents: [],
+      surfaces: [
+        {
+          surface_id: "surface_wallpaper",
+          owner: "launcher_primary",
+          agent_id: "",
+          workspace_id: "",
+          state: "acquired",
+        },
+      ],
+    })
+    const view = render(
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_wallpaper"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed={false}
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    try {
+      const region = await screen.findByLabelText("Primary ChatGPT surface")
+      let left = 300
+      vi.spyOn(region, "getBoundingClientRect").mockImplementation(() => ({
+        x: left,
+        y: 110,
+        left,
+        top: 110,
+        right: left + 500,
+        bottom: 510,
+        width: 500,
+        height: 400,
+        toJSON: () => ({}),
+      }))
+      window.dispatchEvent(new Event("scroll"))
+      await waitFor(() =>
+        expect(setDesktopSurfaceCanvasWallpaper).toHaveBeenCalledWith(
+          "surface_wallpaper",
+          "data:image/webp;base64,AAAA",
+          1440,
+          900,
+          -280,
+          -100
+        )
+      )
+      left = 360
+      window.dispatchEvent(new Event("scroll"))
+      await waitFor(() =>
+        expect(setDesktopSurfaceCanvasWallpaper).toHaveBeenCalledWith(
+          "surface_wallpaper",
+          "",
+          1440,
+          900,
+          -340,
+          -100
+        )
+      )
+    } finally {
+      view.unmount()
+      mockCanvasWallpaper.current = null
+      mockPresentation.mode = "standard"
+    }
+  })
+
+  it("coalesces Canvas opacity changes and updates only the primary native surface", async () => {
+    mockPresentation.mode = "canvas"
+    mockPresentation.surfaceTransparency = 35
+    vi.mocked(setDesktopSurfaceAppearance).mockClear()
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue({
+      target_id: "target_canvas",
+      run_id: "run_canvas",
+      connection_generation: 1,
+      synchronized: true,
+      agents: [first],
+      surfaces: [
+        {
+          surface_id: "surface_canvas_primary",
+          owner: "launcher_primary",
+          agent_id: "",
+          workspace_id: "",
+          state: "acquired",
+        },
+        { ...firstSurface, surface_id: "surface_canvas_agent" },
+      ],
+    })
+    const element = () => (
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_canvas"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed={false}
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    const view = render(element())
+    try {
+      await waitFor(() =>
+        expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+          "surface_canvas_primary",
+          "light",
+          true,
+          35
+        )
+      )
+      act(() => {
+        mockPresentation.surfaceTransparency = 55
+        view.rerender(element())
+      })
+      act(() => {
+        mockPresentation.surfaceTransparency = 80
+        view.rerender(element())
+      })
+      await waitFor(() =>
+        expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+          "surface_canvas_primary",
+          "light",
+          true,
+          80
+        )
+      )
+      expect(setDesktopSurfaceAppearance).not.toHaveBeenCalledWith(
+        "surface_canvas_primary",
+        "light",
+        true,
+        55
+      )
+      expect(
+        vi
+          .mocked(setDesktopSurfaceAppearance)
+          .mock.calls.some(
+            ([surfaceId]) => surfaceId === "surface_canvas_agent"
+          )
+      ).toBe(false)
+      act(() => {
+        mockPresentation.mode = "standard"
+        view.rerender(element())
+      })
+      await waitFor(() =>
+        expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+          "surface_canvas_primary",
+          "light",
+          false,
+          80
+        )
+      )
+    } finally {
+      view.unmount()
+      mockPresentation.mode = "standard"
+      mockPresentation.surfaceTransparency = 24
+    }
+  })
+
   it("coalesces moving native rectangles and never shows the WebView at stale bounds", async () => {
     vi.mocked(setDesktopSurfaceBounds).mockClear()
     vi.mocked(setDesktopSurfaceVisible).mockClear()
@@ -99,6 +582,14 @@ describe("Desktop native OpenAI child binding", () => {
     const region = await screen.findByLabelText("Primary ChatGPT surface")
     await waitFor(() =>
       expect(region).toHaveAttribute("data-native-surface", "surface_bounds")
+    )
+    await waitFor(() =>
+      expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+        "surface_bounds",
+        "light",
+        false,
+        24
+      )
     )
     expect(region).toHaveClass("bg-transparent")
     expect(region).not.toHaveClass("bg-background", "border", "shadow-xs")
@@ -808,7 +1299,7 @@ describe("Desktop native OpenAI child binding", () => {
         "run_login"
       )
     )
-    // Header and native WebView already communicate the sign-in state.
+    // Native sign-in UI and the header already communicate this condition.
     expect(toast.info).not.toHaveBeenCalledWith(
       expect.stringMatching(/Complete sign-in in the primary Desktop WebView/),
       expect.objectContaining({ id: "desktop-openai-sign-in" })

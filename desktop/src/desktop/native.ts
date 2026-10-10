@@ -276,6 +276,49 @@ export function setDesktopSurfaceVisible(surfaceId: string, visible: boolean) {
   })
 }
 
+export function setDesktopSurfaceAppearance(
+  surfaceId: string,
+  theme: "light" | "dark",
+  canvas: boolean,
+  transparency: number
+) {
+  return invoke<void>("desktop_surface_set_appearance", {
+    surface_id: surfaceId,
+    theme,
+    canvas,
+    transparency,
+  })
+}
+
+/** Applies only prefers-color-scheme, leaving native Canvas surfaces untouched. */
+export function setDesktopSurfaceColorScheme(
+  surfaceId: string,
+  theme: "light" | "dark"
+) {
+  return invoke<void>("desktop_surface_set_color_scheme", {
+    surface_id: surfaceId,
+    theme,
+  })
+}
+
+export function setDesktopSurfaceCanvasWallpaper(
+  surfaceId: string,
+  image: string,
+  width: number,
+  height: number,
+  offsetX: number,
+  offsetY: number
+) {
+  return invoke<void>("desktop_surface_set_canvas_wallpaper", {
+    surface_id: surfaceId,
+    image,
+    width,
+    height,
+    offset_x: offsetX,
+    offset_y: offsetY,
+  })
+}
+
 export function focusDesktopSurface(surfaceId: string) {
   return invoke<void>("desktop_surface_focus", { surface_id: surfaceId })
 }

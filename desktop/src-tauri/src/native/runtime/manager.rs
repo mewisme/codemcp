@@ -1038,7 +1038,7 @@ mod tests {
             true
         }
 
-        fn create(&self, label: &str) -> SurfaceResult<()> {
+        fn create(&self, label: &str, _primary: bool) -> SurfaceResult<()> {
             self.labels.lock().unwrap().insert(label.to_owned());
             Ok(())
         }
@@ -1070,6 +1070,19 @@ mod tests {
 
         fn evaluate(&self, _label: &str, _script: &str) -> SurfaceResult<String> {
             Ok("null".to_owned())
+        }
+
+        fn set_preferred_color_scheme(&self, _label: &str, _theme: &str) -> SurfaceResult<()> {
+            Ok(())
+        }
+
+        fn set_canvas_transparent(
+            &self,
+            _label: &str,
+            _enabled: bool,
+            _theme: &str,
+        ) -> SurfaceResult<()> {
+            Ok(())
         }
     }
 
