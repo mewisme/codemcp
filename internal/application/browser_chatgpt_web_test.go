@@ -1193,7 +1193,7 @@ func TestChatGPTWebReconcileCapacityReductionKeepsExistingAgents(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cfg.Integrations.ChatGPTWeb.MaxAgents = 2
+	cfg.Agent.MaxParallel = 2
 	if err := service.ReconcileRuntimeConfig(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -1264,7 +1264,7 @@ func TestChatGPTWebStatusPrefersReadyDesktopProfileAndAgentRuntime(t *testing.T)
 		!status.DesktopHostAvailable || !status.DesktopProfileReady || status.DesktopProfileID != "profile_0123456789abcdef" || status.DesktopEngine != "webview2" || status.DesktopCapacity != 4 {
 		t.Fatalf("status=%#v", status)
 	}
-	runtime, err := service.AgentBrowserRuntime(t.Context(), cfg.Integrations.ChatGPTWeb.MaxAgents)
+	runtime, err := service.AgentBrowserRuntime(t.Context(), cfg.Agent.MaxParallel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1302,7 +1302,7 @@ func TestChatGPTWebStatusDoesNotFallbackToAuthenticatedBrowserWhenDesktopNeedsLo
 	if settings.Available {
 		t.Fatalf("unready desktop host must not enable browser-backed agents: %#v", settings)
 	}
-	if _, err := service.AgentBrowserRuntime(t.Context(), cfg.Integrations.ChatGPTWeb.MaxAgents); err == nil {
+	if _, err := service.AgentBrowserRuntime(t.Context(), cfg.Agent.MaxParallel); err == nil {
 		t.Fatal("unready desktop host unexpectedly opened Chromium")
 	}
 }
@@ -1337,7 +1337,7 @@ func TestChatGPTWebAgentRuntimePrefersDesktopHostAttachingDuringBrowserProbe(t *
 				t.Fatal("Chromium manager was created while Desktop host was attaching")
 				return nil, errors.New("unreachable")
 			}
-			runtime, err := service.AgentBrowserRuntime(t.Context(), cfg.Integrations.ChatGPTWeb.MaxAgents)
+			runtime, err := service.AgentBrowserRuntime(t.Context(), cfg.Agent.MaxParallel)
 			if ready {
 				if err != nil || runtime != desktop {
 					t.Fatalf("runtime=%T, err=%v; want Desktop runtime", runtime, err)
@@ -1538,7 +1538,7 @@ func applicationChatGPTWebConfig() config.Config {
 	cfg.Integrations.Browser.Enabled = true
 	cfg.Integrations.ChatGPTWeb.Enabled = true
 	cfg.Integrations.ChatGPTWeb.ConnectorName = "CodeMCP"
-	cfg.Integrations.ChatGPTWeb.MaxAgents = 5
+	cfg.Agent.MaxParallel = 5
 	cfg.Tunnel.Enabled = true
 	cfg.Tunnel.ID = "tunnel_test"
 	cfg.Tunnel.APIKey = "runtime-secret-for-test"

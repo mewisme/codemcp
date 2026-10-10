@@ -6,7 +6,6 @@ const (
 	TemporaryChatURL      = "https://chatgpt.com/?temporary-chat=true"
 	DesktopHomeURL        = "https://chatgpt.com/"
 	DefaultConnectorName  = "CodeMCP"
-	DefaultMaxAgents      = 5
 	AuthMarkerVersion     = 1
 	DefaultMaxPromptBytes = 256 * 1024
 )

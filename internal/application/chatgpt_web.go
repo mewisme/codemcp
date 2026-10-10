@@ -117,8 +117,8 @@ func (service *ChatGPTWebService) AgentBrowserRuntime(ctx context.Context, maxAg
 	if service == nil {
 		return nil, errors.New("ChatGPT Web integration service is unavailable")
 	}
-	if maxAgents < 1 || maxAgents > chatgptweb.DefaultMaxAgents {
-		return nil, fmt.Errorf("ChatGPT Web max agents must be between 1 and %d", chatgptweb.DefaultMaxAgents)
+	if maxAgents < 1 {
+		return nil, errors.New("ChatGPT Web max agents must be positive")
 	}
 	status, err := service.status(ctx, false)
 	if err != nil {
@@ -231,7 +231,7 @@ func (service *ChatGPTWebService) ReconcileRuntimeConfig(ctx context.Context) er
 	}
 	desiredIdentity := browserRuntimeIdentity(capability, cfg.Integrations.Browser.Minimized)
 	profileChanged := capability.State == browser.StateAvailable && service.ownedRuntimeIdentity != (chatGPTBrowserRuntimeIdentity{}) && service.ownedRuntimeIdentity != desiredIdentity
-	capacityIncrease := snapshot.MaxTabs > 0 && cfg.Integrations.ChatGPTWeb.MaxAgents > snapshot.MaxTabs
+	capacityIncrease := snapshot.MaxTabs > 0 && cfg.Agent.MaxParallel > snapshot.MaxTabs
 	shouldRetire := !cfg.Integrations.Browser.Enabled || !cfg.Integrations.ChatGPTWeb.Enabled || profileChanged || capacityIncrease
 	if !shouldRetire {
 		service.runtimePendingReason = ""
@@ -904,7 +904,7 @@ func (service *ChatGPTWebService) baseStatus(cfg config.Config, capability brows
 		Enabled:      cfg.Integrations.ChatGPTWeb.Enabled,
 		BrowserState: browserState, BrowserFamily: capability.Family, BrowserTransport: capability.Transport,
 		ConnectorName:      strings.TrimSpace(cfg.Integrations.ChatGPTWeb.ConnectorName),
-		ConnectorAvailable: connectorAvailable, MaxAgents: cfg.Integrations.ChatGPTWeb.MaxAgents,
+		ConnectorAvailable: connectorAvailable, MaxAgents: cfg.Agent.MaxParallel,
 	}
 }
 

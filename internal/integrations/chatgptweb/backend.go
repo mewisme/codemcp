@@ -103,8 +103,8 @@ func (backend *AgentBackend) Ready(ctx context.Context) (managedagent.Readiness,
 	if err != nil {
 		return managedagent.Readiness{}, err
 	}
-	if settings.MaxAgents < 1 || settings.MaxAgents > DefaultMaxAgents {
-		return managedagent.Readiness{}, fmt.Errorf("ChatGPT Web max agents must be between 1 and %d", DefaultMaxAgents)
+	if settings.MaxAgents < 1 {
+		return managedagent.Readiness{}, errors.New("ChatGPT Web max agents must be positive")
 	}
 	if strings.TrimSpace(settings.ConnectorName) == "" {
 		return managedagent.Readiness{}, errors.New("ChatGPT Web connector name is required")
@@ -134,8 +134,8 @@ func (backend *AgentBackend) Spawn(ctx context.Context, request managedagent.Bac
 		}
 		return nil, fmt.Errorf("ChatGPT Web backend unavailable: %s", managedagent.BoundErrorText(reason))
 	}
-	if settings.MaxAgents < 1 || settings.MaxAgents > DefaultMaxAgents {
-		return nil, fmt.Errorf("ChatGPT Web max agents must be between 1 and %d", DefaultMaxAgents)
+	if settings.MaxAgents < 1 {
+		return nil, errors.New("ChatGPT Web max agents must be positive")
 	}
 	connectorName := strings.TrimSpace(settings.ConnectorName)
 	if connectorName == "" {
