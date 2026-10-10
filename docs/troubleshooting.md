@@ -11,6 +11,35 @@ cm tunnel status
 cm logs -f
 ```
 
+## Broken historical systemd service keeps restarting
+
+An old user-service definition may still reference an executable that was
+removed by a later installation or a Go development rebuild. `cm restart`
+and `cm down` operate on the **current** configuration root; neither removes
+service definitions owned by another historical root.
+
+On Linux, preview only CodeMCP-owned user-service definitions whose executable
+is missing/unusable or reported by systemd as `203/EXEC`:
+
+```bash
+cm doctor --cleanup-services
+cm doctor --cleanup-services --json
+```
+
+To remove **one** verified broken service definition:
+
+```bash
+cm doctor --cleanup-services --service-id chatgpt-mcp-user-aa20d6b03be1 --apply
+```
+
+The preview is read-only. Cleanup requires an explicit service ID, verifies
+its embedded config-root hash and managed startup command, and rechecks that
+the service has no live process before disabling and removing its user unit. Active,
+unverified, and current-runtime services are never automatically deleted;
+configurations, logs, and healthy services are preserved. macOS launchd,
+Windows Scheduled Tasks, and system-scope services are not yet supported by
+this cleanup command.
+
 ## Tunnel enabled but not connected
 
 Verify the tunnel ID, runtime key, **Tunnels Read + Use**, OpenAI organization/workspace associations, and outbound HTTPS. OpenAI reference: <https://developers.openai.com/api/docs/guides/secure-mcp-tunnels>.

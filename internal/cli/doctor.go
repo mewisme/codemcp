@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"sort"
 	"strings"
 
@@ -8,20 +9,66 @@ import (
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/cli/presentation"
+	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/doctor"
+	managed "go.mewis.me/codemcp/internal/service"
 )
 
 var newDoctorService = func() (*application.DoctorService, error) {
 	return application.NewDefaultDoctorService()
 }
 
+var cleanupDoctorServices = managed.CleanupBrokenServiceDefinitions
+
 func doctorCommand() *cobra.Command {
 	var outputJSON bool
+	var cleanupServices, apply bool
+	var serviceID string
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Diagnose CodeMCP system health",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cleanupServices {
+				account, err := managed.InvokingAccount(managed.ScopeUser)
+				if err != nil {
+					return err
+				}
+				results, err := cleanupDoctorServices(cmd.Context(), managed.ServiceCleanupOptions{
+					HomeDir: account.HomeDir, CurrentServiceID: managed.ID(config.RootPath(), managed.ScopeUser),
+					ServiceID: serviceID, Apply: apply,
+				})
+				if err != nil {
+					return err
+				}
+				if commandResultModeFor(cmd) == resultModeJSON {
+					return writeResultJSON(cmd, results)
+				}
+				presenter := commandPresenter(cmd)
+				presenter.Section("Broken managed user services")
+				if len(results) == 0 {
+					presenter.ChildStatus(presentation.StatusSuccess, "No verified broken service definitions found")
+				}
+				for _, service := range results {
+					kind := presentation.StatusWarning
+					if service.Removed {
+						kind = presentation.StatusSuccess
+					}
+					presenter.ChildStatus(kind, service.ID)
+					presenter.NestedFields(
+						presentation.Field{Label: "reason", Value: service.Reason},
+						presentation.Field{Label: "config", Value: service.ConfigRoot},
+						presentation.Field{Label: "binary", Value: service.Binary},
+					)
+				}
+				if !apply && len(results) != 0 {
+					presenter.Note("Cleanup", "Run cm doctor --cleanup-services --service-id <id> --apply to remove one verified broken service")
+				}
+				return nil
+			}
+			if apply || serviceID != "" {
+				return errors.New("--apply and --service-id require --cleanup-services")
+			}
 			service, err := newDoctorService()
 			if err != nil {
 				return err
@@ -38,6 +85,9 @@ func doctorCommand() *cobra.Command {
 		},
 	}
 	addJSONResultFlag(cmd, &outputJSON)
+	cmd.Flags().BoolVar(&cleanupServices, "cleanup-services", false, "Inspect broken CodeMCP systemd user-service definitions (dry run)")
+	cmd.Flags().BoolVar(&apply, "apply", false, "Remove one verified broken service (requires --service-id)")
+	cmd.Flags().StringVar(&serviceID, "service-id", "", "Inspect or remove one managed user-service ID")
 	return cmd
 }
 

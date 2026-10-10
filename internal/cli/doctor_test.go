@@ -15,7 +15,53 @@ import (
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/doctor"
+	managed "go.mewis.me/codemcp/internal/service"
 )
+
+func TestDoctorBrokenServiceCleanupRequiresExplicitSelection(t *testing.T) {
+	previous := cleanupDoctorServices
+	called := 0
+	cleanupDoctorServices = func(_ context.Context, options managed.ServiceCleanupOptions) ([]managed.BrokenServiceDefinition, error) {
+		called++
+		if options.CurrentServiceID == "" || options.HomeDir == "" {
+			t.Fatalf("missing cleanup safety context: %+v", options)
+		}
+		if options.Apply && options.ServiceID != "chatgpt-mcp-user-0123456789ab" {
+			t.Fatalf("apply without requested ID: %+v", options)
+		}
+		return []managed.BrokenServiceDefinition{{ID: "chatgpt-mcp-user-0123456789ab", Scope: managed.ScopeUser, Reason: "executable no longer exists", Removed: options.Apply}}, nil
+	}
+	t.Cleanup(func() { cleanupDoctorServices = previous })
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	t.Cleanup(func() { _ = configformat.SetRootPath("") })
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"doctor", "--cleanup-services", "--json"}, `"removed": false`},
+		{[]string{"doctor", "--cleanup-services", "--service-id", "chatgpt-mcp-user-0123456789ab", "--apply", "--json"}, `"removed": true`},
+	} {
+		root := newRootCommand()
+		var output bytes.Buffer
+		root.SetOut(&output)
+		root.SetErr(&output)
+		root.SetArgs(tc.args)
+		if err := root.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(output.String(), tc.want) {
+			t.Fatalf("output %q missing %q", output.String(), tc.want)
+		}
+	}
+	if called != 2 {
+		t.Fatalf("cleanup calls=%d", called)
+	}
+	root := newRootCommand()
+	root.SetArgs([]string{"doctor", "--apply"})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "--cleanup-services") {
+		t.Fatalf("apply outside cleanup accepted: %v", err)
+	}
+}
 
 func TestDoctorOutputModesAreDeterministic(t *testing.T) {
 	original := newDoctorService

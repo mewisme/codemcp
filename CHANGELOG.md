@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Linux `cm doctor --cleanup-services` now previews verified broken CodeMCP systemd user-service definitions, including historical `chatgpt-mcp-user-*` units left behind by previous configuration roots. A selected service can be disabled and removed using `--service-id <id> --apply`; cleanup verifies embedded ownership and executable failures, rejects active/current or ambiguous services, rechecks state before deletion, and preserves runtime configuration and healthy services.
+
 - The Desktop primary ChatGPT composer can recognize exact workspace Prompt slash names and open the existing confirmation dialog without submitting them as chat messages. The native bridge exposes only the matched name, preserving normal chat input and managed-agent separation.
 
 - Desktop OpenAI Workspace now has a target-bound slash Prompt launcher with workspace selection, exact name matching, required argument fields, Go-owned rendering, and managed-agent execution. Authorized Telegram users can preview a saved workspace Prompt with `/name ws:ws_id [key=value]`; Telegram's dynamic command fallback remains read-only and respects built-in command precedence and bot identity.
