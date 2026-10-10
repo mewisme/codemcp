@@ -99,6 +99,29 @@ watchdog, retry policy, or generation authorization.
 
 ## Diagnosis
 
+The `agent_claim` tool emits a token-free structured diagnostic in the
+**finish** tool-call activity event at `raw.claim_diagnostic`. It contains
+`origin: "server"`, `agent_id`, `reason_code`, and (when known)
+`attempt_generation`. Successful claims have `reason_code: "claimed"`.
+Failures retain a generic public claim-rejected message; privileged activity
+can distinguish `invalid_token`, `expired_token`,
+`generation_mismatch`, `no_pending_claim`, `claim_timeout`,
+`session_bound`, `session_reused`, `recovery_pending`,
+`missing_identity`, and other validation/lifecycle errors. No raw claim
+token, token digest, or MCP session identity is stored in that diagnostic.
+The `attempt_generation` on a failed request represents the server's current
+generation, **not** proof of which generation a submitted token came from.
+
+If **no** `agent_claim` start/finish event exists for that attempt, the
+request was not observed by the tool runtime: a ChatGPT client-side security
+block, transport rejection, or an attempt that never called the tool are all
+possible. Do **not** label that absence as confirmed `client_blocked`
+without an explicit client-side rejection event. Claims rejected before
+the tool runtime may also lack these diagnostics. Correlate the AgentID and
+attempt generation with the browser/provider activity before investigating
+client security checks. A model-generated claim of being "blocked" is not
+itself evidence that `ConsumeClaim` rejected a token.
+
 Use `cm status`, `cm doctor`, and `cm logs -f` to inspect runtime/provider
 availability, then inspect the managed agent's state, attempt generation,
 claim/response timestamps, provider activity evidence, and recovery reason

@@ -99,7 +99,7 @@ func TestAgentClaimBindsExactWorkspaceAndClearsOrdinaryGrants(t *testing.T) {
 		t.Fatalf("claim err=%v result=%#v", err, claimed)
 	}
 	value, ok := claimed.StructuredContent.(AgentClaimResult)
-	if !ok || value.WorkspaceID != workspaceID || value.AgentID != spawned.ID || !value.Claimed {
+	if !ok || value.WorkspaceID != workspaceID || value.AgentID != spawned.ID || !value.Claimed || value.AttemptGeneration != 1 {
 		t.Fatalf("claim result=%#v", claimed.StructuredContent)
 	}
 	if _, ok := runtime.SessionAccess.Lookup("managed-child-session"); ok {
@@ -213,6 +213,140 @@ func TestAgentClaimObservabilityRedactsTokenAndDigest(t *testing.T) {
 		if strings.Contains(string(raw), "\"token\"") {
 			t.Fatalf("claim token field survived redaction: %s", raw)
 		}
+	}
+}
+
+func TestAgentClaimFailureActivityHasReasonAndAttemptWithoutLeakingToken(t *testing.T) {
+	runtime, _, _, spawned, credential := newClaimToolRuntime(t)
+	var observations []CallObservation
+	runtime.SetCallObserver(func(value CallObservation) { observations = append(observations, value) })
+	wrong := strings.Repeat("x", len(credential.Token()))
+	badCtx := WithMCPSessionID(context.Background(), "invalid-claim-child")
+	bad, err := runtime.Call(badCtx, AgentClaimToolName, map[string]any{
+		"agent_id": string(spawned.ID), "token": wrong,
+	})
+	if err != nil || !bad.IsError || !strings.Contains(bad.Content[0].Text, managedagent.ErrClaimRejected.Error()) {
+		t.Fatalf("invalid claim result=%#v err=%v", bad, err)
+	}
+	if strings.Contains(bad.Content[0].Text, "invalid_token") {
+		t.Fatal("untrusted tool response exposed structured claim diagnostic")
+	}
+	checkFinish := func(want string, generation uint64) {
+		t.Helper()
+		if len(observations) == 0 {
+			t.Fatal("missing claim activity")
+		}
+		finish := observations[len(observations)-1]
+		if finish.Phase != "finish" || finish.Tool != AgentClaimToolName {
+			t.Fatalf("last call observation=%#v", finish)
+		}
+		claim, ok := finish.Raw["claim_diagnostic"].(map[string]any)
+		if !ok || claim["origin"] != "server" || claim["reason_code"] != want ||
+			claim["attempt_generation"] != generation || claim["agent_id"] != string(spawned.ID) {
+			t.Fatalf("claim diagnostic=%#v want=%s/%d", claim, want, generation)
+		}
+	}
+	checkFinish("invalid_token", 1)
+
+	missing, err := runtime.Call(context.Background(), AgentClaimToolName, map[string]any{
+		"agent_id": string(spawned.ID), "token": credential.Token(),
+	})
+	if err != nil || !missing.IsError {
+		t.Fatalf("missing identity result=%#v err=%v", missing, err)
+	}
+	finish := observations[len(observations)-1]
+	claim, ok := finish.Raw["claim_diagnostic"].(map[string]any)
+	if !ok || claim["reason_code"] != "missing_identity" {
+		t.Fatalf("identity diagnostic=%#v", claim)
+	}
+	if _, exists := claim["attempt_generation"]; exists {
+		t.Fatal("missing identity incorrectly inferred a generation")
+	}
+
+	valid, err := runtime.Call(WithMCPSessionID(context.Background(), "valid-claim-child"), AgentClaimToolName, map[string]any{
+		"agent_id": string(spawned.ID), "token": credential.Token(),
+	})
+	if err != nil || valid.IsError {
+		t.Fatalf("valid claim result=%#v err=%v", valid, err)
+	}
+	checkFinish("claimed", 1)
+
+	replay, err := runtime.Call(WithMCPSessionID(context.Background(), "replayed-claim-child"), AgentClaimToolName, map[string]any{
+		"agent_id": string(spawned.ID), "token": credential.Token(),
+	})
+	if err != nil || !replay.IsError {
+		t.Fatalf("replayed claim result=%#v err=%v", replay, err)
+	}
+	checkFinish("no_pending_claim", 1)
+
+	data, err := json.Marshal(observations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte(credential.Token()))
+	for _, secret := range []string{credential.Token(), wrong, hex.EncodeToString(digest[:]), "valid-claim-child", "invalid-claim-child"} {
+		if strings.Contains(string(data), secret) {
+			t.Fatalf("claim activity leaked a credential/session identity: %s", data)
+		}
+	}
+}
+
+func TestAgentClaimInactiveSessionPreflightIsDiagnosedAndCannotStealNewAgent(t *testing.T) {
+	runtime, workspaceID, _, first, firstCredential := newClaimToolRuntime(t)
+	staleCtx := WithMCPSessionID(context.Background(), "previous-child-session")
+	claimed, err := runtime.Call(staleCtx, AgentClaimToolName, map[string]any{
+		"agent_id": string(first.ID), "token": firstCredential.Token(),
+	})
+	if err != nil || claimed.IsError {
+		t.Fatalf("first claim result=%#v err=%v", claimed, err)
+	}
+	if _, err := runtime.Agents.Cancel(t.Context(), managedagent.OperatorController(), first.ID); err != nil {
+		t.Fatal(err)
+	}
+	second, err := runtime.Agents.Spawn(t.Context(), managedagent.OperatorController(), managedagent.ManagedSpawnRequest{
+		Input: managedagent.SpawnInput{WorkspaceID: workspaceID, Backend: "claim-test", Prompt: "new child"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential, err := runtime.Agents.IssueClaim(second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var finishes []CallObservation
+	runtime.SetCallObserver(func(value CallObservation) {
+		if value.Tool == AgentClaimToolName && value.Phase == "finish" {
+			finishes = append(finishes, value)
+		}
+	})
+	denied, err := runtime.Call(staleCtx, AgentClaimToolName, map[string]any{
+		"agent_id": string(second.ID), "token": credential.Token(),
+	})
+	if err != nil || !denied.IsError {
+		t.Fatalf("inactive session unexpectedly claimed a second agent: %#v err=%v", denied, err)
+	}
+	if len(finishes) != 1 {
+		t.Fatalf("unexpected finish count=%d", len(finishes))
+	}
+	diagnostic, ok := finishes[0].Raw["claim_diagnostic"].(map[string]any)
+	if !ok || diagnostic["reason_code"] != "session_reused" || diagnostic["attempt_generation"] != uint64(1) {
+		t.Fatalf("inactive-session diagnostic=%#v", diagnostic)
+	}
+	if _, exists := runtime.Agents.SessionBinding(RuntimeStateIdentity(WithMCPSessionID(context.Background(), "fresh-child-session"))); exists {
+		t.Fatal("failed preflight unexpectedly installed authority")
+	}
+	allowed, err := runtime.Call(WithMCPSessionID(context.Background(), "fresh-child-session"), AgentClaimToolName, map[string]any{
+		"agent_id": string(second.ID), "token": credential.Token(),
+	})
+	if err != nil || allowed.IsError {
+		t.Fatalf("valid independent session was rejected: %#v err=%v", allowed, err)
+	}
+	data, err := json.Marshal(finishes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), credential.Token()) {
+		t.Fatalf("claim token leaked in preflight diagnostic: %s", data)
 	}
 }
 

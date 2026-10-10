@@ -506,6 +506,17 @@ func TestManagedAgentRecoveryCreatesFreshChatGPTWebTabAndBootstrap(t *testing.T)
 	if len(secondToken) != 2 || secondToken[1] == firstToken[1] {
 		t.Fatal("replacement claim token not fresh")
 	}
+	if secondRequest.Bootstrap == firstBootstrap {
+		t.Fatal("recovery reused the initial bootstrap")
+	}
+	if strings.Contains(secondRequest.Bootstrap, firstToken[1]) {
+		t.Fatal("recovery bootstrap leaked the previous claim token")
+	}
+	if _, err := manager.ConsumeClaim(spawned.ID, firstToken[1], "replayed-browser-child"); err == nil {
+		t.Fatal("previous generation claim token was accepted during recovery")
+	} else if strings.Contains(err.Error(), firstToken[1]) || strings.Contains(err.Error(), secondToken[1]) {
+		t.Fatal("claim rejection diagnostic exposed a claim token")
+	}
 	for _, expected := range []string{
 		"generation 2", "Updated source and validated backend tests",
 		"filesystem", "Git worktree", "running processes", "runtime state",
@@ -541,6 +552,11 @@ func TestManagedAgentRecoveryCreatesFreshChatGPTWebTabAndBootstrap(t *testing.T)
 	}
 	if _, err := manager.ConsumeClaim(spawned.ID, secondToken[1], "browser-child-2"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := manager.ConsumeClaim(spawned.ID, secondToken[1], "replayed-browser-child-2"); err == nil {
+		t.Fatal("consumed recovery claim token was accepted twice")
+	} else if strings.Contains(err.Error(), secondToken[1]) {
+		t.Fatal("replayed claim diagnostic exposed a claim token")
 	}
 	manager.FinishClaimActivity("browser-child-2")
 	if old, ok := manager.SessionBinding("browser-child-1"); !ok || old.Active {

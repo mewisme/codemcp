@@ -85,6 +85,94 @@ func TestClaimRejectsWrongAgentTokenAndSessionReuse(t *testing.T) {
 	}
 }
 
+func TestClaimFailureReasonsAreTypedAndNeverExposeCredentials(t *testing.T) {
+	now := time.Date(2026, 10, 10, 1, 0, 0, 0, time.UTC)
+	manager := newTestManager(t, ManagerOptions{
+		ClaimTTL: time.Minute, UnclaimedTimeout: 10 * time.Minute,
+		Now: func() time.Time { return now },
+	}, newManagerTestBackend("test", 5))
+	owner, _ := NewMCPController("parent-session")
+	spawned := spawnTestAgent(t, manager, owner, "")
+	credential, err := manager.IssueClaim(spawned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertReason := func(err error, want ClaimFailureCode, generation uint64) {
+		t.Helper()
+		code, attempt, ok := ClaimFailureDetails(err)
+		if !ok || code != want || attempt != generation || !errors.Is(err, ErrClaimRejected) {
+			t.Fatalf("claim diagnostic code=%s attempt=%d ok=%t err=%v want=%s/%d", code, attempt, ok, err, want, generation)
+		}
+		if strings.Contains(err.Error(), credential.Token()) || strings.Contains(err.Error(), string(want)) {
+			t.Fatalf("claim rejection leaked sensitive diagnostic to untrusted caller: %v", err)
+		}
+	}
+	_, err = manager.ConsumeClaim(spawned.ID, strings.Repeat("x", len(credential.Token())), "bad-token-session")
+	assertReason(err, ClaimFailureInvalidToken, 1)
+	_, err = manager.ConsumeClaim(ID("agent_0123456789abcdef"), credential.Token(), "unknown-session")
+	assertReason(err, ClaimFailureAgentUnavailable, 0)
+
+	manager.mu.Lock()
+	item := manager.entries[spawned.ID]
+	item.claim.generation = 2
+	manager.mu.Unlock()
+	_, err = manager.ConsumeClaim(spawned.ID, credential.Token(), "generation-mismatch-session")
+	assertReason(err, ClaimFailureGeneration, 1)
+	manager.mu.Lock()
+	item.claim.generation = 1
+	manager.mu.Unlock()
+
+	now = now.Add(time.Minute + time.Nanosecond)
+	_, err = manager.ConsumeClaim(spawned.ID, credential.Token(), "expired-session")
+	assertReason(err, ClaimFailureExpiredToken, 1)
+	_, err = manager.ConsumeClaim(spawned.ID, credential.Token(), "no-claim-session")
+	assertReason(err, ClaimFailureNoPendingClaim, 1)
+	newCredential, err := manager.IssueClaim(spawned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.ConsumeClaim(spawned.ID, newCredential.Token(), "bound-session"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = manager.ConsumeClaim(spawned.ID, newCredential.Token(), "bound-session")
+	assertReason(err, ClaimFailureSessionReused, 1)
+	_, err = manager.IssueClaim(spawned.ID)
+	assertReason(err, ClaimFailureAlreadyClaimed, 1)
+}
+
+func TestClaimRecoveryRejectsOldTokenWithoutConsumingReplacement(t *testing.T) {
+	manager := newTestManager(t, ManagerOptions{}, newManagerTestBackend("test", 5))
+	owner, _ := NewMCPController("parent-session")
+	spawned := spawnTestAgent(t, manager, owner, "")
+	first, err := manager.IssueClaim(spawned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.mu.Lock()
+	item := manager.entries[spawned.ID]
+	generation, err := manager.advanceAttemptGenerationLocked(item, 1, "unclaimed session stalled")
+	if err == nil {
+		item.record.RecoveryState = RecoverySpawning
+	}
+	manager.mu.Unlock()
+	if err != nil || generation != 2 {
+		t.Fatalf("generation=%d err=%v", generation, err)
+	}
+	second, err := manager.IssueClaim(spawned.ID)
+	if err != nil || second.Token() == first.Token() {
+		t.Fatalf("replacement claim not unique: %v", err)
+	}
+	_, err = manager.ConsumeClaim(spawned.ID, first.Token(), "stale-child")
+	code, attempt, ok := ClaimFailureDetails(err)
+	if !ok || code != ClaimFailureInvalidToken || attempt != 2 {
+		t.Fatalf("stale bootstrap diagnostic code=%s generation=%d err=%v", code, attempt, err)
+	}
+	current, err := manager.ConsumeClaim(spawned.ID, second.Token(), "new-child")
+	if err != nil || current.AttemptGeneration != 2 {
+		t.Fatalf("valid replacement was consumed by stale attempt: %#v %v", current, err)
+	}
+}
+
 func TestClaimExpiryAndPurge(t *testing.T) {
 	now := time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC)
 	backend := newManagerTestBackend("test", 5)

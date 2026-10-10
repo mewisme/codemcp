@@ -22,6 +22,54 @@ var (
 	ErrSessionBound     = errors.New("MCP session is already bound to another managed agent")
 )
 
+// ClaimFailureCode is a token-free diagnostic for trusted tool-call activity.
+// The public error remains deliberately generic: a caller without a valid
+// bootstrap token must not be able to probe agent state through error text.
+type ClaimFailureCode string
+
+const (
+	ClaimFailureMissingIdentity   ClaimFailureCode = "missing_identity"
+	ClaimFailureInvalidArguments  ClaimFailureCode = "invalid_arguments"
+	ClaimFailureMissingCredential ClaimFailureCode = "missing_credential"
+	ClaimFailureAgentUnavailable  ClaimFailureCode = "agent_unavailable"
+	ClaimFailureRecoveryPending   ClaimFailureCode = "recovery_pending"
+	ClaimFailureClaimTimeout      ClaimFailureCode = "claim_timeout"
+	ClaimFailureAlreadyClaimed    ClaimFailureCode = "already_claimed"
+	ClaimFailureSessionReused     ClaimFailureCode = "session_reused"
+	ClaimFailureSessionBound      ClaimFailureCode = "session_bound"
+	ClaimFailureNoPendingClaim    ClaimFailureCode = "no_pending_claim"
+	ClaimFailureExpiredToken      ClaimFailureCode = "expired_token"
+	ClaimFailureGeneration        ClaimFailureCode = "generation_mismatch"
+	ClaimFailureInvalidToken      ClaimFailureCode = "invalid_token"
+)
+
+type ClaimFailure struct {
+	Code              ClaimFailureCode
+	AttemptGeneration uint64
+	cause             error
+}
+
+func (failure *ClaimFailure) Error() string { return failure.cause.Error() }
+func (failure *ClaimFailure) Unwrap() error { return failure.cause }
+
+// NewClaimFailure retains the existing public error while carrying structured
+// evidence for trusted activity/audit observers. It never stores credentials.
+func NewClaimFailure(code ClaimFailureCode, generation uint64) error {
+	cause := ErrClaimRejected
+	if code == ClaimFailureSessionBound {
+		cause = ErrSessionBound
+	}
+	return &ClaimFailure{Code: code, AttemptGeneration: generation, cause: cause}
+}
+
+func ClaimFailureDetails(err error) (ClaimFailureCode, uint64, bool) {
+	var failure *ClaimFailure
+	if !errors.As(err, &failure) {
+		return "", 0, false
+	}
+	return failure.Code, failure.AttemptGeneration, true
+}
+
 type ClaimCredential struct {
 	token     string
 	ExpiresAt time.Time
@@ -81,15 +129,20 @@ func (manager *Manager) IssueClaim(id ID) (ClaimCredential, error) {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	item := manager.entries[id]
-	if item == nil || item.record.State.Terminal() ||
-		(item.record.RecoveryState != RecoveryNone && item.record.RecoveryState != RecoverySpawning) {
-		return ClaimCredential{}, ErrClaimRejected
+	if item == nil {
+		return ClaimCredential{}, NewClaimFailure(ClaimFailureAgentUnavailable, 0)
+	}
+	if item.record.State.Terminal() {
+		return ClaimCredential{}, NewClaimFailure(ClaimFailureAgentUnavailable, item.record.AttemptGeneration)
+	}
+	if item.record.RecoveryState != RecoveryNone && item.record.RecoveryState != RecoverySpawning {
+		return ClaimCredential{}, NewClaimFailure(ClaimFailureRecoveryPending, item.record.AttemptGeneration)
 	}
 	if manager.unclaimedDeadlineReachedLocked(&item.record, now) {
-		return ClaimCredential{}, ErrClaimRejected
+		return ClaimCredential{}, NewClaimFailure(ClaimFailureClaimTimeout, item.record.AttemptGeneration)
 	}
 	if item.hasClaimedSession {
-		return ClaimCredential{}, ErrClaimRejected
+		return ClaimCredential{}, NewClaimFailure(ClaimFailureAlreadyClaimed, item.record.AttemptGeneration)
 	}
 	if item.claim.issued && now.Before(item.claim.expiresAt) {
 		return ClaimCredential{}, ErrClaimOutstanding
@@ -108,7 +161,7 @@ func (manager *Manager) ConsumeClaim(id ID, token, sessionID string) (ClaimBindi
 	token = strings.TrimSpace(token)
 	sessionID = strings.TrimSpace(sessionID)
 	if token == "" || sessionID == "" {
-		return ClaimBinding{}, ErrClaimRejected
+		return ClaimBinding{}, NewClaimFailure(ClaimFailureMissingCredential, 0)
 	}
 	tokenDigest := sha256.Sum256([]byte(token))
 	sessionDigest := sha256.Sum256([]byte(sessionID))
@@ -117,32 +170,40 @@ func (manager *Manager) ConsumeClaim(id ID, token, sessionID string) (ClaimBindi
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	item := manager.entries[id]
-	if item == nil || item.record.State.Terminal() ||
-		(item.record.RecoveryState != RecoveryNone && item.record.RecoveryState != RecoverySpawning) {
-		return ClaimBinding{}, ErrClaimRejected
+	if item == nil {
+		return ClaimBinding{}, NewClaimFailure(ClaimFailureAgentUnavailable, 0)
+	}
+	if item.record.State.Terminal() {
+		return ClaimBinding{}, NewClaimFailure(ClaimFailureAgentUnavailable, item.record.AttemptGeneration)
+	}
+	if item.record.RecoveryState != RecoveryNone && item.record.RecoveryState != RecoverySpawning {
+		return ClaimBinding{}, NewClaimFailure(ClaimFailureRecoveryPending, item.record.AttemptGeneration)
 	}
 	if manager.unclaimedDeadlineReachedLocked(&item.record, now) {
-		return ClaimBinding{}, ErrClaimRejected
+		return ClaimBinding{}, NewClaimFailure(ClaimFailureClaimTimeout, item.record.AttemptGeneration)
 	}
 	// A session can never be reused after a generation was fenced, including
 	// for the same public AgentID. Inactive bindings are negative authority.
 	if previous, ok := manager.claimedSessions[sessionDigest]; ok {
 		if previous.AgentID == id && previous.AttemptGeneration == item.record.AttemptGeneration {
-			return ClaimBinding{}, ErrClaimRejected
+			return ClaimBinding{}, NewClaimFailure(ClaimFailureSessionReused, item.record.AttemptGeneration)
 		}
-		return ClaimBinding{}, ErrSessionBound
+		return ClaimBinding{}, NewClaimFailure(ClaimFailureSessionBound, item.record.AttemptGeneration)
 	}
 
+	if !item.claim.issued {
+		return ClaimBinding{}, NewClaimFailure(ClaimFailureNoPendingClaim, item.record.AttemptGeneration)
+	}
+	if item.claim.generation != item.record.AttemptGeneration {
+		return ClaimBinding{}, NewClaimFailure(ClaimFailureGeneration, item.record.AttemptGeneration)
+	}
+	if !now.Before(item.claim.expiresAt) {
+		item.claim = claimState{}
+		return ClaimBinding{}, NewClaimFailure(ClaimFailureExpiredToken, item.record.AttemptGeneration)
+	}
 	stored := item.claim.digest
-	valid := item.claim.issued &&
-		item.claim.generation == item.record.AttemptGeneration &&
-		now.Before(item.claim.expiresAt) &&
-		subtle.ConstantTimeCompare(stored[:], tokenDigest[:]) == 1
-	if !valid {
-		if item.claim.issued && !now.Before(item.claim.expiresAt) {
-			item.claim = claimState{}
-		}
-		return ClaimBinding{}, ErrClaimRejected
+	if subtle.ConstantTimeCompare(stored[:], tokenDigest[:]) != 1 {
+		return ClaimBinding{}, NewClaimFailure(ClaimFailureInvalidToken, item.record.AttemptGeneration)
 	}
 
 	binding := sessionClaimBinding{

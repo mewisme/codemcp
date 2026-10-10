@@ -387,7 +387,7 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 	args = businessArgs
 	if r.Agents != nil && stateIdentity != "" {
 		if binding, claimed := r.Agents.SessionBinding(stateIdentity); claimed && !binding.Active {
-			preflightErr = managedagent.ErrClaimRejected
+			preflightErr = managedagent.NewClaimFailure(managedagent.ClaimFailureSessionReused, binding.AttemptGeneration)
 		}
 	}
 	if preflightErr == nil && inlineApproval != nil && r.Registry != nil {
@@ -494,6 +494,25 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 	}
 	finishRaw := cloneMap(raw)
 	finishRaw["routing"] = map[string]any{"received_by_instance_id": receivedBy, "executed_by_instance_id": executedBy}
+	if name == AgentClaimToolName {
+		// Only trusted tool-call activity receives structured claim diagnostics.
+		// Never publish the one-time token, its digest, or the MCP session ID.
+		claim := map[string]any{"origin": "server", "agent_id": stringArgument(args, "agent_id")}
+		if code, generation, ok := managedagent.ClaimFailureDetails(err); ok {
+			claim["reason_code"] = string(code)
+			if generation > 0 {
+				claim["attempt_generation"] = generation
+			}
+		} else if err != nil {
+			claim["reason_code"] = "unclassified_error"
+		} else if result.IsError {
+			claim["reason_code"] = "tool_error"
+		} else if output, ok := result.StructuredContent.(AgentClaimResult); ok {
+			claim["reason_code"] = "claimed"
+			claim["attempt_generation"] = output.AttemptGeneration
+		}
+		finishRaw["claim_diagnostic"] = claim
+	}
 	if err == nil {
 		if loopClass == toolLoopClassMutation && !result.IsError && forcedResult == nil && strings.TrimSpace(stateIdentity) != "" {
 			r.loopGuard().MarkMutationSuccess(stateIdentity, name, args)
