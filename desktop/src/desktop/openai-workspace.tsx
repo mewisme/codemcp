@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import type { GroupImperativeHandle } from "react-resizable-panels"
 import { useTheme } from "@/components/layout/theme-provider"
 import { useDesktopPresentation } from "./presentation/state"
+import { commitOpenAIUserPanelLayout } from "./openai-panel-layout"
 import { useDesktopCanvasWallpaper } from "./presentation/native-wallpaper"
 import {
   resolveWebViewCanvasEffect,
@@ -395,6 +397,9 @@ function TargetOpenAIWorkspace({
     "idle" | "dragging" | "settling"
   >("idle")
   const resizePhaseRef = useRef<"idle" | "dragging" | "settling">("idle")
+  const panelGroupRef = useRef<GroupImperativeHandle | null>(null)
+  const expandedPanelsRef = useRef(panels)
+  expandedPanelsRef.current = panels
   const resizePendingRef = useRef(new Set<string>())
   const resizeFrameRef = useRef<number | null>(null)
   const resizeTimeoutRef = useRef<number | null>(null)
@@ -565,7 +570,17 @@ function TargetOpenAIWorkspace({
     (surface) =>
       surface.owner === "launcher_primary" && surface.state === "acquired"
   )
-  const fanoutVisible = children.length > 0 && !collapsed && connected
+  const hasFanout = children.length > 0 && connected
+  const fanoutVisible = hasFanout && !collapsed
+  // Keep the group and separator mounted while collapsed. The native agent
+  // surface can be hidden, but the divider must remain available for dragging
+  // back to an expanded size.
+  useEffect(() => {
+    if (!hasFanout) return
+    panelGroupRef.current?.setLayout(
+      collapsed ? { primary: 100, fanout: 0 } : expandedPanelsRef.current
+    )
+  }, [collapsed, hasFanout])
   const hiddenRunning = runningChildren.filter(({ agent }) =>
     hidden.includes(agent.id)
   ).length
@@ -986,10 +1001,10 @@ function TargetOpenAIWorkspace({
   useEffect(() => {
     if (
       resizePhaseRef.current !== "idle" &&
-      (!fanoutVisible || !connected || obscured)
+      (!hasFanout || !connected || obscured)
     )
       finishNativeResize()
-  }, [connected, fanoutVisible, finishNativeResize, obscured])
+  }, [connected, hasFanout, finishNativeResize, obscured])
 
   useEffect(
     () => () => {
@@ -1228,23 +1243,29 @@ function TargetOpenAIWorkspace({
       />
 
       <div className="flex min-h-0 flex-1 flex-col">
-        {fanoutVisible ? (
+        {hasFanout ? (
           <ResizablePanelGroup
             key={targetId}
             orientation="horizontal"
             id="desktop-openai-panels"
-            defaultLayout={panels}
-            onLayoutChanged={(_layout, meta) => {
-              if (meta.isUserInteraction && meta.requestedLayout)
-                onPanelsChange(meta.requestedLayout)
-              if (meta.isUserInteraction) endResize()
+            groupRef={panelGroupRef}
+            defaultLayout={collapsed ? { primary: 100, fanout: 0 } : panels}
+            onLayoutChanged={(layout, meta) => {
+              if (!meta.isUserInteraction) return
+              commitOpenAIUserPanelLayout(
+                layout,
+                collapsed,
+                onPanelsChange,
+                onCollapsedChange
+              )
+              endResize()
             }}
           >
             <ResizablePanel
               id="primary"
               defaultSize="65%"
               minSize="40%"
-              maxSize="80%"
+              maxSize="100%"
             >
               <div className="flex h-full min-h-0 flex-col gap-2 pr-2">
                 <div className="flex h-7 shrink-0 items-center justify-between gap-2">
@@ -1284,6 +1305,7 @@ function TargetOpenAIWorkspace({
             </ResizablePanel>
             <ResizableHandle
               withHandle
+              className={collapsed ? "w-1" : undefined}
               onPointerDownCapture={(event) => {
                 if (event.button === 0) beginResize()
               }}
@@ -1295,6 +1317,9 @@ function TargetOpenAIWorkspace({
               defaultSize="35%"
               minSize="20%"
               maxSize="60%"
+              collapsible
+              collapsedSize="0%"
+              collapsedThreshold="8%"
             >
               <div className="flex h-full min-h-0 flex-col gap-2 pl-2">
                 <div className="flex h-7 shrink-0 items-center justify-between gap-2">
@@ -1416,7 +1441,8 @@ function TargetOpenAIWorkspace({
                     </Button>
                   </div>
                 )}
-                {current?.live &&
+                {fanoutVisible &&
+                current?.live &&
                 isExecutingOpenAIAgent(current.agent.state) ? (
                   <NativeSurfaceRegion
                     surfaceId={current.surfaceId}

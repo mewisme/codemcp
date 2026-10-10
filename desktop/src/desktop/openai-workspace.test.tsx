@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { useState } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { toast } from "sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -1244,6 +1245,77 @@ describe("Desktop native OpenAI child binding", () => {
       ).toHaveLength(0)
     )
     expect(setDesktopSurfaceBounds).toHaveBeenCalledTimes(4)
+  })
+
+  it("keeps the divider mounted and restores the native agent surface when collapse is toggled", async () => {
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue({
+      target_id: "target_collapsible",
+      run_id: "run_collapsible",
+      connection_generation: 1,
+      synchronized: true,
+      agents: [first],
+      surfaces: [
+        {
+          ...firstSurface,
+          surface_id: "surface_collapsible_primary",
+          owner: "launcher_primary",
+          agent_id: "",
+        },
+        firstSurface,
+      ],
+    })
+    let toggleCollapsed!: (collapsed: boolean) => void
+    function ControlledWorkspace() {
+      const [collapsed, setCollapsed] = useState(false)
+      toggleCollapsed = setCollapsed
+      const [panels, setPanels] = useState<Record<string, number>>({
+        primary: 65,
+        fanout: 35,
+      })
+      return (
+        <TooltipProvider>
+          <DesktopOpenAIWorkspace
+            phase="connected"
+            targetId="target_collapsible"
+            panels={panels}
+            collapsed={collapsed}
+            obscured={false}
+            onPanelsChange={setPanels}
+            onCollapsedChange={setCollapsed}
+          />
+        </TooltipProvider>
+      )
+    }
+    render(<ControlledWorkspace />)
+    expect(
+      await screen.findByLabelText(`Managed agent ${first.id} surface`)
+    ).toBeInTheDocument()
+    const group = document.querySelector('[data-slot="resizable-panel-group"]')
+    const divider = document.querySelector('[data-slot="resizable-handle"]')
+    expect(group).not.toBeNull()
+    expect(divider).not.toBeNull()
+    expect(divider).toHaveAttribute("role", "separator")
+
+    act(() => toggleCollapsed(true))
+    await waitFor(() => {
+      expect(
+        screen.queryByLabelText(`Managed agent ${first.id} surface`)
+      ).toBeNull()
+      expect(
+        document.querySelector('[data-slot="resizable-panel-group"]')
+      ).toBe(group)
+      expect(document.querySelector('[data-slot="resizable-handle"]')).toBe(
+        divider
+      )
+    })
+
+    act(() => toggleCollapsed(false))
+    expect(
+      await screen.findByLabelText(`Managed agent ${first.id} surface`)
+    ).toHaveAttribute("data-native-surface", firstSurface.surface_id)
+    expect(document.querySelector('[data-slot="resizable-handle"]')).toBe(
+      divider
+    )
   })
   it("only presents actual managed executions with canonical acquired surfaces", () => {
     expect(projectOpenAIChildren([first, second], [], [])).toEqual([])
