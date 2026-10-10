@@ -1,0 +1,617 @@
+//! Native Windows mouse hit-test masks and keyboard focus lifecycle.
+//! The application shell decides which regions are interactive; this module
+//! only maps validated physical pixels to a native window region. No remote
+//! content or agent surface can address these APIs.
+
+use serde::{Deserialize, Serialize};
+use std::sync::{Mutex, OnceLock};
+use tauri::{AppHandle, Manager};
+
+const MAX_REGIONS: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InputMode {
+    Passthrough,
+    Regions(Vec<InputRect>),
+    Modal,
+}
+
+#[derive(Debug, Default)]
+struct InputState {
+    mode: Option<InputMode>,
+    #[cfg(windows)]
+    focus: Option<windows::FocusBookmark>,
+}
+
+/// The single overlay host owns exactly one native hit-test mask. UI stacks
+/// will ultimately choose the mode; never maintain a competing Go-side store.
+fn state() -> &'static Mutex<InputState> {
+    static STATE: OnceLock<Mutex<InputState>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(InputState::default()))
+}
+
+fn apply_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+pub fn validate_regions(rects: &[InputRect]) -> Result<(), String> {
+    if rects.len() > MAX_REGIONS {
+        return Err(format!(
+            "too many native overlay input regions (max {MAX_REGIONS})"
+        ));
+    }
+    for rect in rects {
+        if rect.width == 0 || rect.height == 0 {
+            return Err("native overlay input regions must have non-zero size".into());
+        }
+        if i64::from(rect.x) + i64::from(rect.width) > i64::from(i32::MAX)
+            || i64::from(rect.y) + i64::from(rect.height) > i64::from(i32::MAX)
+        {
+            return Err("native overlay input region coordinates overflow".into());
+        }
+    }
+    Ok(())
+}
+
+/// Flatten ordered nested presentation layers into one native mask. A modal
+/// layer blocks pointer input everywhere; otherwise all visible popover and
+/// menu rectangles are interactive and their gaps remain click-through.
+pub fn combine_layers(layers: &[InputMode]) -> Result<InputMode, String> {
+    if layers.iter().any(|mode| matches!(mode, InputMode::Modal)) {
+        return Ok(InputMode::Modal);
+    }
+    let mut regions = Vec::new();
+    for mode in layers {
+        if let InputMode::Regions(rects) = mode {
+            regions.extend_from_slice(rects);
+            validate_regions(&regions)?;
+        }
+    }
+    if regions.is_empty() {
+        Ok(InputMode::Passthrough)
+    } else {
+        Ok(InputMode::Regions(regions))
+    }
+}
+
+/// Intersect each client-relative physical rectangle with the prepared native
+/// overlay's current client area. Unclipped/negative monitor coordinates never
+/// flow into SetWindowRgn; monitor position is not added to these local rects.
+fn intersect_region(rect: InputRect, width: u32, height: u32) -> Option<(i32, i32, i32, i32)> {
+    let right = (i64::from(rect.x) + i64::from(rect.width)).min(i64::from(width));
+    let bottom = (i64::from(rect.y) + i64::from(rect.height)).min(i64::from(height));
+    let left = i64::from(rect.x).max(0);
+    let top = i64::from(rect.y).max(0);
+    if right <= left || bottom <= top {
+        return None;
+    }
+    Some((left as i32, top as i32, right as i32, bottom as i32))
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::*;
+    use std::ffi::c_void;
+    use tauri::Runtime;
+
+    type Hwnd = *mut c_void;
+    type Hrgn = *mut c_void;
+    const RGN_OR: i32 = 2;
+    const GA_ROOT: u32 = 2;
+    const SW_SHOWNOACTIVATE: i32 = 4;
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> Hrgn;
+        fn CombineRgn(destination: Hrgn, source1: Hrgn, source2: Hrgn, mode: i32) -> i32;
+        fn DeleteObject(object: *mut c_void) -> i32;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SetWindowRgn(hwnd: Hwnd, region: Hrgn, redraw: i32) -> i32;
+        fn GetForegroundWindow() -> Hwnd;
+        fn GetAncestor(hwnd: Hwnd, flags: u32) -> Hwnd;
+        fn IsWindow(hwnd: Hwnd) -> i32;
+        fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+        fn ShowWindow(hwnd: Hwnd, command: i32) -> i32;
+        fn GetWindowThreadProcessId(hwnd: Hwnd, process_id: *mut u32) -> u32;
+        fn GetGUIThreadInfo(thread_id: u32, info: *mut GuiThreadInfo) -> i32;
+        fn SetFocus(hwnd: Hwnd) -> Hwnd;
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    struct GuiThreadInfo {
+        size: u32,
+        flags: u32,
+        active: Hwnd,
+        focus: Hwnd,
+        capture: Hwnd,
+        menu_owner: Hwnd,
+        move_size: Hwnd,
+        caret: Rect,
+    }
+
+    impl Default for GuiThreadInfo {
+        fn default() -> Self {
+            Self {
+                size: std::mem::size_of::<Self>() as u32,
+                flags: 0,
+                active: std::ptr::null_mut(),
+                focus: std::ptr::null_mut(),
+                capture: std::ptr::null_mut(),
+                menu_owner: std::ptr::null_mut(),
+                move_size: std::ptr::null_mut(),
+                caret: Rect::default(),
+            }
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct FocusBookmark {
+        // Send/Sync-safe native ID; use only after IsWindow + ancestry checks.
+        pub original_focus: isize,
+        pub owner: isize,
+        pub webview_label: Option<String>,
+    }
+
+    fn focused_hwnd() -> Hwnd {
+        unsafe {
+            let foreground = GetForegroundWindow();
+            if foreground.is_null() {
+                return std::ptr::null_mut();
+            }
+            let thread_id = GetWindowThreadProcessId(foreground, std::ptr::null_mut());
+            let mut info = GuiThreadInfo::default();
+            if thread_id != 0 && GetGUIThreadInfo(thread_id, &mut info) != 0 {
+                info.focus
+            } else {
+                foreground
+            }
+        }
+    }
+
+    fn belongs_to_owner(focused: Hwnd, owner: Hwnd) -> bool {
+        if focused.is_null() || owner.is_null() {
+            return false;
+        }
+        unsafe {
+            IsWindow(focused) != 0 && (focused == owner || GetAncestor(focused, GA_ROOT) == owner)
+        }
+    }
+
+    /// An optional explicit label provides deterministic restoration when
+    /// Chromium's focused HWND isn't visible through GetGUIThreadInfo. Only
+    /// WebViews hosted by the Desktop owner may be used; overlay/remote labels
+    /// can never be accepted as focus targets.
+    pub fn capture_with_target<R: Runtime>(
+        app: &AppHandle<R>,
+        source_webview: Option<&str>,
+    ) -> Result<(), String> {
+        let owner = app
+            .get_window("main")
+            .ok_or("Desktop owner window unavailable")?;
+        let owner_hwnd = owner.hwnd().map_err(|e| e.to_string())?.0;
+        let validated_label = if let Some(label) = source_webview {
+            if label == super::super::OVERLAY_WINDOW {
+                return Err("overlay cannot restore focus to itself".into());
+            }
+            let webview = app
+                .get_webview(label)
+                .ok_or("requested focus source WebView is unavailable")?;
+            if webview.window().label() != "main" {
+                return Err("focus source WebView is not attached to Desktop".into());
+            }
+            Some(label.to_owned())
+        } else {
+            None
+        };
+        let mut input = state()
+            .lock()
+            .map_err(|_| "native input state lock poisoned")?;
+        if input.focus.is_some() {
+            return Ok(());
+        }
+        let current = focused_hwnd();
+        input.focus = Some(FocusBookmark {
+            original_focus: if belongs_to_owner(current, owner_hwnd) {
+                current as isize
+            } else {
+                0
+            },
+            owner: owner_hwnd as isize,
+            webview_label: validated_label,
+        });
+        Ok(())
+    }
+
+    pub fn capture<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+        capture_with_target(app, None)
+    }
+
+    /// Returns true only if the overlay was activated for keyboard input.
+    /// Background approvals may be drawn in the owner without stealing focus
+    /// from another application.
+    pub fn activate<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
+        let owner = app
+            .get_window("main")
+            .ok_or("Desktop owner window unavailable")?;
+        if !owner.is_visible().map_err(|e| e.to_string())?
+            || owner.is_minimized().map_err(|e| e.to_string())?
+        {
+            return Err("Desktop owner is not visible for overlay activation".into());
+        }
+        capture(app)?;
+        let overlay = app
+            .get_window(super::super::OVERLAY_WINDOW)
+            .ok_or("native overlay has not been prepared")?;
+        // No WS_EX_NOACTIVATE / system-wide keyboard hooks: normal Win32
+        // focus behavior allows IME, Tab and screen-reader UIA navigation.
+        let foreground_is_owner =
+            unsafe { GetForegroundWindow() } == owner.hwnd().map_err(|e| e.to_string())?.0;
+        if !foreground_is_owner {
+            // Tauri's ordinary Window::show activates an owned popup on
+            // Windows despite .focused(false). ShowWindow explicitly bypasses
+            // activation when approvals arrive while another app is in use.
+            unsafe {
+                ShowWindow(
+                    overlay.hwnd().map_err(|e| e.to_string())?.0,
+                    SW_SHOWNOACTIVATE,
+                );
+            }
+            return Ok(false);
+        }
+        overlay.show().map_err(|e| e.to_string())?;
+        overlay.set_focus().map_err(|e| e.to_string())?;
+        if let Some(webview) = app.get_webview(super::super::OVERLAY_WINDOW) {
+            webview.set_focus().map_err(|e| e.to_string())?;
+        }
+        Ok(true)
+    }
+
+    pub fn restore<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+        let bookmark = {
+            let mut input = state()
+                .lock()
+                .map_err(|_| "native input state lock poisoned")?;
+            input.focus.take()
+        };
+        let Some(bookmark) = bookmark else {
+            return Ok(());
+        };
+        let Some(owner) = app.get_window("main") else {
+            return Ok(());
+        };
+        if !owner.is_visible().map_err(|e| e.to_string())?
+            || owner.is_minimized().map_err(|e| e.to_string())?
+        {
+            return Ok(());
+        }
+        let hwnd = owner.hwnd().map_err(|e| e.to_string())?.0;
+        if hwnd as isize != bookmark.owner {
+            return Ok(());
+        }
+        unsafe {
+            // Never activate CodeMCP when the user has switched to another
+            // application while the overlay was open.
+            let foreground = GetForegroundWindow();
+            let overlay = app.get_window(super::super::OVERLAY_WINDOW);
+            let overlay_hwnd = overlay.and_then(|window| window.hwnd().ok()).map(|h| h.0);
+            if foreground != hwnd && Some(foreground) != overlay_hwnd {
+                return Ok(());
+            }
+            if SetForegroundWindow(hwnd) == 0 {
+                return Err("Windows could not activate the Desktop owner".into());
+            }
+        }
+        if let Some(label) = bookmark.webview_label {
+            if let Some(webview) = app.get_webview(&label) {
+                if webview.window().label() == "main" {
+                    return webview.set_focus().map_err(|e| e.to_string());
+                }
+            }
+        }
+        if bookmark.original_focus != 0 {
+            let focus_id = bookmark.original_focus;
+            if belongs_to_owner(focus_id as Hwnd, hwnd) {
+                let owner_id = hwnd as isize;
+                // WRY uses one UI thread for the child WebViews. Execute
+                // SetFocus on that thread; never attach unrelated input queues.
+                owner
+                    .run_on_main_thread(move || unsafe {
+                        let focus = focus_id as Hwnd;
+                        // An HWND can be reused between queueing and running
+                        // this callback. Recheck ancestry on the UI thread.
+                        if belongs_to_owner(focus, owner_id as Hwnd) {
+                            let _ = SetFocus(focus);
+                        }
+                    })
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn apply<R: Runtime>(app: &AppHandle<R>, mode: &InputMode) -> Result<(), String> {
+        let overlay = app
+            .get_window(super::super::OVERLAY_WINDOW)
+            .ok_or("native overlay has not been prepared")?;
+        let hwnd = overlay.hwnd().map_err(|e| e.to_string())?.0;
+        let size = overlay.inner_size().map_err(|e| e.to_string())?;
+        let (width, height) = (
+            size.width.min(i32::MAX as u32),
+            size.height.min(i32::MAX as u32),
+        );
+
+        // A null region means no input: the native window occupies no hit-test
+        // area. GDI owns a successful SetWindowRgn region; otherwise we free it.
+        let region = unsafe { CreateRectRgn(0, 0, 0, 0) };
+        if region.is_null() {
+            return Err("CreateRectRgn failed".into());
+        };
+        let parts: Vec<(i32, i32, i32, i32)> = match mode {
+            InputMode::Passthrough => Vec::new(),
+            InputMode::Modal => vec![(0, 0, width as i32, height as i32)],
+            InputMode::Regions(rects) => rects
+                .iter()
+                .filter_map(|r| intersect_region(*r, width, height))
+                .collect(),
+        };
+        for (l, t, r, b) in parts {
+            let next = unsafe { CreateRectRgn(l, t, r, b) };
+            if next.is_null() {
+                unsafe {
+                    DeleteObject(region);
+                }
+                return Err("CreateRectRgn failed for hit region".into());
+            }
+            let result = unsafe { CombineRgn(region, region, next, RGN_OR) };
+            unsafe {
+                DeleteObject(next);
+            }
+            if result == 0 {
+                unsafe {
+                    DeleteObject(region);
+                }
+                return Err("CombineRgn failed".into());
+            }
+        }
+        if unsafe { SetWindowRgn(hwnd, region, 1) } == 0 {
+            unsafe {
+                DeleteObject(region);
+            }
+            return Err("SetWindowRgn failed".into());
+        }
+        Ok(())
+    }
+
+    pub fn focused_window_belongs_to_overlay<R: Runtime>(app: &AppHandle<R>) -> bool {
+        let Some(overlay) = app.get_window(super::super::OVERLAY_WINDOW) else {
+            return false;
+        };
+        let Ok(hwnd) = overlay.hwnd() else {
+            return false;
+        };
+        unsafe {
+            let current = focused_hwnd();
+            current == hwnd.0
+                || GetAncestor(current, GA_ROOT) == hwnd.0
+                || GetForegroundWindow() == hwnd.0
+        }
+    }
+}
+
+pub fn set_mode<R: tauri::Runtime>(app: &AppHandle<R>, mode: InputMode) -> Result<(), String> {
+    if let InputMode::Regions(rects) = &mode {
+        validate_regions(rects)?;
+    }
+    let _guard = apply_lock()
+        .lock()
+        .map_err(|_| "native hit-test application lock poisoned")?;
+    #[cfg(windows)]
+    {
+        windows::apply(app, &mode)?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, &mode);
+        return Err("native overlay input masks are unsupported on this platform".into());
+    }
+    let mut input = state()
+        .lock()
+        .map_err(|_| "native input state lock poisoned")?;
+    input.mode = Some(mode);
+    Ok(())
+}
+
+pub fn refresh<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let _guard = apply_lock()
+        .lock()
+        .map_err(|_| "native hit-test application lock poisoned")?;
+    let mode = {
+        let input = state()
+            .lock()
+            .map_err(|_| "native input state lock poisoned")?;
+        input.mode.clone().unwrap_or(InputMode::Passthrough)
+    };
+    #[cfg(windows)]
+    {
+        windows::apply(app, &mode)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, mode);
+        Ok(())
+    }
+}
+
+pub fn reset<R: tauri::Runtime>(app: &AppHandle<R>) {
+    let _ = set_mode(app, InputMode::Passthrough);
+    if let Ok(mut input) = state().lock() {
+        input.mode = None;
+        #[cfg(windows)]
+        {
+            input.focus = None;
+        }
+    }
+}
+
+#[cfg(windows)]
+pub use windows::{
+    activate, capture, capture_with_target, focused_window_belongs_to_overlay, restore,
+};
+
+#[cfg(windows)]
+pub fn deactivate<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    if let Some(overlay) = app.get_window(super::OVERLAY_WINDOW) {
+        overlay.hide().map_err(|e| e.to_string())?;
+    }
+    windows::restore(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_empty_and_overflow_regions() {
+        assert!(validate_regions(&[InputRect {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 5
+        }])
+        .is_err());
+        assert!(validate_regions(&[InputRect {
+            x: i32::MAX,
+            y: 0,
+            width: 2,
+            height: 5
+        }])
+        .is_err());
+        assert!(validate_regions(&vec![
+            InputRect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1
+            };
+            65
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn intersects_negative_offsets_and_window_edges() {
+        assert_eq!(
+            intersect_region(
+                InputRect {
+                    x: -5,
+                    y: 3,
+                    width: 10,
+                    height: 30
+                },
+                18,
+                20
+            ),
+            Some((0, 3, 5, 20))
+        );
+        assert_eq!(
+            intersect_region(
+                InputRect {
+                    x: 30,
+                    y: 1,
+                    width: 6,
+                    height: 3
+                },
+                18,
+                20
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn distinguishes_modal_and_partial_masks() {
+        assert_ne!(InputMode::Modal, InputMode::Passthrough);
+        assert_eq!(
+            InputMode::Regions(vec![InputRect {
+                x: 10,
+                y: 10,
+                width: 20,
+                height: 20
+            }]),
+            InputMode::Regions(vec![InputRect {
+                x: 10,
+                y: 10,
+                width: 20,
+                height: 20
+            }])
+        );
+    }
+
+    #[test]
+    fn nested_layers_union_regions_and_modal_overrides() {
+        let first = InputMode::Regions(vec![InputRect {
+            x: 4,
+            y: 8,
+            width: 20,
+            height: 24,
+        }]);
+        let second = InputMode::Regions(vec![InputRect {
+            x: 140,
+            y: 180,
+            width: 45,
+            height: 34,
+        }]);
+        assert_eq!(
+            combine_layers(&[first.clone(), InputMode::Passthrough, second.clone()]).unwrap(),
+            InputMode::Regions(vec![
+                InputRect {
+                    x: 4,
+                    y: 8,
+                    width: 20,
+                    height: 24,
+                },
+                InputRect {
+                    x: 140,
+                    y: 180,
+                    width: 45,
+                    height: 34,
+                }
+            ])
+        );
+        assert_eq!(
+            combine_layers(&[first, InputMode::Modal, second]).unwrap(),
+            InputMode::Modal
+        );
+        assert_eq!(combine_layers(&[]).unwrap(), InputMode::Passthrough);
+        assert!(combine_layers(&vec![
+            InputMode::Regions(vec![InputRect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            }]);
+            65
+        ])
+        .is_err());
+    }
+}

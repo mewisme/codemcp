@@ -115,6 +115,7 @@ mod windows {
             overlay
                 .set_size(bounds.size())
                 .map_err(|error| error.to_string())?;
+            super::super::input::refresh(app)?;
         }
         Ok(Some(bounds))
     }

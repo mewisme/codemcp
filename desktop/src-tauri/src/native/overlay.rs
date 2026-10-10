@@ -14,6 +14,8 @@ use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 #[path = "overlay_geometry.rs"]
 pub mod geometry;
+#[path = "overlay_input.rs"]
+pub mod input;
 
 pub const OVERLAY_WINDOW: &str = "native-overlay";
 #[cfg(any(test, target_os = "windows"))]
@@ -105,6 +107,12 @@ pub fn prepare(app: &AppHandle) -> Result<OverlayHostStatus, String> {
             .owner_raw(main.hwnd().map_err(|error| error.to_string())?)
             .on_navigation(move |url| is_trusted_overlay_url(url, dev_origin.as_ref()));
     builder.build().map_err(|error| error.to_string())?;
+    if let Err(error) = input::refresh(app) {
+        if let Some(window) = app.get_window(OVERLAY_WINDOW) {
+            let _ = window.destroy();
+        }
+        return Err(error);
+    }
     geometry::request(app);
     Ok(status(app))
 }
@@ -119,12 +127,16 @@ pub fn dispose(app: &AppHandle) -> Result<(), String> {
         .lock()
         .map_err(|_| "native overlay host lock poisoned")?;
     if let Some(window) = app.get_window(OVERLAY_WINDOW) {
+        #[cfg(windows)]
+        let _ = input::deactivate(app);
+        input::reset(app);
         DISPOSAL_PENDING.store(true, Ordering::Release);
         if let Err(error) = window.destroy() {
             DISPOSAL_PENDING.store(false, Ordering::Release);
             return Err(error.to_string());
         }
     } else {
+        input::reset(app);
         DISPOSAL_PENDING.store(false, Ordering::Release);
     }
     Ok(())
