@@ -44,10 +44,16 @@ const MAX_CANVAS_WALLPAPER_BYTES: usize = 1_250_000;
 const CANVAS_WALLPAPER_PREFIX: &str = "data:image/webp;base64,";
 const MAX_SURFACE_COORDINATE: f64 = 65_536.0;
 const MAX_SURFACE_DIMENSION: f64 = 32_768.0;
-// Background managed agents must have a usable layout viewport even before
-// their panel is selected. The initial 1x1 surface is hidden immediately.
+// Managed-agent browsers require a full layout viewport even when no React
+// OpenAI Workspace panel is mounted to display them.
 const BACKGROUND_SURFACE_WIDTH: f64 = 1024.0;
 const BACKGROUND_SURFACE_HEIGHT: f64 = 768.0;
+// A native WebView2 child can continue processing a managed browser turn
+// without an OpenAI Workspace React component. Keep its controller visible
+// but park it outside the parent's clipped client area when not presented.
+// Calling Webview::hide() marks the browser as invisible and can throttle
+// its timers and page lifecycle while a background agent is sending a prompt.
+const BACKGROUND_SURFACE_MARGIN: f64 = 64.0;
 const SURFACE_CREATE_CALLBACK: &str = "surface.create";
 const SURFACE_NAVIGATE_CALLBACK: &str = "surface.navigate";
 const SURFACE_EVALUATE_CALLBACK: &str = "surface.evaluate";
@@ -75,6 +81,39 @@ pub struct SurfaceBounds {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+fn parked_surface_bounds() -> SurfaceBounds {
+    SurfaceBounds {
+        x: -BACKGROUND_SURFACE_WIDTH - BACKGROUND_SURFACE_MARGIN,
+        y: -BACKGROUND_SURFACE_HEIGHT - BACKGROUND_SURFACE_MARGIN,
+        width: BACKGROUND_SURFACE_WIDTH,
+        height: BACKGROUND_SURFACE_HEIGHT,
+    }
+}
+
+#[derive(Debug, Default)]
+struct SurfacePresentation {
+    bounds: Option<SurfaceBounds>,
+    presented: bool,
+}
+
+impl SurfacePresentation {
+    // Layout commands may arrive before a surface is made visible. Cache
+    // them without accidentally bringing a parked browser over the shell.
+    fn update_bounds(&mut self, bounds: SurfaceBounds) -> Option<SurfaceBounds> {
+        self.bounds = Some(bounds);
+        self.presented.then_some(bounds)
+    }
+
+    fn transition(&mut self, presented: bool) -> SurfaceBounds {
+        self.presented = presented;
+        if presented {
+            self.bounds.unwrap_or_else(parked_surface_bounds)
+        } else {
+            parked_surface_bounds()
+        }
+    }
 }
 
 pub trait NativeWebSurfaceAdapter: Send + Sync {
@@ -108,6 +147,8 @@ pub struct TauriChildWebviewAdapter {
     window: Window,
     #[cfg(target_os = "windows")]
     profile_root: PathBuf,
+    #[cfg(target_os = "windows")]
+    presentations: Arc<Mutex<HashMap<String, SurfacePresentation>>>,
 }
 
 impl TauriChildWebviewAdapter {
@@ -121,6 +162,8 @@ impl TauriChildWebviewAdapter {
             window,
             #[cfg(target_os = "windows")]
             profile_root,
+            #[cfg(target_os = "windows")]
+            presentations: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -349,24 +392,27 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
             } else {
                 builder
             };
+            let parked = parked_surface_bounds();
             let webview = self.window.add_child(
                 builder,
-                LogicalPosition::new(0.0, 0.0),
-                LogicalSize::new(1.0, 1.0),
+                LogicalPosition::new(parked.x, parked.y),
+                LogicalSize::new(parked.width, parked.height),
             )?;
-            // Agent automation inspects visible DOM controls while the
-            // WebView is hidden. A 1x1 viewport can collapse the composer,
-            // causing fresh-chat readiness to fail before the prompt is sent.
-            // React will replace this with actual panel bounds when shown.
-            if let Err(error) = webview.hide().and_then(|_| {
-                webview.set_size(LogicalSize::new(
-                    BACKGROUND_SURFACE_WIDTH,
-                    BACKGROUND_SURFACE_HEIGHT,
-                ))
-            }) {
-                // Do not leave an orphaned WebView after partial creation.
+            // No React mount is needed for browser initialization. A usable
+            // offscreen viewport keeps the ChatGPT composer laid out; the
+            // route-level presenter can move this *same* child into view.
+            if let Err(error) = webview.show() {
                 let _ = webview.close();
                 return Err(error.into());
+            }
+            match self.presentations.lock() {
+                Ok(mut presentations) => {
+                    presentations.insert(label.to_owned(), SurfacePresentation::default());
+                }
+                Err(_) => {
+                    let _ = webview.close();
+                    return Err(io::Error::other("native WebSurface placement unavailable").into());
+                }
             }
             return Ok(());
         }
@@ -385,6 +431,11 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
         if let Some(webview) = self.app.get_webview(label) {
             webview.close()?;
         }
+        #[cfg(target_os = "windows")]
+        self.presentations
+            .lock()
+            .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?
+            .remove(label);
         Ok(())
     }
 
@@ -395,6 +446,33 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
 
     fn set_bounds(&self, label: &str, bounds: SurfaceBounds) -> SurfaceResult<()> {
         let webview = self.webview(label)?;
+        #[cfg(target_os = "windows")]
+        {
+            let mut presentations = self
+                .presentations
+                .lock()
+                .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
+            if let Some(presentation) = presentations.get_mut(label) {
+                if presentation.update_bounds(bounds).is_none() {
+                    return Ok(());
+                }
+                // Keep the mutex until both native updates are queued so a
+                // concurrent park cannot be followed by a stale move onscreen.
+                webview.set_position(LogicalPosition::new(bounds.x, bounds.y))?;
+                webview.set_size(LogicalSize::new(bounds.width, bounds.height))?;
+                return Ok(());
+            }
+            if !matches!(
+                label,
+                PRIMARY_SURFACE | CHILD_SURFACE_ONE | CHILD_SURFACE_TWO
+            ) {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "native WebSurface placement record is missing",
+                )
+                .into());
+            }
+        }
         webview.set_position(LogicalPosition::new(bounds.x, bounds.y))?;
         webview.set_size(LogicalSize::new(bounds.width, bounds.height))?;
         Ok(())
@@ -402,12 +480,50 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
 
     fn set_visible(&self, label: &str, visible: bool) -> SurfaceResult<()> {
         let webview = self.webview(label)?;
-        if visible {
-            webview.show()?;
-        } else {
-            webview.hide()?;
+        // The explicit acceptance fixtures still exercise actual native
+        // hide/show. Production surface labels are runtime-scoped and never
+        // equal these reserved probe labels.
+        if matches!(
+            label,
+            PRIMARY_SURFACE | CHILD_SURFACE_ONE | CHILD_SURFACE_TWO
+        ) {
+            if visible {
+                webview.show()?;
+            } else {
+                webview.hide()?;
+            }
+            return Ok(());
         }
-        Ok(())
+        #[cfg(target_os = "windows")]
+        {
+            let mut presentations = self
+                .presentations
+                .lock()
+                .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
+            if let Some(presentation) = presentations.get_mut(label) {
+                // Hiding the controller would allow background page throttling.
+                // Use offscreen placement instead of changing browser liveness.
+                let bounds = presentation.transition(visible);
+                webview.set_position(LogicalPosition::new(bounds.x, bounds.y))?;
+                webview.set_size(LogicalSize::new(bounds.width, bounds.height))?;
+                webview.show()?;
+                return Ok(());
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "native WebSurface placement record is missing",
+            )
+            .into());
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            if visible {
+                webview.show()?;
+            } else {
+                webview.hide()?;
+            }
+            Ok(())
+        }
     }
 
     fn focus(&self, label: &str) -> SurfaceResult<()> {
@@ -2004,11 +2120,48 @@ mod tests {
     const SURFACE: &str = "surface_aaaaaaaaaaaaaaaa";
 
     #[test]
-    fn hidden_agent_surface_has_usable_layout_viewport() {
-        // Hidden agent tabs must not rely on an open React panel to render
+    fn parked_agent_surface_has_usable_layout_viewport_outside_client() {
+        // Background tabs must not rely on an open React panel to render
         // their composer at a usable CSS viewport size.
         assert!(BACKGROUND_SURFACE_WIDTH >= 640.0);
         assert!(BACKGROUND_SURFACE_HEIGHT >= 480.0);
+        let parked = parked_surface_bounds();
+        assert!(parked.x + parked.width < 0.0);
+        assert!(parked.y + parked.height < 0.0);
+        assert_eq!(parked.width, BACKGROUND_SURFACE_WIDTH);
+        assert_eq!(parked.height, BACKGROUND_SURFACE_HEIGHT);
+    }
+
+    #[test]
+    fn cached_presentation_bounds_never_expose_a_parked_background_browser() {
+        let mut presentation = SurfacePresentation::default();
+        let bounds = SurfaceBounds {
+            x: 24.0,
+            y: 56.0,
+            width: 920.0,
+            height: 640.0,
+        };
+        assert!(presentation.update_bounds(bounds).is_none());
+        let parked = presentation.transition(false);
+        assert!(parked.x + parked.width < 0.0);
+        let shown = presentation.transition(true);
+        assert_eq!(
+            (shown.x, shown.y, shown.width, shown.height),
+            (24.0, 56.0, 920.0, 640.0)
+        );
+        let next = SurfaceBounds {
+            x: 50.0,
+            y: 75.0,
+            width: 600.0,
+            height: 450.0,
+        };
+        assert!(presentation.update_bounds(next).is_some());
+        let parked = presentation.transition(false);
+        assert!(parked.x + parked.width < 0.0);
+        assert!(presentation.update_bounds(bounds).is_none());
+        let restored = presentation.transition(true);
+        assert_eq!(restored.x, bounds.x);
+        assert_eq!(restored.width, bounds.width);
     }
 
     #[test]
@@ -2346,6 +2499,83 @@ mod tests {
                 .push((label.to_owned(), enabled, theme.to_owned()));
             Ok(())
         }
+    }
+
+    #[tokio::test]
+    async fn managed_browser_turn_runs_without_a_mounted_workspace_or_remount() {
+        let adapter = FakeAdapter::supported();
+        let host = DesktopSurfaceHost::new(
+            adapter.clone(),
+            PROFILE.to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+        let agent_surface = "surface_bbbbbbbbbbbbbbbb";
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": agent_surface,
+                    "owner": "managed_agent",
+                    "agent_id": "agent_bbbbbbbbbbbbbbbb",
+                    "workspace_id": "ws_test"
+                })),
+            )
+            .await
+            .unwrap();
+        // The Tauri window owns this browser before any React region exists.
+        callbacks
+            .handle(
+                SURFACE_NAVIGATE_CALLBACK,
+                Some(json!({"surface_id":agent_surface,"url":"https://chatgpt.com/"})),
+            )
+            .await
+            .unwrap();
+        callbacks
+            .handle(
+                SURFACE_VISIBILITY_CALLBACK,
+                Some(json!({"surface_id":agent_surface,"visible":false})),
+            )
+            .await
+            .unwrap();
+        let evaluated = callbacks
+            .handle(
+                SURFACE_EVALUATE_CALLBACK,
+                Some(json!({"surface_id":agent_surface,"expression":"({ok:true})"})),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(evaluated, json!({"value":{"ok":true}}));
+
+        host.set_local_bounds(
+            RUNTIME_A,
+            agent_surface,
+            SurfaceBounds {
+                x: 100.0,
+                y: 80.0,
+                width: 750.0,
+                height: 600.0,
+            },
+        )
+        .unwrap();
+        host.set_local_visibility(RUNTIME_A, agent_surface, true)
+            .unwrap();
+        host.set_local_visibility(RUNTIME_A, agent_surface, false)
+            .unwrap();
+        assert!(host.owned_surface_ids(RUNTIME_A).contains(agent_surface));
+        let label = surface_label(RUNTIME_A, agent_surface).unwrap();
+        let state = adapter.state.lock().unwrap();
+        assert_eq!(state.created_surfaces, vec![(label.clone(), false)]);
+        assert!(state.closed.is_empty());
+        assert_eq!(state.visibility.get(&label), Some(&false));
+        assert_eq!(state.evaluated_scripts, vec!["({ok:true})"]);
+        drop(state);
+
+        host.release_runtime(RUNTIME_A);
+        assert_eq!(adapter.state.lock().unwrap().closed, vec![label]);
     }
 
     #[tokio::test]
