@@ -16,6 +16,10 @@ const (
 	ProviderTelegram = "telegram"
 )
 
+// ErrProviderSuppressed indicates that delivery was disallowed by a policy
+// recheck after the notification was queued. Suppression is not a failure.
+var ErrProviderSuppressed = errors.New("notification delivery suppressed")
+
 type Kind string
 
 const (
@@ -220,6 +224,9 @@ func (c *Coordinator) deliver(parent context.Context, provider Provider, message
 		ctx, cancel := context.WithTimeout(parent, c.timeout)
 		err := provider.Notify(ctx, message)
 		cancel()
+		if errors.Is(err, ErrProviderSuppressed) {
+			return
+		}
 		if err == nil {
 			status = DiagnosticDelivered
 			break

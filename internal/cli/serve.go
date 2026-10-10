@@ -244,7 +244,6 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	}
 	if runtime.Notifications != nil {
 		runtime.Notifications.Register(notification.NewDesktopProviderWithLauncher(desktop.Notifications()))
-		runtime.Notifications.Register(notification.NewShellProvider())
 	}
 	if err := runtime.BindChatGPTWebDesktopRuntime(desktop.WebSurfaces()); err != nil {
 		return err

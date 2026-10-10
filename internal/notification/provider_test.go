@@ -104,6 +104,28 @@ func TestDesktopAndShellProvidersRouteIndependently(t *testing.T) {
 	}
 }
 
+func TestShellProviderChecksPolicyImmediatelyBeforeHostCommand(t *testing.T) {
+	allowed := true
+	shell := NewShellProviderWithPolicy(func(Message) bool { return allowed })
+	shell.goos, shell.wsl = "linux", true
+	shell.lookPath = func(name string) (string, error) {
+		if name != "powershell.exe" {
+			t.Fatalf("expected Windows host PowerShell from WSL, got %s", name)
+		}
+		return "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe", nil
+	}
+	called := 0
+	shell.run = func(context.Context, string, ...string) error { called++; return nil }
+	message := Message{Kind: KindCompletionAccepted, Title: "Agent completed"}
+	if err := shell.Notify(t.Context(), message); err != nil || called != 1 {
+		t.Fatalf("enabled: err=%v called=%d", err, called)
+	}
+	allowed = false
+	if err := shell.Notify(t.Context(), message); !errors.Is(err, ErrProviderSuppressed) || called != 1 {
+		t.Fatalf("disabled: err=%v called=%d", err, called)
+	}
+}
+
 func TestShellResolvesWindowsHostForWSLAndFallsBackToLinux(t *testing.T) {
 	shell := NewShellProvider()
 	shell.goos, shell.wsl = "linux", true

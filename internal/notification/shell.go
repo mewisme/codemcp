@@ -17,6 +17,7 @@ type ShellProvider struct {
 	wsl      bool
 	lookPath func(string) (string, error)
 	run      func(context.Context, string, ...string) error
+	allowed  func(Message) bool
 }
 
 func NewShellProvider() *ShellProvider {
@@ -28,6 +29,14 @@ func NewShellProvider() *ShellProvider {
 			return exec.CommandContext(ctx, name, args...).Run()
 		},
 	}
+}
+
+// NewShellProviderWithPolicy applies a final delivery-time check, including
+// notifications queued before a configuration reload completed.
+func NewShellProviderWithPolicy(allowed func(Message) bool) *ShellProvider {
+	provider := NewShellProvider()
+	provider.allowed = allowed
+	return provider
 }
 
 func (p *ShellProvider) Name() string { return ProviderShell }
@@ -43,6 +52,9 @@ func (p *ShellProvider) Available() bool {
 func (p *ShellProvider) Notify(ctx context.Context, message Message) error {
 	if p == nil {
 		return ErrProviderUnavailable
+	}
+	if p.allowed != nil && !p.allowed(message) {
+		return ErrProviderSuppressed
 	}
 	path, args, ok := p.resolveCommand(message)
 	if !ok {

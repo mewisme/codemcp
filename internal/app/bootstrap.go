@@ -146,11 +146,11 @@ func (a *App) Bootstrap() error {
 		if a.Notifications == nil {
 			a.Notifications = notification.NewCoordinator(notification.CoordinatorOptions{})
 			a.Notifications.Register(notification.NewDesktopProvider())
-			a.Notifications.Register(notification.NewShellProvider())
+			a.Notifications.Register(notification.NewShellProviderWithPolicy(a.shellNotificationAllowed))
 		}
 		if err := application.BindRemoteOperatorOperations(a.Operations, application.RemoteOperatorServices{
 			Activity:  a.Activity,
-			Processes: a.Tools.Processes, Notifications: a.Notifications,
+			Processes: a.Tools.Processes, Notifications: a.Notifications, NotificationConfig: a.Config,
 			OAuth: a.OAuth, OAuthFlows: a.OAuthFlows, Upstream: a.Tools.Upstream,
 		}); err != nil {
 			a.bootstrapErr = err

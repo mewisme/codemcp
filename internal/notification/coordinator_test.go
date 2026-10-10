@@ -461,6 +461,23 @@ func TestShellAndDesktopNotificationPoliciesAreIndependent(t *testing.T) {
 	}
 }
 
+func TestCoordinatorDoesNotReportSuppressedShellDeliveryAsSent(t *testing.T) {
+	coordinator := NewCoordinator(CoordinatorOptions{})
+	shellCalls := 0
+	shell := NewShellProviderWithPolicy(func(Message) bool { return false })
+	shell.goos, shell.wsl = "linux", false
+	shell.lookPath = func(string) (string, error) { return "/usr/bin/notify-send", nil }
+	shell.run = func(context.Context, string, ...string) error { shellCalls++; return nil }
+	coordinator.Register(shell)
+	if err := coordinator.Dispatch(t.Context(), Message{Kind: KindCompletionAccepted}, map[string]bool{ProviderShell: true}); err != nil {
+		t.Fatal(err)
+	}
+	coordinator.Stop()
+	if shellCalls != 0 || len(coordinator.Diagnostics()) != 0 {
+		t.Fatalf("suppressed shell: calls=%d diagnostics=%#v", shellCalls, coordinator.Diagnostics())
+	}
+}
+
 func TestEveryEnabledProviderReceivesCanonicalApprovalAttentionEvent(t *testing.T) {
 	manager := approval.NewManager("instance-parity")
 	desktop := &fakeProvider{name: ProviderDesktop, called: make(chan struct{}, 2)}

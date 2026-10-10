@@ -85,9 +85,12 @@ type RemoteOperatorServices struct {
 	Activity      *activity.Stream
 	Processes     *shellruntime.ProcessManager
 	Notifications *notification.Coordinator
-	OAuth         *mcpoauth.Store
-	OAuthFlows    *mcpoauth.FlowManager
-	Upstream      *upstream.Manager
+	// NotificationConfig is the live config store used by the notification bridges.
+	// When unavailable, notification.status falls back to persisted configuration.
+	NotificationConfig *config.RuntimeStore
+	OAuth              *mcpoauth.Store
+	OAuthFlows         *mcpoauth.FlowManager
+	Upstream           *upstream.Manager
 }
 
 type ActivityViewInput struct {
@@ -156,15 +159,24 @@ func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperato
 		}},
 		{capability.LogsPath, func(ctx context.Context, _ any) (any, error) { return LoadLogsInfoContext(ctx) }},
 		{capability.NetworkInterfacesList, func(context.Context, any) (any, error) { return mcpnetwork.Discover() }},
-		{capability.NotificationStatus, func(ctx context.Context, _ any) (any, error) {
-			cfg, err := config.Load()
-			if err != nil {
-				return notification.StatusSnapshot{}, err
-			}
+		{capability.NotificationStatus, func(_ context.Context, _ any) (any, error) {
 			if services.Notifications == nil {
 				return notification.StatusSnapshot{}, nil
 			}
-			return services.Notifications.Status(notificationEnabledMap(cfg)), nil
+			var cfg config.Config
+			if services.NotificationConfig != nil {
+				cfg = services.NotificationConfig.Snapshot()
+			} else {
+				var err error
+				cfg, err = config.Load()
+				if err != nil {
+					return notification.StatusSnapshot{}, err
+				}
+			}
+			enabled := notificationEnabledMap(cfg)
+			enabled[notification.ProviderDesktop] = cfg.Notifications.Approval.Enabled ||
+				cfg.Notifications.Completion.Enabled || cfg.Notifications.BackgroundJob.Enabled
+			return services.Notifications.Status(enabled), nil
 		}},
 		{capability.ProcessList, typedOperation[ProcessInput](capability.ProcessList, func(_ context.Context, input ProcessInput) (any, error) {
 			if services.Processes == nil {
