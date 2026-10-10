@@ -31,6 +31,10 @@ const SETUP_EXECUTE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const SETUP_VERIFY_TIMEOUT: Duration = Duration::from_secs(30);
 const WSL_LIST_TIMEOUT: Duration = Duration::from_secs(15);
 const WSL_DEV_INSPECT_TIMEOUT: Duration = Duration::from_secs(90);
+const DEFAULT_ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
+// A cold WSL development build can consume the full inspect budget twice:
+// once to inspect, then again to mint a fresh bootstrap ticket.
+const WSL_DEV_ATTACH_TIMEOUT: Duration = Duration::from_secs(195);
 const MAX_WSL_DISTRIBUTIONS: usize = 128;
 
 #[allow(dead_code)]
@@ -205,6 +209,10 @@ pub(crate) struct BootstrapMaterial {
 
 #[async_trait]
 pub(crate) trait RuntimeLauncher: Send + Sync {
+    fn attachment_timeout(&self, _locator: &RuntimeTargetLocator) -> Duration {
+        DEFAULT_ATTACH_TIMEOUT
+    }
+
     async fn discover(&self) -> Result<RuntimeDiscovery, RuntimeLauncherError>;
     async fn inspect(
         &self,
@@ -407,6 +415,17 @@ impl CommandRuntimeLauncher {
 
 #[async_trait]
 impl RuntimeLauncher for CommandRuntimeLauncher {
+    fn attachment_timeout(&self, locator: &RuntimeTargetLocator) -> Duration {
+        if self.wsl_dev.as_ref().is_some_and(|dev| {
+            locator.kind == RuntimeTargetKind::Wsl
+                && locator.distribution.as_deref() == Some(dev.distribution.as_str())
+        }) {
+            WSL_DEV_ATTACH_TIMEOUT
+        } else {
+            DEFAULT_ATTACH_TIMEOUT
+        }
+    }
+
     async fn discover(&self) -> Result<RuntimeDiscovery, RuntimeLauncherError> {
         let native_locator = RuntimeTargetLocator::native(self.platform.native_kind());
         let mut targets = Vec::new();
@@ -878,6 +897,37 @@ mod tests {
                 .push((program.to_owned(), args.to_vec()));
             Ok(CommandOutput { stdout: Vec::new() })
         }
+    }
+
+    #[test]
+    fn cold_wsl_development_bootstrap_gets_its_own_attachment_budget() {
+        let mut launcher = CommandRuntimeLauncher {
+            runner: Arc::new(RecordingRunner::default()),
+            platform: HostPlatform::Windows,
+            native_runtime_program: "cm.exe".to_owned(),
+            wsl_program: "wsl.exe".to_owned(),
+            wsl_runtime_program: "cm".to_owned(),
+            wsl_dev: None,
+        };
+        let wsl = RuntimeTargetLocator::wsl("Ubuntu-24.04");
+        assert_eq!(launcher.attachment_timeout(&wsl), DEFAULT_ATTACH_TIMEOUT);
+
+        launcher.wsl_dev = Some(WslDevRuntime {
+            distribution: "Ubuntu-24.04".to_owned(),
+            source_dir: "/home/mew/projects/mcp/chatgpt-mcp".to_owned(),
+        });
+        assert_eq!(launcher.attachment_timeout(&wsl), WSL_DEV_ATTACH_TIMEOUT);
+        assert!(WSL_DEV_ATTACH_TIMEOUT > WSL_DEV_INSPECT_TIMEOUT * 2);
+        assert_eq!(
+            launcher.attachment_timeout(&RuntimeTargetLocator::wsl("Other")),
+            DEFAULT_ATTACH_TIMEOUT
+        );
+        assert_eq!(
+            launcher.attachment_timeout(&RuntimeTargetLocator::native(
+                RuntimeTargetKind::NativeWindows
+            )),
+            DEFAULT_ATTACH_TIMEOUT
+        );
     }
 
     #[tokio::test]

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { toast } from "sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { ApprovalRequest } from "@/lib/api"
+import { focusDesktopForApproval } from "@/lib/desktop-approval-notification"
 import { listOperatorRequests, resolveOperatorRequest } from "./operator/client"
 import { DesktopApprovalAttention } from "./approval-attention"
 
@@ -12,7 +13,7 @@ vi.mock("./operator/client", () => ({
   resolveOperatorRequest: vi.fn(),
 }))
 vi.mock("@/lib/desktop-approval-notification", () => ({
-  notifyDesktopApproval: vi.fn().mockResolvedValue(true),
+  focusDesktopForApproval: vi.fn().mockResolvedValue(true),
 }))
 vi.mock("sonner", () => ({
   toast: { warning: vi.fn(), success: vi.fn() },
@@ -60,6 +61,7 @@ describe("DesktopApprovalAttention", () => {
   beforeEach(() => {
     vi.mocked(listOperatorRequests).mockReset()
     vi.mocked(resolveOperatorRequest).mockReset()
+    vi.mocked(focusDesktopForApproval).mockClear()
     vi.mocked(listOperatorRequests).mockResolvedValue([request])
     vi.mocked(resolveOperatorRequest).mockResolvedValue(undefined)
   })
@@ -85,6 +87,10 @@ describe("DesktopApprovalAttention", () => {
       runId: "run_a",
     })
     expect(onOpenChange).toHaveBeenCalledWith(true)
+    expect(focusDesktopForApproval).toHaveBeenCalledExactlyOnceWith(
+      "config_set",
+      "ws_test"
+    )
     expect(toast.warning).not.toHaveBeenCalled()
     expect(screen.getByRole("timer")).toHaveTextContent(/\d{2}:\d{2} remaining/)
     expect(screen.getByRole("tab", { name: "Request" })).toBeInTheDocument()
@@ -145,6 +151,41 @@ describe("DesktopApprovalAttention", () => {
     }
   })
 
+  it("focuses once per new approval instead of stealing focus on every poll", async () => {
+    vi.useFakeTimers()
+    try {
+      let requests = [request]
+      vi.mocked(listOperatorRequests).mockImplementation(async () => requests)
+      const { unmount } = renderAttention()
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(focusDesktopForApproval).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000)
+      })
+      expect(focusDesktopForApproval).toHaveBeenCalledTimes(1)
+
+      requests = [
+        request,
+        { ...request, id: "req_new", target_tool: "run_command" },
+      ]
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500)
+      })
+      expect(focusDesktopForApproval).toHaveBeenLastCalledWith(
+        "run_command",
+        "ws_test"
+      )
+      expect(focusDesktopForApproval).toHaveBeenCalledTimes(2)
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("does not replace an intentionally dismissed approval dialog with a redundant toast", async () => {
     const user = userEvent.setup()
     const { onOpenChange } = renderAttention()
@@ -154,6 +195,7 @@ describe("DesktopApprovalAttention", () => {
     await user.click(screen.getByRole("button", { name: "Close" }))
     await waitFor(() => expect(onOpenChange).toHaveBeenLastCalledWith(false))
     expect(toast.warning).not.toHaveBeenCalled()
+    expect(focusDesktopForApproval).toHaveBeenCalledTimes(1)
   })
 
   it("counts down and blocks approval and denial after expiry", async () => {

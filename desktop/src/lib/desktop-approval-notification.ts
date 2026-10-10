@@ -10,3 +10,15 @@ export async function notifyDesktopApproval(tool: string, workspace: string) {
     return false
   }
 }
+
+/** Reveal, restore, and focus Desktop for each newly discovered approval. */
+export async function focusDesktopForApproval(tool: string, workspace: string) {
+  if (!isTauri()) return false
+  try {
+    await invoke("desktop_show")
+    return true
+  } catch {
+    // Keep an OS-level attention signal if the window cannot be activated.
+    return notifyDesktopApproval(tool, workspace)
+  }
+}

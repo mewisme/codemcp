@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import type {
   RuntimeSwitchResult,
@@ -65,6 +65,33 @@ describe("Desktop runtime shell", () => {
 
     await waitFor(() => expect(result.current.phase).toBe("connected"))
     expect(fixture.activateCalls).toEqual(["target_aaaaaaaaaaaaaaaa"])
+  })
+
+  it("rediscovers automatically when initial native target discovery fails", async () => {
+    const fixture = clientFixture()
+    let attempts = 0
+    fixture.client.targets = async () => {
+      attempts++
+      if (attempts === 1) throw new Error("transient WSL discovery failure")
+      return snapshot("connected")
+    }
+
+    vi.useFakeTimers()
+    const { result, unmount } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(result.current.phase).toBe("disconnected")
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000)
+      })
+      expect(result.current.phase).toBe("connected")
+      expect(attempts).toBe(2)
+    } finally {
+      unmount()
+      vi.useRealTimers()
+    }
   })
 
   it("retries attachment instead of only rediscovering a lost connection", async () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import type { DesktopSetupClient } from "./setup/client"
 import {
@@ -20,9 +20,14 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
   const [discovering, setDiscovering] = useState(true)
   const [switching, setSwitching] = useState(false)
   const [error, setError] = useState("")
+  const refreshing = useRef(false)
 
   const refresh = useCallback(
     async (reconnect = true) => {
+      // Native WSL inspection can take much longer than a UI tick. Do not
+      // queue overlapping discovery/attachment attempts against the host.
+      if (refreshing.current) return null
+      refreshing.current = true
       setError("")
       try {
         const next = await client.targets()
@@ -57,6 +62,7 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
         return null
       } finally {
         setDiscovering(false)
+        refreshing.current = false
       }
     },
     [client]
@@ -69,6 +75,21 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
       void refresh()
     })
   }, [refresh])
+
+  // The native protocol retries a dropped active session, but it cannot
+  // repair a failed initial discovery in the React inventory. Retry only
+  // when the inventory is unavailable or a saved target is disconnected.
+  const needsDiscoveryRecovery =
+    !snapshot ||
+    snapshot.targets.length === 0 ||
+    ((snapshot.active_target_id || snapshot.selected?.target_id) &&
+      (snapshot.connection.phase === "disconnected" ||
+        snapshot.connection.phase === "closed"))
+  useEffect(() => {
+    if (!needsDiscoveryRecovery) return
+    const interval = window.setInterval(() => void refresh(), 30_000)
+    return () => window.clearInterval(interval)
+  }, [needsDiscoveryRecovery, refresh])
 
   // The Go target inventory is expensive to rediscover (especially through
   // WSL go-run development). The Rust connection snapshot is cheap and tracks

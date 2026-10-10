@@ -12,7 +12,7 @@ use tauri::AppHandle;
 use tokio::{
     sync::{Mutex, RwLock},
     task::JoinHandle,
-    time::{sleep, timeout},
+    time::{sleep, timeout, Instant},
 };
 
 use crate::native::notification::NotificationCallbacks;
@@ -38,9 +38,10 @@ use super::{
     persistence::{LauncherOnboardingState, LauncherPreferencesStore},
 };
 
-const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
 const START_READY_TIMEOUT: Duration = Duration::from_secs(20);
 const TARGET_RETRY_INTERVAL: Duration = Duration::from_millis(250);
+const STUCK_RECONNECT_ATTEMPTS: u32 = 12;
+const SESSION_RECOVERY_COOLDOWN: Duration = Duration::from_secs(60);
 
 struct PublishableConnectionObserver {
     local: ConnectionStateStore,
@@ -148,6 +149,7 @@ pub struct RuntimeTargetManager {
     catalog: RwLock<HashMap<String, (RuntimeTargetLocator, RuntimeTarget)>>,
     active: Mutex<Option<ActiveRuntime>>,
     switch_lock: Mutex<()>,
+    last_session_recovery: Mutex<Option<Instant>>,
     workspace_selection: RwLock<Option<String>>,
     switch_generation: AtomicU64,
 }
@@ -327,6 +329,7 @@ impl RuntimeTargetManager {
             catalog: RwLock::new(HashMap::new()),
             active: Mutex::new(None),
             switch_lock: Mutex::new(()),
+            last_session_recovery: Mutex::new(None),
             workspace_selection: RwLock::new(None),
             switch_generation: AtomicU64::new(0),
         })
@@ -405,16 +408,26 @@ impl RuntimeTargetManager {
         if target.target_id != target_id || target.state != RuntimeTargetState::Ready {
             return;
         }
-        // The protocol client already retries a dropped control channel.
-        // Do not replace that in-flight session on every startup retry tick.
-        // A new run incarnation or a finished client must still be reattached.
-        {
+        // The protocol client handles transient reconnects. After sustained
+        // failures, replace its session transactionally without discarding
+        // the existing client until a candidate successfully attaches.
+        let recycle_stuck_session = {
             let active = self.active.lock().await;
-            if active.as_ref().is_some_and(|active| {
-                !active.task.is_finished() && same_runtime_incarnation(&active.target, &target)
-            }) {
-                return;
+            active.as_ref().and_then(|active| {
+                (!active.task.is_finished() && same_runtime_incarnation(&active.target, &target))
+                    .then(|| needs_session_recovery(&active.observer.snapshot()))
+            })
+        };
+        match recycle_stuck_session {
+            Some(false) => return,
+            Some(true) => {
+                let mut last_attempt = self.last_session_recovery.lock().await;
+                if last_attempt.is_some_and(|last| last.elapsed() < SESSION_RECOVERY_COOLDOWN) {
+                    return;
+                }
+                *last_attempt = Some(Instant::now());
             }
+            None => {}
         }
         if self.connected_target_result(&target).await.is_some() {
             return;
@@ -800,7 +813,12 @@ impl RuntimeTargetManager {
         let task = tokio::spawn(candidate_client.clone().run());
 
         let candidate_result = async {
-            let connection = wait_for_candidate(&candidate_observer, &inspected).await?;
+            let connection = wait_for_candidate(
+                &candidate_observer,
+                &inspected,
+                self.launcher.attachment_timeout(&locator),
+            )
+            .await?;
             let response = candidate_client
                 .request(
                     "desktop.target.prepare",
@@ -889,6 +907,7 @@ impl RuntimeTargetManager {
             old.client.close().await;
             old.task.abort();
         }
+        *self.last_session_recovery.lock().await = None;
 
         let target = RuntimeTargetView::from_target(
             &destination,
@@ -909,6 +928,16 @@ fn same_runtime_incarnation(current: &RuntimeTarget, inspected: &RuntimeTarget) 
     current.target_id == inspected.target_id
         && current.runtime_id == inspected.runtime_id
         && current.run_id == inspected.run_id
+}
+
+fn needs_session_recovery(connection: &ConnectionSnapshot) -> bool {
+    match connection.phase {
+        ConnectionPhase::Disconnected | ConnectionPhase::Closed => true,
+        ConnectionPhase::Reconnecting | ConnectionPhase::Degraded => {
+            connection.reconnect_attempt >= STUCK_RECONNECT_ATTEMPTS
+        }
+        ConnectionPhase::Connected | ConnectionPhase::Connecting => false,
+    }
 }
 
 fn matches_active_target(
@@ -979,8 +1008,9 @@ fn validate_operation_name(operation: &str) -> Result<(), String> {
 async fn wait_for_candidate(
     observer: &PublishableConnectionObserver,
     inspected: &RuntimeTarget,
+    attach_timeout: Duration,
 ) -> Result<ConnectionSnapshot, String> {
-    timeout(ATTACH_TIMEOUT, async {
+    timeout(attach_timeout, async {
         loop {
             let snapshot = observer.snapshot();
             if snapshot.phase == ConnectionPhase::Connected {
@@ -1155,6 +1185,20 @@ mod tests {
         disconnected.phase = ConnectionPhase::Disconnected;
         assert!(same_runtime_incarnation(&current, &current));
         assert!(!matches_active_target(&current, &disconnected, &current));
+    }
+
+    #[test]
+    fn stalled_reconnects_are_recycled_only_after_a_bounded_retry_window() {
+        let mut connection = ConnectionSnapshot::default();
+        connection.phase = ConnectionPhase::Reconnecting;
+        connection.reconnect_attempt = STUCK_RECONNECT_ATTEMPTS - 1;
+        assert!(!needs_session_recovery(&connection));
+        connection.reconnect_attempt = STUCK_RECONNECT_ATTEMPTS;
+        assert!(needs_session_recovery(&connection));
+        connection.phase = ConnectionPhase::Connected;
+        assert!(!needs_session_recovery(&connection));
+        connection.phase = ConnectionPhase::Disconnected;
+        assert!(needs_session_recovery(&connection));
     }
 
     #[test]

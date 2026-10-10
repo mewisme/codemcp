@@ -140,6 +140,9 @@ impl TauriChildWebviewAdapter {
         let builder = WebviewBuilder::new(label, WebviewUrl::App(path.into()))
             .data_directory(self.profile_root.clone())
             .enable_clipboard_access()
+            // Do not replace WebView2's OLE drop target: the probe must receive
+            // the same native HTML5 drag/drop events as a browser tab.
+            .disable_drag_drop_handler()
             .focused(false);
 
         self.window.add_child(
@@ -329,6 +332,11 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
             )
             .data_directory(self.profile_root.clone())
             .enable_clipboard_access()
+            // Tauri's default Windows file-drop handler replaces WebView2's
+            // native handler and consumes HTML5 dragenter/dragover/drop.
+            // ChatGPT (primary and agents) must receive the original browser
+            // DataTransfer/File objects, not host-generated Tauri events.
+            .disable_drag_drop_handler()
             .focused(false)
             // Only the primary ChatGPT surface can reveal the Desktop wallpaper.
             // Managed agents and temporary profile cleanup surfaces remain opaque.

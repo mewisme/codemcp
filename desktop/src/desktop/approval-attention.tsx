@@ -8,7 +8,7 @@ import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { ResponsiveDialog } from "@/components/display/responsive-dialog"
 import { JsonViewer } from "@/components/display/json-viewer"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
-import { notifyDesktopApproval } from "@/lib/desktop-approval-notification"
+import { focusDesktopForApproval } from "@/lib/desktop-approval-notification"
 import type { ApprovalRequest } from "@/lib/api"
 import { listOperatorRequests, resolveOperatorRequest } from "./operator/client"
 
@@ -79,7 +79,7 @@ export function DesktopApprovalAttention({
           // On reconnect, pending approvals also require attention: a request
           // may have arrived while this Desktop client was unavailable.
           const first = fresh[0]
-          void notifyDesktopApproval(
+          void focusDesktopForApproval(
             first.target_tool || "Tool",
             first.workspace_id || "Workspace"
           )

@@ -342,8 +342,15 @@ pub fn desktop_quit(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn desktop_show(app: AppHandle) {
-    show_main(&app);
+pub fn desktop_show(app: AppHandle) -> Result<(), String> {
+    let window = app
+        .get_window(MAIN_WINDOW_LABEL)
+        .ok_or("Desktop main window is unavailable")?;
+    window.show().map_err(|error| error.to_string())?;
+    window.unminimize().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())?;
+    super::overlay::geometry::request(&app);
+    Ok(())
 }
 
 #[tauri::command]

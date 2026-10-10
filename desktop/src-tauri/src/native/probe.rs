@@ -19,6 +19,9 @@ const AUTOCLOSE_FLAG: &str = "CODEMCP_DESKTOP_WEBVIEW_SPIKE_AUTOCLOSE";
 const RESULT_PATH: &str = "CODEMCP_DESKTOP_WEBVIEW_SPIKE_RESULT";
 const INPUT_WAIT_MS: &str = "CODEMCP_DESKTOP_WEBVIEW_SPIKE_INPUT_WAIT_MS";
 const EXTERNAL_INPUT_FLAG: &str = "CODEMCP_DESKTOP_WEBVIEW_SPIKE_EXTERNAL_INPUT";
+// Requires a real file dragged from the OS into the visible probe drop zone.
+// DevTools Input.dispatchDragEvent cannot validate the native OLE drop target.
+const DRAG_DROP_INPUT_FLAG: &str = "CODEMCP_DESKTOP_WEBVIEW_SPIKE_DRAG_DROP_INPUT";
 
 #[derive(Debug, Serialize)]
 struct ProbeReport {
@@ -31,6 +34,7 @@ struct ProbeReport {
     keyboard_round_trip: bool,
     ime_composition_round_trip: bool,
     clipboard_round_trip: bool,
+    drag_drop_round_trip: bool,
     shared_persistent_storage: bool,
     profile_persisted_from_prior_run: bool,
     shared_session_cookie: bool,
@@ -241,6 +245,7 @@ fn run(adapter: &TauriChildWebviewAdapter) -> SurfaceResult<ProbeReport> {
     thread::sleep(Duration::from_millis(120));
 
     let external_input_expected = env::var_os(EXTERNAL_INPUT_FLAG).is_some();
+    let drag_drop_input_expected = env::var_os(DRAG_DROP_INPUT_FLAG).is_some();
     if external_input_expected {
         exercise_keyboard_and_clipboard(adapter)?;
         thread::sleep(Duration::from_millis(120));
@@ -249,14 +254,17 @@ fn run(adapter: &TauriChildWebviewAdapter) -> SurfaceResult<ProbeReport> {
     if let Some(wait_ms) = env::var(INPUT_WAIT_MS)
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
+        .or_else(|| drag_drop_input_expected.then_some(15_000))
     {
         let iterations = (wait_ms.min(15_000) / 200).max(1);
         for _ in 0..iterations {
-            adapter.focus(PRIMARY_SURFACE)?;
-            let _ = adapter.evaluate(
-                PRIMARY_SURFACE,
-                "document.querySelector('[data-probe-input]')?.focus()",
-            )?;
+            if !drag_drop_input_expected {
+                adapter.focus(PRIMARY_SURFACE)?;
+                let _ = adapter.evaluate(
+                    PRIMARY_SURFACE,
+                    "document.querySelector('[data-probe-input]')?.focus()",
+                )?;
+            }
             thread::sleep(Duration::from_millis(200));
         }
     }
@@ -282,6 +290,7 @@ fn run(adapter: &TauriChildWebviewAdapter) -> SurfaceResult<ProbeReport> {
             .and_then(Value::as_u64)
             .unwrap_or_default()
             > 0;
+    let drag_drop_round_trip = browser_file_drop_received(&input_value);
     let ime_composition_round_trip = input_value
         .get("compositionEvents")
         .and_then(Value::as_u64)
@@ -317,6 +326,7 @@ fn run(adapter: &TauriChildWebviewAdapter) -> SurfaceResult<ProbeReport> {
         evaluation_round_trip,
         react_shell_coexists,
         !external_input_expected || (keyboard_round_trip && clipboard_round_trip),
+        !drag_drop_input_expected || drag_drop_round_trip,
     ]
     .into_iter()
     .all(|passed| passed);
@@ -331,6 +341,7 @@ fn run(adapter: &TauriChildWebviewAdapter) -> SurfaceResult<ProbeReport> {
         keyboard_round_trip,
         ime_composition_round_trip,
         clipboard_round_trip,
+        drag_drop_round_trip,
         shared_persistent_storage,
         profile_persisted_from_prior_run,
         shared_session_cookie,
@@ -352,6 +363,54 @@ fn run(adapter: &TauriChildWebviewAdapter) -> SurfaceResult<ProbeReport> {
             ime_protocol_result,
         },
     })
+}
+
+fn browser_file_drop_received(snapshot: &Value) -> bool {
+    [
+        "dragEnterEvents",
+        "dragOverEvents",
+        "dropEvents",
+        "droppedFiles",
+    ]
+    .into_iter()
+    .all(|key| {
+        snapshot
+            .get(key)
+            .and_then(Value::as_u64)
+            .unwrap_or_default()
+            > 0
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_drop_requires_browser_drag_sequence_and_file_payload() {
+        assert!(browser_file_drop_received(&serde_json::json!({
+            "dragEnterEvents": 1,
+            "dragOverEvents": 3,
+            "dropEvents": 1,
+            "droppedFiles": 2
+        })));
+        for missing in [
+            "dragEnterEvents",
+            "dragOverEvents",
+            "dropEvents",
+            "droppedFiles",
+        ] {
+            let mut snapshot = serde_json::json!({
+                "dragEnterEvents": 1,
+                "dragOverEvents": 1,
+                "dropEvents": 1,
+                "droppedFiles": 1
+            });
+            snapshot[missing] = serde_json::json!(0);
+            assert!(!browser_file_drop_received(&snapshot), "missing {missing}");
+        }
+        assert!(!browser_file_drop_received(&serde_json::Value::Null));
+    }
 }
 
 fn exercise_keyboard_and_clipboard(adapter: &TauriChildWebviewAdapter) -> SurfaceResult<()> {
