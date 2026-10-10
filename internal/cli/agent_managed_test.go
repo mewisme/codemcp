@@ -12,6 +12,7 @@ import (
 	managedagent "go.mewis.me/codemcp/internal/agent"
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/configformat"
+	"go.mewis.me/codemcp/internal/instructioncontext"
 	"go.mewis.me/codemcp/internal/tools"
 )
 
@@ -20,13 +21,16 @@ type cliManagedAgentHandle struct {
 	phase managedagent.BackendPhase
 }
 
-type cliManagedAgentBackend struct{}
+type cliManagedAgentBackend struct{ prompts chan<- string }
 
 func (cliManagedAgentBackend) ID() managedagent.BackendID { return "cli-agent-test" }
 func (cliManagedAgentBackend) Ready(context.Context) (managedagent.Readiness, error) {
 	return managedagent.Readiness{Available: true, Capacity: managedagent.Capacity{MaxParallel: 5}}, nil
 }
-func (cliManagedAgentBackend) Spawn(context.Context, managedagent.BackendSpawnRequest) (managedagent.Handle, error) {
+func (b cliManagedAgentBackend) Spawn(_ context.Context, request managedagent.BackendSpawnRequest) (managedagent.Handle, error) {
+	if b.prompts != nil {
+		b.prompts <- request.Prompt
+	}
 	return &cliManagedAgentHandle{phase: managedagent.BackendPhaseIdle}, nil
 }
 func (cliManagedAgentBackend) Send(_ context.Context, raw managedagent.Handle, _ managedagent.Message) error {
@@ -56,7 +60,8 @@ func TestManagedAgentCLIControlsCanonicalRuntimeManager(t *testing.T) {
 
 	toolRuntime := tools.NewRuntime()
 	defer toolRuntime.CompletionHooks.Stop()
-	if err := toolRuntime.Agents.RegisterBackend(cliManagedAgentBackend{}); err != nil {
+	promptSink := make(chan string, 8)
+	if err := toolRuntime.Agents.RegisterBackend(cliManagedAgentBackend{prompts: promptSink}); err != nil {
 		t.Fatal(err)
 	}
 	workspace, err := toolRuntime.Workspaces.Register(t.TempDir())
@@ -121,6 +126,44 @@ func TestManagedAgentCLIControlsCanonicalRuntimeManager(t *testing.T) {
 	var spawned managedagent.Snapshot
 	if err := json.Unmarshal([]byte(strings.TrimSpace(spawnJSON)), &spawned); err != nil || spawned.ID == "" || spawned.WorkspaceID != workspace.ID {
 		t.Fatalf("agent spawn=%q value=%#v err=%v", spawnJSON, spawned, err)
+	}
+	store := instructioncontext.NewPromptStore(workspace.Path)
+	if _, err := store.Save(instructioncontext.PromptScopeWorkspace, instructioncontext.PromptDefinition{
+		Version: 1, Name: "review", Arguments: []instructioncontext.PromptArgument{{Name: "topic", Required: true}},
+		Messages: []instructioncontext.PromptMessage{{Role: "user", Content: instructioncontext.PromptTextContent{Type: "text", Text: "Review {{topic}}"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	promptJSON := executeRequestCommand(t, root, []string{"prompt", "run", "review", "--workspace", workspace.ID, "--backend", "cli-agent-test", "--arg", "topic=changes", "--json"})
+	var promptAgent managedagent.Snapshot
+	if err := json.Unmarshal([]byte(strings.TrimSpace(promptJSON)), &promptAgent); err != nil || promptAgent.ID == "" || promptAgent.WorkspaceID != workspace.ID {
+		t.Fatalf("prompt run=%q snapshot=%#v err=%v", promptJSON, promptAgent, err)
+	}
+	gotPrompt := ""
+	for len(promptSink) > 0 {
+		gotPrompt = <-promptSink
+	}
+	if gotPrompt != "Review changes" {
+		t.Fatalf("managed agent did not receive rendered Prompt: %q", gotPrompt)
+	}
+	for _, flags := range [][]string{
+		{"prompt", "run", "review", "--workspace", workspace.ID, "--backend", "cli-agent-test"},
+		{"prompt", "run", "review", "--workspace", workspace.ID, "--arg", "topic=x", "--arg", "topic=y"},
+	} {
+		if output, err := executeRequestCommandError(root, flags); err == nil {
+			t.Fatalf("invalid prompt run was accepted: %q", output)
+		}
+	}
+	if _, err := store.Save(instructioncontext.PromptScopeWorkspace, instructioncontext.PromptDefinition{
+		Version: 1, Name: "conversation", Messages: []instructioncontext.PromptMessage{
+			{Role: "user", Content: instructioncontext.PromptTextContent{Type: "text", Text: "Question"}},
+			{Role: "assistant", Content: instructioncontext.PromptTextContent{Type: "text", Text: "Answer"}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := executeRequestCommandError(root, []string{"prompt", "run", "conversation", "--workspace", workspace.ID, "--backend", "cli-agent-test"}); err == nil || !strings.Contains(err.Error(), "exactly one user") {
+		t.Fatalf("multi-message Prompt must not be flattened: output=%q err=%v", output, err)
 	}
 	waitJSON := executeRequestCommand(t, root, []string{"agent", "wait", string(spawned.ID), "--timeout", "10ms", "--json"})
 	var waited managedagent.Snapshot

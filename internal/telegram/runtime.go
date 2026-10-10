@@ -95,6 +95,7 @@ type Runtime struct {
 	health               Health
 	fingerprint          string
 	api                  API
+	botUsername          string
 	cancel               context.CancelFunc
 	done                 chan struct{}
 	handler              Handler
@@ -301,6 +302,7 @@ func (runtime *Runtime) reconcile(ctx context.Context, cfg config.TelegramConfig
 	runtime.setupMode = setupMode
 	runtime.generation++
 	runtime.api = api
+	runtime.botUsername = botUser.Username
 	runtime.cancel = cancel
 	runtime.done = done
 	runtime.fingerprint = fingerprint
@@ -754,6 +756,7 @@ func (runtime *Runtime) Stop() {
 	runtime.cancel = nil
 	runtime.done = nil
 	runtime.api = nil
+	runtime.botUsername = ""
 	runtime.fingerprint = ""
 	runtime.health.Running = false
 	runtime.health.PollingHealthy = false

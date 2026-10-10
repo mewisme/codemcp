@@ -18,6 +18,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   RefreshCw,
+  TerminalSquare,
   Square,
   Sparkles,
   X,
@@ -64,6 +65,8 @@ import {
   setDesktopSurfaceColorScheme,
   setDesktopSurfaceCanvasWallpaper,
   setDesktopSurfaceCanvasEffect,
+  setDesktopSurfaceSlashPrompts,
+  takeDesktopSurfaceSlashPrompt,
   type DesktopOpenAIState,
   type DesktopChatGPTStatus,
 } from "./native"
@@ -75,6 +78,8 @@ import {
 } from "./openai-projection"
 import type { DesktopShellPhase } from "./runtime-shell"
 import { DesktopPageHeaderActions } from "./page-header-actions"
+import { DesktopPromptLauncher } from "./prompt-launcher"
+import type { ScopedPrompt } from "@/lib/api"
 import { useStatusToast } from "./use-status-toast"
 
 // Closing a tab only dismisses presentation history. Transitional states
@@ -381,11 +386,13 @@ function TargetOpenAIWorkspace({
     status: "pending" | "applied" | "retrying"
   }>({ key: "", status: "pending" })
   const [detailsOpen, setDetailsOpen] = useState(false)
+  const [promptLauncherOpen, setPromptLauncherOpen] = useState(false)
+  const [requestedPromptName, setRequestedPromptName] = useState("")
   const [tabMenuOpen, setTabMenuOpen] = useState(false)
   // Native WebView2 children are composited above HTML portals. While a menu
   // overlaps their bounds, suspend the surface instead of rendering the menu
   // behind an opaque child window. Reactivate it when the menu closes.
-  const menuOccluded = detailsOpen || tabMenuOpen
+  const menuOccluded = detailsOpen || tabMenuOpen || promptLauncherOpen
   const [resizePhase, setResizePhase] = useState<
     "idle" | "dragging" | "settling"
   >("idle")
@@ -562,6 +569,108 @@ function TargetOpenAIWorkspace({
     hidden.includes(agent.id)
   ).length
   const primaryId = primary?.surface_id
+
+  // The page does not receive mutation APIs. Desktop supplies an exact Prompt
+  // allowlist, and only the native primary surface may capture those tokens.
+  useEffect(() => {
+    if (!connected || !primaryId || !data?.synchronized || !data.run_id) return
+    let cancelled = false
+    async function armSlashPrompts() {
+      if (!primaryId || cancelled) return
+      try {
+        const workspaces = await invokeDesktopRuntimeOperation<
+          { id: string }[]
+        >(
+          "workspace.list",
+          {},
+          false,
+          targetId,
+          data?.connection_generation,
+          data?.run_id
+        )
+        if (!Array.isArray(workspaces) || workspaces.length > 16) return
+        const scoped = await Promise.all(
+          workspaces.map((workspace) =>
+            invokeDesktopRuntimeOperation<ScopedPrompt[]>(
+              "prompt.list",
+              { workspace_id: workspace.id },
+              false,
+              targetId,
+              data?.connection_generation,
+              data?.run_id
+            )
+          )
+        )
+        if (cancelled) return
+        const reserved = new Set([
+          "plan",
+          "create-plan",
+          "skill",
+          "create-skill",
+          "rule",
+          "create-rule",
+          "fanout",
+        ])
+        const names = Array.from(
+          new Set(
+            scoped.flatMap((list) =>
+              Array.isArray(list)
+                ? list.map((item) => item.definition.name)
+                : []
+            )
+          )
+        ).filter(
+          (name) =>
+            !reserved.has(name) && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)
+        )
+        if (names.length > 128) return
+        await setDesktopSurfaceSlashPrompts(primaryId, names)
+      } catch {
+        // Native WebView or runtime may be restarting. Never block the normal
+        // ChatGPT composer when the optional Prompt bridge is unavailable.
+      }
+    }
+    void armSlashPrompts()
+    const interval = window.setInterval(() => void armSlashPrompts(), 30000)
+    return () => {
+      cancelled = true
+      window.clearInterval(interval)
+      void setDesktopSurfaceSlashPrompts(primaryId, []).catch(() => {})
+    }
+  }, [
+    connected,
+    primaryId,
+    data?.synchronized,
+    data?.run_id,
+    data?.connection_generation,
+    targetId,
+  ])
+
+  useEffect(() => {
+    if (!connected || !primaryId || promptLauncherOpen || !data?.synchronized)
+      return
+    let cancelled = false
+    let pending = false
+    const interval = window.setInterval(async () => {
+      if (cancelled || pending) return
+      pending = true
+      try {
+        const name = await takeDesktopSurfaceSlashPrompt(primaryId)
+        if (!cancelled && name && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)) {
+          setRequestedPromptName(name)
+          setPromptLauncherOpen(true)
+        }
+      } catch {
+        // No user-visible error: this is an optional native bridge.
+      } finally {
+        pending = false
+      }
+    }, 850)
+    return () => {
+      cancelled = true
+      window.clearInterval(interval)
+    }
+  }, [connected, primaryId, promptLauncherOpen, data?.synchronized])
   // All acquired agent surfaces receive theme updates, including tabs that
   // are hidden, collapsed, or not currently selected in the fanout.
   const agentSurfaceKey = Array.from(
@@ -931,6 +1040,17 @@ function TargetOpenAIWorkspace({
       className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
     >
       <DesktopPageHeaderActions>
+        {connected && (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label="Run slash Prompt"
+            onClick={() => setPromptLauncherOpen(true)}
+          >
+            <TerminalSquare />
+            <span className="hidden md:inline">Prompts</span>
+          </Button>
+        )}
         {connected &&
           chatGPTStatus?.desktop_host_available &&
           chatGPTStatus.enabled &&
@@ -1091,6 +1211,20 @@ function TargetOpenAIWorkspace({
           </DropdownMenuContent>
         </DropdownMenu>
       </DesktopPageHeaderActions>
+
+      <DesktopPromptLauncher
+        key={requestedPromptName || "manual"}
+        open={promptLauncherOpen && connected}
+        onOpenChange={(next) => {
+          setPromptLauncherOpen(next)
+          if (!next) setRequestedPromptName("")
+        }}
+        targetId={targetId}
+        initialName={requestedPromptName || undefined}
+        generation={data?.connection_generation}
+        runId={data?.run_id}
+        onStarted={refresh}
+      />
 
       <div className="flex min-h-0 flex-1 flex-col">
         {fanoutVisible ? (

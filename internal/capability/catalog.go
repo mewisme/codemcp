@@ -214,7 +214,7 @@ func buildSpecs() []Spec {
 		operatorQuery(CompletionDoctor, "agent completion doctor"),
 		operatorQuery(CompletionList, "agent completion list"),
 		operatorQuery(CompletionView, "agent completion view"),
-		operatorMutation(ManagedAgentSpawn, "agent spawn", RiskState, false),
+		operatorMutation(ManagedAgentSpawn, "agent spawn", RiskState, false, "prompt run"),
 		operatorQuery(ManagedAgentList, "agent list", "agent ls"),
 		operatorQuery(ManagedAgentGet, "agent get"),
 		operatorQuery(ManagedAgentWait, "agent wait"),

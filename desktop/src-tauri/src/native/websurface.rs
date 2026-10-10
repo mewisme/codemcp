@@ -72,6 +72,7 @@ const PROFILE_LOGIN_VERIFY_CALLBACK: &str = "profile.login.verify";
 const PROFILE_LOGOUT_CALLBACK: &str = "profile.logout";
 const PRIMARY_HOME_URL: &str = "https://chatgpt.com/";
 const APPEARANCE_BOOTSTRAP: &str = include_str!("canvas_appearance.js");
+const SLASH_PROMPT_BOOTSTRAP: &str = include_str!("slash_prompt_bridge.js");
 
 pub type SurfaceResult<T> = Result<T, Box<dyn Error>>;
 
@@ -388,7 +389,9 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
             .on_new_window(|_, _| NewWindowResponse::Deny)
             .on_download(|_, _| false);
             let builder = if primary {
-                builder.initialization_script(APPEARANCE_BOOTSTRAP)
+                builder
+                    .initialization_script(APPEARANCE_BOOTSTRAP)
+                    .initialization_script(SLASH_PROMPT_BOOTSTRAP)
             } else {
                 builder
             };
@@ -1642,6 +1645,80 @@ impl DesktopSurfaceHost {
             ));
         }
         Ok(())
+    }
+
+    /// Configure exact Prompt names on the primary ChatGPT WebView only.
+    /// Third-party page JS never receives access to Go operations or Tauri IPC.
+    pub fn set_local_slash_prompt_names(
+        &self,
+        runtime_id: &str,
+        surface_id: &str,
+        names: Vec<String>,
+    ) -> Result<(), ProtocolError> {
+        if !self.is_primary_surface(runtime_id, surface_id)
+            || names.len() > 128
+            || names.iter().any(|name| {
+                name.is_empty()
+                    || name.len() > 72
+                    || !name.bytes().enumerate().all(|(index, value)| {
+                        value.is_ascii_alphanumeric()
+                            || (index > 0 && matches!(value, b'.' | b'_' | b'-'))
+                    })
+            })
+        {
+            return Err(callback_error(
+                ErrorCode::InvalidArgument,
+                "invalid primary slash Prompt names",
+                false,
+            ));
+        }
+        let label = self.surface_label(runtime_id, surface_id)?;
+        let encoded = serde_json::to_string(&names).map_err(|_| {
+            callback_error(ErrorCode::InvalidArgument, "invalid Prompt names", false)
+        })?;
+        let script = format!(
+            "(() => {{ if (location.origin !== 'https://chatgpt.com') return false; if (!window.__codemcpSlashPromptBridge) {{ {} }} return window.__codemcpSlashPromptBridge?.configure({}) === true; }})()",
+            SLASH_PROMPT_BOOTSTRAP, encoded
+        );
+        let result = self.adapter.evaluate(&label, &script).map_err(|error| {
+            native_callback_error("configure primary slash Prompts", error, true)
+        })?;
+        if result != "true" {
+            return Err(callback_error(
+                ErrorCode::Unavailable,
+                "primary Prompt composer is not ready",
+                true,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Drain a single submitted Prompt name without reading or sending any
+    /// non-Prompt ChatGPT text, conversation content, or browser credentials.
+    pub fn take_local_slash_prompt(
+        &self,
+        runtime_id: &str,
+        surface_id: &str,
+    ) -> Result<Option<String>, ProtocolError> {
+        if !self.is_primary_surface(runtime_id, surface_id) {
+            return Err(callback_error(
+                ErrorCode::InvalidArgument,
+                "not a primary ChatGPT surface",
+                false,
+            ));
+        }
+        let label = self.surface_label(runtime_id, surface_id)?;
+        let result = self.adapter.evaluate(&label,
+            "(() => location.origin === 'https://chatgpt.com' ? window.__codemcpSlashPromptBridge?.take() ?? null : null)()"
+        ).map_err(|error| native_callback_error("receive primary slash Prompt", error, true))?;
+        let value: Option<String> = serde_json::from_str(&result).map_err(|_| {
+            callback_error(
+                ErrorCode::Internal,
+                "invalid primary slash Prompt response",
+                false,
+            )
+        })?;
+        Ok(value.filter(|name| !name.is_empty() && name.len() <= 72))
     }
 
     pub fn set_local_bounds(

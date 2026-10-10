@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	managedagent "go.mewis.me/codemcp/internal/agent"
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/instructioncontext"
@@ -25,7 +27,54 @@ func promptServiceForCommand(cmd *cobra.Command) *application.PromptService {
 
 func promptCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "prompt", Short: "Manage global and workspace Prompts"}
-	cmd.AddCommand(promptListCommand(), promptGetCommand(), promptWriteCommand("create"), promptWriteCommand("update"), promptDeleteCommand())
+	cmd.AddCommand(promptListCommand(), promptGetCommand(), promptRunCommand(), promptWriteCommand("create"), promptWriteCommand("update"), promptDeleteCommand())
+	return cmd
+}
+
+// promptRunCommand executes a saved single-user-message Prompt in a managed
+// agent. Multi-message Prompt conversations cannot be represented faithfully
+// by the managed-agent spawn contract and must not be silently flattened.
+func promptRunCommand() *cobra.Command {
+	var workspaceID, backend, model string
+	var rawArguments []string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use: "run <name>", Short: "Run a saved Prompt in a managed agent", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(workspaceID) == "" {
+				return errors.New("workspace is required; provide --workspace <id>")
+			}
+			arguments := map[string]string{}
+			for _, raw := range rawArguments {
+				name, value, ok := strings.Cut(raw, "=")
+				if !ok || strings.TrimSpace(name) == "" {
+					return errors.New("--arg requires name=value")
+				}
+				if _, duplicate := arguments[name]; duplicate {
+					return fmt.Errorf("duplicate prompt argument %q", name)
+				}
+				arguments[name] = value
+			}
+			_, messages, err := promptServiceForCommand(cmd).Get(workspaceID, args[0], arguments)
+			if err != nil {
+				return err
+			}
+			if len(messages) != 1 || messages[0].Role != "user" {
+				return errors.New("managed agent execution requires exactly one user Prompt message")
+			}
+			input := application.ManagedAgentSpawnInput{WorkspaceID: workspaceID, Prompt: messages[0].Content.Text, Backend: backend, Model: model}
+			var snapshot managedagent.Snapshot
+			if err := managedAgentRuntimeRequest(cmd.Context(), http.MethodPost, "/agents/spawn", input, &snapshot); err != nil {
+				return err
+			}
+			return outputManagedAgentSnapshot(cmd, asJSON, snapshot, "Managed agent spawned from Prompt")
+		},
+	}
+	cmd.Flags().StringVar(&workspaceID, "workspace", "", "authorized workspace ID (required)")
+	cmd.Flags().StringArrayVar(&rawArguments, "arg", nil, "render a named Prompt argument (name=value)")
+	cmd.Flags().StringVar(&backend, "backend", "", "managed-agent backend ID")
+	cmd.Flags().StringVar(&model, "model", "", "backend model name")
+	addJSONResultFlag(cmd, &asJSON)
 	return cmd
 }
 

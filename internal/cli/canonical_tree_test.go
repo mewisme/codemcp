@@ -224,6 +224,7 @@ prompt create | operation:prompt.create
 prompt delete | operation:prompt.delete
 prompt get | operation:prompt.get
 prompt list | operation:prompt.list
+prompt run | operation:managed-agent.spawn:accepted-path
 prompt update | operation:prompt.update
 prompt | namespace
 request approve | operation:request.approve

@@ -38,7 +38,7 @@ func commandTraceContracts() map[string]commandTraceContract {
 		"execution list", "execution view", "process list", "process view", "process clear", "workspace context", "workspace container membership list",
 		"agent spawn", "agent list", "agent get", "agent send", "agent wait", "agent cancel",
 	)
-	add(commandTraceTrivial, nil, "prompt list", "prompt get", "prompt create", "prompt update", "prompt delete")
+	add(commandTraceTrivial, nil, "prompt list", "prompt get", "prompt run", "prompt create", "prompt update", "prompt delete")
 	add(commandTraceTrivial, nil, "skills list", "skills info")
 	add(commandTraceInstrumented, []string{"skills.add.repository.acquire.completed", "skills.add.security.review.completed", "skills.add.install.completed"}, "skills add")
 	add(commandTraceInstrumented, []string{"skills.update.acquire.completed", "skills.update.security.review.completed", "skills.update.install.completed"}, "skills update")

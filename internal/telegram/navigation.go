@@ -139,6 +139,7 @@ func NewInterface(options InterfaceOptions) (*Interface, error) {
 			ui.router.RegisterCommand(command.Name, handler)
 		}
 	}
+	ui.router.RegisterUnknownCommand(ui.handleSlashPromptPreview)
 	ui.router.RegisterCallback(ui.handleCallback)
 	options.Runtime.SetNotificationRenderer(ui.RenderNotification)
 	return ui, nil

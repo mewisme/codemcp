@@ -17,8 +17,9 @@ type PromptListInput struct {
 }
 
 type PromptGetInput struct {
-	WorkspaceID string
-	Name        string
+	WorkspaceID string            `json:"workspace_id"`
+	Name        string            `json:"name"`
+	Arguments   map[string]string `json:"arguments,omitempty"`
 }
 
 type SystemOperationServices struct {
@@ -74,6 +75,13 @@ func BindSystemOperations(dispatcher *Dispatcher, services SystemOperationServic
 			return services.Prompts.List(input.WorkspaceID)
 		})},
 		{capability.PromptGet, typedOperation[PromptGetInput](capability.PromptGet, func(_ context.Context, input PromptGetInput) (any, error) {
+			if input.Arguments != nil {
+				definition, messages, err := services.Prompts.Get(input.WorkspaceID, input.Name, input.Arguments)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"scope": definition.Scope, "definition": definition.Definition, "messages": messages}, nil
+			}
 			return services.Prompts.Definition(input.WorkspaceID, input.Name)
 		})},
 		{capability.PromptCreate, typedOperation[PromptWriteRequest](capability.PromptCreate, func(ctx context.Context, input PromptWriteRequest) (any, error) {

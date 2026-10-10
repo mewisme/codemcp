@@ -20,6 +20,8 @@ import {
   setDesktopSurfaceColorScheme,
   setDesktopSurfaceCanvasWallpaper,
   setDesktopSurfaceCanvasEffect,
+  setDesktopSurfaceSlashPrompts,
+  takeDesktopSurfaceSlashPrompt,
   setDesktopSurfaceBounds,
   setDesktopSurfaceVisible,
 } from "./native"
@@ -71,6 +73,8 @@ vi.mock("./native", () => ({
   setDesktopSurfaceColorScheme: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceCanvasWallpaper: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceCanvasEffect: vi.fn().mockResolvedValue(undefined),
+  setDesktopSurfaceSlashPrompts: vi.fn().mockResolvedValue(undefined),
+  takeDesktopSurfaceSlashPrompt: vi.fn().mockResolvedValue(null),
   setDesktopSurfaceBounds: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceVisible: vi.fn().mockResolvedValue(undefined),
   focusDesktopSurface: vi.fn().mockResolvedValue(undefined),
@@ -105,6 +109,84 @@ const firstSurface: DesktopAgentSurface = {
 }
 
 describe("Desktop native OpenAI child binding", () => {
+  it("opens the Prompt launcher for an allowlisted primary composer command", async () => {
+    vi.mocked(setDesktopSurfaceSlashPrompts).mockClear()
+    vi.mocked(takeDesktopSurfaceSlashPrompt)
+      .mockReset()
+      .mockResolvedValueOnce("commit")
+      .mockResolvedValue(null)
+    vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(
+      async (operation) => {
+        if (operation === "workspace.list")
+          return [{ id: "ws_example", path: "/project" }]
+        if (operation === "prompt.list")
+          return [
+            {
+              scope: "workspace",
+              definition: {
+                version: 1,
+                name: "commit",
+                messages: [
+                  {
+                    role: "user",
+                    content: { type: "text", text: "Commit changes" },
+                  },
+                ],
+              },
+            },
+          ]
+        return undefined
+      }
+    )
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue({
+      target_id: "slash_target",
+      run_id: "slash_run",
+      connection_generation: 4,
+      synchronized: true,
+      agents: [],
+      surfaces: [
+        {
+          surface_id: "surface_slash_primary",
+          owner: "launcher_primary",
+          agent_id: "",
+          workspace_id: "",
+          state: "acquired",
+        },
+      ],
+    })
+    const view = render(
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="slash_target"
+          panels={{ primary: 100, fanout: 0 }}
+          collapsed
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    try {
+      await waitFor(
+        () =>
+          expect(setDesktopSurfaceSlashPrompts).toHaveBeenCalledWith(
+            "surface_slash_primary",
+            ["commit"]
+          ),
+        { timeout: 4000 }
+      )
+      expect(
+        await screen.findByRole(
+          "textbox",
+          { name: "Slash Prompt" },
+          { timeout: 4500 }
+        )
+      ).toHaveValue("/commit")
+    } finally {
+      view.unmount()
+    }
+  })
   it("syncs an opted-in Canvas effect only to the primary and cleans up when disabled", async () => {
     mockPresentation.mode = "canvas"
     mockPresentation.syncCanvasToWebView = true

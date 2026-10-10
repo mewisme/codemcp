@@ -15,13 +15,25 @@ type routedHandler struct {
 }
 
 type Router struct {
-	mu        sync.RWMutex
-	nextID    uint64
-	commands  []routedHandler
-	callbacks []routedHandler
+	mu             sync.RWMutex
+	nextID         uint64
+	commands       []routedHandler
+	callbacks      []routedHandler
+	unknownCommand RouteHandler
 }
 
 func NewRouter() *Router { return &Router{} }
+
+// RegisterUnknownCommand installs a fallback for commands not owned by Telegram.
+// Built-in commands always take precedence.
+func (r *Router) RegisterUnknownCommand(handler RouteHandler) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.unknownCommand = handler
+	r.mu.Unlock()
+}
 
 func (r *Router) RegisterCommand(command string, handler RouteHandler) func() {
 	command = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(command)), "/")
@@ -76,6 +88,13 @@ func (r *Router) Dispatch(ctx context.Context, update Update) bool {
 			item.handler(ctx, update)
 			return true
 		}
+	}
+	r.mu.RLock()
+	fallback := r.unknownCommand
+	r.mu.RUnlock()
+	if fallback != nil {
+		fallback(ctx, update)
+		return true
 	}
 	return false
 }

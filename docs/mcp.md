@@ -131,3 +131,20 @@ The `resolve_prompt_invocation` tool accepts `workspace_id`, the original user `
 Resolution is exact and case-sensitive. Built-in slash directives (such as `/plan`, `/skill`, and `/fanout`) take precedence over Skills; Skills take precedence over same-named Prompts. Workspace Prompts override same-named global Prompts. Unknown slash names and ambiguous combinations are not executed as Prompts.
 
 **Client limitation:** MCP tools cannot intercept raw chat messages. `/prompt-name` requires a host agent that honors the server instructions (or an explicit call to `resolve_prompt_invocation`); CodeMCP cannot add a native slash-command picker to a third-party ChatGPT interface on its own.
+
+### Run a Prompt from the CLI
+
+Operators can run a saved Prompt using the existing managed-agent runtime:
+
+```bash
+cm prompt run commit --workspace ws_...
+cm prompt run review --workspace ws_... --arg topic=security --json
+```
+
+`prompt run` requires a registered workspace and running CodeMCP agent runtime. It resolves workspace overrides over global Prompts, validates required arguments, and submits the rendered **single user message** through the same managed-agent spawn endpoint as `cm agent spawn`. Multi-message Prompt transcripts are rejected because flattening multiple conversation roles would change their meaning. Execution remains subject to the selected agent backend's capacity and normal approvals. `prompt get` remains read-only.
+
+### Desktop and Telegram
+
+In the Desktop OpenAI Workspace, select **Prompts**, choose an authorized workspace, then type an exact slash name such as `/commit` (or choose it from the available Prompts). Required named arguments are shown before execution. Desktop asks Go to render the Prompt, rejects multi-message transcripts, and starts a managed agent through the existing target-bound runtime operation, preserving normal approval gates. On the Windows primary ChatGPT WebView, a small document-start script also recognizes exact, allowlisted slash Prompt names when the user presses Enter or Send in the ChatGPT composer. It prevents only those matching submissions, then opens the same Desktop confirmation dialog, prefilled with the Prompt name; the user must still select a workspace and click Run Prompt. The bridge transfers only the Prompt name, never chat content, drafts, credentials, or execution permissions. Unknown slash commands, normal messages, managed-agent WebViews, and unsupported platforms retain native ChatGPT behavior. This optional bridge is inactive until Desktop has loaded the workspace Prompt inventory.
+
+Authorized Telegram users can send `/commit ws:ws_...` or `/review@YourBot ws:ws_... topic=security` to look up and validate a stored Prompt. Built-in Telegram commands remain higher priority, and bot mentions must match the verified bot username. This **read-only preview** never starts an agent, executes shell commands, or bypasses Telegram's restricted operation surface; use Desktop or `cm prompt run` to execute.
