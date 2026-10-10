@@ -109,7 +109,7 @@ func TestAcceptedCompletionProducesAtMostOneRichTelegramNotification(t *testing.
 func TestBackgroundProcessNotificationUsesStructuredRichRuntimeCard(t *testing.T) {
 	api := &topicTestAPI{}
 	store := newTopicStore(t.TempDir())
-	if err := store.put(42, TopicRuntime, 122); err != nil {
+	if err := store.put(42, TopicProcesses, 122); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &Runtime{

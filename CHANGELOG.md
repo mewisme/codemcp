@@ -7,19 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- Desktop Workspace Context now loads large canonical project context responses through reusable, session-bound chunk transfers instead of failing at the 48 KiB protocol frame limit. Transfers verify SHA-256 integrity, spill larger snapshots to restricted temporary files, enforce per-session/resource quotas, and support visible download progress and cancellation without truncating instructions or rules.
-- Desktop OpenAI Workspace now synchronizes CodeMCP Light, Dark, and System color preferences to primary and managed-agent native ChatGPT WebViews using per-surface `prefers-color-scheme` emulation. Active, collapsed, and newly created agent surfaces receive theme changes without inheriting primary-only Canvas transparency or wallpaper.
-- Desktop primary ChatGPT Canvas appearance now includes a bounded, position-aligned wallpaper mirroring path with stylesheet and image-source fallbacks, session reload restoration, and live transparency adjustments. The wallpaper remains isolated from managed-agent WebViews.
-- Fixed primary ChatGPT Canvas wallpaper appearing opaque despite a successful injection: native WebView2 now paints the wallpaper and theme-aware translucent tint together on the ChatGPT main/sidebar surfaces instead of relying on opaque workspace layout layers or cross-WebView transparency. Disabling Canvas also cancels pending wallpaper decoding so stale backgrounds cannot return.
-- Fixed remaining opaque ChatGPT composer/input, header actions, and scroll-to-bottom controls during primary Canvas synchronization by applying theme-aware raised-surface transparency to ChatGPT's independent composer and `bg-surface` styles. The bottom conversation scrim and gradient are cleared so the region behind the input matches the conversation wallpaper, while the input and primary Send button retain their own appearance. All overrides are removed when Canvas sync is disabled.
-
-- Desktop runtime, workspace, operator, OpenAI, and setup notices now use deduplicated Sonner toasts instead of transient inline banners. When an approval dialog, inspector, or status surface already displays the same information, redundant toasts are suppressed; recovery actions and distinct operation errors remain available.
-
-- Desktop primary ChatGPT WebView now restores its last safe conversation path across restarts instead of reopening Temporary Chat. Reauthentication preserves an already open primary page, while managed-agent Temporary Chat isolation remains unchanged; logout clears the saved path.
-
 ### Added
+
+- Telegram managed topics now separate Requests, Completions, Agents, Processes, Workspaces, Network, Integrations, Runtime / System, Activity, and Assets. Approved screenshots are also delivered to authorized users' Assets topics when Telegram topics are active, with protected content, no fallback to General chat, and independent error handling; outbound media supports common image, video, PDF, and ZIP types without expanding inbound document permissions.
+
+- MCP agents can resolve exact `/prompt-name` chat directives against authorized workspace and global Prompts using the read-only `resolve_prompt_invocation` tool. Built-in commands and Skills retain precedence, required template arguments are validated, and executing rendered instructions remains the host agent's responsibility under existing approvals.
 
 - Desktop Appearance now groups general presentation, wallpaper/surface, and Canvas effect/rendering controls into responsive child tabs with a horizontally scrollable tab list. Wallpaper Recents keeps up to eight recently selected preset or device images across Desktop restarts, allows previously imported local images to be reselected without uploading again, and prunes evicted image data.
 
@@ -81,6 +73,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+
+- Desktop Workspace Context now loads large canonical project context responses through reusable, session-bound chunk transfers instead of failing at the 48 KiB protocol frame limit. Transfers verify SHA-256 integrity, spill larger snapshots to restricted temporary files, enforce per-session/resource quotas, and support visible download progress and cancellation without truncating instructions or rules.
+- Desktop OpenAI Workspace now synchronizes CodeMCP Light, Dark, and System color preferences to primary and managed-agent native ChatGPT WebViews using per-surface `prefers-color-scheme` emulation. Active, collapsed, and newly created agent surfaces receive theme changes without inheriting primary-only Canvas transparency or wallpaper.
+- Desktop primary ChatGPT Canvas appearance now includes a bounded, position-aligned wallpaper mirroring path with stylesheet and image-source fallbacks, session reload restoration, and live transparency adjustments. The wallpaper remains isolated from managed-agent WebViews.
+- Fixed primary ChatGPT Canvas wallpaper appearing opaque despite a successful injection: native WebView2 now paints the wallpaper and theme-aware translucent tint together on the ChatGPT main/sidebar surfaces instead of relying on opaque workspace layout layers or cross-WebView transparency. Disabling Canvas also cancels pending wallpaper decoding so stale backgrounds cannot return.
+- Fixed remaining opaque ChatGPT composer/input, header actions, and scroll-to-bottom controls during primary Canvas synchronization by applying theme-aware raised-surface transparency to ChatGPT's independent composer and `bg-surface` styles. The bottom conversation scrim and gradient are cleared so the region behind the input matches the conversation wallpaper, while the input and primary Send button retain their own appearance. All overrides are removed when Canvas sync is disabled.
+
+- Desktop runtime, workspace, operator, OpenAI, and setup notices now use deduplicated Sonner toasts instead of transient inline banners. When an approval dialog, inspector, or status surface already displays the same information, redundant toasts are suppressed; recovery actions and distinct operation errors remain available.
+
+- Desktop primary ChatGPT WebView now restores its last safe conversation path across restarts instead of reopening Temporary Chat. Reauthentication preserves an already open primary page, while managed-agent Temporary Chat isolation remains unchanged; logout clears the saved path.
 - Fixed Tauri Desktop runtime attachment recovery: reload and Retry now reconnect a selected ready target instead of only refreshing discovery, disconnected active targets can be reselected, and native startup/explicit attach operations are serialized. Reattaching an already-connected identical runtime preserves the existing session, workspace selection, and native surfaces.
 - Fixed managed-agent liveness after spawn: unclaimed attempts (including browser-idle children) now retry at the claim deadline; claimed ChatGPT Web children with verified generating/tool activity get bounded protection from false 10-minute tool-response stalls, up to an absolute 30-minute no-response ceiling. Stale provider evidence cannot revive fenced generations or change canonical MCP activity timestamps.
 - Decoupled managed-agent retry from stale ChatGPT Web tab and Desktop WebSurface cleanup. Each backend generation owns a separate physical lease while retaining the same public AgentID; slow or failed close operations are handled by bounded orphan cleanup and reaping, with a separate resource ceiling and bounded runtime shutdown instead of blocking replacement work.

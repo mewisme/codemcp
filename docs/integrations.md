@@ -100,6 +100,10 @@ Bot credentials are managed secrets. Token set/remove reconciles a running runti
 
 The Activity Mini App is supplemental. Failure to start its quick-tunnel dependency does not disable core Telegram polling.
 
+When Telegram topics are enabled and supported, CodeMCP provisions **Requests, Completions, Agents, Processes, Workspaces, Network, Integrations, Runtime / System, Activity, and Assets** per authorized user. Existing topic IDs are retained; reconnecting creates only missing topics. Notifications are routed by event kind, and new event families can use the corresponding managed topic. Topics without event producers remain empty until those producers are implemented.
+
+**Assets** receives approved screenshots captured with the CodeMCP `screenshot` tool whenever Telegram is connected and managed topics are effective. Screenshot approval may therefore share screen content with authorized Telegram recipients; delivery uses Telegram protected content. The screenshot result is returned to the MCP client even when Telegram upload fails. Sensitive assets never fall back to the General chat if their Assets topic is unavailable. Other file uploads can use the same outbound asset path (PNG/JPEG/WebP/GIF, MP4/WebM/MOV, PDF, ZIP, and existing text formats), within Telegram's 20 MiB transfer boundary. Inbound Telegram document types remain restricted.
+
 ## Cloudflare quick tunnel
 
 The CF tunnel integration supports temporary supplemental UI flows. It is not OpenAI Secure MCP Tunnel and does not replace CodeMCP's MCP transport authority.

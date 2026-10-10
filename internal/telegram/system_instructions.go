@@ -125,7 +125,7 @@ func (ui *Interface) doctorScreen(ctx context.Context, owner ViewOwner, state Ac
 		if len(data) > 512<<10 {
 			return Screen{}, errors.New("doctor report is too large for Telegram document export")
 		}
-		if err := ui.runtime.SendDocumentToTopic(ctx, owner.ChatID, TopicRuntime, DocumentUpload{FileName: "codemcp-doctor.json", ContentType: "application/json", Data: data, Caption: "CodeMCP doctor report", ProtectContent: true}); err != nil {
+		if err := ui.runtime.SendDocumentToTopic(ctx, owner.ChatID, TopicAssets, DocumentUpload{FileName: "codemcp-doctor.json", ContentType: "application/json", Data: data, Caption: "CodeMCP doctor report", ProtectContent: true}); err != nil {
 			return Screen{}, err
 		}
 	}

@@ -313,6 +313,57 @@ func TestResolveSlashDirectiveUsesCanonicalAliasesAndExactSkillNames(t *testing.
 	}
 }
 
+func TestResolveSlashDirectiveWithPrompts(t *testing.T) {
+	tests := []struct {
+		name    string
+		message string
+		skills  []string
+		prompts []string
+		want    SlashDirective
+		wantErr error
+	}{
+		{name: "workspace prompt", message: "/commit", prompts: []string{"commit"}, want: SlashDirective{Kind: SlashDirectivePrompt, PromptName: "commit"}},
+		{name: "prompt with instructions", message: "/commit only relevant files", prompts: []string{"commit"}, want: SlashDirective{Kind: SlashDirectivePrompt, PromptName: "commit"}},
+		{name: "prompt within message", message: "please /commit now", prompts: []string{"commit"}, want: SlashDirective{Kind: SlashDirectivePrompt, PromptName: "commit"}},
+		{name: "exact hyphen name", message: "/release-check", prompts: []string{"release-check"}, want: SlashDirective{Kind: SlashDirectivePrompt, PromptName: "release-check"}},
+		{name: "only authorized prompt names", message: "/commit", prompts: []string{"other"}, want: SlashDirective{}},
+		{name: "no fuzzy name", message: "/com", prompts: []string{"commit"}, want: SlashDirective{}},
+		{name: "case sensitive", message: "/Commit", prompts: []string{"commit"}, want: SlashDirective{}},
+		{name: "punctuation sensitive", message: "/commit,", prompts: []string{"commit"}, want: SlashDirective{}},
+		{name: "no path syntax", message: "/commit/sub", prompts: []string{"commit"}, want: SlashDirective{}},
+		{name: "no double slash", message: "//commit", prompts: []string{"commit"}, want: SlashDirective{}},
+		{name: "repeated prompt", message: "/commit /commit", prompts: []string{"commit"}, want: SlashDirective{Kind: SlashDirectivePrompt, PromptName: "commit"}},
+		{name: "prompt with fanout", message: "/commit /fanout auto", prompts: []string{"commit"}, want: SlashDirective{Kind: SlashDirectivePrompt, PromptName: "commit", FanoutMode: "auto"}},
+		{name: "core precedence", message: "/skill", skills: []string{"skill"}, prompts: []string{"skill"}, want: SlashDirective{Kind: SlashDirectiveSkillAuthoring, SkillName: "create-skill"}},
+		{name: "plan precedence", message: "/plan /commit", prompts: []string{"plan", "commit"}, want: SlashDirective{Kind: SlashDirectivePlanMode}},
+		{name: "skill precedence", message: "/commit", skills: []string{"commit"}, prompts: []string{"commit"}, want: SlashDirective{Kind: SlashDirectiveSkill, SkillName: "commit"}},
+		{name: "different prompts conflict", message: "/commit /review", prompts: []string{"commit", "review"}, wantErr: ErrAmbiguousSlashDirective},
+		{name: "prompt and skill conflict", message: "/commit /review", prompts: []string{"commit"}, skills: []string{"review"}, wantErr: ErrAmbiguousSlashDirective},
+		{name: "legacy resolver ignores prompts", message: "/commit", want: SlashDirective{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ResolveSlashDirectiveWithPrompts(tc.message, tc.skills, tc.prompts)
+			if !errors.Is(err, tc.wantErr) || got != tc.want {
+				t.Fatalf("ResolveSlashDirectiveWithPrompts(%q) = %#v, %v; want %#v, %v", tc.message, got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestPromptSlashGuidanceIsSharedAcrossClients(t *testing.T) {
+	for _, instructions := range []string{AgentWorkflow(), StaticServerInstructions()} {
+		for _, expected := range []string{
+			"/<prompt-name>", "resolve_prompt_invocation", "execute",
+			"/<skill-name>", "never fuzzy", "raw-prompt interpretation belongs to the host agent",
+		} {
+			if !strings.Contains(instructions, expected) {
+				t.Errorf("instructions missing %q", expected)
+			}
+		}
+	}
+}
+
 func TestCoreSlashDirectiveNamesAreCanonicalAndDefensive(t *testing.T) {
 	want := []string{"plan", "create-plan", "skill", "create-skill", "rule", "create-rule", "fanout"}
 	got := CoreSlashDirectiveNames()

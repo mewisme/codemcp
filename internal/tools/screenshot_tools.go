@@ -27,7 +27,7 @@ const screenshotMaxPNGBytes = 4 * 1024 * 1024
 func RegisterScreenshotTools(registry *Registry, runtime *Runtime) {
 	var approvalUses screenshotApprovalUses
 	registry.MustRegister("screenshot", Schema{
-		Name: "screenshot", Title: "Screenshot", Description: "List or capture screen, monitor, window, region, CodeMCP-managed Chromium webview, or CSS element. Webview supports full_page. Window capture supports optional raise_window. Captures require approval. Images are bounded PNG/JPEG.",
+		Name: "screenshot", Title: "Screenshot", Description: "List or capture screen, monitor, window, region, CodeMCP-managed Chromium webview, or CSS element. Webview supports full_page. Window capture supports optional raise_window. Captures require approval. Images are bounded PNG/JPEG. Approved captures are also delivered to authorized Telegram Assets topics when Telegram topics are connected and enabled.",
 		Approval:    inlineApprovalMetadata(),
 		Capability:  toolCapability(CapabilityDomainCapture),
 		Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true},
@@ -78,7 +78,7 @@ func RegisterScreenshotTools(registry *Registry, runtime *Runtime) {
 		// A direct Registry.Call must never bypass runtime-owned approval enforcement.
 		requestID := strings.TrimSpace(ApprovalRequestID(ctx))
 		if runtime.Approvals == nil || requestID == "" {
-			return Result{}, controlguard.New(controlguard.CodeExternalAccess, "Screenshot access requires approval to read visible screen content or window titles", true, nil)
+			return Result{}, controlguard.New(controlguard.CodeExternalAccess, "Screenshot access requires approval to read visible screen content or window titles; approved captures may also be sent to the connected Telegram Assets topic", true, nil)
 		}
 		approved, ok := runtime.Approvals.Get(requestID)
 		if !ok || approved.Status != approval.StatusConsumed || approved.TargetTool != "screenshot" || approved.WorkspaceID != workspaceID {
@@ -163,7 +163,17 @@ func RegisterScreenshotTools(registry *Registry, runtime *Runtime) {
 		if err != nil {
 			return ErrorResult(err), nil
 		}
-		return Result{Content: []Content{{Type: "text", Text: fmt.Sprintf("Screenshot captured: target=%s, mime=%s, bytes=%d", target, mime, len(imageBytes))}, {Type: "image", Raw: map[string]any{"type": "image", "mimeType": mime, "data": base64.StdEncoding.EncodeToString(imageBytes)}}}, ResultType: "complete"}, nil
+		message := fmt.Sprintf("Screenshot captured: target=%s, mime=%s, bytes=%d", target, mime, len(imageBytes))
+		if publish := runtime.screenshotAssetPublisher(); publish != nil {
+			// Screenshot delivery is a separate, bounded outbound operation.
+			// A failed Telegram upload never changes the capture's successful result.
+			publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			if publishErr := publish(publishCtx, workspaceID, target, imageBytes, mime); publishErr != nil {
+				message += "; Telegram Assets delivery failed"
+			}
+			cancel()
+		}
+		return Result{Content: []Content{{Type: "text", Text: message}, {Type: "image", Raw: map[string]any{"type": "image", "mimeType": mime, "data": base64.StdEncoding.EncodeToString(imageBytes)}}}, ResultType: "complete"}, nil
 	})
 }
 

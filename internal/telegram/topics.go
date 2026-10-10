@@ -19,10 +19,16 @@ import (
 type TopicRole string
 
 const (
-	TopicRequests    TopicRole = "requests"
-	TopicCompletions TopicRole = "completions"
-	TopicRuntime     TopicRole = "runtime"
-	TopicLogs        TopicRole = "logs"
+	TopicRequests     TopicRole = "requests"
+	TopicCompletions  TopicRole = "completions"
+	TopicAgents       TopicRole = "agents"
+	TopicProcesses    TopicRole = "processes"
+	TopicWorkspaces   TopicRole = "workspaces"
+	TopicNetwork      TopicRole = "network"
+	TopicIntegrations TopicRole = "integrations"
+	TopicRuntime      TopicRole = "runtime"
+	TopicLogs         TopicRole = "logs"
+	TopicAssets       TopicRole = "assets"
 )
 
 var managedTopicRoles = []struct {
@@ -31,8 +37,14 @@ var managedTopicRoles = []struct {
 }{
 	{Role: TopicRequests, Name: "Requests"},
 	{Role: TopicCompletions, Name: "Completions"},
+	{Role: TopicAgents, Name: "Agents"},
+	{Role: TopicProcesses, Name: "Processes"},
+	{Role: TopicWorkspaces, Name: "Workspaces"},
+	{Role: TopicNetwork, Name: "Network"},
+	{Role: TopicIntegrations, Name: "Integrations"},
 	{Role: TopicRuntime, Name: "Runtime / System"},
 	{Role: TopicLogs, Name: "Activity"},
+	{Role: TopicAssets, Name: "Assets"},
 }
 
 type topicStore struct {
@@ -236,7 +248,19 @@ func topicRoleForNotification(kind notification.Kind) TopicRole {
 		return TopicRequests
 	case strings.HasPrefix(value, "completion."):
 		return TopicCompletions
-	case strings.HasPrefix(value, "log."):
+	case strings.HasPrefix(value, "agent."):
+		return TopicAgents
+	case strings.HasPrefix(value, "background.job."), strings.HasPrefix(value, "process."):
+		return TopicProcesses
+	case strings.HasPrefix(value, "workspace."), strings.HasPrefix(value, "container."):
+		return TopicWorkspaces
+	case strings.HasPrefix(value, "network."), strings.HasPrefix(value, "tunnel."):
+		return TopicNetwork
+	case strings.HasPrefix(value, "integration."), strings.HasPrefix(value, "upstream."), strings.HasPrefix(value, "telegram."), strings.HasPrefix(value, "llm."):
+		return TopicIntegrations
+	case strings.HasPrefix(value, "asset."), strings.HasPrefix(value, "screenshot."), strings.HasPrefix(value, "file."):
+		return TopicAssets
+	case strings.HasPrefix(value, "log."), strings.HasPrefix(value, "activity."), strings.HasPrefix(value, "trace."):
 		return TopicLogs
 	default:
 		return TopicRuntime
@@ -284,7 +308,7 @@ func (runtime *Runtime) reconcileTopicsBounded(ctx context.Context, api API, cfg
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	reconcileCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	reconcileCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	for _, chatID := range cfg.AllowedUserIDs {
 		for _, managed := range managedTopicRoles {

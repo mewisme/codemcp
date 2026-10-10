@@ -121,3 +121,13 @@ retried under the same public AgentID in a new backend execution. See
 continuation semantics.
 
 Canonical plans are scoped to the resolved Git worktree. `project_context` uses its explicit `path` when supplied, otherwise the persisted shell cwd, and returns active plans by default. Completed plans are archived and can be inspected explicitly with `plan_view=done`; execution bindings remain limited to active plans in the current worktree.
+
+## Slash Prompt invocation
+
+CodeMCP exposes saved Prompts through MCP `prompts/list` and `prompts/get`, as well as `list_prompts` and `get_prompt` tools. An agent that follows CodeMCP's server instructions can interpret an exact, whitespace-delimited `/prompt-name` token in a user message as a request to run that Prompt's workflow. For example, `/commit` selects the stored Prompt named `commit` for the currently authorized workspace.
+
+The `resolve_prompt_invocation` tool accepts `workspace_id`, the original user `message`, and optional named `arguments`. It checks the effective workspace Prompt inventory and Skill names, then returns the canonical rendered Prompt messages. The agent applies those messages to the user request; merely retrieving a Prompt does not execute it. Required Prompt arguments remain required. This read-only tool does not grant any extra tool access or bypass approvals.
+
+Resolution is exact and case-sensitive. Built-in slash directives (such as `/plan`, `/skill`, and `/fanout`) take precedence over Skills; Skills take precedence over same-named Prompts. Workspace Prompts override same-named global Prompts. Unknown slash names and ambiguous combinations are not executed as Prompts.
+
+**Client limitation:** MCP tools cannot intercept raw chat messages. `/prompt-name` requires a host agent that honors the server instructions (or an explicit call to `resolve_prompt_invocation`); CodeMCP cannot add a native slash-command picker to a third-party ChatGPT interface on its own.

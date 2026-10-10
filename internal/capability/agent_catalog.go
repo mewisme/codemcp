@@ -60,6 +60,7 @@ const (
 	PlanCreate                      ID = "plan.create"
 	AgentPromptList                 ID = "agent.prompt.list"
 	AgentPromptGet                  ID = "agent.prompt.get"
+	AgentPromptResolve              ID = "agent.prompt.resolve"
 	AgentPromptCreate               ID = "agent.prompt.create"
 	AgentPromptUpdate               ID = "agent.prompt.update"
 	AgentPromptDelete               ID = "agent.prompt.delete"
@@ -152,6 +153,7 @@ var mcpToolBindings = map[ID][]string{
 	PlanCreate:                      {"create_plan"},
 	AgentPromptList:                 {"list_prompts"},
 	AgentPromptGet:                  {"get_prompt"},
+	AgentPromptResolve:              {"resolve_prompt_invocation"},
 	AgentPromptCreate:               {"create_prompt"},
 	AgentPromptUpdate:               {"update_prompt"},
 	AgentPromptDelete:               {"delete_prompt"},
@@ -238,6 +240,7 @@ func agentOnlySpecs() []Spec {
 		agentMutationSpec(PlanCreate, RiskState, false),
 		agentQuerySpec(AgentPromptList, false),
 		agentQuerySpec(AgentPromptGet, false),
+		agentQuerySpec(AgentPromptResolve, false),
 		agentMutationSpec(AgentPromptCreate, RiskState, false),
 		agentMutationSpec(AgentPromptUpdate, RiskState, false),
 		agentMutationSpec(AgentPromptDelete, RiskDestructive, false),

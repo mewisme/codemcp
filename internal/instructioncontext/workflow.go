@@ -15,7 +15,7 @@ const (
 	guidanceContainer        = "Treat ws_* as an execution/filesystem workspace and wsc_* as a workspace-container orchestration scope. For wsc_*, call workspace_container_context first, choose member ws_* for concrete work, and call project_context with memory enabled per member. Never pass wsc_* as workspace_id to filesystem, Git, shell, checkpoint, memory, rule, or project tools; never merge member cwd, permissions, rules, memory, checkpoints, or assumptions."
 	guidanceContext          = "At the start of every MCP session, fetch workspace memory by calling project_context with memory enabled before substantial work; repeat project_context before first work in each additional workspace targeted by that session. Treat project_context as the workspace instruction bundle and follow project/user instructions and unconditional rules from it before acting."
 	guidanceRead             = "Before edits inspect relevant files with read_files/read_text_file and load_path_rules for matching path-scoped rules."
-	guidanceSkills           = "When a skill is applicable, load body. Prefer skills/list+skills/get; else list_skills/load_skill. /plan|/create-plan=Plan Mode; /skill|/create-skill=create-skill; /rule|/create-rule=create-rule; /<skill-name>=exact, never fuzzy. No /<rule-name>. Execution: project_context plan_execution=true. raw-prompt interpretation belongs to the host agent."
+	guidanceSkills           = "When a skill is applicable: skills/list+skills/get or list_skills/load_skill. /plan|/create-plan=Plan Mode; /skill|/create-skill=create-skill; /rule|/create-rule=create-rule; /<skill-name> exact; never fuzzy. No /<rule-name>. /<prompt-name>: resolve_prompt_invocation; execute. plan_execution=true. raw-prompt interpretation belongs to the host agent."
 	guidanceAgentDelegation  = "When fanout_turn is exposed for project work, consult it with the exact current user prompt. /fanout optionally selects a transient Fanout strategy for the current controller/workspace; it does not execute agent work. When returned Fanout guidance is active, automatically delegate safe, meaningful independent workstreams as soon as they are available; do not wait for the user to request fanout or choose a job count. Work directly only when no useful delegation exists or runtime/backend readiness, capacity, workspace authority, security, plan, approval, lifecycle, or completion rules block it. Generic MCP Tool calls do not carry the original raw user prompt, so slash interpretation belongs to the host agent."
 	guidancePlanMode         = "Treat /plan and /create-plan as Plan Mode aliases when an exact standalone whitespace-delimited token. In Plan Mode: establish workspace; call project_context with memory enabled; inspect applicable rules and skills; audit relevant source plus persisted plan state; persist through create_plan and do not return only an unpersisted prose plan. Do not perform implementation mutations except workspace bootstrap and the final create_plan mutation; Plan Mode dominates contradictory same-request implementation wording: stop before implementation. If persistence fails, do not fall through to implementation. Normal agent_complete terminal semantics apply. Generic MCP servers cannot hard-block unrelated Tool calls because Tool requests lack the original raw user prompt; raw-prompt interpretation belongs to the host agent; first-party harnesses may map this to typed local Plan Mode."
 	guidancePlanContinuation = "Persisted plan: exact plan_name wins within the current worktree. project_context defaults active; infer only when exactly one incomplete active plan exists, else never guess. Completed plans are archived and visible only with plan_view=done. Before implementation use plan_view=active and plan_execution=true; binding is session/workspace/worktree scoped. Read the selected path and embedded Implementation order; no implement_plan. name is worktree-scoped cross-session identity and content_id is revision identity. Implement only the bound next phase. After validation create_plan mode=update with latest expected_content_id, sync Ordered phases, and verify completed_phase_count/next_phase. A fully completed update archives and returns the new canonical path. Then commit if required and agent_complete; status=completed is rejected while the bound phase is incomplete. Never edit progress or metadata through generic file tools."
@@ -57,6 +57,7 @@ const (
 	SlashDirectiveSkillAuthoring SlashDirectiveKind = "skill-authoring"
 	SlashDirectiveRuleAuthoring  SlashDirectiveKind = "rule-authoring"
 	SlashDirectiveSkill          SlashDirectiveKind = "skill"
+	SlashDirectivePrompt         SlashDirectiveKind = "prompt"
 )
 
 var ErrAmbiguousSlashDirective = errors.New("ambiguous slash directive")
@@ -64,6 +65,7 @@ var ErrAmbiguousSlashDirective = errors.New("ambiguous slash directive")
 type SlashDirective struct {
 	Kind       SlashDirectiveKind
 	SkillName  string
+	PromptName string
 	FanoutMode string
 }
 
@@ -192,11 +194,26 @@ func CoreSlashDirectiveNames() []string {
 }
 
 func ResolveSlashDirective(prompt string, skillNames []string) (SlashDirective, error) {
+	return ResolveSlashDirectiveWithPrompts(prompt, skillNames, nil)
+}
+
+// ResolveSlashDirectiveWithPrompts handles exact named Prompt invocations using the
+// same grammar as core slash directives and Skills. Callers provide only names
+// visible in the authorized workspace; the host is responsible for dispatching
+// the resolved Prompt through the canonical Prompt provider.
+func ResolveSlashDirectiveWithPrompts(prompt string, skillNames, promptNames []string) (SlashDirective, error) {
 	knownSkills := make(map[string]struct{}, len(skillNames))
 	for _, name := range skillNames {
 		name = strings.TrimSpace(name)
 		if name != "" {
 			knownSkills[name] = struct{}{}
+		}
+	}
+	knownPrompts := make(map[string]struct{}, len(promptNames))
+	for _, name := range promptNames {
+		name = strings.TrimSpace(name)
+		if name != "" {
+			knownPrompts[name] = struct{}{}
 		}
 	}
 
@@ -225,10 +242,13 @@ func ResolveSlashDirective(prompt string, skillNames []string) (SlashDirective, 
 		}
 		directive, isCore := coreSlashDirective(name)
 		if !isCore {
-			if _, exists := knownSkills[name]; !exists {
+			if _, exists := knownSkills[name]; exists {
+				directive = SlashDirective{Kind: SlashDirectiveSkill, SkillName: name}
+			} else if _, exists := knownPrompts[name]; exists {
+				directive = SlashDirective{Kind: SlashDirectivePrompt, PromptName: name}
+			} else {
 				continue
 			}
-			directive = SlashDirective{Kind: SlashDirectiveSkill, SkillName: name}
 		}
 		if directive.Kind == SlashDirectivePlanMode {
 			return directive, nil

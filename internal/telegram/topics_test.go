@@ -29,6 +29,8 @@ type topicTestAPI struct {
 	richGeneralScreens  []Screen
 	chatActionThreadIDs []int
 	documentThreadIDs   []int
+	documentChatIDs     []int64
+	documentUploads     []DocumentUpload
 	editedMessageIDs    []int64
 	editedScreens       []Screen
 	deletedMessageIDs   []int64
@@ -97,13 +99,15 @@ func (api *topicTestAPI) SendChatActionThread(_ context.Context, _ int64, thread
 	return nil
 }
 
-func (api *topicTestAPI) SendDocumentThread(_ context.Context, _ int64, threadID int, _ DocumentUpload) error {
+func (api *topicTestAPI) SendDocumentThread(_ context.Context, chatID int64, threadID int, upload DocumentUpload) error {
 	api.mu.Lock()
 	defer api.mu.Unlock()
 	if api.threadErr != nil {
 		return api.threadErr
 	}
 	api.documentThreadIDs = append(api.documentThreadIDs, threadID)
+	api.documentChatIDs = append(api.documentChatIDs, chatID)
+	api.documentUploads = append(api.documentUploads, upload)
 	return nil
 }
 
@@ -128,14 +132,23 @@ func (api *topicTestAPI) DeleteMessage(_ context.Context, _ int64, messageID int
 
 func TestTopicRoleForNotification(t *testing.T) {
 	tests := map[notification.Kind]TopicRole{
-		notification.KindApprovalPending:       TopicRequests,
-		notification.KindApprovalResolved:      TopicRequests,
-		notification.KindApprovalUpdated:       TopicRequests,
-		notification.KindCompletionAccepted:    TopicCompletions,
-		notification.KindBackgroundJobFinished: TopicRuntime,
-		notification.Kind("log.status"):        TopicLogs,
-		notification.Kind("runtime.update"):    TopicRuntime,
-		notification.Kind("doctor.warning"):    TopicRuntime,
+		notification.KindApprovalPending:         TopicRequests,
+		notification.KindApprovalResolved:        TopicRequests,
+		notification.KindApprovalUpdated:         TopicRequests,
+		notification.KindCompletionAccepted:      TopicCompletions,
+		notification.KindBackgroundJobFinished:   TopicProcesses,
+		notification.Kind("agent.started"):       TopicAgents,
+		notification.Kind("process.stopped"):     TopicProcesses,
+		notification.Kind("workspace.created"):   TopicWorkspaces,
+		notification.Kind("container.started"):   TopicWorkspaces,
+		notification.Kind("network.changed"):     TopicNetwork,
+		notification.Kind("tunnel.connected"):    TopicNetwork,
+		notification.Kind("integration.updated"): TopicIntegrations,
+		notification.Kind("asset.created"):       TopicAssets,
+		notification.Kind("activity.updated"):    TopicLogs,
+		notification.Kind("log.status"):          TopicLogs,
+		notification.Kind("runtime.update"):      TopicRuntime,
+		notification.Kind("doctor.warning"):      TopicRuntime,
 	}
 	for kind, want := range tests {
 		if got := topicRoleForNotification(kind); got != want {
@@ -206,10 +219,39 @@ func TestTopicReconcileCreatesStableManagedTopicsOnce(t *testing.T) {
 	}
 }
 
+func TestTopicReconcileAddsNewTopicsWithoutReplacingLegacyMappings(t *testing.T) {
+	api := &topicTestAPI{nextThreadID: 900}
+	store := newTopicStore(t.TempDir())
+	legacy := []TopicRole{TopicRequests, TopicCompletions, TopicRuntime, TopicLogs}
+	for index, role := range legacy {
+		if err := store.put(42, role, 10+index); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime := &Runtime{topics: store, api: api}
+	cfg := config.TelegramConfig{Enabled: true, AllowedUserIDs: []int64{42}, TopicsEnabled: true}
+	runtime.reconcileTopicsBounded(t.Context(), api, cfg, true)
+	if len(api.created) != len(managedTopicRoles)-len(legacy) {
+		t.Fatalf("created topics=%v", api.created)
+	}
+	for index, role := range legacy {
+		if store.get(42, role) != 10+index {
+			t.Fatalf("existing topic %s changed thread ID", role)
+		}
+	}
+	if store.get(42, TopicAssets) == 0 {
+		t.Fatal("Assets topic not provisioned")
+	}
+	runtime.reconcileTopicsBounded(t.Context(), api, cfg, true)
+	if len(api.created) != len(managedTopicRoles)-len(legacy) {
+		t.Fatalf("duplicate created topics=%v", api.created)
+	}
+}
+
 func TestTopicDeliveryPrimitivesUseManagedRoleThreads(t *testing.T) {
 	api := &topicTestAPI{}
 	store := newTopicStore(t.TempDir())
-	roles := []TopicRole{TopicRequests, TopicCompletions, TopicRuntime, TopicLogs}
+	roles := []TopicRole{TopicRequests, TopicCompletions, TopicRuntime, TopicLogs, TopicAssets}
 	for index, role := range roles {
 		if err := store.put(42, role, 200+index); err != nil {
 			t.Fatal(err)
@@ -230,7 +272,7 @@ func TestTopicDeliveryPrimitivesUseManagedRoleThreads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := []int{200, 201, 202, 203}
+	want := []int{200, 201, 202, 203, 204}
 	if fmt.Sprint(api.richThreadIDs) != fmt.Sprint(want) {
 		t.Fatalf("rich threads=%v want=%v", api.richThreadIDs, want)
 	}
@@ -247,7 +289,8 @@ func TestTopicReconcilePrunesRemovedAllowlistUsersOnly(t *testing.T) {
 	root := t.TempDir()
 	store := newTopicStore(root)
 	for _, userID := range []int64{42, 43} {
-		for index, role := range []TopicRole{TopicRequests, TopicCompletions, TopicRuntime, TopicLogs} {
+		for index, managed := range managedTopicRoles {
+			role := managed.Role
 			if err := store.put(userID, role, int(userID)*10+index); err != nil {
 				t.Fatal(err)
 			}
@@ -256,7 +299,8 @@ func TestTopicReconcilePrunesRemovedAllowlistUsersOnly(t *testing.T) {
 	runtime := &Runtime{api: api, topics: store}
 	cfg := config.TelegramConfig{Enabled: true, AllowedUserIDs: []int64{42}, TopicsEnabled: true}
 	runtime.reconcileTopicsBounded(t.Context(), api, cfg, true)
-	for _, role := range []TopicRole{TopicRequests, TopicCompletions, TopicRuntime, TopicLogs} {
+	for _, managed := range managedTopicRoles {
+		role := managed.Role
 		if store.get(42, role) == 0 {
 			t.Fatalf("authorized user's %q mapping was pruned", role)
 		}
@@ -264,11 +308,12 @@ func TestTopicReconcilePrunesRemovedAllowlistUsersOnly(t *testing.T) {
 			t.Fatalf("removed user's %q mapping survived allowlist reconcile", role)
 		}
 	}
-	if len(api.created) != 0 || runtime.Health().TopicCount != 4 {
+	if len(api.created) != 0 || runtime.Health().TopicCount != len(managedTopicRoles) {
 		t.Fatalf("reconcile created=%v health=%#v", api.created, runtime.Health())
 	}
 	reloaded := newTopicStore(root)
-	for _, role := range []TopicRole{TopicRequests, TopicCompletions, TopicRuntime, TopicLogs} {
+	for _, managed := range managedTopicRoles {
+		role := managed.Role
 		if reloaded.get(42, role) == 0 || reloaded.get(43, role) != 0 {
 			t.Fatalf("persisted prune drift role=%q authorized=%d removed=%d", role, reloaded.get(42, role), reloaded.get(43, role))
 		}
@@ -278,7 +323,8 @@ func TestTopicReconcilePrunesRemovedAllowlistUsersOnly(t *testing.T) {
 func TestTopicDisableReenableRetainsOnlyAuthorizedMappings(t *testing.T) {
 	api := &topicTestAPI{}
 	store := newTopicStore(t.TempDir())
-	for index, role := range []TopicRole{TopicRequests, TopicCompletions, TopicRuntime, TopicLogs} {
+	for index, managed := range managedTopicRoles {
+		role := managed.Role
 		if err := store.put(42, role, 300+index); err != nil {
 			t.Fatal(err)
 		}
