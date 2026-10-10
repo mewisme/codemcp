@@ -588,6 +588,7 @@ function ArtContent({
   target,
   sectionLabel,
   transparent = false,
+  condensed = false,
 }: {
   title: string
   subtitle: string
@@ -596,13 +597,19 @@ function ArtContent({
   target?: string
   sectionLabel?: string
   transparent?: boolean
+  condensed?: boolean
 }) {
   return (
     <div
       data-canvas-art={effect}
       className={cn(
         "relative flex h-full w-full min-w-0 flex-col justify-between overflow-hidden rounded-xl bg-card",
-        compact ? "p-4 sm:px-6 sm:py-5" : "p-5 sm:px-7 sm:py-6",
+        condensed && "sm:flex-row sm:items-center sm:gap-4",
+        condensed
+          ? "p-3 sm:px-5"
+          : compact
+            ? "p-4 sm:px-6 sm:py-5"
+            : "p-5 sm:px-7 sm:py-6",
         transparent && "bg-transparent",
         !transparent &&
           effect === "ripple" &&
@@ -681,8 +688,18 @@ function ArtContent({
           CM
         </div>
       ) : null}
-      <div className="relative flex items-center justify-between gap-3">
-        <span className="flex items-center gap-2 font-mono text-[10px] font-semibold tracking-[0.2em] text-muted-foreground uppercase">
+      <div
+        className={cn(
+          "relative flex items-center justify-between gap-3",
+          condensed && "shrink-0 justify-end sm:order-2 sm:max-w-[65%]"
+        )}
+      >
+        <span
+          className={cn(
+            "flex items-center gap-2 font-mono text-[10px] font-semibold tracking-[0.2em] text-muted-foreground uppercase",
+            condensed && "hidden"
+          )}
+        >
           <Blocks className="size-3.5" />
           CODEMCP <span className="text-foreground/60">/</span>{" "}
           {sectionLabel ?? effect.toUpperCase().replace("-", " ")}
@@ -696,20 +713,39 @@ function ArtContent({
           <ArrowUpRight className="size-4 text-muted-foreground" />
         )}
       </div>
-      <div className="relative flex min-w-0 flex-col gap-1">
+      <div
+        className={cn(
+          "relative flex min-w-0 flex-col gap-1",
+          condensed && "min-h-0 flex-1 justify-center sm:order-1"
+        )}
+      >
         <strong
           className={cn(
             "truncate leading-none font-semibold tracking-[-0.04em]",
-            compact ? "text-2xl sm:text-3xl" : "text-2xl sm:text-4xl"
+            condensed
+              ? "text-lg sm:text-xl"
+              : compact
+                ? "text-2xl sm:text-3xl"
+                : "text-2xl sm:text-4xl"
           )}
         >
           {title}
         </strong>
-        <span className="truncate text-xs text-muted-foreground sm:text-sm">
+        <span
+          className={cn(
+            "truncate text-xs text-muted-foreground sm:text-sm",
+            condensed && "text-xs"
+          )}
+        >
           {subtitle}
         </span>
       </div>
-      <div className="relative flex items-center gap-3 text-[10px] font-medium tracking-wider text-muted-foreground uppercase">
+      <div
+        className={cn(
+          "relative flex items-center gap-3 text-[10px] font-medium tracking-wider text-muted-foreground uppercase",
+          condensed && "hidden"
+        )}
+      >
         <Activity className="size-3" />
         {target ? `TARGET: ${target}` : "NATIVE OPERATIONS"}
         <span className="size-1 rounded-full bg-foreground/50" />
@@ -735,12 +771,16 @@ export function DesktopPageTitle({
   target?: string
 }) {
   const { preferences } = useDesktopPresentation()
+  const condensed = preferences.compactPageHeader
   return (
     <Card
       size="sm"
       data-desktop-page-title
       aria-label={`${title} page title`}
-      className="mb-5 h-44 gap-0 py-0"
+      className={cn(
+        "mb-5 gap-0 py-0 transition-[height] duration-200",
+        condensed ? "h-24" : "h-44"
+      )}
     >
       <ArtContent
         title={title}
@@ -749,6 +789,7 @@ export function DesktopPageTitle({
         sectionLabel="DESKTOP"
         effect="grid"
         compact
+        condensed={condensed}
         transparent={preferences.mode === "canvas"}
       />
     </Card>

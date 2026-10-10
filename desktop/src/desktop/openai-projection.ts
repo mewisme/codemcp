@@ -6,10 +6,18 @@ export type ChildTab = {
   live: boolean
 }
 
+// Only actively executing managed agents belong in the native fanout. Idle
+// agents can resume later; terminal agents remain in runtime history, but
+// neither should retain a Desktop WebView panel or a stale tab.
+const executingStates = new Set(["starting", "working"])
+
+export function isExecutingOpenAIAgent(state: string): boolean {
+  return executingStates.has(state.toLowerCase())
+}
+
 export function projectOpenAIChildren(
   agents: DesktopAgentSnapshot[],
   surfaces: DesktopAgentSurface[],
-  known: Record<string, string>,
   hidden: string[]
 ): ChildTab[] {
   const association = new Map<string, { surfaceId: string; live: boolean }>()
@@ -23,13 +31,14 @@ export function projectOpenAIChildren(
   return agents
     .filter(
       (agent) =>
-        (association.has(agent.id) || known[agent.id]) &&
+        isExecutingOpenAIAgent(agent.state) &&
+        association.get(agent.id)?.live === true &&
         !hidden.includes(agent.id)
     )
     .map((agent) => ({
       agent,
-      surfaceId: association.get(agent.id)?.surfaceId ?? known[agent.id],
-      live: association.get(agent.id)?.live ?? false,
+      surfaceId: association.get(agent.id)!.surfaceId,
+      live: true,
     }))
     .sort((a, b) => a.agent.id.localeCompare(b.agent.id))
 }

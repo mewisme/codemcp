@@ -161,6 +161,21 @@ export function DesktopAppearancePage() {
                       : "Standard uses the native shadcn interface without GPU effects."}
                   </FieldDescription>
                 </Field>
+                <Separator />
+                <Field>
+                  <DesktopSwitcher
+                    id="desktop-compact-page-header"
+                    label="Compact page headers"
+                    checked={preferences.compactPageHeader}
+                    onCheckedChange={(compactPageHeader) =>
+                      update({ compactPageHeader })
+                    }
+                    ariaLabel="Compact page headers"
+                  />
+                  <FieldDescription>
+                    Reduce the height of page title headers while keeping essential page information visible.
+                  </FieldDescription>
+                </Field>
               </FieldGroup>
             </CardContent>
           </Card>

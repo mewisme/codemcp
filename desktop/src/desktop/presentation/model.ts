@@ -9,6 +9,7 @@ export interface DesktopPresentationPreferences {
   renderer: CanvasRenderer
   effect: CanvasEffect | "none"
   animate: boolean
+  compactPageHeader: boolean
   surfaceTransparency: number
   surfaceBlur: number
   backgroundBlur: number
@@ -47,6 +48,7 @@ export const defaultPresentation: Readonly<DesktopPresentationPreferences> = {
   renderer: "auto",
   effect: "grid",
   animate: true,
+  compactPageHeader: false,
   surfaceTransparency: 24,
   surfaceBlur: 50,
   backgroundBlur: 0,
@@ -289,6 +291,10 @@ export function parsePresentationPreferences(
       typeof record.animate === "boolean"
         ? record.animate
         : defaultPresentation.animate,
+    compactPageHeader:
+      typeof record.compactPageHeader === "boolean"
+        ? record.compactPageHeader
+        : defaultPresentation.compactPageHeader,
     surfaceTransparency:
       typeof surfaceTransparency === "number" &&
       Number.isFinite(surfaceTransparency) &&

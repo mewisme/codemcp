@@ -7,7 +7,7 @@ import (
 
 func TestChatGPTWebIntegrationDefaults(t *testing.T) {
 	cfg := Default()
-	if !cfg.Integrations.ChatGPTWeb.Enabled || cfg.Integrations.ChatGPTWeb.ConnectorName != "CodeMCP" || cfg.Integrations.ChatGPTWeb.MaxAgents != 5 {
+	if !cfg.Integrations.ChatGPTWeb.Enabled || cfg.Integrations.ChatGPTWeb.ConnectorName != "CodeMCP" {
 		t.Fatalf("chatgpt web defaults=%#v", cfg.Integrations.ChatGPTWeb)
 	}
 	for _, test := range []struct {
@@ -16,7 +16,6 @@ func TestChatGPTWebIntegrationDefaults(t *testing.T) {
 	}{
 		{"integrations.chatgpt_web.enabled", "true"},
 		{"integrations.chatgpt_web.connector_name", "CodeMCP"},
-		{"integrations.chatgpt_web.max_agents", "5"},
 	} {
 		value, err := RawValue(cfg, test.key)
 		if err != nil || value != test.want {
@@ -33,8 +32,6 @@ func TestChatGPTWebConfigValidation(t *testing.T) {
 	}{
 		{name: "connector empty", mutate: func(cfg *Config) { cfg.Integrations.ChatGPTWeb.ConnectorName = "" }, wantErr: "connector_name"},
 		{name: "connector whitespace", mutate: func(cfg *Config) { cfg.Integrations.ChatGPTWeb.ConnectorName = " CodeMCP " }, wantErr: "connector_name"},
-		{name: "max zero", mutate: func(cfg *Config) { cfg.Integrations.ChatGPTWeb.MaxAgents = 0 }, wantErr: "max_agents"},
-		{name: "max too high", mutate: func(cfg *Config) { cfg.Integrations.ChatGPTWeb.MaxAgents = 6 }, wantErr: "max_agents"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

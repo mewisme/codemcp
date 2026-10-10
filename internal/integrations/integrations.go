@@ -95,7 +95,6 @@ func (value *Browser) UnmarshalJSON(data []byte) error {
 type ChatGPTWeb struct {
 	Enabled       bool   `json:"enabled"`
 	ConnectorName string `json:"connector_name"`
-	MaxAgents     int    `json:"max_agents"`
 }
 
 type Config struct {
@@ -118,7 +117,7 @@ func Default() Config {
 		CodeGraph:  CodeGraph{Enabled: true},
 		TypeSafe:   TypeSafe{Enabled: true, Model: "jev-latest", TimeoutMS: 3000},
 		Browser:    Browser{Enabled: true, Minimized: false},
-		ChatGPTWeb: ChatGPTWeb{Enabled: true, ConnectorName: "CodeMCP", MaxAgents: 5},
+		ChatGPTWeb: ChatGPTWeb{Enabled: true, ConnectorName: "CodeMCP"},
 	}
 }
 

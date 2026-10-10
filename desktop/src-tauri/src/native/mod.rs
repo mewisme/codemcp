@@ -330,6 +330,10 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     let cleanup_host = surface_host.clone();
     let cleanup_overlay = app.handle().clone();
     window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::CloseRequested { .. }) {
+            // Capture the SPA path while the native WebView is still alive.
+            cleanup_host.snapshot_primary_url();
+        }
         if matches!(event, WindowEvent::Destroyed) {
             let _ = overlay::dispose(&cleanup_overlay);
             cleanup_host.release_all();

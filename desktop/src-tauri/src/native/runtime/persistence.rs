@@ -71,6 +71,8 @@ struct LauncherPreferences {
     #[serde(default)]
     profile_ready: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    primary_last_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     selected_target: Option<SelectedRuntimeTarget>,
     #[serde(default)]
     onboarding: LauncherOnboardingState,
@@ -110,6 +112,7 @@ impl LauncherPreferencesStore {
                 schema_version: PREFERENCES_SCHEMA_VERSION,
                 profile_id: new_profile_id(),
                 profile_ready: false,
+                primary_last_url: None,
                 selected_target: None,
                 onboarding: LauncherOnboardingState::default(),
             },
@@ -146,6 +149,27 @@ impl LauncherPreferencesStore {
                 .lock()
                 .map_err(|_| "Desktop launcher preferences lock is poisoned".to_owned())?;
             value.profile_ready = ready;
+        }
+        self.persist()
+    }
+
+    pub fn primary_last_url(&self) -> Option<String> {
+        self.value
+            .lock()
+            .ok()
+            .and_then(|value| value.primary_last_url.clone())
+    }
+
+    pub fn save_primary_last_url(&self, url: Option<String>) -> Result<(), String> {
+        {
+            let mut value = self
+                .value
+                .lock()
+                .map_err(|_| "Desktop launcher preferences lock is poisoned".to_owned())?;
+            if value.primary_last_url == url {
+                return Ok(());
+            }
+            value.primary_last_url = url;
         }
         self.persist()
     }
@@ -309,6 +333,10 @@ mod tests {
         let profile = store.profile_id();
         assert!(!store.profile_ready());
         store.save_profile_ready(true).unwrap();
+        assert!(store.primary_last_url().is_none());
+        store
+            .save_primary_last_url(Some("https://chatgpt.com/c/last".to_owned()))
+            .unwrap();
         store
             .save_selected(SelectedRuntimeTarget {
                 kind: RuntimeTargetKind::Wsl,
@@ -338,9 +366,18 @@ mod tests {
             );
         }
 
-        let reloaded = LauncherPreferencesStore::load(path).unwrap();
+        let reloaded = LauncherPreferencesStore::load(path.clone()).unwrap();
         assert_eq!(reloaded.profile_id(), profile);
         assert!(reloaded.profile_ready());
+        assert_eq!(
+            reloaded.primary_last_url().as_deref(),
+            Some("https://chatgpt.com/c/last")
+        );
+        reloaded.save_primary_last_url(None).unwrap();
+        assert!(LauncherPreferencesStore::load(path.clone())
+            .unwrap()
+            .primary_last_url()
+            .is_none());
         assert_eq!(
             reloaded.selected().and_then(|selected| selected.target_id),
             Some("target_0123456789abcdef".to_owned())

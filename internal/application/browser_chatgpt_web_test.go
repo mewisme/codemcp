@@ -1408,7 +1408,7 @@ func TestChatGPTWebDesktopLoginUsesPrimarySurfaceAndDoesNotPersistNativeAuthMark
 	if prepareCalls != 1 || len(verifyCalls) != 1 || !verifyCalls[0] {
 		t.Fatalf("prepare=%d verify=%v", prepareCalls, verifyCalls)
 	}
-	if navigations := desktop.primary.navigationSnapshot(); len(navigations) != 1 || navigations[0] != chatgptweb.TemporaryChatURL {
+	if navigations := desktop.primary.navigationSnapshot(); len(navigations) != 1 || navigations[0] != chatgptweb.DesktopHomeURL {
 		t.Fatalf("primary navigations=%v", navigations)
 	}
 	if _, exists, err := chatgptweb.LoadAuthMarker(root); err != nil || exists {
@@ -1429,8 +1429,8 @@ func TestChatGPTWebDesktopLoginAcceptsServerAuthenticatedWorkPage(t *testing.T) 
 	service.Detect = func(context.Context, browser.Options) browser.Capability {
 		return browser.Capability{State: browser.StateUnavailable, Enabled: true, Reason: "native browser absent"}
 	}
-	// OAuth may return to the ChatGPT Work/Home interface even after opening
-	// the Temporary Chat URL. Session authentication is independent of mode.
+	// OAuth may return to the ChatGPT Work/Home interface. Session
+	// authentication is independent of Temporary Chat mode.
 	service.Probe = &sequenceAuthProbe{evidence: []chatgptweb.AuthEvidence{{
 		OriginOK: true, Authenticated: true, Composer: false, TemporaryChat: false,
 	}}}
@@ -1450,6 +1450,32 @@ func TestChatGPTWebDesktopLoginAcceptsServerAuthenticatedWorkPage(t *testing.T) 
 	_, verified, _ := desktop.calls()
 	if len(verified) != 1 || !verified[0] {
 		t.Fatalf("verified=%v", verified)
+	}
+}
+
+func TestChatGPTWebDesktopReverificationKeepsActivePrimaryPath(t *testing.T) {
+	service := NewChatGPTWebService()
+	cfg := applicationChatGPTWebConfig()
+	service.LoadConfig = func() (config.Config, error) { return cfg, nil }
+	service.Detect = func(context.Context, browser.Options) browser.Capability {
+		return browser.Capability{State: browser.StateUnavailable, Enabled: true}
+	}
+	service.Probe = &sequenceAuthProbe{evidence: []chatgptweb.AuthEvidence{{
+		OriginOK: true, Authenticated: true,
+	}}}
+	service.LoginTimeout = 50 * time.Millisecond
+	service.PollInterval = time.Millisecond
+	desktop := newFakeDesktopChatGPTRuntime(chatgptweb.DesktopProfileStatus{
+		Available: true, Engine: "webview2", ProfileID: "profile_0123456789abcdef",
+		Ready: true, PrimaryAttached: true, Capacity: 4,
+	})
+	desktop.primary.Navigate(t.Context(), "https://chatgpt.com/c/active")
+	service.SetDesktopRuntime(desktop)
+	if _, err := service.Login(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if navigations := desktop.primary.navigationSnapshot(); len(navigations) != 1 || navigations[0] != "https://chatgpt.com/c/active" {
+		t.Fatalf("desktop login reset the active primary conversation: %v", navigations)
 	}
 }
 

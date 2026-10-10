@@ -2,20 +2,32 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowUpRight,
   Bot,
-  CircleDot,
+  CircleCheck,
+  Eye,
   EyeOff,
   GripVertical,
   LogIn,
+  MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
   RefreshCw,
   Square,
   Sparkles,
+  X,
 } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -36,39 +48,43 @@ import {
 } from "@/components/ui/resizable"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Toggle } from "@/components/ui/toggle"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 
 import {
   focusDesktopSurface,
   invokeDesktopRuntimeOperation,
   readDesktopOpenAIState,
   setDesktopSurfaceBounds,
-  setDesktopSurfaceVisible,
   type DesktopOpenAIState,
   type DesktopChatGPTStatus,
 } from "./native"
-import { projectOpenAIChildren } from "./openai-projection"
+import { setNativeSurfaceVisibilityInOrder } from "./native-surface-visibility"
+import {
+  isExecutingOpenAIAgent,
+  projectOpenAIChildren,
+  type ChildTab,
+} from "./openai-projection"
 import type { DesktopShellPhase } from "./runtime-shell"
 import { DesktopPageHeaderActions } from "./page-header-actions"
 
-const terminalStates = new Set([
+// Closing a tab only dismisses presentation history. Transitional states
+// are not terminal and must not expose a misleading Close action.
+const closableAgentStates = new Set([
   "completed",
-  "partial",
-  "blocked",
-  "cancelled",
   "failed",
+  "cancelled",
+  "blocked",
+  "partial",
   "expired",
+  "released",
 ])
+
+function isClosableAgent(state: string): boolean {
+  return closableAgentStates.has(state.toLowerCase())
+}
 
 function useOpenAIState(connected: boolean, targetId: string) {
   const [data, setData] = useState<DesktopOpenAIState | null>(null)
   const [error, setError] = useState("")
-  const [known, setKnown] = useState<Record<string, string>>({})
   const [refreshCount, setRefreshCount] = useState(0)
   const refresh = useCallback(() => setRefreshCount((value) => value + 1), [])
 
@@ -80,22 +96,6 @@ function useOpenAIState(connected: boolean, targetId: string) {
         const state = await readDesktopOpenAIState()
         if (!disposed && state.target_id === targetId) {
           setData(state)
-          setKnown((old) => {
-            const available = new Set(state.agents.map((agent) => agent.id))
-            const next = Object.fromEntries(
-              Object.entries(old).filter(([id]) => available.has(id))
-            )
-            for (const surface of state.surfaces) {
-              if (
-                surface.owner === "managed_agent" &&
-                surface.state === "acquired" &&
-                available.has(surface.agent_id)
-              ) {
-                next[surface.agent_id] = surface.surface_id
-              }
-            }
-            return next
-          })
           setError("")
         }
       } catch (value) {
@@ -115,7 +115,6 @@ function useOpenAIState(connected: boolean, targetId: string) {
     data: connected && data?.target_id === targetId ? data : null,
     error,
     refresh,
-    known,
   }
 }
 
@@ -127,6 +126,8 @@ function NativeSurfaceRegion({
   label,
   emptyDescription,
   resizePreview = false,
+  revealNonce = 0,
+  keepVisible = false,
   onNativeReady,
 }: {
   surfaceId?: string
@@ -135,6 +136,8 @@ function NativeSurfaceRegion({
   label: string
   emptyDescription?: string
   resizePreview?: boolean
+  revealNonce?: number
+  keepVisible?: boolean
   onNativeReady?: (surfaceId: string) => void
 }) {
   const element = useRef<HTMLDivElement>(null)
@@ -147,6 +150,7 @@ function NativeSurfaceRegion({
     let inFlight = false
     let shown = false
     let wantedVisible = false
+    let retryAfter = 0
     type Bounds = { x: number; y: number; width: number; height: number }
     let lastBounds: Bounds | null = null
     let queuedBounds: Bounds | null = null
@@ -164,12 +168,16 @@ function NativeSurfaceRegion({
           await setDesktopSurfaceBounds(surfaceId, bounds)
         }
         if (!cancelled && wantedVisible && !shown) {
-          await setDesktopSurfaceVisible(surfaceId, true)
+          await setNativeSurfaceVisibilityInOrder(surfaceId, true)
           shown = true
           onNativeReady?.(surfaceId)
         }
       } catch {
-        // The runtime may detach between an active surface and a layout tick.
+        // Do not cache a failed bounds/visibility update as a completed
+        // geometry change. Retry later, even if the DOM rectangle is stable.
+        lastBounds = null
+        shown = false
+        retryAfter = Date.now() + 1000
       } finally {
         inFlight = false
         if (!cancelled && queuedBounds) void flush()
@@ -177,7 +185,7 @@ function NativeSurfaceRegion({
     }
 
     const sync = () => {
-      if (cancelled) return
+      if (cancelled || Date.now() < retryAfter) return
       const rect = node.getBoundingClientRect()
       const insideWindow =
         rect.bottom > 0 &&
@@ -192,7 +200,9 @@ function NativeSurfaceRegion({
         queuedBounds = null
         if (shown) {
           shown = false
-          void setDesktopSurfaceVisible(surfaceId, false).catch(() => {})
+          void setNativeSurfaceVisibilityInOrder(surfaceId, false).catch(
+            () => {}
+          )
         }
         return
       }
@@ -223,19 +233,32 @@ function NativeSurfaceRegion({
     window.addEventListener("resize", sync)
     window.addEventListener("scroll", sync, true)
     sync()
+    const watchdog = keepVisible
+      ? window.setInterval(() => {
+          if (cancelled || !shown || !wantedVisible || inFlight) return
+          // Reassert primary visibility without recreating the WebView or
+          // navigating away. This heals external/stale hide commands even
+          // when layout and React props are unchanged.
+          void setNativeSurfaceVisibilityInOrder(surfaceId, true).catch(() => {
+            lastBounds = null
+            shown = false
+          })
+        }, 6000)
+      : null
     // ResizeObserver cannot see an element moving without changing size,
     // e.g. when a status banner appears above the native surface. Inspect
     // its rectangle per paint, but send IPC only if geometry has changed.
     frame = window.requestAnimationFrame(watchLayout)
     return () => {
       cancelled = true
+      if (watchdog !== null) window.clearInterval(watchdog)
       window.cancelAnimationFrame(frame)
       observer.disconnect()
       window.removeEventListener("resize", sync)
       window.removeEventListener("scroll", sync, true)
-      void setDesktopSurfaceVisible(surfaceId, false).catch(() => {})
+      void setNativeSurfaceVisibilityInOrder(surfaceId, false).catch(() => {})
     }
-  }, [surfaceId, active, obscured, onNativeReady])
+  }, [surfaceId, active, obscured, onNativeReady, revealNonce, keepVisible])
 
   return (
     <div
@@ -303,16 +326,24 @@ function TargetOpenAIWorkspace({
   onCollapsedChange,
 }: WorkspaceProps) {
   const connected = phase === "connected"
-  const { data, error, refresh, known } = useOpenAIState(connected, targetId)
+  const { data, error, refresh } = useOpenAIState(connected, targetId)
   const [selected, setSelected] = useState("")
   const [hidden, setHidden] = useState<string[]>([])
+  const [retainedTabs, setRetainedTabs] = useState<ChildTab[]>([])
+  const [dismissedTabs, setDismissedTabs] = useState<string[]>([])
   const [cancelling, setCancelling] = useState("")
   const [actionError, setActionError] = useState("")
   const [chatGPTStatus, setChatGPTStatus] =
     useState<DesktopChatGPTStatus | null>(null)
   const [statusError, setStatusError] = useState("")
   const [signingIn, setSigningIn] = useState(false)
-  const [contextOpen, setContextOpen] = useState(false)
+  const [primaryRevealNonce, setPrimaryRevealNonce] = useState(0)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [tabMenuOpen, setTabMenuOpen] = useState(false)
+  // Native WebView2 children are composited above HTML portals. While a menu
+  // overlaps their bounds, suspend the surface instead of rendering the menu
+  // behind an opaque child window. Reactivate it when the menu closes.
+  const menuOccluded = detailsOpen || tabMenuOpen
   const [resizePhase, setResizePhase] = useState<
     "idle" | "dragging" | "settling"
   >("idle")
@@ -320,6 +351,7 @@ function TargetOpenAIWorkspace({
   const resizePendingRef = useRef(new Set<string>())
   const resizeFrameRef = useRef<number | null>(null)
   const resizeTimeoutRef = useRef<number | null>(null)
+  const tabIncarnationRef = useRef("")
   const loginInFlight = useRef(false)
   const autoRestoreAttempted = useRef("")
 
@@ -385,15 +417,62 @@ function TargetOpenAIWorkspace({
     }
   }, [chatGPTStatus, connected, data, refresh, targetId])
 
-  const children = useMemo(
-    () =>
-      projectOpenAIChildren(
-        data?.agents ?? [],
-        data?.surfaces ?? [],
-        known,
-        hidden
-      ),
-    [data, known, hidden]
+  const runningChildren = useMemo(
+    () => projectOpenAIChildren(data?.agents ?? [], data?.surfaces ?? [], []),
+    [data]
+  )
+  useEffect(() => {
+    if (!data) return
+    const incarnation = `${data.target_id}/${data.connection_generation}/${data.run_id}`
+    const changedRun = tabIncarnationRef.current !== incarnation
+    if (changedRun) {
+      tabIncarnationRef.current = incarnation
+      setHidden([])
+      setDismissedTabs([])
+    }
+    setRetainedTabs((previous) => {
+      const known = new Map(
+        (changedRun ? [] : previous).map((tab) => [tab.agent.id, tab])
+      )
+      for (const tab of runningChildren) known.set(tab.agent.id, tab)
+      for (const agent of data.agents) {
+        const old = known.get(agent.id)
+        if (!old) continue
+        const surface = data.surfaces.find(
+          (item) =>
+            item.owner === "managed_agent" &&
+            item.agent_id === agent.id &&
+            item.state === "acquired"
+        )
+        known.set(agent.id, {
+          agent,
+          surfaceId: surface?.surface_id ?? old.surfaceId,
+          live: Boolean(surface && isExecutingOpenAIAgent(agent.state)),
+        })
+      }
+      // Completed/failed agents may disappear from the live snapshot entirely.
+      // Retain their tabs, but never keep a detached native surface alive.
+      const present = new Set(data.agents.map((agent) => agent.id))
+      const next = Array.from(known.values()).map((tab) =>
+        present.has(tab.agent.id)
+          ? tab
+          : {
+              ...tab,
+              agent: isExecutingOpenAIAgent(tab.agent.state)
+                ? { ...tab.agent, state: "released" }
+                : tab.agent,
+              live: false,
+            }
+      )
+      return JSON.stringify(previous) === JSON.stringify(next) ? previous : next
+    })
+  }, [data, runningChildren])
+  const children = retainedTabs.filter(
+    (tab) =>
+      !hidden.includes(tab.agent.id) && !dismissedTabs.includes(tab.agent.id)
+  )
+  const terminalTabs = children.filter((tab) =>
+    isClosableAgent(tab.agent.state)
   )
   const current =
     children.find((child) => child.agent.id === selected) ?? children[0]
@@ -402,6 +481,9 @@ function TargetOpenAIWorkspace({
       surface.owner === "launcher_primary" && surface.state === "acquired"
   )
   const fanoutVisible = children.length > 0 && !collapsed && connected
+  const hiddenRunning = runningChildren.filter(({ agent }) =>
+    hidden.includes(agent.id)
+  ).length
   const primaryId = primary?.surface_id
   const verifiedSurfaceReady = Boolean(
     chatGPTStatus?.desktop_profile_ready &&
@@ -470,12 +552,7 @@ function TargetOpenAIWorkspace({
     resizePendingRef.current = new Set(
       [primaryId, activeChildId].filter((id): id is string => Boolean(id))
     )
-    if (
-      !connected ||
-      obscured ||
-      contextOpen ||
-      resizePendingRef.current.size === 0
-    ) {
+    if (!connected || obscured || resizePendingRef.current.size === 0) {
       finishNativeResize()
       return
     }
@@ -488,14 +565,7 @@ function TargetOpenAIWorkspace({
       // Host detachment or a failed IPC must never leave previews stuck.
       resizeTimeoutRef.current = window.setTimeout(finishNativeResize, 2000)
     })
-  }, [
-    activeChildId,
-    connected,
-    contextOpen,
-    finishNativeResize,
-    obscured,
-    primaryId,
-  ])
+  }, [activeChildId, connected, finishNativeResize, obscured, primaryId])
 
   useEffect(() => {
     if (resizePhase !== "dragging") return
@@ -512,10 +582,10 @@ function TargetOpenAIWorkspace({
   useEffect(() => {
     if (
       resizePhaseRef.current !== "idle" &&
-      (!fanoutVisible || !connected || obscured || contextOpen)
+      (!fanoutVisible || !connected || obscured)
     )
       finishNativeResize()
-  }, [connected, contextOpen, fanoutVisible, finishNativeResize, obscured])
+  }, [connected, fanoutVisible, finishNativeResize, obscured])
 
   useEffect(
     () => () => {
@@ -591,57 +661,23 @@ function TargetOpenAIWorkspace({
             </Button>
           )}
         {connected && verifiedSurfaceReady && (
-          <Badge variant="secondary" className="hidden lg:inline-flex">
-            ChatGPT connected
+          <Badge variant="secondary" className="shrink-0 gap-1.5">
+            <CircleCheck data-icon="inline-start" className="text-success" />
+            <span className="hidden sm:inline">Connected</span>
           </Badge>
         )}
-        {connected &&
-          chatGPTStatus?.desktop_primary_attached &&
-          !chatGPTStatus.desktop_profile_ready && (
-            <Badge variant="outline" className="hidden lg:inline-flex">
-              Verifying ChatGPT session
-            </Badge>
-          )}
-        <Badge
-          variant={primary ? "secondary" : "outline"}
-          className="hidden lg:inline-flex"
-        >
-          <CircleDot data-icon="inline-start" />
-          {primary ? "Surface attached" : "Not attached"}
-        </Badge>
-        <Badge variant="outline" className="hidden xl:inline-flex">
-          {children.length} managed agents
-        </Badge>
-        {hidden.length > 0 && (
+        {connected && primaryId && (
           <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={`Show hidden agents (${hidden.length})`}
-            title={`Show hidden agents (${hidden.length})`}
-            onClick={() => setHidden([])}
+            size="sm"
+            variant="outline"
+            aria-label="Show primary WebView"
+            title="Show primary WebView without signing in again"
+            disabled={obscured || resizePhase !== "idle"}
+            onClick={() => setPrimaryRevealNonce((value) => value + 1)}
           >
-            <EyeOff />
+            <Eye />
+            <span className="hidden lg:inline">WebView</span>
           </Button>
-        )}
-        {children.length > 0 && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Toggle
-                size="sm"
-                variant="outline"
-                pressed={!collapsed}
-                onPressedChange={(pressed) => onCollapsedChange(!pressed)}
-                aria-label={
-                  collapsed ? "Expand agent panel" : "Collapse agent panel"
-                }
-              >
-                {collapsed ? <PanelRightOpen /> : <PanelRightClose />}
-              </Toggle>
-            </TooltipTrigger>
-            <TooltipContent>
-              {collapsed ? "Expand agents" : "Collapse agents"}
-            </TooltipContent>
-          </Tooltip>
         )}
         <Button
           variant="outline"
@@ -652,6 +688,70 @@ function TargetOpenAIWorkspace({
         >
           <RefreshCw />
         </Button>
+        <DropdownMenu onOpenChange={setDetailsOpen}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="icon-sm"
+              variant="outline"
+              aria-label="OpenAI workspace details and actions"
+            >
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            className="w-64 min-w-64 bg-popover/95 backdrop-blur-xl"
+          >
+            <DropdownMenuLabel>Workspace status</DropdownMenuLabel>
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-2 py-1 text-xs">
+              <span className="truncate text-muted-foreground">ChatGPT</span>
+              <span className="text-right font-medium whitespace-nowrap">
+                {verifiedSurfaceReady
+                  ? "Connected"
+                  : chatGPTStatus?.desktop_primary_attached &&
+                      !chatGPTStatus.desktop_profile_ready
+                    ? "Verifying session"
+                    : "Disconnected"}
+              </span>
+            </div>
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-2 py-1 text-xs">
+              <span className="truncate text-muted-foreground">
+                Primary surface
+              </span>
+              <span className="text-right font-medium whitespace-nowrap">
+                {primary ? "Attached" : "Not attached"}
+              </span>
+            </div>
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-2 py-1 text-xs">
+              <span className="truncate text-muted-foreground">
+                Managed agents
+              </span>
+              <span className="text-right font-medium whitespace-nowrap">
+                {children.length}
+              </span>
+            </div>
+            {(hiddenRunning > 0 || children.length > 0) && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  {hiddenRunning > 0 && (
+                    <DropdownMenuItem onSelect={() => setHidden([])}>
+                      <EyeOff /> Show hidden agents ({hiddenRunning})
+                    </DropdownMenuItem>
+                  )}
+                  {children.length > 0 && (
+                    <DropdownMenuItem
+                      onSelect={() => onCollapsedChange(!collapsed)}
+                    >
+                      {collapsed ? <PanelRightOpen /> : <PanelRightClose />}
+                      {collapsed ? "Expand agents" : "Collapse agents"}
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuGroup>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </DesktopPageHeaderActions>
 
       {!connected && (
@@ -729,8 +829,10 @@ function TargetOpenAIWorkspace({
                   surfaceId={primary?.surface_id}
                   label="Primary ChatGPT surface"
                   active={connected}
+                  keepVisible
+                  revealNonce={primaryRevealNonce}
                   obscured={
-                    obscured || contextOpen || resizePhase === "dragging"
+                    obscured || menuOccluded || resizePhase === "dragging"
                   }
                   resizePreview={resizePhase !== "idle"}
                   onNativeReady={nativeSurfaceReady}
@@ -765,9 +867,28 @@ function TargetOpenAIWorkspace({
                   <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
                     MANAGED AGENTS
                   </span>
-                  <Badge variant="secondary">{children.length} sessions</Badge>
+                  <div className="flex items-center gap-1">
+                    <Badge variant="secondary">
+                      {children.length} sessions
+                    </Badge>
+                    {terminalTabs.length > 0 && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label="Close all finished agents"
+                        onClick={() =>
+                          setDismissedTabs((old) => [
+                            ...old,
+                            ...terminalTabs.map(({ agent }) => agent.id),
+                          ])
+                        }
+                      >
+                        Close all
+                      </Button>
+                    )}
+                  </div>
                 </div>
-                <ContextMenu onOpenChange={setContextOpen}>
+                <ContextMenu onOpenChange={setTabMenuOpen}>
                   <ContextMenuTrigger asChild>
                     <div className="shrink-0">
                       <Tabs
@@ -781,27 +902,46 @@ function TargetOpenAIWorkspace({
                             className="w-max min-w-full justify-start"
                           >
                             {children.map(({ agent }) => (
-                              <TabsTrigger
+                              <div
                                 key={agent.id}
-                                value={agent.id}
-                                className="max-w-48"
-                                onContextMenu={() => setSelected(agent.id)}
-                                onClick={() => setSelected(agent.id)}
+                                className="flex shrink-0 items-center"
                               >
-                                <Bot data-icon="inline-start" />
-                                <span className="truncate">
-                                  {agent.id.slice(-6)}
-                                </span>
-                                <span
-                                  className={
-                                    terminalStates.has(agent.state)
-                                      ? "text-muted-foreground"
-                                      : "text-primary"
-                                  }
+                                <TabsTrigger
+                                  value={agent.id}
+                                  className="max-w-48"
+                                  onContextMenu={() => setSelected(agent.id)}
+                                  onClick={() => setSelected(agent.id)}
                                 >
-                                  ●
-                                </span>
-                              </TabsTrigger>
+                                  <Bot data-icon="inline-start" />
+                                  <span className="truncate">
+                                    {agent.id.slice(-6)}
+                                  </span>
+                                  <span
+                                    className={
+                                      isExecutingOpenAIAgent(agent.state)
+                                        ? "text-primary"
+                                        : "text-muted-foreground"
+                                    }
+                                  >
+                                    ●
+                                  </span>
+                                </TabsTrigger>
+                                {isClosableAgent(agent.state) && (
+                                  <Button
+                                    size="icon-xs"
+                                    variant="ghost"
+                                    aria-label={`Close agent ${agent.id}`}
+                                    onClick={() =>
+                                      setDismissedTabs((old) => [
+                                        ...old,
+                                        agent.id,
+                                      ])
+                                    }
+                                  >
+                                    <X />
+                                  </Button>
+                                )}
+                              </div>
                             ))}
                           </TabsList>
                         </ScrollArea>
@@ -827,27 +967,29 @@ function TargetOpenAIWorkspace({
                       {current.agent.backend} · turn {current.agent.turn} ·{" "}
                       {current.agent.workspace_id}
                     </span>
-                    {!terminalStates.has(current.agent.state) && (
-                      <Button
-                        variant="outline"
-                        size="icon-sm"
-                        className="ml-auto"
-                        disabled={cancelling === current.agent.id}
-                        aria-label="Cancel selected agent"
-                        onClick={() => void cancelAgent(current.agent.id)}
-                      >
-                        <Square />
-                      </Button>
-                    )}
+                    <Button
+                      variant="outline"
+                      size="icon-sm"
+                      className="ml-auto"
+                      disabled={
+                        !isExecutingOpenAIAgent(current.agent.state) ||
+                        cancelling === current.agent.id
+                      }
+                      aria-label="Cancel selected agent"
+                      onClick={() => void cancelAgent(current.agent.id)}
+                    >
+                      <Square />
+                    </Button>
                   </div>
                 )}
-                {current?.live ? (
+                {current?.live &&
+                isExecutingOpenAIAgent(current.agent.state) ? (
                   <NativeSurfaceRegion
                     surfaceId={current.surfaceId}
                     label={"Managed agent " + current.agent.id + " surface"}
                     active={connected}
                     obscured={
-                      obscured || contextOpen || resizePhase === "dragging"
+                      obscured || menuOccluded || resizePhase === "dragging"
                     }
                     resizePreview={resizePhase !== "idle"}
                     onNativeReady={nativeSurfaceReady}
@@ -878,7 +1020,10 @@ function TargetOpenAIWorkspace({
                         () => {}
                       )
                     }
-                    disabled={!current.live}
+                    disabled={
+                      !current.live ||
+                      !isExecutingOpenAIAgent(current.agent.state)
+                    }
                   >
                     Focus agent <ArrowUpRight />
                   </Button>
@@ -900,7 +1045,9 @@ function TargetOpenAIWorkspace({
               surfaceId={primary?.surface_id}
               label="Primary ChatGPT surface"
               active={connected}
-              obscured={obscured || contextOpen}
+              keepVisible
+              revealNonce={primaryRevealNonce}
+              obscured={obscured || menuOccluded}
               emptyDescription={
                 chatGPTStatus?.desktop_host_available
                   ? chatGPTStatus.desktop_profile_ready

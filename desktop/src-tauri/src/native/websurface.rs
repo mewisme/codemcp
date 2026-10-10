@@ -46,6 +46,7 @@ const SURFACE_VISIBILITY_CALLBACK: &str = "surface.visibility";
 const PROFILE_LOGIN_PREPARE_CALLBACK: &str = "profile.login.prepare";
 const PROFILE_LOGIN_VERIFY_CALLBACK: &str = "profile.login.verify";
 const PROFILE_LOGOUT_CALLBACK: &str = "profile.logout";
+const PRIMARY_HOME_URL: &str = "https://chatgpt.com/";
 
 pub type SurfaceResult<T> = Result<T, Box<dyn Error>>;
 
@@ -66,6 +67,13 @@ pub trait NativeWebSurfaceAdapter: Send + Sync {
     fn set_visible(&self, label: &str, visible: bool) -> SurfaceResult<()>;
     fn focus(&self, label: &str) -> SurfaceResult<()>;
     fn navigate(&self, label: &str, url: Url) -> SurfaceResult<()>;
+    fn current_url(&self, _label: &str) -> SurfaceResult<Url> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "surface URL inspection unavailable",
+        )
+        .into())
+    }
     fn evaluate(&self, label: &str, script: &str) -> SurfaceResult<String>;
 }
 
@@ -356,6 +364,10 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
         Ok(())
     }
 
+    fn current_url(&self, label: &str) -> SurfaceResult<Url> {
+        Ok(self.webview(label)?.url()?)
+    }
+
     fn evaluate(&self, label: &str, script: &str) -> SurfaceResult<String> {
         #[cfg(target_os = "windows")]
         {
@@ -410,6 +422,8 @@ struct SurfaceKey {
 #[derive(Debug, Clone)]
 struct SurfaceRecord {
     label: String,
+    primary: bool,
+    navigated: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -508,6 +522,8 @@ pub struct DesktopSurfaceHost {
     profile_ready: AtomicBool,
     notification_ready: AtomicBool,
     persist_profile_ready: Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
+    primary_last_url: Mutex<Option<String>>,
+    persist_primary_last_url: Arc<dyn Fn(Option<String>) -> Result<(), String> + Send + Sync>,
     max_surfaces: usize,
     surfaces: Mutex<HashMap<SurfaceKey, SurfaceRecord>>,
     known_agents: Mutex<HashMap<String, VecDeque<String>>>,
@@ -531,6 +547,24 @@ impl DesktopSurfaceHost {
         profile_ready: bool,
         persist_profile_ready: Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
     ) -> Result<Arc<Self>, String> {
+        Self::with_primary_url(
+            adapter,
+            profile_id,
+            profile_ready,
+            persist_profile_ready,
+            None,
+            Arc::new(|_| Ok(())),
+        )
+    }
+
+    pub fn with_primary_url(
+        adapter: Arc<dyn NativeWebSurfaceAdapter>,
+        profile_id: String,
+        profile_ready: bool,
+        persist_profile_ready: Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
+        primary_last_url: Option<String>,
+        persist_primary_last_url: Arc<dyn Fn(Option<String>) -> Result<(), String> + Send + Sync>,
+    ) -> Result<Arc<Self>, String> {
         validate_id("profile_id", &profile_id, "profile", 8).map_err(|error| error.to_string())?;
         Ok(Arc::new(Self {
             adapter,
@@ -538,6 +572,8 @@ impl DesktopSurfaceHost {
             profile_ready: AtomicBool::new(profile_ready),
             notification_ready: AtomicBool::new(false),
             persist_profile_ready,
+            primary_last_url: Mutex::new(primary_last_url.and_then(|url| safe_primary_url(&url))),
+            persist_primary_last_url,
             max_surfaces: MAX_PRODUCTION_SURFACES,
             surfaces: Mutex::new(HashMap::new()),
             known_agents: Mutex::new(HashMap::new()),
@@ -582,7 +618,7 @@ impl DesktopSurfaceHost {
         if let Ok(mut agents) = self.known_agents.lock() {
             agents.remove(runtime_id);
         }
-        let labels = {
+        let records = {
             let Ok(mut surfaces) = self.surfaces.lock() else {
                 return;
             };
@@ -592,11 +628,11 @@ impl DesktopSurfaceHost {
                 .cloned()
                 .collect::<Vec<_>>();
             keys.into_iter()
-                .filter_map(|key| surfaces.remove(&key).map(|record| record.label))
+                .filter_map(|key| surfaces.remove(&key))
                 .collect::<Vec<_>>()
         };
-        for label in labels {
-            let _ = self.adapter.close(&label);
+        for record in records {
+            self.close_record(record);
         }
     }
 
@@ -604,17 +640,57 @@ impl DesktopSurfaceHost {
         if let Ok(mut agents) = self.known_agents.lock() {
             agents.clear();
         }
-        let labels = {
+        let records = {
             let Ok(mut surfaces) = self.surfaces.lock() else {
                 return;
             };
             surfaces
                 .drain()
-                .map(|(_, record)| record.label)
+                .map(|(_, record)| record)
                 .collect::<Vec<_>>()
         };
+        for record in records {
+            self.close_record(record);
+        }
+    }
+
+    pub fn snapshot_primary_url(&self) {
+        let labels = self
+            .surfaces
+            .lock()
+            .map(|surfaces| {
+                surfaces
+                    .values()
+                    .filter(|record| record.primary)
+                    .map(|record| record.label.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         for label in labels {
-            let _ = self.adapter.close(&label);
+            self.capture_primary_url(&label);
+        }
+    }
+
+    fn close_record(&self, record: SurfaceRecord) {
+        if record.primary {
+            self.capture_primary_url(&record.label);
+        }
+        let _ = self.adapter.close(&record.label);
+    }
+
+    fn capture_primary_url(&self, label: &str) {
+        if let Ok(url) = self.adapter.current_url(label) {
+            if let Some(url) = safe_primary_url(url.as_str()) {
+                self.save_primary_url(Some(url));
+            }
+        }
+    }
+
+    fn save_primary_url(&self, next: Option<String>) {
+        if let Ok(mut current) = self.primary_last_url.lock() {
+            if *current != next && (self.persist_primary_last_url)(next.clone()).is_ok() {
+                *current = next;
+            }
         }
     }
 
@@ -678,6 +754,8 @@ impl DesktopSurfaceHost {
                 key.clone(),
                 SurfaceRecord {
                     label: label.clone(),
+                    primary: request.owner == "launcher_primary",
+                    navigated: false,
                 },
             );
         }
@@ -731,10 +809,39 @@ impl DesktopSurfaceHost {
                 false,
             ));
         }
-        let label = self.surface_label(runtime_id, &request.surface_id)?;
+        let key = SurfaceKey {
+            runtime_id: runtime_id.to_owned(),
+            surface_id: request.surface_id.clone(),
+        };
+        let (label, primary, navigated) = {
+            let surfaces = self.lock_surfaces()?;
+            let record = surfaces.get(&key).ok_or_else(|| {
+                callback_error(
+                    ErrorCode::NotFound,
+                    "Desktop WebSurface does not belong to the active runtime",
+                    false,
+                )
+            })?;
+            (record.label.clone(), record.primary, record.navigated)
+        };
+        let url = if primary && !navigated && url.as_str() == PRIMARY_HOME_URL {
+            self.primary_last_url
+                .lock()
+                .ok()
+                .and_then(|saved| saved.as_ref().and_then(|url| Url::parse(url).ok()))
+                .unwrap_or(url)
+        } else {
+            url
+        };
         self.adapter
             .navigate(&label, url)
-            .map_err(|error| native_callback_error("navigate Desktop WebSurface", error, true))
+            .map_err(|error| native_callback_error("navigate Desktop WebSurface", error, true))?;
+        if let Ok(mut surfaces) = self.surfaces.lock() {
+            if let Some(record) = surfaces.get_mut(&key) {
+                record.navigated = true;
+            }
+        }
+        Ok(())
     }
 
     fn evaluate_surface(
@@ -783,6 +890,9 @@ impl DesktopSurfaceHost {
         };
         let record = self.lock_surfaces()?.remove(&key);
         if let Some(record) = record {
+            if record.primary {
+                self.capture_primary_url(&record.label);
+            }
             self.adapter
                 .close(&record.label)
                 .map_err(|error| native_callback_error("close Desktop WebSurface", error, false))?;
@@ -826,9 +936,27 @@ impl DesktopSurfaceHost {
         visible: bool,
     ) -> Result<(), ProtocolError> {
         let label = self.surface_label(runtime_id, surface_id)?;
+        if self.is_primary_surface(runtime_id, surface_id) {
+            self.capture_primary_url(&label);
+        }
         self.adapter.set_visible(&label, visible).map_err(|error| {
             native_callback_error("change Desktop WebSurface visibility", error, true)
         })
+    }
+
+    fn is_primary_surface(&self, runtime_id: &str, surface_id: &str) -> bool {
+        self.surfaces
+            .lock()
+            .ok()
+            .and_then(|surfaces| {
+                surfaces
+                    .get(&SurfaceKey {
+                        runtime_id: runtime_id.to_owned(),
+                        surface_id: surface_id.to_owned(),
+                    })
+                    .map(|record| record.primary)
+            })
+            .unwrap_or(false)
     }
 
     pub fn focus_local_surface(
@@ -902,6 +1030,23 @@ impl DesktopSurfaceHost {
             ));
         }
         self.profile_ready.store(false, Ordering::SeqCst);
+        // Logout must clear even a legacy/invalid stored URL that was ignored
+        // during initialization. Serialize with in-flight URL snapshots.
+        let mut primary_last_url = self.primary_last_url.lock().map_err(|_| {
+            callback_error(
+                ErrorCode::Internal,
+                "Desktop primary URL state is unavailable",
+                false,
+            )
+        })?;
+        (self.persist_primary_last_url)(None).map_err(|_| {
+            callback_error(
+                ErrorCode::Internal,
+                "clear Desktop primary URL failed",
+                false,
+            )
+        })?;
+        *primary_last_url = None;
         (self.persist_profile_ready)(false).map_err(|_| {
             callback_error(
                 ErrorCode::Internal,
@@ -1165,6 +1310,30 @@ fn surface_navigation_allowed(url: &Url) -> bool {
     url.scheme() == "https" || url.as_str() == "about:blank"
 }
 
+// Remember only the ChatGPT pathname: never persist OAuth parameters, query
+// strings, credentials, or a navigation outside the primary origin.
+fn safe_primary_url(value: &str) -> Option<String> {
+    if value.len() > MAX_SURFACE_URL_BYTES {
+        return None;
+    }
+    let url = Url::parse(value).ok()?;
+    if url.scheme() != "https"
+        || url.host_str() != Some("chatgpt.com")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.path().starts_with("/auth/")
+        || url.path().starts_with("/api/")
+        || (url.path() == "/"
+            && url
+                .query_pairs()
+                .any(|(key, value)| key == "temporary-chat" && value == "true"))
+    {
+        return None;
+    }
+    Some(format!("https://chatgpt.com{}", url.path()))
+}
+
 fn callback_error(code: ErrorCode, message: &str, retryable: bool) -> ProtocolError {
     ProtocolError {
         code,
@@ -1313,6 +1482,18 @@ mod tests {
                 .navigations
                 .push((label.to_owned(), url.to_string()));
             Ok(())
+        }
+
+        fn current_url(&self, label: &str) -> SurfaceResult<Url> {
+            let state = self.state.lock().unwrap();
+            let url = state
+                .navigations
+                .iter()
+                .rev()
+                .find(|(candidate, _)| candidate == label)
+                .map(|(_, url)| url.as_str())
+                .unwrap_or("about:blank");
+            Ok(Url::parse(url)?)
         }
 
         fn evaluate(&self, _label: &str, _script: &str) -> SurfaceResult<String> {
@@ -1676,5 +1857,171 @@ mod tests {
         assert!(!surface_navigation_allowed(
             &Url::parse("javascript:alert(1)").unwrap()
         ));
+    }
+
+    #[test]
+    fn only_chatgpt_paths_without_query_or_auth_redirects_are_persisted() {
+        assert_eq!(
+            safe_primary_url("https://chatgpt.com/c/last?secret=opaque#fragment"),
+            Some("https://chatgpt.com/c/last".to_owned())
+        );
+        assert_eq!(
+            safe_primary_url(PRIMARY_HOME_URL),
+            Some(PRIMARY_HOME_URL.to_owned())
+        );
+        for value in [
+            "https://chatgpt.com/?temporary-chat=true",
+            "https://chatgpt.com/auth/callback?code=secret",
+            "https://chatgpt.com/api/auth/session",
+            "https://evil.example/c/last",
+            "https://chatgpt.com.evil.example/c/last",
+            "http://chatgpt.com/c/last",
+            "about:blank",
+        ] {
+            assert_eq!(safe_primary_url(value), None, "{value}");
+        }
+    }
+
+    #[tokio::test]
+    async fn primary_restores_last_path_but_managed_agents_do_not() {
+        let adapter = FakeAdapter::supported();
+        let saved = Arc::new(Mutex::new(None::<String>));
+        let saved_copy = saved.clone();
+        let host = DesktopSurfaceHost::with_primary_url(
+            adapter.clone(),
+            PROFILE.to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+            None,
+            Arc::new(move |url| {
+                *saved_copy.lock().unwrap() = url;
+                Ok(())
+            }),
+        )
+        .unwrap();
+        let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": SURFACE, "owner": "launcher_primary"
+                })),
+            )
+            .await
+            .unwrap();
+        callbacks
+            .handle(
+                SURFACE_NAVIGATE_CALLBACK,
+                Some(json!({
+                    "surface_id": SURFACE, "url": PRIMARY_HOME_URL
+                })),
+            )
+            .await
+            .unwrap();
+        let label = surface_label(RUNTIME_A, SURFACE).unwrap();
+        adapter.state.lock().unwrap().navigations.push((
+            label.clone(),
+            "https://chatgpt.com/c/last?token=private".to_owned(),
+        ));
+        host.snapshot_primary_url();
+        assert_eq!(
+            saved.lock().unwrap().as_deref(),
+            Some("https://chatgpt.com/c/last")
+        );
+        host.release_all();
+        assert_eq!(
+            saved.lock().unwrap().as_deref(),
+            Some("https://chatgpt.com/c/last")
+        );
+
+        let restored = DesktopSurfaceHost::with_primary_url(
+            adapter.clone(),
+            PROFILE.to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+            saved.lock().unwrap().clone(),
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let callbacks = restored.callback_handler(RUNTIME_B.to_owned()).unwrap();
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": SURFACE, "owner": "launcher_primary"
+                })),
+            )
+            .await
+            .unwrap();
+        callbacks
+            .handle(
+                SURFACE_NAVIGATE_CALLBACK,
+                Some(json!({
+                    "surface_id": SURFACE, "url": PRIMARY_HOME_URL
+                })),
+            )
+            .await
+            .unwrap();
+        let agent_surface = "surface_bbbbbbbbbbbbbbbb";
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": agent_surface, "owner": "managed_agent",
+                    "agent_id": "agent_bbbbbbbbbbbbbbbb", "workspace_id": "ws_test"
+                })),
+            )
+            .await
+            .unwrap();
+        callbacks
+            .handle(
+                SURFACE_NAVIGATE_CALLBACK,
+                Some(json!({
+                    "surface_id": agent_surface, "url": "https://chatgpt.com/?temporary-chat=true"
+                })),
+            )
+            .await
+            .unwrap();
+        let state = adapter.state.lock().unwrap();
+        let navigations = &state.navigations;
+        assert!(navigations.contains(&(
+            surface_label(RUNTIME_B, SURFACE).unwrap(),
+            "https://chatgpt.com/c/last".to_owned()
+        )));
+        assert!(navigations.contains(&(
+            surface_label(RUNTIME_B, agent_surface).unwrap(),
+            "https://chatgpt.com/?temporary-chat=true".to_owned()
+        )));
+    }
+
+    #[tokio::test]
+    async fn logout_clears_previous_primary_path() {
+        let saved = Arc::new(Mutex::new(Some(
+            "https://chatgpt.com/c/previous".to_owned(),
+        )));
+        let output = saved.clone();
+        let host = DesktopSurfaceHost::with_primary_url(
+            FakeAdapter::supported(),
+            PROFILE.to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+            saved.lock().unwrap().clone(),
+            Arc::new(move |url| {
+                *output.lock().unwrap() = url;
+                Ok(())
+            }),
+        )
+        .unwrap();
+        let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+        callbacks
+            .handle(
+                PROFILE_LOGOUT_CALLBACK,
+                Some(json!({
+                    "profile_id": PROFILE
+                })),
+            )
+            .await
+            .unwrap();
+        assert_eq!(*saved.lock().unwrap(), None);
     }
 }

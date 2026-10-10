@@ -400,6 +400,25 @@ describe("Canvas renderer recovery", () => {
     }
   )
 
+  it("keeps page title and subtitle visible with compact headers enabled", () => {
+    window.localStorage.setItem(
+      PRESENTATION_STORAGE_KEY,
+      JSON.stringify({ mode: "standard", compactPageHeader: true })
+    )
+    render(
+      <DesktopPresentationProvider>
+        <DesktopPageTitle title="Agents" subtitle="Managed agents" />
+      </DesktopPresentationProvider>
+    )
+    const title = screen.getByLabelText("Agents page title")
+    expect(title).toHaveClass("h-24")
+    expect(screen.getByText("Agents")).toBeVisible()
+    expect(screen.getByText("Managed agents")).toBeVisible()
+    expect(title.querySelector("[data-canvas-art]")).toContainElement(
+      screen.getByText("Managed agents")
+    )
+  })
+
   it.each([
     ["peel", "peel-page-effect"],
     ["particle-scroll", "particle-scroll-page-effect"],

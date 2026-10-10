@@ -51,12 +51,16 @@ impl NativeState {
         let preferences = Arc::new(LauncherPreferencesStore::load(launcher_state_path)?);
         let profile_id = preferences.profile_id();
         let profile_ready = preferences.profile_ready();
+        let primary_last_url = preferences.primary_last_url();
         let profile_preferences = preferences.clone();
-        let surface_host = DesktopSurfaceHost::new(
+        let url_preferences = preferences.clone();
+        let surface_host = DesktopSurfaceHost::with_primary_url(
             surface_adapter,
             profile_id,
             profile_ready,
             Arc::new(move |ready| profile_preferences.save_profile_ready(ready)),
+            primary_last_url,
+            Arc::new(move |url| url_preferences.save_primary_last_url(url)),
         )?;
         surface_host.set_notification_ready(matches!(
             app.notification().permission_state(),

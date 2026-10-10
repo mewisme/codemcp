@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Desktop primary ChatGPT WebView now restores its last safe conversation path across restarts instead of reopening Temporary Chat. Reauthentication preserves an already open primary page, while managed-agent Temporary Chat isolation remains unchanged; logout clears the saved path.
+
 ### Added
 
 - Added one read-only MCP tool, `cli_command_resolve`, to inspect the versioned public CodeMCP CLI command catalog, list commands through bounded profile-filtered pagination, search/explain commands using source-backed keyword matching, and validate literal `cm` command text or structured argv without execution. Validation checks known flags, arguments and constraints while rejecting shell operators, unknown syntax, and unsafe partial canonical argv; uncertain runtime conditions remain explicit. English and limited Vietnamese keyword prompts are supported without claiming general language understanding. Results include canonical capability security metadata and scoped settings; narrow reviewed translation of foreign Claude MCP/config commands now returns source-backed partial mappings through canonical CodeMCP validation, without asserting equivalent cross-provider semantics. Credential-bearing argv, header and environment values are redacted from resolver output, with additional untrusted-input and hidden-command security tests.

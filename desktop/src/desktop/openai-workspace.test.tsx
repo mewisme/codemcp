@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -23,6 +23,10 @@ vi.mock("./native", () => ({
   focusDesktopSurface: vi.fn().mockResolvedValue(undefined),
   invokeDesktopRuntimeOperation: vi.fn().mockResolvedValue(undefined),
 }))
+
+async function expectAgentCount(count: number) {
+  expect(await screen.findByText(`${count} sessions`)).toBeInTheDocument()
+}
 
 const first: DesktopAgentSnapshot = {
   id: "agent_0123456789abcdef",
@@ -167,6 +171,139 @@ describe("Desktop native OpenAI child binding", () => {
       ).toHaveLength(2)
     )
     view.unmount()
+  })
+  it("exposes a manual Show primary WebView action even while ChatGPT is authenticated", async () => {
+    vi.mocked(setDesktopSurfaceBounds).mockReset().mockResolvedValue(undefined)
+    vi.mocked(setDesktopSurfaceVisible).mockReset().mockResolvedValue(undefined)
+    const intervalSpy = vi.spyOn(window, "setInterval")
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue({
+      target_id: "target_reveal",
+      run_id: "run_reveal",
+      connection_generation: 1,
+      synchronized: true,
+      agents: [],
+      surfaces: [
+        {
+          surface_id: "surface_reveal",
+          owner: "launcher_primary",
+          agent_id: "",
+          workspace_id: "",
+          state: "acquired",
+        },
+      ],
+    })
+    vi.mocked(invokeDesktopRuntimeOperation).mockResolvedValue({
+      enabled: true,
+      state: "ready",
+      surface_provider: "desktop",
+      desktop_host_available: true,
+      desktop_profile_ready: true,
+      desktop_primary_attached: true,
+      authenticated: true,
+    })
+    const user = userEvent.setup()
+    render(
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_reveal"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed={false}
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    const region = await screen.findByLabelText("Primary ChatGPT surface")
+    await waitFor(() =>
+      expect(region).toHaveAttribute("data-native-surface", "surface_reveal")
+    )
+    vi.spyOn(region, "getBoundingClientRect").mockImplementation(() => ({
+      x: 25,
+      y: 100,
+      left: 25,
+      top: 100,
+      right: 525,
+      bottom: 500,
+      width: 500,
+      height: 400,
+      toJSON: () => ({}),
+    }))
+    fireEvent.scroll(window)
+    await waitFor(() =>
+      expect(setDesktopSurfaceVisible).toHaveBeenCalledWith(
+        "surface_reveal",
+        true
+      )
+    )
+    vi.mocked(setDesktopSurfaceVisible).mockClear()
+    vi.mocked(setDesktopSurfaceBounds).mockClear()
+    await user.click(
+      screen.getByRole("button", { name: "Show primary WebView" })
+    )
+    await waitFor(() => {
+      expect(setDesktopSurfaceBounds).toHaveBeenCalledWith("surface_reveal", {
+        x: 25,
+        y: 100,
+        width: 500,
+        height: 400,
+      })
+      expect(setDesktopSurfaceVisible).toHaveBeenCalledWith(
+        "surface_reveal",
+        true
+      )
+    })
+    expect(
+      vi
+        .mocked(invokeDesktopRuntimeOperation)
+        .mock.calls.some(
+          ([operation]) => operation === "integration.chatgpt-web.login"
+        )
+    ).toBe(false)
+
+    // A native WebView2 child renders over DOM portals. Opening the menu must
+    // suspend it before displaying status, then restore it without logging in.
+    vi.mocked(setDesktopSurfaceVisible).mockClear()
+    await user.click(
+      screen.getByRole("button", {
+        name: "OpenAI workspace details and actions",
+      })
+    )
+    expect(await screen.findByText("Workspace status")).toBeInTheDocument()
+    await waitFor(() =>
+      expect(setDesktopSurfaceVisible).toHaveBeenCalledWith(
+        "surface_reveal",
+        false
+      )
+    )
+    await user.keyboard("{Escape}")
+    await waitFor(() =>
+      expect(setDesktopSurfaceVisible).toHaveBeenCalledWith(
+        "surface_reveal",
+        true
+      )
+    )
+
+    // A visible primary must be re-shown periodically, even if its rectangle
+    // has not moved and another native actor hid the child window.
+    const watchdogs = intervalSpy.mock.calls.filter(
+      ([, delay]) => delay === 6000
+    )
+    expect(watchdogs.length).toBeGreaterThan(0)
+    vi.mocked(setDesktopSurfaceVisible).mockClear()
+    vi.mocked(setDesktopSurfaceBounds).mockClear()
+    const watchdog = watchdogs.at(-1)?.[0]
+    expect(typeof watchdog).toBe("function")
+    await act(async () => (watchdog as () => void)())
+    await waitFor(() =>
+      expect(setDesktopSurfaceVisible).toHaveBeenCalledWith(
+        "surface_reveal",
+        true
+      )
+    )
+    expect(setDesktopSurfaceBounds).not.toHaveBeenCalled()
+    intervalSpy.mockRestore()
   })
 
   it("resizes two DOM previews without native geometry IPC until pointer release", async () => {
@@ -346,49 +483,57 @@ describe("Desktop native OpenAI child binding", () => {
     expect(setDesktopSurfaceBounds).toHaveBeenCalledTimes(4)
   })
   it("only presents actual managed executions with canonical acquired surfaces", () => {
-    expect(projectOpenAIChildren([first, second], [], {}, [])).toEqual([])
+    expect(projectOpenAIChildren([first, second], [], [])).toEqual([])
     const primary: DesktopAgentSurface = {
       ...firstSurface,
       surface_id: "surface_primary",
       owner: "launcher_primary",
     }
-    expect(projectOpenAIChildren([first, second], [primary], {}, [])).toEqual(
-      []
-    )
-    expect(
-      projectOpenAIChildren([first, second], [firstSurface], {}, [])
-    ).toEqual([
+    expect(projectOpenAIChildren([first, second], [primary], [])).toEqual([])
+    expect(projectOpenAIChildren([first, second], [firstSurface], [])).toEqual([
       { agent: first, surfaceId: firstSurface.surface_id, live: true },
     ])
   })
 
-  it("retains terminal agent tabs after native surface release until Manager retention ends", () => {
-    const known = { [second.id]: "surface_previous" }
-    expect(projectOpenAIChildren([second], [], known, [])).toEqual([
-      { agent: second, surfaceId: "surface_previous", live: false },
-    ])
-    expect(projectOpenAIChildren([], [], known, [])).toEqual([])
+  it("removes finished, idle, and detached agents from the native fanout even if surfaces remain", () => {
+    const acquired = { ...firstSurface, agent_id: second.id }
+    for (const state of [
+      "idle",
+      "completion_pending",
+      "completed",
+      "partial",
+      "blocked",
+      "cancelled",
+      "failed",
+      "expired",
+    ]) {
+      expect(
+        projectOpenAIChildren([{ ...second, state }], [acquired], [])
+      ).toEqual([])
+    }
     expect(
       projectOpenAIChildren(
-        [second],
-        [
-          {
-            ...firstSurface,
-            agent_id: second.id,
-            surface_id: "surface_previous",
-            state: "released",
-          },
-        ],
-        {},
+        [{ ...second, state: "working" }],
+        [{ ...acquired, state: "released" }],
         []
       )
-    ).toEqual([{ agent: second, surfaceId: "surface_previous", live: false }])
+    ).toEqual([])
+    expect(projectOpenAIChildren([], [acquired], [])).toEqual([])
+    expect(
+      projectOpenAIChildren([{ ...second, state: "starting" }], [acquired], [])
+    ).toEqual([
+      {
+        agent: { ...second, state: "starting" },
+        surfaceId: acquired.surface_id,
+        live: true,
+      },
+    ])
   })
 
   it("hiding tabs is presentation-only and never creates or cancels a managed agent", () => {
-    expect(
-      projectOpenAIChildren([first], [firstSurface], {}, [first.id])
-    ).toEqual([])
+    expect(projectOpenAIChildren([first], [firstSurface], [first.id])).toEqual(
+      []
+    )
   })
 
   it("renders a real child in the resizable fanout and routes Cancel to Go", async () => {
@@ -423,7 +568,7 @@ describe("Desktop native OpenAI child binding", () => {
         />
       </TooltipProvider>
     )
-    await screen.findByText("1 managed agents")
+    await expectAgentCount(1)
     expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
       "data-native-surface",
       "surface_primary"
@@ -457,7 +602,7 @@ describe("Desktop native OpenAI child binding", () => {
       run_id: "run_b",
       connection_generation: 2,
       synchronized: true,
-      agents: [first, second],
+      agents: [first, { ...second, state: "working" }],
       surfaces: [firstSurface, other],
     })
     vi.mocked(invokeDesktopRuntimeOperation).mockClear()
@@ -475,7 +620,7 @@ describe("Desktop native OpenAI child binding", () => {
         />
       </TooltipProvider>
     )
-    await screen.findByText("2 managed agents")
+    await expectAgentCount(2)
     await user.click(screen.getByRole("tab", { name: /543210/ }))
     expect(screen.getByRole("tab", { name: /543210/ })).toHaveAttribute(
       "aria-selected",
@@ -484,6 +629,119 @@ describe("Desktop native OpenAI child binding", () => {
     expect(
       await screen.findByLabelText("Managed agent " + second.id + " surface")
     ).toHaveAttribute("data-native-surface", other.surface_id)
+    expect(
+      vi
+        .mocked(invokeDesktopRuntimeOperation)
+        .mock.calls.some(([operation]) => operation === "managed-agent.cancel")
+    ).toBe(false)
+  })
+
+  it("retains terminal agent tabs until dismissed and supports closing all finished tabs", async () => {
+    const other = {
+      ...firstSurface,
+      surface_id: "surface_other_active",
+      agent_id: second.id,
+    }
+    const state = {
+      target_id: "target_transitions",
+      run_id: "run_transitions",
+      connection_generation: 1,
+      synchronized: true,
+      agents: [first, { ...second, state: "working" }],
+      surfaces: [
+        {
+          ...firstSurface,
+          surface_id: "surface_primary",
+          owner: "launcher_primary" as const,
+          agent_id: "",
+        },
+        firstSurface,
+        other,
+      ],
+    }
+    vi.mocked(readDesktopOpenAIState).mockImplementation(async () => ({
+      ...state,
+    }))
+    const user = userEvent.setup()
+    render(
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_transitions"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed={false}
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    await expectAgentCount(2)
+    await user.click(screen.getByRole("tab", { name: /543210/ }))
+    expect(
+      screen.getByLabelText(`Managed agent ${second.id} surface`)
+    ).toHaveAttribute("data-native-surface", other.surface_id)
+
+    // The backend may retain an acquired WebView briefly after reporting a
+    // terminal state. The UI must stop rendering it immediately anyway.
+    state.agents = [first, { ...second, state: "failed" }]
+    await user.click(
+      screen.getByRole("button", { name: "Refresh OpenAI workspace" })
+    )
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: `Close agent ${second.id}` })
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByLabelText(`Managed agent ${second.id} surface`)
+      ).not.toBeInTheDocument()
+    })
+    await expectAgentCount(2)
+
+    state.agents = [
+      { ...first, state: "completed" },
+      { ...second, state: "failed" },
+    ]
+    await user.click(
+      screen.getByRole("button", { name: "Refresh OpenAI workspace" })
+    )
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: `Close agent ${first.id}` })
+      ).toBeInTheDocument()
+    })
+    // A subsequent runtime snapshot can omit terminal agents entirely.
+    // The retained tabs must still be closable without reviving WebViews.
+    state.agents = []
+    state.surfaces = state.surfaces.slice(0, 1)
+    await user.click(
+      screen.getByRole("button", { name: "Refresh OpenAI workspace" })
+    )
+    expect(
+      screen.getByRole("button", { name: `Close agent ${second.id}` })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByLabelText(`Managed agent ${second.id} surface`)
+    ).not.toBeInTheDocument()
+    await user.click(
+      screen.getByRole("button", { name: `Close agent ${second.id}` })
+    )
+    expect(
+      screen.queryByRole("tab", { name: /543210/ })
+    ).not.toBeInTheDocument()
+    await user.click(
+      screen.getByRole("button", { name: "Close all finished agents" })
+    )
+    await waitFor(() => {
+      expect(screen.queryByText("MANAGED AGENTS")).not.toBeInTheDocument()
+      expect(
+        document.querySelector('[data-slot="resizable-panel-group"]')
+      ).toBeNull()
+    })
+    expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
+      "data-native-surface",
+      "surface_primary"
+    )
     expect(
       vi
         .mocked(invokeDesktopRuntimeOperation)
@@ -572,7 +830,7 @@ describe("Desktop native OpenAI child binding", () => {
       desktop_profile_ready: true,
       authenticated: true,
     })
-    expect(await screen.findByText("ChatGPT connected")).toBeInTheDocument()
+    expect(await screen.findByText("Connected")).toBeInTheDocument()
     expect(
       screen.queryByRole("button", {
         name: /Sign in again|Sign in to ChatGPT|Reopen ChatGPT/i,
@@ -651,7 +909,7 @@ describe("Desktop native OpenAI child binding", () => {
           )
       ).toHaveLength(1)
     )
-    expect(await screen.findByText("ChatGPT connected")).toBeInTheDocument()
+    expect(await screen.findByText("Connected")).toBeInTheDocument()
     await waitFor(() =>
       expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
         "data-native-surface",
@@ -696,7 +954,7 @@ describe("Desktop native OpenAI child binding", () => {
         />
       </TooltipProvider>
     )
-    expect(await screen.findByText("ChatGPT connected")).toBeInTheDocument()
+    expect(await screen.findByText("Connected")).toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: /Sign in|Reopen ChatGPT/i })
     ).not.toBeInTheDocument()
@@ -752,9 +1010,12 @@ describe("Desktop native OpenAI child binding", () => {
         />
       </TooltipProvider>
     )
-    expect(
-      await screen.findByText("Verifying ChatGPT session")
-    ).toBeInTheDocument()
+    await userEvent.setup().click(
+      screen.getByRole("button", {
+        name: "OpenAI workspace details and actions",
+      })
+    )
+    expect(await screen.findByText("Verifying session")).toBeInTheDocument()
     expect(
       screen.queryByRole("button", {
         name: /Sign in to ChatGPT|Checking ChatGPT sign-in/i,
@@ -834,7 +1095,7 @@ describe("Desktop native OpenAI child binding", () => {
           )
       ).toHaveLength(1)
     )
-    expect(await screen.findByText("ChatGPT connected")).toBeInTheDocument()
+    expect(await screen.findByText("Connected")).toBeInTheDocument()
     expect(
       screen.queryByRole("button", {
         name: /Sign in to ChatGPT|Checking ChatGPT sign-in/i,

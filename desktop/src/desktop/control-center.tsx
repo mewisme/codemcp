@@ -90,6 +90,8 @@ import { useRuntimeClient } from "@/lib/runtime-client-context"
 
 import { DesktopConnectionsPage, DesktopHomePage } from "./home"
 import { DesktopRuntimeClient } from "./runtime-client"
+import { DesktopApprovalAttention } from "./approval-attention"
+import type { ApprovalRequest } from "@/lib/api"
 import { DesktopLauncherSettings } from "./lifecycle/settings"
 import { desktopRecovery } from "./recovery"
 import { DesktopAppIcon } from "./app-icon"
@@ -279,6 +281,15 @@ function DesktopControlCenterShell({
     reconnect_attempt: 0,
     runtime_replacements: 0,
   }
+  const [approvalOpen, setApprovalOpen] = useState(false)
+  const reviewApproval = useCallback(
+    (request: ApprovalRequest) => {
+      navigate(
+        `/approvals?workspace_id=${encodeURIComponent(request.workspace_id)}&resource_id=${encodeURIComponent(request.id)}`
+      )
+    },
+    [navigate]
+  )
   const operatorKey = [
     operatorTarget,
     operatorConnection.run_id,
@@ -553,7 +564,9 @@ function DesktopControlCenterShell({
                         targetId={runtime.activeTarget?.target_id ?? ""}
                         panels={layout.openaiPanels}
                         collapsed={layout.openaiCollapsed}
-                        obscured={commandOpen || presentationOpen}
+                        obscured={
+                          commandOpen || presentationOpen || approvalOpen
+                        }
                         onPanelsChange={(openaiPanels) =>
                           updateLayout({ openaiPanels })
                         }
@@ -676,6 +689,14 @@ function DesktopControlCenterShell({
           currentPath={location.pathname}
           onOpenChange={setCommandOpen}
           onNavigate={go}
+        />
+        <DesktopApprovalAttention
+          connected={runtime.phase === "connected"}
+          targetId={operatorTarget}
+          generation={runtime.snapshot?.switch_generation}
+          runId={operatorConnection.run_id}
+          onOpenChange={setApprovalOpen}
+          onReview={reviewApproval}
         />
         <span
           className="sr-only"

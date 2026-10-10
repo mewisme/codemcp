@@ -601,15 +601,21 @@ func (service *ChatGPTWebService) loginDesktopLocked(ctx context.Context, cfg co
 	if runtime == nil || !runtime.ProfileStatus().Available {
 		return ChatGPTWebStatus{}, errors.New("desktop ChatGPT host is unavailable")
 	}
+	previouslyAttached := runtime.ProfileStatus().PrimaryAttached
 	span := tracepkg.Start(ctx, "CHATGPT", "chatgpt.auth.desktop.prepare", "Preparing Desktop ChatGPT profile")
 	tab, err := runtime.AcquirePrimary(ctx)
 	if err != nil {
 		span.Fail(err)
 		return ChatGPTWebStatus{}, fmt.Errorf("acquire Desktop ChatGPT primary surface: %w", err)
 	}
-	if err := tab.Navigate(ctx, chatgptweb.TemporaryChatURL); err != nil {
-		span.Fail(err)
-		return ChatGPTWebStatus{}, fmt.Errorf("open ChatGPT Temporary Chat on Desktop surface: %w", err)
+	if !previouslyAttached {
+		// The native host restores the last safe ChatGPT pathname on first
+		// navigation. An already open primary belongs to the user; do not
+		// disrupt it merely to recheck authentication.
+		if err := tab.Navigate(ctx, chatgptweb.DesktopHomeURL); err != nil {
+			span.Fail(err)
+			return ChatGPTWebStatus{}, fmt.Errorf("open ChatGPT on Desktop surface: %w", err)
+		}
 	}
 	if err := runtime.PrepareLogin(ctx); err != nil {
 		span.Fail(err)
@@ -711,16 +717,19 @@ func (service *ChatGPTWebService) Doctor(ctx context.Context) (ChatGPTWebDoctorR
 		if runtime == nil {
 			return result, nil
 		}
+		previouslyAttached := runtime.ProfileStatus().PrimaryAttached
 		tab, err := runtime.AcquirePrimary(ctx)
 		if err != nil {
 			return ChatGPTWebDoctorResult{}, err
 		}
-		if err := tab.Navigate(ctx, chatgptweb.TemporaryChatURL); err != nil {
-			return ChatGPTWebDoctorResult{}, err
+		if !previouslyAttached {
+			if err := tab.Navigate(ctx, chatgptweb.DesktopHomeURL); err != nil {
+				return ChatGPTWebDoctorResult{}, err
+			}
 		}
-		evidence, probeErr := service.waitForAuth(ctx, tab, service.doctorTimeout())
-		result.LiveVerified = probeErr == nil && evidence.Ready()
-		result.Checks = append(result.Checks, ChatGPTWebDoctorCheck{ID: "live_auth", OK: result.LiveVerified, Message: "server-authenticated Desktop Temporary Chat composer is live"})
+		evidence, probeErr := service.waitForDesktopLoginAuth(ctx, tab, service.doctorTimeout())
+		result.LiveVerified = probeErr == nil && evidence.OriginOK && evidence.Authenticated
+		result.Checks = append(result.Checks, ChatGPTWebDoctorCheck{ID: "live_auth", OK: result.LiveVerified, Message: "server-authenticated Desktop ChatGPT session is live"})
 		if !result.LiveVerified {
 			_ = runtime.VerifyLogin(context.Background(), false)
 			result.Status.Authenticated = false

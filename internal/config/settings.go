@@ -360,7 +360,7 @@ func normalizeSettingSpec(spec FieldSpec) FieldSpec {
 	case "integrations.browser.enabled", "integrations.browser.path", "integrations.browser.minimized":
 		spec.ApplicationOwner = "integration:browser"
 		spec.ScopedExemption = "generic config set is the canonical operator facade for browser detection configuration"
-	case "integrations.chatgpt_web.enabled", "integrations.chatgpt_web.connector_name", "integrations.chatgpt_web.max_agents":
+	case "integrations.chatgpt_web.enabled", "integrations.chatgpt_web.connector_name":
 		spec.ApplicationOwner = "integration:chatgpt-web"
 		spec.ScopedExemption = "generic config set is the canonical operator facade for ChatGPT Web integration configuration"
 	case "integrations.typesafe.enabled":
