@@ -64,4 +64,35 @@ describe("JsonViewer", () => {
     )
     expect(screen.getByRole("code")).toBeInTheDocument()
   })
+
+  it("keeps deeply nested long strings inside the padded tree and raw view", async () => {
+    const longText = Array.from(
+      { length: 75 },
+      () => "Việt Nam screenshot\\nbase64/data/"
+    ).join("")
+    const { container } = render(
+      <JsonViewer
+        value={{
+          agent: { result: { nested: { ["key".repeat(80)]: longText } } },
+        }}
+      />
+    )
+    const viewport = screen.getByLabelText("JSON content")
+    expect(viewport).toHaveClass("max-w-full", "min-w-0", "box-border")
+    expect(container.querySelector(".ml-3")).toBeNull()
+    const treeContent = viewport.firstElementChild
+    expect(treeContent).toHaveClass("p-3", "box-border")
+    fireEvent.click(screen.getByRole("button", { name: "Toggle result" }))
+    fireEvent.click(screen.getByRole("button", { name: "Toggle nested" }))
+    const nested = screen.getByText((text) =>
+      text.includes("Việt Nam screenshot")
+    )
+    expect(nested).toHaveClass("break-all", "whitespace-normal")
+    await userEvent.click(screen.getByRole("tab", { name: "Raw" }))
+    expect(screen.getByRole("code").parentElement).toHaveClass(
+      "max-w-full",
+      "box-border",
+      "whitespace-pre-wrap"
+    )
+  })
 })

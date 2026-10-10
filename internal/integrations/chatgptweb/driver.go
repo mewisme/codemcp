@@ -432,35 +432,54 @@ func (driver *Driver) waitFreshSurface(ctx context.Context) error {
 	defer cancel()
 	ticker := time.NewTicker(driver.pollInterval)
 	defer ticker.Stop()
+	var lastAuthErr, lastDOMErr error
+	seenChatGPT := false
 	for {
-		if err := dismissTemporaryChatOnboarding(probeCtx, driver.tab); err != nil {
-			return driverError(ErrorUIContract, "Temporary Chat", "Temporary Chat onboarding could not be resolved safely", err)
-		}
-		evidence, authErr := driver.auth.Probe(probeCtx, driver.tab)
+		// Desktop WebView2 navigation is asynchronous. A newly created surface
+		// still evaluates against about:blank (origin "null") until the
+		// navigation commits. Never treat that transient origin as a login
+		// redirect, or attempt to attach a prompt before the page is ready.
 		snapshot, domErr := inspectDOM(probeCtx, driver.tab)
 		if domErr == nil {
-			if snapshot.Origin != "" && snapshot.Origin != "https://chatgpt.com" {
+			if snapshot.Origin != "" && snapshot.Origin != "null" && snapshot.Origin != "https://chatgpt.com" {
 				return driverError(ErrorAuthentication, "Temporary Chat", "ChatGPT redirected away from the authenticated application", nil)
 			}
-			if snapshot.SessionExpired {
-				return driverError(ErrorAuthentication, "Temporary Chat", "ChatGPT session expired; run cm integration chatgpt-web login", nil)
+			if snapshot.Origin == "https://chatgpt.com" {
+				seenChatGPT = true
+				if snapshot.SessionExpired {
+					return driverError(ErrorAuthentication, "Temporary Chat", "ChatGPT session expired; run cm integration chatgpt-web login", nil)
+				}
+				if snapshot.RateLimited {
+					return driverError(ErrorRateLimited, "Temporary Chat", "ChatGPT is rate limited", nil)
+				}
+				if snapshot.TemporaryChat && snapshot.ComposerCount == 1 && (snapshot.UserTurns != 0 || snapshot.AssistantTurns != 0) {
+					return uiContractError("Temporary Chat", "fresh Temporary Chat unexpectedly contained existing conversation turns")
+				}
+				if err := dismissTemporaryChatOnboarding(probeCtx, driver.tab); err != nil {
+					// The JavaScript context may be destroyed while the SPA loads.
+					// Keep readiness bounded by surfaceTimeout rather than failing
+					// the entire agent during a transient navigation.
+					lastDOMErr = err
+				} else if snapshot.TemporaryChat && snapshot.ComposerCount == 1 {
+					evidence, authErr := driver.auth.Probe(probeCtx, driver.tab)
+					lastAuthErr = authErr
+					if authErr == nil && evidence.Ready() {
+						return nil
+					}
+				}
 			}
-			if snapshot.RateLimited {
-				return driverError(ErrorRateLimited, "Temporary Chat", "ChatGPT is rate limited", nil)
-			}
-			if snapshot.TemporaryChat && snapshot.ComposerCount == 1 && (snapshot.UserTurns != 0 || snapshot.AssistantTurns != 0) {
-				return uiContractError("Temporary Chat", "fresh Temporary Chat unexpectedly contained existing conversation turns")
-			}
-		}
-		if authErr == nil && domErr == nil && evidence.Ready() && snapshot.TemporaryChat && snapshot.ComposerCount == 1 {
-			return nil
+		} else {
+			lastDOMErr = domErr
 		}
 		select {
 		case <-probeCtx.Done():
-			if authErr != nil {
-				return driverError(ErrorAuthentication, "Temporary Chat", "server-authenticated composer could not be verified", authErr)
+			if lastAuthErr != nil {
+				return driverError(ErrorAuthentication, "Temporary Chat", "server-authenticated composer could not be verified", lastAuthErr)
 			}
-			return driverError(ErrorUIContract, "Temporary Chat", "exact Temporary Chat state and one visible composer could not be proven", domErr)
+			if !seenChatGPT && lastDOMErr == nil {
+				return uiContractError("Temporary Chat", "navigation never reached the ChatGPT page before the readiness deadline")
+			}
+			return driverError(ErrorUIContract, "Temporary Chat", "exact Temporary Chat state and one visible composer could not be proven", lastDOMErr)
 		case <-driver.tab.Done():
 			return driverError(ErrorUpstream, "Temporary Chat", "browser tab closed during setup", driver.tab.Err())
 		case <-ticker.C:

@@ -20,16 +20,19 @@ type driverFakeTab struct {
 	navigations []string
 	closed      bool
 	stopCalls   int
+	attachCalls int
+	sendCalls   int
 
-	surfaces             []domSnapshot
-	surfaceAt            int
-	controls             controlResult
-	controlsErr          error
-	attachText           string
-	attachConnectorCount int
-	attachErr            error
-	send                 sendResult
-	sendErr              error
+	surfaces               []domSnapshot
+	surfaceAt              int
+	surfaceErrorsRemaining int
+	controls               controlResult
+	controlsErr            error
+	attachText             string
+	attachConnectorCount   int
+	attachErr              error
+	send                   sendResult
+	sendErr                error
 }
 
 func newDriverFakeTab() *driverFakeTab {
@@ -59,6 +62,10 @@ func (tab *driverFakeTab) Evaluate(_ context.Context, expression string, result 
 		}
 		return nil
 	case strings.Contains(expression, "/*codemcp:surface*/"):
+		if tab.surfaceErrorsRemaining > 0 {
+			tab.surfaceErrorsRemaining--
+			return errors.New("navigation replaced the JavaScript execution context")
+		}
 		value, ok := result.(*domSnapshot)
 		if !ok {
 			return errors.New("surface result type mismatch")
@@ -85,6 +92,7 @@ func (tab *driverFakeTab) Evaluate(_ context.Context, expression string, result 
 		*value = tab.controls
 		return nil
 	case strings.Contains(expression, "/*codemcp:attach*/"):
+		tab.attachCalls++
 		if tab.attachErr != nil {
 			return tab.attachErr
 		}
@@ -95,6 +103,7 @@ func (tab *driverFakeTab) Evaluate(_ context.Context, expression string, result 
 		*value = promptAttachResult{Text: tab.attachText, ConnectorCount: tab.attachConnectorCount}
 		return nil
 	case strings.Contains(expression, "/*codemcp:send*/"):
+		tab.sendCalls++
 		if tab.sendErr != nil {
 			return tab.sendErr
 		}
@@ -223,6 +232,72 @@ func TestDriverStartUsesFreshTemporaryChatAndStableFinal(t *testing.T) {
 	}
 	if !busy || !progressed || !idle {
 		t.Fatalf("driver did not report live DOM activity and completion: %#v", liveness)
+	}
+}
+
+func TestDriverWaitsForDesktopAboutBlankBeforeAttachingPrompt(t *testing.T) {
+	tab := newDriverFakeTab()
+	blank := domSnapshot{Origin: "null", Path: "blank"}
+	fresh := readySurface()
+	submitted := fresh
+	submitted.UserTurns, submitted.AssistantTurns, submitted.Generating = 1, 1, true
+	final := fresh
+	final.UserTurns, final.AssistantTurns = 1, 1
+	final.LatestAssistantText, final.CompletionActionVisible = "completed", true
+	tab.setSurfaces(blank, blank, fresh, fresh, submitted, final, final)
+	tab.attachText = "task"
+	driver := testDriver(t, tab)
+	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Text != "completed" || tab.attachCalls != 1 || tab.sendCalls != 1 {
+		t.Fatalf("Desktop navigation result=%#v, attach=%d send=%d", result, tab.attachCalls, tab.sendCalls)
+	}
+}
+
+func TestDriverWaitsForTransientDesktopEvaluationFailure(t *testing.T) {
+	tab := newDriverFakeTab()
+	tab.surfaceErrorsRemaining = 2
+	fresh := readySurface()
+	submitted := fresh
+	submitted.UserTurns, submitted.AssistantTurns, submitted.Generating = 1, 1, true
+	final := fresh
+	final.UserTurns, final.AssistantTurns = 1, 1
+	final.LatestAssistantText, final.CompletionActionVisible = "completed", true
+	tab.setSurfaces(fresh, fresh, submitted, final, final)
+	tab.attachText = "task"
+	driver := testDriver(t, tab)
+	if _, err := driver.Start(context.Background(), TurnRequest{Prompt: "task"}); err != nil {
+		t.Fatal(err)
+	}
+	if tab.sendCalls != 1 {
+		t.Fatalf("expected one submission after navigation settled, got %d", tab.sendCalls)
+	}
+}
+
+func TestDriverDoesNotSubmitWhileDesktopRemainsOnAboutBlank(t *testing.T) {
+	tab := newDriverFakeTab()
+	tab.setSurfaces(domSnapshot{Origin: "null", Path: "blank"})
+	driver := testDriver(t, tab)
+	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "do not send"})
+	if !IsDriverErrorCode(err, ErrorUIContract) || !strings.Contains(err.Error(), "navigation never reached") {
+		t.Fatalf("stalled navigation error=%v", err)
+	}
+	if tab.attachCalls != 0 || tab.sendCalls != 0 {
+		t.Fatalf("prompt sent outside ChatGPT: attach=%d send=%d", tab.attachCalls, tab.sendCalls)
+	}
+}
+
+func TestDriverRejectsExplicitRedirectAfterDesktopAboutBlank(t *testing.T) {
+	tab := newDriverFakeTab()
+	redirect := readySurface()
+	redirect.Origin, redirect.TemporaryChat = "https://auth.openai.com", false
+	tab.setSurfaces(domSnapshot{Origin: "null", Path: "blank"}, redirect)
+	driver := testDriver(t, tab)
+	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task"})
+	if !IsDriverErrorCode(err, ErrorAuthentication) || tab.attachCalls != 0 || tab.sendCalls != 0 {
+		t.Fatalf("redirect error=%v attach=%d send=%d", err, tab.attachCalls, tab.sendCalls)
 	}
 }
 

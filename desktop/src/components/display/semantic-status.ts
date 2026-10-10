@@ -20,7 +20,15 @@ const success = new Set([
   "success",
 ])
 
-const active = new Set(["active", "pending", "running", "start", "progress"])
+const active = new Set([
+  "active",
+  "pending",
+  "queued",
+  "running",
+  "working",
+  "start",
+  "progress",
+])
 const warning = new Set(["warn", "warning"])
 
 export type SemanticStatusTone =

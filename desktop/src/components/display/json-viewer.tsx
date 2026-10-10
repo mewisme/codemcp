@@ -20,17 +20,17 @@ export function JsonViewer({
   const text = JSON.stringify(value ?? null, null, 2)
   const content =
     view === "tree" ? (
-      <div className="w-full min-w-0 p-3 font-mono text-xs leading-6">
+      <div className="box-border w-full max-w-full min-w-0 p-3 font-mono text-xs leading-6">
         <JsonNode name={null} value={value ?? null} depth={0} />
       </div>
     ) : (
-      <pre className="m-0 w-full min-w-0 p-4 font-mono text-[13px] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">
+      <pre className="m-0 box-border w-full max-w-full min-w-0 p-4 font-mono text-[13px] leading-relaxed [overflow-wrap:anywhere] break-words whitespace-pre-wrap">
         <code>{text}</code>
       </pre>
     )
 
   return (
-    <div className="max-w-full min-w-0 overflow-hidden rounded-lg border bg-muted/20">
+    <div className="box-border w-full max-w-full min-w-0 overflow-hidden rounded-lg border bg-muted/20">
       <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
         <span className="text-xs font-medium text-muted-foreground">JSON</span>
         <Tabs value={view} onValueChange={(next) => setView(next as JsonMode)}>
@@ -49,7 +49,7 @@ export function JsonViewer({
         data-json-mode={view}
         tabIndex={0}
         aria-label="JSON content"
-        className="w-full min-w-0 [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        className="box-border w-full max-w-full min-w-0 [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       >
         {content}
       </div>
@@ -70,7 +70,7 @@ function JsonNode({
   const structured = value !== null && typeof value === "object"
   if (!structured) {
     return (
-      <div className="flex w-full min-w-0 flex-wrap items-baseline gap-x-1 [overflow-wrap:anywhere] break-words">
+      <div className="flex w-full max-w-full min-w-0 flex-wrap items-baseline gap-x-1 [overflow-wrap:anywhere] break-words">
         {name !== null ? (
           <span className="min-w-0 [overflow-wrap:anywhere] break-words text-muted-foreground">
             {JSON.stringify(name)}:
@@ -78,7 +78,7 @@ function JsonNode({
         ) : null}
         <span
           className={
-            "max-w-full min-w-0 [overflow-wrap:anywhere] break-words " +
+            "max-w-full min-w-0 [overflow-wrap:anywhere] break-all whitespace-normal " +
             (typeof value === "string"
               ? "text-emerald-600 dark:text-emerald-400"
               : "text-blue-600 dark:text-blue-400")
@@ -93,7 +93,7 @@ function JsonNode({
   const entries = Object.entries(value as Record<string, unknown>)
   const array = Array.isArray(value)
   return (
-    <div className="w-full min-w-0">
+    <div className="box-border w-full max-w-full min-w-0">
       <Button
         type="button"
         variant="ghost"
@@ -121,7 +121,7 @@ function JsonNode({
         ) : null}
       </Button>
       {expanded ? (
-        <div className="ml-3 min-w-0 border-l border-border/60 pl-3">
+        <div className="box-border w-full max-w-full min-w-0 border-l border-border/60 pl-3">
           {entries.map(([key, child]) => (
             <JsonNode key={key} name={key} value={child} depth={depth + 1} />
           ))}

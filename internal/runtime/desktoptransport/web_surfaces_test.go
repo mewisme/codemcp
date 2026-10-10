@@ -446,6 +446,10 @@ func TestWebSurfaceHostLossFailsLeaseAndClosesTab(t *testing.T) {
 func TestChatGPTDriverOperatesAgainstRemoteWebSurface(t *testing.T) {
 	manager, agents := testManagedAgentManager(t, 1)
 	surfaces := []json.RawMessage{
+		// Native WebView2 starts on about:blank. Navigation acknowledgement
+		// precedes the target page becoming the active JavaScript context.
+		json.RawMessage(`{"origin":"null","path":"blank","temporary_chat":false,"composer_count":0}`),
+		json.RawMessage(`{"origin":"null","path":"blank","temporary_chat":false,"composer_count":0}`),
 		json.RawMessage(`{"origin":"https://chatgpt.com","path":"/","temporary_chat":true,"composer_count":1,"send_visible":true,"send_enabled":true}`),
 		json.RawMessage(`{"origin":"https://chatgpt.com","path":"/","temporary_chat":true,"composer_count":1,"send_visible":true,"send_enabled":true}`),
 		json.RawMessage(`{"origin":"https://chatgpt.com","path":"/","temporary_chat":true,"composer_count":1,"user_turns":1,"assistant_turns":1,"generating":true,"send_visible":true,"send_enabled":true}`),
@@ -454,6 +458,7 @@ func TestChatGPTDriverOperatesAgainstRemoteWebSurface(t *testing.T) {
 	}
 	var surfaceMu sync.Mutex
 	surfaceAt := 0
+	attached, sent := 0, 0
 	caller := &fakeWebSurfaceCaller{}
 	caller.handler = func(_ context.Context, _ desktopprotocol.SessionID, name string, payload json.RawMessage) (json.RawMessage, error) {
 		switch name {
@@ -483,8 +488,14 @@ func TestChatGPTDriverOperatesAgainstRemoteWebSurface(t *testing.T) {
 				value = append(json.RawMessage(nil), surfaces[index]...)
 				surfaceMu.Unlock()
 			case strings.Contains(request.Expression, "/*codemcp:attach*/"):
+				surfaceMu.Lock()
+				attached++
+				surfaceMu.Unlock()
 				value = json.RawMessage(`{"text":"task","connector_count":0}`)
 			case strings.Contains(request.Expression, "/*codemcp:send*/"):
+				surfaceMu.Lock()
+				sent++
+				surfaceMu.Unlock()
 				value = json.RawMessage(`{"activated":true}`)
 			case strings.Contains(request.Expression, "/*codemcp:stop*/"):
 				value = json.RawMessage(`{"stopped":true}`)
@@ -523,6 +534,11 @@ func TestChatGPTDriverOperatesAgainstRemoteWebSurface(t *testing.T) {
 	if result.State != chatgptweb.TurnFinal || result.Text != "Final answer" || !result.ToolObserved {
 		t.Fatalf("result=%#v", result)
 	}
+	surfaceMu.Lock()
+	if attached != 1 || sent != 1 {
+		t.Fatalf("Desktop prompt must be attached and submitted exactly once after navigation: attach=%d send=%d", attached, sent)
+	}
+	surfaceMu.Unlock()
 	if err := bridge.Release(context.Background(), lease.AgentID); err != nil {
 		t.Fatal(err)
 	}

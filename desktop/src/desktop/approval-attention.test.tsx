@@ -1,18 +1,21 @@
-import { render, screen, waitFor, act } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { toast } from "sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { ApprovalRequest } from "@/lib/api"
-import { listOperatorRequests } from "./operator/client"
+import { listOperatorRequests, resolveOperatorRequest } from "./operator/client"
 import { DesktopApprovalAttention } from "./approval-attention"
 
-vi.mock("./operator/client", () => ({ listOperatorRequests: vi.fn() }))
+vi.mock("./operator/client", () => ({
+  listOperatorRequests: vi.fn(),
+  resolveOperatorRequest: vi.fn(),
+}))
 vi.mock("@/lib/desktop-approval-notification", () => ({
   notifyDesktopApproval: vi.fn().mockResolvedValue(true),
 }))
 vi.mock("sonner", () => ({
-  toast: { warning: vi.fn() },
+  toast: { warning: vi.fn(), success: vi.fn() },
 }))
 
 const request = {
@@ -35,28 +38,45 @@ const request = {
   expires_at: new Date(Date.now() + 60000).toISOString(),
 } satisfies ApprovalRequest
 
+function renderAttention(
+  overrides: { targetId?: string; generation?: number } = {}
+) {
+  const onOpenChange = vi.fn()
+  const view = render(
+    <TooltipProvider>
+      <DesktopApprovalAttention
+        connected
+        targetId={overrides.targetId ?? "target_a"}
+        generation={overrides.generation ?? 5}
+        runId="run_a"
+        onOpenChange={onOpenChange}
+      />
+    </TooltipProvider>
+  )
+  return { ...view, onOpenChange }
+}
+
 describe("DesktopApprovalAttention", () => {
   beforeEach(() => {
     vi.mocked(listOperatorRequests).mockReset()
+    vi.mocked(resolveOperatorRequest).mockReset()
     vi.mocked(listOperatorRequests).mockResolvedValue([request])
+    vi.mocked(resolveOperatorRequest).mockResolvedValue(undefined)
   })
   afterEach(() => vi.restoreAllMocks())
 
-  it("discovers pending requests outside Approvals and routes review to the exact request", async () => {
-    const onReview = vi.fn()
-    const onOpenChange = vi.fn()
-    render(
-      <TooltipProvider>
-        <DesktopApprovalAttention
-          connected
-          targetId="target_a"
-          generation={5}
-          runId="run_a"
-          onOpenChange={onOpenChange}
-          onReview={onReview}
-        />
-      </TooltipProvider>
-    )
+  it("approves and denies queued requests directly without navigating away", async () => {
+    const user = userEvent.setup()
+    let requests = [
+      request,
+      { ...request, id: "req_next", title: "Approve next operation" },
+    ]
+    vi.mocked(listOperatorRequests).mockImplementation(async () => requests)
+    vi.mocked(resolveOperatorRequest).mockImplementation(async (_, id) => {
+      requests = requests.filter((item) => item.id !== id)
+    })
+    const { onOpenChange } = renderAttention()
+
     expect(
       await screen.findByText("Review configuration change")
     ).toBeInTheDocument()
@@ -66,28 +86,44 @@ describe("DesktopApprovalAttention", () => {
     })
     expect(onOpenChange).toHaveBeenCalledWith(true)
     expect(toast.warning).not.toHaveBeenCalled()
-    await userEvent
-      .setup()
-      .click(screen.getByRole("button", { name: "Review request" }))
-    expect(onReview).toHaveBeenCalledWith(request)
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+    expect(screen.getByRole("timer")).toHaveTextContent(/\d{2}:\d{2} remaining/)
+    expect(screen.getByRole("tab", { name: "Request" })).toBeInTheDocument()
+
+    await user.click(screen.getByRole("tab", { name: "Context" }))
+    expect(screen.getByText("ws_test")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+    await waitFor(() =>
+      expect(resolveOperatorRequest).toHaveBeenCalledWith(
+        "target_a",
+        "req_test",
+        "approve",
+        "",
+        { generation: 5, runId: "run_a" }
+      )
+    )
+    expect(
+      await screen.findByText("Approve next operation")
+    ).toBeInTheDocument()
+    expect(toast.warning).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }))
+    await waitFor(() =>
+      expect(resolveOperatorRequest).toHaveBeenCalledWith(
+        "target_a",
+        "req_next",
+        "deny",
+        "",
+        { generation: 5, runId: "run_a" }
+      )
+    )
+    await waitFor(() => expect(onOpenChange).toHaveBeenLastCalledWith(false))
+    expect(toast.success).toHaveBeenCalledWith("Request approved")
+    expect(toast.success).toHaveBeenCalledWith("Request denied")
   })
 
   it("dismisses resolved requests after the next poll", async () => {
     vi.useFakeTimers()
     try {
-      const onOpenChange = vi.fn()
-      const { unmount } = render(
-        <TooltipProvider>
-          <DesktopApprovalAttention
-            connected
-            targetId="target_a"
-            runId="run_a"
-            onOpenChange={onOpenChange}
-            onReview={vi.fn()}
-          />
-        </TooltipProvider>
-      )
+      const { unmount, onOpenChange } = renderAttention()
       await act(async () => {
         await Promise.resolve()
         await Promise.resolve()
@@ -107,5 +143,111 @@ describe("DesktopApprovalAttention", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("does not replace an intentionally dismissed approval dialog with a redundant toast", async () => {
+    const user = userEvent.setup()
+    const { onOpenChange } = renderAttention()
+    expect(
+      await screen.findByText("Review configuration change")
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(onOpenChange).toHaveBeenLastCalledWith(false))
+    expect(toast.warning).not.toHaveBeenCalled()
+  })
+
+  it("counts down and blocks approval and denial after expiry", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(listOperatorRequests).mockResolvedValue([
+        { ...request, expires_at: new Date(Date.now() + 2500).toISOString() },
+      ])
+      const { unmount } = renderAttention()
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(screen.getByRole("timer")).toHaveTextContent("00:03 remaining")
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000)
+      })
+      expect(screen.getByRole("timer")).toHaveTextContent("00:02 remaining")
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000)
+      })
+      expect(screen.getByRole("timer")).toHaveTextContent("Expired")
+      expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled()
+      expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled()
+      fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+      expect(resolveOperatorRequest).not.toHaveBeenCalled()
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("shows resolution errors without closing the pending request", async () => {
+    vi.mocked(resolveOperatorRequest).mockRejectedValue(
+      new Error("Runtime rejected decision")
+    )
+    renderAttention()
+    expect(
+      await screen.findByText("Review configuration change")
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Runtime rejected decision"
+    )
+    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled()
+  })
+
+  it("keeps requests with no server deadline actionable", async () => {
+    vi.mocked(listOperatorRequests).mockResolvedValue([
+      { ...request, expires_at: "0001-01-01T00:00:00Z" },
+    ])
+    renderAttention()
+    expect(
+      await screen.findByText("Review configuration change")
+    ).toBeInTheDocument()
+    expect(screen.getByRole("timer")).toHaveTextContent("No deadline")
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled()
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+    await waitFor(() => expect(resolveOperatorRequest).toHaveBeenCalledOnce())
+  })
+
+  it("ignores a decision result from a previous runtime target", async () => {
+    let finish!: () => void
+    vi.mocked(resolveOperatorRequest).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        })
+    )
+    vi.mocked(listOperatorRequests).mockImplementation(async (target) =>
+      target === "target_a"
+        ? [request]
+        : [{ ...request, id: "req_other", title: "Other runtime request" }]
+    )
+    const onOpenChange = vi.fn()
+    const view = (targetId: string) => (
+      <TooltipProvider>
+        <DesktopApprovalAttention
+          connected
+          targetId={targetId}
+          runId="run_a"
+          onOpenChange={onOpenChange}
+        />
+      </TooltipProvider>
+    )
+    const { rerender } = render(view("target_a"))
+    expect(
+      await screen.findByText("Review configuration change")
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+    rerender(view("target_b"))
+    expect(await screen.findByText("Other runtime request")).toBeInTheDocument()
+    await act(async () => finish())
+    expect(screen.getByText("Other runtime request")).toBeInTheDocument()
+    expect(toast.success).not.toHaveBeenCalled()
   })
 })

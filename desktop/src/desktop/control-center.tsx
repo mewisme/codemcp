@@ -90,7 +90,6 @@ import { useRuntimeClient } from "@/lib/runtime-client-context"
 import { DesktopConnectionsPage, DesktopHomePage } from "./home"
 import { DesktopRuntimeClient } from "./runtime-client"
 import { DesktopApprovalAttention } from "./approval-attention"
-import type { ApprovalRequest } from "@/lib/api"
 import { DesktopLauncherSettings } from "./lifecycle/settings"
 import { DesktopRuntimeToast } from "./runtime-toast"
 import { DesktopAppIcon } from "./app-icon"
@@ -281,14 +280,6 @@ function DesktopControlCenterShell({
     runtime_replacements: 0,
   }
   const [approvalOpen, setApprovalOpen] = useState(false)
-  const reviewApproval = useCallback(
-    (request: ApprovalRequest) => {
-      navigate(
-        `/approvals?workspace_id=${encodeURIComponent(request.workspace_id)}&resource_id=${encodeURIComponent(request.id)}`
-      )
-    },
-    [navigate]
-  )
   const operatorKey = [
     operatorTarget,
     operatorConnection.run_id,
@@ -695,7 +686,6 @@ function DesktopControlCenterShell({
           generation={runtime.snapshot?.switch_generation}
           runId={operatorConnection.run_id}
           onOpenChange={setApprovalOpen}
-          onReview={reviewApproval}
         />
         <span
           className="sr-only"

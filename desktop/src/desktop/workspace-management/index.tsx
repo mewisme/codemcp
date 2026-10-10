@@ -257,7 +257,8 @@ export function DesktopWorkspaceManagement({
       ) {
         navigate(resourcePath(kind), { replace: true })
       }
-      // The refreshed workspace list already reflects successful mutations.
+      // A successful mutation is reflected by the refreshed list/inspector.
+      // Do not toast the same outcome when the updated resource is on screen.
       await refresh()
     } catch (cause) {
       toast.error(`${action}: ${displayError(cause)}`)

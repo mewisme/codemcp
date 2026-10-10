@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "react"
 import { ShieldCheck } from "lucide-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { DetailRow } from "@/components/display/detail-row"
+import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { ResponsiveDialog } from "@/components/display/responsive-dialog"
 import { JsonViewer } from "@/components/display/json-viewer"
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { notifyDesktopApproval } from "@/lib/desktop-approval-notification"
 import type { ApprovalRequest } from "@/lib/api"
-import { listOperatorRequests } from "./operator/client"
+import { listOperatorRequests, resolveOperatorRequest } from "./operator/client"
 
 export interface DesktopApprovalAttentionProps {
   connected: boolean
@@ -14,7 +18,6 @@ export interface DesktopApprovalAttentionProps {
   generation?: number
   runId?: string
   onOpenChange: (open: boolean) => void
-  onReview: (request: ApprovalRequest) => void
 }
 
 /** Runtime-bound approval attention stays mounted regardless of the active page. */
@@ -24,20 +27,36 @@ export function DesktopApprovalAttention({
   generation,
   runId,
   onOpenChange,
-  onReview,
 }: DesktopApprovalAttentionProps) {
   const [pending, setPending] = useState<ApprovalRequest[]>([])
   const [dismissed, setDismissed] = useState<string[]>([])
   const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState<"approve" | "deny" | "">("")
+  const [error, setError] = useState("")
+  const [now, setNow] = useState(() => Date.now())
+  const epoch = useRef(0)
   const seen = useRef(new Set<string>())
   const current =
     pending.find((request) => !dismissed.includes(request.id)) ?? null
+  const currentId = current?.id
+  const noDeadline =
+    !current?.expires_at || current.expires_at.startsWith("0001-01-01")
+  const expiry = current ? Date.parse(current.expires_at) : NaN
+  const remaining = Number.isFinite(expiry)
+    ? Math.max(0, Math.ceil((expiry - now) / 1000))
+    : 0
+  const countdown = `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(remaining % 60).padStart(2, "0")}`
 
   useEffect(() => {
+    epoch.current++
     seen.current.clear()
+    // Switching runtimes invalidates the previous target's requests immediately.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setPending([])
     setDismissed([])
     setOpen(false)
+    setBusy("")
+    setError("")
     onOpenChange(false)
     if (!connected || !targetId || !runId) return
     let disposed = false
@@ -54,6 +73,7 @@ export function DesktopApprovalAttention({
         const next = result.filter((request) => request.status === "pending")
         const fresh = next.filter((request) => !seen.current.has(request.id))
         next.forEach((request) => seen.current.add(request.id))
+        setNow(Date.now())
         setPending(next)
         if (fresh.length) {
           // On reconnect, pending approvals also require attention: a request
@@ -63,7 +83,9 @@ export function DesktopApprovalAttention({
             first.target_tool || "Tool",
             first.workspace_id || "Workspace"
           )
-          // The foreground approval dialog already contains this request.
+          // The approval dialog opens immediately and contains the same
+          // request title, context and actions. A second Sonner warning would
+          // repeat information already in the foreground.
           setOpen(true)
         }
       } catch {
@@ -78,19 +100,60 @@ export function DesktopApprovalAttention({
       disposed = true
       window.clearInterval(timer)
     }
-  }, [connected, targetId, generation, runId, onOpenChange, onReview])
+  }, [connected, targetId, generation, runId, onOpenChange])
 
   useEffect(() => {
-    const visible = open && Boolean(current)
+    if (!currentId) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [currentId])
+
+  useEffect(() => {
+    const visible = open && Boolean(currentId)
     onOpenChange(visible)
-  }, [open, current?.id, onOpenChange])
+  }, [open, currentId, onOpenChange])
   useEffect(() => () => onOpenChange(false), [onOpenChange])
 
   if (!current || !open) return null
   const dismiss = () => {
+    if (busy || !current) return
     setDismissed((existing) => [...existing, current.id])
-    setOpen(true)
+    setError("")
   }
+
+  const resolve = async (decision: "approve" | "deny") => {
+    if (
+      !current ||
+      busy ||
+      !connected ||
+      !targetId ||
+      !runId ||
+      (!noDeadline && remaining <= 0)
+    )
+      return
+    const id = current.id
+    const activeEpoch = epoch.current
+    setBusy(decision)
+    setError("")
+    try {
+      await resolveOperatorRequest(targetId, id, decision, "", {
+        generation,
+        runId,
+      })
+      if (epoch.current !== activeEpoch) return
+      setPending((existing) => existing.filter((request) => request.id !== id))
+      setDismissed((existing) => [...existing, id])
+      toast.success(
+        decision === "approve" ? "Request approved" : "Request denied"
+      )
+    } catch (cause) {
+      if (epoch.current === activeEpoch)
+        setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (epoch.current === activeEpoch) setBusy("")
+    }
+  }
+
   return (
     <ResponsiveDialog
       open
@@ -98,38 +161,81 @@ export function DesktopApprovalAttention({
         if (!next) dismiss()
       }}
       title="Approval request"
-      description="A runtime operation requires review."
+      description="Review details and decide before the request expires."
       wide
       footer={
         <>
-          <Button variant="outline" onClick={dismiss}>
-            Later
+          <Button
+            variant="outline"
+            disabled={Boolean(busy) || (!noDeadline && remaining <= 0)}
+            onClick={() => void resolve("deny")}
+          >
+            {busy === "deny" ? "Denying..." : "Deny"}
           </Button>
           <Button
-            onClick={() => {
-              setOpen(false)
-              onReview(current)
-            }}
+            disabled={Boolean(busy) || (!noDeadline && remaining <= 0)}
+            onClick={() => void resolve("approve")}
           >
-            <ShieldCheck /> Review request
+            <ShieldCheck /> {busy === "approve" ? "Approving..." : "Approve"}
           </Button>
         </>
       }
     >
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="secondary">Pending</Badge>
+        <Badge
+          variant={!noDeadline && remaining <= 10 ? "destructive" : "secondary"}
+        >
+          <span role="timer" aria-label="Approval time remaining">
+            {noDeadline
+              ? "No deadline"
+              : remaining > 0
+                ? `${countdown} remaining`
+                : "Expired"}
+          </span>
+        </Badge>
         <span className="min-w-0 text-sm font-medium break-words">
           {current.title || current.target_tool}
         </span>
       </div>
-      <div className="mt-3 grid gap-2 text-xs text-muted-foreground">
-        <span>Tool: {current.target_tool}</span>
-        <span className="break-all">Workspace: {current.workspace_id}</span>
-        <span className="break-all">Request: {current.id}</span>
-      </div>
-      <div className="mt-4">
-        <JsonViewer value={current.arguments ?? {}} />
-      </div>
+      <p className="mt-2 text-xs break-all text-muted-foreground">
+        {current.target_tool} · {current.workspace_id}
+      </p>
+      {error ? (
+        <p role="alert" className="mt-3 text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+      <Tabs key={current.id} defaultValue="request" className="mt-4">
+        <DetailTabsList>
+          <TabsTrigger value="request">Request</TabsTrigger>
+          <TabsTrigger value="context">Context</TabsTrigger>
+        </DetailTabsList>
+        <TabsContent value="request" className="mt-3">
+          <JsonViewer value={current.arguments ?? {}} />
+        </TabsContent>
+        <TabsContent
+          value="context"
+          className="mt-3 divide-y rounded-xl border px-4"
+        >
+          <DetailRow label="Tool" value={current.target_tool} mono />
+          <DetailRow label="Workspace" value={current.workspace_id} mono />
+          <DetailRow label="Request" value={current.id} mono />
+          <DetailRow label="Source" value={current.source || "-"} mono />
+          {current.command ? (
+            <DetailRow label="Command" value={current.command} mono />
+          ) : null}
+          {current.guard_code || current.guard_reason ? (
+            <DetailRow
+              label="Guard"
+              value={current.guard_reason || current.guard_code || "-"}
+            />
+          ) : null}
+          <DetailRow
+            label="Expires"
+            value={noDeadline ? "No deadline" : current.expires_at}
+          />
+        </TabsContent>
+      </Tabs>
     </ResponsiveDialog>
   )
 }
