@@ -20,10 +20,12 @@ const (
 	telegramUpdatesChannelCapacity = 64
 	telegramUpdateWorkers          = 1
 
-	// MaxFileTransferBytes is the transport boundary for future Telegram file
-	// operations. go-telegram/bot materializes multipart request bodies in memory,
-	// so callers must reject oversized files before constructing an upload.
+	// The public Bot API allows downloading up to 20 MiB with getFile.
+	// Keep inbound limits independent of outbound upload allowances.
 	MaxFileTransferBytes int64 = 20 << 20
+	// Bot API sendDocument supports uploads up to 50 MiB. The transport
+	// materializes multipart bodies in memory, so validate before uploading.
+	MaxFileUploadBytes int64 = 50 << 20
 )
 
 var telegramAllowedUpdates = telegrambot.AllowedUpdates{
@@ -667,6 +669,13 @@ func (client *apiClient) ProcessUpdate(ctx context.Context, update Update, handl
 func validateTelegramFileSize(size int64) error {
 	if size < 0 || size > MaxFileTransferBytes {
 		return fmt.Errorf("telegram file size exceeds %d bytes", MaxFileTransferBytes)
+	}
+	return nil
+}
+
+func validateTelegramUploadSize(size int64) error {
+	if size < 0 || size > MaxFileUploadBytes {
+		return fmt.Errorf("telegram upload size exceeds %d bytes", MaxFileUploadBytes)
 	}
 	return nil
 }

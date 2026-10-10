@@ -52,7 +52,7 @@ func ValidateDocumentUpload(upload DocumentUpload) error {
 	if strings.TrimSpace(upload.FileName) == "" || filepath.Base(upload.FileName) != upload.FileName {
 		return errors.New("telegram document filename is unsafe")
 	}
-	if err := validateTelegramFileSize(int64(len(upload.Data))); err != nil {
+	if err := validateTelegramUploadSize(int64(len(upload.Data))); err != nil {
 		return errors.New("telegram document exceeds the allowed size")
 	}
 	if err := validateUploadType(upload.FileName, upload.ContentType); err != nil {

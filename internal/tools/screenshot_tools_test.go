@@ -31,6 +31,71 @@ func TestScreenshotImageEncoding(t *testing.T) {
 	}
 }
 
+func TestScreenshotInlinePNGPreservedBetweenFourAndTenMiB(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 1600, 1024))
+	seed := uint32(29)
+	for i := 0; i < len(img.Pix); i += 4 {
+		seed ^= seed << 13
+		seed ^= seed >> 17
+		seed ^= seed << 5
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = byte(seed), byte(seed>>8), byte(seed>>16), 255
+	}
+	var original bytes.Buffer
+	if err := png.Encode(&original, img); err != nil {
+		t.Fatal(err)
+	}
+	if original.Len() <= 4<<20 || original.Len() >= screenshotMaxInlineBytes {
+		t.Fatalf("test PNG must fit between old and new inline limits: %d bytes", original.Len())
+	}
+	for _, format := range []string{"auto", "png"} {
+		encoded, mime, err := screenshotEncodeWithLimits(original.Bytes(), format, 85, 0, 0)
+		if err != nil || mime != "image/png" || !bytes.Equal(encoded, original.Bytes()) {
+			t.Fatalf("format=%s should preserve the original PNG: mime=%s err=%v", format, mime, err)
+		}
+	}
+}
+
+func TestTelegramScreenshotPublishesLosslessPNGWhileInlineCanCompress(t *testing.T) {
+	// Generate a screenshot just above the 10 MiB MCP inline budget. Its pixels
+	// must survive Telegram delivery without JPEG conversion or downscaling.
+	imageData := image.NewRGBA(image.Rect(0, 0, 2560, 1600))
+	seed := uint32(7)
+	for i := 0; i < len(imageData.Pix); i += 4 {
+		seed ^= seed << 13
+		seed ^= seed >> 17
+		seed ^= seed << 5
+		imageData.Pix[i], imageData.Pix[i+1], imageData.Pix[i+2], imageData.Pix[i+3] = byte(seed), byte(seed>>8), byte(seed>>16), 255
+	}
+	var original bytes.Buffer
+	if err := png.Encode(&original, imageData); err != nil {
+		t.Fatal(err)
+	}
+	if original.Len() <= screenshotMaxInlineBytes {
+		t.Fatalf("test PNG is not larger than inline cap: %d", original.Len())
+	}
+	if _, _, err := screenshotEncodeWithLimits(original.Bytes(), "png", 85, 0, 0); err == nil {
+		t.Fatal("explicit PNG over the MCP 10 MiB limit must fail without silent downscaling")
+	}
+	inline, mime, err := screenshotEncodeWithLimits(original.Bytes(), "auto", 85, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mime != "image/jpeg" || len(inline) > screenshotMaxInlineBytes {
+		t.Fatalf("inline format=%s length=%d", mime, len(inline))
+	}
+	called := false
+	err = publishOriginalScreenshot(t.Context(), func(_ context.Context, workspaceID, target string, data []byte, contentType string) error {
+		called = true
+		if workspaceID != "ws_capture" || target != "screen" || contentType != "image/png" || !bytes.Equal(data, original.Bytes()) {
+			t.Fatalf("lossless asset mismatch: workspace=%s target=%s mime=%s length=%d", workspaceID, target, contentType, len(data))
+		}
+		return nil
+	}, "ws_capture", "screen", original.Bytes())
+	if err != nil || !called {
+		t.Fatalf("asset upload was not called: %v", err)
+	}
+}
+
 func TestScreenshotImageResizingPreservesAspectRatio(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 12, 6))
 	var original bytes.Buffer

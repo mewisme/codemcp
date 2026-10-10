@@ -134,7 +134,10 @@ func TestOutboundMediaAcceptedWithoutExpandingInboundTrust(t *testing.T) {
 	if err := ValidateDocument(Document{FileID: "safe-id", FileName: "clip.mp4", MimeType: "video/mp4", FileSize: 3}); err == nil {
 		t.Fatal("new outbound types must not authorize inbound files")
 	}
-	if err := ValidateDocumentUpload(DocumentUpload{FileName: "capture.png", ContentType: "image/png", Data: make([]byte, MaxFileTransferBytes+1)}); err == nil {
-		t.Fatal("oversized asset accepted")
+	if err := ValidateDocumentUpload(DocumentUpload{FileName: "capture.png", ContentType: "image/png", Data: make([]byte, MaxFileTransferBytes+1)}); err != nil {
+		t.Fatalf("outbound asset over the 20 MiB download limit was rejected: %v", err)
+	}
+	if err := validateTelegramUploadSize(MaxFileUploadBytes + 1); err == nil {
+		t.Fatal("oversized asset upload accepted")
 	}
 }

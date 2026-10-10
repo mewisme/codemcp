@@ -1,10 +1,12 @@
 package telegram
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -569,5 +571,71 @@ func TestTelegramFileTransferBoundaryIsEnforcedBeforeTransport(t *testing.T) {
 		if err := validateTelegramFileSize(size); err == nil {
 			t.Fatalf("size %d was not rejected", size)
 		}
+	}
+}
+
+func TestTelegramUploadBoundaryIsLargerThanDownloadBoundary(t *testing.T) {
+	if MaxFileTransferBytes != 20<<20 || MaxFileUploadBytes != 50<<20 {
+		t.Fatal("Bot API download and upload budgets are mixed")
+	}
+	for _, size := range []int64{0, 1, MaxFileTransferBytes + 1, MaxFileUploadBytes} {
+		if err := validateTelegramUploadSize(size); err != nil {
+			t.Fatalf("valid upload size %d rejected: %v", size, err)
+		}
+	}
+	for _, size := range []int64{-1, MaxFileUploadBytes + 1} {
+		if err := validateTelegramUploadSize(size); err == nil {
+			t.Fatalf("oversized upload %d accepted", size)
+		}
+	}
+	if err := validateTelegramFileSize(MaxFileTransferBytes + 1); err == nil {
+		t.Fatal("inbound download boundary changed")
+	}
+}
+
+func TestTelegramAssetUploadPreservesOriginalPNGFileBytes(t *testing.T) {
+	original := []byte("original PNG bytes sent without image re-encoding")
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if !strings.HasSuffix(strings.ToLower(r.URL.Path), "/senddocument") {
+			t.Errorf("unexpected Telegram method: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Errorf("multipart form: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		file, header, err := r.FormFile("document")
+		if err != nil {
+			t.Errorf("upload file: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		defer file.Close()
+		body, err := io.ReadAll(file)
+		if err != nil {
+			t.Errorf("upload read: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if header.Filename != "screenshot-original.png" || !bytes.Equal(body, original) ||
+			r.FormValue("message_thread_id") != "987" || r.FormValue("protect_content") != "true" {
+			t.Errorf("multipart screenshot mismatch: filename=%q bytes=%d thread=%q protect=%q", header.Filename, len(body), r.FormValue("message_thread_id"), r.FormValue("protect_content"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":1,"date":1,"chat":{"id":42,"type":"private"}}}`)
+	}))
+	defer server.Close()
+	client := newAPIClientWithOptions("123456:test-token", 2*time.Second, server.URL, server.Client())
+	if err := client.SendDocumentThread(t.Context(), 42, 987, DocumentUpload{
+		FileName: "screenshot-original.png", ContentType: "image/png", Data: original, ProtectContent: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 1 {
+		t.Fatalf("upload requests=%d want 1", requests)
 	}
 }

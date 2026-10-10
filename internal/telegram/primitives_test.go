@@ -333,7 +333,7 @@ func TestDocumentValidationRejectsTraversalAndOversizeBeforeTransport(t *testing
 	if err := ValidateDocumentUpload(DocumentUpload{FileName: "../secret", Data: []byte("x")}); err == nil {
 		t.Fatal("unsafe upload filename accepted")
 	}
-	if err := ValidateDocumentUpload(DocumentUpload{FileName: "safe.json", Data: make([]byte, MaxFileTransferBytes+1)}); err == nil {
+	if err := ValidateDocumentUpload(DocumentUpload{FileName: "safe.json", Data: make([]byte, MaxFileUploadBytes+1)}); err == nil {
 		t.Fatal("oversized upload accepted")
 	}
 }

@@ -21,7 +21,9 @@ import (
 	"go.mewis.me/codemcp/internal/runtime/screenshot"
 )
 
-const screenshotMaxPNGBytes = 4 * 1024 * 1024
+// screenshotMaxInlineBytes bounds only the image payload returned to MCP clients.
+// Other transports such as Telegram Assets use their own independent limits.
+const screenshotMaxInlineBytes = 10 * 1024 * 1024
 
 // RegisterScreenshotTools installs the single workspace-scoped screenshot endpoint.
 func RegisterScreenshotTools(registry *Registry, runtime *Runtime) {
@@ -165,16 +167,24 @@ func RegisterScreenshotTools(registry *Registry, runtime *Runtime) {
 		}
 		message := fmt.Sprintf("Screenshot captured: target=%s, mime=%s, bytes=%d", target, mime, len(imageBytes))
 		if publish := runtime.screenshotAssetPublisher(); publish != nil {
-			// Screenshot delivery is a separate, bounded outbound operation.
-			// A failed Telegram upload never changes the capture's successful result.
-			publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			if publishErr := publish(publishCtx, workspaceID, target, imageBytes, mime); publishErr != nil {
+			// The MCP image has a 10 MiB inline limit and may be JPEG-compressed
+			// or downscaled. Telegram Assets is a document/file transport with a
+			// much larger upload budget: publish the lossless native PNG instead.
+			// A failed upload never changes the capture's successful result.
+			if publishErr := publishOriginalScreenshot(ctx, publish, workspaceID, target, captured); publishErr != nil {
 				message += "; Telegram Assets delivery failed"
 			}
-			cancel()
 		}
 		return Result{Content: []Content{{Type: "text", Text: message}, {Type: "image", Raw: map[string]any{"type": "image", "mimeType": mime, "data": base64.StdEncoding.EncodeToString(imageBytes)}}}, ResultType: "complete"}, nil
 	})
+}
+
+// Asset uploads must use the lossless native PNG, not the independently
+// optimized inline MCP image. The original capture is already approved.
+func publishOriginalScreenshot(ctx context.Context, publish ScreenshotAssetPublisher, workspaceID, target string, pngBytes []byte) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+	defer cancel()
+	return publish(ctx, workspaceID, target, pngBytes, "image/png")
 }
 
 func screenshotApprovalSessionMatches(approvedHash, sessionID string) bool {
@@ -232,11 +242,11 @@ func screenshotEncodeWithLimits(data []byte, format string, quality, maxWidth, m
 		return nil, "", fmt.Errorf("screenshot dimensions or PNG header are invalid")
 	}
 	resizeRequested := (maxWidth > 0 && config.Width > maxWidth) || (maxHeight > 0 && config.Height > maxHeight)
-	if !resizeRequested && format != "jpeg" && len(data) <= screenshotMaxPNGBytes {
+	if !resizeRequested && format != "jpeg" && len(data) <= screenshotMaxInlineBytes {
 		return data, "image/png", nil
 	}
 	if format == "png" && !resizeRequested {
-		return nil, "", fmt.Errorf("PNG exceeds the %d-byte inline limit; use jpeg or a smaller region", screenshotMaxPNGBytes)
+		return nil, "", fmt.Errorf("PNG exceeds the %d-byte inline limit; use jpeg or a smaller region", screenshotMaxInlineBytes)
 	}
 	decoded, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
@@ -250,7 +260,7 @@ func screenshotEncodeWithLimits(data []byte, format string, quality, maxWidth, m
 		if err := png.Encode(&encoded, decoded); err != nil {
 			return nil, "", err
 		}
-		if encoded.Len() > screenshotMaxPNGBytes {
+		if encoded.Len() > screenshotMaxInlineBytes {
 			return nil, "", fmt.Errorf("resized PNG exceeds inline image size limit")
 		}
 		return encoded.Bytes(), "image/png", nil
@@ -265,7 +275,7 @@ func screenshotEncodeWithLimits(data []byte, format string, quality, maxWidth, m
 		if err := jpeg.Encode(&encoded, decoded, &jpeg.Options{Quality: q}); err != nil {
 			return nil, "", err
 		}
-		if encoded.Len() <= screenshotMaxPNGBytes {
+		if encoded.Len() <= screenshotMaxInlineBytes {
 			return encoded.Bytes(), "image/jpeg", nil
 		}
 		if format == "jpeg" && attempt == 0 {
