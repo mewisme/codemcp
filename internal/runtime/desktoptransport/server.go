@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"runtime"
@@ -18,7 +19,20 @@ import (
 	"go.mewis.me/codemcp/internal/version"
 )
 
-const maxOpenConnections = 64
+const (
+	maxOpenConnections = 64
+	// An abandoned TCP/Unix channel must not hold one of the bounded
+	// connection slots indefinitely if its peer disappears without EOF.
+	// Healthy desktop clients send heartbeats well within this window.
+	desktopChannelReadTimeout = 2 * desktopprotocol.DefaultHeartbeatTimeout
+	// A misbehaving operation must not keep a dead control connection in the
+	// 64-slot transport pool forever after its request context is cancelled.
+	desktopRequestDrainTimeout = desktopprotocol.DefaultRequestTimeout
+)
+
+// Keep stale sessions from exhausting the registry when a desktop disappears
+// without completing its channel shutdown handshake.
+const desktopSessionSweepInterval = time.Second
 
 type transportListener interface {
 	Accept() (io.ReadWriteCloser, error)
@@ -136,6 +150,23 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 		conns:           map[io.ReadWriteCloser]struct{}{},
 	}
 	server.desktopTransferStore()
+	server.wg.Add(1)
+	go func() {
+		defer server.wg.Done()
+		ticker := time.NewTicker(desktopSessionSweepInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-serverCtx.Done():
+				return
+			case <-ticker.C:
+				if serverCtx.Err() != nil {
+					return
+				}
+				server.registry.Sweep(time.Now())
+			}
+		}
+	}()
 	server.wg.Add(1)
 	go func() {
 		defer server.wg.Done()
@@ -327,6 +358,22 @@ func (server *Server) serveConnection(conn io.ReadWriteCloser) {
 			credential = secret
 			return nil
 		}); err != nil {
+			// Capacity and stale-runtime failures should be distinguishable
+			// from a broken socket. Never echo raw Go errors, ticket material
+			// or the cause of an unauthenticated rejection.
+			var rejection *desktopprotocol.ProtocolError
+			switch {
+			case desktopprotocol.IsErrorCode(err, desktopprotocol.ErrorUnavailable):
+				rejection = &desktopprotocol.ProtocolError{Code: desktopprotocol.ErrorUnavailable, Message: "Desktop session temporarily unavailable", Retryable: true}
+			case desktopprotocol.IsErrorCode(err, desktopprotocol.ErrorStaleSession):
+				rejection = &desktopprotocol.ProtocolError{Code: desktopprotocol.ErrorStaleSession, Message: "Desktop runtime target changed", Stale: true}
+			}
+			if rejection != nil {
+				_ = writeWireFrame(conn, wireFrame{Envelope: desktopprotocol.Envelope{
+					Version: desktopprotocol.Version, Kind: desktopprotocol.KindHandshake,
+					Channel: desktopprotocol.ChannelControl, Error: rejection,
+				}})
+			}
 			close(handshakeDone)
 			return
 		}
@@ -407,10 +454,12 @@ func (server *Server) serveControl(conn io.ReadWriteCloser, binding desktopproto
 	defer func() {
 		cancel()
 		server.callbacks.detach(binding.SessionID, errors.New("desktop control channel disconnected"))
-		requests.Wait()
+		if !waitDesktopRequests(&requests, desktopRequestDrainTimeout) {
+			log.Print("desktop control request drain timed out; releasing disconnected transport slot")
+		}
 	}()
 	for {
-		frame, err := readWireFrame(conn)
+		frame, err := readDesktopChannelFrame(conn, desktopChannelReadTimeout)
 		if err != nil {
 			return
 		}
@@ -458,6 +507,11 @@ func (server *Server) serveControl(conn io.ReadWriteCloser, binding desktopproto
 				_ = writer.Write(wireFrame{Envelope: response})
 			}()
 		case desktopprotocol.KindClose:
+			// An explicit close terminates the authenticated logical
+			// session, even if the peer's stream socket is still alive.
+			// Unexpected channel loss remains reconnectable while the other
+			// channel is attached.
+			_ = server.registry.CloseSession(binding, credential)
 			return
 		default:
 			return
@@ -537,7 +591,7 @@ func (server *Server) serveStream(conn io.ReadWriteCloser, binding desktopprotoc
 		server.subscriptions.closeSession(binding.SessionID)
 	}()
 	for {
-		frame, err := readWireFrame(conn)
+		frame, err := readDesktopChannelFrame(conn, desktopChannelReadTimeout)
 		if err != nil {
 			return
 		}
@@ -564,6 +618,29 @@ func (server *Server) serveStream(conn io.ReadWriteCloser, binding desktopprotoc
 		default:
 			return
 		}
+	}
+}
+
+func readDesktopChannelFrame(conn io.ReadWriteCloser, deadline time.Duration) (wireFrame, error) {
+	if bounded, ok := conn.(interface{ SetReadDeadline(time.Time) error }); ok {
+		_ = bounded.SetReadDeadline(time.Now().Add(deadline))
+	}
+	return readWireFrame(conn)
+}
+
+func waitDesktopRequests(requests *sync.WaitGroup, deadline time.Duration) bool {
+	complete := make(chan struct{})
+	go func() {
+		requests.Wait()
+		close(complete)
+	}()
+	timer := time.NewTimer(deadline)
+	defer timer.Stop()
+	select {
+	case <-complete:
+		return true
+	case <-timer.C:
+		return false
 	}
 }
 

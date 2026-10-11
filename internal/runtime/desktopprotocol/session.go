@@ -191,6 +191,11 @@ func (registry *Registry) Handshake(ctx context.Context, bootstrapSecret string,
 		return SessionInfo{}, validationError(ErrorUnavailable, "handshake", "desktop session registry is closed")
 	}
 	registry.sweepTicketsLocked(now)
+	// A busy Desktop can create more than MaxSessions over repeated
+	// disconnects/rebuilds. Reclaim expired sessions at admission as well as
+	// on the server's background sweep, so a stale registry cannot permanently
+	// reject all new handshakes.
+	registry.sweepSessionsLocked(now)
 	record, ok := registry.tickets[hash]
 	if !ok || !auth.VerifyToken(bootstrapSecret, record.hash) {
 		registry.mu.Unlock()
@@ -253,6 +258,7 @@ func (registry *Registry) Handshake(ctx context.Context, bootstrapSecret string,
 	if registry.options.RuntimeID != runtimeID || registry.options.RunID != runID || registry.options.TargetID != targetID {
 		return SessionInfo{}, validationError(ErrorStaleSession, "session_id", "runtime changed while desktop handshake was completing")
 	}
+	registry.sweepSessionsLocked(registry.now())
 	if len(registry.sessions) >= registry.options.MaxSessions {
 		return SessionInfo{}, validationError(ErrorUnavailable, "session_id", "desktop session limit reached")
 	}
@@ -485,6 +491,13 @@ func (registry *Registry) Sweep(now time.Time) int {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 	registry.sweepTicketsLocked(now)
+	return registry.sweepSessionsLocked(now)
+}
+
+// sweepSessionsLocked evicts orphaned or disconnected session records.
+// Caller must hold registry.mu. A live session remains eligible as long as
+// either channel supplies heartbeats within the configured interval.
+func (registry *Registry) sweepSessionsLocked(now time.Time) int {
 	removed := 0
 	for id, session := range registry.sessions {
 		if now.Sub(session.lastSeenAt) <= registry.options.HeartbeatTimeout {
@@ -570,6 +583,15 @@ func (registry *Registry) detachChannel(binding SessionBinding, role ChannelRole
 		}
 	case ChannelStream:
 		session.streamAttached = false
+	}
+	// Either channel may drop transiently and reattach to its existing
+	// authenticated session. Once BOTH have detached, no active desktop
+	// transport remains to own the session: reclaim it immediately instead of
+	// reserving one of the bounded slots until a backend restart.
+	if !session.controlAttached && !session.streamAttached {
+		registry.cancelSessionLocked(session)
+		delete(registry.sessions, binding.SessionID)
+		return
 	}
 	session.lastSeenAt = registry.now()
 }

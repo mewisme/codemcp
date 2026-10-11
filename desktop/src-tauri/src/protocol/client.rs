@@ -53,6 +53,22 @@ pub trait BootstrapProvider: Send + Sync {
     async fn bootstrap(&self) -> Result<BootstrapSpec, ClientError>;
 }
 
+// Bound even a launcher that stalls outside its own subprocess timeout.
+const PROVIDER_BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(150);
+
+async fn bounded_bootstrap(provider: &dyn BootstrapProvider) -> Result<BootstrapSpec, ClientError> {
+    bounded_bootstrap_with_timeout(provider, PROVIDER_BOOTSTRAP_TIMEOUT).await
+}
+
+async fn bounded_bootstrap_with_timeout(
+    provider: &dyn BootstrapProvider,
+    deadline: Duration,
+) -> Result<BootstrapSpec, ClientError> {
+    timeout(deadline, provider.bootstrap())
+        .await
+        .map_err(|_| ClientError::Timeout)?
+}
+
 #[async_trait]
 pub trait CallbackHandler: Send + Sync {
     async fn handle(
@@ -339,6 +355,14 @@ impl Session {
         let handshake = timeout(HANDSHAKE_TIMEOUT, read_wire_frame(&mut control))
             .await
             .map_err(|_| ClientError::Timeout)??;
+
+        // The server may reject a correctly authenticated bootstrap without
+        // issuing any session credential (e.g. capacity or runtime cutover).
+        // Preserve the structured reason rather than treating it as a
+        // malformed handshake and hiding the backend failure.
+        if let Some(error) = handshake.envelope.error.clone() {
+            return Err(ClientError::Remote(error));
+        }
 
         if handshake.envelope.kind != MessageKind::Handshake
             || handshake.envelope.channel != ChannelRole::Control
@@ -1101,7 +1125,7 @@ impl DesktopProtocolClient {
                     }
                     continue;
                 }
-                result = self.provider.bootstrap() => result,
+                result = bounded_bootstrap(self.provider.as_ref()) => result,
             };
 
             let session = match bootstrap {
@@ -1307,6 +1331,22 @@ mod tests {
                 ticket: Secret::new(format!("desktop_bootstrap_test_{call}"))?,
             })
         }
+    }
+
+    struct StalledBootstrap;
+
+    #[async_trait]
+    impl BootstrapProvider for StalledBootstrap {
+        async fn bootstrap(&self) -> Result<BootstrapSpec, ClientError> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn stalled_bootstrap_expires_and_allows_reconnect_loop_to_retry() {
+        let result =
+            bounded_bootstrap_with_timeout(&StalledBootstrap, Duration::from_millis(10)).await;
+        assert!(matches!(result, Err(ClientError::Timeout)));
     }
 
     struct EchoCallback;

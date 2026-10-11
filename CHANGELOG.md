@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed Desktop getting stuck reconnecting until the Go backend was restarted: authenticated Desktop sessions are released when both channels disconnect, expired sessions are reclaimed automatically and during handshake admission, and abandoned sockets or unresponsive request handlers no longer occupy transport capacity indefinitely. Desktop bootstrap calls now time out instead of hanging, and session-capacity or stale-runtime handshake rejections return safe structured errors that Desktop can identify and retry. One-channel reattachment still works without restarting the runtime.
+
 - Desktop dialogs and menus now wait for a Tauri UI-thread WebView2 parking acknowledgement before opening over native browser bounds. Offscreen parking no longer calls `show()` unnecessarily, reducing focus-steal risks; rapid route transitions continue to use ordered native placement requests.
 
 - Stabilized the retired Admin HTTP regression check by disabling keep-alive reuse in its temporary MCP HTTP test client before bounded graceful shutdown. The test still verifies that retired API, Admin and OAuth callback endpoints are absent while MCP health, reload and private runtime control remain functional; production listener semantics are unchanged.

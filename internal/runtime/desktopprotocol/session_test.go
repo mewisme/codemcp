@@ -419,6 +419,66 @@ func TestHeartbeatSweepAndCredentialEphemerality(t *testing.T) {
 	}
 }
 
+func TestRepeatedDesktopReconnectReleasesSessionsWithoutBackendRestart(t *testing.T) {
+	registry := newTestRegistry(t, RegistryOptions{MaxSessions: 2})
+	for attempt := range 64 {
+		binding, credential := handshakeTestSession(t, registry)
+		control, err := registry.AttachChannel(binding, credential, ChannelControl)
+		if err != nil {
+			t.Fatalf("attempt %d control attach: %v", attempt, err)
+		}
+		stream, err := registry.AttachChannel(binding, credential, ChannelStream)
+		if err != nil {
+			t.Fatalf("attempt %d stream attach: %v", attempt, err)
+		}
+		// A single temporarily disconnected channel must not evict the live
+		// authenticated session or break channel reattachment.
+		control.Close()
+		if count := registry.SessionCount(); count != 1 {
+			t.Fatalf("attempt %d lost live stream session, count=%d", attempt, count)
+		}
+		reconnected, err := registry.AttachChannel(binding, credential, ChannelControl)
+		if err != nil {
+			t.Fatalf("attempt %d control reconnect: %v", attempt, err)
+		}
+		stream.Close()
+		if count := registry.SessionCount(); count != 1 {
+			t.Fatalf("attempt %d lost live control session, count=%d", attempt, count)
+		}
+		reconnected.Close()
+		if count := registry.SessionCount(); count != 0 {
+			t.Fatalf("attempt %d leaked closed session, count=%d", attempt, count)
+		}
+		if _, err := registry.Authenticate(binding, credential); !IsErrorCode(err, ErrorUnauthenticated) {
+			t.Fatalf("attempt %d allowed a closed session: %v", attempt, err)
+		}
+	}
+}
+
+func TestHandshakeReclaimsExpiredOrphanSessionsAtCapacity(t *testing.T) {
+	now := time.Date(2026, 10, 11, 13, 0, 0, 0, time.UTC)
+	registry := newTestRegistry(t, RegistryOptions{
+		MaxSessions:      1,
+		HeartbeatTimeout: 5 * time.Second,
+		Now:              func() time.Time { return now },
+	})
+	orphan, secret := handshakeTestSession(t, registry)
+	if got := registry.SessionCount(); got != 1 {
+		t.Fatalf("orphan session count=%d", got)
+	}
+	now = now.Add(6 * time.Second)
+	replacement, _ := handshakeTestSession(t, registry)
+	if got := registry.SessionCount(); got != 1 {
+		t.Fatalf("expired session was not reclaimed at admission, count=%d", got)
+	}
+	if _, err := registry.Authenticate(orphan, secret); !IsErrorCode(err, ErrorUnauthenticated) {
+		t.Fatalf("expired session remained valid: %v", err)
+	}
+	if orphan.SessionID == replacement.SessionID {
+		t.Fatal("replacement unexpectedly reused a closed session ID")
+	}
+}
+
 func newTestRegistry(t *testing.T, overrides RegistryOptions) *Registry {
 	t.Helper()
 	options := RegistryOptions{

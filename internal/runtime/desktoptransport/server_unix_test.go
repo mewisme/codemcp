@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,189 @@ import (
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
 	runtimeevent "go.mewis.me/codemcp/internal/runtime/event"
 )
+
+func TestServerSweepsExpiredSessionsAndStopsOnClose(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry, err := desktopprotocol.NewRegistry(desktopprotocol.RegistryOptions{
+		RuntimeID:        desktopprotocol.RuntimeID("inst_0123456789abcdef0123456789abcdef"),
+		RunID:            desktopprotocol.RunID("run_0123456789abcdef"),
+		TargetID:         desktopprotocol.TargetID("target_0123456789abcdef"),
+		HeartbeatTimeout: 150 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	server, err := Start(t.Context(), Options{Root: root, Registry: registry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	var bootstrap string
+	if err := server.IssueBootstrap(func(secret string, _ time.Time) error { bootstrap = secret; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := endpointByKind(t, server.Discovery(), EndpointUnixSocket)
+	control, binding, credential := openControlSession(t, endpoint, registry.RuntimeBinding(), bootstrap)
+	defer control.Close()
+	if registry.SessionCount() != 1 {
+		t.Fatal("session was not registered")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for registry.SessionCount() != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if registry.SessionCount() != 0 {
+		t.Fatal("server did not sweep expired session")
+	}
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_ = binding
+	_ = credential
+}
+
+func TestDesktopIdleConnectionReadIsBounded(t *testing.T) {
+	reader, writer := net.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	_, err := readDesktopChannelFrame(reader, 15*time.Millisecond)
+	var networkError net.Error
+	if !errors.As(err, &networkError) || !networkError.Timeout() {
+		t.Fatalf("idle read error=%v, expected read deadline", err)
+	}
+}
+
+func TestDisconnectedControlRequestDrainCannotHoldTransportSlotForever(t *testing.T) {
+	var requests sync.WaitGroup
+	requests.Add(1)
+	if waitDesktopRequests(&requests, 15*time.Millisecond) {
+		t.Fatal("blocked control operation unexpectedly drained")
+	}
+	requests.Done()
+	if !waitDesktopRequests(&requests, time.Second) {
+		t.Fatal("finished control operation did not drain")
+	}
+}
+
+func TestExplicitDesktopCloseReclaimsAuthenticatedSession(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry := testRegistry(t)
+	server, err := Start(t.Context(), Options{Root: root, Registry: registry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	endpoint := endpointByKind(t, server.Discovery(), EndpointUnixSocket)
+	control, binding, credential := openControlSession(t, endpoint, registry.RuntimeBinding(), issueServerBootstrap(t, server))
+	defer control.Close()
+	stream := attachChannel(t, endpoint, binding, credential, desktopprotocol.ChannelStream)
+	defer stream.Close()
+	closeMessage := heartbeatEnvelope(binding, desktopprotocol.ChannelControl)
+	closeMessage.Kind = desktopprotocol.KindClose
+	if err := writeWireFrame(control, wireFrame{Envelope: closeMessage}); err != nil {
+		t.Fatal(err)
+	}
+	waitSessionReleased(t, registry, binding, credential)
+	if _, err := registry.AttachChannel(binding, credential, desktopprotocol.ChannelControl); !desktopprotocol.IsErrorCode(err, desktopprotocol.ErrorUnauthenticated) {
+		t.Fatalf("explicitly closed session unexpectedly reattached: %v", err)
+	}
+}
+
+func TestTransportSurvivesRepeatedDesktopReconnectsBeyondSessionLimit(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry := testRegistry(t)
+	server, err := Start(t.Context(), Options{Root: root, Registry: registry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	endpoint := endpointByKind(t, server.Discovery(), EndpointUnixSocket)
+	for attempt := range 32 {
+		control, binding, credential := openControlSession(t, endpoint, registry.RuntimeBinding(), issueServerBootstrap(t, server))
+		stream := attachChannel(t, endpoint, binding, credential, desktopprotocol.ChannelStream)
+		if err := stream.Close(); err != nil {
+			t.Fatalf("attempt %d close stream: %v", attempt, err)
+		}
+		if err := control.Close(); err != nil {
+			t.Fatalf("attempt %d close control: %v", attempt, err)
+		}
+		waitSessionReleased(t, registry, binding, credential)
+	}
+}
+
+func TestHandshakeCapacityRejectionIsStructuredAndCredentialFree(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry, err := desktopprotocol.NewRegistry(desktopprotocol.RegistryOptions{
+		RuntimeID:   desktopprotocol.RuntimeID("inst_0123456789abcdef0123456789abcdef"),
+		RunID:       desktopprotocol.RunID("run_0123456789abcdef"),
+		TargetID:    desktopprotocol.TargetID("target_0123456789abcdef"),
+		MaxSessions: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	server, err := Start(t.Context(), Options{Root: root, Registry: registry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	endpoint := endpointByKind(t, server.Discovery(), EndpointUnixSocket)
+	control, binding, credential := openControlSession(t, endpoint, registry.RuntimeBinding(), issueServerBootstrap(t, server))
+	defer control.Close()
+	stream := attachChannel(t, endpoint, binding, credential, desktopprotocol.ChannelStream)
+	defer stream.Close()
+
+	rejected, err := DialEndpoint(t.Context(), endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rejected.Close()
+	helloPayload, err := json.Marshal(testHello(registry.RuntimeBinding().TargetID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWireFrame(rejected, wireFrame{
+		Auth: issueServerBootstrap(t, server),
+		Envelope: desktopprotocol.Envelope{
+			Version:  desktopprotocol.Version,
+			Kind:     desktopprotocol.KindHello,
+			Channel:  desktopprotocol.ChannelControl,
+			TargetID: registry.RuntimeBinding().TargetID,
+			Payload:  helloPayload,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if network, ok := rejected.(net.Conn); ok {
+		_ = network.SetReadDeadline(time.Now().Add(time.Second))
+	}
+	response, err := readWireFrame(rejected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Envelope.Kind != desktopprotocol.KindHandshake ||
+		response.Envelope.Error == nil ||
+		response.Envelope.Error.Code != desktopprotocol.ErrorUnavailable ||
+		!response.Envelope.Error.Retryable ||
+		response.Auth != "" ||
+		response.Envelope.SessionID != "" {
+		t.Fatalf("capacity rejection was not credential-free and structured: %#v", response.Envelope)
+	}
+	_ = stream.Close()
+	_ = control.Close()
+	waitSessionReleased(t, registry, binding, credential)
+	fresh, _, _ := openControlSession(t, endpoint, registry.RuntimeBinding(), issueServerBootstrap(t, server))
+	defer fresh.Close()
+}
 
 func TestStreamDisconnectCleansSessionSubscriptions(t *testing.T) {
 	root := t.TempDir()
@@ -477,7 +661,7 @@ func TestServerPublishesPrivateDiscoveryAndIndependentChannels(t *testing.T) {
 	_ = stream.Close()
 	waitSessionChannels(t, registry, binding, credential, true, false)
 	_ = control.Close()
-	waitSessionChannels(t, registry, binding, credential, false, false)
+	waitSessionReleased(t, registry, binding, credential)
 
 	select {
 	case <-floodDone:
@@ -532,7 +716,7 @@ func TestLauncherCrashRestartKeepsRuntimeAndAllowsFreshSession(t *testing.T) {
 
 	_ = control.Close()
 	_ = stream.Close()
-	waitSessionChannels(t, registry, binding, credential, false, false)
+	waitSessionReleased(t, registry, binding, credential)
 	if got := registry.RuntimeBinding(); got != runtimeBefore {
 		t.Fatalf("launcher disconnect changed runtime binding: got=%#v want=%#v", got, runtimeBefore)
 	}
@@ -891,6 +1075,19 @@ func waitSessionChannels(t *testing.T, registry *desktopprotocol.Registry, bindi
 		t.Fatal(err)
 	}
 	t.Fatalf("channel state=%#v want control=%t stream=%t", info, control, stream)
+}
+
+func waitSessionReleased(t *testing.T, registry *desktopprotocol.Registry, binding desktopprotocol.SessionBinding, credential string) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		_, err := registry.Authenticate(binding, credential)
+		if desktopprotocol.IsErrorCode(err, desktopprotocol.ErrorUnauthenticated) && registry.SessionCount() == 0 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("Desktop session was not released after both channels closed; remaining=%d", registry.SessionCount())
 }
 
 func TestEndpointValidationRejectsPublicWSLAddress(t *testing.T) {
