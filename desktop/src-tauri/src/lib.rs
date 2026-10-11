@@ -49,6 +49,7 @@ pub fn run() {
             native::notification_preferences::desktop_notification_preferences_get,
             native::notification_preferences::desktop_notification_preferences_set,
             native::desktop_host_platform,
+            native::desktop_runtime_attachment_status,
             native::lifecycle::desktop_quit,
             native::lifecycle::desktop_show,
             native::lifecycle::desktop_hide,

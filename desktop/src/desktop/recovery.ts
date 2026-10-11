@@ -1,4 +1,4 @@
-import type { DesktopConnectionSnapshot, RuntimeTargetView } from "./native"
+import type { DesktopConnectionSnapshot, DesktopRuntimeAttachmentStatus, RuntimeTargetView } from "./native"
 import type { DesktopShellPhase } from "./runtime-shell"
 
 export type DesktopRecovery = {
@@ -13,9 +13,10 @@ export function desktopRecovery(
   phase: DesktopShellPhase,
   error: string,
   target: RuntimeTargetView | null,
-  connection: DesktopConnectionSnapshot
+  connection: DesktopConnectionSnapshot,
+  attachment?: DesktopRuntimeAttachmentStatus | null
 ): DesktopRecovery | null {
-  if (error)
+  if (error && phase !== "connected")
     return { message: error, action: "refresh", severity: "destructive" }
   if (target?.recovery === "setup_required" || target?.state === "missing") {
     return {
@@ -53,6 +54,22 @@ export function desktopRecovery(
     }
   }
   if (phase === "connected" && !target?.degraded) return null
+  if (phase === "connecting" && attachment && attachment.stage !== "idle") {
+    const stages: Record<string, string> = {
+      inspecting: "Inspecting selected runtime",
+      bootstrapping: "Bootstrapping Desktop session",
+      preparing: "Preparing runtime session",
+    }
+    const stageMessage = stages[attachment.stage]
+    if (stageMessage) {
+      const seconds = Math.floor(attachment.elapsed_ms / 15000) * 15
+      return {
+        message: `${stageMessage} (attempt ${attachment.attempt}${seconds ? `, ${seconds}s elapsed` : ""}).`,
+        action: "runtime",
+        severity: "default",
+      }
+    }
+  }
   if (target?.degraded || phase === "degraded") {
     return {
       message: target?.degraded
@@ -73,7 +90,7 @@ export function desktopRecovery(
   return {
     message: messages[phase],
     action:
-      phase === "discovering" || phase === "connecting" ? null : "refresh",
+      phase === "discovering" || phase === "connecting" ? "runtime" : "refresh",
     severity: "default",
   }
 }

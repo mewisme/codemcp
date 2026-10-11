@@ -483,16 +483,15 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
             // DataTransfer/File objects, not host-generated Tauri events.
             .disable_drag_drop_handler()
             .focused(false)
-            // Only the primary ChatGPT surface can reveal the Desktop wallpaper.
-            // Managed agents and temporary profile cleanup surfaces remain opaque.
-            .transparent(primary)
+            // All ChatGPT surfaces can receive the same Canvas material.
+            // Backing alpha stays opaque unless Canvas is explicitly enabled.
+            .transparent(true)
+            .initialization_script(APPEARANCE_BOOTSTRAP)
             .on_navigation(surface_navigation_allowed)
             .on_new_window(|_, _| NewWindowResponse::Deny)
             .on_download(|_, _| false);
             let builder = if primary {
-                builder
-                    .initialization_script(APPEARANCE_BOOTSTRAP)
-                    .initialization_script(SLASH_PROMPT_BOOTSTRAP)
+                builder.initialization_script(SLASH_PROMPT_BOOTSTRAP)
             } else {
                 builder
             };
@@ -1682,7 +1681,6 @@ impl DesktopSurfaceHost {
     }
 
     /// Update the emulated OS color preference of any owned native surface.
-    /// Managed agents use this path without Canvas or background injection.
     pub fn set_local_color_scheme(
         &self,
         runtime_id: &str,
@@ -1716,13 +1714,10 @@ impl DesktopSurfaceHost {
         canvas: bool,
         transparency: u8,
     ) -> Result<(), ProtocolError> {
-        if !matches!(theme, "light" | "dark")
-            || transparency > 100
-            || !self.is_primary_surface(runtime_id, surface_id)
-        {
+        if !matches!(theme, "light" | "dark") || transparency > 100 {
             return Err(callback_error(
                 ErrorCode::InvalidArgument,
-                "invalid primary appearance",
+                "invalid native surface appearance",
                 false,
             ));
         }
@@ -1735,7 +1730,7 @@ impl DesktopSurfaceHost {
             self.adapter
                 .set_canvas_transparent(&label, false, theme)
                 .map_err(|error| {
-                    native_callback_error("restore primary opaque background", error, true)
+                    native_callback_error("restore native opaque background", error, true)
                 })?;
         }
 
@@ -1746,12 +1741,12 @@ impl DesktopSurfaceHost {
             APPEARANCE_BOOTSTRAP, canvas, transparency
         );
         let applied = self.adapter.evaluate(&label, &script).map_err(|error| {
-            native_callback_error("apply primary Canvas background", error, true)
+            native_callback_error("apply native Canvas background", error, true)
         })?;
         if applied != "true" {
             return Err(callback_error(
                 ErrorCode::Unavailable,
-                "primary ChatGPT document is not ready for Canvas appearance",
+                "ChatGPT document is not ready for Canvas appearance",
                 true,
             ));
         }
@@ -1762,7 +1757,7 @@ impl DesktopSurfaceHost {
             self.adapter
                 .set_canvas_transparent(&label, true, theme)
                 .map_err(|error| {
-                    native_callback_error("enable primary transparent background", error, true)
+                    native_callback_error("enable native transparent background", error, true)
                 })?;
         }
         Ok(())
@@ -1778,8 +1773,7 @@ impl DesktopSurfaceHost {
         offset_x: f64,
         offset_y: f64,
     ) -> Result<(), ProtocolError> {
-        if !self.is_primary_surface(runtime_id, surface_id)
-            || (!image.is_empty() && !valid_canvas_wallpaper(image))
+        if (!image.is_empty() && !valid_canvas_wallpaper(image))
             || ![width, height, offset_x, offset_y]
                 .iter()
                 .all(|value| value.is_finite())
@@ -1790,7 +1784,7 @@ impl DesktopSurfaceHost {
         {
             return Err(callback_error(
                 ErrorCode::InvalidArgument,
-                "invalid primary Canvas wallpaper",
+                "invalid native Canvas wallpaper",
                 false,
             ));
         }
@@ -1802,22 +1796,22 @@ impl DesktopSurfaceHost {
             "(() => {{ if (location.origin !== 'https://chatgpt.com') return false; if (!window.__codemcpCanvasWallpaper) {{ {} }} return window.__codemcpCanvasWallpaper?.({}, {}, {}, {}, {}); }})()",
             APPEARANCE_BOOTSTRAP, image_json, width, height, offset_x, offset_y
         );
-        let result = self.adapter.evaluate(&label, &script).map_err(|error| {
-            native_callback_error("apply primary Canvas wallpaper", error, true)
-        })?;
+        let result = self
+            .adapter
+            .evaluate(&label, &script)
+            .map_err(|error| native_callback_error("apply native Canvas wallpaper", error, true))?;
         if result != "true" {
             return Err(callback_error(
                 ErrorCode::Unavailable,
-                "primary ChatGPT document is not ready for Canvas wallpaper",
+                "ChatGPT document is not ready for Canvas wallpaper",
                 true,
             ));
         }
         Ok(())
     }
 
-    /// Apply a limited visual companion to the primary ChatGPT surface.
-    /// Only allowlisted identifiers reach the initialization script; never
-    /// evaluate user-supplied JS, transfer Desktop pixels or affect agents.
+    /// Apply an allowlisted visual companion to any owned ChatGPT surface.
+    /// Never evaluate user-supplied JS or transfer Desktop pixels.
     pub fn set_local_canvas_effect(
         &self,
         runtime_id: &str,
@@ -1825,15 +1819,13 @@ impl DesktopSurfaceHost {
         effect: &str,
         animate: bool,
     ) -> Result<(), ProtocolError> {
-        if !self.is_primary_surface(runtime_id, surface_id)
-            || !matches!(
-                effect,
-                "none" | "grid" | "ripple" | "clouds" | "glitch" | "vhs"
-            )
-        {
+        if !matches!(
+            effect,
+            "none" | "grid" | "ripple" | "clouds" | "glitch" | "vhs"
+        ) {
             return Err(callback_error(
                 ErrorCode::InvalidArgument,
-                "invalid primary Canvas effect",
+                "invalid native Canvas effect",
                 false,
             ));
         }
@@ -1847,11 +1839,11 @@ impl DesktopSurfaceHost {
         let applied = self
             .adapter
             .evaluate(&label, &script)
-            .map_err(|error| native_callback_error("apply primary Canvas effect", error, true))?;
+            .map_err(|error| native_callback_error("apply native Canvas effect", error, true))?;
         if applied != "true" {
             return Err(callback_error(
                 ErrorCode::Unavailable,
-                "primary ChatGPT document is not ready for Canvas effect",
+                "ChatGPT document is not ready for Canvas effect",
                 true,
             ));
         }
@@ -3134,7 +3126,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn appearance_emulates_media_for_primary_only_and_requires_canvas_acknowledgment() {
+    async fn appearance_emulates_media_for_primary_and_agents_and_requires_canvas_acknowledgment() {
         let adapter = FakeAdapter::supported();
         let host = DesktopSurfaceHost::new(
             adapter.clone(),
@@ -3204,9 +3196,20 @@ mod tests {
                 (label, false, "light".to_owned())
             ]
         );
-        assert!(host
-            .set_local_appearance(RUNTIME_A, managed_id, "dark", true, 75)
-            .is_err());
+        host.set_local_appearance(RUNTIME_A, managed_id, "dark", true, 75)
+            .unwrap();
+        let state = adapter.state.lock().unwrap();
+        assert!(state.canvas_backdrops.contains(&(
+            surface_label(RUNTIME_A, managed_id).unwrap(),
+            true,
+            "dark".to_owned()
+        )));
+        assert!(state
+            .evaluated_scripts
+            .last()
+            .unwrap()
+            .contains("window.__codemcpCanvas"));
+        drop(state);
         assert!(host
             .set_local_appearance(RUNTIME_A, SURFACE, "system", false, 25)
             .is_err());
@@ -3223,11 +3226,11 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::Unavailable);
         assert!(error.retryable);
-        assert_eq!(adapter.state.lock().unwrap().canvas_backdrops.len(), 3);
+        assert_eq!(adapter.state.lock().unwrap().canvas_backdrops.len(), 4);
     }
 
     #[tokio::test]
-    async fn managed_agents_inherit_color_scheme_without_canvas_or_wallpaper() {
+    async fn managed_agents_inherit_color_scheme_and_accept_canvas() {
         let adapter = FakeAdapter::supported();
         let host = DesktopSurfaceHost::new(
             adapter.clone(),
@@ -3300,9 +3303,9 @@ mod tests {
         assert!(state.evaluated_scripts.is_empty());
         drop(state);
 
-        assert!(host
-            .set_local_appearance(RUNTIME_A, first_agent, "dark", false, 0)
-            .is_err());
+        adapter.state.lock().unwrap().evaluation_result = "true".to_owned();
+        host.set_local_appearance(RUNTIME_A, first_agent, "dark", false, 0)
+            .unwrap();
         assert!(host
             .set_local_color_scheme(RUNTIME_A, first_agent, "system")
             .is_err());
@@ -3318,7 +3321,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn canvas_effect_companion_is_primary_only_and_allowlisted() {
+    async fn canvas_effect_companion_supports_agents_and_remains_allowlisted() {
         let adapter = FakeAdapter::supported();
         let host = DesktopSurfaceHost::new(
             adapter.clone(),
@@ -3359,9 +3362,16 @@ mod tests {
         assert!(state.evaluated_scripts[1].contains("\"none\", false"));
         drop(state);
 
-        assert!(host
-            .set_local_canvas_effect(RUNTIME_A, managed_id, "grid", true)
-            .is_err());
+        host.set_local_canvas_effect(RUNTIME_A, managed_id, "grid", true)
+            .unwrap();
+        assert!(adapter
+            .state
+            .lock()
+            .unwrap()
+            .evaluated_scripts
+            .last()
+            .unwrap()
+            .contains("window.__codemcpCanvasEffect"));
         assert!(host
             .set_local_canvas_effect(RUNTIME_B, SURFACE, "grid", true)
             .is_err());
@@ -3380,7 +3390,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn wallpaper_is_applied_only_to_primary_and_validates_geometry() {
+    async fn wallpaper_is_applied_to_primary_and_agents_and_validates_geometry() {
         let adapter = FakeAdapter::supported();
         let host = DesktopSurfaceHost::new(
             adapter.clone(),
@@ -3397,6 +3407,19 @@ mod tests {
             )
             .await
             .unwrap();
+        let managed_id = "surface_bbbbbbbbbbbbbbbb";
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": managed_id,
+                    "owner": "managed_agent",
+                    "agent_id": "agent_bbbbbbbbbbbbbbbb",
+                    "workspace_id": "ws_test"
+                })),
+            )
+            .await
+            .unwrap();
         adapter.state.lock().unwrap().evaluation_result = "true".to_owned();
         let wallpaper = "data:image/webp;base64,AAAA";
         host.set_local_canvas_wallpaper(
@@ -3409,6 +3432,18 @@ mod tests {
         assert!(script.contains("data:image/webp;base64,AAAA"));
         assert!(script.contains("-200"));
         drop(state);
+        host.set_local_canvas_wallpaper(
+            RUNTIME_A, managed_id, wallpaper, 1920.0, 1080.0, 300.0, 120.0,
+        )
+        .unwrap();
+        assert!(adapter
+            .state
+            .lock()
+            .unwrap()
+            .evaluated_scripts
+            .last()
+            .unwrap()
+            .contains("window.__codemcpCanvasWallpaper"));
         assert!(host
             .set_local_canvas_wallpaper(RUNTIME_B, SURFACE, wallpaper, 1920.0, 1080.0, 0.0, 0.0)
             .is_err());

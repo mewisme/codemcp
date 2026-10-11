@@ -92,6 +92,19 @@ export interface DesktopConnectionSnapshot {
   reason?: DesktopConnectionReason
 }
 
+/** Native-only attach progress; never contains endpoint or session credentials. */
+export interface DesktopRuntimeAttachmentStatus {
+  stage: "idle" | "inspecting" | "bootstrapping" | "preparing" | "connected" | "failed"
+  target_id?: string
+  elapsed_ms: number
+  attempt: number
+  error?: string
+}
+
+export function readDesktopAttachmentStatus() {
+  return invoke<DesktopRuntimeAttachmentStatus>("desktop_runtime_attachment_status")
+}
+
 export type RuntimeTargetKind = "native_windows" | "native_unix" | "wsl"
 
 export type RuntimeTargetState =

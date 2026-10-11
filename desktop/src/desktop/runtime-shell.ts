@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import type { DesktopSetupClient } from "./setup/client"
 import {
+  readDesktopAttachmentStatus,
   readDesktopConnectionState,
+  type DesktopRuntimeAttachmentStatus,
   type DesktopConnectionPhase,
   type RuntimeTargetsSnapshot,
 } from "./native"
@@ -15,6 +17,7 @@ export type DesktopShellPhase =
   | "degraded"
   | "reconnecting"
 
+const SWITCH_TIMEOUT_MS = 20_000
 const INVENTORY_RECONCILE_MS = 10_000
 
 export function useDesktopRuntimeShell(client: DesktopSetupClient) {
@@ -22,13 +25,39 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
   const [discovering, setDiscovering] = useState(true)
   const [switching, setSwitching] = useState(false)
   const [error, setError] = useState("")
+  const [attachment, setAttachment] = useState<DesktopRuntimeAttachmentStatus | null>(null)
   const refreshing = useRef(false)
+  const switchingPending = useRef(false)
+  const [switchTimedOut, setSwitchTimedOut] = useState(false)
+  const switchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const beginSwitch = useCallback(() => {
+    if (switchingPending.current) return false
+    switchingPending.current = true
+    setSwitchTimedOut(false)
+    setSwitching(true)
+    switchTimer.current = setTimeout(() => {
+      setSwitchTimedOut(true)
+      setSwitching(false)
+      setError("Runtime activation is taking too long. Check the native connection state or retry after it finishes.")
+    }, SWITCH_TIMEOUT_MS)
+    return true
+  }, [])
+  const endSwitch = useCallback(() => {
+    switchingPending.current = false
+    if (switchTimer.current) clearTimeout(switchTimer.current)
+    switchTimer.current = null
+    setSwitchTimedOut(false)
+    setSwitching(false)
+  }, [])
+  useEffect(() => () => {
+    if (switchTimer.current) clearTimeout(switchTimer.current)
+  }, [])
 
   const refresh = useCallback(
     async (reconnect = true) => {
       // Native WSL inspection can take much longer than a UI tick. Do not
       // queue overlapping discovery/attachment attempts against the host.
-      if (refreshing.current) return null
+      if (refreshing.current || switchingPending.current) return null
       refreshing.current = true
       setError("")
       try {
@@ -47,7 +76,7 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
           selected?.state === "ready" &&
           next.connection.phase !== "connected"
         ) {
-          setSwitching(true)
+          if (!beginSwitch()) return next
           try {
             const result = await client.activateTarget(selected.target_id)
             const updated = await client.targets()
@@ -59,19 +88,22 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
             })
             return updated
           } finally {
-            setSwitching(false)
+            endSwitch()
           }
         }
         return next
       } catch (value) {
-        setError(errorText(value))
+        const message = errorText(value)
+        // Native startup owns the ongoing single-flight attach. Its
+        // attachment-status IPC reports progress; this is not an error.
+        setError(message.includes("attachment is already in progress") ? "" : message)
         return null
       } finally {
         setDiscovering(false)
         refreshing.current = false
       }
     },
-    [client]
+    [client, beginSwitch, endSwitch]
   )
 
   useEffect(() => {
@@ -127,9 +159,10 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
     const interval = window.setInterval(() => {
       if (pending || closed) return
       pending = true
-      void readDesktopConnectionState()
-        .then((connection) => {
+      void Promise.all([readDesktopConnectionState(), readDesktopAttachmentStatus()])
+        .then(([connection, progress]) => {
           if (closed) return
+          setAttachment(progress)
           setSnapshot((current) => {
             if (
               !current ||
@@ -162,13 +195,13 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
 
   const selectTarget = useCallback(
     async (targetId: string) => {
-      if (!snapshot || !targetId) return false
+      if (!snapshot || !targetId || switchingPending.current) return false
       if (
         snapshot.active_target_id === targetId &&
         snapshot.connection.phase === "connected"
       )
         return true
-      setSwitching(true)
+      if (!beginSwitch()) return false
       setError("")
       try {
         const result = await client.activateTarget(targetId)
@@ -184,10 +217,10 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
         setError(errorText(value))
         return false
       } finally {
-        setSwitching(false)
+        endSwitch()
       }
     },
-    [client, snapshot]
+    [client, snapshot, beginSwitch, endSwitch]
   )
 
   const activeTarget =
@@ -195,13 +228,31 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
       (target) => target.target_id === snapshot.active_target_id
     ) ?? null
 
+  const nativePhase = resolveDesktopShellPhase(snapshot, discovering, switching)
+  const selectedId = snapshot?.active_target_id ?? snapshot?.selected?.target_id
+  const relevantAttachment = !!attachment?.target_id && attachment.target_id === selectedId
+  const attaching = relevantAttachment &&
+    (attachment.stage === "inspecting" ||
+      attachment.stage === "bootstrapping" ||
+      attachment.stage === "preparing")
+  const phase = nativePhase === "connected" || nativePhase === "degraded"
+    ? nativePhase
+    : attaching ? "connecting" as const
+    : relevantAttachment && attachment.stage === "failed"
+      ? "disconnected" as const
+      : nativePhase
+
   return {
     snapshot,
     targets: snapshot?.targets ?? [],
     selectedTargetId,
     activeTarget,
-    phase: resolveDesktopShellPhase(snapshot, discovering, switching),
-    error,
+    phase,
+    error: phase !== "connected" && relevantAttachment && attachment.stage === "failed"
+      ? (attachment.error || "Desktop runtime attachment failed")
+      : error,
+    attachment,
+    switchTimedOut,
     refresh,
     selectTarget,
   }
@@ -212,18 +263,12 @@ export function resolveDesktopShellPhase(
   discovering: boolean,
   switching: boolean
 ): DesktopShellPhase {
-  if (snapshot && runtimeInventoryNeedsSync(snapshot)) return "connecting"
+  if (!snapshot) return discovering ? "discovering" : "disconnected"
+  if (runtimeInventoryNeedsSync(snapshot)) return "connecting"
+  if (snapshot.connection.phase === "degraded" || snapshot.targets.find((target) => target.target_id === snapshot.active_target_id)?.degraded) return "degraded"
+  if (snapshot.connection.phase === "connected" || snapshot.connection.phase === "reconnecting") return connectionPhase(snapshot.connection.phase)
   if (switching) return "connecting"
   if (discovering) return "discovering"
-  if (!snapshot) return "disconnected"
-  if (
-    snapshot.connection.phase === "degraded" ||
-    snapshot.targets.find(
-      (target) => target.target_id === snapshot.active_target_id
-    )?.degraded
-  ) {
-    return "degraded"
-  }
   return connectionPhase(snapshot.connection.phase)
 }
 

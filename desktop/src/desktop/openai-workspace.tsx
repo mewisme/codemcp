@@ -9,6 +9,7 @@ import {
   MIN_OPENAI_PRIMARY_PERCENT,
 } from "./openai-panel-layout"
 import { useDesktopCanvasWallpaper } from "./presentation/native-wallpaper"
+import { useManagedAgentSurfacePresentation } from "./openai-managed-surface-presentation"
 import {
   resolveWebViewCanvasEffect,
   shouldSyncCanvasToWebView,
@@ -70,7 +71,6 @@ import {
   setDesktopSurfaceBounds,
   reconcileDesktopSurfaceBounds,
   setDesktopSurfaceAppearance,
-  setDesktopSurfaceColorScheme,
   setDesktopSurfaceCanvasWallpaper,
   setDesktopSurfaceCanvasEffect,
   setDesktopSurfaceSlashPrompts,
@@ -459,9 +459,6 @@ function TargetOpenAIWorkspace({
   // Serialize updates and discard queued snapshots after a newer change.
   const appearanceSequence = useRef<Promise<void>>(Promise.resolve())
   const appearanceGeneration = useRef(0)
-  // Independent chains keep theme changes ordered per agent, without
-  // blocking primary Canvas updates or native wallpaper transfers.
-  const agentThemeSequences = useRef(new Map<string, Promise<void>>())
   const tabIncarnationRef = useRef("")
   const loginInFlight = useRef(false)
   const autoRestore = useRef({ incarnation: "", attempts: 0, lastAttemptAt: 0 })
@@ -858,8 +855,8 @@ function TargetOpenAIWorkspace({
     targetId,
   ])
 
-  // All acquired agent surfaces receive theme updates, including tabs that
-  // are hidden, collapsed, or not currently selected in the fanout.
+  // Apply the same Canvas and OS appearance to all acquired agent surfaces,
+  // even when an agent tab is collapsed or not currently selected.
   const agentSurfaceKey = Array.from(
     new Set(
       (data?.surfaces ?? [])
@@ -872,50 +869,18 @@ function TargetOpenAIWorkspace({
   )
     .sort()
     .join("|")
-  useEffect(() => {
-    if (!connected || !agentSurfaceKey) return
-    const resolved =
-      theme === "system" ? (systemDark ? "dark" : "light") : theme
-    let disposed = false
-
-    for (const surfaceId of agentSurfaceKey.split("|")) {
-      const preceding =
-        agentThemeSequences.current.get(surfaceId) ?? Promise.resolve()
-      const job = preceding
-        .catch(() => undefined)
-        .then(async () => {
-          for (let attempt = 0; attempt <= 12; attempt++) {
-            if (disposed) return
-            try {
-              await setDesktopSurfaceColorScheme(surfaceId, resolved)
-              return
-            } catch {
-              if (attempt === 12) return
-              await new Promise<void>((resolve) =>
-                window.setTimeout(resolve, 1000)
-              )
-            }
-          }
-        })
-      agentThemeSequences.current.set(surfaceId, job)
-      void job.finally(() => {
-        if (agentThemeSequences.current.get(surfaceId) === job) {
-          agentThemeSequences.current.delete(surfaceId)
-        }
-      })
-    }
-
-    return () => {
-      disposed = true
-    }
-  }, [
+  const webviewEffect = resolveWebViewCanvasEffect(preferences, effectiveEffect)
+  useManagedAgentSurfacePresentation({
     connected,
-    agentSurfaceKey,
-    theme,
-    systemDark,
-    data?.connection_generation,
-    data?.run_id,
-  ])
+    surfaceIdsKey: agentSurfaceKey,
+    theme: theme === "system" ? (systemDark ? "dark" : "light") : theme,
+    canvas: syncCanvas,
+    transparency: preferences.surfaceTransparency,
+    effect: webviewEffect,
+    animate: canvasEffectActive,
+    wallpaper: canvasWallpaper,
+    incarnation: `${targetId}/${data?.connection_generation}/${data?.run_id}`,
+  })
   useEffect(() => {
     const generation = ++appearanceGeneration.current
     if (!connected || !primaryId) return
@@ -961,7 +926,6 @@ function TargetOpenAIWorkspace({
     data?.connection_generation,
     data?.run_id,
   ])
-  const webviewEffect = resolveWebViewCanvasEffect(preferences, effectiveEffect)
   const effectStatusKey = `${primaryId ?? ""}:${webviewEffect}:${canvasEffectActive}`
   const currentEffectStatus =
     effectStatus.key === effectStatusKey ? effectStatus.status : "pending"
@@ -1280,6 +1244,35 @@ function TargetOpenAIWorkspace({
       className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
     >
       <DesktopPageHeaderActions>
+        {connected && verifiedSurfaceReady && (
+          <Badge variant="secondary" className="shrink-0 gap-1.5">
+            <CircleCheck data-icon="inline-start" className="text-success" />
+            <span className="hidden sm:inline">Connected</span>
+          </Badge>
+        )}
+        {connected &&
+          chatGPTStatus?.desktop_host_available &&
+          chatGPTStatus.enabled &&
+          !chatGPTStatus.desktop_primary_attached &&
+          !primaryId && (
+            <Button
+              size="sm"
+              variant={
+                chatGPTStatus.desktop_profile_ready ? "outline" : "default"
+              }
+              disabled={signingIn}
+              onClick={() => void login()}
+            >
+              {signingIn ? <RefreshCw className="animate-spin" /> : <LogIn />}
+              {signingIn
+                ? chatGPTStatus.desktop_profile_ready
+                  ? "Restoring ChatGPT session"
+                  : "Checking ChatGPT sign-in"
+                : chatGPTStatus.desktop_profile_ready
+                  ? "Reopen ChatGPT"
+                  : "Sign in to ChatGPT"}
+            </Button>
+          )}
         {connected && (
           <DropdownMenu
             open={promptScopeMenuOpen && menuPresentationReady}
@@ -1338,48 +1331,6 @@ function TargetOpenAIWorkspace({
               </div>
             </DropdownMenuContent>
           </DropdownMenu>
-        )}
-        {connected &&
-          chatGPTStatus?.desktop_host_available &&
-          chatGPTStatus.enabled &&
-          !chatGPTStatus.desktop_primary_attached &&
-          !primaryId && (
-            <Button
-              size="sm"
-              variant={
-                chatGPTStatus.desktop_profile_ready ? "outline" : "default"
-              }
-              disabled={signingIn}
-              onClick={() => void login()}
-            >
-              {signingIn ? <RefreshCw className="animate-spin" /> : <LogIn />}
-              {signingIn
-                ? chatGPTStatus.desktop_profile_ready
-                  ? "Restoring ChatGPT session"
-                  : "Checking ChatGPT sign-in"
-                : chatGPTStatus.desktop_profile_ready
-                  ? "Reopen ChatGPT"
-                  : "Sign in to ChatGPT"}
-            </Button>
-          )}
-        {connected && verifiedSurfaceReady && (
-          <Badge variant="secondary" className="shrink-0 gap-1.5">
-            <CircleCheck data-icon="inline-start" className="text-success" />
-            <span className="hidden sm:inline">Connected</span>
-          </Badge>
-        )}
-        {connected && primaryId && (
-          <Button
-            size="sm"
-            variant="outline"
-            aria-label="Show primary WebView"
-            title="Show primary WebView without signing in again"
-            disabled={obscured || resizePhase !== "idle"}
-            onClick={() => setPrimaryRevealNonce((value) => value + 1)}
-          >
-            <Eye />
-            <span className="hidden lg:inline">WebView</span>
-          </Button>
         )}
         <Button
           variant="outline"
@@ -1490,6 +1441,10 @@ function TargetOpenAIWorkspace({
                 {collapsed ? <PanelRightOpen /> : <PanelRightClose />}
                 {collapsed ? "Expand agents" : "Collapse agents"}
               </DropdownMenuItem>
+              {connected && primaryId && (<DropdownMenuItem disabled={obscured || resizePhase !== "idle"} onSelect={() => setPrimaryRevealNonce((value) => value + 1)}>
+                <Eye />
+                Reveal primary WebView
+              </DropdownMenuItem>)}
             </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>

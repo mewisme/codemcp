@@ -76,6 +76,13 @@ pub fn desktop_connection_state(state: State<'_, NativeState>) -> ConnectionSnap
 }
 
 #[tauri::command]
+pub fn desktop_runtime_attachment_status(
+    state: State<'_, NativeState>,
+) -> runtime::RuntimeAttachmentStatus {
+    state.runtime_targets().attachment_status()
+}
+
+#[tauri::command]
 pub async fn desktop_runtime_targets(
     state: State<'_, NativeState>,
 ) -> Result<RuntimeTargetsSnapshot, String> {

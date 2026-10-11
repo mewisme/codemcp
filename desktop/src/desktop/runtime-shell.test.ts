@@ -22,8 +22,8 @@ describe("Desktop runtime shell", () => {
     const connected = snapshot("connected")
 
     expect(resolveDesktopShellPhase(null, true, false)).toBe("discovering")
-    expect(resolveDesktopShellPhase(connected, true, true)).toBe("connecting")
-    expect(resolveDesktopShellPhase(connected, false, true)).toBe("connecting")
+    expect(resolveDesktopShellPhase(connected, true, true)).toBe("connected")
+    expect(resolveDesktopShellPhase(connected, false, true)).toBe("connected")
     expect(resolveDesktopShellPhase(null, false, false)).toBe("disconnected")
     expect(resolveDesktopShellPhase(connected, false, false)).toBe("connected")
     expect(

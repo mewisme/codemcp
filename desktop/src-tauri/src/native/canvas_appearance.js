@@ -1,4 +1,4 @@
-// Runs at document start in the primary WebView only. The Desktop shell
+// Runs at document start in primary and managed-agent WebViews. The Desktop
 // controls the theme using WebView2 media emulation; this script never changes
 // ChatGPT's theme, DOM classes, or account preferences.
 ;(() => {

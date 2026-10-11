@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react"
 import { toast } from "sonner"
 
-import type { DesktopConnectionSnapshot, RuntimeTargetView } from "./native"
+import type { DesktopConnectionSnapshot, DesktopRuntimeAttachmentStatus, RuntimeTargetView } from "./native"
 import { desktopRecovery } from "./recovery"
 import type { DesktopRoutePath } from "./layout-state"
 import type { DesktopShellPhase } from "./runtime-shell"
@@ -14,6 +14,7 @@ export function DesktopRuntimeToast({
   error,
   target,
   connection,
+  attachment,
   onRefresh,
   onNavigate,
 }: {
@@ -21,10 +22,11 @@ export function DesktopRuntimeToast({
   error: string
   target: RuntimeTargetView | null
   connection: DesktopConnectionSnapshot
+  attachment?: DesktopRuntimeAttachmentStatus | null
   onRefresh: () => void
   onNavigate: (path: DesktopRoutePath) => void
 }) {
-  const recovery = desktopRecovery(phase, error, target, connection)
+  const recovery = desktopRecovery(phase, error, target, connection, attachment)
   const callbacks = useRef({ onRefresh, onNavigate })
   useEffect(() => {
     callbacks.current = { onRefresh, onNavigate }

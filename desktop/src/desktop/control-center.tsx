@@ -556,6 +556,7 @@ function DesktopControlCenterShell({
                   ) ?? null
                 }
                 connection={operatorConnection}
+                attachment={runtime.attachment}
                 onRefresh={() => void runtime.refresh()}
                 onNavigate={go}
               />

@@ -63,4 +63,20 @@ describe("Desktop recovery presentations", () => {
       })?.action
     ).toBe("refresh")
   })
+
+  it("shows bounded native attachment stages and a recovery action", () => {
+    const bootstrapping = desktopRecovery(
+      "connecting",
+      "",
+      target,
+      { ...connection, phase: "disconnected", control_connected: false, stream_connected: false },
+      { stage: "bootstrapping", target_id: target.target_id, elapsed_ms: 31000, attempt: 2 }
+    )
+    expect(bootstrapping?.message).toContain("Bootstrapping Desktop session")
+    expect(bootstrapping?.message).toContain("attempt 2")
+    expect(bootstrapping?.action).toBe("runtime")
+    expect(
+      desktopRecovery("disconnected", "Desktop runtime attachment timed out during preparing", target, connection)?.message
+    ).toContain("timed out")
+  })
 })

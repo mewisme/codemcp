@@ -37,6 +37,33 @@ const DEFAULT_ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
 const WSL_DEV_ATTACH_TIMEOUT: Duration = Duration::from_secs(195);
 const MAX_WSL_DISTRIBUTIONS: usize = 128;
 
+// Build the development CLI at most once per source revision, not on every
+// inspect/bootstrap. A source-scoped cache and flock protect concurrent
+// Desktop inventory and attachment requests from racing Go compilation.
+// The source directory and CLI arguments are always positional parameters.
+const WSL_DEV_CACHED_COMMAND: &str = r#"
+PATH="$HOME/go/bin:/usr/local/go/bin:$PATH"; export PATH
+source_dir="$1"; shift
+cd "$source_dir" || exit 1
+umask 077
+hash=$(printf %s "$source_dir" | sha256sum) || exit 1
+hash=${hash%% *}
+cache_dir="$HOME/.cache/codemcp/desktop-dev/$hash"
+mkdir -p "$cache_dir" || exit 1
+exec 9>"$cache_dir/.lock" || exit 1
+flock -x 9 || exit 1
+binary="$cache_dir/codemcp"
+if [ ! -x "$binary" ] || find "$source_dir" \( -name .git -o -name node_modules -o -name target -o -name dist -o -name .cm \) -prune -o -type f \( -name '*.go' -o -name go.mod -o -name go.sum -o -name go.work -o -name go.work.sum \) -newer "$binary" -print -quit | grep -q .; then
+  tmp="$cache_dir/codemcp-$$"
+  trap 'rm -f "$tmp"' EXIT
+  go build -o "$tmp" . || exit 1
+  mv -f "$tmp" "$binary" || exit 1
+  trap - EXIT
+fi
+flock -u 9
+exec "$binary" "$@"
+"#;
+
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HostPlatform {
@@ -361,7 +388,7 @@ impl CommandRuntimeLauncher {
                     // Use a fixed shell program and argv-positioned source
                     // path. Never interpolate developer paths into shell code.
                     command_args.extend([
-                        "PATH=\"$HOME/go/bin:/usr/local/go/bin:$PATH\"; export PATH; cd \"$1\" || exit 1; shift; exec go run . \"$@\"".to_owned(),
+                        WSL_DEV_CACHED_COMMAND.to_owned(),
                         "codemcp-dev".to_owned(),
                         dev.source_dir.clone(),
                     ]);
@@ -931,6 +958,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn wsl_development_reuses_a_source_scoped_compiled_cli() {
+        let runner = Arc::new(RecordingRunner::default());
+        let launcher = CommandRuntimeLauncher {
+            runner: runner.clone(),
+            platform: HostPlatform::Windows,
+            native_runtime_program: "cm.exe".to_owned(),
+            wsl_program: "wsl.exe".to_owned(),
+            wsl_runtime_program: "cm".to_owned(),
+            wsl_dev: Some(WslDevRuntime {
+                distribution: "Ubuntu-24.04".to_owned(),
+                source_dir: "/home/example/codemcp".to_owned(),
+            }),
+        };
+        let locator = RuntimeTargetLocator::wsl("Ubuntu-24.04");
+        launcher
+            .run_desktop(&locator, &["_desktop", "inspect"], INSPECT_TIMEOUT)
+            .await
+            .unwrap();
+        launcher
+            .run_desktop(&locator, &["_desktop", "bootstrap"], BOOTSTRAP_TIMEOUT)
+            .await
+            .unwrap();
+
+        let calls = runner.0.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        for (program, args) in calls.iter() {
+            assert_eq!(program, "wsl.exe");
+            assert!(args.iter().any(|arg| arg.contains("flock -x 9")));
+            assert!(args.iter().any(|arg| arg.contains("go build -o")));
+            assert!(!args.iter().any(|arg| arg.contains("go run .")));
+            assert_eq!(args[7], "/home/example/codemcp");
+        }
+        assert_eq!(calls[0].1.last().map(String::as_str), Some("inspect"));
+        assert_eq!(calls[1].1.last().map(String::as_str), Some("bootstrap"));
+    }
+
+    #[tokio::test]
     async fn wsl_runtime_resolution_preserves_argument_boundaries() {
         let runner = Arc::new(RecordingRunner::default());
         let launcher = CommandRuntimeLauncher {
@@ -964,7 +1028,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dev_mode_uses_go_run_from_exact_source_directory_without_release_binary() {
+    async fn dev_mode_uses_cached_binary_from_exact_source_directory_without_release_binary() {
         let runner = Arc::new(RecordingRunner::default());
         let launcher = CommandRuntimeLauncher {
             runner: runner.clone(),
@@ -1000,7 +1064,9 @@ mod tests {
             &dev_args[..5],
             &["--distribution", "Ubuntu-24.04", "--exec", "/bin/sh", "-lc"]
         );
-        assert!(dev_args[5].contains("exec go run . \"$@\""));
+        assert!(dev_args[5].contains("go build -o"));
+        assert!(dev_args[5].contains("flock -x 9"));
+        assert!(dev_args[5].contains("exec \"$binary\" \"$@\""));
         assert_eq!(
             &dev_args[6..],
             &[

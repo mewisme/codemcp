@@ -304,10 +304,9 @@ export function DesktopAppearancePage() {
                       />
                       <FieldDescription>
                         Theme always follows CodeMCP on primary and subagent
-                        WebViews. When enabled, Canvas also mirrors wallpaper,
+                        WebViews. When enabled, Canvas mirrors wallpaper,
                         transparent surfaces, and supported visual effects to
-                        the primary ChatGPT WebView. Managed agents never
-                        receive Canvas.
+                        both primary and managed-agent ChatGPT WebViews.
                       </FieldDescription>
                       {canvas && preferences.syncCanvasToWebView && (
                         <FieldDescription>

@@ -2,11 +2,12 @@ use std::{
     collections::HashMap,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc,
+        Arc, Mutex as StdMutex,
     },
     time::Duration,
 };
 
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 use tauri::AppHandle;
 use tokio::{
@@ -42,6 +43,8 @@ const START_READY_TIMEOUT: Duration = Duration::from_secs(20);
 const TARGET_RETRY_INTERVAL: Duration = Duration::from_millis(250);
 const STUCK_RECONNECT_ATTEMPTS: u32 = 12;
 const SESSION_RECOVERY_COOLDOWN: Duration = Duration::from_secs(60);
+const STUCK_CONNECTING_TIMEOUT: Duration = Duration::from_secs(120);
+const FAILED_ATTACH_COOLDOWN: Duration = Duration::from_secs(15);
 // Share recent inventory reads across shell initialization and tray refresh.
 // The selected target is still inspected directly before every attachment.
 const DISCOVERY_CACHE_TTL: Duration = Duration::from_secs(15);
@@ -51,6 +54,7 @@ struct PublishableConnectionObserver {
     global: ConnectionStateStore,
     published: AtomicBool,
     was_connected: AtomicBool,
+    phase_started: StdMutex<(ConnectionPhase, Instant)>,
     surface_host: Option<Arc<DesktopSurfaceHost>>,
     runtime_id: Option<String>,
     openai: Option<OpenaiReadModel>,
@@ -64,6 +68,7 @@ impl PublishableConnectionObserver {
             global,
             published: AtomicBool::new(false),
             was_connected: AtomicBool::new(false),
+            phase_started: StdMutex::new((ConnectionPhase::Disconnected, Instant::now())),
             surface_host: None,
             runtime_id: None,
             openai: None,
@@ -81,6 +86,7 @@ impl PublishableConnectionObserver {
             global,
             published: AtomicBool::new(false),
             was_connected: AtomicBool::new(false),
+            phase_started: StdMutex::new((ConnectionPhase::Disconnected, Instant::now())),
             surface_host: Some(surface_host),
             runtime_id: Some(runtime_id),
             openai: Some(openai),
@@ -89,6 +95,13 @@ impl PublishableConnectionObserver {
 
     fn snapshot(&self) -> ConnectionSnapshot {
         self.local.snapshot()
+    }
+
+    fn phase_elapsed(&self) -> Duration {
+        self.phase_started
+            .lock()
+            .map(|phase| phase.1.elapsed())
+            .unwrap_or_default()
     }
 
     fn activate(&self) {
@@ -103,6 +116,11 @@ impl PublishableConnectionObserver {
 
 impl ConnectionObserver for PublishableConnectionObserver {
     fn update(&self, snapshot: ConnectionSnapshot) {
+        if let Ok(mut phase) = self.phase_started.lock() {
+            if phase.0 != snapshot.phase {
+                *phase = (snapshot.phase, Instant::now());
+            }
+        }
         let connected = snapshot.phase == ConnectionPhase::Connected;
         let was_connected = self.was_connected.swap(connected, Ordering::SeqCst);
         if was_connected && !connected {
@@ -116,6 +134,35 @@ impl ConnectionObserver for PublishableConnectionObserver {
         self.local.replace(snapshot.clone());
         if self.published.load(Ordering::SeqCst) {
             self.global.replace(snapshot);
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RuntimeAttachmentStatus {
+    pub stage: &'static str,
+    pub target_id: Option<String>,
+    pub elapsed_ms: u64,
+    pub attempt: u32,
+    pub error: Option<String>,
+}
+
+struct AttachmentProgress {
+    stage: &'static str,
+    target_id: Option<String>,
+    started: Instant,
+    attempt: u32,
+    error: Option<String>,
+}
+
+impl Default for AttachmentProgress {
+    fn default() -> Self {
+        Self {
+            stage: "idle",
+            target_id: None,
+            started: Instant::now(),
+            attempt: 0,
+            error: None,
         }
     }
 }
@@ -152,7 +199,12 @@ pub struct RuntimeTargetManager {
     catalog: RwLock<HashMap<String, (RuntimeTargetLocator, RuntimeTarget)>>,
     discovery: Mutex<Option<(Instant, Result<RuntimeDiscovery, String>)>>,
     active: Mutex<Option<ActiveRuntime>>,
+    // Full candidate attachment is single-flight, but does not own the
+    // cutover lock while it waits on WSL compilation, TCP or Go IPC.
+    attach_lock: Mutex<()>,
     switch_lock: Mutex<()>,
+    attachment: StdMutex<AttachmentProgress>,
+    last_attach_failure: StdMutex<Option<Instant>>,
     last_session_recovery: Mutex<Option<Instant>>,
     workspace_selection: RwLock<Option<String>>,
     switch_generation: AtomicU64,
@@ -169,12 +221,82 @@ impl std::fmt::Debug for RuntimeTargetManager {
 }
 
 impl RuntimeTargetManager {
+    /// Read-only, credential-free progress for UI and diagnostics. This does
+    /// not project candidate session identity before transactional cutover.
+    pub fn attachment_status(&self) -> RuntimeAttachmentStatus {
+        match self.attachment.lock() {
+            Ok(progress) => RuntimeAttachmentStatus {
+                stage: progress.stage,
+                target_id: progress.target_id.clone(),
+                elapsed_ms: progress
+                    .started
+                    .elapsed()
+                    .as_millis()
+                    .min(u128::from(u64::MAX)) as u64,
+                attempt: progress.attempt,
+                error: progress.error.clone(),
+            },
+            Err(_) => RuntimeAttachmentStatus {
+                stage: "failed",
+                target_id: None,
+                elapsed_ms: 0,
+                attempt: 0,
+                error: Some("Desktop attachment state is unavailable".to_owned()),
+            },
+        }
+    }
+
+    fn set_attachment_stage(
+        &self,
+        stage: &'static str,
+        target: Option<&str>,
+        error: Option<String>,
+    ) {
+        if let Ok(mut progress) = self.attachment.lock() {
+            if stage == "inspecting" {
+                progress.attempt = progress.attempt.saturating_add(1);
+            }
+            progress.started = Instant::now();
+            progress.stage = stage;
+            progress.target_id = target.map(str::to_owned);
+            progress.error = error;
+            eprintln!(
+                "CodeMCP Desktop attachment stage={stage} attempt={} target={}",
+                progress.attempt,
+                target.unwrap_or("none"),
+            );
+        }
+    }
+
+    fn attachment_failed(&self, target: &str, stage: &'static str, error: &str) {
+        // Do not project arbitrary backend strings, paths or credentials.
+        // Full internal error diagnostics are deliberately kept off the IPC.
+        let message = if error.contains("timed out") || error.contains("time limit") {
+            format!("Desktop runtime attachment timed out during {stage}")
+        } else if error.contains("runtime command failed") {
+            format!("Desktop runtime WSL command failed during {stage}")
+        } else if error.contains("rejected") || error.contains("authentication") {
+            "Desktop runtime rejected the session".to_owned()
+        } else if error.contains("protocol") || error.contains("incompatible") {
+            "Desktop runtime protocol is incompatible".to_owned()
+        } else {
+            format!("Desktop runtime attachment failed during {stage}")
+        };
+        self.set_attachment_stage("failed", Some(target), Some(message));
+        if let Ok(mut last) = self.last_attach_failure.lock() {
+            *last = Some(Instant::now());
+        }
+    }
+
     pub async fn lifecycle_target(
         &self,
         expected_target_id: &str,
         action: &str,
     ) -> Result<RuntimeTargetView, String> {
-        let _guard = self.switch_lock.lock().await;
+        let _guard = self
+            .attach_lock
+            .try_lock()
+            .map_err(|_| "Desktop runtime attachment is already in progress".to_owned())?;
         let (locator, target) = self.resolve_target(expected_target_id).await?;
         let action = match action {
             "down" => RuntimeLifecycleAction::Down,
@@ -210,20 +332,25 @@ impl RuntimeTargetManager {
         if offset > 1024 {
             return Err("Desktop operation catalog offset is invalid".to_owned());
         }
-        let active = self.active.lock().await;
-        let current = active
-            .as_ref()
-            .ok_or_else(|| "Desktop runtime is not connected".to_owned())?;
-        validate_operator_binding(
-            Some(expected_target_id),
-            expected_generation,
-            expected_run_id,
-            &current.target.target_id,
-            self.switch_generation.load(Ordering::SeqCst),
-            current.observer.snapshot().run_id.as_deref(),
-        )?;
-        current
-            .client
+        let client = {
+            let active = self.active.lock().await;
+            let current = active
+                .as_ref()
+                .ok_or_else(|| "Desktop runtime is not connected".to_owned())?;
+            validate_operator_binding(
+                Some(expected_target_id),
+                expected_generation,
+                expected_run_id,
+                &current.target.target_id,
+                self.switch_generation.load(Ordering::SeqCst),
+                current.observer.snapshot().run_id.as_deref(),
+            )?;
+            current.client.clone()
+        };
+        // The client is bound to the validated target/run. Keep neither the
+        // active lock nor the switch lock across network I/O.
+        drop(_guard);
+        client
             .request(
                 "desktop.operations",
                 Some(json!({"offset": offset, "limit": 32})),
@@ -333,7 +460,10 @@ impl RuntimeTargetManager {
             catalog: RwLock::new(HashMap::new()),
             discovery: Mutex::new(None),
             active: Mutex::new(None),
+            attach_lock: Mutex::new(()),
             switch_lock: Mutex::new(()),
+            attachment: StdMutex::new(AttachmentProgress::default()),
+            last_attach_failure: StdMutex::new(None),
             last_session_recovery: Mutex::new(None),
             workspace_selection: RwLock::new(None),
             switch_generation: AtomicU64::new(0),
@@ -401,8 +531,11 @@ impl RuntimeTargetManager {
     }
 
     pub async fn attach_selected(&self) {
-        // Startup and UI recovery must not race to replace the same session.
-        let _guard = self.switch_lock.lock().await;
+        // Never queue another expensive WSL attach behind the UI's active
+        // switch. The next scheduled tick will retry without accumulating work.
+        let Ok(_guard) = self.attach_lock.try_lock() else {
+            return;
+        };
         let Some(selected) = self.preferences.selected() else {
             return;
         };
@@ -421,10 +554,25 @@ impl RuntimeTargetManager {
                 return;
             }
         }
-        let Ok(target) = self.launcher.inspect(&selected.locator()).await else {
+        if self
+            .last_attach_failure
+            .lock()
+            .ok()
+            .and_then(|value| *value)
+            .is_some_and(|at| at.elapsed() < FAILED_ATTACH_COOLDOWN)
+        {
             return;
+        }
+        self.set_attachment_stage("inspecting", Some(&target_id), None);
+        let target = match self.launcher.inspect(&selected.locator()).await {
+            Ok(target) => target,
+            Err(error) => {
+                self.attachment_failed(&target_id, "inspecting", &error.to_string());
+                return;
+            }
         };
         if target.target_id != target_id || target.state != RuntimeTargetState::Ready {
+            self.attachment_failed(&target_id, "inspecting", "runtime target is not ready");
             return;
         }
         // The protocol client handles transient reconnects. After sustained
@@ -434,7 +582,12 @@ impl RuntimeTargetManager {
             let active = self.active.lock().await;
             active.as_ref().and_then(|active| {
                 (!active.task.is_finished() && same_runtime_incarnation(&active.target, &target))
-                    .then(|| needs_session_recovery(&active.observer.snapshot()))
+                    .then(|| {
+                        needs_session_recovery(
+                            &active.observer.snapshot(),
+                            active.observer.phase_elapsed(),
+                        )
+                    })
             })
         };
         match recycle_stuck_session {
@@ -449,13 +602,22 @@ impl RuntimeTargetManager {
             None => {}
         }
         if self.connected_target_result(&target).await.is_some() {
+            self.set_attachment_stage("connected", Some(&target_id), None);
             return;
         }
-        let _ = self.switch_to_target(selected.locator(), target).await;
+        if let Err(error) = self.switch_to_target(selected.locator(), target).await {
+            self.attachment_failed(&target_id, "connecting", &error);
+        }
     }
 
     pub async fn switch(&self, target_id: &str) -> Result<RuntimeSwitchResult, String> {
-        let _guard = self.switch_lock.lock().await;
+        // UI requests must fail promptly instead of sitting behind a cold
+        // bootstrap for minutes. The in-flight attach has a single owner.
+        let _guard = self
+            .attach_lock
+            .try_lock()
+            .map_err(|_| "Desktop runtime attachment is already in progress".to_owned())?;
+        self.set_attachment_stage("inspecting", Some(target_id), None);
         let (locator, target) = self.resolve_target(target_id).await?;
         if target.state != RuntimeTargetState::Ready {
             return Err(format!(
@@ -464,9 +626,14 @@ impl RuntimeTargetManager {
             ));
         }
         if let Some(result) = self.connected_target_result(&target).await {
+            self.set_attachment_stage("connected", Some(target_id), None);
             return Ok(result);
         }
-        self.switch_to_target(locator, target).await
+        let result = self.switch_to_target(locator, target).await;
+        if let Err(error) = &result {
+            self.attachment_failed(target_id, "connecting", error);
+        }
+        result
     }
 
     async fn connected_target_result(&self, target: &RuntimeTarget) -> Option<RuntimeSwitchResult> {
@@ -490,7 +657,11 @@ impl RuntimeTargetManager {
     }
 
     pub async fn retry(&self, target_id: &str) -> Result<RuntimeSwitchResult, String> {
-        let _guard = self.switch_lock.lock().await;
+        let _guard = self
+            .attach_lock
+            .try_lock()
+            .map_err(|_| "Desktop runtime attachment is already in progress".to_owned())?;
+        self.set_attachment_stage("inspecting", Some(target_id), None);
         let (locator, target) = self.resolve_target(target_id).await?;
         let target = match target.state {
             RuntimeTargetState::Ready => target,
@@ -508,14 +679,26 @@ impl RuntimeTargetManager {
                 )
             }
         };
-        self.switch_to_target(locator, target).await
+        let result = self.switch_to_target(locator, target).await;
+        if let Err(error) = &result {
+            self.attachment_failed(target_id, "connecting", error);
+        }
+        result
     }
 
     pub async fn start(&self, target_id: &str) -> Result<RuntimeSwitchResult, String> {
-        let _guard = self.switch_lock.lock().await;
+        let _guard = self
+            .attach_lock
+            .try_lock()
+            .map_err(|_| "Desktop runtime attachment is already in progress".to_owned())?;
+        self.set_attachment_stage("inspecting", Some(target_id), None);
         let (locator, target) = self.resolve_target(target_id).await?;
         if target.state == RuntimeTargetState::Ready {
-            return self.switch_to_target(locator, target).await;
+            let result = self.switch_to_target(locator, target).await;
+            if let Err(error) = &result {
+                self.attachment_failed(target_id, "connecting", error);
+            }
+            return result;
         }
         if !target.lifecycle_allowed(RuntimeLifecycleAction::Up.capability()) {
             return Err(
@@ -528,7 +711,11 @@ impl RuntimeTargetManager {
             .await
             .map_err(|error| error.to_string())?;
         let ready = self.wait_until_ready(&locator, started).await?;
-        self.switch_to_target(locator, ready).await
+        let result = self.switch_to_target(locator, ready).await;
+        if let Err(error) = &result {
+            self.attachment_failed(target_id, "connecting", error);
+        }
+        result
     }
 
     pub async fn invoke_operation(
@@ -560,6 +747,9 @@ impl RuntimeTargetManager {
             )?;
             active.client.clone()
         };
+        // A request on the old client cannot silently jump to a new
+        // target. Do not block target recovery while waiting for runtime I/O.
+        drop(_guard);
 
         // logs.query is a first-class read request, not an application
         // operation. Its protocol payload is the query itself, whereas
@@ -580,7 +770,6 @@ impl RuntimeTargetManager {
         // interaction. Release the target switch lock so the frontend can
         // read native surfaces and position/focus the login WebView.
         if operation == "integration.chatgpt-web.login" {
-            drop(_guard);
             return client
                 .request_with_timeout(operation, Some(payload), Duration::from_secs(11 * 60))
                 .await
@@ -592,7 +781,6 @@ impl RuntimeTargetManager {
         // the switch lock while awaiting the response, or request.list/status
         // cannot observe the resolution (or expiry) until IPC returns.
         if matches!(operation, "request.approve" | "request.deny") {
-            drop(_guard);
             return client
                 .request(operation, Some(payload))
                 .await
@@ -767,6 +955,7 @@ impl RuntimeTargetManager {
         locator: RuntimeTargetLocator,
         inspected: RuntimeTarget,
     ) -> Result<RuntimeSwitchResult, String> {
+        self.set_attachment_stage("bootstrapping", Some(&inspected.target_id), None);
         let old_client = self
             .active
             .lock()
@@ -843,13 +1032,14 @@ impl RuntimeTargetManager {
         let operator_task = operator.follow(candidate_client.clone());
         let task = tokio::spawn(candidate_client.clone().run());
 
-        let candidate_result = async {
+        let candidate_result = timeout(self.launcher.attachment_timeout(&locator), async {
             let connection = wait_for_candidate(
                 &candidate_observer,
                 &inspected,
                 self.launcher.attachment_timeout(&locator),
             )
             .await?;
+            self.set_attachment_stage("preparing", Some(&inspected.target_id), None);
             let response = candidate_client
                 .request(
                     "desktop.target.prepare",
@@ -874,8 +1064,10 @@ impl RuntimeTargetManager {
                 return Err("runtime target changed before Desktop cutover".to_owned());
             }
             Ok::<_, String>((connection, preparation.destination))
-        }
-        .await;
+        })
+        .await
+        .map_err(|_| "Desktop target attachment timed out".to_owned())
+        .and_then(|result| result);
 
         let (connection, destination) = match candidate_result {
             Ok(value) => value,
@@ -888,6 +1080,9 @@ impl RuntimeTargetManager {
             }
         };
 
+        // The switch lock is held only for the atomic target cutover, never
+        // during candidate bootstrap, protocol handshakes or prepare IPC.
+        let _cutover_guard = self.switch_lock.lock().await;
         let selected = SelectedRuntimeTarget::from_target(&destination);
         if let Err(error) = self.preferences.save_selected(selected) {
             openai_task.abort();
@@ -927,10 +1122,10 @@ impl RuntimeTargetManager {
             });
             old
         };
-
         *self.workspace_selection.write().await = None;
         let generation = self.switch_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let surface_rebind_required = old.is_some();
+        drop(_cutover_guard);
         if let Some(old) = old {
             self.surface_host.release_runtime(&old.target.runtime_id);
             old.openai_task.abort();
@@ -939,6 +1134,10 @@ impl RuntimeTargetManager {
             old.task.abort();
         }
         *self.last_session_recovery.lock().await = None;
+        if let Ok(mut last) = self.last_attach_failure.lock() {
+            *last = None;
+        }
+        self.set_attachment_stage("connected", Some(&destination.target_id), None);
 
         let target = RuntimeTargetView::from_target(
             &destination,
@@ -961,13 +1160,14 @@ fn same_runtime_incarnation(current: &RuntimeTarget, inspected: &RuntimeTarget) 
         && current.run_id == inspected.run_id
 }
 
-fn needs_session_recovery(connection: &ConnectionSnapshot) -> bool {
+fn needs_session_recovery(connection: &ConnectionSnapshot, elapsed: Duration) -> bool {
     match connection.phase {
         ConnectionPhase::Disconnected | ConnectionPhase::Closed => true,
         ConnectionPhase::Reconnecting | ConnectionPhase::Degraded => {
             connection.reconnect_attempt >= STUCK_RECONNECT_ATTEMPTS
         }
-        ConnectionPhase::Connected | ConnectionPhase::Connecting => false,
+        ConnectionPhase::Connecting => elapsed >= STUCK_CONNECTING_TIMEOUT,
+        ConnectionPhase::Connected => false,
     }
 }
 
@@ -1223,13 +1423,22 @@ mod tests {
         let mut connection = ConnectionSnapshot::default();
         connection.phase = ConnectionPhase::Reconnecting;
         connection.reconnect_attempt = STUCK_RECONNECT_ATTEMPTS - 1;
-        assert!(!needs_session_recovery(&connection));
+        assert!(!needs_session_recovery(&connection, Duration::ZERO));
         connection.reconnect_attempt = STUCK_RECONNECT_ATTEMPTS;
-        assert!(needs_session_recovery(&connection));
+        assert!(needs_session_recovery(&connection, Duration::ZERO));
         connection.phase = ConnectionPhase::Connected;
-        assert!(!needs_session_recovery(&connection));
+        assert!(!needs_session_recovery(&connection, Duration::ZERO));
         connection.phase = ConnectionPhase::Disconnected;
-        assert!(needs_session_recovery(&connection));
+        assert!(needs_session_recovery(&connection, Duration::ZERO));
+        connection.phase = ConnectionPhase::Connecting;
+        assert!(!needs_session_recovery(
+            &connection,
+            STUCK_CONNECTING_TIMEOUT - Duration::from_secs(1)
+        ));
+        assert!(needs_session_recovery(
+            &connection,
+            STUCK_CONNECTING_TIMEOUT
+        ));
     }
 
     #[test]

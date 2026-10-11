@@ -267,18 +267,9 @@ export function DesktopRuntimeOperatorPage({
               >
                 <RefreshCw className="size-4" />
               </Button>
-              {canStart ? (
+              {canStart && (
                 <Button size="sm" onClick={() => void launch()} disabled={busy}>
                   <ArrowUpCircle data-icon="inline-start" /> Start runtime
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setAction("restart")}
-                  disabled={!canRestart || busy}
-                >
-                  <RotateCcw data-icon="inline-start" /> Restart
                 </Button>
               )}
               <DropdownMenu>
