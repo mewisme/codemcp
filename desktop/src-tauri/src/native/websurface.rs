@@ -213,6 +213,48 @@ impl TauriChildWebviewAdapter {
         }
     }
 
+    /// Route, size, and visibility updates can be emitted from unrelated
+    /// async IPC handlers. Record the latest desired placement under a short
+    /// mutex, then apply it on the Tauri UI thread without that mutex held.
+    /// Reading state inside the callback means delayed/stale commands cannot
+    /// resurrect a WebView after the shell changed routes.
+    #[cfg(target_os = "windows")]
+    fn schedule_placement(&self, label: &str, ensure_visible: bool) -> SurfaceResult<()> {
+        let app = self.app.clone();
+        let presentations = self.presentations.clone();
+        let label = label.to_owned();
+        self.app.run_on_main_thread(move || {
+            let bounds = {
+                let Ok(state) = presentations.lock() else {
+                    return;
+                };
+                state.surfaces.get(&label).map(|surface| {
+                    if surface.presented {
+                        surface.bounds.unwrap_or_else(parked_surface_bounds)
+                    } else {
+                        parked_surface_bounds()
+                    }
+                })
+            };
+            let Some(bounds) = bounds else { return };
+            let Some(webview) = app.get_webview(&label) else {
+                return;
+            };
+            if let Err(error) = webview.set_bounds(surface_rect(bounds)) {
+                eprintln!("CodeMCP native WebView placement failed for {label}: {error}");
+            }
+            // Normal bounds updates never need another show() (which can
+            // trigger Win32 focus/window events). Only a visibility or route
+            // transition explicitly reasserts the child window's liveness.
+            if ensure_visible {
+                if let Err(error) = webview.show() {
+                    eprintln!("CodeMCP native WebView visibility failed for {label}: {error}");
+                }
+            }
+        })?;
+        Ok(())
+    }
+
     pub fn create_windows_probe_surfaces(&self) -> SurfaceResult<()> {
         #[cfg(target_os = "windows")]
         {
@@ -496,21 +538,24 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
     }
 
     fn set_bounds(&self, label: &str, bounds: SurfaceBounds) -> SurfaceResult<()> {
-        let webview = self.webview(label)?;
         #[cfg(target_os = "windows")]
         {
-            let mut presentations = self
-                .presentations
-                .lock()
-                .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
-            if let Some(presentation) = presentations.surfaces.get_mut(label) {
-                if presentation.update_bounds(bounds).is_none() {
-                    return Ok(());
+            let known = {
+                let mut presentations = self
+                    .presentations
+                    .lock()
+                    .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
+                if let Some(presentation) = presentations.surfaces.get_mut(label) {
+                    if presentation.update_bounds(bounds).is_none() {
+                        return Ok(());
+                    }
+                    true
+                } else {
+                    false
                 }
-                // Keep the mutex until both native updates are queued so a
-                // concurrent park cannot be followed by a stale move onscreen.
-                webview.set_bounds(surface_rect(bounds))?;
-                return Ok(());
+            };
+            if known {
+                return self.schedule_placement(label, false);
             }
             if !matches!(
                 label,
@@ -523,7 +568,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                 .into());
             }
         }
-        webview.set_bounds(surface_rect(bounds))?;
+        self.webview(label)?.set_bounds(surface_rect(bounds))?;
         Ok(())
     }
 
@@ -531,30 +576,36 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
         #[cfg(target_os = "windows")]
         {
             let webview = self.webview(label)?;
-            let mut presentations = self
-                .presentations
-                .lock()
-                .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
-            let presentation = presentations.surfaces.get_mut(label).ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "native WebSurface placement record is missing",
-                )
-            })?;
-            // The shell's bounds are authoritative only for a currently
-            // presented surface; never unpark background agents here.
-            if !presentation.presented {
-                return Ok(false);
-            }
+            // WebView2 may marshal these reads to the UI thread. Never hold
+            // the presentation mutex across them.
             let actual = webview.bounds()?;
             let scale = self.window.scale_factor()?;
-            let changed = presentation
-                .bounds
-                .is_none_or(|previous| previous != bounds)
-                || native_bounds_differ(bounds, actual, scale);
+            let changed = {
+                let mut presentations = self
+                    .presentations
+                    .lock()
+                    .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
+                let presentation = presentations.surfaces.get_mut(label).ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "native WebSurface placement record is missing",
+                    )
+                })?;
+                // Never unpark a background browser in a geometry watchdog.
+                if !presentation.presented {
+                    return Ok(false);
+                }
+                let changed = presentation
+                    .bounds
+                    .is_none_or(|previous| previous != bounds)
+                    || native_bounds_differ(bounds, actual, scale);
+                if changed {
+                    presentation.bounds = Some(bounds);
+                }
+                changed
+            };
             if changed {
-                webview.set_bounds(surface_rect(bounds))?;
-                presentation.bounds = Some(bounds);
+                self.schedule_placement(label, false)?;
             }
             return Ok(changed);
         }
@@ -566,7 +617,6 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
     }
 
     fn set_visible(&self, label: &str, visible: bool) -> SurfaceResult<()> {
-        let webview = self.webview(label)?;
         // The explicit acceptance fixtures still exercise actual native
         // hide/show. Production surface labels are runtime-scoped and never
         // equal these reserved probe labels.
@@ -574,6 +624,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
             label,
             PRIMARY_SURFACE | CHILD_SURFACE_ONE | CHILD_SURFACE_TWO
         ) {
+            let webview = self.webview(label)?;
             if visible {
                 webview.show()?;
             } else {
@@ -583,28 +634,28 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
         }
         #[cfg(target_os = "windows")]
         {
-            let mut presentations = self
-                .presentations
-                .lock()
-                .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
-            let active = presentations.route_active;
-            if let Some(presentation) = presentations.surfaces.get_mut(label) {
-                // Hiding the controller would allow background page throttling.
-                // Use offscreen placement instead of changing browser liveness.
-                let bounds = presentation.transition(visible && active);
+            {
+                let mut presentations = self
+                    .presentations
+                    .lock()
+                    .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
+                let active = presentations.route_active;
+                let presentation = presentations.surfaces.get_mut(label).ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "native WebSurface placement record is missing",
+                    )
+                })?;
+                // Keep the session alive offscreen; callbacks always re-read
+                // the current route before applying the requested placement.
+                presentation.transition(visible && active);
                 presentation.requested = visible;
-                webview.set_bounds(surface_rect(bounds))?;
-                webview.show()?;
-                return Ok(());
             }
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "native WebSurface placement record is missing",
-            )
-            .into());
+            return self.schedule_placement(label, true);
         }
         #[cfg(not(target_os = "windows"))]
         {
+            let webview = self.webview(label)?;
             if visible {
                 webview.show()?;
             } else {
@@ -617,27 +668,25 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
     fn set_route_active(&self, active: bool) -> SurfaceResult<()> {
         #[cfg(target_os = "windows")]
         {
-            let mut state = self
-                .presentations
-                .lock()
-                .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
-            // Serialize route changes with both set_visible and set_bounds.
-            // Even a late set_visible(true) from an unmounted React presenter
-            // remains parked while the current shell route is not OpenAI.
-            state.route_active = active;
-            for (label, presentation) in state.surfaces.iter_mut() {
-                let target = presentation.requested && active;
-                if presentation.presented == target && target {
-                    continue;
+            let labels = {
+                let mut state = self
+                    .presentations
+                    .lock()
+                    .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
+                state.route_active = active;
+                let mut labels = Vec::new();
+                for (label, presentation) in state.surfaces.iter_mut() {
+                    let target = presentation.requested && active;
+                    if presentation.presented == target && target {
+                        continue;
+                    }
+                    presentation.presented = target;
+                    labels.push(label.clone());
                 }
-                let bounds = if target {
-                    presentation.bounds.unwrap_or_else(parked_surface_bounds)
-                } else {
-                    parked_surface_bounds()
-                };
-                let webview = self.webview(label)?;
-                webview.set_bounds(surface_rect(bounds))?;
-                presentation.presented = target;
+                labels
+            };
+            for label in labels {
+                self.schedule_placement(&label, true)?;
             }
         }
         #[cfg(not(target_os = "windows"))]

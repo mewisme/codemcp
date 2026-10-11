@@ -52,11 +52,19 @@ pub fn status<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayHostStatus {
 }
 
 pub fn availability() -> OverlayHostAvailability {
-    if cfg!(target_os = "windows") {
+    // Emergency escape hatch for a machine whose WebView2/window-manager
+    // integration is misbehaving. The Desktop retains its trusted React
+    // approval dialogs when the native host is disabled at process startup.
+    if cfg!(target_os = "windows") && !native_overlay_disabled() {
         OverlayHostAvailability::Available
     } else {
         OverlayHostAvailability::Unsupported
     }
+}
+
+fn native_overlay_disabled() -> bool {
+    std::env::var("CODEMCP_DESKTOP_DISABLE_NATIVE_OVERLAY")
+        .is_ok_and(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }
 
 #[cfg(any(test, target_os = "windows"))]
@@ -73,9 +81,15 @@ fn is_trusted_overlay_url(url: &tauri::Url, dev_origin: Option<&tauri::Url>) -> 
 /// The host stays hidden until geometry and input routing can safely expose it.
 #[cfg(target_os = "windows")]
 pub fn prepare(app: &AppHandle) -> Result<OverlayHostStatus, String> {
+    if availability() != OverlayHostAvailability::Available {
+        return Err("native overlays are disabled for this Desktop process".into());
+    }
+    // Creating a WebviewWindow may synchronously wait for the UI thread.
+    // Never block that thread waiting for a worker's host mutex: return a
+    // recoverable busy error and let the shell retry its latest state.
     let _guard = host_lock()
-        .lock()
-        .map_err(|_| "native overlay host lock poisoned")?;
+        .try_lock()
+        .map_err(|_| "native overlay host is busy")?;
     // Window::destroy dispatches to the Tauri event loop; it may remain
     // registered until the loop processes Destroyed. Never return a doomed
     // window as prepared or create a replacement with the same label yet.
@@ -134,8 +148,8 @@ pub fn prepare(_app: &AppHandle) -> Result<OverlayHostStatus, String> {
 
 pub fn dispose(app: &AppHandle) -> Result<(), String> {
     let _guard = host_lock()
-        .lock()
-        .map_err(|_| "native overlay host lock poisoned")?;
+        .try_lock()
+        .map_err(|_| "native overlay host is busy")?;
     if let Some(window) = app.get_window(OVERLAY_WINDOW) {
         bridge::reset();
         #[cfg(windows)]
@@ -159,12 +173,15 @@ pub fn desktop_overlay_host_status(app: AppHandle) -> OverlayHostStatus {
 }
 
 #[tauri::command]
-pub fn desktop_overlay_host_prepare(app: AppHandle) -> Result<OverlayHostStatus, String> {
+pub async fn desktop_overlay_host_prepare(app: AppHandle) -> Result<OverlayHostStatus, String> {
+    // Creating a WebviewWindow can synchronously dispatch to the Win32 UI
+    // thread. A sync Tauri command runs on that same thread and can deadlock
+    // with a background geometry worker holding a native mutex.
     prepare(&app)
 }
 
 #[tauri::command]
-pub fn desktop_overlay_host_dispose(app: AppHandle) -> Result<(), String> {
+pub async fn desktop_overlay_host_dispose(app: AppHandle) -> Result<(), String> {
     dispose(&app)
 }
 
@@ -183,7 +200,7 @@ mod tests {
     fn platform_availability_is_explicit() {
         assert_eq!(
             availability() == OverlayHostAvailability::Available,
-            cfg!(windows)
+            cfg!(windows) && !native_overlay_disabled()
         );
     }
 

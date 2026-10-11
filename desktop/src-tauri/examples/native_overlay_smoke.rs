@@ -28,7 +28,11 @@ fn verify_surface_bounds(app: &tauri::AppHandle) -> Result<serde_json::Value, St
         .map_err(|e| e.to_string())?
         .join("webviews")
         .join("native-surface-geometry-smoke");
-    let adapter = TauriChildWebviewAdapter::new(app.clone(), owner.clone(), root);
+    let adapter = std::sync::Arc::new(TauriChildWebviewAdapter::new(
+        app.clone(),
+        owner.clone(),
+        root,
+    ));
     let label = "surface_9999999999999999";
     adapter.create(label, true).map_err(|e| e.to_string())?;
     let verified = (|| -> Result<serde_json::Value, String> {
@@ -149,16 +153,147 @@ fn verify_surface_bounds(app: &tauri::AppHandle) -> Result<serde_json::Value, St
         {
             return Err("late WebView2 show crossed native route boundary".into());
         }
+        // Concurrent route and size requests previously held the presentation
+        // mutex while waiting on Tauri's UI thread. Exercise both directions
+        // and verify the final owner route still parks the child.
+        let (sender, receiver) = std::sync::mpsc::channel::<Result<(), String>>();
+        for worker in 0..2 {
+            let adapter = adapter.clone();
+            let sender = sender.clone();
+            std::thread::spawn(move || {
+                let result = (|| -> Result<(), String> {
+                    for index in 0..40 {
+                        if worker == 0 {
+                            adapter
+                                .set_route_active(index % 2 == 0)
+                                .map_err(|e| e.to_string())?;
+                        } else {
+                            adapter
+                                .set_bounds(
+                                    label,
+                                    SurfaceBounds {
+                                        x: 24.0,
+                                        y: 36.0,
+                                        width: 300.0 + f64::from(index),
+                                        height: 180.0,
+                                    },
+                                )
+                                .map_err(|e| e.to_string())?;
+                            adapter
+                                .set_visible(label, true)
+                                .map_err(|e| e.to_string())?;
+                        }
+                    }
+                    Ok(())
+                })();
+                let _ = sender.send(result);
+            });
+        }
+        drop(sender);
+        for _ in 0..2 {
+            receiver
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .map_err(|_| "native WebView route/size workers stalled")??;
+        }
+        adapter.set_route_active(false).map_err(|e| e.to_string())?;
+        let park_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while child
+            .bounds()
+            .map_err(|e| e.to_string())?
+            .position
+            .to_physical::<i32>(scale)
+            .x
+            >= 0
+        {
+            if std::time::Instant::now() > park_deadline {
+                return Err(
+                    "concurrent native WebView updates defeated the final route gate".into(),
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
         Ok(serde_json::json!({
             "native_readback": true,
             "mismatch_repaired": true,
             "unchanged_skipped": true,
             "background_stays_parked": true
-            ,"route_fenced": true
+            ,"route_fenced": true, "concurrent_route_bounds":true
         }))
     })();
     let _ = adapter.close(label);
     verified
+}
+
+/// Reproduce the previous cross-thread wait graph under load: geometry reads
+/// were protected by bounds_lock and input region updates by apply_lock, both
+/// of which could block while Tauri dispatched a synchronous UI-thread call.
+#[cfg(windows)]
+fn verify_deadlock_stress(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
+    use std::{sync::mpsc, time::Duration};
+    use tauri::Manager;
+
+    let (sender, receiver) = mpsc::channel::<Result<(), String>>();
+    for worker in 0..4 {
+        let handle = app.clone();
+        let sender = sender.clone();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<(), String> {
+                for index in 0..32 {
+                    match worker {
+                        0 => overlay::geometry::request(&handle),
+                        1 => {
+                            overlay::input::set_mode(
+                                &handle,
+                                if index % 2 == 0 {
+                                    overlay::input::InputMode::Regions(vec![
+                                        overlay::input::InputRect {
+                                            x: 15,
+                                            y: 18,
+                                            width: 120,
+                                            height: 40,
+                                        },
+                                    ])
+                                } else {
+                                    overlay::input::InputMode::Passthrough
+                                },
+                            )?;
+                        }
+                        2 => {
+                            overlay::input::refresh(&handle)?;
+                        }
+                        _ => {
+                            // Deliberately exercise a background Tauri
+                            // geometry call concurrently with native masks.
+                            let _ = overlay::geometry::synchronize(&handle)?;
+                        }
+                    }
+                    if index % 4 == 0 {
+                        std::thread::yield_now();
+                    }
+                }
+                Ok(())
+            })();
+            let _ = sender.send(result);
+        });
+    }
+    drop(sender);
+    for _ in 0..4 {
+        receiver
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|_| {
+                "native overlay geometry/input workers stalled (possible UI deadlock)"
+            })??;
+    }
+    let (heart, heartbeat) = mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let _ = heart.send(());
+    })
+    .map_err(|error| error.to_string())?;
+    heartbeat
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| "Tauri UI thread failed heartbeat after overlay stress")?;
+    overlay::input::set_mode(app, overlay::input::InputMode::Passthrough)?;
+    Ok(serde_json::json!({ "workers": 4, "iterations_each": 32, "ui_heartbeat": true }))
 }
 
 #[cfg(windows)]
@@ -838,7 +973,7 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
         }]
     }))
     .map_err(|e| e.to_string())?;
-    let wrong_source_denied = overlay::bridge::desktop_overlay_host_present(
+    let wrong_source_denied = overlay::bridge::desktop_overlay_host_present_sync(
         app.clone(),
         overlay_webview.clone(),
         frame.clone(),
@@ -847,7 +982,7 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
     if !wrong_source_denied {
         return Err("overlay WebView invoked shell-only present command".into());
     }
-    overlay::bridge::desktop_overlay_host_present(app.clone(), shell.clone(), frame)?;
+    overlay::bridge::desktop_overlay_host_present_sync(app.clone(), shell.clone(), frame)?;
     let ack = rendered_receiver
         .recv_timeout(Duration::from_secs(4))
         .map_err(|_| "React portal never confirmed its visible native presentation")?;
@@ -891,7 +1026,7 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
     let approval_review = eval_browser(
         app,
         overlay::OVERLAY_WEBVIEW,
-        "Boolean(document.querySelector('[role=timer]')?.textContent?.includes('No deadline') && document.querySelector('[data-slot=tabs-list]') && document.body.textContent.includes('Tool arguments can contain credentials'))",
+        "Boolean(document.querySelector('[role=timer]')?.textContent?.includes('No deadline') && (document.body.textContent.includes('Arguments are hidden here for security') || document.body.textContent.includes('Tool arguments can contain credentials')))",
     )? == serde_json::Value::Bool(true);
     if !approval_review {
         return Err("Native approval review did not expose its safe context and expiry".into());
@@ -923,8 +1058,12 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
         serde_json::from_str(&action).map_err(|e| e.to_string())?;
     let rejected_action: overlay::bridge::Action =
         serde_json::from_value(action_json.clone()).map_err(|e| e.to_string())?;
-    if overlay::bridge::desktop_overlay_host_action(app.clone(), shell.clone(), rejected_action)
-        .is_ok()
+    if overlay::bridge::desktop_overlay_host_action_sync(
+        app.clone(),
+        shell.clone(),
+        rejected_action,
+    )
+    .is_ok()
     {
         return Err("shell illegally invoked overlay-origin action command".into());
     }
@@ -936,7 +1075,7 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
         return Err(format!("incorrect React overlay action: {action_json}"));
     }
     app.unlisten(listener);
-    overlay::bridge::desktop_overlay_host_dismiss(app.clone(), shell.clone())?;
+    overlay::bridge::desktop_overlay_host_dismiss_sync(app.clone(), shell.clone())?;
     let deadline = Instant::now() + Duration::from_secs(3);
     let hidden = loop {
         let hidden = !app
@@ -988,7 +1127,7 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
             }]
         }))
         .map_err(|e| e.to_string())?;
-        overlay::bridge::desktop_overlay_host_present(app.clone(), shell.clone(), frame)?;
+        overlay::bridge::desktop_overlay_host_present_sync(app.clone(), shell.clone(), frame)?;
         let deadline = Instant::now() + Duration::from_secs(3);
         let rendered = loop {
             let present = eval_browser(
@@ -1048,7 +1187,7 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
             }
         }
         verified.push(kind);
-        overlay::bridge::desktop_overlay_host_dismiss(app.clone(), shell.clone())?;
+        overlay::bridge::desktop_overlay_host_dismiss_sync(app.clone(), shell.clone())?;
     }
     // Sonner notifications must be genuinely native, unlike a high z-index
     // HTML toast in the owner's shell WebView. A passive native toast has
@@ -1100,7 +1239,7 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
         let listener = app.listen_any("codemcp:native-overlay:action", move |event| {
             let _ = sender.try_send(event.payload().to_owned());
         });
-        overlay::bridge::desktop_overlay_host_present(
+        overlay::bridge::desktop_overlay_host_present_sync(
             app.clone(),
             shell.clone(),
             toast_frame.clone(),
@@ -1178,7 +1317,11 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
             }));
         let tooltip_frame: overlay::bridge::Frame =
             serde_json::from_value(with_tooltip.clone()).map_err(|e| e.to_string())?;
-        overlay::bridge::desktop_overlay_host_present(app.clone(), shell.clone(), tooltip_frame)?;
+        overlay::bridge::desktop_overlay_host_present_sync(
+            app.clone(),
+            shell.clone(),
+            tooltip_frame,
+        )?;
         let tooltip_deadline = Instant::now() + Duration::from_secs(5);
         let tooltip_rect = loop {
             let result = eval_browser(app, overlay::OVERLAY_WEBVIEW,
@@ -1225,7 +1368,7 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
             }));
         let modal: overlay::bridge::Frame =
             serde_json::from_value(stacked).map_err(|e| e.to_string())?;
-        overlay::bridge::desktop_overlay_host_present(app.clone(), shell.clone(), modal)?;
+        overlay::bridge::desktop_overlay_host_present_sync(app.clone(), shell.clone(), modal)?;
         let deadline = Instant::now() + Duration::from_secs(4);
         loop {
             let both = eval_browser(app, overlay::OVERLAY_WEBVIEW,
@@ -1244,11 +1387,11 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
         plain["revision"] = serde_json::json!(21);
         let passive: overlay::bridge::Frame =
             serde_json::from_value(plain).map_err(|e| e.to_string())?;
-        overlay::bridge::desktop_overlay_host_present(app.clone(), shell.clone(), passive)?;
+        overlay::bridge::desktop_overlay_host_present_sync(app.clone(), shell.clone(), passive)?;
         if !overlay::input::native_visible(app)? {
             return Err("removing approval unexpectedly hid remaining native toast".into());
         }
-        overlay::bridge::desktop_overlay_host_dismiss(app.clone(), shell.clone())?;
+        overlay::bridge::desktop_overlay_host_dismiss_sync(app.clone(), shell.clone())?;
         Ok(())
     })();
     let _ = adapter.close(label);
@@ -1304,6 +1447,22 @@ fn verify(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
         return Err("second prepare created a different overlay".into());
     }
     let geometry = verify_geometry(app)?;
+    let deadlock = verify_deadlock_stress(app)?;
+    if std::env::var_os("CODEMCP_NATIVE_OVERLAY_STRESS_ONLY").is_some() {
+        // A separate, deterministic concurrency gate avoids conflating UI
+        // redesign/selectors and foreground-window permissions with the
+        // native mutex/UI-thread deadlock contract.
+        let surface = verify_surface_bounds(app)?;
+        overlay::dispose(app)?;
+        wait_for_disposal(app)?;
+        return Ok(serde_json::json!({
+            "ok": true,
+            "geometry_test": geometry,
+            "deadlock_stress": deadlock,
+            "surface_geometry": surface,
+            "stress_only": true
+        }));
+    }
     let input = verify_input(app)?;
     let react = verify_react_bridge(app)?;
     let surface = verify_surface_bounds(app)?;
@@ -1332,7 +1491,7 @@ fn verify(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
         "ok": true, "prepared": true, "reused": reused,
         "hidden": true, "disposed": disposed, "recreated": recreated,
-        "owned": owned, "geometry_test": geometry, "input_test": input,
+        "owned": owned, "geometry_test": geometry, "deadlock_stress": deadlock, "input_test": input,
         "react_bridge": react, "surface_geometry": surface,
     }))
 }

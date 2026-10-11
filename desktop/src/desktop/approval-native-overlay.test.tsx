@@ -283,6 +283,11 @@ describe("native approval migration", () => {
     // trusted shell's actual approval or its complete review arguments.
     expect(await screen.findByText("Confirm settings update", {}, { timeout: 2500 })).toBeInTheDocument()
     expect(screen.getByText(/do-not-transfer/)).toBeInTheDocument()
-    expect(mocks.invoke).toHaveBeenCalledWith("desktop_overlay_host_dismiss")
+    // The shell fallback becomes available first; the separate renderer ACK
+    // deadline gives slow WebView2 portals time to finish before native hide.
+    await waitFor(
+      () => expect(mocks.invoke).toHaveBeenCalledWith("desktop_overlay_host_dismiss"),
+      { timeout: 4000 }
+    )
   })
 })

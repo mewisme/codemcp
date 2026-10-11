@@ -29,6 +29,10 @@ struct InputState {
     mode: Option<InputMode>,
     #[cfg(windows)]
     focus: Option<windows::FocusBookmark>,
+    #[cfg(windows)]
+    version: u64,
+    #[cfg(windows)]
+    apply_pending: bool,
 }
 
 /// The single overlay host owns exactly one native hit-test mask. UI stacks
@@ -36,11 +40,6 @@ struct InputState {
 fn state() -> &'static Mutex<InputState> {
     static STATE: OnceLock<Mutex<InputState>> = OnceLock::new();
     STATE.get_or_init(|| Mutex::new(InputState::default()))
-}
-
-fn apply_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
 }
 
 pub fn validate_regions(rects: &[InputRect]) -> Result<(), String> {
@@ -225,14 +224,10 @@ mod windows {
         } else {
             None
         };
-        let mut input = state()
-            .lock()
-            .map_err(|_| "native input state lock poisoned")?;
-        if input.focus.is_some() {
-            return Ok(());
-        }
+        // Focus inspection may query another Win32 GUI thread. Finish that
+        // work before taking the overlay's shared focus-state mutex.
         let current = focused_hwnd();
-        input.focus = Some(FocusBookmark {
+        let bookmark = FocusBookmark {
             original_focus: if belongs_to_owner(current, owner_hwnd) {
                 current as isize
             } else {
@@ -240,7 +235,13 @@ mod windows {
             },
             owner: owner_hwnd as isize,
             webview_label: validated_label,
-        });
+        };
+        let mut input = state()
+            .lock()
+            .map_err(|_| "native input state lock poisoned")?;
+        if input.focus.is_none() {
+            input.focus = Some(bookmark);
+        }
         Ok(())
     }
 
@@ -478,43 +479,102 @@ pub fn set_mode<R: tauri::Runtime>(app: &AppHandle<R>, mode: InputMode) -> Resul
     if let InputMode::Regions(rects) = &mode {
         validate_regions(rects)?;
     }
-    let _guard = apply_lock()
-        .lock()
-        .map_err(|_| "native hit-test application lock poisoned")?;
-    #[cfg(windows)]
-    {
-        windows::apply(app, &mode)?;
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (app, &mode);
-        return Err("native overlay input masks are unsupported on this platform".into());
-    }
-    let mut input = state()
-        .lock()
-        .map_err(|_| "native input state lock poisoned")?;
-    input.mode = Some(mode);
-    Ok(())
-}
-
-pub fn refresh<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    let _guard = apply_lock()
-        .lock()
-        .map_err(|_| "native hit-test application lock poisoned")?;
-    let mode = {
-        let input = state()
-            .lock()
-            .map_err(|_| "native input state lock poisoned")?;
-        input.mode.clone().unwrap_or(InputMode::Passthrough)
-    };
-    #[cfg(windows)]
-    {
-        windows::apply(app, &mode)
-    }
     #[cfg(not(windows))]
     {
         let _ = (app, mode);
+        return Err("native overlay input masks are unsupported on this platform".into());
+    }
+    #[cfg(windows)]
+    {
+        {
+            let mut input = state()
+                .lock()
+                .map_err(|_| "native input state lock poisoned")?;
+            input.mode = Some(mode);
+        }
+        schedule_apply(app)
+    }
+}
+
+pub fn refresh<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        schedule_apply(app)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
         Ok(())
+    }
+}
+
+/// Native Win32 region changes are UI-thread-only and never occur while
+/// holding an InputState mutex. Holding a mutex across a Tauri Window method
+/// could deadlock when the UI thread simultaneously refreshes geometry.
+#[cfg(windows)]
+fn schedule_apply<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let should_schedule = {
+        let mut input = state()
+            .lock()
+            .map_err(|_| "native input state lock poisoned")?;
+        input.version = input.version.wrapping_add(1);
+        if input.apply_pending {
+            false
+        } else {
+            input.apply_pending = true;
+            true
+        }
+    };
+    if !should_schedule {
+        return Ok(());
+    }
+    let handle = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || apply_latest_on_ui(handle)) {
+        if let Ok(mut input) = state().lock() {
+            input.apply_pending = false;
+        }
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn apply_latest_on_ui<R: tauri::Runtime>(app: AppHandle<R>) {
+    let (mode, version) = match state().lock() {
+        Ok(input) => (
+            input.mode.clone().unwrap_or(InputMode::Passthrough),
+            input.version,
+        ),
+        Err(_) => return,
+    };
+    // The UI thread serializes all SetWindowRgn operations; no background
+    // worker can hold a mutex while waiting for this native callback.
+    if let Err(error) = windows::apply(&app, &mode) {
+        eprintln!("CodeMCP native overlay input region update failed: {error}");
+        // If GDI cannot install the restricted hit mask, fail closed. A
+        // full-window native popup with a stale region could intercept every
+        // click in the Desktop, and the renderer must not ACK it as visible.
+        let _ = windows::hide_native(&app);
+    }
+    let replay = match state().lock() {
+        Ok(mut input) => {
+            if input.version == version {
+                input.apply_pending = false;
+                false
+            } else {
+                true
+            }
+        }
+        Err(_) => return,
+    };
+    if replay {
+        let handle = app.clone();
+        if let Err(error) = app.run_on_main_thread(move || apply_latest_on_ui(handle)) {
+            eprintln!("CodeMCP native overlay input region replay failed: {error}");
+            if let Ok(mut input) = state().lock() {
+                input.apply_pending = false;
+            }
+        }
     }
 }
 

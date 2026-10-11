@@ -45,6 +45,18 @@ function makeSession() {
   return `overlay-${crypto.randomUUID()}`
 }
 
+// A native IPC Promise can remain unresolved if WebView2 or the Tauri event
+// loop becomes unresponsive. Never let such a Promise hold the entire overlay
+// command queue (including close/fallback) indefinitely.
+function invokeWithin<T>(command: string, args?: Record<string, unknown>, timeoutMs = 2500): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(`Native overlay IPC timed out: ${command}`)), timeoutMs)
+    void (args === undefined ? invoke<T>(command) : invoke<T>(command, args))
+      .then(resolve, reject)
+      .finally(() => window.clearTimeout(timer))
+  })
+}
+
 /** The Desktop shell alone owns callbacks and mutations. Overlay WebView
  * receives a presentation snapshot, never functions or API credentials. */
 export function DesktopNativeOverlayProvider({ children }: { children: ReactNode }) {
@@ -68,6 +80,9 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
   const renderTimeout = useRef<number | null>(null)
   const mounted = useRef(true)
   const jobs = useRef<Promise<void>>(Promise.resolve())
+  const faulted = useRef(false)
+  const publishQueued = useRef(false)
+  const lastPublished = useRef<string | null>(null)
   useEffect(() => {
     let active = true
     void invoke<{ availability: string }>("desktop_overlay_host_status")
@@ -101,10 +116,15 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
   }, [themeSnapshot])
 
   const sequence = useCallback((task: () => Promise<void>) => {
-    jobs.current = jobs.current.catch(() => {}).then(task).catch(async () => {
-      // Keep failure cleanup inside the serialized queue: a detached dismiss
-      // could otherwise hide a newer successfully published approval.
-      await invoke("desktop_overlay_host_dismiss").catch(() => {})
+    jobs.current = jobs.current.catch(() => {}).then(async () => {
+      if (!faulted.current) await task()
+    }).catch(() => {
+      // A timed-out IPC may still complete later. Freeze native publication
+      // for this shell session and keep the trusted shadcn fallback active.
+      // Do not wait on another potentially hung native command here.
+      faulted.current = true
+      ready.current = false
+      lastPublished.current = null
       pendingRender.current = null
       if (renderTimeout.current !== null) {
         window.clearTimeout(renderTimeout.current)
@@ -114,34 +134,49 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
         setAvailable(false)
         setPresentedIds([])
         setFailed(true)
-        ready.current = false
+        setSupported(false)
       }
+      void invokeWithin("desktop_overlay_host_dismiss", undefined, 1000).catch(() => {})
     })
   }, [])
 
   const publish = useCallback(() => {
+    // A rapid burst of tooltip hover/resize/theme updates only needs the
+    // latest registry snapshot, never one IPC per intermediate revision.
+    if (faulted.current || publishQueued.current) return
+    publishQueued.current = true
     sequence(async () => {
+      publishQueued.current = false
       if (!ready.current || !mounted.current) return
       const snapshot = registryRef.current.snapshot(themeRef.current)
       if (snapshot.surfaces.length === 0) {
+        if (lastPublished.current === null) return
+        lastPublished.current = null
         pendingRender.current = null
         if (renderTimeout.current !== null) {
           window.clearTimeout(renderTimeout.current)
           renderTimeout.current = null
         }
-        await invoke("desktop_overlay_host_dismiss")
+        await invokeWithin("desktop_overlay_host_dismiss")
         if (mounted.current) {
           setPresentedIds([])
           setAvailable(false)
         }
       } else {
+        const signature = JSON.stringify({
+          session: snapshot.session,
+          revision: snapshot.revision,
+          theme: snapshot.theme,
+        })
+        if (lastPublished.current === signature) return
         const candidate: NativeOverlayRendered = {
           session: snapshot.session,
           revision: snapshot.revision,
           surfaceIds: snapshot.surfaces.map((surface) => surface.id),
         }
         pendingRender.current = candidate
-        await invoke("desktop_overlay_host_present", { frame: snapshot })
+        await invokeWithin("desktop_overlay_host_present", { frame: snapshot })
+        lastPublished.current = signature
         if (renderTimeout.current !== null) {
           window.clearTimeout(renderTimeout.current)
           renderTimeout.current = null
@@ -154,14 +189,19 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
             sequence(async () => {
               if (pendingRender.current !== candidate) return
               pendingRender.current = null
-              await invoke("desktop_overlay_host_dismiss")
+              // Fail closed after a missing renderer ACK instead of
+              // endlessly attempting to re-present a broken native host.
+              faulted.current = true
+              lastPublished.current = null
+              await invokeWithin("desktop_overlay_host_dismiss", undefined, 1000).catch(() => {})
               if (mounted.current) {
                 setPresentedIds([])
                 setAvailable(false)
                 setFailed(true)
+                setSupported(false)
               }
             })
-          }, 850)
+          }, 2200)
         }
       }
     })
@@ -173,7 +213,7 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
     const off: (() => void)[] = []
     const connect = async () => {
       const stopReady = await listen(NATIVE_OVERLAY_EVENTS.ready, () => {
-        if (disposed) return
+        if (disposed || faulted.current) return
         ready.current = true
         publish()
       })
@@ -228,19 +268,26 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
       setListenersReady(false)
       setPresentedIds([])
       off.forEach((stop) => stop())
-      sequence(async () => {
-        await invoke("desktop_overlay_host_dismiss").catch(() => {})
-        await invoke("desktop_overlay_host_dispose").catch(() => {})
-      })
+      if (!faulted.current) {
+        sequence(async () => {
+          await invokeWithin("desktop_overlay_host_dismiss", undefined, 1200).catch(() => {})
+          await invokeWithin("desktop_overlay_host_dispose", undefined, 1200).catch(() => {})
+        })
+      } else {
+        // A stuck native call must not hold teardown hostage; never re-enable
+        // a faulted overlay or block unmount waiting on its IPC.
+        void invokeWithin("desktop_overlay_host_dismiss", undefined, 1000).catch(() => {})
+      }
     }
   }, [publish, sequence])
 
   useEffect(() => {
     if (revision < 0) return
+    if (faulted.current) return
     if (!listenersReady || supported !== true) return
     if (registry.surfaces.length > 0 && !ready.current) {
       sequence(async () => {
-        await invoke("desktop_overlay_host_prepare")
+        await invokeWithin("desktop_overlay_host_prepare", undefined, 5000)
       })
     } else if (ready.current) {
       publish()

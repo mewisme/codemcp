@@ -389,8 +389,12 @@ export function NativeOverlayPresentation({
     let last = ""
     const activeIds = new Set(frame.surfaces.map((surface) => surface.id))
     const refresh = () => {
-      window.cancelAnimationFrame(pending)
+      // Never keep canceling the queued measurement during an animated
+      // dialog/tooltip: sustained DOM mutations must not starve native hit
+      // regions indefinitely.
+      if (pending) return
       pending = window.requestAnimationFrame(() => {
+        pending = 0
         const scale = window.devicePixelRatio || 1
         const regions = Array.from(document.querySelectorAll<HTMLElement>("[data-native-overlay-hit]"))
           .filter((element) => activeIds.has(element.dataset.nativeOverlaySurfaceId ?? ""))
@@ -414,7 +418,24 @@ export function NativeOverlayPresentation({
         }).catch(() => {})
       })
     }
-    const observer = new MutationObserver(refresh)
+    const observer = new MutationObserver((records) => {
+      const related = records.some((record) => {
+        const target = record.target
+        if (!(target instanceof Element)) return false
+        if (record.type === "attributes") {
+          return target.matches("[data-native-overlay-hit]") ||
+            target.closest("[data-native-overlay-hit]") !== null ||
+            target.querySelector("[data-native-overlay-hit]") !== null
+        }
+        return [...record.addedNodes, ...record.removedNodes].some((node) =>
+          node instanceof Element && (
+            node.matches("[data-native-overlay-hit]") ||
+            node.querySelector("[data-native-overlay-hit]") !== null
+          )
+        )
+      })
+      if (related) refresh()
+    })
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "data-state"] })
     window.addEventListener("resize", refresh)
     refresh()

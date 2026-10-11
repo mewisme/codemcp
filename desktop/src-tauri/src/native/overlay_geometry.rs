@@ -59,18 +59,11 @@ mod windows {
         QUEUE.get_or_init(|| Mutex::new(SyncQueue::default()))
     }
 
-    fn bounds_lock() -> &'static Mutex<()> {
-        static BOUNDS: OnceLock<Mutex<()>> = OnceLock::new();
-        BOUNDS.get_or_init(|| Mutex::new(()))
-    }
-
     /// Apply owner coordinates to a prepared overlay without ever showing it.
-    /// The caller may invoke this directly for native verification; regular
-    /// window events use the coalesced scheduler below.
+    /// All regular resize events dispatch here on Tauri's UI thread. Never
+    /// acquire a cross-thread mutex around Window methods: WRY can marshal
+    /// those calls back to the UI thread and deadlock against that mutex.
     pub fn synchronize<R: Runtime>(app: &AppHandle<R>) -> Result<Option<ClientBounds>, String> {
-        let _guard = bounds_lock()
-            .lock()
-            .map_err(|_| "native overlay bounds lock poisoned")?;
         if !super::super::status(app).prepared {
             return Ok(None);
         }
@@ -151,7 +144,29 @@ mod windows {
                 } else {
                     return;
                 }
-                let _ = synchronize(&handle);
+                // Only one owner-geometry worker may enqueue UI mutations.
+                // Wait asynchronously for the UI callback (never with a
+                // mutex held) so newer resize events coalesce behind it.
+                let (done, receive) = tokio::sync::oneshot::channel();
+                let ui_handle = handle.clone();
+                if handle
+                    .run_on_main_thread(move || {
+                        let _ = synchronize(&ui_handle);
+                        let _ = done.send(());
+                    })
+                    .is_err()
+                {
+                    if let Ok(mut state) = queue().lock() {
+                        state.running = false;
+                    }
+                    return;
+                }
+                if receive.await.is_err() {
+                    if let Ok(mut state) = queue().lock() {
+                        state.running = false;
+                    }
+                    return;
+                }
                 let Ok(mut state) = queue().lock() else {
                     return;
                 };

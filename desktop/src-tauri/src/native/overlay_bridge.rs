@@ -217,14 +217,13 @@ pub fn reset() {
 }
 
 #[tauri::command]
-pub fn desktop_overlay_host_ready(app: AppHandle, webview: Webview) -> Result<(), String> {
+pub async fn desktop_overlay_host_ready(app: AppHandle, webview: Webview) -> Result<(), String> {
     overlay_only(&webview)?;
     app.emit_to("shell", "codemcp:native-overlay:ready", ())
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub fn desktop_overlay_host_present(
+pub fn desktop_overlay_host_present_sync(
     app: AppHandle,
     webview: Webview,
     frame: Frame,
@@ -323,6 +322,19 @@ pub fn desktop_overlay_host_present(
     Ok(())
 }
 
+// Tauri executes synchronous commands on the Win32 UI thread. The
+// presentation path waits on geometry/input mutexes also used by background
+// workers that dispatch back to that thread. Run the command on an async
+// executor instead, preserving the synchronous helper for smoke verification.
+#[tauri::command]
+pub async fn desktop_overlay_host_present(
+    app: AppHandle,
+    webview: Webview,
+    frame: Frame,
+) -> Result<(), String> {
+    desktop_overlay_host_present_sync(app, webview, frame)
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Rendered {
@@ -335,7 +347,7 @@ struct Rendered {
 /// portals exist and the owned native window is visible in the compositor.
 /// Evaluating JavaScript alone does NOT mean the user can review a request.
 #[tauri::command(rename_all = "camelCase")]
-pub fn desktop_overlay_host_rendered(
+pub async fn desktop_overlay_host_rendered(
     app: AppHandle,
     webview: Webview,
     session: String,
@@ -346,20 +358,22 @@ pub fn desktop_overlay_host_rendered(
     if !input::native_visible(&app)? {
         return Err("native overlay is not visible".into());
     }
-    let guard = current_frame()
-        .lock()
-        .map_err(|_| "overlay frame lock poisoned")?;
-    let frame = guard.as_ref().ok_or("no active native overlay")?;
-    if frame.session != session
-        || frame.revision != revision
-        || frame.surfaces.len() != surface_ids.len()
-        || !frame
-            .surfaces
-            .iter()
-            .map(|surface| surface.id.as_str())
-            .eq(surface_ids.iter().map(String::as_str))
     {
-        return Err("stale native overlay presentation confirmation".into());
+        let guard = current_frame()
+            .lock()
+            .map_err(|_| "overlay frame lock poisoned")?;
+        let frame = guard.as_ref().ok_or("no active native overlay")?;
+        if frame.session != session
+            || frame.revision != revision
+            || frame.surfaces.len() != surface_ids.len()
+            || !frame
+                .surfaces
+                .iter()
+                .map(|surface| surface.id.as_str())
+                .eq(surface_ids.iter().map(String::as_str))
+        {
+            return Err("stale native overlay presentation confirmation".into());
+        }
     }
     app.emit_to(
         "shell",
@@ -374,7 +388,7 @@ pub fn desktop_overlay_host_rendered(
 }
 
 #[tauri::command]
-pub fn desktop_overlay_host_regions(
+pub async fn desktop_overlay_host_regions(
     app: AppHandle,
     webview: Webview,
     session: String,
@@ -383,61 +397,76 @@ pub fn desktop_overlay_host_regions(
 ) -> Result<(), String> {
     overlay_only(&webview)?;
     input::validate_regions(&regions)?;
-    let guard = current_frame()
-        .lock()
-        .map_err(|_| "overlay frame lock poisoned")?;
-    let frame = guard.as_ref().ok_or("no active native overlay")?;
-    if frame.session != session || frame.revision != revision {
-        return Err("stale overlay hit-region update".into());
-    }
-    if frame
-        .surfaces
-        .iter()
-        .any(|s| matches!(s.kind.as_str(), "dialog" | "command"))
-    {
-        return input::set_mode(&app, input::InputMode::Modal);
-    }
-    input::set_mode(&app, input::InputMode::Regions(regions))
+    let modal = {
+        let guard = current_frame()
+            .lock()
+            .map_err(|_| "overlay frame lock poisoned")?;
+        let frame = guard.as_ref().ok_or("no active native overlay")?;
+        if frame.session != session || frame.revision != revision {
+            return Err("stale overlay hit-region update".into());
+        }
+        frame
+            .surfaces
+            .iter()
+            .any(|s| matches!(s.kind.as_str(), "dialog" | "command"))
+    };
+    input::set_mode(
+        &app,
+        if modal {
+            input::InputMode::Modal
+        } else {
+            input::InputMode::Regions(regions)
+        },
+    )
 }
 
-#[tauri::command]
-pub fn desktop_overlay_host_action(
+pub fn desktop_overlay_host_action_sync(
     app: AppHandle,
     webview: Webview,
     action: Action,
 ) -> Result<(), String> {
     overlay_only(&webview)?;
-    let guard = current_frame()
-        .lock()
-        .map_err(|_| "overlay frame lock poisoned")?;
-    let frame = guard.as_ref().ok_or("no active native overlay")?;
-    if frame.session != action.session || frame.revision != action.revision {
-        return Err("stale native overlay action".into());
-    }
-    let surface = frame
-        .surfaces
-        .iter()
-        .find(|s| s.id == action.surface_id)
-        .ok_or("unknown native overlay surface")?;
-    if action.action_id != "dismiss" {
-        if !surface
-            .options
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .any(|o| o.id == action.action_id && o.disabled != Some(true))
-        {
-            return Err("unknown native overlay action".into());
+    {
+        let guard = current_frame()
+            .lock()
+            .map_err(|_| "overlay frame lock poisoned")?;
+        let frame = guard.as_ref().ok_or("no active native overlay")?;
+        if frame.session != action.session || frame.revision != action.revision {
+            return Err("stale native overlay action".into());
         }
-    } else if surface.dismissible == Some(false) {
-        return Err("native overlay cannot be dismissed".into());
+        let surface = frame
+            .surfaces
+            .iter()
+            .find(|s| s.id == action.surface_id)
+            .ok_or("unknown native overlay surface")?;
+        if action.action_id != "dismiss" {
+            if !surface
+                .options
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|o| o.id == action.action_id && o.disabled != Some(true))
+            {
+                return Err("unknown native overlay action".into());
+            }
+        } else if surface.dismissible == Some(false) {
+            return Err("native overlay cannot be dismissed".into());
+        }
     }
     app.emit_to("shell", "codemcp:native-overlay:action", action)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn desktop_overlay_host_dismiss(app: AppHandle, webview: Webview) -> Result<(), String> {
+pub async fn desktop_overlay_host_action(
+    app: AppHandle,
+    webview: Webview,
+    action: Action,
+) -> Result<(), String> {
+    desktop_overlay_host_action_sync(app, webview, action)
+}
+
+pub fn desktop_overlay_host_dismiss_sync(app: AppHandle, webview: Webview) -> Result<(), String> {
     shell_only(&webview)?;
     reset();
     #[cfg(windows)]
@@ -449,7 +478,12 @@ pub fn desktop_overlay_host_dismiss(app: AppHandle, webview: Webview) -> Result<
 }
 
 #[tauri::command]
-pub fn desktop_overlay_host_focus(app: AppHandle, webview: Webview) -> Result<(), String> {
+pub async fn desktop_overlay_host_dismiss(app: AppHandle, webview: Webview) -> Result<(), String> {
+    desktop_overlay_host_dismiss_sync(app, webview)
+}
+
+#[tauri::command]
+pub async fn desktop_overlay_host_focus(app: AppHandle, webview: Webview) -> Result<(), String> {
     shell_only(&webview)?;
     if current_frame()
         .lock()

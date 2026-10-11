@@ -6,6 +6,27 @@ import { useNativeOverlay } from "./native-overlay-provider"
 const TOOLTIP_SELECTOR = '[data-slot="tooltip-content"]'
 const MAX_TEXT_BYTES = 250
 
+function containsTooltip(node: Node): boolean {
+  return node instanceof Element && (
+    node.matches(TOOLTIP_SELECTOR) ||
+    node.querySelector(TOOLTIP_SELECTOR) !== null
+  )
+}
+
+/** Ignore unrelated DOM churn in the ChatGPT shell. Observing the whole
+ * document is needed for Radix portals, but most React mutations should
+ * never cause a fresh layout measurement or native IPC. */
+export function tooltipMutationRelevant(records: MutationRecord[]): boolean {
+  return records.some((record) => {
+    if (record.type === "attributes") {
+      return record.target instanceof Element &&
+        (record.target.matches(TOOLTIP_SELECTOR) ||
+          record.target.closest(TOOLTIP_SELECTOR) !== null)
+    }
+    return [...record.addedNodes, ...record.removedNodes].some(containsTooltip)
+  })
+}
+
 /** Read Radix's already-positioned, visible tooltip rather than attempting
  * to reconstruct its layout from sidebar button labels or pointer coordinates.
  * The source remains in the trusted shell; only its plain text and rectangle
@@ -110,7 +131,9 @@ export function DesktopNativeTooltipMirror({ active }: { active: boolean }) {
     const schedule = () => {
       if (!disposed && !raf) raf = window.requestAnimationFrame(scan)
     }
-    const observer = new MutationObserver(schedule)
+    const observer = new MutationObserver((records) => {
+      if (tooltipMutationRelevant(records)) schedule()
+    })
     observer.observe(document.body, {
       childList: true,
       subtree: true,

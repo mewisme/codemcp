@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Removed cross-thread deadlock paths in the Desktop native WebView2 overlay compositor. Owner-window geometry and hit-region updates now run on the Tauri UI thread without holding mutexes across Window or Win32 operations; WebView2 route/visibility/resize mutations read the latest placement state only after releasing its mutex. Rapid tooltip/layout updates are coalesced, and native IPC commands have bounded deadlines so a stalled overlay falls back instead of blocking its entire command queue. A native overlay startup escape hatch (`CODEMCP_DESKTOP_DISABLE_NATIVE_OVERLAY=1`) keeps the trusted React dialogs available for troubleshooting.
+
 - Stabilized the retired Admin HTTP regression check by disabling keep-alive reuse in its temporary MCP HTTP test client before bounded graceful shutdown. The test still verifies that retired API, Admin and OAuth callback endpoints are absent while MCP health, reload and private runtime control remain functional; production listener semantics are unchanged.
 
 - Restored the complete Desktop frontend regression gate after retiring Browser Admin: native confirmation unit tests now exercise the supported shadcn fallback without an attached native overlay host, and the shared JSON viewer contract only checks surviving Desktop consumers. Native overlay and Canvas wallpaper effects update React refs after commit and schedule status changes without render-phase writes, while existing native WebView resize callback semantics are preserved. The Canvas/WebGL factories retain their imperative API without React Fast Refresh false positives.
