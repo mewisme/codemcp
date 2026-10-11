@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -597,8 +597,11 @@ describe("Telegram Activity Mini App", () => {
     )
 
     await userEvent.click(screen.getByRole("tab", { name: "More" }))
-    expect(screen.getByRole("tab", { name: "Metadata" })).toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: "Raw" })).toBeInTheDocument()
+    const moreDetailTabs = within(
+      screen.getByRole("tablist", { name: "More detail" })
+    )
+    expect(moreDetailTabs.getByRole("tab", { name: "Metadata" })).toBeInTheDocument()
+    expect(moreDetailTabs.getByRole("tab", { name: "Raw" })).toBeInTheDocument()
     code = screen.getByRole("code")
     expect(code.textContent).toContain('"call_id": "call_test"')
     expect(code.closest('[data-slot="scroll-area"]')).toHaveAttribute(
@@ -606,7 +609,7 @@ describe("Telegram Activity Mini App", () => {
       "both"
     )
 
-    await userEvent.click(screen.getByRole("tab", { name: "Raw" }))
+    await userEvent.click(moreDetailTabs.getByRole("tab", { name: "Raw" }))
     code = screen.getByRole("code")
     expect(code.textContent).toContain('"request"')
     expect(code.textContent).toContain('"response"')

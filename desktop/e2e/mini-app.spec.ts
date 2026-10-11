@@ -1,12 +1,28 @@
 import { expect, test } from "@playwright/test"
 
 import {
-  expectHorizontalOverflow,
   expectNoViewportOverflow,
   expectVerticalOverflow,
   installMiniAppMocks,
   tabTo,
 } from "./fixtures"
+
+// Long JSON lines wrap within the bounded Mini App detail viewport. Validate
+// independent scroll containers without requiring horizontal overflow.
+async function expectWrappedScrollArea(scrollArea: import("@playwright/test").Locator) {
+  const viewport = scrollArea.locator(
+    ':scope > [data-slot="scroll-area-viewport"]'
+  )
+  await expect(viewport).toBeVisible()
+  await expect
+    .poll(() =>
+      viewport.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth + 1
+      )
+    )
+    .toBe(true)
+  await expect(viewport.getByRole("code")).toBeVisible()
+}
 
 test.describe("Telegram Mini App interaction quality", () => {
   test("runtime feed stays responsive, keyboard reachable, filterable, and reconnects", async ({
@@ -139,7 +155,7 @@ test.describe("Telegram Mini App interaction quality", () => {
     await expectNoViewportOverflow(page)
   })
 
-  test("tool-call detail keeps request and response independently scrollable without trapping the page", async ({
+  test("tool-call detail keeps request and response readable without trapping the page", async ({
     page,
   }, testInfo) => {
     await installMiniAppMocks(page)
@@ -170,26 +186,27 @@ test.describe("Telegram Mini App interaction quality", () => {
     const requestArea = detail
       .getByRole("tabpanel", { name: "Request" })
       .locator(':scope > [data-slot="scroll-area"]')
-    await expectHorizontalOverflow(requestArea)
+    await expectWrappedScrollArea(requestArea)
 
     await detail.getByRole("tab", { name: "Response" }).click()
     const responsePanel = detail.getByRole("tabpanel", { name: "Response" })
     const responseArea = responsePanel.locator(
       ':scope > [data-slot="scroll-area"]'
     )
-    await expectHorizontalOverflow(responseArea)
+    await expectWrappedScrollArea(responseArea)
     await expectVerticalOverflow(
       responseArea.locator('[data-slot="scroll-area-viewport"]').first()
     )
     await expectNoViewportOverflow(page)
 
     await detail.getByRole("tab", { name: "More" }).click()
-    await expect(detail.getByRole("tab", { name: "Metadata" })).toBeVisible()
-    await expect(detail.getByRole("tab", { name: "Raw" })).toBeVisible()
+    const moreTabs = detail.getByRole("tablist", { name: "More detail" })
+    await expect(moreTabs.getByRole("tab", { name: "Metadata" })).toBeVisible()
+    await expect(moreTabs.getByRole("tab", { name: "Raw" })).toBeVisible()
     await expect(
       detail.getByRole("tabpanel", { name: "Metadata" }).getByRole("code")
     ).toContainText('"call_id": "call_fixture"')
-    await detail.getByRole("tab", { name: "Raw" }).click()
+    await moreTabs.getByRole("tab", { name: "Raw" }).click()
     await expect(
       detail.getByRole("tabpanel", { name: "Raw" }).getByRole("code")
     ).toContainText('"request"')
