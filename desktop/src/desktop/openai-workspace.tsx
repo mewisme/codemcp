@@ -459,7 +459,7 @@ function TargetOpenAIWorkspace({
   const agentThemeSequences = useRef(new Map<string, Promise<void>>())
   const tabIncarnationRef = useRef("")
   const loginInFlight = useRef(false)
-  const autoRestoreAttempted = useRef("")
+  const autoRestore = useRef({ incarnation: "", attempts: 0, lastAttemptAt: 0 })
 
   useStatusToast({
     id: "desktop-openai-sign-in",
@@ -521,11 +521,15 @@ function TargetOpenAIWorkspace({
     }
   }, [connected, targetId, data?.connection_generation, data?.run_id])
 
+  const loginEnabled = chatGPTStatus?.enabled
+  const loginHostAvailable = chatGPTStatus?.desktop_host_available
+  const loginGeneration = data?.connection_generation
+  const loginRunId = data?.run_id
   const login = useCallback(async () => {
     if (
       !connected ||
-      !chatGPTStatus?.enabled ||
-      !chatGPTStatus.desktop_host_available ||
+      !loginEnabled ||
+      !loginHostAvailable ||
       loginInFlight.current
     )
       return
@@ -538,8 +542,8 @@ function TargetOpenAIWorkspace({
         undefined,
         false,
         targetId,
-        data?.connection_generation,
-        data?.run_id
+        loginGeneration,
+        loginRunId
       )
       setChatGPTStatus(status)
       refresh()
@@ -549,7 +553,15 @@ function TargetOpenAIWorkspace({
       loginInFlight.current = false
       setSigningIn(false)
     }
-  }, [chatGPTStatus, connected, data, refresh, targetId])
+  }, [
+    connected,
+    loginEnabled,
+    loginHostAvailable,
+    loginGeneration,
+    loginRunId,
+    refresh,
+    targetId,
+  ])
 
   const runningChildren = useMemo(
     () => projectOpenAIChildren(data?.agents ?? [], data?.surfaces ?? [], []),
@@ -1068,30 +1080,77 @@ function TargetOpenAIWorkspace({
   )
   useEffect(() => {
     // The dedicated WebView2 data directory survives a Desktop reload, but
-    // the native primary surface does not. Reacquire and verify the persisted
-    // session once per bound runtime incarnation, without asking for login
-    // again. Do not race an in-progress login that already owns a surface.
+    // the native primary surface may disappear later in the same runtime.
+    // Reacquire persisted sessions with bounded backoff, never reloading a
+    // live WebView or racing an in-progress login that owns the surface.
     const detached = !chatGPTStatus?.desktop_primary_attached && !primaryId
     const orphanedLogin = Boolean(
       chatGPTStatus?.desktop_primary_attached &&
       !chatGPTStatus.desktop_profile_ready &&
       chatGPTStatus.desktop_login_in_progress === false
     )
+    const incarnation = `${targetId}/${data?.connection_generation}/${data?.run_id}`
+    if (autoRestore.current.incarnation !== incarnation) {
+      autoRestore.current = { incarnation, attempts: 0, lastAttemptAt: 0 }
+    }
+    if (primaryId) {
+      // A successful attachment must not consume recovery opportunities if
+      // this same browser surface is released again later.
+      autoRestore.current.attempts = 0
+      autoRestore.current.lastAttemptAt = 0
+    }
     if (
       !connected ||
       !data?.run_id ||
       data.target_id !== targetId ||
       !chatGPTStatus?.enabled ||
       !chatGPTStatus.desktop_host_available ||
-      (!detached && !orphanedLogin) ||
-      loginInFlight.current
+      (!detached && !orphanedLogin)
     )
       return
-    const attempt = `${targetId}/${data.connection_generation}/${data.run_id}`
-    if (autoRestoreAttempted.current === attempt) return
-    autoRestoreAttempted.current = attempt
-    void login()
-  }, [connected, data, chatGPTStatus, login, primaryId, targetId])
+    // An unverified profile may require an actual user sign-in. Open it once
+    // automatically, but do not repeatedly relaunch an unfinished login.
+    if (!chatGPTStatus.desktop_profile_ready && autoRestore.current.attempts > 0)
+      return
+    let cancelled = false
+    let timer: number
+    const schedule = () => {
+      const { attempts, lastAttemptAt } = autoRestore.current
+      const backoff = attempts === 0 ? 0 : Math.min(30000, 2000 * 2 ** Math.min(attempts - 1, 4))
+      const delay = Math.max(0, lastAttemptAt + backoff - Date.now())
+      timer = window.setTimeout(async () => {
+        if (cancelled) return
+        if (loginInFlight.current) {
+          timer = window.setTimeout(schedule, 1000)
+          return
+        }
+        autoRestore.current.attempts += 1
+        autoRestore.current.lastAttemptAt = Date.now()
+        await login()
+        // Keep recovering an authenticated profile even if status polling
+        // returns unchanged values after a failed native attachment.
+        if (!cancelled && chatGPTStatus?.desktop_profile_ready) schedule()
+      }, delay)
+    }
+    schedule()
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [
+    connected,
+    data?.connection_generation,
+    data?.run_id,
+    data?.target_id,
+    chatGPTStatus?.enabled,
+    chatGPTStatus?.desktop_host_available,
+    chatGPTStatus?.desktop_profile_ready,
+    chatGPTStatus?.desktop_primary_attached,
+    chatGPTStatus?.desktop_login_in_progress,
+    login,
+    primaryId,
+    targetId,
+  ])
   const activeChildId =
     fanoutVisible && current?.live ? current.surfaceId : undefined
   const finishNativeResize = useCallback(() => {
@@ -1484,7 +1543,7 @@ function TargetOpenAIWorkspace({
                       ? chatGPTStatus.desktop_profile_ready
                         ? chatGPTStatus.desktop_primary_attached
                           ? "Connecting the authenticated Desktop WebView to this workspace."
-                          : "Select Reopen ChatGPT above to restore the authenticated Desktop session."
+                          : "Restoring the authenticated Desktop WebView automatically."
                         : "Select Sign in to ChatGPT above to open this WebView and log in using its private Desktop profile."
                       : undefined
                 }

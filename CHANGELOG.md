@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop OpenAI Workspace now retries restoring an authenticated primary WebView2 when its runtime attachment is lost, and automatically re-reveals a native controller that becomes hidden. If the primary native controller disappears, the Desktop host recreates it using the persisted profile and saved ChatGPT page while preserving route and dialog visibility guards; managed-agent WebViews are not replaced during recovery.
+
 - Fixed Desktop getting stuck reconnecting until the Go backend was restarted: authenticated Desktop sessions are released when both channels disconnect, expired sessions are reclaimed automatically and during handshake admission, and abandoned sockets or unresponsive request handlers no longer occupy transport capacity indefinitely. Desktop bootstrap calls now time out instead of hanging, and session-capacity or stale-runtime handshake rejections return safe structured errors that Desktop can identify and retry. One-channel reattachment still works without restarting the runtime.
 
 - Desktop dialogs and menus now wait for a Tauri UI-thread WebView2 parking acknowledgement before opening over native browser bounds. Offscreen parking no longer calls `show()` unnecessarily, reducing focus-steal risks; rapid route transitions continue to use ordered native placement requests.

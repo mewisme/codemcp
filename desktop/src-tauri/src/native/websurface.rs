@@ -153,6 +153,10 @@ struct PresentationState {
 
 pub trait NativeWebSurfaceAdapter: Send + Sync {
     fn supported(&self) -> bool;
+    // Non-native test adapters may not expose controller presence.
+    fn is_attached(&self, _label: &str) -> bool {
+        true
+    }
     fn create(&self, label: &str, primary: bool) -> SurfaceResult<()>;
     fn close(&self, label: &str) -> SurfaceResult<()>;
     fn clear_all_browsing_data(&self, label: &str) -> SurfaceResult<()>;
@@ -224,19 +228,25 @@ impl TauriChildWebviewAdapter {
         let presentations = self.presentations.clone();
         let label = label.to_owned();
         self.app.run_on_main_thread(move || {
-            let bounds = {
+            let placement = {
                 let Ok(state) = presentations.lock() else {
                     return;
                 };
                 state.surfaces.get(&label).map(|surface| {
-                    if surface.presented {
-                        surface.bounds.unwrap_or_else(parked_surface_bounds)
-                    } else {
-                        parked_surface_bounds()
-                    }
+                    let presented = state.route_active && surface.presented;
+                    (
+                        if presented {
+                            surface.bounds.unwrap_or_else(parked_surface_bounds)
+                        } else {
+                            parked_surface_bounds()
+                        },
+                        presented,
+                    )
                 })
             };
-            let Some(bounds) = bounds else { return };
+            let Some((bounds, presented)) = placement else {
+                return;
+            };
             let Some(webview) = app.get_webview(&label) else {
                 return;
             };
@@ -246,7 +256,7 @@ impl TauriChildWebviewAdapter {
             // Normal bounds updates never need another show() (which can
             // trigger Win32 focus/window events). Only a visibility or route
             // transition explicitly reasserts the child window's liveness.
-            if ensure_visible {
+            if ensure_visible && presented {
                 if let Err(error) = webview.show() {
                     eprintln!("CodeMCP native WebView visibility failed for {label}: {error}");
                 }
@@ -447,6 +457,10 @@ impl TauriChildWebviewAdapter {
 }
 
 impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
+    fn is_attached(&self, label: &str) -> bool {
+        self.app.get_webview(label).is_some()
+    }
+
     fn devtools(&self, label: &str, method: &str, params: &str) -> SurfaceResult<String> {
         self.call_devtools_method(label, method, params)
     }
@@ -497,9 +511,9 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
             }
             match self.presentations.lock() {
                 Ok(mut presentations) => {
-                    presentations
-                        .surfaces
-                        .insert(label.to_owned(), SurfacePresentation::default());
+                    // Preserve the route and overlay gate when a lost native
+                    // controller is recreated for the same logical surface.
+                    presentations.surfaces.entry(label.to_owned()).or_default();
                 }
                 Err(_) => {
                     let _ = webview.close();
@@ -575,11 +589,24 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
     fn reconcile_bounds(&self, label: &str, bounds: SurfaceBounds) -> SurfaceResult<bool> {
         #[cfg(target_os = "windows")]
         {
+            // An inactive or occluded surface must stay parked, even when a
+            // stale watchdog request completes after its route changed.
+            let presented = self
+                .presentations
+                .lock()
+                .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?
+                .surfaces
+                .get(label)
+                .is_some_and(|surface| surface.presented);
+            if !presented {
+                return Ok(false);
+            }
             let webview = self.webview(label)?;
             // WebView2 may marshal these reads to the UI thread. Never hold
             // the presentation mutex across them.
             let actual = webview.bounds()?;
             let scale = self.window.scale_factor()?;
+            let native_visible = self.native_visibility(label)?;
             let changed = {
                 let mut presentations = self
                     .presentations
@@ -604,10 +631,12 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                 }
                 changed
             };
-            if changed {
-                self.schedule_placement(label, false)?;
+            if changed || !native_visible {
+                // Re-show only while currently presented. schedule_placement
+                // checks the latest route gate on the native UI thread.
+                self.schedule_placement(label, !native_visible)?;
             }
-            return Ok(changed);
+            return Ok(changed || !native_visible);
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -989,6 +1018,7 @@ struct ProfileLogoutResponse {
 
 pub struct DesktopSurfaceHost {
     adapter: Arc<dyn NativeWebSurfaceAdapter>,
+    primary_recovery: Mutex<()>,
     profile_id: String,
     profile_ready: AtomicBool,
     notification_ready: AtomicBool,
@@ -1046,6 +1076,7 @@ impl DesktopSurfaceHost {
         validate_id("profile_id", &profile_id, "profile", 8).map_err(|error| error.to_string())?;
         Ok(Arc::new(Self {
             adapter,
+            primary_recovery: Mutex::new(()),
             profile_id,
             profile_ready: AtomicBool::new(profile_ready),
             notification_ready: AtomicBool::new(false),
@@ -1229,6 +1260,13 @@ impl DesktopSurfaceHost {
         {
             let mut surfaces = self.lock_surfaces()?;
             if surfaces.contains_key(&key) {
+                if !self.adapter.is_attached(&label) {
+                    return Err(callback_error(
+                        ErrorCode::Unavailable,
+                        "Desktop WebSurface native controller is missing",
+                        true,
+                    ));
+                }
                 return Ok(SurfaceCreateResponse { created: true });
             }
             let runtime_surface_count = surfaces
@@ -1969,8 +2007,62 @@ impl DesktopSurfaceHost {
     ) -> Result<bool, ProtocolError> {
         validate_bounds(bounds)?;
         let label = self.surface_label(runtime_id, surface_id)?;
+        // The runtime can still own a surface after WebView2 closes its
+        // controller. Restore only the primary: managed-agent tabs are owned
+        // by running executions and must not be replaced behind their backs.
+        let recreated = if self.is_primary_surface(runtime_id, surface_id)
+            && !self.adapter.is_attached(&label)
+        {
+            let _guard = self.primary_recovery.lock().map_err(|_| {
+                callback_error(
+                    ErrorCode::Unavailable,
+                    "Desktop primary recovery is unavailable",
+                    true,
+                )
+            })?;
+            if self.adapter.is_attached(&label) {
+                false
+            } else {
+                if !self.is_primary_surface(runtime_id, surface_id) {
+                    return Err(callback_error(
+                        ErrorCode::NotFound,
+                        "Desktop primary surface was released during recovery",
+                        true,
+                    ));
+                }
+                self.adapter.create(&label, true).map_err(|error| {
+                    native_callback_error("restore Desktop primary WebView", error, true)
+                })?;
+                if !self.is_primary_surface(runtime_id, surface_id) {
+                    let _ = self.adapter.close(&label);
+                    return Err(callback_error(
+                        ErrorCode::NotFound,
+                        "Desktop primary surface was released during recovery",
+                        true,
+                    ));
+                }
+                let url = self
+                    .primary_last_url
+                    .lock()
+                    .ok()
+                    .and_then(|saved| saved.as_ref().and_then(|url| Url::parse(url).ok()))
+                    .unwrap_or_else(|| Url::parse(PRIMARY_HOME_URL).expect("valid primary URL"));
+                if let Err(error) = self.adapter.navigate(&label, url) {
+                    let _ = self.adapter.close(&label);
+                    return Err(native_callback_error(
+                        "restore Desktop primary URL",
+                        error,
+                        true,
+                    ));
+                }
+                true
+            }
+        } else {
+            false
+        };
         self.adapter
             .reconcile_bounds(&label, bounds)
+            .map(|reconciled| recreated || reconciled)
             .map_err(|error| {
                 native_callback_error("reconcile Desktop WebSurface bounds", error, true)
             })
@@ -2763,6 +2855,9 @@ mod tests {
         fn supported(&self) -> bool {
             self.supported
         }
+        fn is_attached(&self, label: &str) -> bool {
+            self.state.lock().unwrap().labels.contains(label)
+        }
 
         fn create(&self, label: &str, primary: bool) -> SurfaceResult<()> {
             let mut state = self.state.lock().unwrap();
@@ -2867,6 +2962,98 @@ mod tests {
                 .push((label.to_owned(), enabled, theme.to_owned()));
             Ok(())
         }
+    }
+
+    #[tokio::test]
+    async fn missing_primary_controller_recovers_without_replacing_managed_agents() {
+        let adapter = FakeAdapter::supported();
+        let host = DesktopSurfaceHost::with_primary_url(
+            adapter.clone(),
+            PROFILE.to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+            Some("https://chatgpt.com/c/recovered".to_owned()),
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": SURFACE, "owner": "launcher_primary"
+                })),
+            )
+            .await
+            .unwrap();
+        let managed_id = "surface_bbbbbbbbbbbbbbbb";
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": managed_id,
+                    "owner": "managed_agent",
+                    "agent_id": "agent_bbbbbbbbbbbbbbbb",
+                    "workspace_id": "ws_test"
+                })),
+            )
+            .await
+            .unwrap();
+        let primary_label = surface_label(RUNTIME_A, SURFACE).unwrap();
+        let managed_label = surface_label(RUNTIME_A, managed_id).unwrap();
+        {
+            let mut state = adapter.state.lock().unwrap();
+            state.labels.remove(&primary_label);
+            state.labels.remove(&managed_label);
+        }
+        // A repeated create must not falsely acknowledge a missing native
+        // controller before the presenter's recovery has replaced it.
+        let error = callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({ "surface_id": SURFACE, "owner": "launcher_primary" })),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Unavailable);
+        assert!(error.retryable);
+        let bounds = SurfaceBounds {
+            x: 16.0,
+            y: 32.0,
+            width: 800.0,
+            height: 600.0,
+        };
+        assert!(host
+            .reconcile_local_bounds(RUNTIME_A, SURFACE, bounds)
+            .unwrap());
+        assert!(!host
+            .reconcile_local_bounds(RUNTIME_A, SURFACE, bounds)
+            .unwrap());
+        assert!(!host
+            .reconcile_local_bounds(RUNTIME_A, managed_id, bounds)
+            .unwrap());
+        let state = adapter.state.lock().unwrap();
+        assert!(state.labels.contains(&primary_label));
+        assert!(!state.labels.contains(&managed_label));
+        assert_eq!(
+            state
+                .created_surfaces
+                .iter()
+                .filter(|(label, _)| label == &primary_label)
+                .count(),
+            2
+        );
+        assert_eq!(
+            state
+                .created_surfaces
+                .iter()
+                .filter(|(label, _)| label == &managed_label)
+                .count(),
+            1
+        );
+        assert!(state
+            .navigations
+            .contains(&(primary_label, "https://chatgpt.com/c/recovered".to_owned(),)));
     }
 
     #[tokio::test]

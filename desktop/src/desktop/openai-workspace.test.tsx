@@ -1999,6 +1999,164 @@ describe("Desktop native OpenAI child binding", () => {
     ).toHaveLength(1)
   })
 
+  it("retries a missing persisted WebView after an attachment failure without user interaction", async () => {
+    const status: DesktopChatGPTStatus = {
+      enabled: true,
+      state: "ready",
+      surface_provider: "desktop",
+      desktop_host_available: true,
+      desktop_profile_ready: true,
+      desktop_primary_attached: false,
+      authenticated: true,
+    }
+    const state = {
+      target_id: "target_retry",
+      run_id: "run_retry",
+      connection_generation: 4,
+      synchronized: true,
+      agents: [],
+      surfaces: [] as DesktopAgentSurface[],
+    }
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue(state)
+    let restoreCalls = 0
+    vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(async (operation) => {
+      if (operation === "integration.chatgpt-web.status") return status as never
+      if (operation === "integration.chatgpt-web.login") {
+        restoreCalls += 1
+        if (restoreCalls === 1) throw new Error("native WebView temporarily unavailable")
+        status.desktop_primary_attached = true
+        state.surfaces = [{
+          surface_id: "surface_retry",
+          owner: "launcher_primary",
+          agent_id: "",
+          workspace_id: "",
+          state: "acquired",
+        }]
+        return status as never
+      }
+      return undefined as never
+    })
+    render(
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_retry"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed={false}
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    await waitFor(() => expect(restoreCalls).toBe(2), { timeout: 6000 })
+    await waitFor(() =>
+      expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
+        "data-native-surface",
+        "surface_retry"
+      )
+    )
+    expect(restoreCalls).toBe(2)
+  })
+
+  it("reopens a primary WebView released after it was already attached to this runtime", async () => {
+    const intervalSpy = vi.spyOn(window, "setInterval")
+    const status: DesktopChatGPTStatus = {
+      enabled: true,
+      state: "ready",
+      surface_provider: "desktop",
+      desktop_host_available: true,
+      desktop_profile_ready: true,
+      desktop_primary_attached: true,
+      authenticated: true,
+    }
+    const state = {
+      target_id: "target_reacquire",
+      run_id: "run_reacquire",
+      connection_generation: 2,
+      synchronized: true,
+      agents: [],
+      surfaces: [{
+        surface_id: "surface_original",
+        owner: "launcher_primary",
+        agent_id: "",
+        workspace_id: "",
+        state: "acquired" as const,
+      }] as DesktopAgentSurface[],
+    }
+    vi.mocked(readDesktopOpenAIState).mockImplementation(async () => ({ ...state }))
+    vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(async (operation) => {
+      if (operation === "integration.chatgpt-web.status") return { ...status } as never
+      if (operation === "integration.chatgpt-web.login") {
+        status.desktop_primary_attached = true
+        state.surfaces = [{
+          surface_id: "surface_recovered",
+          owner: "launcher_primary",
+          agent_id: "",
+          workspace_id: "",
+          state: "acquired",
+        }]
+        return { ...status } as never
+      }
+      return undefined as never
+    })
+    const view = render(
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_reacquire"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed={false}
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    try {
+      await waitFor(() =>
+        expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
+          "data-native-surface", "surface_original"
+        )
+      )
+      const logins = () => vi.mocked(invokeDesktopRuntimeOperation).mock.calls.filter(
+        ([operation]) => operation === "integration.chatgpt-web.login"
+      )
+      expect(logins()).toHaveLength(0)
+
+      // Simulate the two existing runtime/status polls observing a native
+      // release after the surface had already been shown successfully.
+      state.surfaces = []
+      status.desktop_primary_attached = false
+      const pollState = intervalSpy.mock.calls.find(([, delay]) => delay === 1200)?.[0]
+      const pollStatus = intervalSpy.mock.calls.findLast(([, delay]) => delay === 5000)?.[0]
+      expect(pollState).toBeDefined()
+      expect(pollStatus).toBeDefined()
+      await act(async () => {
+        if (typeof pollState === "function") pollState()
+        await Promise.resolve()
+      })
+      await waitFor(() =>
+        expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
+          "data-native-surface", "unattached"
+        )
+      )
+      await act(async () => {
+        if (typeof pollStatus === "function") pollStatus()
+        await Promise.resolve()
+      })
+      await waitFor(() => expect(logins()).toHaveLength(1))
+      await waitFor(() =>
+        expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
+          "data-native-surface", "surface_recovered"
+        )
+      )
+    } finally {
+      view.unmount()
+      intervalSpy.mockRestore()
+    }
+  })
+
   it("restores a persisted authenticated profile without a second click after Desktop reload", async () => {
     const status: DesktopChatGPTStatus = {
       enabled: true,
