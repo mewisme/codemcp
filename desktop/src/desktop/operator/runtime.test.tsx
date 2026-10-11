@@ -85,7 +85,7 @@ describe("Runtime management card", () => {
     expect(card).toHaveTextContent("linux / amd64")
     expect(card).toHaveTextContent("0.0.1-dev")
     expect(card).toHaveTextContent("Ready")
-    expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled()
+    expect(screen.queryByRole("button", { name: "Restart" })).not.toBeInTheDocument()
 
     const user = userEvent.setup()
     await user.click(screen.getByRole("button", { name: "Refresh runtime" }))
@@ -94,8 +94,9 @@ describe("Runtime management card", () => {
       screen.getByRole("button", { name: "More runtime actions" })
     )
     expect(
-      await screen.findByRole("menuitem", { name: "Stop runtime" })
+      await screen.findByRole("menuitem", { name: "Restart runtime" })
     ).toBeEnabled()
+    expect(screen.getByRole("menuitem", { name: "Stop runtime" })).toBeEnabled()
     expect(
       screen.getByRole("menuitem", { name: "Retry attachment" })
     ).toHaveAttribute("aria-disabled", "true")

@@ -1,17 +1,140 @@
-# Frontend source layout
+# Desktop frontend source architecture
 
-The frontend is organized by ownership rather than one flat `pages/` or `components/` directory.
+This package contains **two distinct React entrypoints** and the native Tauri host.
+Structure follows runtime authority and feature ownership; it does not mirror the
+retired Browser Admin SPA.
 
-- `features/<domain>/pages/` owns route-level screens and their colocated tests. Related screens share a domain (for example `workspaces` or `observability`).
-- `components/layout/` contains app shell, theme, page layout and loading states.
-- `components/data/` contains reusable tabular presentation.
-- `components/display/` contains generic display and dialog helpers.
-- `components/approvals/`, `components/settings/`, and `components/workspaces/` contain reusable domain-related UI.
-- `components/ui/` holds unmodified shadcn registry primitives; `components/ui/custom/` holds wrappers or extended variants such as two-axis scrolling. Never add project-specific props or logic directly to generated shadcn source files.
-- `desktop/` owns the native Tauri shell, WebSurfaces and onboarding flow. `mini-app/` owns the Telegram app.
-- `lib/` owns transport, API, canonical presentation contracts and cross-feature utilities. `hooks/` holds cross-feature React hooks.
-- `router.tsx`, `App.tsx`, and `main.tsx` remain in the root as web application entrypoints.
+## Entrypoints and build targets
 
-Use the `@/` alias for imports across these boundaries and relative imports for implementation details inside one feature. Add a new feature folder instead of placing another screen in a flat root directory. Keep tests beside their subject.
+| Target | Entry | Build owner |
+| --- | --- | --- |
+| Native Desktop | `desktop/index.html` → `desktop/main.tsx` → `desktop/app.tsx` | `../vite.config.ts`, `../src-tauri/` |
+| Telegram Mini App | `mini-app.html` → `mini-app/main.tsx` → `mini-app/app.tsx` | `../vite.mini-app.config.ts`, Go Telegram embed |
+| Desktop native surface probe | `desktop/surface-probe.html` → `desktop/surface-probe.ts` | Desktop Vite build |
 
-The move preserves route paths, native entrypoints, and backend contracts. Operation reachability uses feature page globs and must be updated if a new page ownership convention is introduced.
+Paths in this document are relative to `desktop/src/` unless noted.
+There is **no** root `src/main.tsx`, `src/App.tsx`, `src/router.tsx` or
+production Browser Admin page tree. Do not reintroduce an Admin HTTP client.
+
+## Ownership and import boundaries
+
+| Owner | Source | Responsibility |
+| --- | --- | --- |
+| Go runtime | repository `internal/application/`, `internal/agent/`, `internal/approval/`, `internal/capability/` | Operations, capability policy, grants/confirmations, agent lifecycle/recovery, secrets and persisted configuration |
+| Go Desktop transport | repository `internal/runtime/desktopprotocol/`, `internal/runtime/desktoptransport/` | Wire contracts, session binding, authorization, event streams, WebSurface leases and transport limits |
+| Tauri protocol | `../src-tauri/src/protocol/{contract,client,transport}.rs` | Secure native protocol session, control/stream channels, heartbeat and reconnect |
+| Tauri native host | `../src-tauri/src/native/` | Runtime discovery/switch, WebView registry/profile/geometry/parking, OS window/tray/notifications, setup bootstrap |
+| Desktop React shell | `desktop/main.tsx`, `desktop/app.tsx`, `desktop/control-center.tsx`, `desktop/runtime-shell.ts`, `desktop/runtime-client.ts`, `desktop/native.ts` | Setup-or-shell entry, navigation, runtime read models, immutable target-bound operation client and typed native IPC facade |
+| Desktop feature UI | `desktop/{openai-workspace,operator,workspace-management,setup,lifecycle}/` | Page state, forms, inspector and presentation of Go-owned operations |
+| Desktop appearance | `desktop/presentation/`, `desktop/motion/` | **One** Standard/Canvas presentation state, surface variables, optional effects and reduced-motion policy |
+| Telegram client | `mini-app/` | Telegram session and API, independent live feed and mobile UI; no Tauri IPC dependency |
+| Shared UI and contracts | `components/`, `lib/`, `hooks/` | Shadcn primitives, narrowly shared compositions, canonical DTOs and transport abstractions |
+
+Use `@/` for shared imports across boundaries and relative paths within one
+feature. Keep tests colocated. Extend the existing module owner instead of adding
+parallel stores, protocol clients or renderers.
+
+The runtime-specific flow is:
+`DesktopApp` → `DesktopControlCenter` → `useDesktopRuntimeShell` →
+`DesktopRuntimeClient.withBinding({ targetId, generation, runId })` →
+`desktop/native.ts` Tauri IPC → Rust `RuntimeTargetManager` /
+`DesktopProtocolClient` → Go Desktop transport / application dispatcher.
+
+All protected operations require the exact selected target, connection generation
+and run ID. Missing/stale binding must fail closed. Rust retains native credentials
+and WebView profile/cookies; React must not persist or expose them. Go remains the
+only authority for runtime service/config changes, approvals, agent scheduling and
+ChatGPT Web DOM automation. Setup inspection before attachment uses its existing
+explicit native bootstrap path, not an invented unbound Go operation.
+
+OpenAI primary and child-agent surfaces share the native host/profile. React owns
+desired layout and dialogs, while Tauri owns actual child-WebView bounds, visibility,
+route activation and **offscreen parking**. A React popup overlapping native content
+must wait for the native parking acknowledgment. Hidden live agents remain
+authenticated and processing; never replace parking with a reload or implicit cancel.
+Standard and Canvas use the **same** component structure and surface configuration,
+with Canvas materials/effects applied by the existing presentation owner.
+
+## Native IPC contract inventory
+
+The authoritative registration list is
+`../src-tauri/src/lib.rs` (`tauri::generate_handler!`), and the current
+TypeScript facade is `desktop/native.ts`. At the audit baseline there are
+**39 registered Tauri commands**; **31 direct `invoke()` command IDs** appear
+in `desktop/native.ts`. The eight other registered commands are consumed
+elsewhere or retained as native entrypoints.
+
+| Group | Registered command IDs |
+| --- | --- |
+| Host and window | `desktop_host_platform`, `desktop_show`, `desktop_hide`, `desktop_quit`, `desktop_tray_available`, `desktop_startup_enabled`, `desktop_set_startup`, `desktop_take_navigation` |
+| Notification | `desktop_notify_approval`, `desktop_notification_preferences_get`, `desktop_notification_preferences_set` |
+| Runtime and operations | `desktop_runtime_attachment_status`, `desktop_openai_state`, `desktop_connection_state`, `desktop_runtime_targets`, `desktop_runtime_switch`, `desktop_runtime_start`, `desktop_runtime_lifecycle`, `desktop_runtime_retry`, `desktop_runtime_invoke`, `desktop_operator_state`, `desktop_operation_catalog` |
+| WebSurface | `desktop_surface_set_bounds`, `desktop_surface_reconcile_bounds`, `desktop_surface_set_visible`, `desktop_surface_set_route_active`, `desktop_surface_set_appearance`, `desktop_surface_set_canvas_effect`, `desktop_surface_set_slash_prompts`, `desktop_surface_take_slash_prompt`, `desktop_surface_apply_slash_prompt`, `desktop_surface_set_color_scheme`, `desktop_surface_set_canvas_wallpaper`, `desktop_surface_focus` |
+| Setup | `desktop_setup_inspect`, `desktop_setup_execute`, `desktop_setup_verify`, `desktop_onboarding_state`, `desktop_onboarding_save` |
+
+Do not rename commands, JSON keys, error conventions or Go wire payloads when
+splitting a facade. Use `internal/runtime/desktoptransport/testdata/client-conformance-v1.json`
+as a cross-language protocol regression fixture. A source-code import reorganization
+does not authorize a new runtime owner or different client transport.
+
+## Baseline source inventory (2026-10-11, main `7920ee86`)
+
+Includes `.ts`, `.tsx`, `.css`, `.rs` under `desktop/src` and
+`desktop/src-tauri/src`; excludes dependency, build and generated output
+directories. Line counts are physical file lines, not semantic complexity.
+
+| Extension | Files | Approximate lines |
+| --- | ---: | ---: |
+| TSX | 343 | 153,600 |
+| TS | 104 | 19,424 |
+| Rust | 21 | 13,544 |
+| CSS | 4 | 1,392 |
+| **Total** | **472** | **187,960** |
+
+Among non-test, non-generated and non-Canvas-renderer files: **124** have at
+least 200 lines, **46** at least 400, **23** at least 600, **16** at least
+800, **11** at least 1,000, and **6** at least 1,500. These thresholds are
+diagnostic only. Large generated DTOs, demo preset tables, third-party/shadcn
+primitives and tightly coupled WebGPU/WebGL renderers must **not** be split on
+line count alone. Rust files also contain sizable inline `#[cfg(test)]` suites.
+
+The TypeScript static local import/export graph covers 447 files and 868 resolved
+local edges (excluding CSS, JSON and other non-TS assets). Notable incoming edge
+counts: `components/ui/button.tsx` 55, `desktop/native.ts` 48,
+`lib/api-types.ts` 24. The largest regular Desktop composition points are
+`desktop/control-center.tsx`, `desktop/openai-workspace.tsx`,
+`desktop/setup/wizard.tsx` and `desktop/operator/agents/index.tsx`.
+`desktop/presentation/model.ts` and `default-presets.ts` have a reciprocal
+import involving `import type`, **not evidence of a runtime execution cycle**.
+These are refactoring hot spots, not proofs of current runtime defects.
+
+Known existing extractions to reuse include `desktop/openai-panel-layout.ts`,
+`openai-projection.ts`, `openai-managed-surface-presentation.ts`,
+`native-surface-visibility.ts`, `desktop/presentation/state.tsx`,
+`desktop/operator/activity/{records,stream-adapter}.ts`,
+`desktop/setup/{client,model}.ts` and
+`desktop/workspace-management/{client,model}.ts`.
+
+## Baseline test matrix
+
+From `desktop/`:
+
+| Command | Audit result |
+| --- | --- |
+| `npm run typecheck` | Pass |
+| `npm run lint` | Pass, 0 errors, 2 hook warnings (OpenAI Workspace and Approvals) |
+| `npm test` | **351/351 passing across 58 files** after aligning the stale Runtime action test with the current dropdown |
+| `npm run build` | Pass; current main bundle has a non-fatal >500 kB chunk warning |
+| `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check` | Pass |
+| `cargo check --manifest-path src-tauri/Cargo.toml` | Pass with 11 current unused-code warnings (primarily Windows-specific WebSurface logic on Linux) |
+
+Before updating native or cross-language contracts, also run the relevant Rust
+unit tests and Go Desktop protocol/transport tests with **isolated `CM_CONFIG_DIR`**.
+Windows WebView2 + Windows/WSL surface parking, actual focus/IME, authenticated
+primary/agent liveness and platform packaging require real host acceptance;
+Linux `cargo check` or jsdom cannot certify them.
+
+The Runtime operator test previously expected a standalone `Restart` button.
+The production UI intentionally exposes the enabled `Restart runtime` action in
+`More runtime actions`; the test now checks that actual menu contract without
+changing production runtime behavior.
