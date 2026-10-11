@@ -12,12 +12,6 @@ import {
 import { DesktopLauncherSettings } from "./settings"
 import { Toaster } from "@/components/ui/sonner"
 
-// DesktopNativeConfirmation is native-first in the shell. These settings
-// tests exercise the ordinary shadcn fallback when no native host is present.
-vi.mock("../native-overlay-provider", () => ({
-  useNativeOverlaySurface: () => false,
-  useNativeOverlayFallback: () => true,
-}))
 
 vi.mock("../native", () => ({
   desktopTrayAvailable: vi.fn(),

@@ -117,17 +117,9 @@ import {
   DesktopPresentationProvider,
   useDesktopPresentation,
 } from "./presentation/state"
-import {
-  useNativeOverlayFallback,
-  useNativeOverlaySurface,
-} from "./native-overlay-provider"
-import type { NativeOverlaySurface } from "./native-overlay-model"
-import { DesktopNativeOverlayProvider } from "./native-overlay-provider"
 import { useDesktopRuntimeShell, type DesktopShellPhase } from "./runtime-shell"
 import type { DesktopSetupClient } from "./setup/client"
 import { DesktopTitlebar } from "./titlebar"
-import { DesktopNativeToastMirror } from "./native-toast-mirror"
-import { DesktopNativeTooltipMirror } from "./native-tooltip-mirror"
 import { setDesktopSurfaceRouteActive } from "./native"
 
 // Operator screens are substantial and are not required to paint Home. Keep
@@ -250,7 +242,6 @@ export function DesktopControlCenter({
   const runtimeClient = useRuntimeClient()
   return (
     <DesktopPresentationProvider>
-      <DesktopNativeOverlayProvider>
         <DesktopCanvasShell>
           <div className="flex h-full min-h-0 flex-col">
             <DesktopTitlebar />
@@ -264,7 +255,6 @@ export function DesktopControlCenter({
             </div>
           </div>
         </DesktopCanvasShell>
-      </DesktopNativeOverlayProvider>
     </DesktopPresentationProvider>
   )
 }
@@ -299,6 +289,8 @@ function DesktopControlCenterShell({
     runtime_replacements: 0,
   }
   const [approvalOpen, setApprovalOpen] = useState(false)
+  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false)
+  const webviewObscured = commandOpen || presentationOpen || approvalOpen || workspaceMenuOpen
   const operatorKey = [
     operatorTarget,
     operatorConnection.run_id,
@@ -346,11 +338,34 @@ function DesktopControlCenterShell({
     : location.pathname.startsWith("/activity/events/")
       ? "/activity"
       : location.pathname
+  const [parkingReceipt, setParkingReceipt] = useState<{
+    path: string
+    ready: boolean
+  } | null>(null)
+  const overlayReady =
+    activePath !== "/openai" ||
+    (webviewObscured && parkingReceipt?.path === activePath && parkingReceipt.ready)
   useLayoutEffect(() => {
     // Native children sit above all React routes. The shell route is the
     // authority even when a former presenter has a pending show/reconcile.
-    void setDesktopSurfaceRouteActive(activePath === "/openai").catch(() => {})
-  }, [activePath])
+    // Only show React portals after Tauri confirms the Win32 placement.
+    let cancelled = false
+    // Clear the previous receipt before the next paint without a synchronous
+    // state update in the layout effect. A rapid close/reopen must re-park.
+    queueMicrotask(() => {
+      if (!cancelled) setParkingReceipt(null)
+    })
+    void setDesktopSurfaceRouteActive(activePath === "/openai" && !webviewObscured)
+      .then(() => {
+        if (!cancelled && activePath === "/openai" && webviewObscured)
+          setParkingReceipt({ path: activePath, ready: true })
+      })
+      .catch(() => {
+        if (!cancelled && activePath === "/openai" && webviewObscured)
+          toast.error("Unable to move ChatGPT behind the Desktop dialog. Try again or open Approvals.")
+      })
+    return () => { cancelled = true }
+  }, [activePath, webviewObscured])
   const current = useMemo(
     () =>
       navigation.find((item) => item.path === activePath) ??
@@ -368,42 +383,6 @@ function DesktopControlCenterShell({
       navigate(path)
     },
     [navigate]
-  )
-  const commandSurface = useMemo<NativeOverlaySurface | null>(
-    () =>
-      commandOpen
-        ? {
-            id: "global-command-palette",
-            kind: "command",
-            title: "Search Desktop areas...",
-            description: "Navigate CodeMCP Desktop",
-            options: navigation.map((item, index) => ({
-              id: `route-${index}`,
-              label: item.label,
-              shortcut: item.shortcut,
-              description:
-                item.path === activePath ? "Current area" : undefined,
-            })),
-          }
-        : null,
-    [commandOpen, activePath]
-  )
-  const nativeCommandPresented = useNativeOverlaySurface(
-    commandSurface,
-    (action) => {
-      if (action === "dismiss") {
-        setCommandOpen(false)
-        return
-      }
-      const selected = navigation.find(
-        (_, index) => action === `route-${index}`
-      )
-      if (selected) go(selected.path)
-    }
-  )
-  const commandFallbackVisible = useNativeOverlayFallback(
-    commandSurface?.id ?? null,
-    nativeCommandPresented
   )
 
   const reviewApproval = useCallback(
@@ -543,7 +522,7 @@ function DesktopControlCenterShell({
             onRefresh={() => void runtime.refresh()}
             onOpenRuntime={() => go("/runtime")}
             onOpenCommand={() => setCommandOpen(true)}
-            presentationOpen={presentationOpen}
+            presentationOpen={presentationOpen && overlayReady}
             onPresentationOpenChange={setPresentationOpen}
             onOpenAppearance={() => {
               setPresentationOpen(false)
@@ -626,10 +605,10 @@ function DesktopControlCenterShell({
                         panels={layout.openaiPanels}
                         collapsed={layout.openaiCollapsed}
                         obscured={
-                          commandFallbackVisible ||
-                          presentationOpen ||
-                          approvalOpen
+                          webviewObscured
                         }
+                        menuPresentationReady={overlayReady}
+                        onMenuOpenChange={setWorkspaceMenuOpen}
                         onPanelsChange={(openaiPanels) =>
                           updateLayout({ openaiPanels })
                         }
@@ -756,7 +735,7 @@ function DesktopControlCenterShell({
         </SidebarInset>
 
         <DesktopCommandPalette
-          open={commandFallbackVisible}
+          open={commandOpen && overlayReady}
           currentPath={location.pathname}
           onOpenChange={setCommandOpen}
           onNavigate={go}
@@ -767,10 +746,9 @@ function DesktopControlCenterShell({
           generation={runtime.snapshot?.switch_generation}
           runId={operatorConnection.run_id}
           onOpenChange={setApprovalOpen}
+          presentationReady={overlayReady}
           onReview={reviewApproval}
         />
-        <DesktopNativeToastMirror active={activePath === "/openai"} />
-        <DesktopNativeTooltipMirror active={activePath === "/openai"} />
         <span
           className="sr-only"
           data-desktop-presentation-mode={preferences.mode}
@@ -895,6 +873,7 @@ function NavigationGroup({
                 isActive={activePath === item.path}
                 size="sm"
                 tooltip={item.label}
+                aria-label={item.label}
                 aria-current={activePath === item.path ? "page" : undefined}
                 onClick={() => onNavigate(item.path)}
                 className="h-9 rounded-md px-3 data-[active=true]:font-semibold"

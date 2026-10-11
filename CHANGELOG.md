@@ -13,11 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Desktop approvals, Command Palette, runtime confirmations, and OpenAI Workspace menus now use their original shared React/shadcn components. Native ChatGPT WebView2 panels are parked offscreen only while overlapping UI is shown, keeping browser sessions alive without a duplicate presentation layer.
+- Moved Desktop toast notifications to top-center and applied the active Standard/Canvas transparency and blur settings to toast portals and native WebView resize placeholders. Restored the default shadcn Sidebar tooltip for collapsed navigation, including OpenAI Workspace.
 - Grouped native Desktop notification preferences under Settings → Desktop → Notifications using a nested General/Notifications tab list, instead of a separate top-level Settings tab. Notification delivery and settings remain unchanged.
 - Redesigned Desktop General into one compact preferences card combining startup controls, window actions, and application information. Build number remains the seven-click Developer Mode unlock, now presented as unobtrusive version metadata in the card footer; General and Notifications subtabs use text-only labels.
 
 ### Removed
 
+- Removed the extra Windows native-overlay WebviewWindow, its React renderer, Win32 hit-region/focus compositor, presentation IPC, duplicated toast/tooltip mirrors, and obsolete overlay smoke assets. Browser WebView2 placement and the trusted Desktop shell remain separate.
 - **Upgrade guidance:** After upgrading from `v0.3.3` or a supported legacy configuration, the removed Browser Admin listener, HTTP API, bearer token and callback endpoint are no longer available. Current configuration automatically drops `http.admin.*` while retaining MCP HTTP authentication, workspace registrations and `tunnel.admin.*` settings. Use native Desktop, CLI/TUI or Telegram to operate CodeMCP; restart an upstream OAuth login and paste the full callback URL through a protected operator input rather than redirecting to the removed Admin endpoint. Providers must approve the exact redirect URI. See the operations and integrations guides for commands and privacy limitations.
 
 - Retired the canonical `HTTP.Admin` configuration and `http.admin.*` settings, Admin HTTP auth rotation/status, CLI/TUI/Telegram Admin authentication actions, and Admin-specific runtime and project-context fields. Existing v0.3.3 and supported legacy configs are upgraded on load/save and import/export without carrying forward old Admin HTTP settings or credentials. MCP HTTP/auth/OAuth, `tunnel.admin.*` administration, and their secrets remain independent; the retired local Admin token is inert and is cleared by managed config purge.
@@ -28,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Removed cross-thread deadlock paths in the Desktop native WebView2 overlay compositor. Owner-window geometry and hit-region updates now run on the Tauri UI thread without holding mutexes across Window or Win32 operations; WebView2 route/visibility/resize mutations read the latest placement state only after releasing its mutex. Rapid tooltip/layout updates are coalesced, and native IPC commands have bounded deadlines so a stalled overlay falls back instead of blocking its entire command queue. A native overlay startup escape hatch (`CODEMCP_DESKTOP_DISABLE_NATIVE_OVERLAY=1`) keeps the trusted React dialogs available for troubleshooting.
+- Desktop dialogs and menus now wait for a Tauri UI-thread WebView2 parking acknowledgement before opening over native browser bounds. Offscreen parking no longer calls `show()` unnecessarily, reducing focus-steal risks; rapid route transitions continue to use ordered native placement requests.
 
 - Stabilized the retired Admin HTTP regression check by disabling keep-alive reuse in its temporary MCP HTTP test client before bounded graceful shutdown. The test still verifies that retired API, Admin and OAuth callback endpoints are absent while MCP health, reload and private runtime control remain functional; production listener semantics are unchanged.
 

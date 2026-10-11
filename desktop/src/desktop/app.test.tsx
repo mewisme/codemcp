@@ -8,6 +8,7 @@ import type { RuntimeClient } from "@/lib/runtime-client"
 import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
 
 import { DesktopApp } from "./app"
+import * as desktopNative from "./native"
 import { DEFAULT_CANVAS_BACKGROUND } from "./presentation/model"
 import type { DesktopSetupClient } from "./setup/client"
 import type { LauncherOnboardingState, SetupInventory } from "./setup/types"
@@ -377,6 +378,35 @@ describe("DesktopApp setup gate", () => {
     ).toBeInTheDocument()
   })
 
+  it("waits for WebView parking confirmation before mounting the OpenAI command palette", async () => {
+    let parked!: () => void
+    const parkPending = new Promise<void>((resolve) => { parked = resolve })
+    let openAIRouteShown = false
+    const routeGate = vi.spyOn(desktopNative, "setDesktopSurfaceRouteActive")
+      .mockImplementation((active) => {
+        if (active) {
+          openAIRouteShown = true
+          return Promise.resolve()
+        }
+        return openAIRouteShown ? parkPending : Promise.resolve()
+      })
+    try {
+      const user = userEvent.setup()
+      renderDesktop(setupClient(true))
+      await screen.findByLabelText("CodeMCP Desktop navigation")
+      await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
+      await screen.findByText("Native ChatGPT surface unavailable")
+      expect(openAIRouteShown).toBe(true)
+      await user.click(screen.getByRole("button", { name: /Jump to/i }))
+      expect(screen.queryByPlaceholderText("Search Desktop areas...")).toBeNull()
+      parked()
+      expect(await screen.findByPlaceholderText("Search Desktop areas...")).toBeInTheDocument()
+    } finally {
+      parked()
+      routeGate.mockRestore()
+    }
+  })
+
   it("groups quick appearance controls with labeled theme choices and a settings shortcut", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()
@@ -476,6 +506,24 @@ describe("DesktopApp setup gate", () => {
     )
   })
 
+  it("keeps the default Sidebar tooltip on OpenAI when navigation is collapsed", async () => {
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
+    await screen.findByText("Native ChatGPT surface unavailable")
+    await user.click(
+      document.querySelector("[data-desktop-sidebar-trigger='header']") as HTMLElement
+    )
+    const agents = screen.getByRole("button", { name: "Agents" })
+    await user.hover(agents)
+    const header = document.querySelector("[data-desktop-canvas-header]") as HTMLElement
+    expect(within(header).queryByRole("status")).toBeNull()
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Agents")
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveAttribute("data-side", "right")
+    await user.unhover(agents)
+  })
+
   it("keeps Canvas mode and background across all Desktop routes without capturing native ChatGPT", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()
@@ -491,6 +539,9 @@ describe("DesktopApp setup gate", () => {
       expect(
         document.querySelector("[data-desktop-canvas-shell]")
       ).toHaveAttribute("data-canvas-effect", "none")
+      expect(document.body).toHaveAttribute("data-desktop-presentation-mode", "canvas")
+      expect(document.body.style.getPropertyValue("--desktop-canvas-surface-opacity")).toBe("76%")
+      expect(document.body.style.getPropertyValue("--desktop-canvas-surface-blur")).toBe("16px")
       expect(
         document.querySelector("[data-desktop-canvas-shell]")
       ).toContainElement(document.querySelector("[data-desktop-titlebar]"))

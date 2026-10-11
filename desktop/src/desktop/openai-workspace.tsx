@@ -331,17 +331,19 @@ function NativeSurfaceRegion({
           </EmptyHeader>
         </Empty>
       )}
-      {surfaceId && resizePreview && (
+      {surfaceId && (resizePreview || obscured) && (
         <div
           aria-hidden="true"
-          data-native-resize-preview={surfaceId}
+          data-native-resize-preview={resizePreview ? surfaceId : undefined}
+          data-native-occlusion-preview={obscured && !resizePreview ? surfaceId : undefined}
+          data-desktop-surface="glass"
           className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-lg border border-border/70 bg-card px-4 text-center text-muted-foreground"
         >
-          <GripVertical className="size-5 opacity-60" />
+          {resizePreview && <GripVertical className="size-5 opacity-60" />}
           <span className="max-w-full truncate text-sm font-medium text-foreground">
             {label}
           </span>
-          <span className="text-xs">Release to resize WebView</span>
+          {resizePreview && <span className="text-xs">Release to resize WebView</span>}
         </div>
       )}
     </div>
@@ -354,6 +356,8 @@ type WorkspaceProps = {
   panels: Record<string, number>
   collapsed: boolean
   obscured: boolean
+  menuPresentationReady?: boolean
+  onMenuOpenChange?: (open: boolean) => void
   onPanelsChange: (value: Record<string, number>) => void
   onCollapsedChange: (value: boolean) => void
 }
@@ -368,6 +372,8 @@ function TargetOpenAIWorkspace({
   panels,
   collapsed,
   obscured,
+  menuPresentationReady = true,
+  onMenuOpenChange,
   onPanelsChange,
   onCollapsedChange,
 }: WorkspaceProps) {
@@ -428,6 +434,10 @@ function TargetOpenAIWorkspace({
   // overlaps their bounds, suspend the surface instead of rendering the menu
   // behind an opaque child window. Reactivate it when the menu closes.
   const menuOccluded = detailsOpen || tabMenuOpen || promptScopeMenuOpen
+  useLayoutEffect(() => {
+    onMenuOpenChange?.(menuOccluded)
+    return () => onMenuOpenChange?.(false)
+  }, [menuOccluded, onMenuOpenChange])
   const [resizePhase, setResizePhase] = useState<
     "idle" | "dragging" | "settling"
   >("idle")
@@ -1207,7 +1217,10 @@ function TargetOpenAIWorkspace({
     >
       <DesktopPageHeaderActions>
         {connected && (
-          <DropdownMenu onOpenChange={setPromptScopeMenuOpen}>
+          <DropdownMenu
+            open={promptScopeMenuOpen && menuPresentationReady}
+            onOpenChange={setPromptScopeMenuOpen}
+          >
             <DropdownMenuTrigger asChild>
               <Button
                 size="sm"
@@ -1313,7 +1326,10 @@ function TargetOpenAIWorkspace({
         >
           <RefreshCw />
         </Button>
-        <DropdownMenu onOpenChange={setDetailsOpen}>
+        <DropdownMenu
+          open={detailsOpen && menuPresentationReady}
+          onOpenChange={setDetailsOpen}
+        >
           <DropdownMenuTrigger asChild>
             <Button
               size="icon-sm"
@@ -1518,7 +1534,10 @@ function TargetOpenAIWorkspace({
                   )}
                 </div>
               </div>
-              <ContextMenu onOpenChange={setTabMenuOpen}>
+              <ContextMenu
+                open={tabMenuOpen && menuPresentationReady}
+                onOpenChange={setTabMenuOpen}
+              >
                 <ContextMenuTrigger asChild>
                   <div className="shrink-0">
                     <Tabs

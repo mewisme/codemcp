@@ -12,12 +12,6 @@ vi.mock("./operator/client", () => ({
   listOperatorRequests: vi.fn(),
   resolveOperatorRequest: vi.fn(),
 }))
-// Existing approval behavior tests exercise the safe DOM fallback. Native
-// transport and acknowledgment are exercised separately with the real provider.
-vi.mock("./native-overlay-provider", () => ({
-  useNativeOverlaySurface: () => false,
-  useNativeOverlayFallback: () => true,
-}))
 vi.mock("@/lib/desktop-approval-notification", () => ({
   focusDesktopForApproval: vi.fn().mockResolvedValue(true),
 }))
@@ -102,7 +96,7 @@ describe("DesktopApprovalAttention", () => {
     expect(screen.getByRole("tab", { name: "Request" })).toBeInTheDocument()
 
     await user.click(screen.getByRole("tab", { name: "Context" }))
-    expect(screen.getByText("ws_test")).toBeInTheDocument()
+    expect(screen.getAllByText("ws_test")).toHaveLength(2)
     fireEvent.click(screen.getByRole("button", { name: "Approve" }))
     await waitFor(() =>
       expect(resolveOperatorRequest).toHaveBeenCalledWith(

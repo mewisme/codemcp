@@ -114,6 +114,54 @@ const firstSurface: DesktopAgentSurface = {
 }
 
 describe("Desktop native OpenAI child binding", () => {
+  it("defers native-overlapping workspace menus until the host confirms parking", async () => {
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue({
+      target_id: "target_menu_gate",
+      run_id: "run_menu_gate",
+      connection_generation: 1,
+      synchronized: true,
+      agents: [],
+      surfaces: [{
+        surface_id: "surface_menu_gate",
+        owner: "launcher_primary",
+        agent_id: "",
+        workspace_id: "",
+        state: "acquired",
+      }],
+    })
+    function ControlledMenu() {
+      const [ready, setReady] = useState(false)
+      const [requested, setRequested] = useState(false)
+      return (
+        <TooltipProvider>
+          <button type="button" onClick={() => setReady(true)}>Confirm parking</button>
+          <span data-testid="menu-requested">{String(requested)}</span>
+          <DesktopOpenAIWorkspace
+            phase="connected"
+            targetId="target_menu_gate"
+            panels={{ primary: 65, fanout: 35 }}
+            collapsed={false}
+            obscured={requested}
+            menuPresentationReady={ready}
+            onMenuOpenChange={setRequested}
+            onPanelsChange={vi.fn()}
+            onCollapsedChange={vi.fn()}
+          />
+        </TooltipProvider>
+      )
+    }
+    const user = userEvent.setup()
+    render(<ControlledMenu />)
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "OpenAI workspace details and actions" }),
+      { key: "Enter" }
+    )
+    expect(await screen.findByTestId("menu-requested")).toHaveTextContent("true")
+    expect(screen.queryByText("Workspace status")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Confirm parking" }))
+    expect(await screen.findByText("Workspace status")).toBeInTheDocument()
+  })
+
   it("expands an exact primary slash Prompt in the composer without spawning an agent", async () => {
     vi.mocked(applyDesktopSurfaceSlashPrompt).mockClear()
     vi.mocked(setDesktopSurfaceSlashPrompts).mockClear()

@@ -25,10 +25,6 @@ export default defineConfig(
             import.meta.dirname,
             "src/desktop/surface-probe.html"
           ),
-          nativeOverlay: path.resolve(
-            import.meta.dirname,
-            "src/desktop/overlay.html"
-          ),
         },
       },
       outDir: path.resolve(import.meta.dirname, "dist"),

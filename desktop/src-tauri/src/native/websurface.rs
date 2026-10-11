@@ -634,7 +634,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
         }
         #[cfg(target_os = "windows")]
         {
-            {
+            let presented = {
                 let mut presentations = self
                     .presentations
                     .lock()
@@ -650,8 +650,11 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                 // the current route before applying the requested placement.
                 presentation.transition(visible && active);
                 presentation.requested = visible;
-            }
-            return self.schedule_placement(label, true);
+                visible && active
+            };
+            // Parking never needs show(): a native show may activate an
+            // offscreen child and steal keyboard focus from the React modal.
+            return self.schedule_placement(label, presented);
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -681,12 +684,12 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                         continue;
                     }
                     presentation.presented = target;
-                    labels.push(label.clone());
+                    labels.push((label.clone(), target));
                 }
                 labels
             };
-            for label in labels {
-                self.schedule_placement(&label, true)?;
+            for (label, presented) in labels {
+                self.schedule_placement(&label, presented)?;
             }
         }
         #[cfg(not(target_os = "windows"))]

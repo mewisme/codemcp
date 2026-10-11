@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react"
-import { ShieldCheck } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { ArrowUpRight, ShieldCheck } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { DetailRow } from "@/components/display/detail-row"
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { ResponsiveDialog } from "@/components/display/responsive-dialog"
@@ -11,8 +11,7 @@ import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { focusDesktopForApproval } from "@/lib/desktop-approval-notification"
 import type { ApprovalRequest } from "@/lib/api-types"
 import { listOperatorRequests, resolveOperatorRequest } from "./operator/client"
-import { useNativeOverlayFallback, useNativeOverlaySurface } from "./native-overlay-provider"
-import type { NativeOverlaySurface } from "./native-overlay-model"
+import { ApprovalRequestSummary } from "./approval-request-summary"
 
 const APPROVAL_RESPONSE_TIMEOUT_MS = 15_000
 
@@ -38,6 +37,8 @@ export interface DesktopApprovalAttentionProps {
   targetId: string
   generation?: number
   runId?: string
+  /** The native WebView must be parked before this React dialog is mounted. */
+  presentationReady?: boolean
   onOpenChange: (open: boolean) => void
   onReview?: (workspaceId: string, requestId: string) => void
 }
@@ -48,6 +49,7 @@ export function DesktopApprovalAttention({
   targetId,
   generation,
   runId,
+  presentationReady = true,
   onOpenChange,
   onReview,
 }: DesktopApprovalAttentionProps) {
@@ -63,14 +65,6 @@ export function DesktopApprovalAttention({
   const current =
     pending.find((request) => !dismissed.includes(request.id)) ?? null
   const currentId = current?.id
-  const nativeRequestSurfaceId = useMemo(
-    () => `global-approval-${crypto.randomUUID()}`,
-    // A new native action identity is mandatory for every request and runtime
-    // binding. Registry session/revision alone does not fence an event between
-    // the render and registration effects.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [targetId, runId, generation, currentId]
-  )
   const noDeadline =
     !current?.expires_at || current.expires_at.startsWith("0001-01-01")
   const expiry = current ? Date.parse(current.expires_at) : NaN
@@ -191,59 +185,12 @@ export function DesktopApprovalAttention({
   }
 
   const expiryPassed = !noDeadline && remaining <= 0
-  const nativeSurface = useMemo<NativeOverlaySurface | null>(() => {
-    if (!open || !current) return null
-    return {
-      id: nativeRequestSurfaceId,
-      kind: "dialog",
-      title: "Approval request",
-      // Request titles, arguments and runtime errors may embed command input
-      // or credentials. The isolated overlay presents only safe identity
-      // metadata; the exact review remains in the trusted Approvals page.
-      description: "Review request metadata or open full details before deciding.",
-      dismissible: true,
-      review: {
-        requestId: current.id.slice(0, 128),
-        tool: (current.target_tool || "Tool").slice(0, 180),
-        workspace: (current.workspace_id || "Workspace").slice(0, 180),
-        source: current.source?.slice(0, 160),
-        expiresAt: noDeadline ? undefined : current.expires_at?.slice(0, 80),
-        error: !runId
-          ? "Runtime session binding is pending. Review details in Approvals."
-          : error
-            ? "The runtime rejected this decision. Open Approvals for details."
-            : undefined,
-      },
-      options: [
-        { id: "review", label: "Review full details" },
-        { id: "deny", label: busy === "deny" ? "Denying..." : "Deny", disabled: Boolean(busy) || expiryPassed || !runId },
-        { id: "approve", label: busy === "approve" ? "Approving..." : "Approve", disabled: Boolean(busy) || expiryPassed || !runId },
-      ],
-    }
-  }, [
-    open, currentId, current?.target_tool,
-    current?.workspace_id, current?.source, current?.expires_at,
-    busy, error, noDeadline, expiryPassed, nativeRequestSurfaceId, runId,
-  ])
-  const nativePresented = useNativeOverlaySurface(nativeSurface, (action) => {
-    if (action === "dismiss") dismiss()
-    if (action === "review" && current) {
-      onReview?.(current.workspace_id, current.id)
-      setOpen(false)
-    }
-    if (action === "approve" || action === "deny") void resolve(action)
-  })
-  const fallbackVisible = useNativeOverlayFallback(
-    nativeSurface?.id ?? null,
-    nativePresented
-  )
-
   useEffect(() => {
-    onOpenChange(open && Boolean(currentId) && fallbackVisible)
-  }, [open, currentId, fallbackVisible, onOpenChange])
+    onOpenChange(open && Boolean(currentId))
+  }, [open, currentId, onOpenChange])
   useEffect(() => () => onOpenChange(false), [onOpenChange])
 
-  if (!current || !open || !fallbackVisible) return null
+  if (!current || !open || !presentationReady) return null
 
   return (
     <ResponsiveDialog
@@ -251,56 +198,48 @@ export function DesktopApprovalAttention({
       onOpenChange={(next) => {
         if (!next) dismiss()
       }}
-      title="Approval request"
-      description="Review details and decide before the request expires."
-      wide
+      title="Approval required"
+      description="A tool is waiting for permission to continue."
       footer={
-        <>
-          <Button
-            variant="outline"
-            disabled={Boolean(busy) || !runId || (!noDeadline && remaining <= 0)}
-            onClick={() => void resolve("deny")}
-          >
-            {busy === "deny" ? "Denying..." : "Deny"}
-          </Button>
-          <Button
-            disabled={Boolean(busy) || !runId || (!noDeadline && remaining <= 0)}
-            onClick={() => void resolve("approve")}
-          >
-            <ShieldCheck /> {busy === "approve" ? "Approving..." : "Approve"}
-          </Button>
-        </>
+        <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          {onReview ? (
+            <Button variant="ghost" size="sm" onClick={() => {
+              onReview(current.workspace_id, current.id)
+              setOpen(false)
+            }}>
+              Review full details <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
+            </Button>
+          ) : <span />}
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              variant="outline"
+              disabled={Boolean(busy) || !runId || expiryPassed}
+              onClick={() => void resolve("deny")}
+            >
+              {busy === "deny" ? "Denying..." : "Deny"}
+            </Button>
+            <Button disabled={Boolean(busy) || !runId || expiryPassed} onClick={() => void resolve("approve")}>
+              <ShieldCheck data-icon="inline-start" /> {busy === "approve" ? "Approving..." : "Approve"}
+            </Button>
+          </div>
+        </div>
       }
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge
-          variant={!noDeadline && remaining <= 10 ? "destructive" : "secondary"}
-        >
-          <span role="timer" aria-label="Approval time remaining">
-            {noDeadline
-              ? "No deadline"
-              : remaining > 0
-                ? `${countdown} remaining`
-                : "Expired"}
-          </span>
-        </Badge>
-        <span className="min-w-0 text-sm font-medium break-words">
-          {current.title || current.target_tool}
-        </span>
-      </div>
-      <p className="mt-2 text-xs break-all text-muted-foreground">
-        {current.target_tool} · {current.workspace_id}
-      </p>
+      <ApprovalRequestSummary
+        tool={current.target_tool}
+        workspace={current.workspace_id}
+        countdown={noDeadline ? "No deadline" : expiryPassed ? "Expired" : `${countdown} remaining`}
+        urgent={!noDeadline && remaining <= 10}
+      />
+      {current.title && current.title !== current.target_tool && (
+        <p className="mt-3 text-sm font-medium break-words">{current.title}</p>
+      )}
+      {expiryPassed && <p role="status" className="mt-3 text-xs text-destructive">This request has expired. Decisions are no longer available.</p>}
       {!runId ? (
-        <p role="status" className="mt-3 text-sm text-muted-foreground">
-          Runtime session binding is pending. Review the request in Approvals;
-          decisions become available when the session reconnects.
-        </p>
+        <Alert className="mt-3" role="status"><AlertDescription>Runtime session binding is pending. Review the request in Approvals; decisions become available when the session reconnects.</AlertDescription></Alert>
       ) : null}
       {error ? (
-        <p role="alert" className="mt-3 text-sm text-destructive">
-          {error}
-        </p>
+        <Alert variant="destructive" className="mt-3" role="alert"><AlertDescription>{error}</AlertDescription></Alert>
       ) : null}
       <Tabs key={current.id} defaultValue="request" className="mt-4">
         <DetailTabsList>

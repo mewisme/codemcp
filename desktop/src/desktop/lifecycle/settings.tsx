@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/card"
 import { Field, FieldContent, FieldDescription } from "@/components/ui/field"
 import { Separator } from "@/components/ui/separator"
-import { DesktopNativeConfirmation } from "../native-confirmation"
+import { DesktopConfirmation } from "../desktop-confirmation"
 
 import {
   desktopTrayAvailable,
@@ -148,8 +148,7 @@ export function DesktopLauncherSettings({ footer }: { footer?: ReactNode }) {
           </>
         ) : null}
       </CardContent>
-      <DesktopNativeConfirmation
-        id="quit-desktop"
+      <DesktopConfirmation
         open={quitOpen}
         onOpenChange={setQuitOpen}
         title="Quit CodeMCP Desktop?"

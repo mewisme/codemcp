@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -107,6 +108,20 @@ export function DesktopPresentationProvider({
   children: ReactNode
 }) {
   const [preferences, setPreferences] = useState(loadPreferences)
+  // Portals such as Sonner mount under body, outside DesktopCanvasShell.
+  // Publish the same surface material there before paint so every floating
+  // surface follows the one canonical Standard/Canvas configuration.
+  useLayoutEffect(() => {
+    const body = document.body
+    body.dataset.desktopPresentationMode = preferences.mode
+    body.style.setProperty("--desktop-canvas-surface-opacity", `${100 - preferences.surfaceTransparency}%`)
+    body.style.setProperty("--desktop-canvas-surface-blur", `${preferences.surfaceBlur / 100 * 32}px`)
+    return () => {
+      delete body.dataset.desktopPresentationMode
+      body.style.removeProperty("--desktop-canvas-surface-opacity")
+      body.style.removeProperty("--desktop-canvas-surface-blur")
+    }
+  }, [preferences.mode, preferences.surfaceTransparency, preferences.surfaceBlur])
   // Cross-window storage updates must not be written back by their receivers.
   // A ref also composes multiple local updates in one event tick correctly.
   const preferencesRef = useRef(preferences)

@@ -56,7 +56,7 @@ import { Textarea } from "@/components/ui/textarea"
 import type { DesktopAgentSnapshot } from "@/desktop/native"
 import { DesktopPageHeaderActions } from "../../page-header-actions"
 import { useStatusToast } from "../../use-status-toast"
-import { DesktopNativeConfirmation } from "../../native-confirmation"
+import { DesktopConfirmation } from "../../desktop-confirmation"
 
 import {
   cancelOperatorAgent,
@@ -736,8 +736,7 @@ export function DesktopAgentsPage({
           </Card>
         ) : null}
       </div>
-      <DesktopNativeConfirmation
-        id="cancel-agent"
+      <DesktopConfirmation
         open={cancelTarget !== null}
         onOpenChange={(open) => {
           if (!open) setCancelTarget(null)

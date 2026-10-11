@@ -17,7 +17,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { DesktopNativeConfirmation } from "../native-confirmation"
+import { DesktopConfirmation } from "../desktop-confirmation"
 import { Separator } from "@/components/ui/separator"
 import {
   Collapsible,
@@ -488,8 +488,7 @@ export function DesktopRuntimeOperatorPage({
           )}
         </CardContent>
       </Card>
-      <DesktopNativeConfirmation
-        id="runtime-action"
+      <DesktopConfirmation
         open={action !== null}
         onOpenChange={(open) => {
           if (!open) setAction(null)

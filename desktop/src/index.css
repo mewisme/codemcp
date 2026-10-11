@@ -154,7 +154,10 @@
     [data-slot="menubar-sub-content"],
     [data-slot="combobox-content"],
     [data-slot="sheet-content"],
-    [data-slot="drawer-content"]
+    [data-slot="drawer-content"],
+    [data-sonner-toast],
+    [data-native-resize-preview],
+    [data-native-occlusion-preview]
   ) {
   background-color: color-mix(
     in oklab,
@@ -163,4 +166,17 @@
   );
   -webkit-backdrop-filter: blur(var(--desktop-canvas-surface-blur, 16px));
   backdrop-filter: blur(var(--desktop-canvas-surface-blur, 16px));
+}
+
+/* Sonner portals to body; keep its surface aligned with the active Canvas shell. */
+body[data-desktop-presentation-mode="canvas"] [data-sonner-toast] {
+  background-color: color-mix(
+    in oklab,
+    var(--card) var(--desktop-canvas-surface-opacity, 76%),
+    transparent
+  ) !important;
+  -webkit-backdrop-filter: blur(var(--desktop-canvas-surface-blur, 16px));
+  backdrop-filter: blur(var(--desktop-canvas-surface-blur, 16px));
+  border-color: var(--border) !important;
+  color: var(--card-foreground) !important;
 }

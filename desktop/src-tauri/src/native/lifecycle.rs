@@ -233,7 +233,6 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
-        super::overlay::geometry::request(app);
     }
 }
 
@@ -243,7 +242,6 @@ pub fn quit_desktop(app: &AppHandle) {
         return;
     }
     // Native WebSurfaces are launcher-owned; Go runtime services survive exit.
-    let _ = super::overlay::dispose(app);
     app.state::<NativeState>().surface_host().release_all();
     app.exit(0);
 }
@@ -258,7 +256,6 @@ pub fn handle_window_event(event: &WindowEvent, app: &AppHandle) {
             api.prevent_close();
             if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
                 let _ = window.hide();
-                super::overlay::geometry::request(app);
             }
         }
     }
@@ -350,7 +347,6 @@ pub fn desktop_show(app: AppHandle) -> Result<(), String> {
     window.show().map_err(|error| error.to_string())?;
     window.unminimize().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())?;
-    super::overlay::geometry::request(&app);
     Ok(())
 }
 

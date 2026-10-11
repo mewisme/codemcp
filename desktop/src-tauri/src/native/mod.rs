@@ -4,7 +4,6 @@ mod notification;
 pub(crate) mod notification_preferences;
 mod openai;
 mod operator;
-pub(crate) mod overlay;
 mod probe;
 mod runtime;
 mod state;
@@ -209,7 +208,8 @@ pub async fn desktop_surface_set_visible(
 /// rectangles can appear above the current route. This gate survives stale
 /// child visibility IPC calls and never navigates or closes a WebView.
 #[tauri::command(rename_all = "snake_case")]
-pub fn desktop_surface_set_route_active(
+pub async fn desktop_surface_set_route_active(
+    app: tauri::AppHandle,
     state: State<'_, NativeState>,
     webview: tauri::Webview,
     active: bool,
@@ -220,7 +220,20 @@ pub fn desktop_surface_set_route_active(
     state
         .surface_host()
         .set_local_route_active(active)
-        .map_err(|error| error.message)
+        .map_err(|error| error.message)?;
+    // Placement callbacks are posted to the Tauri UI thread. The old command
+    // acknowledged only queuing them, allowing a React dialog to paint under
+    // the still-visible native WebView2. Wait for a UI-thread barrier queued
+    // after those callbacks before allowing the shell to present its portal.
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = sender.send(());
+    })
+    .map_err(|error| error.to_string())?;
+    tokio::time::timeout(std::time::Duration::from_secs(3), receiver)
+        .await
+        .map_err(|_| "native WebView placement confirmation timed out".to_owned())?
+        .map_err(|_| "native WebView placement confirmation was cancelled".to_owned())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -479,18 +492,12 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     }
 
     let cleanup_host = surface_host.clone();
-    let cleanup_overlay = app.handle().clone();
-    let sync_overlay = app.handle().clone();
-    window.on_window_event(move |event| {
-        overlay::geometry::main_window_event(&sync_overlay, event);
-    });
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::CloseRequested { .. }) {
             // Capture the SPA path while the native WebView is still alive.
             cleanup_host.snapshot_primary_url();
         }
         if matches!(event, WindowEvent::Destroyed) {
-            let _ = overlay::dispose(&cleanup_overlay);
             cleanup_host.release_all();
         }
     });

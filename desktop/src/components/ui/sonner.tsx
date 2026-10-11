@@ -13,6 +13,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
 
   return (
     <Sonner
+      position="top-center"
+      offset={{ top: "calc(2.25rem + 3.5rem + 0.5rem)" }}
+      visibleToasts={1}
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
       icons={{
@@ -24,7 +27,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }}
       style={
         {
-          "--normal-bg": "var(--popover)",
+          "--normal-bg": "var(--card)",
           "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",
           "--border-radius": "var(--radius)",
