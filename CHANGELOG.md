@@ -9,7 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Desktop Settings now includes an About card with a hidden seven-tap Build number unlock for Desktop-only Developer options. The Developer tab stays hidden until unlocked, persists locally across launches, and can be turned off to hide it again without changing Go runtime configuration. Unlocking shows one confirmation toast, with no tap-count hints.
+- Desktop Settings includes a hidden seven-tap Build number unlock for Desktop-only Developer options. The Developer options card appears beneath Desktop → General only after unlocking, persists locally across launches, and can be turned off to hide it again without changing Go runtime configuration. Unlocking shows one confirmation toast, with no tap-count hints.
+
+### Changed
+
+- Grouped native Desktop notification preferences under Settings → Desktop → Notifications using a nested General/Notifications tab list, instead of a separate top-level Settings tab. Notification delivery and settings remain unchanged.
+- Redesigned Desktop General into one compact preferences card combining startup controls, window actions, and application information. Build number remains the seven-click Developer Mode unlock, now presented as unobtrusive version metadata in the card footer; General and Notifications subtabs use text-only labels.
 
 ### Removed
 

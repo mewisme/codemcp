@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react"
 import { getVersion } from "@tauri-apps/api/app"
 import { isTauri } from "@tauri-apps/api/core"
-import { Code2, Monitor } from "lucide-react"
+import { Code2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { DesktopAppIcon } from "../app-icon"
 import {
   Card,
   CardContent,
@@ -55,39 +56,28 @@ export function DesktopAboutSection({
   }
 
   return (
-    <Card size="sm">
-      <CardHeader>
-        <CardTitle>About CodeMCP Desktop</CardTitle>
-        <CardDescription>
-          Application information for this desktop client.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <div className="flex items-center gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
-            <Monitor className="size-5 text-muted-foreground" />
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+          <DesktopAppIcon className="size-6 object-contain" />
+        </span>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="text-sm font-medium">CodeMCP Desktop</span>
+          <span className="text-xs text-muted-foreground">
+            Native desktop client · Tauri v2
           </span>
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-sm font-medium">CodeMCP Desktop</span>
-            <span className="text-xs text-muted-foreground">
-              Tauri desktop client
-            </span>
-          </div>
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          aria-label="Build number"
-          onClick={handleBuildTap}
-          className="h-auto w-full justify-start px-3 py-2.5 text-left"
-        >
-          <span className="flex flex-col items-start gap-0.5">
-            <span className="text-xs text-muted-foreground">Build number</span>
-            <span className="text-sm font-medium">{version}</span>
-          </span>
-        </Button>
-      </CardContent>
-    </Card>
+      </div>
+      <button
+        type="button"
+        aria-label="Build number"
+        onClick={handleBuildTap}
+        className="ml-auto flex shrink-0 flex-col items-end gap-0.5 rounded-md px-2 py-1.5 text-right transition-colors select-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        <span className="text-xs text-muted-foreground">Build number</span>
+        <span className="text-sm font-medium tabular-nums">{version}</span>
+      </button>
+    </div>
   )
 }
 

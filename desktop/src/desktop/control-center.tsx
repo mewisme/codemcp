@@ -221,8 +221,8 @@ const pageDescriptions: Record<DesktopRoutePath, string> = {
   "/settings": "Desktop preferences and runtime setup",
 }
 
-type SettingsSection =
-  "appearance" | "desktop" | "notifications" | "setup" | "developer"
+type SettingsSection = "appearance" | "desktop" | "setup"
+type DesktopSettingsSection = "general" | "notifications"
 
 const settingsSections: Record<
   SettingsSection,
@@ -234,19 +234,11 @@ const settingsSections: Record<
   },
   desktop: {
     label: "Desktop",
-    description: "Launcher, startup and window preferences",
-  },
-  notifications: {
-    label: "Notifications",
-    description: "Native desktop alerts and attention preferences",
+    description: "Launcher, notifications and window preferences",
   },
   setup: {
     label: "Setup",
     description: "Runtime configuration and readiness",
-  },
-  developer: {
-    label: "Developer",
-    description: "Desktop-only developer options",
   },
 }
 
@@ -293,10 +285,6 @@ function DesktopControlCenterShell({
     useState<SettingsSection>("appearance")
   const { enabled: developerModeEnabled, setEnabled: setDeveloperModeEnabled } =
     useDesktopDeveloperMode()
-  const visibleSettingsSection =
-    !developerModeEnabled && settingsSection === "developer"
-      ? "desktop"
-      : settingsSection
   const { preferences } = useDesktopPresentation()
 
   const runtime = useDesktopRuntimeShell(setupClient)
@@ -371,7 +359,7 @@ function DesktopControlCenterShell({
   )
   const settingsContext =
     location.pathname === "/settings"
-      ? settingsSections[visibleSettingsSection]
+      ? settingsSections[settingsSection]
       : null
 
   const go = useCallback(
@@ -747,7 +735,7 @@ function DesktopControlCenterShell({
                     element={
                       <DesktopSettingsPage
                         setupClient={setupClient}
-                        section={visibleSettingsSection}
+                        section={settingsSection}
                         onSectionChange={setSettingsSection}
                         developerModeEnabled={developerModeEnabled}
                         onDeveloperModeUnlock={() => {
@@ -756,7 +744,6 @@ function DesktopControlCenterShell({
                         }}
                         onDeveloperModeDisable={() => {
                           setDeveloperModeEnabled(false)
-                          setSettingsSection("desktop")
                         }}
                       />
                     }
@@ -812,6 +799,9 @@ function DesktopSettingsPage({
   onDeveloperModeUnlock: () => void
   onDeveloperModeDisable: () => void
 }) {
+  const [desktopSection, setDesktopSection] =
+    useState<DesktopSettingsSection>("general")
+
   return (
     <Tabs
       value={section}
@@ -825,26 +815,50 @@ function DesktopSettingsPage({
       >
         <TabsTrigger value="appearance">Appearance</TabsTrigger>
         <TabsTrigger value="desktop">Desktop</TabsTrigger>
-        <TabsTrigger value="notifications">Notifications</TabsTrigger>
         <TabsTrigger value="setup">Setup</TabsTrigger>
-        {developerModeEnabled && (
-          <TabsTrigger value="developer">Developer</TabsTrigger>
-        )}
       </TabsList>
       <TabsContent value="appearance">
         <DesktopPresentationSettings />
       </TabsContent>
       <TabsContent value="desktop">
-        <div className="flex flex-col gap-4">
-          <DesktopLauncherSettings />
-          <DesktopAboutSection
-            developerModeEnabled={developerModeEnabled}
-            onUnlock={onDeveloperModeUnlock}
-          />
-        </div>
-      </TabsContent>
-      <TabsContent value="notifications">
-        <DesktopNotificationSettings />
+        <Tabs
+          value={desktopSection}
+          onValueChange={(value) =>
+            setDesktopSection(value as DesktopSettingsSection)
+          }
+          className="min-w-0 gap-4"
+        >
+          <TabsList
+            variant="line"
+            aria-label="Desktop sections"
+            className="h-9 max-w-full justify-start gap-1"
+          >
+            <TabsTrigger value="general" className="px-3">
+              General
+            </TabsTrigger>
+            <TabsTrigger value="notifications" className="px-3">
+              Notifications
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="general">
+            <div className="flex flex-col gap-4">
+              <DesktopLauncherSettings
+                footer={
+                  <DesktopAboutSection
+                    developerModeEnabled={developerModeEnabled}
+                    onUnlock={onDeveloperModeUnlock}
+                  />
+                }
+              />
+              {developerModeEnabled && (
+                <DesktopDeveloperSettings onDisable={onDeveloperModeDisable} />
+              )}
+            </div>
+          </TabsContent>
+          <TabsContent value="notifications">
+            <DesktopNotificationSettings />
+          </TabsContent>
+        </Tabs>
       </TabsContent>
       <TabsContent
         forceMount
@@ -853,11 +867,6 @@ function DesktopSettingsPage({
       >
         <DesktopSetupDashboard client={setupClient} />
       </TabsContent>
-      {developerModeEnabled && (
-        <TabsContent value="developer">
-          <DesktopDeveloperSettings onDisable={onDeveloperModeDisable} />
-        </TabsContent>
-      )}
     </Tabs>
   )
 }

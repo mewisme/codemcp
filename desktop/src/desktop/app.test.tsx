@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -103,18 +103,65 @@ describe("DesktopApp setup gate", () => {
     expect(inspect).toHaveBeenCalledTimes(inspections)
   })
 
-  it("exposes local OS notification preferences as an independent Settings section", async () => {
+  it("groups native notifications under Desktop subtabs without changing their settings", async () => {
     const user = userEvent.setup()
     renderDesktop(setupClient(true))
 
     await screen.findByLabelText("CodeMCP Desktop navigation")
     await user.click(screen.getByRole("button", { name: "Settings" }))
-    await user.click(screen.getByRole("tab", { name: "Notifications" }))
 
-    expect(screen.getByRole("tab", { name: "Notifications" })).toHaveAttribute(
-      "data-state",
-      "active"
+    const primaryTabs = screen.getByRole("tablist", {
+      name: "Settings sections",
+    })
+    expect(
+      within(primaryTabs).queryByRole("tab", { name: "Notifications" })
+    ).not.toBeInTheDocument()
+
+    await user.click(within(primaryTabs).getByRole("tab", { name: "Desktop" }))
+    const desktopTabs = screen.getByRole("tablist", {
+      name: "Desktop sections",
+    })
+    expect(within(desktopTabs).getAllByRole("tab")).toHaveLength(2)
+    const generalTab = within(desktopTabs).getByRole("tab", { name: "General" })
+    const notificationsTab = within(desktopTabs).getByRole("tab", {
+      name: "Notifications",
+    })
+    expect(generalTab).toHaveAttribute("data-state", "active")
+    expect(generalTab.querySelector("svg")).toBeNull()
+    expect(notificationsTab.querySelector("svg")).toBeNull()
+    const generalCard = screen
+      .getByText("Desktop preferences")
+      .closest('[data-slot="card"]')
+    expect(generalCard).not.toBeNull()
+    expect(
+      within(generalCard as HTMLElement).getByRole("button", {
+        name: "Build number",
+      })
+    ).toBeVisible()
+    expect(
+      within(generalCard as HTMLElement).getByRole("button", {
+        name: "Hide to tray",
+      })
+    ).toBeInTheDocument()
+    expect(
+      within(generalCard as HTMLElement).getByRole("button", {
+        name: "Quit Desktop",
+      })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Build number" })
+    ).not.toHaveAttribute("title")
+
+    await user.click(
+      within(desktopTabs).getByRole("tab", { name: "Notifications" })
     )
+
+    expect(
+      within(desktopTabs).getByRole("tab", { name: "Notifications" })
+    ).toHaveAttribute("data-state", "active")
+    expect(
+      screen.queryByRole("button", { name: "Build number" })
+    ).not.toBeInTheDocument()
     expect(
       screen.getByRole("switch", {
         name: "Enable Desktop system notifications",
@@ -123,9 +170,17 @@ describe("DesktopApp setup gate", () => {
     expect(
       screen.getByText(/Shell and Telegram channels are managed separately/)
     ).toBeInTheDocument()
+
+    await user.click(within(desktopTabs).getByRole("tab", { name: "General" }))
+    expect(screen.getByRole("button", { name: "Build number" })).toBeVisible()
+    expect(
+      screen.queryByRole("switch", {
+        name: "Enable Desktop system notifications",
+      })
+    ).not.toBeInTheDocument()
   })
 
-  it("unlocks the hidden Desktop Developer tab only after seven Build number clicks", async () => {
+  it("shows Developer options beneath Desktop General only after seven Build number clicks", async () => {
     const client = setupClient(true)
     const setSetting = vi.spyOn(client, "setSetting")
     const user = userEvent.setup()
@@ -137,50 +192,64 @@ describe("DesktopApp setup gate", () => {
     expect(
       screen.queryByRole("tab", { name: "Developer" })
     ).not.toBeInTheDocument()
+    expect(screen.queryByText("Developer options")).not.toBeInTheDocument()
 
     const buildNumber = screen.getByRole("button", { name: "Build number" })
     for (let click = 0; click < 6; click++) {
       await user.click(buildNumber)
-      expect(
-        screen.queryByRole("tab", { name: "Developer" })
-      ).not.toBeInTheDocument()
+      expect(screen.queryByText("Developer options")).not.toBeInTheDocument()
       expect(
         screen.queryByText("Developer mode unlocked")
       ).not.toBeInTheDocument()
     }
 
     await user.click(buildNumber)
+    const developerCard = (
+      await screen.findByText("Developer options")
+    ).closest('[data-slot="card"]')
+    const generalCard = screen
+      .getByText("Desktop preferences")
+      .closest('[data-slot="card"]')
+    expect(developerCard).not.toBeNull()
+    expect(generalCard).not.toBeNull()
+    expect(generalCard?.compareDocumentPosition(developerCard!)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    )
     expect(
-      await screen.findByRole("tab", { name: "Developer" })
-    ).toBeInTheDocument()
+      screen.queryByRole("tab", { name: "Developer" })
+    ).not.toBeInTheDocument()
     expect(
       await screen.findByText("Developer mode unlocked")
     ).toBeInTheDocument()
     expect(setSetting).not.toHaveBeenCalled()
 
+    await user.click(screen.getByRole("tab", { name: "Notifications" }))
+    expect(screen.queryByText("Developer options")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("tab", { name: "General" }))
+    expect(screen.getByText("Developer options")).toBeInTheDocument()
+
     unmount()
     const remounted = renderDesktop(client)
     await screen.findByLabelText("CodeMCP Desktop navigation")
     await user.click(screen.getByRole("button", { name: "Settings" }))
-    expect(
-      await screen.findByRole("tab", { name: "Developer" })
-    ).toBeInTheDocument()
-    await user.click(screen.getByRole("tab", { name: "Developer" }))
-    await user.click(
-      screen.getByRole("button", { name: "Turn off Developer Mode" })
-    )
+    await user.click(screen.getByRole("tab", { name: "Desktop" }))
+    expect(await screen.findByText("Developer options")).toBeInTheDocument()
     expect(
       screen.queryByRole("tab", { name: "Developer" })
     ).not.toBeInTheDocument()
+    await user.click(
+      screen.getByRole("button", { name: "Turn off Developer Mode" })
+    )
+    expect(screen.queryByText("Developer options")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Build number" })).toBeVisible()
     expect(setSetting).not.toHaveBeenCalled()
 
     remounted.unmount()
     renderDesktop(client)
     await screen.findByLabelText("CodeMCP Desktop navigation")
     await user.click(screen.getByRole("button", { name: "Settings" }))
-    expect(
-      screen.queryByRole("tab", { name: "Developer" })
-    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole("tab", { name: "Desktop" }))
+    expect(screen.queryByText("Developer options")).not.toBeInTheDocument()
   })
 
   it("renders the Desktop control center and routes between shell areas", async () => {
