@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -94,7 +95,10 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
   )
   const registryRef = useRef(registry)
   const themeRef = useRef(themeSnapshot)
-  themeRef.current = themeSnapshot
+  useLayoutEffect(() => {
+    // Publish the committed theme before native events or passive effects.
+    themeRef.current = themeSnapshot
+  }, [themeSnapshot])
 
   const sequence = useCallback((task: () => Promise<void>) => {
     jobs.current = jobs.current.catch(() => {}).then(task).catch(async () => {
@@ -261,6 +265,7 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- hooks must share the provider's context identity
 export function useNativeOverlay() {
   const value = useContext(Context)
   if (!value) throw new Error("useNativeOverlay must be used inside DesktopNativeOverlayProvider")
@@ -270,6 +275,7 @@ export function useNativeOverlay() {
 /** Register a presentation-only surface and retain its live business handler
  * in the trusted shell. Native readiness is acknowledged per surface rather
  * than inferred from the existence of some other overlay. */
+// eslint-disable-next-line react-refresh/only-export-components -- native hooks share their provider context
 export function useNativeOverlaySurface(
   surface: NativeOverlaySurface | null,
   onAction: NativeOverlayActionHandler
@@ -277,8 +283,12 @@ export function useNativeOverlaySurface(
   const { open, presentedIds } = useNativeOverlay()
   const actionRef = useRef(onAction)
   const surfaceRef = useRef(surface)
-  actionRef.current = onAction
-  surfaceRef.current = surface
+  useLayoutEffect(() => {
+    // Stale native acknowledgments must see the latest committed identity
+    // before any native action can arrive after the React commit.
+    actionRef.current = onAction
+    surfaceRef.current = surface
+  }, [onAction, surface])
   useEffect(() => {
     if (!surface) return
     // An action received while React is switching runtime/request identity
@@ -305,6 +315,7 @@ export function useNativeOverlaySurface(
  * WebView visible rather than flashing the DOM fallback over it. The fallback
  * becomes available promptly on unsupported hosts, failures or a stalled
  * native presentation. */
+// eslint-disable-next-line react-refresh/only-export-components -- native hooks share their provider context
 export function useNativeOverlayFallback(
   surfaceId: string | null,
   presented: boolean

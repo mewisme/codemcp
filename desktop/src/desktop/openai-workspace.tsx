@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { GroupImperativeHandle } from "react-resizable-panels"
 import { useTheme } from "@/components/layout/theme-provider"
 import { useDesktopPresentation } from "./presentation/state"
@@ -434,7 +434,9 @@ function TargetOpenAIWorkspace({
   const resizePhaseRef = useRef<"idle" | "dragging" | "settling">("idle")
   const panelGroupRef = useRef<GroupImperativeHandle | null>(null)
   const expandedPanelsRef = useRef(panels)
-  expandedPanelsRef.current = panels
+  useLayoutEffect(() => {
+    expandedPanelsRef.current = panels
+  }, [panels])
   const resizePendingRef = useRef(new Set<string>())
   const resizeFrameRef = useRef<number | null>(null)
   const resizeTimeoutRef = useRef<number | null>(null)
@@ -983,8 +985,12 @@ function TargetOpenAIWorkspace({
   ])
   useEffect(() => {
     if (!connected || !primaryId || !canvasWallpaper || !syncCanvas) return
-    setWallpaperStatus("pending")
     let disposed = false
+    // Schedule the status change outside the effect's synchronous setup; the
+    // generation guard prevents it from clobbering a newer native transfer.
+    queueMicrotask(() => {
+      if (!disposed) setWallpaperStatus("pending")
+    })
     let lastApplied = ""
     let imageSent = false
 
@@ -1107,6 +1113,10 @@ function TargetOpenAIWorkspace({
     setResizePhase("dragging")
   }, [])
 
+  // This callback is shared by pointer listeners and the resize-panel props.
+  // React Compiler cannot preserve the imperative WebView snapshot closure.
+  // The explicit dependency list and native geometry tests remain authoritative.
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization
   const endResize = useCallback(() => {
     if (resizePhaseRef.current !== "dragging") return
     resizePhaseRef.current = "settling"
@@ -1126,6 +1136,7 @@ function TargetOpenAIWorkspace({
       // Host detachment or a failed IPC must never leave previews stuck.
       resizeTimeoutRef.current = window.setTimeout(finishNativeResize, 2000)
     })
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization
   }, [activeChildId, connected, finishNativeResize, obscured, primaryId])
 
   useEffect(() => {

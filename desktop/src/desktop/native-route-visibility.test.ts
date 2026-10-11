@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { setDesktopSurfaceRouteActive } from "./native"
 
-const invoke = vi.hoisted(() => vi.fn(async (_command: string, _args?: unknown): Promise<void> => {}))
+const invoke = vi.hoisted(() => vi.fn(async (_command: string, _args?: unknown): Promise<void> => {
+  void _command
+  void _args
+}))
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 
 describe("native WebView route presentation gate", () => {

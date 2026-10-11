@@ -10,6 +10,7 @@ const MAX_TEXT_BYTES = 250
  * to reconstruct its layout from sidebar button labels or pointer coordinates.
  * The source remains in the trusted shell; only its plain text and rectangle
  * cross to the presentation-only native overlay WebView. */
+// eslint-disable-next-line react-refresh/only-export-components -- standalone DOM-to-native serializer
 export function nativeTooltipSurface(
   element: HTMLElement,
   id: string

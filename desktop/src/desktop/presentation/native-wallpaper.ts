@@ -108,8 +108,15 @@ export function useDesktopCanvasWallpaper(
 
   useEffect(() => {
     if (!canvasEnabled) {
-      setWallpaper(null)
-      return
+      // The public hook return value is already gated below. Clear the
+      // cached capture asynchronously to avoid a cascading effect render.
+      let active = true
+      queueMicrotask(() => {
+        if (active) setWallpaper(null)
+      })
+      return () => {
+        active = false
+      }
     }
 
     let previousImage: HTMLImageElement | null = null

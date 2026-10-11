@@ -523,6 +523,7 @@ void main () {
   outColor = vec4(base * alpha, alpha);
 }`
 
+// eslint-disable-next-line react-refresh/only-export-components -- canvas feature detection is not a React component
 export function supportsHtmlInCanvas(): boolean {
   if (typeof document === "undefined") return false
   const probe = document.createElement("canvas") as PaintableCanvas
@@ -740,7 +741,9 @@ function paintFallbackMedia(
       targetWidth,
       targetHeight
     )
-  } catch {}
+  } catch {
+    // Canvas draw may reject a cross-origin or unsupported media source.
+  }
 }
 
 function isFallbackMediaOriginClean(
@@ -931,6 +934,7 @@ function paintFallbackBorders(
   }
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- imperative WebGL factory, not a React component
 export function createAsciiSweep(
   elements: AsciiSweepElements,
   options: AsciiSweepOptions = {}
@@ -1115,7 +1119,9 @@ function initializeAsciiSweep(
           drawHtmlInCanvas(state.source, state.ctx!, state.content)
           state.dirty = true
           wake()
-        } catch {}
+        } catch {
+          // An unsupported canvas paint is retried by the normal fallback path.
+        }
       }
     }
   }

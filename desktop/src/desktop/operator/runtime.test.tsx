@@ -5,6 +5,13 @@ import { describe, expect, it, vi } from "vitest"
 import type { RuntimeTargetView } from "../native"
 import { DesktopRuntimeOperatorPage } from "./runtime"
 
+// The runtime card is independently mountable in unsupported-native hosts.
+// Exercise its DOM confirmation fallback without a Tauri overlay session.
+vi.mock("../native-overlay-provider", () => ({
+  useNativeOverlaySurface: () => false,
+  useNativeOverlayFallback: () => true,
+}))
+
 const target: RuntimeTargetView = {
   target_id: "wsl:Ubuntu-24.04",
   kind: "wsl",

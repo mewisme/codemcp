@@ -5,7 +5,11 @@ import { DesktopNativeConfirmation } from "./native-confirmation"
 import { NATIVE_OVERLAY_EVENTS, type NativeOverlayFrame } from "./native-overlay-model"
 
 const mocks = vi.hoisted(() => ({
-  invoke: vi.fn(async (_command: string, _args?: unknown): Promise<unknown> => undefined),
+  invoke: vi.fn(async (_command: string, _args?: unknown): Promise<unknown> => {
+    void _command
+    void _args
+    return undefined
+  }),
   callbacks: new Map<string, (value: { payload: unknown }) => void>(),
 }))
 

@@ -18,6 +18,7 @@ function readableAction(value: ToastT["action"] | ToastT["cancel"]): Action | nu
   return value as Action
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- standalone native presentation serializer
 export function nativeToastSurface(
   entry: ToastT,
   id: string

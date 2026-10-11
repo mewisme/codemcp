@@ -398,6 +398,7 @@ void main () {
   outColor = vec4(pow(glass, vec3(1.0 / 2.2)) * alpha, alpha);
 }`
 
+// eslint-disable-next-line react-refresh/only-export-components -- canvas feature detection is not a React component
 export function supportsHtmlInCanvas(): boolean {
   if (typeof document === "undefined") return false
   const probe = document.createElement("canvas") as PaintableCanvas
@@ -409,6 +410,7 @@ export function supportsHtmlInCanvas(): boolean {
   )
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- imperative WebGL factory, not a React component
 export function createGlass(
   elements: GlassElements,
   options: GlassOptions = {}
@@ -445,7 +447,9 @@ export function createGlass(
         drawHtmlInCanvas(source, sourceCtx!, content)
         contentDirty = true
         wake()
-      } catch {}
+      } catch {
+        // Keep the last valid texture if this frame cannot be painted.
+      }
     }
   }
 

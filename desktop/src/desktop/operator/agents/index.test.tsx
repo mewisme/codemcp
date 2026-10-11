@@ -5,6 +5,13 @@ import { DesktopAgentsPage } from "./index"
 import * as operatorClient from "../client"
 import type { OperatorAgent } from "../client"
 
+// Agent cancellation keeps its trusted DOM fallback when native overlays
+// are not available. Native presentation itself has dedicated bridge tests.
+vi.mock("../../native-overlay-provider", () => ({
+  useNativeOverlaySurface: () => false,
+  useNativeOverlayFallback: () => true,
+}))
+
 vi.mock("../client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../client")>()
   return { ...actual, getOperatorAgent: vi.fn(), cancelOperatorAgent: vi.fn() }

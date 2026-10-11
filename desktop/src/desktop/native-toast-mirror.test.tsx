@@ -92,7 +92,7 @@ describe("native Sonner notification bridge", () => {
   it("rejects nontextual actions without forwarding executable callbacks", () => {
     expect(nativeToastSurface({
       id: "complex", title: "Action",
-      action: { label: "Run", onClick: (_event) => {} },
+      action: { label: "Run", onClick: (_event) => { void _event } },
     }, "native-sonner-3")).toBeNull()
     expect(nativeToastSurface({
       id: "large", title: "X".repeat(500), type: "error",

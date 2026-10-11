@@ -6,7 +6,11 @@ import { DesktopNativeOverlayProvider, useNativeOverlay } from "./native-overlay
 import { NATIVE_OVERLAY_EVENTS } from "./native-overlay-model"
 
 const mocks = vi.hoisted(() => ({
-  invoke: vi.fn(async (_command: string, _args?: unknown): Promise<unknown> => undefined),
+  invoke: vi.fn(async (_command: string, _args?: unknown): Promise<unknown> => {
+    void _command
+    void _args
+    return undefined
+  }),
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
 }))
 

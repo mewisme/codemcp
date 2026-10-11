@@ -7,7 +7,11 @@ import { DesktopApprovalAttention } from "./approval-attention"
 import { NATIVE_OVERLAY_EVENTS, type NativeOverlayFrame } from "./native-overlay-model"
 
 const mocks = vi.hoisted(() => ({
-  invoke: vi.fn(async (_command: string, _params?: unknown): Promise<unknown> => undefined),
+  invoke: vi.fn(async (_command: string, _params?: unknown): Promise<unknown> => {
+    void _command
+    void _params
+    return undefined
+  }),
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
   list: vi.fn(),
   resolve: vi.fn(),

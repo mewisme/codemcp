@@ -572,7 +572,7 @@ function sniffKind(bytes: Uint8Array): AssetKind | null {
   if (bytes[0] === 0xff && bytes[1] === 0xd8) return "bitmap"
   if (ascii(0, "RIFF") && ascii(8, "WEBP")) return "bitmap"
   if (ascii(0, "GIF8")) return "bitmap"
-  let head = ""
+  let head: string
   try {
     head = new TextDecoder()
       .decode(bytes.subarray(0, 2048))
@@ -964,6 +964,7 @@ function disposeObject(root: THREE.Object3D) {
   })
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- imperative WebGL factory, not a React component
 export function createAsciiObject(
   elements: AsciiObjectElements,
   options: AsciiObjectOptions = {}
