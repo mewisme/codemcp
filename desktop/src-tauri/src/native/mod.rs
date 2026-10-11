@@ -168,6 +168,31 @@ pub async fn desktop_surface_set_bounds(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_surface_reconcile_bounds(
+    state: State<'_, NativeState>,
+    surface_id: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<bool, String> {
+    let runtime_id = state.runtime_targets().active_runtime_id().await?;
+    state
+        .surface_host()
+        .reconcile_local_bounds(
+            &runtime_id,
+            &surface_id,
+            SurfaceBounds {
+                x,
+                y,
+                width,
+                height,
+            },
+        )
+        .map_err(|error| error.message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn desktop_surface_set_visible(
     state: State<'_, NativeState>,
     surface_id: String,

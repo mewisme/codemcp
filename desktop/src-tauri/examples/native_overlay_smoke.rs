@@ -7,6 +7,114 @@
 mod overlay;
 
 #[cfg(windows)]
+#[allow(dead_code, unused_imports)]
+#[path = "../src/protocol/mod.rs"]
+mod protocol;
+
+#[cfg(windows)]
+#[allow(dead_code, unused_imports)]
+#[path = "../src/native/websurface.rs"]
+mod websurface;
+
+#[cfg(windows)]
+fn verify_surface_bounds(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
+    use tauri::{Manager, Position, Rect, Size};
+    use websurface::{NativeWebSurfaceAdapter, SurfaceBounds, TauriChildWebviewAdapter};
+
+    let owner = app.get_window("main").ok_or("smoke owner is unavailable")?;
+    let root = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("webviews")
+        .join("native-surface-geometry-smoke");
+    let adapter = TauriChildWebviewAdapter::new(app.clone(), owner.clone(), root);
+    let label = "surface_9999999999999999";
+    adapter.create(label, true).map_err(|e| e.to_string())?;
+    let verified = (|| -> Result<serde_json::Value, String> {
+        let expected = SurfaceBounds {
+            x: 24.0,
+            y: 36.0,
+            width: 300.0,
+            height: 180.0,
+        };
+        adapter
+            .set_bounds(label, expected)
+            .map_err(|e| e.to_string())?;
+        // A parked controller must not be moved onscreen by a watchdog.
+        if adapter
+            .reconcile_bounds(label, expected)
+            .map_err(|e| e.to_string())?
+        {
+            return Err("reconcile unparked an inactive native surface".into());
+        }
+        adapter
+            .set_visible(label, true)
+            .map_err(|e| e.to_string())?;
+        let child = app
+            .get_webview(label)
+            .ok_or("smoke WebView2 child missing")?;
+        let scale = owner.scale_factor().map_err(|e| e.to_string())?;
+        let matches = |a: Rect| -> bool {
+            let p = a.position.to_physical::<i32>(scale);
+            let s = a.size.to_physical::<u32>(scale);
+            (p.x - 24).abs() <= 2
+                && (p.y - 36).abs() <= 2
+                && (i64::from(s.width) - 300).abs() <= 2
+                && (i64::from(s.height) - 180).abs() <= 2
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !matches(child.bounds().map_err(|e| e.to_string())?) {
+            if std::time::Instant::now() >= deadline {
+                return Err("surface initial native bounds did not converge".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        let stale = Rect {
+            position: Position::Logical(tauri::LogicalPosition::new(24.0, 36.0)),
+            size: Size::Logical(tauri::LogicalSize::new(95.0, 75.0)),
+        };
+        child.set_bounds(stale).map_err(|e| e.to_string())?;
+        if !adapter
+            .reconcile_bounds(label, expected)
+            .map_err(|e| e.to_string())?
+        {
+            return Err("native bounds mismatch was not repaired".into());
+        }
+        if !matches(child.bounds().map_err(|e| e.to_string())?) {
+            return Err("native bounds still differ after reconciliation".into());
+        }
+        if adapter
+            .reconcile_bounds(label, expected)
+            .map_err(|e| e.to_string())?
+        {
+            return Err("matching native bounds caused redundant resize".into());
+        }
+        adapter
+            .set_visible(label, false)
+            .map_err(|e| e.to_string())?;
+        if adapter
+            .reconcile_bounds(label, expected)
+            .map_err(|e| e.to_string())?
+        {
+            return Err("background native surface was accidentally unparked".into());
+        }
+        let parked = child.bounds().map_err(|e| e.to_string())?;
+        if parked.position.to_physical::<i32>(scale).x >= 0 {
+            return Err("parked native WebView2 left the offscreen region".into());
+        }
+        Ok(serde_json::json!({
+            "native_readback": true,
+            "mismatch_repaired": true,
+            "unchanged_skipped": true,
+            "background_stays_parked": true
+        }))
+    })();
+    let _ = adapter.close(label);
+    verified
+}
+
+#[cfg(windows)]
 #[link(name = "user32")]
 unsafe extern "system" {
     fn GetWindow(hwnd: *mut std::ffi::c_void, command: u32) -> *mut std::ffi::c_void;
@@ -912,6 +1020,7 @@ fn verify(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
     let geometry = verify_geometry(app)?;
     let input = verify_input(app)?;
     let react = verify_react_bridge(app)?;
+    let surface = verify_surface_bounds(app)?;
     overlay::dispose(app)?;
     if overlay::status(app).prepared {
         return Err("disposing overlay is still reported as prepared".into());
@@ -938,7 +1047,7 @@ fn verify(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
         "ok": true, "prepared": true, "reused": reused,
         "hidden": true, "disposed": disposed, "recreated": recreated,
         "owned": owned, "geometry_test": geometry, "input_test": input,
-        "react_bridge": react,
+        "react_bridge": react, "surface_geometry": surface,
     }))
 }
 

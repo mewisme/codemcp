@@ -63,6 +63,7 @@ import {
   invokeDesktopRuntimeOperation,
   readDesktopOpenAIState,
   setDesktopSurfaceBounds,
+  reconcileDesktopSurfaceBounds,
   setDesktopSurfaceAppearance,
   setDesktopSurfaceColorScheme,
   setDesktopSurfaceCanvasWallpaper,
@@ -173,6 +174,7 @@ function NativeSurfaceRegion({
     type Bounds = { x: number; y: number; width: number; height: number }
     let lastBounds: Bounds | null = null
     let queuedBounds: Bounds | null = null
+    let lastVisibilityRefresh = Date.now()
 
     const flush = async () => {
       if (inFlight || cancelled) return
@@ -254,15 +256,40 @@ function NativeSurfaceRegion({
     sync()
     const watchdog = keepVisible
       ? window.setInterval(() => {
-          if (cancelled || !shown || !wantedVisible || inFlight) return
-          // Reassert primary visibility without recreating the WebView or
-          // navigating away. This heals external/stale hide commands even
-          // when layout and React props are unchanged.
-          void setNativeSurfaceVisibilityInOrder(surfaceId, true).catch(() => {
-            lastBounds = null
-            shown = false
-          })
-        }, 6000)
+          if (cancelled || !shown || !wantedVisible || inFlight || queuedBounds) return
+          const rect = node.getBoundingClientRect()
+          if (rect.width < 1 || rect.height < 1 ||
+              rect.bottom <= 0 || rect.right <= 0 ||
+              rect.top >= window.innerHeight || rect.left >= window.innerWidth) return
+          // The native WebView2 controller can lag or lose its size on owner
+          // resize/reconnect without the React rectangle changing. Compare
+          // real native bounds and repair only when they differ. Serialize
+          // with the normal placement queue so an older watchdog cannot
+          // overwrite a newer resize/visibility transition.
+          const measured = {
+            x: rect.left, y: rect.top, width: rect.width, height: rect.height,
+          }
+          inFlight = true
+          void (async () => {
+            try {
+              await reconcileDesktopSurfaceBounds(surfaceId, measured)
+              if (!cancelled && wantedVisible &&
+                  Date.now() - lastVisibilityRefresh >= 6000) {
+                await setNativeSurfaceVisibilityInOrder(surfaceId, true)
+                lastVisibilityRefresh = Date.now()
+              }
+            } catch {
+              // Retry normal bounds + visible application once the active
+              // runtime has settled. Never reload the ChatGPT session.
+              lastBounds = null
+              shown = false
+              retryAfter = Date.now() + 1000
+            } finally {
+              inFlight = false
+              if (!cancelled && queuedBounds) void flush()
+            }
+          })()
+        }, 2500)
       : null
     // ResizeObserver cannot see an element moving without changing size,
     // e.g. when a status banner appears above the native surface. Inspect

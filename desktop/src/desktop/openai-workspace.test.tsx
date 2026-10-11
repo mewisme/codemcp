@@ -25,6 +25,7 @@ import {
   takeDesktopSurfaceSlashPrompt,
   applyDesktopSurfaceSlashPrompt,
   setDesktopSurfaceBounds,
+  reconcileDesktopSurfaceBounds,
   setDesktopSurfaceVisible,
 } from "./native"
 import type {
@@ -79,6 +80,7 @@ vi.mock("./native", () => ({
   takeDesktopSurfaceSlashPrompt: vi.fn().mockResolvedValue(null),
   applyDesktopSurfaceSlashPrompt: vi.fn().mockResolvedValue(true),
   setDesktopSurfaceBounds: vi.fn().mockResolvedValue(undefined),
+  reconcileDesktopSurfaceBounds: vi.fn().mockResolvedValue(false),
   setDesktopSurfaceVisible: vi.fn().mockResolvedValue(undefined),
   focusDesktopSurface: vi.fn().mockResolvedValue(undefined),
   invokeDesktopRuntimeOperation: vi.fn().mockResolvedValue(undefined),
@@ -1075,24 +1077,31 @@ describe("Desktop native OpenAI child binding", () => {
       )
     )
 
-    // A visible primary must be re-shown periodically, even if its rectangle
-    // has not moved and another native actor hid the child window.
+    // Native geometry must be checked even when the DOM rectangle has not
+    // moved; a stale WebView2 controller is reconciled without navigation.
+    // The same watchdog periodically reasserts native visibility.
     const watchdogs = intervalSpy.mock.calls.filter(
-      ([, delay]) => delay === 6000
+      ([, delay]) => delay === 2500
     )
     expect(watchdogs.length).toBeGreaterThan(0)
     vi.mocked(setDesktopSurfaceVisible).mockClear()
     vi.mocked(setDesktopSurfaceBounds).mockClear()
+    vi.mocked(reconcileDesktopSurfaceBounds).mockClear()
     const watchdog = watchdogs.at(-1)?.[0]
     expect(typeof watchdog).toBe("function")
+    const dateSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 7000)
     await act(async () => (watchdog as () => void)())
     await waitFor(() =>
-      expect(setDesktopSurfaceVisible).toHaveBeenCalledWith(
+      expect(reconcileDesktopSurfaceBounds).toHaveBeenCalledWith(
         "surface_reveal",
-        true
+        { x: 25, y: 100, width: 500, height: 400 }
       )
     )
+    await waitFor(() =>
+      expect(setDesktopSurfaceVisible).toHaveBeenCalledWith("surface_reveal", true)
+    )
     expect(setDesktopSurfaceBounds).not.toHaveBeenCalled()
+    dateSpy.mockRestore()
     intervalSpy.mockRestore()
   })
 

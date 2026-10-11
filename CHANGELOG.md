@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop primary WebView2 now automatically reconciles its native bounds against the React workspace viewport after runtime synchronization, window resizing, or transient native layout drift. Position and size are applied atomically, corrected only when device-pixel geometry differs, and checked periodically without reloading ChatGPT; parked background agent surfaces remain offscreen.
+
 - Canonical operation input decoding now accepts known snake_case and legacy PascalCase aliases (including nested input structs) without accepting unknown or duplicate/conflicting fields; adds regression coverage for workspace, config, upstream, approvals, and Skill scope contracts while preserving existing callers.
 
 - Audited Desktop operation input/output contracts and added regression fixtures for 30 concrete canonical operation input shapes, JSON key validation, representative output DTOs, and empty request/grant arrays. Empty approval collections now serialize as `[]` rather than `null` for Desktop list consumers.

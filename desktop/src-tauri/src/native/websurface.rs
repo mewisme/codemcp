@@ -14,8 +14,8 @@ use async_trait::async_trait;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{
-    utils::config::Color, webview::Webview, AppHandle, LogicalPosition, LogicalSize, Manager, Url,
-    Window,
+    utils::config::Color, webview::Webview, AppHandle, LogicalPosition, LogicalSize, Manager,
+    Position, Rect, Size, Url, Window,
 };
 
 #[cfg(target_os = "windows")]
@@ -76,12 +76,37 @@ const SLASH_PROMPT_BOOTSTRAP: &str = include_str!("slash_prompt_bridge.js");
 
 pub type SurfaceResult<T> = Result<T, Box<dyn Error>>;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct SurfaceBounds {
     pub x: f64,
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+fn surface_rect(bounds: SurfaceBounds) -> Rect {
+    Rect {
+        position: Position::Logical(LogicalPosition::new(bounds.x, bounds.y)),
+        size: Size::Logical(LogicalSize::new(bounds.width, bounds.height)),
+    }
+}
+
+// The owner reports CSS/logical coordinates while WRY reports physical
+// WebView2 bounds. Compare in device pixels to avoid false positives on
+// fractional DPI scales and preserve negative positions for parked surfaces.
+fn native_bounds_differ(requested: SurfaceBounds, actual: Rect, scale: f64) -> bool {
+    if !scale.is_finite() || scale <= 0.0 {
+        return true;
+    }
+    let target = surface_rect(requested);
+    let expected_position = target.position.to_physical::<i32>(scale);
+    let expected_size = target.size.to_physical::<u32>(scale);
+    let actual_position = actual.position.to_physical::<i32>(scale);
+    let actual_size = actual.size.to_physical::<u32>(scale);
+    (i64::from(expected_position.x) - i64::from(actual_position.x)).abs() > 2
+        || (i64::from(expected_position.y) - i64::from(actual_position.y)).abs() > 2
+        || (i64::from(expected_size.width) - i64::from(actual_size.width)).abs() > 2
+        || (i64::from(expected_size.height) - i64::from(actual_size.height)).abs() > 2
 }
 
 fn parked_surface_bounds() -> SurfaceBounds {
@@ -123,6 +148,12 @@ pub trait NativeWebSurfaceAdapter: Send + Sync {
     fn close(&self, label: &str) -> SurfaceResult<()>;
     fn clear_all_browsing_data(&self, label: &str) -> SurfaceResult<()>;
     fn set_bounds(&self, label: &str, bounds: SurfaceBounds) -> SurfaceResult<()>;
+    /// Reapply a presented WebView's geometry only when the native controller
+    /// no longer matches the React-owned logical rectangle. Parked agents
+    /// must never be brought onscreen by a background reconciliation.
+    fn reconcile_bounds(&self, _label: &str, _bounds: SurfaceBounds) -> SurfaceResult<bool> {
+        Ok(false)
+    }
     fn set_visible(&self, label: &str, visible: bool) -> SurfaceResult<()>;
     fn focus(&self, label: &str) -> SurfaceResult<()>;
     fn navigate(&self, label: &str, url: Url) -> SurfaceResult<()>;
@@ -461,8 +492,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                 }
                 // Keep the mutex until both native updates are queued so a
                 // concurrent park cannot be followed by a stale move onscreen.
-                webview.set_position(LogicalPosition::new(bounds.x, bounds.y))?;
-                webview.set_size(LogicalSize::new(bounds.width, bounds.height))?;
+                webview.set_bounds(surface_rect(bounds))?;
                 return Ok(());
             }
             if !matches!(
@@ -476,9 +506,46 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                 .into());
             }
         }
-        webview.set_position(LogicalPosition::new(bounds.x, bounds.y))?;
-        webview.set_size(LogicalSize::new(bounds.width, bounds.height))?;
+        webview.set_bounds(surface_rect(bounds))?;
         Ok(())
+    }
+
+    fn reconcile_bounds(&self, label: &str, bounds: SurfaceBounds) -> SurfaceResult<bool> {
+        #[cfg(target_os = "windows")]
+        {
+            let webview = self.webview(label)?;
+            let mut presentations = self
+                .presentations
+                .lock()
+                .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
+            let presentation = presentations.get_mut(label).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "native WebSurface placement record is missing",
+                )
+            })?;
+            // The shell's bounds are authoritative only for a currently
+            // presented surface; never unpark background agents here.
+            if !presentation.presented {
+                return Ok(false);
+            }
+            let actual = webview.bounds()?;
+            let scale = self.window.scale_factor()?;
+            let changed = presentation
+                .bounds
+                .is_none_or(|previous| previous != bounds)
+                || native_bounds_differ(bounds, actual, scale);
+            if changed {
+                webview.set_bounds(surface_rect(bounds))?;
+                presentation.bounds = Some(bounds);
+            }
+            return Ok(changed);
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (label, bounds);
+            Ok(false)
+        }
     }
 
     fn set_visible(&self, label: &str, visible: bool) -> SurfaceResult<()> {
@@ -507,8 +574,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                 // Hiding the controller would allow background page throttling.
                 // Use offscreen placement instead of changing browser liveness.
                 let bounds = presentation.transition(visible);
-                webview.set_position(LogicalPosition::new(bounds.x, bounds.y))?;
-                webview.set_size(LogicalSize::new(bounds.width, bounds.height))?;
+                webview.set_bounds(surface_rect(bounds))?;
                 webview.show()?;
                 return Ok(());
             }
@@ -1788,6 +1854,21 @@ impl DesktopSurfaceHost {
             .map_err(|error| native_callback_error("resize Desktop WebSurface", error, true))
     }
 
+    pub fn reconcile_local_bounds(
+        &self,
+        runtime_id: &str,
+        surface_id: &str,
+        bounds: SurfaceBounds,
+    ) -> Result<bool, ProtocolError> {
+        validate_bounds(bounds)?;
+        let label = self.surface_label(runtime_id, surface_id)?;
+        self.adapter
+            .reconcile_bounds(&label, bounds)
+            .map_err(|error| {
+                native_callback_error("reconcile Desktop WebSurface bounds", error, true)
+            })
+    }
+
     pub fn set_local_visibility(
         &self,
         runtime_id: &str,
@@ -2249,6 +2330,55 @@ mod tests {
     const RUNTIME_B: &str = "inst_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const PROFILE: &str = "profile_aaaaaaaaaaaaaaaa";
     const SURFACE: &str = "surface_aaaaaaaaaaaaaaaa";
+
+    #[test]
+    fn native_geometry_mismatch_uses_device_pixels_and_allows_rounding() {
+        let expected = SurfaceBounds {
+            x: 160.25,
+            y: 112.5,
+            width: 1420.5,
+            height: 860.5,
+        };
+        assert!(!native_bounds_differ(expected, surface_rect(expected), 1.0));
+        assert!(!native_bounds_differ(expected, surface_rect(expected), 1.5));
+        let rounding = SurfaceBounds {
+            width: expected.width + 0.5,
+            ..expected
+        };
+        assert!(!native_bounds_differ(expected, surface_rect(rounding), 1.5));
+        let stale = SurfaceBounds {
+            width: 400.0,
+            height: 340.0,
+            ..expected
+        };
+        assert!(native_bounds_differ(expected, surface_rect(stale), 1.0));
+        assert!(native_bounds_differ(expected, surface_rect(stale), 1.5));
+        let displaced = SurfaceBounds {
+            x: expected.x + 4.0,
+            ..expected
+        };
+        assert!(native_bounds_differ(expected, surface_rect(displaced), 1.5));
+        assert!(native_bounds_differ(expected, surface_rect(expected), 0.0));
+    }
+
+    #[test]
+    fn reapplying_native_bounds_never_changes_parked_presentation_state() {
+        let mut state = SurfacePresentation::default();
+        let full = SurfaceBounds {
+            x: 144.0,
+            y: 118.0,
+            width: 1700.0,
+            height: 900.0,
+        };
+        assert_eq!(state.update_bounds(full), None);
+        assert_eq!(state.transition(false), parked_surface_bounds());
+        assert!(!state.presented);
+        assert_eq!(state.bounds, Some(full));
+        assert_eq!(state.transition(true), full);
+        assert!(state.presented);
+        assert_eq!(state.transition(false), parked_surface_bounds());
+        assert!(!state.presented);
+    }
 
     #[test]
     fn parked_agent_surface_has_usable_layout_viewport_outside_client() {

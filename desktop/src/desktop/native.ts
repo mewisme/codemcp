@@ -294,6 +294,18 @@ export function setDesktopSurfaceBounds(
   })
 }
 
+/** Check actual native WebView2 geometry and repair it without reloading
+ * the browser. A background/parked surface is never brought into view. */
+export function reconcileDesktopSurfaceBounds(
+  surfaceId: string,
+  bounds: { x: number; y: number; width: number; height: number }
+) {
+  return invoke<boolean>("desktop_surface_reconcile_bounds", {
+    surface_id: surfaceId,
+    ...bounds,
+  })
+}
+
 export function setDesktopSurfaceVisible(surfaceId: string, visible: boolean) {
   return invoke<void>("desktop_surface_set_visible", {
     surface_id: surfaceId,
