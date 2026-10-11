@@ -39,7 +39,7 @@ See [MCP profiles and transports](docs/mcp.md).
 - **Private OpenAI path** — Secure MCP Tunnel keeps the default ChatGPT connection outbound-only from your machine.
 - **Workspace-bound execution** — filesystem, shell, Git, process, context, memory, rules, skills, plans, and checkpoints operate against registered `ws_*` scopes.
 - **Local authority** — approvals, control guards, secrets, and runtime policy remain local even when the client projection changes.
-- **Multiple operator surfaces** — CLI, TUI, Browser Admin, and Telegram use the same application services.
+- **Multiple operator surfaces** — CLI, TUI, native Desktop, and Telegram use the same application services.
 - **Extensible runtime** — optional RTK, CodeGraph, TypeSafe/SystemOne, LLM providers, and upstream MCP servers extend the same runtime.
 
 ## Install

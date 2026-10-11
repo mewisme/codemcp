@@ -15,7 +15,7 @@ func TestTypedDesignEntityListMatchesRailHierarchy(t *testing.T) {
 			EntityList{
 				Title: "Settings · 2",
 				Items: []Entity{
-					{Title: "admin", Fields: []Field{{Label: "http.admin.enabled", Value: true}, {Label: "http.admin.port", Value: 37422}}},
+					{Title: "mcp", Fields: []Field{{Label: "http.mcp.auth.enabled", Value: true}, {Label: "http.mcp.port", Value: 37421}}},
 					{Title: "server", Fields: []Field{{Label: "http.mcp.enabled", Value: false}}},
 				},
 			},
@@ -26,9 +26,9 @@ func TestTypedDesignEntityListMatchesRailHierarchy(t *testing.T) {
 		"│\n" +
 		"│  ▸ Settings · 2\n" +
 		"│\n" +
-		"│  ├─ admin\n" +
-		"│  │  http.admin.enabled — true\n" +
-		"│  │  http.admin.port — 37422\n" +
+		"│  ├─ mcp\n" +
+		"│  │  http.mcp.auth.enabled — true\n" +
+		"│  │  http.mcp.port — 37421\n" +
 		"│\n" +
 		"│  └─ server\n" +
 		"│  │  http.mcp.enabled — false\n" +

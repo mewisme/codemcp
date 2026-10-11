@@ -8,7 +8,7 @@ The Desktop shell may present, cache, or arrange safe read models locally, but e
 
 The shared frontend stack remains React, TypeScript, Vite, Tailwind CSS, shadcn/Base UI/Radix, React Router, TanStack Table, Recharts, Inter, and react-resizable-panels.
 
-The existing Admin baseline is predominantly flat: neutral page surfaces, hairline borders, shared tokens, no page-level gradients, and shadows/blur reserved mainly for overlays or shell chrome. Desktop should reuse those tokens and component primitives where their semantic role matches, without reusing the Admin shell itself.
+The shared visual baseline uses neutral page surfaces, hairline borders, semantic tokens and measured overlays. Desktop owns its own shell and may reuse general-purpose primitives, but not an HTTP administration transport.
 
 Desktop React chrome is shadcn-first: use the repository's `radix-nova` primitives and compositions, semantic CSS variables, Lucide icons, and shared light/dark/system theme. Custom CSS is reserved for native WebView geometry, platform constraints, and narrowly scoped behavior that shared components do not own; it must not duplicate canonical controls.
 
@@ -21,7 +21,6 @@ The frontend package is split by product role:
 | Class | Owns | Examples |
 | --- | --- | --- |
 | Shared | Visual primitives, safe domain models, formatting, semantic status presentation, reusable data/detail views, typed client interfaces | buttons, inputs, dialogs, resizable panels, data table, status badge, page state, JSON/text viewers |
-| Admin-only | Browser Admin shell, Admin router, same-origin Admin authentication and HTTP adapter, Admin navigation | current Admin app shell, Admin sidebar, AdminHTTPClient |
 | Desktop-only | Tauri shell, native window/tray integration, runtime-target selector, setup presentation, Desktop router, WebSurface presentation, launcher-local preferences | Home, OpenAI Workspace, target switcher, Desktop setup |
 | Mini-App-only | Telegram launch/authentication, Telegram transport and Mini App shell | Telegram init data, Mini App stream/API adapter |
 
@@ -31,7 +30,6 @@ A module becomes shared only when its semantic role is identical across products
 
 Shared views consume typed domain/client interfaces rather than calling a transport directly.
 
-- **AdminHTTPClient** adapts existing Browser Admin HTTP endpoints.
 - **DesktopRuntimeClient** adapts the allowlisted Tauri command/event surface backed by the Go Desktop protocol.
 - **MiniAppTelegramClient** adapts the Telegram Mini App transport.
 
@@ -50,7 +48,7 @@ The Desktop router owns its own route tree:
 | `/home` | Control center: attention, running work, runtime health, and connections |
 | `/openai` | Primary ChatGPT surface and automatic fanout workspace |
 | `/workspaces` | Registered workspaces |
-| `/workspaces/:workspaceID/*` | Workspace detail surfaces whose semantics can reuse shared Admin views |
+| `/workspaces/:workspaceID/*` | Workspace detail surfaces backed by canonical Go runtime operations |
 | `/agents` | Managed-agent inventory and detail |
 | `/connections` | Integrations, tunnel/upstream/LLM connection surfaces appropriate to Desktop |
 | `/activity` | Runtime/tool/execution activity |
@@ -87,23 +85,20 @@ The launcher must not locally assert runtime readiness, workspace existence, set
 
 ## Build and artifact contract
 
-The shared package is intended to live at `desktop/` with three explicit Vite targets.
+The shared frontend package lives at `desktop/` with two explicit Vite targets.
 
 Expected script contract:
 
 - `dev` and `dev:desktop`: Desktop Vite development target;
 - `build` and `build:desktop`: Desktop web assets only;
-- `dev:admin`: Browser Admin development target;
-- `build:admin`: Browser Admin embed assets;
 - `dev:mini-app`: Telegram Mini App development target;
 - `build:mini-app`: Telegram Mini App embed assets;
-- `build:embedded`: Admin plus Mini App assets required by Go embedding;
+- `build:embedded`: Telegram Mini App assets required by Go embedding;
 - existing lint, typecheck, unit, coverage, formatting, and Playwright commands remain frontend-only.
 
 Artifact ownership:
 
 - Desktop Vite assets: launcher-private web assets consumed by Tauri; never written to Go embed directories.
-- Browser Admin: `internal/interface/web/dist`, still embedded by Go.
 - Telegram Mini App: `internal/telegram/mini-app-dist`, still embedded by Go.
 - Tauri/native packages: launcher-only artifacts.
 - Go installers/runtime binaries: separate runtime artifacts and the only authority for runtime install/update/remove.

@@ -46,7 +46,7 @@ cleared instead of being reinterpreted in the new runtime.
 
 The normal ChatGPT path uses OpenAI Secure MCP Tunnel and does not require public inbound MCP exposure. Current OpenAI network/permission details: <https://developers.openai.com/api/docs/guides/secure-mcp-tunnels>.
 
-Direct MCP/Admin HTTP exposure is a separate operator choice. Keep non-loopback exposure authenticated and intentionally scoped.
+Direct MCP HTTP exposure is a separate operator choice. Browser Admin HTTP has been retired; keep non-loopback MCP exposure authenticated and intentionally scoped.
 
 Remote upstreams and OAuth metadata fetches use outbound URL, redirect, and resolved-address policy. Private/link-local/metadata destinations are rejected unless a feature explicitly opts into the needed private-network access.
 

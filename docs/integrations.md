@@ -20,6 +20,32 @@ Fanout is advisory only. It does not spawn agents itself, change backend readine
 
 Parallel mutation should use explicitly disjoint ownership. Child output returns to the parent for aggregation, deduplication, contradiction handling, and verification.
 
+## Upstream MCP OAuth without Browser Admin
+
+Upstream OAuth is managed by the Go runtime. No Browser Admin listener, web callback endpoint, or separate token store is required.
+
+For a browser and provider that accept a dynamically registered loopback callback, keep the existing automatic login flow:
+
+```bash
+cm upstream server auth login <upstream-id>
+```
+
+For a provider that requires a pre-registered redirect URI, a browser that cannot reach the temporary listener, or remote browser sessions, start the protected manual completion flow:
+
+```bash
+cm upstream server auth complete <upstream-id>
+cm upstream server auth complete <upstream-id> --redirect-uri http://127.0.0.1:37423/oauth/callback
+cm upstream server auth status <upstream-id>
+```
+
+The second command is an example **only if that exact redirect URI has been approved by the OAuth provider**. Use the provider's actual registered URI when it differs; a different scheme, host, port, or path cannot be substituted after authorization begins. The default manual URI is an *unserved* loopback callback (`http://127.0.0.1:37423/oauth/callback`). After login, the browser may show a connection error: copy the **entire URL** from its address bar, including `code`, `state` and any issuer parameter, then paste it into the protected CLI input. Do not pass the code/URL as a shell argument, publish it in a terminal log, or paste it into chat. Never use a callback from another login: flows are short-lived, bound to the initiating upstream and runtime, and single-use.
+
+The TUI (`cm tui`) retains automatic loopback login as the default. Its upstream OAuth editor additionally offers **Manual callback**, with an optional provider-registered redirect URI and a masked URL-paste editor. Cancel discards the pending session; malformed callbacks may be corrected while the valid session still exists.
+
+Telegram upstream authorization uses private-chat, user-bound protected replies. Complete callback URLs must be sent only to the bot's protected reply prompt, **never** to group chats, public channels, or unrelated threads. The bot attempts to delete callback replies; if Telegram reports a deletion failure, manually delete the sensitive message. Pending sessions expire and cannot be reused.
+
+OAuth discovery, redirect validation, PKCE, issuer/state checks and credential persistence remain within the existing Go OAuth authority. Providers that disallow a loopback or the registered redirect cannot be bypassed; configure an allowed URI/client registration instead.
+
 ## RTK
 
 RTK can rewrite eligible shell commands for compact/structured execution. CodeMCP resolves configured, system, and managed installations deterministically and validates managed assets.

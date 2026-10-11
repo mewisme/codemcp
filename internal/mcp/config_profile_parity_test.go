@@ -28,10 +28,10 @@ func (provider *profileConfigSetProvider) ApplySet(context.Context, map[string]a
 	provider.applies.Add(1)
 	return mcpconfigwire.MutationResult{
 		State: mcpconfigwire.MutationRuntimeSynced,
-		Keys:  []string{"http.mcp.port", "http.admin.port"},
+		Keys:  []string{"http.mcp.port", "agent.max_parallel"},
 		Outcomes: []mcpconfigwire.MutationOutcome{
 			{Key: "http.mcp.port", Changed: true},
-			{Key: "http.admin.port", Changed: true},
+			{Key: "agent.max_parallel", Changed: true},
 		},
 		ChangeCount: 2, Changed: true, RuntimeReloaded: true, RuntimeSync: mcpconfigwire.RuntimeSyncCurrent,
 	}, nil
@@ -168,7 +168,7 @@ func TestConfigSetApprovedExecutionIsCanonicalAcrossProfiles(t *testing.T) {
 				"workspace_id": workspace.ID,
 				"changes": []any{
 					map[string]any{"key": "http.mcp.port", "value": "41001"},
-					map[string]any{"key": "http.admin.port", "value": "41002"},
+					map[string]any{"key": "agent.max_parallel", "value": "6"},
 				},
 			}
 			server := NewRuntimeWithProfile(toolRuntime, profile)

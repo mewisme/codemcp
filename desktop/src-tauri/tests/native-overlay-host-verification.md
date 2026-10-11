@@ -16,7 +16,7 @@ Run from a Windows/WSL checkout using the Windows MSVC Rust toolchain (Windows-l
 ```powershell
 $env:CARGO_INCREMENTAL = "0"
 $env:CARGO_TARGET_DIR = Join-Path $env:TEMP "codemcp-overlay-windows-target"
-cargo run --manifest-path "\\wsl.localhost\Ubuntu-24.04\home\mew\projects\mcp\chatgpt-mcp\desktop\src-tauri\Cargo.toml" --example native_overlay_smoke --features custom-protocol
+cargo run --manifest-path "\\wsl.localhost\<WSL-distro>\<checkout-path>\desktop\src-tauri\Cargo.toml" --example native_overlay_smoke --features custom-protocol
 ```
 
 The example starts a separate, temporary Tauri main window with no CodeMCP runtime, account or profile operations. Its worker waits for the native event loop, then verifies:

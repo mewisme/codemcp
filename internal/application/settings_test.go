@@ -49,7 +49,7 @@ func TestSettingServiceReadListDiffWhyAndDefaultReset(t *testing.T) {
 	}
 	foundPort := false
 	for _, item := range listed {
-		if item.Spec.InternalOnly || item.Spec.Key == "http.mcp.auth.token_hash" || item.Spec.Key == "http.admin.auth.token_hash" {
+		if item.Spec.InternalOnly || item.Spec.Key == "http.mcp.auth.token_hash" {
 			t.Fatalf("internal setting leaked into list: %#v", item)
 		}
 		if item.Spec.Key == "http.mcp.port" {

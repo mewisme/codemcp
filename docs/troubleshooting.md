@@ -30,10 +30,12 @@ cm doctor --cleanup-services --json
 To remove **one** verified broken service definition:
 
 ```bash
-cm doctor --cleanup-services --service-id chatgpt-mcp-user-aa20d6b03be1 --apply
+cm doctor --cleanup-services --service-id "$VERIFIED_SERVICE_ID" --apply
 ```
 
-The preview is read-only. Cleanup requires an explicit service ID, verifies
+Set `VERIFIED_SERVICE_ID` to the exact identifier from the preceding preview
+before running the apply command. The preview is read-only. Cleanup requires
+an explicit service ID, verifies
 its embedded config-root hash and managed startup command, and rechecks the
 native service manager's inactive state before removing the user unit or
 scheduled task. Active, unverified, and current-runtime services are never
@@ -102,7 +104,7 @@ make bootstrap
 make build
 ```
 
-The Go binary embeds Browser Admin and Telegram Mini App assets. Canonical `make check`, `make test`, and `make test-race` build frontend assets first.
+The Go binary embeds only Telegram Mini App frontend assets. The Desktop UI is built separately for Tauri. Canonical `make check`, `make test`, and `make test-race` build the Mini App first.
 
 ## Package-managed install does not self-upgrade
 

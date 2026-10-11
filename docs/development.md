@@ -55,10 +55,9 @@ pnpm --dir desktop build:embedded
 
 which builds only:
 
-- Browser Admin → `internal/interface/web/dist/`
 - Telegram Mini App → `internal/telegram/mini-app-dist/`
 
-These embed outputs are generated/ignored. CI Go-only jobs create deterministic minimal embed fixtures; the frontend job validates the Desktop build plus both embedded targets. Rust/Tauri is not required for these frontend or Go flows.
+This embedded output is generated/ignored. CI Go-only jobs create deterministic minimal embed fixtures; the frontend job validates the Desktop build and the Mini App embedded target. Rust/Tauri is not required for these frontend or Go flows.
 
 ## Native Desktop shell
 

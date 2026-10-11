@@ -113,7 +113,7 @@ func TestAdaptiveBareTableGeneralizesBeyondThreeColumns(t *testing.T) {
 func TestAlignedRowsPreserveSharedWidthsAcrossGroupedTables(t *testing.T) {
 	headers := []string{"Key", "Value", "Accepts"}
 	all := []Row{
-		{"http.admin.enabled", "true", "true | false"},
+		{"http.mcp.auth.enabled", "true", "true | false"},
 		{"llm.provider", "openai", "<provider-id>"},
 	}
 	widths := AlignedRowWidths(headers, all...)

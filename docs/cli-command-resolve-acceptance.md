@@ -32,18 +32,14 @@ The repository's test-config-isolation rule was applied via
 | Windows amd64 cross-build | PASS |
 | Linux arm64 cross-build | PASS |
 | macOS arm64 cross-build | PASS |
-| Full `go test ./...` | PARTIAL — unrelated frontend integration failures |
+| Full `go test ./...` | PASS on final Admin-retirement regression (6,159 Go tests) |
 
-The full Go suite found failing
-`internal/interface/web.TestBrowserProductionFetchesStayBehindCanonicalTransportOwner`
-due to direct fetches in current Desktop canvas components and browser
-utilities, and
-`internal/productadapter.TestGeneratedBrowserPresentationContractIsCurrent`
-because Desktop's generated browser presentation contract is stale.
-Those Desktop paths are being changed concurrently and are outside the
-CLI resolver; the CLI catalog tests themselves pass. These failures
-must be resolved by their frontend owner before treating the **entire**
-repository as green.
+The original acceptance run found two failures in the retired Browser Admin
+frontend's ownership and generated presentation tests. These checks were
+replaced by retained Telegram Mini App transport and build-boundary guards
+when the Browser Admin frontend was removed. The current isolated Go
+regression passes, but that does not establish native Desktop installation
+or end-to-end browser-account compatibility.
 
 ## Known limitations
 
