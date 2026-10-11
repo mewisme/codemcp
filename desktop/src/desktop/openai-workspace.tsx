@@ -605,17 +605,15 @@ function TargetOpenAIWorkspace({
     (surface) =>
       surface.owner === "launcher_primary" && surface.state === "acquired"
   )
-  const hasFanout = children.length > 0 && connected
-  const fanoutVisible = hasFanout && !collapsed
-  // Keep the group and separator mounted while collapsed. The native agent
-  // surface can be hidden, but the divider must remain available for dragging
-  // back to an expanded size.
+  const fanoutVisible = connected && !collapsed
+  // Panel geometry is independent of managed-agent lifecycle. Keep the group
+  // and divider mounted even when no child surface exists, so the user can
+  // resize/collapse the empty pane and newly spawned agents inherit its layout.
   useEffect(() => {
-    if (!hasFanout) return
     panelGroupRef.current?.setLayout(
       collapsed ? { primary: 100, fanout: 0 } : expandedPanelsRef.current
     )
-  }, [collapsed, hasFanout])
+  }, [collapsed])
   const hiddenRunning = runningChildren.filter(({ agent }) =>
     hidden.includes(agent.id)
   ).length
@@ -1143,12 +1141,9 @@ function TargetOpenAIWorkspace({
   }, [endResize, resizePhase])
 
   useEffect(() => {
-    if (
-      resizePhaseRef.current !== "idle" &&
-      (!hasFanout || !connected || obscured)
-    )
+    if (resizePhaseRef.current !== "idle" && (!connected || obscured))
       finishNativeResize()
-  }, [connected, hasFanout, finishNativeResize, obscured])
+  }, [connected, finishNativeResize, obscured])
 
   useEffect(
     () => () => {
@@ -1393,294 +1388,251 @@ function TargetOpenAIWorkspace({
                 {children.length}
               </span>
             </div>
-            {(hiddenRunning > 0 || children.length > 0) && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuGroup>
-                  {hiddenRunning > 0 && (
-                    <DropdownMenuItem onSelect={() => setHidden([])}>
-                      <EyeOff /> Show hidden agents ({hiddenRunning})
-                    </DropdownMenuItem>
-                  )}
-                  {children.length > 0 && (
-                    <DropdownMenuItem
-                      onSelect={() => onCollapsedChange(!collapsed)}
-                    >
-                      {collapsed ? <PanelRightOpen /> : <PanelRightClose />}
-                      {collapsed ? "Expand agents" : "Collapse agents"}
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuGroup>
-              </>
-            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              {hiddenRunning > 0 && (
+                <DropdownMenuItem onSelect={() => setHidden([])}>
+                  <EyeOff /> Show hidden agents ({hiddenRunning})
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onSelect={() => onCollapsedChange(!collapsed)}>
+                {collapsed ? <PanelRightOpen /> : <PanelRightClose />}
+                {collapsed ? "Expand agents" : "Collapse agents"}
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
       </DesktopPageHeaderActions>
 
       <div className="flex min-h-0 flex-1 flex-col">
-        {hasFanout ? (
-          <ResizablePanelGroup
-            key={targetId}
-            orientation="horizontal"
-            id="desktop-openai-panels"
-            groupRef={panelGroupRef}
-            defaultLayout={collapsed ? { primary: 100, fanout: 0 } : panels}
-            onLayoutChanged={(layout, meta) => {
-              if (!meta.isUserInteraction) return
-              commitOpenAIUserPanelLayout(
-                layout,
-                collapsed,
-                onPanelsChange,
-                onCollapsedChange
-              )
-              endResize()
-            }}
+        <ResizablePanelGroup
+          key={targetId}
+          orientation="horizontal"
+          id="desktop-openai-panels"
+          groupRef={panelGroupRef}
+          defaultLayout={collapsed ? { primary: 100, fanout: 0 } : panels}
+          onLayoutChanged={(layout, meta) => {
+            if (!meta.isUserInteraction) return
+            commitOpenAIUserPanelLayout(
+              layout,
+              collapsed,
+              onPanelsChange,
+              onCollapsedChange
+            )
+            endResize()
+          }}
+        >
+          <ResizablePanel
+            id="primary"
+            defaultSize="65%"
+            minSize="40%"
+            maxSize="100%"
           >
-            <ResizablePanel
-              id="primary"
-              defaultSize="65%"
-              minSize="40%"
-              maxSize="100%"
-            >
-              <div className="flex h-full min-h-0 flex-col gap-2 pr-2">
-                <div className="flex h-7 shrink-0 items-center justify-between gap-2">
-                  <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
-                    PRIMARY SESSION
-                  </span>
-                  <Badge variant="outline" className="font-normal">
-                    ChatGPT
-                  </Badge>
+            <div className="flex h-full min-h-0 flex-col gap-2 pr-2">
+              <div className="flex h-7 shrink-0 items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+                  PRIMARY SESSION
+                </span>
+                <Badge variant="outline" className="font-normal">
+                  ChatGPT
+                </Badge>
+              </div>
+              <NativeSurfaceRegion
+                surfaceId={primary?.surface_id}
+                label="Primary ChatGPT surface"
+                active={connected}
+                keepVisible
+                revealNonce={primaryRevealNonce}
+                obscured={
+                  obscured || menuOccluded || resizePhase === "dragging"
+                }
+                resizePreview={resizePhase !== "idle"}
+                onNativeReady={nativeSurfaceReady}
+                emptyDescription={
+                  connected &&
+                  chatGPTStatus &&
+                  !chatGPTStatus.desktop_host_available
+                    ? "No Desktop ChatGPT WebView host is attached to this runtime. Connect a supported Desktop client to sign in here."
+                    : chatGPTStatus?.desktop_host_available
+                      ? chatGPTStatus.desktop_profile_ready
+                        ? chatGPTStatus.desktop_primary_attached
+                          ? "Connecting the authenticated Desktop WebView to this workspace."
+                          : "Select Reopen ChatGPT above to restore the authenticated Desktop session."
+                        : "Select Sign in to ChatGPT above to open this WebView and log in using its private Desktop profile."
+                      : undefined
+                }
+              />
+            </div>
+          </ResizablePanel>
+          <ResizableHandle
+            withHandle
+            aria-label="Resize managed agents pane"
+            className={collapsed ? "w-1" : undefined}
+            onPointerDownCapture={(event) => {
+              if (event.button === 0) beginResize()
+            }}
+            onPointerUpCapture={endResize}
+            onPointerCancelCapture={endResize}
+          />
+          <ResizablePanel
+            id="fanout"
+            defaultSize="35%"
+            minSize="20%"
+            maxSize="60%"
+            collapsible
+            collapsedSize="0%"
+            collapsedThreshold="8%"
+          >
+            <div className="flex h-full min-h-0 flex-col gap-2 pl-2">
+              <div className="flex h-7 shrink-0 items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+                  MANAGED AGENTS
+                </span>
+                <div className="flex items-center gap-1">
+                  <Badge variant="secondary">{children.length} sessions</Badge>
+                  {terminalTabs.length > 0 && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Close all finished agents"
+                      onClick={() =>
+                        setDismissedTabs((old) => [
+                          ...old,
+                          ...terminalTabs.map(({ agent }) => agent.id),
+                        ])
+                      }
+                    >
+                      Close all
+                    </Button>
+                  )}
                 </div>
+              </div>
+              <ContextMenu onOpenChange={setTabMenuOpen}>
+                <ContextMenuTrigger asChild>
+                  <div className="shrink-0">
+                    <Tabs
+                      value={current?.agent.id ?? ""}
+                      onValueChange={setSelected}
+                      className="gap-0"
+                    >
+                      <ScrollArea className="w-full">
+                        <TabsList
+                          variant="line"
+                          className="w-max min-w-full justify-start"
+                        >
+                          {children.map(({ agent }) => (
+                            <div
+                              key={agent.id}
+                              className="flex shrink-0 items-center"
+                            >
+                              <TabsTrigger
+                                value={agent.id}
+                                className="max-w-48"
+                                onContextMenu={() => setSelected(agent.id)}
+                                onClick={() => setSelected(agent.id)}
+                              >
+                                <Bot data-icon="inline-start" />
+                                <span className="truncate">
+                                  {agent.id.slice(-6)}
+                                </span>
+                                <span
+                                  className={
+                                    isExecutingOpenAIAgent(agent.state)
+                                      ? "text-primary"
+                                      : "text-muted-foreground"
+                                  }
+                                >
+                                  ●
+                                </span>
+                              </TabsTrigger>
+                              {isClosableAgent(agent.state) && (
+                                <Button
+                                  size="icon-xs"
+                                  variant="ghost"
+                                  aria-label={`Close agent ${agent.id}`}
+                                  onClick={() =>
+                                    setDismissedTabs((old) => [
+                                      ...old,
+                                      agent.id,
+                                    ])
+                                  }
+                                >
+                                  <X />
+                                </Button>
+                              )}
+                            </div>
+                          ))}
+                        </TabsList>
+                      </ScrollArea>
+                    </Tabs>
+                  </div>
+                </ContextMenuTrigger>
+                <ContextMenuContent>
+                  <ContextMenuItem
+                    disabled={!current}
+                    onSelect={() =>
+                      current && setHidden((old) => [...old, current.agent.id])
+                    }
+                  >
+                    <EyeOff /> Hide selected tab
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
+              {current && (
+                <div className="flex min-h-8 shrink-0 items-center gap-2">
+                  <Badge variant="outline">{current.agent.state}</Badge>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {current.agent.backend} · turn {current.agent.turn} ·{" "}
+                    {current.agent.workspace_id}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    className="ml-auto"
+                    disabled={
+                      !isExecutingOpenAIAgent(current.agent.state) ||
+                      cancelling === current.agent.id
+                    }
+                    aria-label="Cancel selected agent"
+                    onClick={() => void cancelAgent(current.agent.id)}
+                  >
+                    <Square />
+                  </Button>
+                </div>
+              )}
+              {fanoutVisible &&
+              current?.live &&
+              isExecutingOpenAIAgent(current.agent.state) ? (
                 <NativeSurfaceRegion
-                  surfaceId={primary?.surface_id}
-                  label="Primary ChatGPT surface"
+                  surfaceId={current.surfaceId}
+                  label={"Managed agent " + current.agent.id + " surface"}
                   active={connected}
-                  keepVisible
-                  revealNonce={primaryRevealNonce}
                   obscured={
                     obscured || menuOccluded || resizePhase === "dragging"
                   }
                   resizePreview={resizePhase !== "idle"}
                   onNativeReady={nativeSurfaceReady}
-                  emptyDescription={
-                    connected &&
-                    chatGPTStatus &&
-                    !chatGPTStatus.desktop_host_available
-                      ? "No Desktop ChatGPT WebView host is attached to this runtime. Connect a supported Desktop client to sign in here."
-                      : chatGPTStatus?.desktop_host_available
-                        ? chatGPTStatus.desktop_profile_ready
-                          ? chatGPTStatus.desktop_primary_attached
-                            ? "Connecting the authenticated Desktop WebView to this workspace."
-                            : "Select Reopen ChatGPT above to restore the authenticated Desktop session."
-                          : "Select Sign in to ChatGPT above to open this WebView and log in using its private Desktop profile."
-                        : undefined
-                  }
                 />
-              </div>
-            </ResizablePanel>
-            <ResizableHandle
-              withHandle
-              className={collapsed ? "w-1" : undefined}
-              onPointerDownCapture={(event) => {
-                if (event.button === 0) beginResize()
-              }}
-              onPointerUpCapture={endResize}
-              onPointerCancelCapture={endResize}
-            />
-            <ResizablePanel
-              id="fanout"
-              defaultSize="35%"
-              minSize="20%"
-              maxSize="60%"
-              collapsible
-              collapsedSize="0%"
-              collapsedThreshold="8%"
-            >
-              <div className="flex h-full min-h-0 flex-col gap-2 pl-2">
-                <div className="flex h-7 shrink-0 items-center justify-between gap-2">
-                  <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
-                    MANAGED AGENTS
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <Badge variant="secondary">
-                      {children.length} sessions
-                    </Badge>
-                    {terminalTabs.length > 0 && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label="Close all finished agents"
-                        onClick={() =>
-                          setDismissedTabs((old) => [
-                            ...old,
-                            ...terminalTabs.map(({ agent }) => agent.id),
-                          ])
-                        }
-                      >
-                        Close all
-                      </Button>
-                    )}
-                  </div>
-                </div>
-                <ContextMenu onOpenChange={setTabMenuOpen}>
-                  <ContextMenuTrigger asChild>
-                    <div className="shrink-0">
-                      <Tabs
-                        value={current?.agent.id ?? ""}
-                        onValueChange={setSelected}
-                        className="gap-0"
-                      >
-                        <ScrollArea className="w-full">
-                          <TabsList
-                            variant="line"
-                            className="w-max min-w-full justify-start"
-                          >
-                            {children.map(({ agent }) => (
-                              <div
-                                key={agent.id}
-                                className="flex shrink-0 items-center"
-                              >
-                                <TabsTrigger
-                                  value={agent.id}
-                                  className="max-w-48"
-                                  onContextMenu={() => setSelected(agent.id)}
-                                  onClick={() => setSelected(agent.id)}
-                                >
-                                  <Bot data-icon="inline-start" />
-                                  <span className="truncate">
-                                    {agent.id.slice(-6)}
-                                  </span>
-                                  <span
-                                    className={
-                                      isExecutingOpenAIAgent(agent.state)
-                                        ? "text-primary"
-                                        : "text-muted-foreground"
-                                    }
-                                  >
-                                    ●
-                                  </span>
-                                </TabsTrigger>
-                                {isClosableAgent(agent.state) && (
-                                  <Button
-                                    size="icon-xs"
-                                    variant="ghost"
-                                    aria-label={`Close agent ${agent.id}`}
-                                    onClick={() =>
-                                      setDismissedTabs((old) => [
-                                        ...old,
-                                        agent.id,
-                                      ])
-                                    }
-                                  >
-                                    <X />
-                                  </Button>
-                                )}
-                              </div>
-                            ))}
-                          </TabsList>
-                        </ScrollArea>
-                      </Tabs>
-                    </div>
-                  </ContextMenuTrigger>
-                  <ContextMenuContent>
-                    <ContextMenuItem
-                      disabled={!current}
-                      onSelect={() =>
-                        current &&
-                        setHidden((old) => [...old, current.agent.id])
-                      }
-                    >
-                      <EyeOff /> Hide selected tab
-                    </ContextMenuItem>
-                  </ContextMenuContent>
-                </ContextMenu>
-                {current && (
-                  <div className="flex min-h-8 shrink-0 items-center gap-2">
-                    <Badge variant="outline">{current.agent.state}</Badge>
-                    <span className="truncate text-xs text-muted-foreground">
-                      {current.agent.backend} · turn {current.agent.turn} ·{" "}
-                      {current.agent.workspace_id}
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="icon-sm"
-                      className="ml-auto"
-                      disabled={
-                        !isExecutingOpenAIAgent(current.agent.state) ||
-                        cancelling === current.agent.id
-                      }
-                      aria-label="Cancel selected agent"
-                      onClick={() => void cancelAgent(current.agent.id)}
-                    >
-                      <Square />
-                    </Button>
-                  </div>
-                )}
-                {fanoutVisible &&
-                current?.live &&
-                isExecutingOpenAIAgent(current.agent.state) ? (
-                  <NativeSurfaceRegion
-                    surfaceId={current.surfaceId}
-                    label={"Managed agent " + current.agent.id + " surface"}
-                    active={connected}
-                    obscured={
-                      obscured || menuOccluded || resizePhase === "dragging"
-                    }
-                    resizePreview={resizePhase !== "idle"}
-                    onNativeReady={nativeSurfaceReady}
-                  />
-                ) : (
-                  <Empty className="min-h-0 flex-1 border">
-                    <EmptyHeader>
-                      <EmptyMedia variant="icon">
-                        <Bot />
-                      </EmptyMedia>
-                      <EmptyTitle>
-                        {current?.agent.state ?? "Agent surface released"}
-                      </EmptyTitle>
-                      <EmptyDescription>
-                        Agent execution remains inspectable. Its native
-                        WebSurface has been released by the Go runtime.
-                      </EmptyDescription>
-                    </EmptyHeader>
-                  </Empty>
-                )}
-              </div>
-            </ResizablePanel>
-          </ResizablePanelGroup>
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col gap-2">
-            <div className="flex h-7 shrink-0 items-center justify-between gap-2">
-              <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
-                PRIMARY SESSION
-              </span>
-              <Badge variant="outline" className="font-normal">
-                Native WebView
-              </Badge>
+              ) : (
+                <Empty className="min-h-0 flex-1 border">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <Bot />
+                    </EmptyMedia>
+                    <EmptyTitle>
+                      {current?.agent.state ?? "No managed agents"}
+                    </EmptyTitle>
+                    <EmptyDescription>
+                      {current
+                        ? "Agent execution remains inspectable. Its native WebSurface has been released by the Go runtime."
+                        : "Spawn an agent to view its ChatGPT session here."}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )}
             </div>
-            <NativeSurfaceRegion
-              surfaceId={primary?.surface_id}
-              label="Primary ChatGPT surface"
-              active={connected}
-              keepVisible
-              revealNonce={primaryRevealNonce}
-              obscured={obscured || menuOccluded}
-              emptyDescription={
-                connected &&
-                chatGPTStatus &&
-                !chatGPTStatus.desktop_host_available
-                  ? "No Desktop ChatGPT WebView host is attached to this runtime. Connect a supported Desktop client to sign in here."
-                  : chatGPTStatus?.desktop_host_available
-                    ? chatGPTStatus.desktop_profile_ready
-                      ? chatGPTStatus.desktop_primary_attached
-                        ? "Connecting the authenticated Desktop WebView to this workspace."
-                        : "Select Reopen ChatGPT above to restore the authenticated Desktop session."
-                      : "Select Sign in to ChatGPT above to open this WebView and log in using its private Desktop profile."
-                    : undefined
-              }
-            />
-          </div>
-        )}
+          </ResizablePanel>
+        </ResizablePanelGroup>
       </div>
     </section>
   )

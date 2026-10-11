@@ -568,6 +568,18 @@ impl RuntimeTargetManager {
                 .map_err(|error| error.to_string())
                 .map(|value| value.unwrap_or(Value::Null));
         }
+        // Reviewer decisions may wait on the control plane. They already have
+        // a validated target/run binding and a captured client; do not hold
+        // the switch lock while awaiting the response, or request.list/status
+        // cannot observe the resolution (or expiry) until IPC returns.
+        if matches!(operation, "request.approve" | "request.deny") {
+            drop(_guard);
+            return client
+                .request(operation, Some(payload))
+                .await
+                .map_err(|error| error.to_string())
+                .map(|value| value.unwrap_or(Value::Null));
+        }
         client
             .request(operation, Some(payload))
             .await

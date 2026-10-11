@@ -177,6 +177,37 @@ describe("native approval migration", () => {
     expect(mocks.resolve).not.toHaveBeenCalled()
   })
 
+  it("keeps native approval dismissible while its decision has not returned", async () => {
+    mocks.resolve.mockImplementation(() => new Promise(() => {}))
+    render(<Harness />)
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("desktop_overlay_host_prepare"))
+    await act(async () => {
+      mocks.listeners.get(NATIVE_OVERLAY_EVENTS.ready)?.({ payload: null })
+    })
+    await waitFor(() => expect(latestFrame().surfaces).toHaveLength(1))
+    const frame = latestFrame()
+    await act(async () => {
+      mocks.listeners.get(NATIVE_OVERLAY_EVENTS.action)?.({
+        payload: {
+          session: frame.session, revision: frame.revision,
+          surfaceId: frame.surfaces[0]!.id, actionId: "approve",
+        },
+      })
+    })
+    await waitFor(() => expect(latestFrame().surfaces[0]?.options?.find((o) => o.id === "approve")?.disabled).toBe(true))
+    const busyFrame = latestFrame()
+    expect(busyFrame.surfaces[0]?.dismissible).toBe(true)
+    await act(async () => {
+      mocks.listeners.get(NATIVE_OVERLAY_EVENTS.action)?.({
+        payload: {
+          session: busyFrame.session, revision: busyFrame.revision,
+          surfaceId: busyFrame.surfaces[0]!.id, actionId: "dismiss",
+        },
+      })
+    })
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("desktop_overlay_host_dismiss"))
+  })
+
   it("opens the authenticated full request from the native review action", async () => {
     const onReview = vi.fn()
     render(<Harness onReview={onReview} />)

@@ -14,6 +14,25 @@ import { listOperatorRequests, resolveOperatorRequest } from "./operator/client"
 import { useNativeOverlayFallback, useNativeOverlaySurface } from "./native-overlay-provider"
 import type { NativeOverlaySurface } from "./native-overlay-model"
 
+const APPROVAL_RESPONSE_TIMEOUT_MS = 15_000
+
+async function awaitApprovalResponse(promise: Promise<unknown>) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("Approval response timed out. Check the request status before retrying.")),
+          APPROVAL_RESPONSE_TIMEOUT_MS
+        )
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 export interface DesktopApprovalAttentionProps {
   connected: boolean
   targetId: string
@@ -39,6 +58,7 @@ export function DesktopApprovalAttention({
   const [error, setError] = useState("")
   const [now, setNow] = useState(() => Date.now())
   const epoch = useRef(0)
+  const decisionAttempt = useRef(0)
   const seen = useRef(new Set<string>())
   const current =
     pending.find((request) => !dismissed.includes(request.id)) ?? null
@@ -61,6 +81,7 @@ export function DesktopApprovalAttention({
 
   useEffect(() => {
     epoch.current++
+    decisionAttempt.current++
     seen.current.clear()
     // Switching runtimes invalidates the previous target's requests immediately.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -124,8 +145,12 @@ export function DesktopApprovalAttention({
   }, [currentId])
 
   const dismiss = () => {
-    if (busy || !current) return
+    if (!current) return
+    // Closing an attention dialog must never wait for a stalled IPC call.
+    // The request itself remains pending in the runtime until resolved there.
+    decisionAttempt.current++
     setDismissed((existing) => [...existing, current.id])
+    setBusy("")
     setError("")
   }
 
@@ -141,24 +166,27 @@ export function DesktopApprovalAttention({
       return
     const id = current.id
     const activeEpoch = epoch.current
+    const attempt = ++decisionAttempt.current
+    const isCurrentAttempt = () =>
+      epoch.current === activeEpoch && decisionAttempt.current === attempt
     setBusy(decision)
     setError("")
     try {
-      await resolveOperatorRequest(targetId, id, decision, "", {
+      await awaitApprovalResponse(resolveOperatorRequest(targetId, id, decision, "", {
         generation,
         runId,
-      })
-      if (epoch.current !== activeEpoch) return
+      }))
+      if (!isCurrentAttempt()) return
       setPending((existing) => existing.filter((request) => request.id !== id))
       setDismissed((existing) => [...existing, id])
       toast.success(
         decision === "approve" ? "Request approved" : "Request denied"
       )
     } catch (cause) {
-      if (epoch.current === activeEpoch)
+      if (isCurrentAttempt())
         setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      if (epoch.current === activeEpoch) setBusy("")
+      if (isCurrentAttempt()) setBusy("")
     }
   }
 
@@ -173,7 +201,7 @@ export function DesktopApprovalAttention({
       // or credentials. The isolated overlay presents only safe identity
       // metadata; the exact review remains in the trusted Approvals page.
       description: "Review request metadata or open full details before deciding.",
-      dismissible: !busy,
+      dismissible: true,
       review: {
         requestId: current.id.slice(0, 128),
         tool: (current.target_tool || "Tool").slice(0, 180),

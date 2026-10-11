@@ -1024,10 +1024,7 @@ describe("Desktop native OpenAI child binding", () => {
     }))
     fireEvent.scroll(window)
     await waitFor(() =>
-      expect(setDesktopSurfaceVisible).toHaveBeenCalledWith(
-        "surface_reveal",
-        true
-      )
+      expect(setDesktopSurfaceVisible).toHaveBeenCalledWith("surface_reveal", true)
     )
     vi.mocked(setDesktopSurfaceVisible).mockClear()
     vi.mocked(setDesktopSurfaceBounds).mockClear()
@@ -1057,10 +1054,11 @@ describe("Desktop native OpenAI child binding", () => {
     // A native WebView2 child renders over DOM portals. Opening the menu must
     // suspend it before displaying status, then restore it without logging in.
     vi.mocked(setDesktopSurfaceVisible).mockClear()
-    await user.click(
+    fireEvent.keyDown(
       screen.getByRole("button", {
         name: "OpenAI workspace details and actions",
-      })
+      }),
+      { key: "Enter" }
     )
     expect(await screen.findByText("Workspace status")).toBeInTheDocument()
     await waitFor(() =>
@@ -1098,7 +1096,10 @@ describe("Desktop native OpenAI child binding", () => {
       )
     )
     await waitFor(() =>
-      expect(setDesktopSurfaceVisible).toHaveBeenCalledWith("surface_reveal", true)
+      expect(setDesktopSurfaceVisible).toHaveBeenCalledWith(
+        "surface_reveal",
+        true
+      )
     )
     expect(setDesktopSurfaceBounds).not.toHaveBeenCalled()
     dateSpy.mockRestore()
@@ -1352,6 +1353,109 @@ describe("Desktop native OpenAI child binding", () => {
       divider
     )
   })
+
+  it("keeps an empty fanout resizable across collapse and agent lifecycle changes", async () => {
+    let withChild = false
+    const primary = {
+      surface_id: "surface_primary_empty_fanout",
+      owner: "launcher_primary" as const,
+      agent_id: "",
+      workspace_id: "",
+      state: "acquired" as const,
+    }
+    vi.mocked(readDesktopOpenAIState).mockImplementation(async () => ({
+      target_id: "target_empty_fanout",
+      run_id: "run_empty_fanout",
+      connection_generation: 1,
+      synchronized: true,
+      agents: withChild ? [first] : [],
+      surfaces: withChild ? [primary, firstSurface] : [primary],
+    }))
+    function ControlledWorkspace() {
+      const [collapsed, setCollapsed] = useState(true)
+      const [panels, setPanels] = useState<Record<string, number>>({
+        primary: 65,
+        fanout: 35,
+      })
+      return (
+        <TooltipProvider>
+          <DesktopOpenAIWorkspace
+            phase="connected"
+            targetId="target_empty_fanout"
+            panels={panels}
+            collapsed={collapsed}
+            obscured={false}
+            onPanelsChange={setPanels}
+            onCollapsedChange={setCollapsed}
+          />
+        </TooltipProvider>
+      )
+    }
+    const user = userEvent.setup()
+    render(<ControlledWorkspace />)
+    await waitFor(() =>
+      expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
+        "data-native-surface",
+        primary.surface_id
+      )
+    )
+    const group = document.querySelector('[data-slot="resizable-panel-group"]')
+    const handle = screen.getByRole("separator", {
+      name: "Resize managed agents pane",
+    })
+    expect(group).not.toBeNull()
+    expect(screen.getByText("No managed agents")).toBeInTheDocument()
+    expect(
+      screen.queryByLabelText(`Managed agent ${first.id} surface`)
+    ).toBeNull()
+
+    fireEvent.keyDown(
+      screen.getByRole("button", {
+        name: "OpenAI workspace details and actions",
+      }),
+      { key: "Enter" }
+    )
+    await user.click(screen.getByRole("menuitem", { name: "Expand agents" }))
+    expect(
+      screen.getByRole("separator", { name: "Resize managed agents pane" })
+    ).toBe(handle)
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1 })
+    expect(
+      document.querySelectorAll("[data-native-resize-preview]")
+    ).toHaveLength(1)
+    fireEvent.pointerCancel(window, { button: 0, pointerId: 1 })
+
+    withChild = true
+    await user.click(
+      screen.getByRole("button", { name: "Refresh OpenAI workspace" })
+    )
+    expect(
+      await screen.findByLabelText(`Managed agent ${first.id} surface`)
+    ).toHaveAttribute("data-native-surface", firstSurface.surface_id)
+    expect(document.querySelector('[data-slot="resizable-panel-group"]')).toBe(
+      group
+    )
+    expect(
+      screen.getByRole("separator", { name: "Resize managed agents pane" })
+    ).toBe(handle)
+
+    withChild = false
+    await user.click(
+      screen.getByRole("button", { name: "Refresh OpenAI workspace" })
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByLabelText(`Managed agent ${first.id} surface`)
+      ).toBeNull()
+    )
+    expect(screen.getByText("No managed agents")).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="resizable-panel-group"]')).toBe(
+      group
+    )
+    expect(
+      screen.getByRole("separator", { name: "Resize managed agents pane" })
+    ).toBe(handle)
+  })
   it("only presents actual managed executions with canonical acquired surfaces", () => {
     expect(projectOpenAIChildren([first, second], [], [])).toEqual([])
     const primary: DesktopAgentSurface = {
@@ -1589,12 +1693,13 @@ describe("Desktop native OpenAI child binding", () => {
     await user.click(
       screen.getByRole("button", { name: "Close all finished agents" })
     )
-    await waitFor(() => {
-      expect(screen.queryByText("MANAGED AGENTS")).not.toBeInTheDocument()
-      expect(
-        document.querySelector('[data-slot="resizable-panel-group"]')
-      ).toBeNull()
-    })
+    await waitFor(() =>
+      expect(screen.getByText("0 sessions")).toBeInTheDocument()
+    )
+    expect(screen.getByText("MANAGED AGENTS")).toBeInTheDocument()
+    expect(
+      document.querySelector('[data-slot="resizable-panel-group"]')
+    ).not.toBeNull()
     expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
       "data-native-surface",
       "surface_primary"
@@ -1680,8 +1785,9 @@ describe("Desktop native OpenAI child binding", () => {
         screen.getByRole("button", { name: "Refresh OpenAI workspace" })
       )
       await waitFor(() =>
-        expect(screen.queryByText("MANAGED AGENTS")).toBeNull()
+        expect(screen.getByText("0 sessions")).toBeInTheDocument()
       )
+      expect(screen.getByText("MANAGED AGENTS")).toBeInTheDocument()
       expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
         "data-native-surface",
         "surface_primary"
@@ -1952,10 +2058,11 @@ describe("Desktop native OpenAI child binding", () => {
         />
       </TooltipProvider>
     )
-    await userEvent.setup().click(
+    fireEvent.keyDown(
       screen.getByRole("button", {
         name: "OpenAI workspace details and actions",
-      })
+      }),
+      { key: "Enter" }
     )
     expect(await screen.findByText("Verifying session")).toBeInTheDocument()
     expect(

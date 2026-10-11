@@ -249,6 +249,64 @@ describe("DesktopApprovalAttention", () => {
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled()
   })
 
+  it("allows closing a request while approval is still awaiting the runtime", async () => {
+    let finish!: () => void
+    vi.mocked(resolveOperatorRequest).mockImplementation(
+      () => new Promise<void>((resolve) => { finish = resolve })
+    )
+    const { onOpenChange } = renderAttention()
+    expect(await screen.findByText("Review configuration change")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+    expect(screen.getByRole("button", { name: "Approving..." })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(onOpenChange).toHaveBeenLastCalledWith(false))
+    expect(screen.queryByText("Review configuration change")).not.toBeInTheDocument()
+    await act(async () => finish())
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(screen.queryByText("Review configuration change")).not.toBeInTheDocument()
+  })
+
+  it("recovers from a hung approval call with an actionable timeout", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(resolveOperatorRequest).mockImplementation(() => new Promise(() => {}))
+      const { unmount } = renderAttention()
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+      expect(screen.getByRole("button", { name: "Approving..." })).toBeDisabled()
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+      expect(screen.getByRole("alert")).toHaveTextContent("Approval response timed out")
+      expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled()
+      expect(screen.getByRole("button", { name: "Close" })).toBeEnabled()
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("lets the user close an expired request even when approval is unresolved", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(listOperatorRequests).mockResolvedValue([
+        { ...request, expires_at: new Date(Date.now() + 1200).toISOString() },
+      ])
+      vi.mocked(resolveOperatorRequest).mockImplementation(() => new Promise(() => {}))
+      const { unmount, onOpenChange } = renderAttention()
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(screen.getByRole("timer")).toHaveTextContent("Expired")
+      fireEvent.click(screen.getByRole("button", { name: "Close" }))
+      expect(onOpenChange).toHaveBeenLastCalledWith(false)
+      expect(screen.queryByRole("timer")).not.toBeInTheDocument()
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("keeps requests with no server deadline actionable", async () => {
     vi.mocked(listOperatorRequests).mockResolvedValue([
       { ...request, expires_at: "0001-01-01T00:00:00Z" },
