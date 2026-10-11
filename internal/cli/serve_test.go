@@ -195,7 +195,10 @@ func TestServeIgnoresEnabledLegacyAdminPortAndReloadPreservesMCP(t *testing.T) {
 	if status.Lifecycle != "ready" || !status.ServerEnabled || status.ServerPort != mcpPort {
 		t.Fatalf("legacy Admin changed MCP-only runtime identity: %#v", status)
 	}
-	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil}}
+	// This test verifies the listener lifecycle, not the HTTP client's
+	// keep-alive pool. Do not leave idle test-owned sockets alive while the
+	// server attempts a bounded graceful shutdown.
+	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
 	for _, test := range []struct {
 		path string
 		want int
