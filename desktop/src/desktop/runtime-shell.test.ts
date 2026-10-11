@@ -8,6 +8,7 @@ import type {
 } from "./native"
 import {
   resolveDesktopShellPhase,
+  runtimeInventoryNeedsSync,
   useDesktopRuntimeShell,
 } from "./runtime-shell"
 import type { DesktopSetupClient } from "./setup/client"
@@ -40,6 +41,91 @@ describe("Desktop runtime shell", () => {
     expect(resolveDesktopShellPhase(targetDegraded, false, false)).toBe(
       "degraded"
     )
+  })
+
+  it("does not report Connected while the native connection and target inventory disagree", () => {
+    const missingActive = snapshot("connected")
+    missingActive.active_target_id = undefined
+    missingActive.targets[0].active = false
+    expect(runtimeInventoryNeedsSync(missingActive)).toBe(true)
+    expect(resolveDesktopShellPhase(missingActive, false, false)).toBe("connecting")
+
+    const staleTarget = snapshot("connected")
+    staleTarget.connection.target_id = "target_bbbbbbbbbbbbbbbb"
+    expect(runtimeInventoryNeedsSync(staleTarget)).toBe(true)
+    expect(resolveDesktopShellPhase(staleTarget, false, false)).toBe("connecting")
+
+    const valid = snapshot("connected")
+    expect(runtimeInventoryNeedsSync(valid)).toBe(false)
+    expect(resolveDesktopShellPhase(valid, false, false)).toBe("connected")
+  })
+
+  it("refreshes a stale active target automatically after native startup attachment", async () => {
+    const fixture = clientFixture("connected")
+    const stale = snapshot("connected")
+    stale.active_target_id = undefined
+    stale.targets[0].active = false
+    let discoveries = 0
+    fixture.client.targets = async () => {
+      discoveries++
+      return structuredClone(discoveries === 1 ? stale : snapshot("connected"))
+    }
+    const { result } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+
+    await waitFor(() => expect(result.current.phase).toBe("connected"))
+    expect(result.current.activeTarget?.active).toBe(true)
+    expect(result.current.selectedTargetId).toBe("target_aaaaaaaaaaaaaaaa")
+    expect(discoveries).toBeGreaterThanOrEqual(2)
+    expect(fixture.activateCalls).toEqual([])
+  })
+
+  it("reconciles a native target cutover instead of trusting a stale Connected badge", async () => {
+    const fixture = clientFixture("connected")
+    const stale = snapshot("connected")
+    stale.connection.target_id = "target_bbbbbbbbbbbbbbbb"
+    let discoveries = 0
+    fixture.client.targets = async () => {
+      discoveries++
+      return structuredClone(
+        discoveries === 1 ? stale : snapshot("connected", "target_bbbbbbbbbbbbbbbb")
+      )
+    }
+    const { result } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+
+    await waitFor(() => expect(result.current.selectedTargetId).toBe("target_bbbbbbbbbbbbbbbb"))
+    expect(result.current.phase).toBe("connected")
+    expect(result.current.activeTarget?.target_id).toBe("target_bbbbbbbbbbbbbbbb")
+    expect(result.current.snapshot?.switch_generation).toBe(2)
+    expect(fixture.activateCalls).toEqual([])
+  })
+
+  it("retries inventory-only reconciliation after a stale cached discovery result", async () => {
+    const fixture = clientFixture("connected")
+    const stale = snapshot("connected")
+    stale.targets[0].active = false
+    let discoveries = 0
+    fixture.client.targets = async () => {
+      discoveries++
+      return structuredClone(discoveries <= 2 ? stale : snapshot("connected"))
+    }
+
+    vi.useFakeTimers()
+    const { result, unmount } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(result.current.phase).toBe("connecting")
+      expect(discoveries).toBe(2)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+      expect(result.current.phase).toBe("connected")
+      expect(fixture.activateCalls).toEqual([])
+    } finally {
+      unmount()
+      vi.useRealTimers()
+    }
   })
 
   it("switches target through native authority without browser target persistence", async () => {

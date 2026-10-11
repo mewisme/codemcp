@@ -15,6 +15,8 @@ export type DesktopShellPhase =
   | "degraded"
   | "reconnecting"
 
+const INVENTORY_RECONCILE_MS = 10_000
+
 export function useDesktopRuntimeShell(client: DesktopSetupClient) {
   const [snapshot, setSnapshot] = useState<RuntimeTargetsSnapshot | null>(null)
   const [discovering, setDiscovering] = useState(true)
@@ -79,6 +81,27 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
       void refresh()
     })
   }, [refresh])
+
+  // Connection health is polled directly from native Rust, while target
+  // identity/active flags come from an earlier (potentially slow) discovery.
+  // Startup attachment or a native reconnect may finish AFTER discovery:
+  // refresh that inventory without issuing another target activation.
+  const inventoryNeedsSync = snapshot !== null && runtimeInventoryNeedsSync(snapshot)
+  useEffect(() => {
+    if (!inventoryNeedsSync) return
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) void refresh(false)
+    })
+    // The first attempt may overlap an in-flight discovery/activation, or
+    // receive an inventory cached before cutover. Retry at a bounded cadence
+    // until the native target binding is reflected in the React shell.
+    const interval = window.setInterval(() => void refresh(false), INVENTORY_RECONCILE_MS)
+    return () => {
+      cancelled = true
+      window.clearInterval(interval)
+    }
+  }, [inventoryNeedsSync, refresh])
 
   // The native protocol retries a dropped active session, but it cannot
   // repair a failed initial discovery in the React inventory. Retry only
@@ -189,6 +212,7 @@ export function resolveDesktopShellPhase(
   discovering: boolean,
   switching: boolean
 ): DesktopShellPhase {
+  if (snapshot && runtimeInventoryNeedsSync(snapshot)) return "connecting"
   if (switching) return "connecting"
   if (discovering) return "discovering"
   if (!snapshot) return "disconnected"
@@ -201,6 +225,19 @@ export function resolveDesktopShellPhase(
     return "degraded"
   }
   return connectionPhase(snapshot.connection.phase)
+}
+
+// A connected socket alone cannot authorize UI operations: the inventory
+// must identify that SAME active target. Otherwise the header and Runtime
+// page can disagree and operation requests can carry a stale binding.
+export function runtimeInventoryNeedsSync(snapshot: RuntimeTargetsSnapshot): boolean {
+  if (snapshot.connection.phase !== "connected" && snapshot.connection.phase !== "degraded") {
+    return false
+  }
+  const targetId = snapshot.connection.target_id
+  return !targetId ||
+    snapshot.active_target_id !== targetId ||
+    !snapshot.targets.some((target) => target.target_id === targetId && target.active)
 }
 
 function connectionPhase(phase: DesktopConnectionPhase): DesktopShellPhase {
