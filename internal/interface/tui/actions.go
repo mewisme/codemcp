@@ -416,6 +416,9 @@ func mcpActions() []action.Action {
 		editorNavigationAction("upstream.server.auth.login", "OAuth login", "Upstream", "Authorize the current HTTP Upstream with OAuth", []string{"upstream", "server", "auth", "login", "oauth", "mcp"}, []string{"upstream", "server", "auth", "login"}, func(ctx action.Context) bool { return ctx.Route == string(RouteMCP) && ctx.ResourceID != "" }, func(ctx action.Context) Route {
 			return Route{Kind: RouteMCP, ResourceID: ctx.ResourceID, Section: "oauth", Action: "login"}
 		}),
+		editorNavigationAction("upstream.server.auth.complete", "OAuth manual callback", "Upstream", "Authorize an Upstream with a protected pasted browser callback URL", []string{"upstream", "server", "auth", "complete", "manual", "oauth", "mcp"}, []string{"upstream", "server", "auth", "complete"}, func(ctx action.Context) bool { return ctx.Route == string(RouteMCP) && ctx.ResourceID != "" }, func(ctx action.Context) Route {
+			return Route{Kind: RouteMCP, ResourceID: ctx.ResourceID, Section: "oauth", Action: "manual-login"}
+		}),
 		mcpAction("upstream.server.auth.logout", "OAuth logout", "Remove stored OAuth authorization for the current Upstream server", []string{"upstream", "server", "auth", "logout", "oauth", "mcp"}, []string{"upstream", "server", "auth", "logout"}, tuipage.UpstreamAuthLogout, true),
 	}
 }

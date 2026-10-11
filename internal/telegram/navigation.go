@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
+	mcpoauth "go.mewis.me/codemcp/internal/oauth"
 	"go.mewis.me/codemcp/internal/productadapter"
 	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
 )
@@ -80,6 +82,7 @@ type RuntimeStatusResolver func(context.Context) (runtimecontrol.RuntimeStatus, 
 type InterfaceOptions struct {
 	Runtime         *Runtime
 	Dispatcher      application.OperationDispatcher
+	OAuthCancel     func(string)
 	VersionResolver VersionResolver
 	RuntimeStatus   RuntimeStatusResolver
 	CompletionList  CompletionListResolver
@@ -99,6 +102,9 @@ type Interface struct {
 	runtimeStatus  RuntimeStatusResolver
 	completionList CompletionListResolver
 	completionView CompletionViewResolver
+	oauthCancel    func(string)
+	oauthMu        sync.Mutex
+	oauthPending   map[string]telegramOAuthSession
 }
 
 func NewInterface(options InterfaceOptions) (*Interface, error) {
@@ -118,6 +124,7 @@ func NewInterface(options InterfaceOptions) (*Interface, error) {
 		states: NewViewStateStore(stateTTL, defaultViewStateMax), inputs: NewInputStore(stateTTL), callbacks: codec, router: NewRouter(),
 		operations: newOperationMessageStore(options.Runtime.root), runtimeStatus: options.RuntimeStatus,
 		completionList: options.CompletionList, completionView: options.CompletionView,
+		oauthCancel: options.OAuthCancel, oauthPending: make(map[string]telegramOAuthSession),
 	}
 	if ui.runtimeStatus == nil {
 		ui.runtimeStatus = application.RuntimeStatus
@@ -292,6 +299,15 @@ func (ui *Interface) handleCallback(ctx context.Context, update Update) {
 		_ = ui.runtime.EditScreen(ctx, owner.ChatID, update.CallbackQuery.Message.MessageID, withRouteBreadcrumb(screen, state))
 		return
 	}
+	// Reject every OAuth login/control step in groups, including a previously
+	// issued input-flow review or signed callback. Authorization URL and
+	// single-use callback codes are private-chat material.
+	if (state.Operation == capability.UpstreamAuthLogin ||
+		state.InputKind == inputUpstreamOAuthCancel || state.InputKind == inputUpstreamOAuthRetry) &&
+		!telegramPrivateOwner(owner, update.CallbackQuery.Message.Chat) {
+		ui.answerCallback(ctx, update.CallbackQuery.ID, "OAuth authorization is available only in a private chat with this bot.", true)
+		return
+	}
 	if ref.Action == CallbackClose {
 		ui.states.Delete(ref.Token)
 		ui.answerCallback(ctx, update.CallbackQuery.ID, "", false)
@@ -318,6 +334,11 @@ func (ui *Interface) handleCallback(ctx context.Context, update Update) {
 		return
 	}
 	if state.InputKind != "" {
+		if state.InputKind == inputUpstreamOAuthCancel || state.InputKind == inputUpstreamOAuthRetry {
+			ui.answerCallback(ctx, update.CallbackQuery.ID, "", false)
+			ui.handleOAuthControl(ctx, owner, update.CallbackQuery.Message.MessageID, state)
+			return
+		}
 		ui.answerCallback(ctx, update.CallbackQuery.ID, "", false)
 		messageID := update.CallbackQuery.Message.MessageID
 		if started, startErr := ui.beginInputFlow(ctx, owner, messageID, state); startErr != nil {
@@ -639,6 +660,9 @@ func (ui *Interface) operationScreen(ctx context.Context, owner ViewOwner, state
 	if state.Operation == "" {
 		return Screen{}, errors.New("operation is required")
 	}
+	if state.Operation == capability.UpstreamAuthLogin && owner.ChatID != owner.UserID {
+		return Screen{}, errors.New("upstream OAuth authorization requires a private chat")
+	}
 	spec, ok := capability.Lookup(state.Operation)
 	if !ok {
 		return Screen{}, fmt.Errorf("unknown operation: %s", state.Operation)
@@ -692,6 +716,9 @@ func (ui *Interface) operationScreen(ctx context.Context, owner ViewOwner, state
 	result, err := ui.dispatcher.Dispatch(application.WithOperationInterface(ctx, application.OperationInterfaceTelegram), application.DispatchRequest{Operation: state.Operation, Input: state.Input})
 	if err != nil {
 		return Screen{}, err
+	}
+	if flow, ok := result.Value.(mcpoauth.FlowSession); ok && state.Operation == capability.UpstreamAuthLogin {
+		return ui.beginTelegramOAuth(ctx, owner, state, flow)
 	}
 	if screen, handled, err := ui.domainOperationResultScreen(ctx, owner, state, spec, result.Value); handled {
 		return screen, err

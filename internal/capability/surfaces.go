@@ -17,11 +17,11 @@ var remoteBootstrapOperationIDs = idSet(
 	ConfigImport,
 	ConfigMigrate,
 	ConfigMigrateSecrets,
-	// OAuth callback data must enter through a protected client input path.
-	// Browser Admin has its separate protocol callback; Telegram acquires a
-	// protected, owner-bound input path before this operator action goes live.
-	UpstreamAuthComplete,
 )
+
+// Only the retired-in-Phase-5/6 Browser Admin has no protected operator
+// completion input. Telegram now has owner-bound protected replies.
+var browserBootstrapOperationIDs = idSet(UpstreamAuthComplete)
 
 var remoteHostLocalOperationIDs = idSet(
 	ServerForeground,
@@ -48,9 +48,6 @@ var remoteHostLocalOperationIDs = idSet(
 )
 
 var tuiHostLocalOperationIDs = idSet(
-	// Protected browser callback entry uses a host terminal in the CLI until
-	// the TUI acquires its own secure input flow in Phase 3.
-	UpstreamAuthComplete,
 	IntegrationBrowserStatus,
 	IntegrationBrowserDoctor,
 	IntegrationChatGPTWebStatus,
@@ -109,6 +106,7 @@ func productSurfaceExemption(spec Spec, surface Surface) (SurfaceContract, bool)
 		}, true
 	}
 	if ((surface == SurfaceBrowser || surface == SurfaceTelegram) && remoteBootstrapOperationIDs[spec.ID]) ||
+		(surface == SurfaceBrowser && browserBootstrapOperationIDs[spec.ID]) ||
 		(surface == SurfaceTelegram && telegramBootstrapOperationIDs[spec.ID]) {
 		return SurfaceContract{
 			Surface:         surface,
@@ -217,6 +215,7 @@ func exemptionGuardMatches(spec Spec, contract SurfaceContract) bool {
 		return spec.Audience == AudienceAgent || spec.Audience == AudienceProtocol
 	case SurfaceGuardBootstrapOperation:
 		return ((contract.Surface == SurfaceBrowser || contract.Surface == SurfaceTelegram) && remoteBootstrapOperationIDs[spec.ID]) ||
+			(contract.Surface == SurfaceBrowser && browserBootstrapOperationIDs[spec.ID]) ||
 			(contract.Surface == SurfaceTelegram && telegramBootstrapOperationIDs[spec.ID])
 	case SurfaceGuardHostLocalOperation:
 		return ((contract.Surface == SurfaceBrowser || contract.Surface == SurfaceTelegram) && remoteHostLocalOperationIDs[spec.ID]) ||

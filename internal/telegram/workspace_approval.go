@@ -676,9 +676,13 @@ func (ui *Interface) handleActionInput(ctx context.Context, update Update) bool 
 	}
 	pending, ok := ui.inputs.Match(owner, *update.Message)
 	if !ok {
-		return false
+		return ui.discardExpiredOAuthReply(ctx, owner, *update.Message)
 	}
 	if pending.Action == nil {
+		return true
+	}
+	if pending.Action.InputKind == inputUpstreamOAuthCallback {
+		ui.handleOAuthCallbackReply(ctx, owner, pending, *update.Message)
 		return true
 	}
 	value, err := InputValue(*update.Message)

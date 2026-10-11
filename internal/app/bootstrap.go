@@ -168,7 +168,7 @@ func (a *App) Bootstrap() error {
 				a.TelegramPairing = telegram.NewPairingStore(config.RootPath())
 			}
 			a.Telegram.SetSetupHandler(a.handleTelegramPairingUpdate)
-			telegramUI, err := telegram.NewInterface(telegram.InterfaceOptions{Runtime: a.Telegram, Dispatcher: a.Operations})
+			telegramUI, err := telegram.NewInterface(telegram.InterfaceOptions{Runtime: a.Telegram, Dispatcher: a.Operations, OAuthCancel: a.OAuthFlows.Cancel})
 			if err != nil {
 				a.bootstrapErr = err
 				return

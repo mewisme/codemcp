@@ -45,6 +45,8 @@ type mcpOAuthFormData struct {
 	ClientMetadataURL  string
 	ExtraScope         string
 	OpenBrowser        bool
+	ManualCallback     bool
+	RedirectURI        string
 }
 
 func newMCPServerFormData(server upstream.Server, create bool) mcpServerFormData {
@@ -147,10 +149,25 @@ func newMCPOAuthEditor() (component.Editor, *mcpOAuthFormData) {
 			component.Input("Client secret environment variable", &data.ClientSecretEnvVar),
 			component.Input("Client metadata URL", &data.ClientMetadataURL),
 			component.Input("Additional scopes", &data.ExtraScope),
+			component.Switch("Manual callback (paste URL if loopback is unavailable)", &data.ManualCallback, "MANUAL", "LOOPBACK"),
+			component.Input("Provider-registered redirect URI (optional, manual only)", &data.RedirectURI),
 			component.Switch("Open authorization URL in browser", &data.OpenBrowser, "YES", "NO"),
 		)),
 	})
 	return editor, &data
+}
+
+func newMCPOAuthCallbackEditor() (component.Editor, *string) {
+	callbackURL := new(string)
+	editor := component.NewEditor("complete authorization", component.EditorSection{
+		ID: "callback", Title: "Complete OAuth", Description: "Copy the full callback URL from the browser address bar. An unserved loopback URL may show a connection error. The callback is treated as a secret and is not displayed.",
+		Form: component.NewEditorForm(component.Group(
+			// The Go completion authority checks required input and URL safety.
+			// Do not let the UI form echo raw callback text in validation errors.
+			component.PasswordInput("Full callback URL (masked)", callbackURL),
+		)),
+	})
+	return editor, callbackURL
 }
 
 func mcpServerFormSnapshot(data *mcpServerFormData) string {

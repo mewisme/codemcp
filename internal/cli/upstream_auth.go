@@ -99,9 +99,21 @@ func upstreamServerAuthCompleteCommand() *cobra.Command {
 			if !ok || !status.Configured {
 				return fmt.Errorf("OAuth completion returned no credential status")
 			}
+			// Completion persists credentials and disconnects the old upstream.
+			// A separate health probe is advisory; authorization is already
+			// stored even when the remote server cannot reconnect immediately.
+			healthCtx, cancelHealth := context.WithTimeout(ctx, 8*time.Second)
+			health := manager.CheckHealth(healthCtx, server.ID, true)
+			cancelHealth()
 			renderEntityMutationSuccess(cmd, "Authorization stored", server.ID,
 				presentation.Field{Label: "issuer", Value: status.Issuer},
-				presentation.Field{Label: "registration", Value: status.Registration})
+				presentation.Field{Label: "registration", Value: status.Registration},
+				presentation.Field{Label: "health", Value: health.Health})
+			if health.Health != "connected" {
+				commandProgressSession(cmd).Append(func(p *presentation.Presenter) {
+					p.ChildStatus(presentation.StatusWarning, "Authorization stored, but the Upstream connection is not ready")
+				})
+			}
 			return nil
 		},
 	}
@@ -123,6 +135,7 @@ func upstreamServerAuthLoginCommand() *cobra.Command {
 	command := &cobra.Command{
 		Use:               "login <id>",
 		Short:             "Authorize an HTTP Upstream with OAuth",
+		Long:              "Authorize an HTTP Upstream using an ephemeral loopback listener. If your browser cannot reach the listener or the provider rejects dynamic localhost callbacks, use 'cm upstream server auth complete <id>' for the protected manual callback flow with an optional --redirect-uri registered at the provider. A callback from an earlier login cannot be reused for a new flow.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeUpstreamID,
 		RunE: func(cmd *cobra.Command, args []string) error {

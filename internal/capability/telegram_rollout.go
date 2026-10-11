@@ -98,7 +98,7 @@ var telegramLiveAdapterOperations = idSet(
 	WorkspaceRegister, WorkspaceList, WorkspaceShow, WorkspaceRelocate, WorkspaceUnregister, WorkspacePurge,
 	UpstreamServerList, UpstreamServerAdd, UpstreamServerConfigure, UpstreamServerShow, UpstreamServerRemove,
 	UpstreamServerEnable, UpstreamServerDisable, UpstreamServerStatus, UpstreamServerTools,
-	UpstreamAuthLogin, UpstreamAuthStatus, UpstreamAuthLogout,
+	UpstreamAuthLogin, UpstreamAuthComplete, UpstreamAuthStatus, UpstreamAuthLogout,
 	TunnelStatus, TunnelConfigRead, TunnelSync, TunnelConfigure, TunnelEnable, TunnelDisable,
 	TunnelAdminKeyStatus, TunnelAdminKeySet, TunnelAdminKeyVerify, TunnelAdminKeyRemove,
 	TunnelList, TunnelGet, TunnelUse, TunnelCreate, TunnelUpdate, TunnelDelete,

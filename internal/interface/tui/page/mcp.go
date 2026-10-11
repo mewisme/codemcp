@@ -2,6 +2,7 @@ package page
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -76,6 +77,21 @@ type mcpOAuthDoneMsg struct {
 	err        error
 }
 
+type mcpOAuthManualReadyMsg struct {
+	id      string
+	session mcpoauth.FlowSession
+	err     error
+}
+
+type mcpOAuthManualCompletedMsg struct {
+	id     string
+	status mcpoauth.Status
+	health upstream.Status
+	err    error
+}
+
+type mcpOAuthManualBrowserMsg struct{ err error }
+
 type MCPPage struct {
 	ctx                context.Context
 	manager            *upstream.Manager
@@ -101,6 +117,10 @@ type MCPPage struct {
 	targetID           string
 	serverForm         *mcpServerFormData
 	oauthForm          *mcpOAuthFormData
+	oauthManualFlows   *mcpoauth.FlowManager
+	oauthManualSession mcpoauth.FlowSession
+	oauthManualURL     string
+	oauthCallbackURL   *string
 	progress           *component.Progress
 	operationCancel    context.CancelFunc
 	operationCancelled bool
@@ -247,6 +267,15 @@ func (page *MCPPage) Update(message tea.Msg) (Model, tea.Cmd) {
 		return page, waitMCPEvent(page.oauthEventCh)
 	case mcpOAuthDoneMsg:
 		return page, page.finishOAuth(msg)
+	case mcpOAuthManualReadyMsg:
+		return page, page.finishManualOAuthStart(msg)
+	case mcpOAuthManualCompletedMsg:
+		return page, page.finishManualOAuth(msg)
+	case mcpOAuthManualBrowserMsg:
+		if msg.err != nil {
+			page.notice = "Browser could not open automatically. Use the authorization URL shown above."
+		}
+		return page, nil
 	case tea.WindowSizeMsg:
 		page.width, page.height = msg.Width, msg.Height
 		var cmd tea.Cmd
@@ -294,6 +323,7 @@ func (page *MCPPage) Update(message tea.Msg) (Model, tea.Cmd) {
 		return page, nil
 	case component.EditorCancelMsg, component.TextAreaCancelledMsg:
 		if page.serverEditorActive() {
+			page.clearManualOAuth()
 			return page, page.editorParentNavigation()
 		}
 		return page, nil
@@ -365,6 +395,9 @@ func (page *MCPPage) View(width, height int) string {
 	var content string
 	if page.serverEditorActive() {
 		content = page.editorView(width, height)
+		if page.oauthManualSession.ID != "" && page.oauthManualURL != "" {
+			content = component.Label("Authorization URL") + "\n" + component.WrapModalBody(page.oauthManualURL, max(1, width)) + "\n" + content
+		}
 	} else if page.resourceID != "" {
 		page.detail.SetFeedback(page.notice, page.err)
 		page.detail.Resize(width, height)
@@ -637,7 +670,7 @@ func (page *MCPPage) initEditorRoute() error {
 		page.initialServerDraft = mcpServerFormSnapshot(data)
 		page.syncedServerDraft = page.initialServerDraft
 		page.command, page.targetID = UpstreamServerConfigure, server.ID
-	case "login":
+	case "login", "manual-login":
 		if page.resourceID == "" || page.section != "oauth" {
 			return fmt.Errorf("MCP OAuth login editor requires an OAuth server route")
 		}
@@ -652,6 +685,7 @@ func (page *MCPPage) initEditorRoute() error {
 			return fmt.Errorf("OAuth is disabled for %s", server.ID)
 		}
 		editor, data := newMCPOAuthEditor()
+		data.ManualCallback = page.action == "manual-login"
 		page.editor, page.oauthForm = &editor, data
 		page.command, page.targetID = UpstreamAuthLogin, server.ID
 	default:
@@ -732,11 +766,17 @@ func (page *MCPPage) submitOAuthEditor() tea.Cmd {
 	if page == nil || page.editor == nil || page.oauthForm == nil {
 		return nil
 	}
-	if err := page.editor.Validate(); err != nil {
-		page.editor.SetFeedback("", err)
-		return nil
-	}
+	// OAuth options are optional. Validation of the registered redirect and
+	// protected callback belongs to the Go OAuth authority; running huh's
+	// Blur-based form validation here can reset pasted protected input before
+	// it is captured by the completion workflow.
 	page.editor.SetFeedback("", nil)
+	if page.oauthManualSession.ID != "" {
+		return page.submitManualOAuthCallback()
+	}
+	if page.oauthForm.ManualCallback {
+		return page.startManualOAuthLogin()
+	}
 	return page.startOAuthLogin()
 }
 
@@ -1015,6 +1055,166 @@ func (page *MCPPage) startOAuthLogin() tea.Cmd {
 		close(events)
 	}()
 	return waitMCPEvent(events)
+}
+
+func (page *MCPPage) clearManualOAuth() {
+	if page == nil {
+		return
+	}
+	if page.oauthManualFlows != nil && page.oauthManualSession.ID != "" {
+		page.oauthManualFlows.Cancel(page.oauthManualSession.ID)
+	}
+	if page.oauthCallbackURL != nil {
+		*page.oauthCallbackURL = ""
+	}
+	page.oauthManualSession = mcpoauth.FlowSession{}
+	page.oauthManualFlows = nil
+	page.oauthManualURL = ""
+	page.oauthCallbackURL = nil
+}
+
+func (page *MCPPage) startManualOAuthLogin() tea.Cmd {
+	server, ok := page.manager.Get(page.targetID)
+	if !ok || server.Transport != "http" || server.Auth.Type == "none" {
+		page.editor.SetFeedback("", fmt.Errorf("manual OAuth requires an eligible HTTP upstream"))
+		return nil
+	}
+	uri := strings.TrimSpace(page.oauthForm.RedirectURI)
+	if uri == "" {
+		uri = mcpoauth.DefaultManualRedirectURI
+	}
+	var err error
+	uri, err = mcpoauth.ValidateRedirectURI(uri)
+	if err != nil {
+		page.editor.SetFeedback("", err)
+		return nil
+	}
+	data := *page.oauthForm
+	page.clearManualOAuth()
+	flows := mcpoauth.NewFlowManager(page.oauthStore)
+	page.oauthManualFlows = flows
+	ctx, cancel := context.WithTimeout(page.ctx, 30*time.Second)
+	page.beginOperation(UpstreamAuthLogin, server.ID, "Preparing manual OAuth authorization", cancel)
+	return func() tea.Msg {
+		defer cancel()
+		session, err := flows.BeginManual(ctx, mcpoauth.LoginConfig{
+			ServerID: server.ID, ServerURL: server.URL, Scope: server.Auth.Scope, Issuer: data.Issuer,
+			ClientID: data.ClientID, ClientSecretEnvVar: data.ClientSecretEnvVar, ClientMetadataURL: data.ClientMetadataURL,
+		}, uri, data.ExtraScope)
+		return mcpOAuthManualReadyMsg{id: server.ID, session: session, err: err}
+	}
+}
+
+func (page *MCPPage) finishManualOAuthStart(msg mcpOAuthManualReadyMsg) tea.Cmd {
+	if page.operationCancelled {
+		if page.oauthManualFlows != nil {
+			page.oauthManualFlows.Cancel(msg.session.ID)
+		}
+		page.clearManualOAuth()
+		page.finishCancelledOperation()
+		return nil
+	}
+	if msg.err != nil {
+		page.finishOperation("", msg.err)
+		if page.editor != nil {
+			page.editor.SetFeedback("Manual login could not start. Check the provider's registered redirect URI.", nil)
+		}
+		page.clearManualOAuth()
+		return nil
+	}
+	if msg.session.ID == "" || !msg.session.ExpiresAt.After(time.Now()) {
+		page.finishOperation("", errors.New("OAuth session expired; start a new login"))
+		page.clearManualOAuth()
+		return nil
+	}
+	page.finishOperation("", nil)
+	page.oauthManualSession = msg.session
+	page.oauthManualURL = msg.session.AuthorizationURL
+	editor, callback := newMCPOAuthCallbackEditor()
+	page.editor, page.oauthCallbackURL = &editor, callback
+	page.resizeEditor()
+	page.notice = "Visit the authorization URL, then paste the callback URL into the masked editor."
+	if page.oauthForm == nil || !page.oauthForm.OpenBrowser || page.openBrowser == nil {
+		return nil
+	}
+	openBrowser := page.openBrowser
+	authURL := msg.session.AuthorizationURL
+	return func() tea.Msg { return mcpOAuthManualBrowserMsg{err: openBrowser(authURL)} }
+}
+
+func (page *MCPPage) submitManualOAuthCallback() tea.Cmd {
+	if page.oauthCallbackURL == nil || page.oauthManualFlows == nil || page.oauthManualSession.ID == "" {
+		return nil
+	}
+	server, ok := page.manager.Get(page.targetID)
+	if !ok || server.Transport != "http" || server.Auth.Type == "none" {
+		page.editor.SetFeedback("", errors.New("upstream changed; start a new OAuth login"))
+		page.clearManualOAuth()
+		return nil
+	}
+	callback := strings.TrimSpace(*page.oauthCallbackURL)
+	*page.oauthCallbackURL = ""
+	if callback == "" {
+		page.editor.SetFeedback("", errors.New("complete callback URL is required"))
+		return nil
+	}
+	flows, session, store, manager := page.oauthManualFlows, page.oauthManualSession, page.oauthStore, page.manager
+	ctx, cancel := context.WithTimeout(page.ctx, 30*time.Second)
+	page.beginOperation(UpstreamAuthLogin, server.ID, "Completing manual OAuth authorization", cancel)
+	return func() tea.Msg {
+		defer cancel()
+		_, err := flows.CompleteURL(ctx, session.ID, server.ID, server.URL, callback)
+		callback = ""
+		if err != nil {
+			return mcpOAuthManualCompletedMsg{id: server.ID, err: err}
+		}
+		_ = manager.Disconnect(server.ID)
+		status, err := store.Status(server.ID)
+		if err != nil {
+			return mcpOAuthManualCompletedMsg{id: server.ID, err: errors.New("OAuth status is unavailable")}
+		}
+		healthCtx, cancelHealth := context.WithTimeout(ctx, 8*time.Second)
+		defer cancelHealth()
+		return mcpOAuthManualCompletedMsg{id: server.ID, status: status, health: manager.CheckHealth(healthCtx, server.ID, true)}
+	}
+}
+
+func (page *MCPPage) finishManualOAuth(msg mcpOAuthManualCompletedMsg) tea.Cmd {
+	if page.operationCancelled {
+		page.clearManualOAuth()
+		page.finishCancelledOperation()
+		return nil
+	}
+	if msg.err != nil {
+		terminal := strings.Contains(msg.err.Error(), "start a new login session") ||
+			strings.Contains(msg.err.Error(), "not found or expired")
+		page.finishOperation("", nil)
+		if terminal {
+			page.clearManualOAuth()
+			editor, data := newMCPOAuthEditor()
+			page.editor, page.oauthForm = &editor, data
+			page.editor.SetFeedback("OAuth session cannot be reused. Start a new login.", nil)
+		} else if page.editor != nil {
+			page.editor.SetFeedback("Callback rejected. Check the complete URL and retry.", nil)
+		}
+		page.resizeEditor()
+		return nil
+	}
+	page.finishOperation("", nil)
+	if page.editor != nil {
+		page.editor.Accept()
+	}
+	page.clearManualOAuth()
+	page.oauthForm = nil
+	if msg.health.Health != upstream.HealthConnected {
+		page.notice = "OAuth credential stored; upstream connection needs attention."
+	}
+	return tea.Batch(
+		func() tea.Msg { return NavigateMsg{Path: []string{"upstream", msg.id, "oauth"}} },
+		func() tea.Msg {
+			return ToastMsg{Title: "Upstream", Message: "OAuth authorization stored", Tone: component.ToneSuccess}
+		},
+	)
 }
 
 func (page *MCPPage) finishOAuth(msg mcpOAuthDoneMsg) tea.Cmd {

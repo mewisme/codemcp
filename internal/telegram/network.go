@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,14 +17,17 @@ import (
 )
 
 const (
-	inputUpstreamAdd         = "upstream.add"
-	inputUpstreamConfigure   = "upstream.configure"
-	inputTunnelConfigure     = "tunnel.configure"
-	inputTunnelAdminKey      = "tunnel.admin.key"
-	inputTunnelAdminScope    = "tunnel.admin.scope"
-	inputUpstreamOAuthLogin  = "upstream.oauth.login"
-	inputManagedTunnelCreate = "tunnel.managed.create"
-	inputManagedTunnelUpdate = "tunnel.managed.update"
+	inputUpstreamAdd           = "upstream.add"
+	inputUpstreamConfigure     = "upstream.configure"
+	inputTunnelConfigure       = "tunnel.configure"
+	inputTunnelAdminKey        = "tunnel.admin.key"
+	inputTunnelAdminScope      = "tunnel.admin.scope"
+	inputUpstreamOAuthLogin    = "upstream.oauth.login"
+	inputUpstreamOAuthCallback = "upstream.oauth.callback"
+	inputUpstreamOAuthCancel   = "upstream.oauth.cancel"
+	inputUpstreamOAuthRetry    = "upstream.oauth.retry"
+	inputManagedTunnelCreate   = "tunnel.managed.create"
+	inputManagedTunnelUpdate   = "tunnel.managed.update"
 )
 
 func (ui *Interface) handleNetwork(ctx context.Context, update Update) {
@@ -355,17 +357,6 @@ func (ui *Interface) networkInputFlow(ctx context.Context, state ActionState) (i
 	boolField := func(key, label, description string, value bool) inputFlowField {
 		return inputFlowField{Key: key, Label: label, Description: description, Kind: inputFlowBool, Required: true, HasDefault: true, Default: strconv.FormatBool(value), Options: inputFlowBoolOptions()}
 	}
-	validateOrigin := func(value string) error {
-		parsed, err := url.Parse(value)
-		if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.Path != "" && parsed.Path != "/" || parsed.RawQuery != "" || parsed.Fragment != "" {
-			return errors.New("redirect origin must be an absolute origin such as https://admin.example.com")
-		}
-		if parsed.Scheme != "https" && !(parsed.Scheme == "http" && (parsed.Hostname() == "localhost" || parsed.Hostname() == "127.0.0.1" || parsed.Hostname() == "::1")) {
-			return errors.New("redirect origin must use HTTPS except for loopback HTTP")
-		}
-		return nil
-	}
-
 	switch state.InputKind {
 	case inputTunnelAdminKey:
 		return inputFlowDescriptor{
@@ -403,13 +394,19 @@ func (ui *Interface) networkInputFlow(ctx context.Context, state ActionState) (i
 			},
 		}, true, nil
 	case inputUpstreamOAuthLogin:
-		field := text("origin", "Redirect origin", "Origin used for the OAuth callback. HTTPS is required except for loopback HTTP.", "https://admin.example.com", "https://admin.example.com", true)
-		field.Validate = validateOrigin
+		field := text("redirect_uri", "Registered redirect URI", "Optional exact OAuth redirect URI approved by your provider. Leave empty for the manual localhost callback. Some providers cannot complete with an unserved callback; the browser may display a connection error, but you can copy its address-bar URL.", "https://callback.example/oauth/callback", "https://callback.example/oauth/callback", false)
+		field.Validate = func(raw string) error {
+			if strings.TrimSpace(raw) == "" {
+				return nil
+			}
+			_, err := mcpoauth.ValidateRedirectURI(raw)
+			return err
+		}
 		return inputFlowDescriptor{
-			Title: "Start Upstream OAuth", Description: "Start OAuth authorization for this upstream server.", SubmitLabel: "Start OAuth",
+			Title: "Start Upstream OAuth", Description: "Only continue in your private chat with the bot. The callback URL will be entered using a protected reply.", SubmitLabel: "Start OAuth",
 			Fields: []inputFlowField{field},
 			Build: func(data inputFlowData) (any, error) {
-				return application.UpstreamOAuthInput{ID: state.ResourceID, RedirectOrigin: data.Value("origin")}, nil
+				return application.UpstreamOAuthInput{ID: state.ResourceID, RedirectURI: data.Value("redirect_uri")}, nil
 			},
 		}, true, nil
 	case inputTunnelConfigure:
@@ -678,7 +675,7 @@ func (ui *Interface) networkOperationResultScreen(owner ViewOwner, state ActionS
 		open := Button{Text: "Open authorization", URL: result.AuthorizationURL, Role: ButtonRolePrimary}
 		return Screen{Rich: BuildRichPresentation(
 			RichBlock{Kind: RichHeading, Title: "OAuth authorization", Text: "Authorization URL is ready"},
-			StateBlock(TonePending, "Authorization required", "Open the authorization page to continue."),
+			StateBlock(TonePending, "Authorization required", "Open the authorization page, then paste its full callback URL into the protected private-chat reply. If the browser reports a loopback connection error, copy the URL from its address bar."),
 			FieldsBlock("Session", []string{"Expires", result.ExpiresAt.UTC().Format("2006-01-02 15:04:05Z")}),
 			RichBlock{Kind: RichDetails, Title: "Credential policy", Text: "OAuth tokens are never rendered into Telegram."},
 		), Keyboard: BoundedActionGroups(ActionGroups{Primary: []Button{open}, Secondary: []Button{refresh}, Navigation: []Button{back, home}})}, true, nil
