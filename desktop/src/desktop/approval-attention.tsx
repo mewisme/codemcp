@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { ShieldCheck } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -11,6 +11,8 @@ import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { focusDesktopForApproval } from "@/lib/desktop-approval-notification"
 import type { ApprovalRequest } from "@/lib/api"
 import { listOperatorRequests, resolveOperatorRequest } from "./operator/client"
+import { useNativeOverlayFallback, useNativeOverlaySurface } from "./native-overlay-provider"
+import type { NativeOverlaySurface } from "./native-overlay-model"
 
 export interface DesktopApprovalAttentionProps {
   connected: boolean
@@ -18,6 +20,7 @@ export interface DesktopApprovalAttentionProps {
   generation?: number
   runId?: string
   onOpenChange: (open: boolean) => void
+  onReview?: (workspaceId: string, requestId: string) => void
 }
 
 /** Runtime-bound approval attention stays mounted regardless of the active page. */
@@ -27,6 +30,7 @@ export function DesktopApprovalAttention({
   generation,
   runId,
   onOpenChange,
+  onReview,
 }: DesktopApprovalAttentionProps) {
   const [pending, setPending] = useState<ApprovalRequest[]>([])
   const [dismissed, setDismissed] = useState<string[]>([])
@@ -39,6 +43,14 @@ export function DesktopApprovalAttention({
   const current =
     pending.find((request) => !dismissed.includes(request.id)) ?? null
   const currentId = current?.id
+  const nativeRequestSurfaceId = useMemo(
+    () => `global-approval-${crypto.randomUUID()}`,
+    // A new native action identity is mandatory for every request and runtime
+    // binding. Registry session/revision alone does not fence an event between
+    // the render and registration effects.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [targetId, runId, generation, currentId]
+  )
   const noDeadline =
     !current?.expires_at || current.expires_at.startsWith("0001-01-01")
   const expiry = current ? Date.parse(current.expires_at) : NaN
@@ -108,13 +120,6 @@ export function DesktopApprovalAttention({
     return () => window.clearInterval(timer)
   }, [currentId])
 
-  useEffect(() => {
-    const visible = open && Boolean(currentId)
-    onOpenChange(visible)
-  }, [open, currentId, onOpenChange])
-  useEffect(() => () => onOpenChange(false), [onOpenChange])
-
-  if (!current || !open) return null
   const dismiss = () => {
     if (busy || !current) return
     setDismissed((existing) => [...existing, current.id])
@@ -128,7 +133,7 @@ export function DesktopApprovalAttention({
       !connected ||
       !targetId ||
       !runId ||
-      (!noDeadline && remaining <= 0)
+      (!noDeadline && Date.parse(current.expires_at) <= Date.now())
     )
       return
     const id = current.id
@@ -153,6 +158,59 @@ export function DesktopApprovalAttention({
       if (epoch.current === activeEpoch) setBusy("")
     }
   }
+
+  const expiryPassed = !noDeadline && remaining <= 0
+  const nativeSurface = useMemo<NativeOverlaySurface | null>(() => {
+    if (!open || !current) return null
+    return {
+      id: nativeRequestSurfaceId,
+      kind: "dialog",
+      title: "Approval request",
+      // Request titles, arguments and runtime errors may embed command input
+      // or credentials. The isolated overlay presents only safe identity
+      // metadata; the exact review remains in the trusted Approvals page.
+      description: "Review request metadata or open full details before deciding.",
+      dismissible: !busy,
+      review: {
+        requestId: current.id.slice(0, 128),
+        tool: (current.target_tool || "Tool").slice(0, 180),
+        workspace: (current.workspace_id || "Workspace").slice(0, 180),
+        source: current.source?.slice(0, 160),
+        expiresAt: noDeadline ? undefined : current.expires_at?.slice(0, 80),
+        error: error
+          ? "The runtime rejected this decision. Open Approvals for details."
+          : undefined,
+      },
+      options: [
+        { id: "review", label: "Review full details" },
+        { id: "deny", label: busy === "deny" ? "Denying..." : "Deny", disabled: Boolean(busy) || expiryPassed },
+        { id: "approve", label: busy === "approve" ? "Approving..." : "Approve", disabled: Boolean(busy) || expiryPassed },
+      ],
+    }
+  }, [
+    open, currentId, current?.target_tool,
+    current?.workspace_id, current?.source, current?.expires_at,
+    busy, error, noDeadline, expiryPassed, nativeRequestSurfaceId,
+  ])
+  const nativePresented = useNativeOverlaySurface(nativeSurface, (action) => {
+    if (action === "dismiss") dismiss()
+    if (action === "review" && current) {
+      onReview?.(current.workspace_id, current.id)
+      setOpen(false)
+    }
+    if (action === "approve" || action === "deny") void resolve(action)
+  })
+  const fallbackVisible = useNativeOverlayFallback(
+    nativeSurface?.id ?? null,
+    nativePresented
+  )
+
+  useEffect(() => {
+    onOpenChange(open && Boolean(currentId) && fallbackVisible)
+  }, [open, currentId, fallbackVisible, onOpenChange])
+  useEffect(() => () => onOpenChange(false), [onOpenChange])
+
+  if (!current || !open || !fallbackVisible) return null
 
   return (
     <ResponsiveDialog

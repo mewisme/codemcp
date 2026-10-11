@@ -6,7 +6,7 @@ import { DesktopNativeOverlayProvider, useNativeOverlay } from "./native-overlay
 import { NATIVE_OVERLAY_EVENTS } from "./native-overlay-model"
 
 const mocks = vi.hoisted(() => ({
-  invoke: vi.fn(async (_command: string, _args?: unknown) => undefined),
+  invoke: vi.fn(async (_command: string, _args?: unknown): Promise<unknown> => undefined),
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
 }))
 
@@ -55,7 +55,11 @@ describe("native overlay shell provider", () => {
   beforeEach(() => {
     mocks.listeners.clear()
     mocks.invoke.mockClear()
-    mocks.invoke.mockResolvedValue(undefined)
+    mocks.invoke.mockImplementation(async (command) =>
+      command === "desktop_overlay_host_status"
+        ? { availability: "available", prepared: false }
+        : undefined
+    )
   })
 
   it("prepares lazily, fences actions and mirrors Canvas/dark appearance", async () => {

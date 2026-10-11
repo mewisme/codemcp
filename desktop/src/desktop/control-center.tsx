@@ -113,6 +113,8 @@ import {
   DesktopPresentationProvider,
   useDesktopPresentation,
 } from "./presentation/state"
+import { useNativeOverlayFallback, useNativeOverlaySurface } from "./native-overlay-provider"
+import type { NativeOverlaySurface } from "./native-overlay-model"
 import { DesktopNativeOverlayProvider } from "./native-overlay-provider"
 import { useDesktopRuntimeShell, type DesktopShellPhase } from "./runtime-shell"
 import type { DesktopSetupClient } from "./setup/client"
@@ -351,6 +353,47 @@ function DesktopControlCenterShell({
     },
     [navigate]
   )
+  const commandSurface = useMemo<NativeOverlaySurface | null>(
+    () =>
+      commandOpen
+        ? {
+            id: "global-command-palette",
+            kind: "command",
+            title: "Search Desktop areas...",
+            description: "Navigate CodeMCP Desktop",
+            options: navigation.map((item, index) => ({
+              id: `route-${index}`,
+              label: item.label,
+              shortcut: item.shortcut,
+              description: item.path === activePath ? "Current area" : undefined,
+            })),
+          }
+        : null,
+    [commandOpen, activePath]
+  )
+  const nativeCommandPresented = useNativeOverlaySurface(commandSurface, (action) => {
+    if (action === "dismiss") {
+      setCommandOpen(false)
+      return
+    }
+    const selected = navigation.find((_, index) => action === `route-${index}`)
+    if (selected) go(selected.path)
+  })
+  const commandFallbackVisible = useNativeOverlayFallback(
+    commandSurface?.id ?? null,
+    nativeCommandPresented
+  )
+
+  const reviewApproval = useCallback(
+    (workspaceId: string, requestId: string) => {
+      const query = new URLSearchParams({
+        workspace_id: workspaceId,
+        resource_id: requestId,
+      })
+      navigate(`/approvals?${query}`)
+    },
+    [navigate]
+  )
 
   useDesktopNativeNavigation({
     ready: Boolean(snapshot),
@@ -563,7 +606,9 @@ function DesktopControlCenterShell({
                         panels={layout.openaiPanels}
                         collapsed={layout.openaiCollapsed}
                         obscured={
-                          commandOpen || presentationOpen || approvalOpen
+                          commandFallbackVisible ||
+                          presentationOpen ||
+                          approvalOpen
                         }
                         onPanelsChange={(openaiPanels) =>
                           updateLayout({ openaiPanels })
@@ -683,7 +728,7 @@ function DesktopControlCenterShell({
         </SidebarInset>
 
         <DesktopCommandPalette
-          open={commandOpen}
+          open={commandFallbackVisible}
           currentPath={location.pathname}
           onOpenChange={setCommandOpen}
           onNavigate={go}
@@ -694,6 +739,7 @@ function DesktopControlCenterShell({
           generation={runtime.snapshot?.switch_generation}
           runId={operatorConnection.run_id}
           onOpenChange={setApprovalOpen}
+          onReview={reviewApproval}
         />
         <span
           className="sr-only"

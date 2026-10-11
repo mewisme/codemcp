@@ -12,6 +12,12 @@ vi.mock("./operator/client", () => ({
   listOperatorRequests: vi.fn(),
   resolveOperatorRequest: vi.fn(),
 }))
+// Existing approval behavior tests exercise the safe DOM fallback. Native
+// transport and acknowledgment are exercised separately with the real provider.
+vi.mock("./native-overlay-provider", () => ({
+  useNativeOverlaySurface: () => false,
+  useNativeOverlayFallback: () => true,
+}))
 vi.mock("@/lib/desktop-approval-notification", () => ({
   focusDesktopForApproval: vi.fn().mockResolvedValue(true),
 }))

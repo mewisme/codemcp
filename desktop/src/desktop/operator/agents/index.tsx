@@ -12,16 +12,6 @@ import {
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { ValueCut } from "@/components/keyframery/value-cut"
 import { StateCut } from "@/components/keyframery/state-cut"
@@ -66,6 +56,7 @@ import { Textarea } from "@/components/ui/textarea"
 import type { DesktopAgentSnapshot } from "@/desktop/native"
 import { DesktopPageHeaderActions } from "../../page-header-actions"
 import { useStatusToast } from "../../use-status-toast"
+import { DesktopNativeConfirmation } from "../../native-confirmation"
 
 import {
   cancelOperatorAgent,
@@ -745,31 +736,19 @@ export function DesktopAgentsPage({
           </Card>
         ) : null}
       </div>
-      <AlertDialog
+      <DesktopNativeConfirmation
+        id="cancel-agent"
         open={cancelTarget !== null}
         onOpenChange={(open) => {
           if (!open) setCancelTarget(null)
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Cancel managed agent?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Cancel {cancelTarget?.id}? CodeMCP Go owns the cancellation
-              decision and effects.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep running</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => void cancelAgent()}
-            >
-              Cancel agent
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Cancel managed agent?"
+        description={`Cancel ${cancelTarget?.id ?? ""}? CodeMCP Go owns the cancellation decision and effects.`}
+        cancelLabel="Keep running"
+        confirmLabel="Cancel agent"
+        destructive
+        onConfirm={() => void cancelAgent()}
+      />
     </>
   )
 }

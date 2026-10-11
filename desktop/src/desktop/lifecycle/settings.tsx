@@ -2,16 +2,6 @@ import { useEffect, useState } from "react"
 import { LogOut, Minimize2 } from "lucide-react"
 import { toast } from "sonner"
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { DesktopSwitcher } from "@/components/ui/desktop-switcher"
 import {
@@ -22,6 +12,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Field, FieldContent, FieldDescription } from "@/components/ui/field"
+import { DesktopNativeConfirmation } from "../native-confirmation"
 
 import {
   desktopTrayAvailable,
@@ -124,24 +115,16 @@ export function DesktopLauncherSettings() {
           </p>
         ) : null}
       </CardContent>
-      <AlertDialog open={quitOpen} onOpenChange={setQuitOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Quit CodeMCP Desktop?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The Desktop launcher and native WebViews will close. Your managed
-              Go runtime and agents will continue running. To stop the runtime,
-              use the separate Stop Runtime action in Runtime.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep Desktop open</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void quitDesktop()}>
-              Quit Desktop only
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DesktopNativeConfirmation
+        id="quit-desktop"
+        open={quitOpen}
+        onOpenChange={setQuitOpen}
+        title="Quit CodeMCP Desktop?"
+        description="The Desktop launcher and native WebViews will close. Your managed Go runtime and agents will continue running. To stop the runtime, use the separate Stop Runtime action in Runtime."
+        cancelLabel="Keep Desktop open"
+        confirmLabel="Quit Desktop only"
+        onConfirm={() => void quitDesktop()}
+      />
     </Card>
   )
 }

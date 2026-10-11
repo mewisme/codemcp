@@ -57,6 +57,7 @@ pub fn run() {
             native::overlay::bridge::desktop_overlay_host_regions,
             native::overlay::bridge::desktop_overlay_host_action,
             native::overlay::bridge::desktop_overlay_host_dismiss,
+            native::overlay::bridge::desktop_overlay_host_focus,
             native::lifecycle::desktop_quit,
             native::lifecycle::desktop_show,
             native::lifecycle::desktop_hide,

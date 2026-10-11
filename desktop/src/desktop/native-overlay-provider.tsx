@@ -27,6 +27,9 @@ export interface NativeOverlayContextValue {
   open: (surface: NativeOverlaySurface, onAction: NativeOverlayActionHandler) => () => void
   dismiss: (id: string) => void
   available: boolean
+  presentedIds: readonly string[]
+  supported: boolean | null
+  failed: boolean
 }
 
 const Context = createContext<NativeOverlayContextValue | null>(null)
@@ -54,10 +57,22 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
     () => window.matchMedia("(prefers-color-scheme: dark)").matches
   )
   const [available, setAvailable] = useState(false)
+  const [presentedIds, setPresentedIds] = useState<readonly string[]>([])
+  const [supported, setSupported] = useState<boolean | null>(null)
+  const [failed, setFailed] = useState(false)
   const [listenersReady, setListenersReady] = useState(false)
   const ready = useRef(false)
   const mounted = useRef(true)
   const jobs = useRef<Promise<void>>(Promise.resolve())
+  useEffect(() => {
+    let active = true
+    void invoke<{ availability: string }>("desktop_overlay_host_status")
+      .then((status) => {
+        if (active) setSupported(status?.availability === "available")
+      })
+      .catch(() => { if (active) setSupported(false) })
+    return () => { active = false }
+  }, [])
   useEffect(() => {
     const query = window.matchMedia("(prefers-color-scheme: dark)")
     const update = () => setSystemDark(query.matches)
@@ -79,9 +94,15 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
   themeRef.current = themeSnapshot
 
   const sequence = useCallback((task: () => Promise<void>) => {
-    jobs.current = jobs.current.catch(() => {}).then(task).catch(() => {
+    jobs.current = jobs.current.catch(() => {}).then(task).catch(async () => {
+      // Keep failure cleanup inside the serialized queue: a detached dismiss
+      // could otherwise hide a newer successfully published approval.
+      await invoke("desktop_overlay_host_dismiss").catch(() => {})
       if (mounted.current) {
         setAvailable(false)
+        setPresentedIds([])
+        setFailed(true)
+        ready.current = false
       }
     })
   }, [])
@@ -92,9 +113,17 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
       const snapshot = registryRef.current.snapshot(themeRef.current)
       if (snapshot.surfaces.length === 0) {
         await invoke("desktop_overlay_host_dismiss")
+        if (mounted.current) {
+          setPresentedIds([])
+          setAvailable(false)
+        }
       } else {
         await invoke("desktop_overlay_host_present", { frame: snapshot })
-        if (mounted.current) setAvailable(true)
+        if (mounted.current && snapshot.revision === registryRef.current.revision) {
+          setPresentedIds(snapshot.surfaces.map((surface) => surface.id))
+          setAvailable(true)
+          setFailed(false)
+        }
       }
     })
   }, [sequence])
@@ -130,6 +159,7 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
       mounted.current = false
       ready.current = false
       setListenersReady(false)
+      setPresentedIds([])
       off.forEach((stop) => stop())
       sequence(async () => {
         await invoke("desktop_overlay_host_dismiss").catch(() => {})
@@ -140,7 +170,7 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
 
   useEffect(() => {
     if (revision < 0) return
-    if (!listenersReady) return
+    if (!listenersReady || supported !== true) return
     if (registry.surfaces.length > 0 && !ready.current) {
       sequence(async () => {
         await invoke("desktop_overlay_host_prepare")
@@ -148,7 +178,7 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
     } else if (ready.current) {
       publish()
     }
-  }, [revision, registry, listenersReady, publish, sequence])
+  }, [revision, registry, listenersReady, supported, publish, sequence])
 
   useEffect(() => {
     if (ready.current) publish()
@@ -160,7 +190,10 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
     [registry]
   )
   const dismiss = useCallback((id: string) => registry.dismiss(id), [registry])
-  const value = useMemo(() => ({ open, dismiss, available }), [open, dismiss, available])
+  const value = useMemo(
+    () => ({ open, dismiss, available, presentedIds, supported, failed }),
+    [open, dismiss, available, presentedIds, supported, failed]
+  )
 
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
@@ -169,4 +202,65 @@ export function useNativeOverlay() {
   const value = useContext(Context)
   if (!value) throw new Error("useNativeOverlay must be used inside DesktopNativeOverlayProvider")
   return value
+}
+
+/** Register a presentation-only surface and retain its live business handler
+ * in the trusted shell. Native readiness is acknowledged per surface rather
+ * than inferred from the existence of some other overlay. */
+export function useNativeOverlaySurface(
+  surface: NativeOverlaySurface | null,
+  onAction: NativeOverlayActionHandler
+) {
+  const { open, presentedIds } = useNativeOverlay()
+  const actionRef = useRef(onAction)
+  const surfaceRef = useRef(surface)
+  actionRef.current = onAction
+  surfaceRef.current = surface
+  useEffect(() => {
+    if (!surface) return
+    // An action received while React is switching runtime/request identity
+    // must not be delivered to the new handler through a stale native frame.
+    return open(surface, (action) => {
+      if (surfaceRef.current?.id === surface.id) actionRef.current(action)
+    })
+  }, [surface, open])
+  const presented = Boolean(surface && presentedIds.includes(surface.id))
+  useEffect(() => {
+    if (!presented) return
+    // The old shadcn/Radix fallback may restore focus to the shell when it
+    // unmounts. Reassert overlay focus *after* that DOM cleanup, but only
+    // when CodeMCP still owns foreground. Rust enforces the latter condition.
+    const frame = window.requestAnimationFrame(() => {
+      void invoke("desktop_overlay_host_focus").catch(() => {})
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [presented])
+  return presented
+}
+
+/** While a supported native surface is starting, keep the authenticated
+ * WebView visible rather than flashing the DOM fallback over it. The fallback
+ * becomes available promptly on unsupported hosts, failures or a stalled
+ * native presentation. */
+export function useNativeOverlayFallback(
+  surfaceId: string | null,
+  presented: boolean
+) {
+  const { supported, failed } = useNativeOverlay()
+  const [timedOutId, setTimedOutId] = useState<string | null>(null)
+  useEffect(() => {
+    if (!surfaceId) {
+      // A later open of the same Command/confirmation ID gets its own native
+      // startup grace period instead of showing the fallback immediately.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setTimedOutId(null)
+      return
+    }
+    const timer = window.setTimeout(() => setTimedOutId(surfaceId), 1000)
+    return () => window.clearTimeout(timer)
+  }, [surfaceId])
+  return Boolean(
+    surfaceId && !presented &&
+    (supported === false || failed || timedOutId === surfaceId)
+  )
 }

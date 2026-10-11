@@ -19,6 +19,17 @@ export interface NativeOverlayOption {
   destructive?: boolean
 }
 
+/** Non-sensitive request identity and deadline only. Runtime tool arguments,
+ * commands and decision credentials stay in the trusted shell. */
+export interface NativeOverlayApprovalReview {
+  requestId: string
+  tool: string
+  workspace: string
+  source?: string
+  expiresAt?: string
+  error?: string
+}
+
 export interface NativeOverlaySurface {
   id: string
   kind: NativeOverlayKind
@@ -28,6 +39,7 @@ export interface NativeOverlaySurface {
   /** Coordinates in CSS pixels relative to Desktop's client area. */
   anchor?: NativeOverlayRect
   dismissible?: boolean
+  review?: NativeOverlayApprovalReview
 }
 
 export interface NativeOverlayTheme {
@@ -74,6 +86,7 @@ export function validateNativeOverlaySurface(
     value.title.length > 250 ||
     value.description?.length && value.description.length > 2000 ||
     (value.options?.length ?? 0) > MAX_OPTIONS ||
+    (value.review && value.kind !== "dialog") ||
     (value.kind === "popover" || value.kind === "menu") && !value.anchor
   ) {
     throw new Error("Invalid native overlay descriptor")
@@ -91,6 +104,14 @@ export function validateNativeOverlaySurface(
   if (value.options && new Set(value.options.map((option) => option.id)).size !== value.options.length) {
     throw new Error("Duplicate native overlay action ID")
   }
+  if (value.review && (
+    value.review.requestId.length > 128 ||
+    value.review.tool.length > 180 ||
+    value.review.workspace.length > 180 ||
+    (value.review.source?.length ?? 0) > 160 ||
+    (value.review.expiresAt?.length ?? 0) > 80 ||
+    (value.review.error?.length ?? 0) > 500
+  )) throw new Error("Invalid native approval review")
   if (value.anchor) {
     if (
       !Number.isFinite(value.anchor.x) ||

@@ -43,6 +43,18 @@ pub struct Surface {
     options: Option<Vec<OptionItem>>,
     anchor: Option<Anchor>,
     dismissible: Option<bool>,
+    review: Option<ApprovalReview>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalReview {
+    request_id: String,
+    tool: String,
+    workspace: String,
+    source: Option<String>,
+    expires_at: Option<String>,
+    error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,8 +124,23 @@ fn validate(frame: &Frame) -> Result<(), String> {
             )
             || surface.title.len() > 250
             || surface.description.as_ref().is_some_and(|s| s.len() > 2000)
+            || (surface.review.is_some() && surface.kind != "dialog")
         {
             return Err("invalid native overlay surface".into());
+        }
+        if let Some(review) = &surface.review {
+            if review.request_id.is_empty()
+                || review.tool.is_empty()
+                || review.workspace.is_empty()
+                || review.request_id.len() > 128
+                || review.tool.len() > 180
+                || review.workspace.len() > 180
+                || review.source.as_ref().is_some_and(|s| s.len() > 160)
+                || review.expires_at.as_ref().is_some_and(|s| s.len() > 80)
+                || review.error.as_ref().is_some_and(|s| s.len() > 500)
+            {
+                return Err("invalid native overlay review".into());
+            }
         }
         if matches!(surface.kind.as_str(), "popover" | "menu") && surface.anchor.is_none() {
             return Err("anchored native overlay requires an anchor".into());
@@ -222,10 +249,19 @@ pub fn desktop_overlay_host_present(
     }
     #[cfg(windows)]
     {
-        if let Err(error) = input::activate(&app) {
-            reset();
-            let _ = input::deactivate(&app);
-            return Err(error);
+        // Refreshing a countdown/error or switching stacked dialogs must not
+        // reactivate and steal focus when the native overlay is already open.
+        let already_visible = app
+            .get_window(OVERLAY_WINDOW)
+            .ok_or("native overlay window unavailable")?
+            .is_visible()
+            .map_err(|e| e.to_string())?;
+        if !already_visible {
+            if let Err(error) = input::activate(&app) {
+                reset();
+                let _ = input::deactivate(&app);
+                return Err(error);
+            }
         }
     }
     Ok(())
@@ -306,6 +342,23 @@ pub fn desktop_overlay_host_dismiss(app: AppHandle, webview: Webview) -> Result<
     Ok(())
 }
 
+#[tauri::command]
+pub fn desktop_overlay_host_focus(app: AppHandle, webview: Webview) -> Result<(), String> {
+    shell_only(&webview)?;
+    if current_frame()
+        .lock()
+        .map_err(|_| "overlay frame lock poisoned")?
+        .is_none()
+    {
+        return Err("native overlay is not active".into());
+    }
+    #[cfg(windows)]
+    input::activate(&app)?;
+    #[cfg(not(windows))]
+    let _ = app;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,6 +389,7 @@ mod tests {
             options: None,
             anchor: None,
             dismissible: None,
+            review: None,
         });
         assert!(validate(&frame).is_ok());
         frame.surfaces.push(frame.surfaces[0].clone());
@@ -362,6 +416,7 @@ mod tests {
             options: None,
             anchor: None,
             dismissible: Some(true),
+            review: None,
         });
         assert!(validate(&frame).is_err());
         frame.surfaces[0].anchor = Some(Anchor {
@@ -370,6 +425,48 @@ mod tests {
             width: f64::NAN,
             height: 1.0,
         });
+        assert!(validate(&frame).is_err());
+    }
+
+    #[test]
+    fn approval_review_rejects_invalid_content_and_non_dialog_kinds() {
+        let mut frame = empty_frame();
+        let mut surface = Surface {
+            id: "approval".into(),
+            kind: "dialog".into(),
+            title: "Request".into(),
+            description: None,
+            options: Some(vec![OptionItem {
+                id: "approve".into(),
+                label: "Approve".into(),
+                description: None,
+                shortcut: None,
+                disabled: Some(false),
+                destructive: None,
+            }]),
+            anchor: None,
+            dismissible: Some(true),
+            review: Some(ApprovalReview {
+                request_id: "req-123".into(),
+                tool: "config_set".into(),
+                workspace: "ws-123".into(),
+                source: Some("tunnel".into()),
+                expires_at: Some("2030-01-01T00:00:00Z".into()),
+                error: None,
+            }),
+        };
+        frame.surfaces.push(surface.clone());
+        assert!(validate(&frame).is_ok());
+        surface.kind = "command".into();
+        frame.surfaces[0] = surface.clone();
+        assert!(validate(&frame).is_err());
+        surface.kind = "dialog".into();
+        surface.review.as_mut().unwrap().request_id.clear();
+        frame.surfaces[0] = surface.clone();
+        assert!(validate(&frame).is_err());
+        surface.review.as_mut().unwrap().request_id = "req-123".into();
+        surface.review.as_mut().unwrap().error = Some("x".repeat(501));
+        frame.surfaces[0] = surface;
         assert!(validate(&frame).is_err());
     }
 }

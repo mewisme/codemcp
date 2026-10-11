@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 
 import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter,
   DialogHeader, DialogTitle,
@@ -17,6 +19,7 @@ import {
   Command, CommandEmpty, CommandGroup, CommandInput,
   CommandItem, CommandList,
 } from "@/components/ui/command"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type {
   NativeOverlayFrame, NativeOverlaySurface, NativeOverlayAction,
   NativeOverlayRect,
@@ -86,20 +89,71 @@ function DialogSurface({
   surface: NativeOverlaySurface
   onAction: (id: string) => void
 }) {
+  const [now, setNow] = useState(() => Date.now())
+  const review = surface.review
+  const noDeadline = !review?.expiresAt || review.expiresAt.startsWith("0001-01-01")
+  const timestamp = Date.parse(review?.expiresAt ?? "")
+  const remaining = Number.isFinite(timestamp)
+    ? Math.max(0, Math.ceil((timestamp - now) / 1000))
+    : 0
+  const expired = Boolean(review && !noDeadline && remaining <= 0)
+  const countdown = `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(remaining % 60).padStart(2, "0")}`
+  useEffect(() => {
+    if (!review || noDeadline) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [review, noDeadline])
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onAction("dismiss") }}>
-      <DialogContent data-native-overlay-hit className="sm:max-w-lg" showCloseButton={surface.dismissible !== false}>
+      <DialogContent data-native-overlay-hit className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-lg" showCloseButton={surface.dismissible !== false}>
         <DialogHeader>
           <DialogTitle>{surface.title}</DialogTitle>
-          {surface.description && <DialogDescription>{surface.description}</DialogDescription>}
+          {surface.description && <DialogDescription className="whitespace-pre-wrap">{surface.description}</DialogDescription>}
         </DialogHeader>
+        {review ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center gap-2">
+              <Badge variant={!noDeadline && remaining <= 10 ? "destructive" : "secondary"}>
+                <span role="timer" aria-label="Approval time remaining">
+                  {noDeadline ? "No deadline" : expired ? "Expired" : `${countdown} remaining`}
+                </span>
+              </Badge>
+              <span className="min-w-0 truncate text-xs text-muted-foreground">{review.tool}</span>
+            </div>
+            <Tabs defaultValue="request">
+              <TabsList>
+                <TabsTrigger value="request">Request</TabsTrigger>
+                <TabsTrigger value="context">Context</TabsTrigger>
+              </TabsList>
+              <TabsContent value="request" className="flex flex-col gap-2 pt-2">
+                <p className="text-sm font-medium break-words">{review.tool} · {review.workspace}</p>
+                <p className="text-xs text-muted-foreground">
+                  Tool arguments can contain credentials. Open the full request in Approvals
+                  to review the exact arguments before allowing it.
+                </p>
+              </TabsContent>
+              <TabsContent value="context" className="flex flex-col gap-2 pt-2 text-xs">
+                <p className="break-all"><span className="text-muted-foreground">Request: </span>{review.requestId}</p>
+                <p className="break-all"><span className="text-muted-foreground">Workspace: </span>{review.workspace}</p>
+                <p className="break-all"><span className="text-muted-foreground">Tool: </span>{review.tool}</p>
+                {review.source && <p className="break-all"><span className="text-muted-foreground">Source: </span>{review.source}</p>}
+                <p className="break-all"><span className="text-muted-foreground">Expires: </span>{noDeadline ? "No deadline" : review.expiresAt}</p>
+              </TabsContent>
+            </Tabs>
+            {review.error && (
+              <Alert variant="destructive" role="alert">
+                <AlertDescription>{review.error}</AlertDescription>
+              </Alert>
+            )}
+          </div>
+        ) : null}
         <DialogFooter className="gap-2">
           {(surface.options ?? []).map((option) => (
             <Button
               key={option.id}
               type="button"
-              disabled={option.disabled}
-              variant={option.destructive ? "destructive" : "default"}
+              disabled={option.disabled || (expired && (option.id === "approve" || option.id === "deny"))}
+              variant={option.destructive ? "destructive" : option.id === "review" || option.id === "deny" ? "outline" : "default"}
               onClick={() => onAction(option.id)}
             >
               {option.label}

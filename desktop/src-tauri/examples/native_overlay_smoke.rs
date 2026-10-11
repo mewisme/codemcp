@@ -651,6 +651,13 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
             "title": "Native React bridge smoke",
             "description": "A local presentation test",
             "dismissible": true,
+            "review": {
+                "requestId": "req-smoke",
+                "tool": "config_set",
+                "workspace": "ws-smoke",
+                "source": "tunnel",
+                "expiresAt": "0001-01-01T00:00:00Z"
+            },
             "options": [{"id":"accept", "label":"Accept test"}]
         }]
     }))
@@ -691,6 +698,14 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
     };
     if theme["dark"] != true || theme["canvas"] != true || theme["reduced"] != true {
         return Err(format!("React overlay theme mismatch: {theme}"));
+    }
+    let approval_review = eval_browser(
+        app,
+        overlay::OVERLAY_WEBVIEW,
+        "Boolean(document.querySelector('[role=timer]')?.textContent?.includes('No deadline') && document.querySelector('[data-slot=tabs-list]') && document.body.textContent.includes('Tool arguments can contain credentials'))",
+    )? == serde_json::Value::Bool(true);
+    if !approval_review {
+        return Err("Native approval review did not expose its safe context and expiry".into());
     }
     let bounds = eval_browser(
         app,
@@ -849,6 +864,7 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
     let _ = overlay_webview;
     Ok(serde_json::json!({
         "rendered":rendered, "theme_synced":true, "action_roundtrip":true,
+        "approval_review": approval_review,
         "dismissed":hidden,
         "surface_types":verified,
     }))

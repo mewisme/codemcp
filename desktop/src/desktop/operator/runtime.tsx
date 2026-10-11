@@ -17,16 +17,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { DesktopNativeConfirmation } from "../native-confirmation"
 import { Separator } from "@/components/ui/separator"
 import {
   Collapsible,
@@ -497,44 +488,22 @@ export function DesktopRuntimeOperatorPage({
           )}
         </CardContent>
       </Card>
-      <AlertDialog
+      <DesktopNativeConfirmation
+        id="runtime-action"
         open={action !== null}
         onOpenChange={(open) => {
           if (!open) setAction(null)
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {action === "down"
-                ? "Stop managed runtime?"
-                : action === "restart"
-                  ? "Restart managed runtime?"
-                  : "Update managed runtime?"}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              This command is executed through CodeMCP's canonical runtime
-              lifecycle. It may interrupt Desktop sessions and active work. The
-              launcher itself will not be updated.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <Separator />
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant={action === "down" ? "destructive" : "default"}
-              onClick={() => void confirmAction()}
-            >
-              Confirm{" "}
-              {action === "down"
-                ? "stop"
-                : action === "restart"
-                  ? "restart"
-                  : "update"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={action === "down"
+          ? "Stop managed runtime?"
+          : action === "restart"
+            ? "Restart managed runtime?"
+            : "Update managed runtime?"}
+        description="This command is executed through CodeMCP's canonical runtime lifecycle. It may interrupt Desktop sessions and active work. The launcher itself will not be updated."
+        confirmLabel={`Confirm ${action === "down" ? "stop" : action === "restart" ? "restart" : "update"}`}
+        destructive={action === "down"}
+        onConfirm={() => void confirmAction()}
+      />
     </div>
   )
 }
