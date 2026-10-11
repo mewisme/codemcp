@@ -73,4 +73,37 @@ Official release builds receive the product telemetry endpoint at release build 
 
 CodeMCP cannot contain hostile native code already executing with the same OS permissions. Use an OS sandbox, container/VM, restricted account, or separate machine when that isolation is required.
 
+### Static analysis and accepted residual risks
+
+`make security-gosec` compares individual findings against the reviewed, versioned
+`scripts/ci/security/gosec-baseline.json`. A match is **not** proof that the
+operation is safe in every environment. A new or changed finding fails the
+gate until its exact code path is reviewed; do not disable entire security
+rules or refresh the baseline automatically during normal builds.
+
+The post-Admin-retirement baseline review covers the following boundaries:
+
+- **G101:** canonical capability names and released configuration aliases are
+  string identifiers, not embedded credentials. Removed Admin aliases are not
+  restored as active configuration or HTTP endpoints.
+- **G115:** managed-agent `int` retry ceilings are validated at Manager
+  construction (`MaxAttempts` defaults to 3, otherwise 1–16) before converting
+  to an unsigned attempt generation. Negative and excessive budgets are tested.
+- **G118:** bounded orphan cleanup must survive a cancelled originating
+  request to release physical backend resources. Shutdown tracks those workers
+  and enforces independent cancellation/close timeouts.
+- **G204:** shell notification, screenshot and user-service cleanup helpers use
+  argument-vector subprocesses rather than interpolating a shell command.
+  Notifications encode untrusted Windows message content; service unit IDs
+  and screenshot capture targets are constrained separately. Executable
+  lookup still inherits the runtime's trusted host environment.
+- **G304/G703:** managed plan names, root shape and archive directories,
+  systemd unit IDs and screenshot output paths have explicit checks. Plan
+  reconciliation rejects pre-existing symlinked archive/worktree directories;
+  broken-service cleanup verifies inactive user-owned units and removes via
+  `os.OpenRoot`. Inspecting a service's configured executable path is
+  read-only. These checks do **not** guarantee atomicity against a hostile
+  process racing directory replacement under the same OS user. Use the OS
+  isolation described above if that concurrent-writer threat exists.
+
 See [SECURITY.md](../SECURITY.md) for vulnerability reporting.

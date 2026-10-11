@@ -372,6 +372,10 @@ jobs:
         if: needs.changes.outputs.full == 'true'
         run: make release-smoke BINARY=./dist-smoke/${{ matrix.binary }}
 
+      - name: Isolated MCP runtime-only smoke
+        if: needs.changes.outputs.full == 'true'
+        run: make release-smoke-runtime BINARY=./dist-smoke/${{ matrix.binary }}
+
   cross-build:
     name: Cross build ${{ matrix.os }}/${{ matrix.arch }}
     runs-on: ubuntu-latest

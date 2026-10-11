@@ -29,7 +29,7 @@
     "confidence": "LOW",
     "file": "internal/config/fields.go",
     "details": "Potential hardcoded credentials",
-    "code": "key = strings.TrimSpace(key)\n\taliases := map[string]string{\n\t\t\"server.enabled\":                        \"http.mcp.enabled\",\n\t\t\"server.port\":                           \"http.mcp.port\",\n\t\t\"server.expose\":                         \"http.exposure\",\n\t\t\"server.expose.mode\":                    \"http.exposure.mode\",\n\t\t\"server.expose.interfaces\":              \"http.exposure.interfaces\",\n\t\t\"server.allow_insecure_http\":            \"http.security.allow_insecure\",\n\t\t\"server.allow_unauthenticated_loopback\": \"http.security.allow_unauthenticated_loopback\",\n\t\t\"admin.enabled\":                         \"http.admin.enabled\",\n\t\t\"admin.port\":                            \"http.admin.port\",\n\t\t\"auth.mcp_enabled\":                      \"http.mcp.auth.enabled\",\n\t\t\"auth.mcp_legacy_bearer\":                \"http.mcp.auth.legacy_bearer\",\n\t\t\"auth.admin_enabled\":                    \"http.admin.auth.enabled\",\n\t\t\"auth.mcp_token_hash\":                   \"http.mcp.auth.token_hash\",\n\t\t\"auth.admin_token_hash\":                 \"http.admin.auth.token_hash\",\n\t\t\"auth.mcp_token\":                        \"http.mcp.auth.token\",\n\t\t\"auth.admin_token\":                      \"http.admin.auth.token\",\n\t\t\"auth.mcp_token_configured\":             \"http.mcp.auth.token_configured\",\n\t\t\"auth.admin_token_configured\":           \"http.admin.auth.token_configured\",\n\t\t\"approval.explain.mode\":                 \"explain.mode\",\n\t}\n\tif canonical, ok := aliases[key]; ok {"
+    "code": "key = strings.TrimSpace(key)\n\taliases := map[string]string{\n\t\t\"server.enabled\":                        \"http.mcp.enabled\",\n\t\t\"server.port\":                           \"http.mcp.port\",\n\t\t\"server.expose\":                         \"http.exposure\",\n\t\t\"server.expose.mode\":                    \"http.exposure.mode\",\n\t\t\"server.expose.interfaces\":              \"http.exposure.interfaces\",\n\t\t\"server.allow_insecure_http\":            \"http.security.allow_insecure\",\n\t\t\"server.allow_unauthenticated_loopback\": \"http.security.allow_unauthenticated_loopback\",\n\t\t\"auth.mcp_enabled\":                      \"http.mcp.auth.enabled\",\n\t\t\"auth.mcp_legacy_bearer\":                \"http.mcp.auth.legacy_bearer\",\n\t\t\"auth.mcp_token_hash\":                   \"http.mcp.auth.token_hash\",\n\t\t\"auth.mcp_token\":                        \"http.mcp.auth.token\",\n\t\t\"auth.mcp_token_configured\":             \"http.mcp.auth.token_configured\",\n\t\t\"approval.explain.mode\":                 \"explain.mode\",\n\t}\n\tif canonical, ok := aliases[key]; ok {"
   },
   {
     "rule_id": "G101",
@@ -94,6 +94,30 @@
     "file": "internal/integrations/browser/manager.go",
     "details": "Errors unhandled",
     "code": "if instance != nil {\n\t\t\t\tmanager.closeInstance(context.Background(), instance)\n\t\t\t}"
+  },
+  {
+    "rule_id": "G115",
+    "severity": "HIGH",
+    "confidence": "MEDIUM",
+    "file": "internal/agent/claim.go",
+    "details": "integer overflow conversion int -> uint64",
+    "code": "}\n\tif expected >= uint64(manager.maxAttempts) {\n\t\treturn 0, errors.New(\"managed agent retry budget exhausted\")"
+  },
+  {
+    "rule_id": "G115",
+    "severity": "HIGH",
+    "confidence": "MEDIUM",
+    "file": "internal/agent/recovery.go",
+    "details": "integer overflow conversion int -> uint64",
+    "code": "reason := recoveryFailureText(generation, spawnErr)\n\t\tif generation >= uint64(manager.maxAttempts) {\n\t\t\t_ = manager.markTerminalLocked(item, StateFailed, \"\", \"managed agent retry attempts exhausted: \"+reason, manager.now())"
+  },
+  {
+    "rule_id": "G115",
+    "severity": "HIGH",
+    "confidence": "MEDIUM",
+    "file": "internal/agent/watchdog.go",
+    "details": "integer overflow conversion int -> uint64",
+    "code": "generation := record.AttemptGeneration\n\t\tif generation >= uint64(manager.maxAttempts) {\n\t\t\t// No more generations are authorized: revoke before terminalizing."
   },
   {
     "rule_id": "G115",
@@ -190,6 +214,14 @@
     "file": "internal/tools/managed_agent_tools.go",
     "details": "integer overflow conversion int64 -> uint64",
     "code": "}\n\t\tsnapshot, err := runtime.Agents.Wait(ctx, controller, id, uint64(afterRevision), time.Duration(timeoutMS)*time.Millisecond)\n\t\tif err != nil {"
+  },
+  {
+    "rule_id": "G118",
+    "severity": "HIGH",
+    "confidence": "MEDIUM",
+    "file": "internal/agent/orphan.go",
+    "details": "Goroutine uses context.Background/TODO while request-scoped context is available",
+    "code": "manager.orphanWorkers.Add(1)\n\t\tgo manager.cleanupOrphan(key, orphan)\n\t}"
   },
   {
     "rule_id": "G118",
@@ -483,7 +515,7 @@
     "rule_id": "G204",
     "severity": "MEDIUM",
     "confidence": "HIGH",
-    "file": "internal/notification/desktop.go",
+    "file": "internal/notification/shell.go",
     "details": "Subprocess launched with variable",
     "code": "run: func(ctx context.Context, name string, args ...string) error {\n\t\t\treturn exec.CommandContext(ctx, name, args...).Run()\n\t\t},"
   },
@@ -502,6 +534,14 @@
     "file": "internal/releaseverify/verify.go",
     "details": "Subprocess launched with a potential tainted input or cmd arguments",
     "code": "defer os.RemoveAll(root)\n\tcommand := exec.CommandContext(ctx, binary, \"--config-dir\", filepath.Join(root, \"config\"), \"telemetry\", \"show\", \"--json\")\n\tcommand.Env = replaceEnv(os.Environ(), map[string]string{"
+  },
+  {
+    "rule_id": "G204",
+    "severity": "MEDIUM",
+    "confidence": "HIGH",
+    "file": "internal/runtime/screenshot/screenshot.go",
+    "details": "Subprocess launched with variable",
+    "code": "func execute(ctx context.Context, name string, args ...string) ([]byte, error) {\n\tcmd := exec.CommandContext(ctx, name, args...)\n\tpipe, err := cmd.StdoutPipe()"
   },
   {
     "rule_id": "G204",
@@ -542,6 +582,22 @@
     "file": "internal/runtime/shell/session.go",
     "details": "Subprocess launched with variable",
     "code": "}\n\t\treturn exec.CommandContext(ctx, executable, granted.Invocation.Args...), nil\n\t}"
+  },
+  {
+    "rule_id": "G204",
+    "severity": "MEDIUM",
+    "confidence": "HIGH",
+    "file": "internal/service/cleanup_linux.go",
+    "details": "Subprocess launched with a potential tainted input or cmd arguments",
+    "code": "defer cancel()\n\t\toutput, err := exec.CommandContext(operationCtx, \"systemctl\", append([]string{\"--user\"}, args...)...).CombinedOutput()\n\t\tif err != nil {"
+  },
+  {
+    "rule_id": "G204",
+    "severity": "MEDIUM",
+    "confidence": "HIGH",
+    "file": "internal/service/cleanup_linux.go",
+    "details": "Subprocess launched with variable",
+    "code": "defer cancel()\n\t\toutput, err := exec.CommandContext(probeCtx, \"systemctl\", \"--user\", \"show\", name,\n\t\t\t\"--property=ActiveState\", \"--property=MainPID\", \"--property=ExecMainStatus\").CombinedOutput()\n\t\tif err != nil {"
   },
   {
     "rule_id": "G204",
@@ -1219,6 +1275,38 @@
     "rule_id": "G304",
     "severity": "MEDIUM",
     "confidence": "HIGH",
+    "file": "internal/plan/archive.go",
+    "details": "Potential file inclusion via variable",
+    "code": "path := filepath.Join(doneRoot, entry.Name())\n\t\tdata, err := os.ReadFile(path)\n\t\tif err != nil {"
+  },
+  {
+    "rule_id": "G304",
+    "severity": "MEDIUM",
+    "confidence": "HIGH",
+    "file": "internal/plan/archive.go",
+    "details": "Potential file inclusion via variable",
+    "code": "source := filepath.Join(scopeRoot, name)\n\t\tdata, err := os.ReadFile(source)\n\t\tif err != nil {"
+  },
+  {
+    "rule_id": "G304",
+    "severity": "MEDIUM",
+    "confidence": "HIGH",
+    "file": "internal/plan/archive.go",
+    "details": "Potential file inclusion via variable",
+    "code": "target := filepath.Join(doneRoot, name)\n\t\tif existing, err := os.ReadFile(target); err == nil {\n\t\t\texistingDocument, parseErr := Parse(existing)"
+  },
+  {
+    "rule_id": "G304",
+    "severity": "MEDIUM",
+    "confidence": "HIGH",
+    "file": "internal/plan/state.go",
+    "details": "Potential file inclusion via variable",
+    "code": "}\n\t\tdata, err := os.ReadFile(filepath.Join(root, name))\n\t\tif err != nil {"
+  },
+  {
+    "rule_id": "G304",
+    "severity": "MEDIUM",
+    "confidence": "HIGH",
     "file": "internal/plan/state.go",
     "details": "Potential file inclusion via variable",
     "code": "file, err := os.Open(path)\n\t\tif err != nil {"
@@ -1379,6 +1467,22 @@
     "rule_id": "G304",
     "severity": "MEDIUM",
     "confidence": "HIGH",
+    "file": "internal/runtime/screenshot/screenshot.go",
+    "details": "Potential file inclusion via variable",
+    "code": "}\n\treader, err := os.Open(path)\n\tif err != nil {"
+  },
+  {
+    "rule_id": "G304",
+    "severity": "MEDIUM",
+    "confidence": "HIGH",
+    "file": "internal/runtime/screenshot/wayland.go",
+    "details": "Potential file inclusion via variable",
+    "code": "}\n\tcaptured, err := os.Open(name)\n\tif err != nil {"
+  },
+  {
+    "rule_id": "G304",
+    "severity": "MEDIUM",
+    "confidence": "HIGH",
     "file": "internal/runtime/shell/merge.go",
     "details": "Potential file inclusion via variable",
     "code": "func loadMergeSession(path, workspaceID string) (SessionState, bool, error) {\n\tdata, err := os.ReadFile(path)\n\tif errors.Is(err, os.ErrNotExist) {"
@@ -1390,6 +1494,22 @@
     "file": "internal/runtime/shell/session.go",
     "details": "Potential file inclusion via variable",
     "code": "}\n\tdata, err := os.ReadFile(path)\n\tif err == nil {"
+  },
+  {
+    "rule_id": "G304",
+    "severity": "MEDIUM",
+    "confidence": "HIGH",
+    "file": "internal/service/cleanup_linux.go",
+    "details": "Potential file inclusion via variable",
+    "code": "}\n\t\t\tcurrent, err := os.ReadFile(filepath.Join(dir, entry.Name()))\n\t\t\tif err != nil {"
+  },
+  {
+    "rule_id": "G304",
+    "severity": "MEDIUM",
+    "confidence": "HIGH",
+    "file": "internal/service/cleanup_linux.go",
+    "details": "Potential file inclusion via variable",
+    "code": "}\n\tdata, err := os.ReadFile(path)\n\tif err != nil {"
   },
   {
     "rule_id": "G304",
@@ -1654,6 +1774,14 @@
     "file": "internal/instructioncontext/imports.go",
     "details": "Path traversal via taint analysis",
     "code": "resolved := filepath.Clean(absolute)\n\tif info, err := os.Lstat(resolved); err == nil && info.Mode()&os.ModeSymlink != 0 {\n\t\treturn \"\", fmt.Errorf(\"symlink imports are not allowed\")"
+  },
+  {
+    "rule_id": "G703",
+    "severity": "HIGH",
+    "confidence": "HIGH",
+    "file": "internal/service/cleanup_linux.go",
+    "details": "Path traversal via taint analysis",
+    "code": "}\n\tstat, err := os.Stat(match[1])\n\treason := \"\""
   },
   {
     "rule_id": "G703",

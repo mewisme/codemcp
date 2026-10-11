@@ -3,6 +3,7 @@ package plan
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,9 @@ func ReconcileWorkspacePlans(plansRoot string) error {
 		return err
 	}
 	worktreesRoot := filepath.Join(plansRoot, WorktreeNamespace())
+	if _, err := existingRealPlanDirectory(worktreesRoot); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(worktreesRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -42,6 +46,9 @@ func ArchiveCompletedPlans(plansRoot string) error {
 }
 
 func reconcilePlanScope(scopeRoot, worktreeID string) error {
+	if _, err := existingRealPlanDirectory(scopeRoot); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(scopeRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -82,7 +89,16 @@ func reconcilePlanScope(scopeRoot, worktreeID string) error {
 		}
 
 		doneRoot := filepath.Join(scopeRoot, DoneNamespace())
-		if err := os.MkdirAll(doneRoot, 0o700); err != nil {
+		if exists, err := existingRealPlanDirectory(doneRoot); err != nil {
+			return err
+		} else if !exists {
+			// The archive is a direct child of the existing scope. MkdirAll
+			// would silently follow an attacker-supplied done/ symlink.
+			if err := os.Mkdir(doneRoot, 0o700); err != nil {
+				return err
+			}
+		}
+		if _, err := existingRealPlanDirectory(doneRoot); err != nil {
 			return err
 		}
 		target := filepath.Join(doneRoot, name)
@@ -120,6 +136,9 @@ func reconcilePlanScope(scopeRoot, worktreeID string) error {
 }
 
 func reconcileDoneMetadata(doneRoot, worktreeID string) error {
+	if _, err := existingRealPlanDirectory(doneRoot); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(doneRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -155,4 +174,21 @@ func reconcileDoneMetadata(doneRoot, worktreeID string) error {
 		}
 	}
 	return nil
+}
+
+// existingRealPlanDirectory rejects a pre-existing symlink at an archive,
+// worktree namespace or plan scope boundary. This is a fail-closed shape
+// check, not a replacement for OS isolation from hostile same-user writers.
+func existingRealPlanDirectory(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false, fmt.Errorf("plan directory must be a real directory: %s", path)
+	}
+	return true, nil
 }

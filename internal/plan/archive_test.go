@@ -51,6 +51,55 @@ func TestReconcileWorkspacePlansAddsMetadataAndArchivesCompletedPlans(t *testing
 	}
 }
 
+func TestReconcileWorkspacePlansRejectsSymlinkedArchiveOutsideScope(t *testing.T) {
+	base := t.TempDir()
+	plansRoot := filepath.Join(base, "plans")
+	outside := filepath.Join(base, "outside")
+	for _, dir := range []string{plansRoot, outside} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	planPath := filepath.Join(plansRoot, "completed-plan.md")
+	completed := testWorkspacePlanDocument(t, true)
+	if err := os.WriteFile(planPath, completed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(outside, "completed-plan.md")
+	if err := os.WriteFile(sentinel, []byte("outside must not change"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(plansRoot, DoneNamespace())); err != nil {
+		t.Skipf("symlinks not available: %v", err)
+	}
+	if err := ReconcileWorkspacePlans(plansRoot); err == nil {
+		t.Fatal("symlinked completed-plan archive was accepted")
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "outside must not change" {
+		t.Fatalf("outside archive entry changed: %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(planPath); err != nil || string(data) != string(completed) {
+		t.Fatalf("source plan was lost after rejected archive: %q, %v", data, err)
+	}
+}
+
+func TestReconcileWorkspacePlansRejectsSymlinkedWorktreeNamespace(t *testing.T) {
+	base := t.TempDir()
+	plansRoot := filepath.Join(base, "plans")
+	outside := filepath.Join(base, "outside")
+	for _, dir := range []string{plansRoot, outside} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(plansRoot, WorktreeNamespace())); err != nil {
+		t.Skipf("symlinks not available: %v", err)
+	}
+	if err := ReconcileWorkspacePlans(plansRoot); err == nil {
+		t.Fatal("symlinked worktree namespace was accepted")
+	}
+}
+
 func assertReconciledPlan(t *testing.T, path, name, worktree string, status Status) {
 	t.Helper()
 	data, err := os.ReadFile(path)

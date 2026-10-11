@@ -19,7 +19,7 @@ FRONTEND_BUILD = $(PNPM) --dir desktop build:embedded
 CM_COMMANDS = install upgrade init uninit down logs request llm tui config auth tools execution process workspace skills prompt upstream mcp tunnel http permissions shell notification telemetry telegram integration status health network activity doctor agent completion version
 CM_FRONTEND_COMMANDS = up restart serve
 CM_PASSTHROUGH_TARGETS = run $(CM_COMMANDS) $(CM_FRONTEND_COMMANDS)
-CM_DEVELOPER_TARGETS = help bootstrap frontend-build check test test-race test-installer build frontend-dev generate check-generated check-cli-catalog install-local release-smoke security-gosec security-baseline
+CM_DEVELOPER_TARGETS = help bootstrap frontend-build check test test-race test-installer build frontend-dev generate check-generated check-cli-catalog install-local release-smoke release-smoke-runtime security-gosec security-baseline
 CM_KNOWN_TARGETS = $(CM_DEVELOPER_TARGETS) $(CM_PASSTHROUGH_TARGETS)
 CM_PRIMARY_GOAL := $(firstword $(MAKECMDGOALS))
 CM_FORWARDING := $(filter $(CM_PRIMARY_GOAL),$(CM_PASSTHROUGH_TARGETS))
@@ -42,6 +42,7 @@ help:
 		'  test-race      Run race-sensitive Go packages with isolated config' \
 		'  test-installer Validate the Unix installer contract' \
 		'  build          Build local dist/cm' \
+		'  release-smoke-runtime  Check isolated MCP lifecycle without managed installation' \
 		'  generate       Regenerate product presentation and CLI catalog output' \
 		'  check-generated Verify committed generated presentation and CLI output' \
 		'  check-cli-catalog Verify generated CLI catalog against Cobra source' \
@@ -103,6 +104,9 @@ install-local:
 
 release-smoke:
 	$(NODE) scripts/release/smoke.mjs $(BINARY)
+
+release-smoke-runtime:
+	$(NODE) scripts/release/smoke.mjs $(BINARY) --runtime-only
 
 security-gosec:
 	$(NODE) scripts/ci/security/gosec-baseline.mjs

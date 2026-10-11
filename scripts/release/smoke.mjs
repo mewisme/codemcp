@@ -9,7 +9,10 @@ process.noDeprecation = true
 
 const protocolVersion = "2026-07-28"
 const input = process.argv[2]
-if (!input) fail("usage: node scripts/release/smoke.mjs <binary>")
+const runtimeOnly = process.argv[3] === "--runtime-only"
+if (!input || process.argv.length > 4 || (process.argv[3] && !runtimeOnly)) {
+  fail("usage: node scripts/release/smoke.mjs <binary> [--runtime-only]")
+}
 
 const binary = path.resolve(input)
 const home = await mkdtemp(path.join(tmpdir(), "cm-release-smoke-"))
@@ -38,20 +41,24 @@ try {
   if (!rootHelp.includes("Usage:\n  cm [command]")) fail(`bare cm did not render root help:\n${rootHelp}`)
   run(["version"], { quiet: true })
 
-  run(["install", "--force"], { quiet: true })
-  await verifySelfInstall()
+  if (!runtimeOnly) {
+    run(["install", "--force"], { quiet: true })
+    await verifySelfInstall()
 
-  // "cm install" fully prepares CodeMCP, including config initialization and
-  // the managed runtime. Tear that isolated setup down before exercising the
-  // standalone init/serve lifecycle below.
-  run(["down"], { quiet: true })
-  run(["uninit"], { quiet: true })
+    // "cm install" fully prepares CodeMCP, including config initialization
+    // and the managed runtime. Tear that isolated setup down before testing
+    // the standalone init/serve lifecycle. The explicit --runtime-only mode
+    // never installs, upgrades or manages a system service.
+    run(["down"], { quiet: true })
+    run(["uninit"], { quiet: true })
+  }
 
   run(["init"], { quiet: true })
   run(["config", "set", "permissions.allow_dirs", allowedDir], { quiet: true })
   run(["config", "set", "http.mcp.port", String(serverPort)], { quiet: true })
   run(["config", "set", "http.security.allow_unauthenticated_loopback", "true"], { quiet: true })
   run(["config", "set", "http.mcp.auth.enabled", "false"], { quiet: true })
+  run(["config", "set", "tunnel.enabled", "false"], { quiet: true })
   run(["config", "verify"], { quiet: true })
 
   const workspaceID = await registerWorkspace(allowedDir)
@@ -77,7 +84,11 @@ try {
     fail("isolated release smoke modified the default config root")
   }
 
-  console.log("[OK] release smoke: binary -> install -> init -> CLI workspace -> serve -> MCP health/discovery/tools -> graceful shutdown -> uninit")
+  const prefix = runtimeOnly ? "runtime-only smoke: binary -> init" : "release smoke: binary -> install -> init"
+  console.log(`[OK] ${prefix} -> CLI workspace -> serve -> MCP health/discovery/tools -> graceful shutdown -> uninit`)
+} catch (error) {
+  console.error(`[FAIL] ${error instanceof Error ? error.message : String(error)}`)
+  process.exitCode = 1
 } finally {
   if (child) await stopChild(child).catch(() => undefined)
   await rm(home, { recursive: true, force: true })
@@ -288,6 +299,7 @@ async function stopChild(server) {
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)) }
 function fail(message) {
-  console.error(`[FAIL] ${message}`)
-  process.exit(1)
+  // Preserve finally cleanup, even if a subprocess or control-plane command
+  // refuses to run. Do not immediately terminate with process.exit().
+  throw new Error(message)
 }

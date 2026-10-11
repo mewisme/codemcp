@@ -111,6 +111,38 @@ func TestReleaseSmokeResetsInstallSetupBeforeStandaloneInit(t *testing.T) {
 	}
 }
 
+func TestReleaseSmokeRuntimeOnlyKeepsManagedInstallBehindExplicitGate(t *testing.T) {
+	source := releaseSmokeSource(t)
+	const guard = "if (!runtimeOnly) {"
+	guardIndex := strings.Index(source, guard)
+	installIndex := strings.Index(source, `run(["install", "--force"], { quiet: true })`)
+	resetIndex := strings.Index(source, `run(["uninit"], { quiet: true })`)
+	initIndex := strings.Index(source, `run(["init"], { quiet: true })`)
+	if !strings.Contains(source, `process.argv[3] === "--runtime-only"`) ||
+		guardIndex < 0 || installIndex < guardIndex || resetIndex < installIndex ||
+		initIndex < resetIndex || strings.Count(source, `run(["install", "--force"]`) != 1 {
+		t.Fatal("runtime-only smoke must skip both managed installation and its reset while preserving the full default release path")
+	}
+	if !strings.Contains(source[resetIndex:initIndex], "\n  }") {
+		t.Fatal("managed install/reset does not terminate before standalone runtime init")
+	}
+	if !strings.Contains(source, `const prefix = runtimeOnly ? "runtime-only smoke:`) {
+		t.Fatal("runtime-only smoke must identify itself distinctly from the full release gate")
+	}
+}
+
+func TestReleaseSmokeFailuresStillCleanUpIsolatedState(t *testing.T) {
+	source := releaseSmokeSource(t)
+	if !strings.Contains(source, "catch (error) {") ||
+		!strings.Contains(source, "process.exitCode = 1") ||
+		!strings.Contains(source, "if (child) await stopChild(child)") ||
+		!strings.Contains(source, "await rm(home, { recursive: true, force: true })") ||
+		!strings.Contains(source, "throw new Error(message)") ||
+		strings.Contains(source, "process.exit(1)") {
+		t.Fatal("release smoke must unwind through finally and remove its test-owned runtime even on failure")
+	}
+}
+
 func releaseSmokeSource(t *testing.T) string {
 	t.Helper()
 	_, current, _, ok := runtime.Caller(0)
