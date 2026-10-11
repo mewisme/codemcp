@@ -84,6 +84,14 @@ pub fn prepare(app: &AppHandle) -> Result<OverlayHostStatus, String> {
     }
     DISPOSAL_PENDING.store(false, Ordering::Release);
     if app.get_window(OVERLAY_WINDOW).is_some() {
+        // The trusted shell may have reloaded after the overlay WebView was
+        // created. Re-emit readiness rather than waiting for a one-shot event
+        // that already occurred before the shell installed its listener.
+        if let Some(overlay) = app.get_webview(OVERLAY_WINDOW) {
+            overlay
+                .eval("window.__codemcpOverlaySignalReady?.()")
+                .map_err(|error| error.to_string())?;
+        }
         return Ok(status(app));
     }
     let main = app.get_window("main").ok_or("main window unavailable")?;

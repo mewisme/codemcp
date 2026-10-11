@@ -48,6 +48,24 @@ fn verify_surface_bounds(app: &tauri::AppHandle) -> Result<serde_json::Value, St
         {
             return Err("reconcile unparked an inactive native surface".into());
         }
+        // A late show received while Connections (or any other route) owns
+        // the shell must not expose an offscreen managed browser.
+        adapter
+            .set_visible(label, true)
+            .map_err(|e| e.to_string())?;
+        let inactive = app.get_webview(label).ok_or("smoke native child missing")?;
+        let scale = owner.scale_factor().map_err(|e| e.to_string())?;
+        if inactive
+            .bounds()
+            .map_err(|e| e.to_string())?
+            .position
+            .to_physical::<i32>(scale)
+            .x
+            >= 0
+        {
+            return Err("inactive Desktop route exposed a native WebView2".into());
+        }
+        adapter.set_route_active(true).map_err(|e| e.to_string())?;
         adapter
             .set_visible(label, true)
             .map_err(|e| e.to_string())?;
@@ -103,11 +121,40 @@ fn verify_surface_bounds(app: &tauri::AppHandle) -> Result<serde_json::Value, St
         if parked.position.to_physical::<i32>(scale).x >= 0 {
             return Err("parked native WebView2 left the offscreen region".into());
         }
+        adapter
+            .set_visible(label, true)
+            .map_err(|e| e.to_string())?;
+        adapter.set_route_active(false).map_err(|e| e.to_string())?;
+        if child
+            .bounds()
+            .map_err(|e| e.to_string())?
+            .position
+            .to_physical::<i32>(scale)
+            .x
+            >= 0
+        {
+            return Err("route changed away from OpenAI but WebView2 remained in view".into());
+        }
+        // A delayed stale show must still be rejected by native route state.
+        adapter
+            .set_visible(label, true)
+            .map_err(|e| e.to_string())?;
+        if child
+            .bounds()
+            .map_err(|e| e.to_string())?
+            .position
+            .to_physical::<i32>(scale)
+            .x
+            >= 0
+        {
+            return Err("late WebView2 show crossed native route boundary".into());
+        }
         Ok(serde_json::json!({
             "native_readback": true,
             "mismatch_repaired": true,
             "unchanged_skipped": true,
             "background_stays_parked": true
+            ,"route_fenced": true
         }))
     })();
     let _ = adapter.close(label);
@@ -747,6 +794,10 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
     let listener = app.listen_any("codemcp:native-overlay:action", move |event| {
         let _ = sender.try_send(event.payload().to_owned());
     });
+    let (rendered_sender, rendered_receiver) = mpsc::sync_channel::<String>(2);
+    let rendered_listener = app.listen_any("codemcp:native-overlay:rendered", move |event| {
+        let _ = rendered_sender.try_send(event.payload().to_owned());
+    });
     let frame: overlay::bridge::Frame = serde_json::from_value(serde_json::json!({
         "session": "smoke-react",
         "revision": 14,
@@ -780,6 +831,19 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
         return Err("overlay WebView invoked shell-only present command".into());
     }
     overlay::bridge::desktop_overlay_host_present(app.clone(), shell.clone(), frame)?;
+    let ack = rendered_receiver
+        .recv_timeout(Duration::from_secs(4))
+        .map_err(|_| "React portal never confirmed its visible native presentation")?;
+    let ack: serde_json::Value = serde_json::from_str(&ack).map_err(|e| e.to_string())?;
+    if ack["session"] != "smoke-react"
+        || ack["revision"] != 14
+        || ack["surfaceIds"][0] != "confirmation"
+    {
+        return Err(format!(
+            "incorrect React native render acknowledgment: {ack}"
+        ));
+    }
+    app.unlisten(rendered_listener);
     let deadline = Instant::now() + Duration::from_secs(8);
     let (rendered, theme) = loop {
         let visible = eval_browser(
@@ -1059,9 +1123,19 @@ fn main() {
     };
 
     let _ = std::fs::remove_file(result_path());
+    // The native smoke executable must never share WebView2 user-data
+    // directories with the live signed-in Desktop. Isolate per process so a
+    // still-closing WebView2 subprocess from a previous run cannot collide
+    // with either the production overlay or a subsequent smoke run.
+    let mut context = tauri::generate_context!();
+    context.config_mut().identifier = format!(
+        "com.mewisme.codemcp.native-overlay-smoke-{}",
+        std::process::id()
+    );
     let run = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             overlay::bridge::desktop_overlay_host_ready,
+            overlay::bridge::desktop_overlay_host_rendered,
             overlay::bridge::desktop_overlay_host_present,
             overlay::bridge::desktop_overlay_host_action,
             overlay::bridge::desktop_overlay_host_regions,
@@ -1102,7 +1176,7 @@ fn main() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!());
+        .run(context);
 
     if let Err(error) = run {
         let _ = std::fs::write(

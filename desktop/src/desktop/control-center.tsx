@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type CSSProperties,
@@ -119,6 +120,7 @@ import { DesktopNativeOverlayProvider } from "./native-overlay-provider"
 import { useDesktopRuntimeShell, type DesktopShellPhase } from "./runtime-shell"
 import type { DesktopSetupClient } from "./setup/client"
 import { DesktopTitlebar } from "./titlebar"
+import { setDesktopSurfaceRouteActive } from "./native"
 
 // Operator screens are substantial and are not required to paint Home. Keep
 // their own async bundles so startup only loads the active Desktop area.
@@ -337,6 +339,11 @@ function DesktopControlCenterShell({
     : location.pathname.startsWith("/activity/events/")
       ? "/activity"
       : location.pathname
+  useLayoutEffect(() => {
+    // Native children sit above all React routes. The shell route is the
+    // authority even when a former presenter has a pending show/reconcile.
+    void setDesktopSurfaceRouteActive(activePath === "/openai").catch(() => {})
+  }, [activePath])
   const current = useMemo(
     () =>
       navigation.find((item) => item.path === activePath) ??

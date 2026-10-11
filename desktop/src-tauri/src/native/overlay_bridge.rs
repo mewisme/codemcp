@@ -267,6 +267,56 @@ pub fn desktop_overlay_host_present(
     Ok(())
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Rendered {
+    session: String,
+    revision: u64,
+    surface_ids: Vec<String>,
+}
+
+/// Called only by the bundled overlay React renderer once the actual Radix
+/// portals exist and the owned native window is visible in the compositor.
+/// Evaluating JavaScript alone does NOT mean the user can review a request.
+#[tauri::command(rename_all = "camelCase")]
+pub fn desktop_overlay_host_rendered(
+    app: AppHandle,
+    webview: Webview,
+    session: String,
+    revision: u64,
+    surface_ids: Vec<String>,
+) -> Result<(), String> {
+    overlay_only(&webview)?;
+    if !input::native_visible(&app)? {
+        return Err("native overlay is not visible".into());
+    }
+    let guard = current_frame()
+        .lock()
+        .map_err(|_| "overlay frame lock poisoned")?;
+    let frame = guard.as_ref().ok_or("no active native overlay")?;
+    if frame.session != session
+        || frame.revision != revision
+        || frame.surfaces.len() != surface_ids.len()
+        || !frame
+            .surfaces
+            .iter()
+            .map(|surface| surface.id.as_str())
+            .eq(surface_ids.iter().map(String::as_str))
+    {
+        return Err("stale native overlay presentation confirmation".into());
+    }
+    app.emit_to(
+        "shell",
+        "codemcp:native-overlay:rendered",
+        Rendered {
+            session,
+            revision,
+            surface_ids,
+        },
+    )
+    .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub fn desktop_overlay_host_regions(
     app: AppHandle,

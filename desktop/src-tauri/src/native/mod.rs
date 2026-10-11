@@ -205,6 +205,24 @@ pub async fn desktop_surface_set_visible(
         .map_err(|error| error.message)
 }
 
+/// Only the trusted Desktop shell may choose whether native managed browser
+/// rectangles can appear above the current route. This gate survives stale
+/// child visibility IPC calls and never navigates or closes a WebView.
+#[tauri::command(rename_all = "snake_case")]
+pub fn desktop_surface_set_route_active(
+    state: State<'_, NativeState>,
+    webview: tauri::Webview,
+    active: bool,
+) -> Result<(), String> {
+    if webview.label() != SHELL_WEBVIEW_LABEL {
+        return Err("native surface routing requires the Desktop shell".into());
+    }
+    state
+        .surface_host()
+        .set_local_route_active(active)
+        .map_err(|error| error.message)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn desktop_surface_set_color_scheme(
     state: State<'_, NativeState>,

@@ -119,6 +119,14 @@ describe("native approval migration", () => {
     const serialized = JSON.stringify(frame)
     expect(serialized).not.toContain("do-not-transfer")
     expect(serialized).not.toContain("sensitive-argument")
+    await act(async () => {
+      mocks.listeners.get(NATIVE_OVERLAY_EVENTS.rendered)?.({
+        payload: {
+          session: frame.session, revision: frame.revision,
+          surfaceIds: frame.surfaces.map((surface) => surface.id),
+        },
+      })
+    })
     await waitFor(() => {
       expect(screen.queryByRole("tab", { name: "Request" })).not.toBeInTheDocument()
     })
@@ -202,5 +210,44 @@ describe("native approval migration", () => {
     expect(await screen.findByText("Confirm settings update")).toBeInTheDocument()
     expect(screen.getByText(/do-not-transfer/)).toBeInTheDocument()
     expect(mocks.invoke).not.toHaveBeenCalledWith("desktop_overlay_host_prepare")
+  })
+
+  it("still detects approvals during a connected-but-unbound runtime session", async () => {
+    render(<Harness runId="" />)
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith(
+      "target_a", { generation: 5, runId: undefined }
+    ))
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("desktop_overlay_host_prepare")
+    )
+    await act(async () => {
+      mocks.listeners.get(NATIVE_OVERLAY_EVENTS.ready)?.({ payload: null })
+    })
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("desktop_overlay_host_present", expect.anything())
+    )
+    const frame = latestFrame()
+    expect(frame.surfaces[0]?.options?.find((option) => option.id === "approve")?.disabled).toBe(true)
+    expect(frame.surfaces[0]?.options?.find((option) => option.id === "deny")?.disabled).toBe(true)
+    expect(frame.surfaces[0]?.options?.find((option) => option.id === "review")?.disabled).toBeUndefined()
+    expect(mocks.resolve).not.toHaveBeenCalled()
+  })
+
+  it("recovers the full approval review when eval succeeds but the native dialog never renders", async () => {
+    render(<Harness />)
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("desktop_overlay_host_prepare")
+    )
+    await act(async () => {
+      mocks.listeners.get(NATIVE_OVERLAY_EVENTS.ready)?.({ payload: null })
+    })
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("desktop_overlay_host_present", expect.anything())
+    )
+    // No renderer ACK: presenting to the native host alone cannot hide the
+    // trusted shell's actual approval or its complete review arguments.
+    expect(await screen.findByText("Confirm settings update", {}, { timeout: 2500 })).toBeInTheDocument()
+    expect(screen.getByText(/do-not-transfer/)).toBeInTheDocument()
+    expect(mocks.invoke).toHaveBeenCalledWith("desktop_overlay_host_dismiss")
   })
 })

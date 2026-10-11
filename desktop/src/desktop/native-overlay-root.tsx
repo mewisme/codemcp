@@ -28,6 +28,7 @@ import type {
 declare global {
   interface Window {
     __codemcpOverlayReceive?: (frame: NativeOverlayFrame) => void
+    __codemcpOverlaySignalReady?: () => void
   }
 }
 
@@ -317,6 +318,45 @@ export function NativeOverlayPresentation({
     }
   }, [frame.session, frame.revision, frame.surfaces])
 
+  useEffect(() => {
+    // Webview.eval acknowledges only queuing JavaScript, not painting a
+    // Radix portal. Confirm the actual native dialog has mounted before
+    // suppressing the trusted React shell's approval fallback.
+    let disposed = false
+    let attempt = 0
+    let frameId = 0
+    const verify = () => {
+      if (disposed) return
+      const elements = document.querySelectorAll<HTMLElement>("[data-native-overlay-hit]")
+      const rendered = elements.length >= frame.surfaces.length &&
+        Array.from(elements).every((element) => {
+          const bounds = element.getBoundingClientRect()
+          return bounds.width > 0 && bounds.height > 0
+        })
+      if (rendered) {
+        void invoke("desktop_overlay_host_rendered", {
+          session: frame.session,
+          revision: frame.revision,
+          surfaceIds: frame.surfaces.map((surface) => surface.id),
+        }).catch(() => {
+          // JS may commit one frame before Win32 finishes showing the owned
+          // popup. Retry the bounded acknowledgment, never declare success
+          // based on eval() alone.
+          if (!disposed && ++attempt < 60) {
+            frameId = window.requestAnimationFrame(verify)
+          }
+        })
+      } else if (++attempt < 60) {
+        frameId = window.requestAnimationFrame(verify)
+      }
+    }
+    frameId = window.requestAnimationFrame(verify)
+    return () => {
+      disposed = true
+      window.cancelAnimationFrame(frameId)
+    }
+  }, [frame.session, frame.revision, frame.surfaces])
+
   // Dialog/command stacks remain controlled by the shell registry. For menus
   // and popovers, the most recently registered surface is painted last.
   return (
@@ -347,6 +387,9 @@ export function NativeOverlayRoot() {
 
   useEffect(() => {
     let mounted = true
+    window.__codemcpOverlaySignalReady = () => {
+      if (mounted) void invoke("desktop_overlay_host_ready").catch(() => {})
+    }
     window.__codemcpOverlayReceive = (incoming) => {
       if (!mounted) return
       setFrame((previous) =>
@@ -354,10 +397,11 @@ export function NativeOverlayRoot() {
           ? incoming : previous
       )
     }
-    void invoke("desktop_overlay_host_ready").catch(() => {})
+    window.__codemcpOverlaySignalReady()
     return () => {
       mounted = false
       delete window.__codemcpOverlayReceive
+      delete window.__codemcpOverlaySignalReady
     }
   }, [])
 

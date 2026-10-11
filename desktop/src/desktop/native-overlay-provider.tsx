@@ -19,6 +19,7 @@ import {
   NativeOverlayRegistry,
   type NativeOverlayAction,
   type NativeOverlayActionHandler,
+  type NativeOverlayRendered,
   type NativeOverlaySurface,
   type NativeOverlayTheme,
 } from "./native-overlay-model"
@@ -62,6 +63,8 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
   const [failed, setFailed] = useState(false)
   const [listenersReady, setListenersReady] = useState(false)
   const ready = useRef(false)
+  const pendingRender = useRef<NativeOverlayRendered | null>(null)
+  const renderTimeout = useRef<number | null>(null)
   const mounted = useRef(true)
   const jobs = useRef<Promise<void>>(Promise.resolve())
   useEffect(() => {
@@ -98,6 +101,11 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
       // Keep failure cleanup inside the serialized queue: a detached dismiss
       // could otherwise hide a newer successfully published approval.
       await invoke("desktop_overlay_host_dismiss").catch(() => {})
+      pendingRender.current = null
+      if (renderTimeout.current !== null) {
+        window.clearTimeout(renderTimeout.current)
+        renderTimeout.current = null
+      }
       if (mounted.current) {
         setAvailable(false)
         setPresentedIds([])
@@ -112,17 +120,44 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
       if (!ready.current || !mounted.current) return
       const snapshot = registryRef.current.snapshot(themeRef.current)
       if (snapshot.surfaces.length === 0) {
+        pendingRender.current = null
+        if (renderTimeout.current !== null) {
+          window.clearTimeout(renderTimeout.current)
+          renderTimeout.current = null
+        }
         await invoke("desktop_overlay_host_dismiss")
         if (mounted.current) {
           setPresentedIds([])
           setAvailable(false)
         }
       } else {
+        const candidate: NativeOverlayRendered = {
+          session: snapshot.session,
+          revision: snapshot.revision,
+          surfaceIds: snapshot.surfaces.map((surface) => surface.id),
+        }
+        pendingRender.current = candidate
         await invoke("desktop_overlay_host_present", { frame: snapshot })
-        if (mounted.current && snapshot.revision === registryRef.current.revision) {
-          setPresentedIds(snapshot.surfaces.map((surface) => surface.id))
-          setAvailable(true)
-          setFailed(false)
+        if (renderTimeout.current !== null) {
+          window.clearTimeout(renderTimeout.current)
+          renderTimeout.current = null
+        }
+        // Missing renderer ACK must never suppress the shell approval dialog.
+        // The native host can accept eval() while its window is still hidden.
+        if (pendingRender.current === candidate) {
+          renderTimeout.current = window.setTimeout(() => {
+            if (pendingRender.current !== candidate || !mounted.current) return
+            sequence(async () => {
+              if (pendingRender.current !== candidate) return
+              pendingRender.current = null
+              await invoke("desktop_overlay_host_dismiss")
+              if (mounted.current) {
+                setPresentedIds([])
+                setAvailable(false)
+                setFailed(true)
+              }
+            })
+          }, 850)
         }
       }
     })
@@ -140,6 +175,29 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
       })
       if (disposed) { stopReady(); return }
       off.push(stopReady)
+      const stopRendered = await listen<NativeOverlayRendered>(
+        NATIVE_OVERLAY_EVENTS.rendered,
+        ({ payload }) => {
+          if (disposed) return
+          const candidate = pendingRender.current
+          if (!candidate ||
+              payload.session !== candidate.session ||
+              payload.revision !== candidate.revision ||
+              payload.revision !== registryRef.current.revision ||
+              payload.surfaceIds.length !== candidate.surfaceIds.length ||
+              !payload.surfaceIds.every((id, index) => id === candidate.surfaceIds[index])) return
+          pendingRender.current = null
+          if (renderTimeout.current !== null) {
+            window.clearTimeout(renderTimeout.current)
+            renderTimeout.current = null
+          }
+          setPresentedIds(candidate.surfaceIds)
+          setAvailable(true)
+          setFailed(false)
+        }
+      )
+      if (disposed) { stopRendered(); return }
+      off.push(stopRendered)
       const stopAction = await listen<NativeOverlayAction>(
         NATIVE_OVERLAY_EVENTS.action,
         (event) => {
@@ -158,6 +216,11 @@ export function DesktopNativeOverlayProvider({ children }: { children: ReactNode
       disposed = true
       mounted.current = false
       ready.current = false
+      pendingRender.current = null
+      if (renderTimeout.current !== null) {
+        window.clearTimeout(renderTimeout.current)
+        renderTimeout.current = null
+      }
       setListenersReady(false)
       setPresentedIds([])
       off.forEach((stop) => stop())

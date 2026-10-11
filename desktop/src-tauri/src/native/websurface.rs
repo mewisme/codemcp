@@ -121,6 +121,7 @@ fn parked_surface_bounds() -> SurfaceBounds {
 #[derive(Debug, Default)]
 struct SurfacePresentation {
     bounds: Option<SurfaceBounds>,
+    requested: bool,
     presented: bool,
 }
 
@@ -133,6 +134,7 @@ impl SurfacePresentation {
     }
 
     fn transition(&mut self, presented: bool) -> SurfaceBounds {
+        self.requested = presented;
         self.presented = presented;
         if presented {
             self.bounds.unwrap_or_else(parked_surface_bounds)
@@ -140,6 +142,13 @@ impl SurfacePresentation {
             parked_surface_bounds()
         }
     }
+}
+
+#[cfg(target_os = "windows")]
+#[derive(Debug, Default)]
+struct PresentationState {
+    route_active: bool,
+    surfaces: HashMap<String, SurfacePresentation>,
 }
 
 pub trait NativeWebSurfaceAdapter: Send + Sync {
@@ -155,6 +164,11 @@ pub trait NativeWebSurfaceAdapter: Send + Sync {
         Ok(false)
     }
     fn set_visible(&self, label: &str, visible: bool) -> SurfaceResult<()>;
+    /// The shell route, not an asynchronous child WebView callback, decides
+    /// whether any managed browser may be physically presented onscreen.
+    fn set_route_active(&self, _active: bool) -> SurfaceResult<()> {
+        Ok(())
+    }
     fn focus(&self, label: &str) -> SurfaceResult<()>;
     fn navigate(&self, label: &str, url: Url) -> SurfaceResult<()>;
     fn current_url(&self, _label: &str) -> SurfaceResult<Url> {
@@ -180,7 +194,7 @@ pub struct TauriChildWebviewAdapter {
     #[cfg(target_os = "windows")]
     profile_root: PathBuf,
     #[cfg(target_os = "windows")]
-    presentations: Arc<Mutex<HashMap<String, SurfacePresentation>>>,
+    presentations: Arc<Mutex<PresentationState>>,
 }
 
 impl TauriChildWebviewAdapter {
@@ -195,7 +209,7 @@ impl TauriChildWebviewAdapter {
             #[cfg(target_os = "windows")]
             profile_root,
             #[cfg(target_os = "windows")]
-            presentations: Arc::new(Mutex::new(HashMap::new())),
+            presentations: Arc::new(Mutex::new(PresentationState::default())),
         }
     }
 
@@ -441,7 +455,9 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
             }
             match self.presentations.lock() {
                 Ok(mut presentations) => {
-                    presentations.insert(label.to_owned(), SurfacePresentation::default());
+                    presentations
+                        .surfaces
+                        .insert(label.to_owned(), SurfacePresentation::default());
                 }
                 Err(_) => {
                     let _ = webview.close();
@@ -469,6 +485,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
         self.presentations
             .lock()
             .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?
+            .surfaces
             .remove(label);
         Ok(())
     }
@@ -486,7 +503,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                 .presentations
                 .lock()
                 .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
-            if let Some(presentation) = presentations.get_mut(label) {
+            if let Some(presentation) = presentations.surfaces.get_mut(label) {
                 if presentation.update_bounds(bounds).is_none() {
                     return Ok(());
                 }
@@ -518,7 +535,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                 .presentations
                 .lock()
                 .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
-            let presentation = presentations.get_mut(label).ok_or_else(|| {
+            let presentation = presentations.surfaces.get_mut(label).ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::NotFound,
                     "native WebSurface placement record is missing",
@@ -570,10 +587,12 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                 .presentations
                 .lock()
                 .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
-            if let Some(presentation) = presentations.get_mut(label) {
+            let active = presentations.route_active;
+            if let Some(presentation) = presentations.surfaces.get_mut(label) {
                 // Hiding the controller would allow background page throttling.
                 // Use offscreen placement instead of changing browser liveness.
-                let bounds = presentation.transition(visible);
+                let bounds = presentation.transition(visible && active);
+                presentation.requested = visible;
                 webview.set_bounds(surface_rect(bounds))?;
                 webview.show()?;
                 return Ok(());
@@ -593,6 +612,37 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
             }
             Ok(())
         }
+    }
+
+    fn set_route_active(&self, active: bool) -> SurfaceResult<()> {
+        #[cfg(target_os = "windows")]
+        {
+            let mut state = self
+                .presentations
+                .lock()
+                .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
+            // Serialize route changes with both set_visible and set_bounds.
+            // Even a late set_visible(true) from an unmounted React presenter
+            // remains parked while the current shell route is not OpenAI.
+            state.route_active = active;
+            for (label, presentation) in state.surfaces.iter_mut() {
+                let target = presentation.requested && active;
+                if presentation.presented == target && target {
+                    continue;
+                }
+                let bounds = if target {
+                    presentation.bounds.unwrap_or_else(parked_surface_bounds)
+                } else {
+                    parked_surface_bounds()
+                };
+                let webview = self.webview(label)?;
+                webview.set_bounds(surface_rect(bounds))?;
+                presentation.presented = target;
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = active;
+        Ok(())
     }
 
     fn focus(&self, label: &str) -> SurfaceResult<()> {
@@ -912,6 +962,11 @@ impl std::fmt::Debug for DesktopSurfaceHost {
 }
 
 impl DesktopSurfaceHost {
+    pub fn set_local_route_active(&self, active: bool) -> Result<(), ProtocolError> {
+        self.adapter
+            .set_route_active(active)
+            .map_err(|error| native_callback_error("set Desktop WebSurface route", error, true))
+    }
     pub fn new(
         adapter: Arc<dyn NativeWebSurfaceAdapter>,
         profile_id: String,

@@ -66,8 +66,15 @@ export interface NativeOverlayAction {
 
 export const NATIVE_OVERLAY_EVENTS = {
   ready: "codemcp:native-overlay:ready",
+  rendered: "codemcp:native-overlay:rendered",
   action: "codemcp:native-overlay:action",
 } as const
+
+export interface NativeOverlayRendered {
+  session: string
+  revision: number
+  surfaceIds: string[]
+}
 
 const TOKEN = /^[\w.-]{1,96}$/
 const MAX_SURFACES = 12

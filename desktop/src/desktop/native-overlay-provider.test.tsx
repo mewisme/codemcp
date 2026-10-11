@@ -97,6 +97,16 @@ describe("native overlay shell provider", () => {
     const snapshot = (calls[calls.length - 1]![1] as {
       frame: { session: string; revision: number }
     }).frame
+    // Tauri eval() resolving does not prove the Radix portal was rendered.
+    expect(screen.getByTestId("overlay-available").textContent).toBe("pending")
+    await act(async () => {
+      mocks.listeners.get(NATIVE_OVERLAY_EVENTS.rendered)?.({
+        payload: {
+          session: snapshot.session, revision: snapshot.revision,
+          surfaceIds: ["sample"],
+        },
+      })
+    })
     expect(screen.getByTestId("overlay-available").textContent).toBe("available")
     await act(async () => {
       mocks.listeners.get(NATIVE_OVERLAY_EVENTS.action)?.({

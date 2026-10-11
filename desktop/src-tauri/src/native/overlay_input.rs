@@ -124,6 +124,7 @@ mod windows {
         fn IsWindow(hwnd: Hwnd) -> i32;
         fn SetForegroundWindow(hwnd: Hwnd) -> i32;
         fn ShowWindow(hwnd: Hwnd, command: i32) -> i32;
+        fn IsWindowVisible(hwnd: Hwnd) -> i32;
         fn GetWindowThreadProcessId(hwnd: Hwnd, process_id: *mut u32) -> u32;
         fn GetGUIThreadInfo(thread_id: u32, info: *mut GuiThreadInfo) -> i32;
         fn SetFocus(hwnd: Hwnd) -> Hwnd;
@@ -429,6 +430,24 @@ mod windows {
             }
         }
         Ok(())
+    }
+
+    pub fn native_visible<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
+        let overlay = app
+            .get_window(super::super::OVERLAY_WINDOW)
+            .ok_or("native overlay has not been prepared")?;
+        let hwnd = overlay.hwnd().map_err(|e| e.to_string())?.0;
+        Ok(unsafe { IsWindowVisible(hwnd) != 0 })
+    }
+}
+
+pub fn native_visible<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
+    #[cfg(windows)]
+    return windows::native_visible(app);
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Ok(false)
     }
 }
 

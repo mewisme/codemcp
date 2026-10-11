@@ -70,7 +70,10 @@ export function DesktopApprovalAttention({
     setBusy("")
     setError("")
     onOpenChange(false)
-    if (!connected || !targetId || !runId) return
+    // A connected target may briefly lack a bound run_id during reconnect.
+    // Listing is read-only and still fenced by target/generation; do not
+    // silently drop pending approvals while the session binding catches up.
+    if (!connected || !targetId) return
     let disposed = false
     let busy = false
     const poll = async () => {
@@ -79,7 +82,7 @@ export function DesktopApprovalAttention({
       try {
         const result = await listOperatorRequests(targetId, {
           generation,
-          runId,
+          runId: runId || undefined,
         })
         if (disposed) return
         const next = result.filter((request) => request.status === "pending")
@@ -177,20 +180,22 @@ export function DesktopApprovalAttention({
         workspace: (current.workspace_id || "Workspace").slice(0, 180),
         source: current.source?.slice(0, 160),
         expiresAt: noDeadline ? undefined : current.expires_at?.slice(0, 80),
-        error: error
-          ? "The runtime rejected this decision. Open Approvals for details."
-          : undefined,
+        error: !runId
+          ? "Runtime session binding is pending. Review details in Approvals."
+          : error
+            ? "The runtime rejected this decision. Open Approvals for details."
+            : undefined,
       },
       options: [
         { id: "review", label: "Review full details" },
-        { id: "deny", label: busy === "deny" ? "Denying..." : "Deny", disabled: Boolean(busy) || expiryPassed },
-        { id: "approve", label: busy === "approve" ? "Approving..." : "Approve", disabled: Boolean(busy) || expiryPassed },
+        { id: "deny", label: busy === "deny" ? "Denying..." : "Deny", disabled: Boolean(busy) || expiryPassed || !runId },
+        { id: "approve", label: busy === "approve" ? "Approving..." : "Approve", disabled: Boolean(busy) || expiryPassed || !runId },
       ],
     }
   }, [
     open, currentId, current?.target_tool,
     current?.workspace_id, current?.source, current?.expires_at,
-    busy, error, noDeadline, expiryPassed, nativeRequestSurfaceId,
+    busy, error, noDeadline, expiryPassed, nativeRequestSurfaceId, runId,
   ])
   const nativePresented = useNativeOverlaySurface(nativeSurface, (action) => {
     if (action === "dismiss") dismiss()
@@ -225,13 +230,13 @@ export function DesktopApprovalAttention({
         <>
           <Button
             variant="outline"
-            disabled={Boolean(busy) || (!noDeadline && remaining <= 0)}
+            disabled={Boolean(busy) || !runId || (!noDeadline && remaining <= 0)}
             onClick={() => void resolve("deny")}
           >
             {busy === "deny" ? "Denying..." : "Deny"}
           </Button>
           <Button
-            disabled={Boolean(busy) || (!noDeadline && remaining <= 0)}
+            disabled={Boolean(busy) || !runId || (!noDeadline && remaining <= 0)}
             onClick={() => void resolve("approve")}
           >
             <ShieldCheck /> {busy === "approve" ? "Approving..." : "Approve"}
@@ -258,6 +263,12 @@ export function DesktopApprovalAttention({
       <p className="mt-2 text-xs break-all text-muted-foreground">
         {current.target_tool} · {current.workspace_id}
       </p>
+      {!runId ? (
+        <p role="status" className="mt-3 text-sm text-muted-foreground">
+          Runtime session binding is pending. Review the request in Approvals;
+          decisions become available when the session reconnects.
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className="mt-3 text-sm text-destructive">
           {error}

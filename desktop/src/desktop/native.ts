@@ -313,6 +313,17 @@ export function setDesktopSurfaceVisible(surfaceId: string, visible: boolean) {
   })
 }
 
+// Serialize route-gate IPC across rapid navigation; on a non-OpenAI route
+// late set_visible(true) must never put the native child over the shell.
+let pendingDesktopSurfaceRoute: Promise<void> = Promise.resolve()
+export function setDesktopSurfaceRouteActive(active: boolean): Promise<void> {
+  const task = pendingDesktopSurfaceRoute.catch(() => {}).then(() =>
+    invoke<void>("desktop_surface_set_route_active", { active })
+  )
+  pendingDesktopSurfaceRoute = task
+  return task
+}
+
 export function setDesktopSurfaceAppearance(
   surfaceId: string,
   theme: "light" | "dark",
