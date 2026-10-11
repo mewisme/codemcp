@@ -218,11 +218,18 @@ describe("DesktopApp setup gate", () => {
       "absolute",
       "left-1/2",
       "-translate-x-1/2",
-      "md:inline-flex",
-      "lg:w-40",
-      "2xl:w-56",
-      "lg:justify-start"
+      "flex",
+      "h-8",
+      "w-44",
+      "justify-start"
     )
+    expect(jump).toHaveTextContent("Ctrl K")
+    expect(
+      screen.queryByRole("combobox", { name: "Active runtime target" })
+    ).toBeNull()
+    expect(
+      document.querySelector("[data-desktop-runtime-status]")
+    ).toHaveAttribute("aria-label", expect.stringMatching(/^Runtime status:/))
     await user.click(jump)
     expect(
       await screen.findByPlaceholderText("Search Desktop areas...")
@@ -243,7 +250,39 @@ describe("DesktopApp setup gate", () => {
     ).toBeInTheDocument()
   })
 
-  it("keeps the collapsed sidebar brand and runtime control centered and icon-only", async () => {
+  it("groups quick appearance controls with labeled theme choices and a settings shortcut", async () => {
+    const client = setupClient(true)
+    const user = userEvent.setup()
+    renderDesktop(client)
+    await screen.findByRole("button", { name: "Open active agents" })
+
+    await user.click(
+      screen.getByRole("button", { name: "Customize Desktop appearance" })
+    )
+    const popover = document.querySelector('[data-slot="popover-content"]')
+    expect(popover).toBeInTheDocument()
+    expect(popover).toHaveClass("p-0", "gap-0")
+    expect(screen.getByRole("radiogroup", { name: "Desktop display mode" })).toHaveClass(
+      "grid",
+      "w-full",
+      "grid-cols-2"
+    )
+    expect(screen.getByRole("radiogroup", { name: "Desktop theme" })).toHaveClass(
+      "grid",
+      "w-full",
+      "grid-cols-3"
+    )
+    expect(screen.getByRole("radio", { name: "Light theme" })).toHaveTextContent(
+      "Light"
+    )
+    expect(screen.getByRole("radio", { name: "System theme" })).toHaveTextContent(
+      "System"
+    )
+    await user.click(screen.getByRole("button", { name: "Appearance settings" }))
+    expect(screen.getByRole("tab", { name: "Appearance" })).toBeInTheDocument()
+  })
+
+  it("keeps both shell headers aligned and the collapsed sidebar icon-only", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()
     renderDesktop(client)
@@ -266,6 +305,15 @@ describe("DesktopApp setup gate", () => {
     expect(sidebarTrigger?.parentElement).toBe(
       document.querySelector("[data-slot='sidebar-header']")
     )
+    expect(sidebarTrigger?.parentElement).toHaveClass(
+      "h-14",
+      "shrink-0",
+      "flex-row",
+      "items-center"
+    )
+    expect(document.querySelector("[data-desktop-canvas-header]")).toHaveClass(
+      "h-14"
+    )
     await user.click(headerTrigger as HTMLElement)
     expect(document.querySelector("[data-slot='sidebar']")).toHaveAttribute(
       "data-collapsible",
@@ -284,14 +332,11 @@ describe("DesktopApp setup gate", () => {
     )
     expect(headerTrigger).not.toHaveClass("md:hidden")
     await user.click(headerTrigger as HTMLElement)
-    expect(appButton).toHaveClass(
-      "group-data-[collapsible=icon]:mx-auto",
-      "group-data-[collapsible=icon]:justify-center",
-      "group-data-[collapsible=icon]:size-9!"
+    expect(appButton).toHaveClass("h-10")
+    expect(appButton.closest("[data-slot='sidebar-menu']")).toHaveClass(
+      "group-data-[collapsible=icon]:hidden"
     )
-    expect(appButton.querySelector("img")).toHaveClass(
-      "group-data-[collapsible=icon]:size-8"
-    )
+    expect(appButton.querySelector("img")).toHaveClass("size-9")
     expect(runtimeButton).toHaveClass(
       "group-data-[collapsible=icon]:mx-auto",
       "group-data-[collapsible=icon]:size-9!"

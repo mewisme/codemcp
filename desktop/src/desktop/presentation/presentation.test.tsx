@@ -277,6 +277,7 @@ describe("Desktop presentation preferences", () => {
     expect(blur).toHaveAttribute("aria-valuenow", "0")
     expect(transparency).toHaveAttribute("aria-valuenow", "100")
     expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Default backgrounds" }))
     fireEvent.click(screen.getByRole("radio", { name: "Background 4" }))
     expect(screen.getByRole("radio", { name: "Background 4" })).toBeChecked()
     expect(
@@ -615,6 +616,10 @@ describe("Desktop presentation preferences", () => {
     openAppearanceTab("Wallpaper & surfaces")
     const background = screen.getByLabelText("Screen background")
     expect(background).toHaveAttribute("type", "file")
+    expect(
+      screen.queryByRole("radiogroup", { name: "Default backgrounds" })
+    ).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Default backgrounds" }))
     const presets = screen.getByRole("radiogroup", {
       name: "Default backgrounds",
     })
@@ -660,7 +665,12 @@ describe("Desktop presentation preferences", () => {
       screen.queryByRole("group", { name: "Recent backgrounds" })
     ).toBeNull()
 
+    fireEvent.click(screen.getByRole("button", { name: "Default backgrounds" }))
     fireEvent.click(screen.getByRole("radio", { name: "Background 4" }))
+    expect(
+      screen.queryByRole("group", { name: "Recent backgrounds" })
+    ).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Recents" }))
     expect(
       screen.getByRole("group", { name: "Recent backgrounds" })
     ).toBeInTheDocument()
@@ -684,6 +694,7 @@ describe("Desktop presentation preferences", () => {
     renderFixture()
     expect(screen.getByRole("radio", { name: "Canvas" })).toBeChecked()
     openAppearanceTab("Wallpaper & surfaces")
+    fireEvent.click(screen.getByRole("button", { name: "Recents" }))
     expect(
       screen.getByRole("button", { name: "Use recent Background 4" })
     ).toHaveAttribute("aria-pressed", "true")
@@ -719,9 +730,17 @@ describe("Desktop presentation preferences", () => {
     expect(resolveCanvasRenderer("webgl", "available")).toBe("webgl")
   })
 
-  it("switches Standard / Canvas with the Localmode picker and persists settings locally", async () => {
+  it("keeps Display mode inline with settings controls and persists Standard / Canvas", async () => {
     simulateFullCanvasSupport()
     renderFixture()
+    const displayTrack = document.querySelector("[data-desktop-display-mode]")
+    expect(displayTrack).toHaveAttribute("data-slot", "desktop-control-track")
+    expect(displayTrack).toHaveClass("flex", "items-center", "h-9")
+    expect(displayTrack).toHaveTextContent("Desktop display mode")
+    expect(displayTrack).toContainElement(
+      screen.getByRole("radiogroup", { name: "Desktop display mode" })
+    )
+    expect(displayTrack?.querySelector("[data-slot='field-label']")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("radio", { name: "Canvas" }))
     expect(screen.getByTestId("presentation-status")).toHaveTextContent(
       "canvas:grid:webgl:false"

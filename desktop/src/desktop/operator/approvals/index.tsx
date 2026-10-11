@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { ArrowLeft, RefreshCw, Search, ShieldCheck, X } from "lucide-react"
+import { RefreshCw, Search, ShieldCheck, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -612,7 +612,7 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
           <aside
             aria-label="Approval inspect"
             data-slot="card"
-            className="min-w-0 rounded-xl border bg-card p-4 shadow-sm lg:sticky lg:top-3 lg:max-h-[calc(100dvh-9rem)] lg:self-start lg:overflow-y-auto"
+            className="min-w-0 rounded-xl border bg-card p-4 shadow-sm"
           >
             <div className="mb-4 flex items-start justify-between gap-3 border-b pb-3">
               <div className="min-w-0">
@@ -622,15 +622,13 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
                 </p>
               </div>
               <Button
-                size="sm"
+                size="icon-sm"
                 variant="outline"
                 onClick={() => setDetail(null)}
                 aria-label="Close approval inspect"
+                title="Close approval inspect"
               >
-                <ArrowLeft className="size-4 lg:hidden" />
-                <X className="hidden size-4 lg:block" />
-                <span className="lg:hidden">Back</span>
-                <span className="hidden lg:inline">Close</span>
+                <X className="size-4" />
               </Button>
             </div>
             <ApprovalInspectContent request={detail} />

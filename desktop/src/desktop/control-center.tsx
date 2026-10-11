@@ -10,12 +10,17 @@ import {
 import { cn } from "@/lib/utils"
 import {
   Activity,
+  ArrowUpRight,
   Bot,
   Cable,
   ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleX,
   FolderKanban,
   House,
   Laptop,
+  LoaderCircle,
   Moon,
   Palette,
   RefreshCw,
@@ -38,7 +43,6 @@ import {
 } from "react-router-dom"
 
 import { useTheme } from "@/components/layout/theme-provider"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Command,
@@ -57,13 +61,6 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import {
   Sidebar,
@@ -113,7 +110,10 @@ import {
   DesktopPresentationProvider,
   useDesktopPresentation,
 } from "./presentation/state"
-import { useNativeOverlayFallback, useNativeOverlaySurface } from "./native-overlay-provider"
+import {
+  useNativeOverlayFallback,
+  useNativeOverlaySurface,
+} from "./native-overlay-provider"
 import type { NativeOverlaySurface } from "./native-overlay-model"
 import { DesktopNativeOverlayProvider } from "./native-overlay-provider"
 import { useDesktopRuntimeShell, type DesktopShellPhase } from "./runtime-shell"
@@ -365,20 +365,26 @@ function DesktopControlCenterShell({
               id: `route-${index}`,
               label: item.label,
               shortcut: item.shortcut,
-              description: item.path === activePath ? "Current area" : undefined,
+              description:
+                item.path === activePath ? "Current area" : undefined,
             })),
           }
         : null,
     [commandOpen, activePath]
   )
-  const nativeCommandPresented = useNativeOverlaySurface(commandSurface, (action) => {
-    if (action === "dismiss") {
-      setCommandOpen(false)
-      return
+  const nativeCommandPresented = useNativeOverlaySurface(
+    commandSurface,
+    (action) => {
+      if (action === "dismiss") {
+        setCommandOpen(false)
+        return
+      }
+      const selected = navigation.find(
+        (_, index) => action === `route-${index}`
+      )
+      if (selected) go(selected.path)
     }
-    const selected = navigation.find((_, index) => action === `route-${index}`)
-    if (selected) go(selected.path)
-  })
+  )
   const commandFallbackVisible = useNativeOverlayFallback(
     commandSurface?.id ?? null,
     nativeCommandPresented
@@ -427,18 +433,18 @@ function DesktopControlCenterShell({
           )}
           aria-label="CodeMCP Desktop navigation"
         >
-          <SidebarHeader className="border-b border-sidebar-border px-3 pt-5 pb-4 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-2">
-            <SidebarMenu>
+          <SidebarHeader className="h-14 shrink-0 flex-row items-center border-b border-sidebar-border px-3 py-0 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2">
+            <SidebarMenu className="group-data-[collapsible=icon]:hidden">
               <SidebarMenuItem>
                 <SidebarMenuButton
                   size="lg"
                   tooltip="CodeMCP Desktop"
                   aria-label="CodeMCP Desktop"
                   onClick={() => go("/home")}
-                  className="h-12 rounded-lg px-1 group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-9! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0!"
+                  className="h-10 rounded-lg px-1"
                 >
-                  <DesktopAppIcon className="size-10 shrink-0 rounded-xl border border-sidebar-border bg-sidebar-accent object-contain p-1 group-data-[collapsible=icon]:size-8" />
-                  <span className="grid min-w-0 flex-1 gap-0.5 text-left leading-tight group-data-[collapsible=icon]:hidden">
+                  <DesktopAppIcon className="size-9 shrink-0 rounded-xl border border-sidebar-border bg-sidebar-accent object-contain p-1" />
+                  <span className="grid min-w-0 flex-1 gap-0.5 text-left leading-tight">
                     <span className="truncate text-sm font-semibold tracking-tight">
                       CodeMCP
                     </span>
@@ -518,10 +524,8 @@ function DesktopControlCenterShell({
           <DesktopHeader
             sidebarOpen={layout.sidebarOpen}
             phase={runtime.phase}
-            targets={runtime.targets}
-            selectedTargetId={runtime.selectedTargetId}
-            onSelectTarget={(targetId) => void runtime.selectTarget(targetId)}
             onRefresh={() => void runtime.refresh()}
+            onOpenRuntime={() => go("/runtime")}
             onOpenCommand={() => setCommandOpen(true)}
             presentationOpen={presentationOpen}
             onPresentationOpenChange={setPresentationOpen}
@@ -844,10 +848,8 @@ function NavigationGroup({
 function DesktopHeader({
   sidebarOpen,
   phase,
-  targets,
-  selectedTargetId,
-  onSelectTarget,
   onRefresh,
+  onOpenRuntime,
   onOpenCommand,
   presentationOpen,
   onPresentationOpenChange,
@@ -855,10 +857,8 @@ function DesktopHeader({
 }: {
   sidebarOpen: boolean
   phase: DesktopShellPhase
-  targets: Array<{ target_id: string; name: string; distribution?: string }>
-  selectedTargetId: string
-  onSelectTarget: (targetId: string) => void
   onRefresh: () => void
+  onOpenRuntime: () => void
   onOpenCommand: () => void
   presentationOpen: boolean
   onPresentationOpenChange: (open: boolean) => void
@@ -885,50 +885,33 @@ function DesktopHeader({
         variant="outline"
         size="sm"
         aria-label="Jump to"
-        className="pointer-events-auto absolute left-1/2 hidden -translate-x-1/2 md:inline-flex md:size-7 md:p-0 lg:h-8 lg:w-40 lg:justify-start lg:gap-2 lg:rounded-md lg:bg-background/80 lg:px-3 lg:text-muted-foreground lg:shadow-xs lg:hover:text-foreground 2xl:w-56"
+        className="pointer-events-auto absolute left-1/2 flex h-8 w-44 -translate-x-1/2 items-center justify-start gap-2 rounded-md bg-background/80 px-3 text-muted-foreground shadow-xs hover:text-foreground"
         onClick={onOpenCommand}
       >
         <Search data-icon="inline-start" />
-        <span className="hidden lg:inline">Jump to</span>
-        <Kbd className="ml-auto hidden lg:inline-flex">Ctrl K</Kbd>
+        <span>Jump to</span>
+        <Kbd className="ml-auto">Ctrl K</Kbd>
       </Button>
 
-      <div className="ml-auto flex min-w-0 items-center gap-2">
-        <Badge
-          variant={phase === "degraded" ? "destructive" : "outline"}
-          className="hidden 2xl:inline-flex"
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        <Button
+          data-desktop-runtime-status
+          variant="outline"
+          size="sm"
+          className={cn("h-8 gap-1.5 rounded-full px-2.5", phaseTone(phase))}
+          aria-label={`Runtime status: ${phaseLabel(phase)}`}
+          title={`View runtime details · ${phaseLabel(phase)}`}
+          onClick={onOpenRuntime}
         >
-          {phaseLabel(phase)}
-        </Badge>
-
-        <Select
-          value={selectedTargetId}
-          disabled={
-            !targets.length || phase === "discovering" || phase === "connecting"
-          }
-          onValueChange={onSelectTarget}
-        >
-          <SelectTrigger
-            className="w-[8rem] lg:w-[12rem] xl:w-[14rem]"
-            aria-label="Active runtime target"
-          >
-            <SelectValue placeholder="Runtime target" />
-          </SelectTrigger>
-          <SelectContent>
-            {targets.map((target) => (
-              <SelectItem key={target.target_id} value={target.target_id}>
-                {target.distribution
-                  ? target.name + " · " + target.distribution
-                  : target.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          <ConnectionStatusIcon phase={phase} />
+          <span>{phaseLabel(phase)}</span>
+        </Button>
 
         <Button
           size="icon-sm"
           variant="ghost"
           aria-label="Refresh runtime targets"
+          title="Refresh runtime targets"
           onClick={onRefresh}
         >
           <RefreshCw />
@@ -953,21 +936,47 @@ function DesktopHeader({
               <Palette />
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)]">
-            <div className="mb-4 flex flex-col gap-1">
-              <p className="text-sm font-semibold">Display & rendering</p>
-              <p className="text-xs text-muted-foreground">
-                Choose how the Desktop is presented.
-              </p>
+          <PopoverContent
+            align="end"
+            sideOffset={8}
+            className="w-[21rem] max-w-[calc(100vw-1.5rem)] gap-0 overflow-hidden p-0"
+          >
+            <div className="flex items-center gap-3 border-b px-4 py-3">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+                <Palette className="size-4 text-muted-foreground" />
+              </div>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <p className="text-sm font-semibold">Appearance</p>
+                <p className="text-xs text-muted-foreground">
+                  Display, effects, and theme
+                </p>
+              </div>
             </div>
-            <DesktopPresentationControls
-              compact
-              onOpenAppearance={onOpenAppearance}
-            />
+            <div className="flex flex-col gap-3 px-4 py-3">
+              <DesktopPresentationControls compact />
+              <Separator />
+              <div className="flex flex-col gap-2">
+                <p className="text-sm font-medium">Theme</p>
+                <DesktopThemeToggle />
+              </div>
+            </div>
+            <div className="border-t bg-muted/25 px-2 py-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-9 w-full justify-between px-2.5"
+                onClick={onOpenAppearance}
+              >
+                <span className="flex items-center gap-2">
+                  <Settings2 data-icon="inline-start" />
+                  Appearance settings
+                </span>
+                <ArrowUpRight data-icon="inline-end" />
+              </Button>
+            </div>
           </PopoverContent>
         </Popover>
-
-        <DesktopThemeToggle />
       </div>
     </header>
   )
@@ -988,16 +997,19 @@ function DesktopThemeToggle() {
       size="sm"
       spacing={0}
       aria-label="Desktop theme"
-      className="hidden xl:flex"
+      className="grid w-full grid-cols-3"
     >
-      <ToggleGroupItem value="light" aria-label="Light theme">
-        <Sun />
+      <ToggleGroupItem value="light" aria-label="Light theme" className="w-full min-w-0">
+        <Sun data-icon="inline-start" />
+        Light
       </ToggleGroupItem>
-      <ToggleGroupItem value="dark" aria-label="Dark theme">
-        <Moon />
+      <ToggleGroupItem value="dark" aria-label="Dark theme" className="w-full min-w-0">
+        <Moon data-icon="inline-start" />
+        Dark
       </ToggleGroupItem>
-      <ToggleGroupItem value="system" aria-label="System theme">
-        <Laptop />
+      <ToggleGroupItem value="system" aria-label="System theme" className="w-full min-w-0">
+        <Laptop data-icon="inline-start" />
+        System
       </ToggleGroupItem>
     </ToggleGroup>
   )
@@ -1049,11 +1061,48 @@ function DesktopCommandPalette({
 function ConnectionDot({ phase }: { phase: DesktopShellPhase }) {
   return (
     <span
-      className="size-2 shrink-0 rounded-full bg-sidebar-primary"
+      className={cn("size-2 shrink-0 rounded-full", phaseDotColor(phase))}
       aria-label={phaseLabel(phase)}
       title={phaseLabel(phase)}
     />
   )
+}
+
+function ConnectionStatusIcon({ phase }: { phase: DesktopShellPhase }) {
+  if (
+    phase === "discovering" ||
+    phase === "connecting" ||
+    phase === "reconnecting"
+  ) {
+    return <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
+  }
+  if (phase === "connected") {
+    return <CircleCheck aria-hidden="true" className="size-3.5" />
+  }
+  if (phase === "degraded") {
+    return <CircleAlert aria-hidden="true" className="size-3.5" />
+  }
+  return <CircleX aria-hidden="true" className="size-3.5" />
+}
+
+function phaseDotColor(phase: DesktopShellPhase) {
+  if (phase === "connected") return "bg-emerald-500"
+  if (phase === "degraded") return "bg-amber-500"
+  if (phase === "disconnected") return "bg-destructive"
+  return "bg-muted-foreground"
+}
+
+function phaseTone(phase: DesktopShellPhase) {
+  if (phase === "connected") {
+    return "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+  }
+  if (phase === "degraded") {
+    return "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+  }
+  if (phase === "disconnected") {
+    return "border-destructive/30 bg-destructive/10 text-destructive"
+  }
+  return "border-border bg-muted/50 text-muted-foreground"
 }
 
 function phaseLabel(phase: DesktopShellPhase) {

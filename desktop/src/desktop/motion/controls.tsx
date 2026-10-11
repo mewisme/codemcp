@@ -51,16 +51,18 @@ const styles = {
   ],
 } as const
 
-export function DesktopMotionSettings() {
+/** Short-lived interaction controls live beneath Display mode so the General
+ * settings columns do not leave an empty half-page beside the transition list. */
+export function DesktopMotionInteractionSettings() {
   const { preferences, update, reducedMotion, active } = useDesktopMotion()
 
   return (
-    <Card size="sm" data-desktop-motion-settings>
+    <Card size="sm" data-desktop-motion-interactions>
       <CardHeader>
         <SectionTitle
           icon={Clapperboard}
           title="Motion & interactions"
-          description="Keyframery transitions for the Desktop interface, independent of Canvas effects."
+          description="Animate Desktop controls and feedback."
         />
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">
@@ -98,67 +100,6 @@ export function DesktopMotionSettings() {
             </p>
           ) : null}
           <Field>
-            <DesktopScrubber
-              id="desktop-ui-motion-pace"
-              label="Animation speed"
-              min={0.25}
-              max={2}
-              step={0.05}
-              value={preferences.pace}
-              onValueChange={(pace) => update({ pace })}
-              suffix="×"
-              disabled={!preferences.enabled}
-            />
-            <FieldDescription>
-              Multiplier for all Keyframery transitions. Smaller values are
-              faster.
-            </FieldDescription>
-          </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {(["dialog", "sheet", "drawer", "tabs", "toast"] as const).map(
-              (key) => (
-                <Field key={key}>
-                  <FieldLabel htmlFor={`desktop-ui-motion-${key}`}>
-                    {key === "dialog"
-                      ? "Dialogs"
-                      : key === "sheet"
-                        ? "Sheets"
-                        : key === "drawer"
-                          ? "Drawers"
-                          : key === "tabs"
-                            ? "Tabs"
-                            : "Toasts"}
-                  </FieldLabel>
-                  <Select
-                    value={preferences[key]}
-                    onValueChange={(selected) =>
-                      update({
-                        [key]: selected,
-                      } as Partial<DesktopMotionPreferences>)
-                    }
-                    disabled={!preferences.enabled}
-                  >
-                    <SelectTrigger
-                      id={`desktop-ui-motion-${key}`}
-                      className="w-full"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        {styles[key].map(([value, label]) => (
-                          <SelectItem key={value} value={value}>
-                            {label}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </Field>
-              )
-            )}
-          </div>
-          <Field>
             <DesktopSwitcher
               id="desktop-ui-responses"
               label="Interactive responses"
@@ -195,5 +136,93 @@ export function DesktopMotionSettings() {
         </FieldGroup>
       </CardContent>
     </Card>
+  )
+}
+
+export function DesktopMotionSettings({
+  transitionsOnly = false,
+}: {
+  transitionsOnly?: boolean
+} = {}) {
+  const { preferences, update } = useDesktopMotion()
+
+  return (
+    <>
+      {!transitionsOnly ? <DesktopMotionInteractionSettings /> : null}
+      <Card size="sm" data-desktop-motion-settings>
+        <CardHeader>
+          <SectionTitle
+            icon={Clapperboard}
+            title="Timing & transitions"
+            description="Keyframery transitions for dialogs, panels and notifications."
+          />
+        </CardHeader>
+        <CardContent>
+          <FieldGroup className="gap-5">
+            <Field>
+              <DesktopScrubber
+                id="desktop-ui-motion-pace"
+                label="Animation speed"
+                min={0.25}
+                max={2}
+                step={0.05}
+                value={preferences.pace}
+                onValueChange={(pace) => update({ pace })}
+                suffix="×"
+                disabled={!preferences.enabled}
+              />
+              <FieldDescription>
+                Multiplier for all Keyframery transitions. Smaller values are
+                faster.
+              </FieldDescription>
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {(["dialog", "sheet", "drawer", "tabs", "toast"] as const).map(
+                (key) => (
+                  <Field key={key}>
+                    <FieldLabel htmlFor={`desktop-ui-motion-${key}`}>
+                      {key === "dialog"
+                        ? "Dialogs"
+                        : key === "sheet"
+                          ? "Sheets"
+                          : key === "drawer"
+                            ? "Drawers"
+                            : key === "tabs"
+                              ? "Tabs"
+                              : "Toasts"}
+                    </FieldLabel>
+                    <Select
+                      value={preferences[key]}
+                      onValueChange={(selected) =>
+                        update({
+                          [key]: selected,
+                        } as Partial<DesktopMotionPreferences>)
+                      }
+                      disabled={!preferences.enabled}
+                    >
+                      <SelectTrigger
+                        id={`desktop-ui-motion-${key}`}
+                        className="w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {styles[key].map(([value, label]) => (
+                            <SelectItem key={value} value={value}>
+                              {label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                )
+              )}
+            </div>
+          </FieldGroup>
+        </CardContent>
+      </Card>
+    </>
   )
 }

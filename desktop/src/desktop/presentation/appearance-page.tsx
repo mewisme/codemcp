@@ -1,6 +1,7 @@
 import { useRef, useState } from "react"
 import {
   Check,
+  ChevronDown,
   ChevronsUpDown,
   Cpu,
   ImagePlus,
@@ -11,17 +12,24 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react"
-import { SegmentedModePicker } from "@/components/ui/localmode/segmented-mode-picker"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { SystemNoticeBanner } from "@/components/ui/localmode/system-notice-banner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import { DesktopSwitcher } from "@/components/ui/desktop-switcher"
+import { DesktopControlTrack } from "@/components/ui/desktop-control-track"
 import { Card, CardAction, CardContent, CardHeader } from "@/components/ui/card"
 import {
   Field,
   FieldDescription,
   FieldGroup,
   FieldLabel,
+  FieldTitle,
 } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import {
@@ -48,7 +56,10 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command"
-import { DesktopMotionSettings } from "../motion/controls"
+import {
+  DesktopMotionInteractionSettings,
+  DesktopMotionSettings,
+} from "../motion/controls"
 import {
   saveCanvasBackground,
   useCanvasBackgroundUrl,
@@ -149,7 +160,8 @@ export function DesktopAppearancePage() {
   const [backgroundError, setBackgroundError] = useState("")
   const [backgroundBusy, setBackgroundBusy] = useState(false)
   const [effectOpen, setEffectOpen] = useState(false)
-  const [presetsExpanded, setPresetsExpanded] = useState(true)
+  const [presetsExpanded, setPresetsExpanded] = useState(false)
+  const [recentsExpanded, setRecentsExpanded] = useState(false)
   const [detailTab, setDetailTab] = useState<
     "general" | "wallpaper" | "effects"
   >("general")
@@ -229,83 +241,110 @@ export function DesktopAppearancePage() {
           <ScrollBar orientation="horizontal" />
         </ScrollArea>
         <TabsContent value="general" className="min-w-0">
-          <div className="grid min-w-0 items-start gap-4 2xl:grid-cols-2">
-            <Card size="sm">
-              <CardHeader>
-                <SectionTitle
-                  icon={Monitor}
-                  title="Display mode"
-                  description="Choose the presentation layer for this Desktop."
-                />
-              </CardHeader>
-              <CardContent>
-                <FieldGroup className="gap-3">
-                  <Field>
-                    <FieldLabel>Desktop display mode</FieldLabel>
-                    <SegmentedModePicker
-                      aria-label="Desktop display mode"
-                      items={renderModes}
-                      selectedId={preferences.mode}
-                      onSelect={(mode) => update({ mode })}
-                    />
-                    <FieldDescription>
-                      {canvas
-                        ? "Canvas enables wallpaper and glass surfaces, with optional visual effects."
-                        : "Standard uses the native shadcn interface without GPU effects."}
-                    </FieldDescription>
-                  </Field>
-                  <Separator />
-                  <Field>
-                    <DesktopSwitcher
-                      id="desktop-canvas-sync-webview"
-                      label="Sync Canvas to ChatGPT"
-                      checked={preferences.syncCanvasToWebView}
-                      onCheckedChange={(syncCanvasToWebView) =>
-                        update({ syncCanvasToWebView })
-                      }
-                      ariaLabel="Sync Canvas to ChatGPT WebView"
-                    />
-                    <FieldDescription>
-                      Theme always follows CodeMCP on primary and subagent
-                      WebViews. When enabled, Canvas also mirrors wallpaper,
-                      transparent surfaces, and supported visual effects to the
-                      primary ChatGPT WebView. Managed agents never receive
-                      Canvas.
-                    </FieldDescription>
-                    {canvas && preferences.syncCanvasToWebView && (
+          <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-4">
+              <Card size="sm">
+                <CardHeader>
+                  <SectionTitle
+                    icon={Monitor}
+                    title="Display mode"
+                    description="Choose the presentation layer for this Desktop."
+                  />
+                </CardHeader>
+                <CardContent>
+                  <FieldGroup className="gap-3">
+                    <Field>
+                      <DesktopControlTrack data-desktop-display-mode>
+                        <FieldTitle
+                          id="desktop-display-mode-label"
+                          className="min-w-0 flex-1 truncate text-xs"
+                        >
+                          Desktop display mode
+                        </FieldTitle>
+                        <ToggleGroup
+                          type="single"
+                          variant="outline"
+                          size="sm"
+                          spacing={0}
+                          aria-labelledby="desktop-display-mode-label"
+                          value={preferences.mode}
+                          onValueChange={(mode) => {
+                            if (mode) update({ mode: mode as PresentationMode })
+                          }}
+                          className="ml-auto shrink-0"
+                        >
+                          {renderModes.map((mode) => (
+                            <ToggleGroupItem
+                              key={mode.id}
+                              value={mode.id}
+                              aria-label={mode.label}
+                              className="min-w-20"
+                            >
+                              {mode.label}
+                            </ToggleGroupItem>
+                          ))}
+                        </ToggleGroup>
+                      </DesktopControlTrack>
                       <FieldDescription>
-                        {effectiveEffect &&
-                        !supportsWebViewCanvasEffect(effectiveEffect)
-                          ? "The selected effect has no WebView companion yet; wallpaper and glass surfaces still sync."
-                          : `Effect companions: ${webviewCanvasEffects.join(", ")}.`}
+                        {canvas
+                          ? "Canvas enables wallpaper and glass surfaces, with optional visual effects."
+                          : "Standard uses the native shadcn interface without GPU effects."}
                       </FieldDescription>
-                    )}
-                  </Field>
-                  <Separator />
-                  <Field>
-                    <DesktopSwitcher
-                      id="desktop-compact-page-header"
-                      label="Compact page headers"
-                      checked={preferences.compactPageHeader}
-                      onCheckedChange={(compactPageHeader) =>
-                        update({ compactPageHeader })
-                      }
-                      ariaLabel="Compact page headers"
-                    />
-                    <FieldDescription>
-                      Reduce the height of page title headers while keeping
-                      essential page information visible.
-                    </FieldDescription>
-                  </Field>
-                </FieldGroup>
-              </CardContent>
-            </Card>
-            <DesktopMotionSettings />
+                    </Field>
+                    <Separator />
+                    <Field>
+                      <DesktopSwitcher
+                        id="desktop-canvas-sync-webview"
+                        label="Sync Canvas to ChatGPT"
+                        checked={preferences.syncCanvasToWebView}
+                        onCheckedChange={(syncCanvasToWebView) =>
+                          update({ syncCanvasToWebView })
+                        }
+                        ariaLabel="Sync Canvas to ChatGPT WebView"
+                      />
+                      <FieldDescription>
+                        Theme always follows CodeMCP on primary and subagent
+                        WebViews. When enabled, Canvas also mirrors wallpaper,
+                        transparent surfaces, and supported visual effects to
+                        the primary ChatGPT WebView. Managed agents never
+                        receive Canvas.
+                      </FieldDescription>
+                      {canvas && preferences.syncCanvasToWebView && (
+                        <FieldDescription>
+                          {effectiveEffect &&
+                          !supportsWebViewCanvasEffect(effectiveEffect)
+                            ? "The selected effect has no WebView companion yet; wallpaper and glass surfaces still sync."
+                            : `Effect companions: ${webviewCanvasEffects.join(", ")}.`}
+                        </FieldDescription>
+                      )}
+                    </Field>
+                    <Separator />
+                    <Field>
+                      <DesktopSwitcher
+                        id="desktop-compact-page-header"
+                        label="Compact page headers"
+                        checked={preferences.compactPageHeader}
+                        onCheckedChange={(compactPageHeader) =>
+                          update({ compactPageHeader })
+                        }
+                        ariaLabel="Compact page headers"
+                      />
+                      <FieldDescription>
+                        Reduce the height of page title headers while keeping
+                        essential page information visible.
+                      </FieldDescription>
+                    </Field>
+                  </FieldGroup>
+                </CardContent>
+              </Card>
+              <DesktopMotionInteractionSettings />
+            </div>
+            <DesktopMotionSettings transitionsOnly />
           </div>
         </TabsContent>
         {canvas ? (
           <TabsContent value="wallpaper" className="min-w-0">
-            <div className="grid min-w-0 items-start gap-4 2xl:grid-cols-[minmax(0,1.55fr)_minmax(18rem,0.85fr)]">
+            <div className="grid min-w-0 items-start gap-4">
               <Card size="sm">
                 <CardHeader>
                   <SectionTitle
@@ -320,53 +359,121 @@ export function DesktopAppearancePage() {
                       <FieldLabel htmlFor="desktop-canvas-background">
                         Screen background
                       </FieldLabel>
-                      {preferences.recentBackgrounds.length > 0 ? (
-                        <div className="flex flex-col gap-2">
-                          <span className="text-xs font-medium text-muted-foreground">
-                            Recents
+                      <div className="flex min-w-0 items-center gap-3 rounded-lg border bg-muted/25 p-2.5">
+                        <span className="flex aspect-video w-20 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted">
+                          {backgroundUrl ? (
+                            <img
+                              src={backgroundUrl}
+                              alt=""
+                              draggable={false}
+                              className="size-full object-cover"
+                            />
+                          ) : (
+                            <ImagePlus className="size-4 text-muted-foreground" />
+                          )}
+                        </span>
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <span className="text-xs text-muted-foreground">
+                            Active background
                           </span>
-                          <div
-                            role="group"
-                            aria-label="Recent backgrounds"
-                            className="grid grid-cols-2 gap-2 sm:grid-cols-4"
-                          >
-                            {preferences.recentBackgrounds.map(
-                              (background, index) => (
-                                <RecentBackground
-                                  key={background}
-                                  background={background}
-                                  index={index}
-                                  selected={
-                                    preferences.background === background
-                                  }
-                                  disabled={backgroundBusy}
-                                  onSelect={(value) => {
-                                    update({ background: value })
-                                    setBackgroundError("")
-                                  }}
-                                />
-                              )
-                            )}
-                          </div>
-                        </div>
+                          <span className="truncate text-sm font-medium">
+                            {canvasBackgroundPresets.find(
+                              (preset) => preset.src === preferences.background
+                            )?.label ?? "Local image"}
+                          </span>
+                        </span>
+                        <Badge variant="outline" className="shrink-0">
+                          Selected
+                        </Badge>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={backgroundBusy}
+                          onClick={() => fileInput.current?.click()}
+                        >
+                          <ImagePlus data-icon="inline-start" />
+                          Choose image
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={
+                            backgroundBusy ||
+                            preferences.background === DEFAULT_CANVAS_BACKGROUND
+                          }
+                          onClick={() => {
+                            update({ background: DEFAULT_CANVAS_BACKGROUND })
+                            setBackgroundError("")
+                          }}
+                        >
+                          Use default
+                        </Button>
+                      </div>
+                      {preferences.recentBackgrounds.length > 0 ? (
+                        <Collapsible
+                          open={recentsExpanded}
+                          onOpenChange={setRecentsExpanded}
+                          className="flex min-w-0 flex-col gap-2"
+                        >
+                          <CollapsibleTrigger asChild>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="group w-full justify-between"
+                            >
+                              Recents
+                              <ChevronDown className="transition-transform group-data-[state=open]:rotate-180" />
+                            </Button>
+                          </CollapsibleTrigger>
+                          <CollapsibleContent id="desktop-canvas-background-recents">
+                            <div
+                              role="group"
+                              aria-label="Recent backgrounds"
+                              className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-2"
+                            >
+                              {preferences.recentBackgrounds.map(
+                                (background, index) => (
+                                  <RecentBackground
+                                    key={background}
+                                    background={background}
+                                    index={index}
+                                    selected={
+                                      preferences.background === background
+                                    }
+                                    disabled={backgroundBusy}
+                                    onSelect={(value) => {
+                                      update({ background: value })
+                                      setBackgroundError("")
+                                    }}
+                                  />
+                                )
+                              )}
+                            </div>
+                          </CollapsibleContent>
+                        </Collapsible>
                       ) : null}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        aria-expanded={presetsExpanded}
-                        aria-controls="desktop-canvas-background-presets"
-                        className="w-full justify-between"
-                        onClick={() =>
-                          setPresetsExpanded((expanded) => !expanded)
-                        }
+                      <Collapsible
+                        open={presetsExpanded}
+                        onOpenChange={setPresetsExpanded}
+                        className="flex min-w-0 flex-col gap-2"
                       >
-                        Default backgrounds
-                        <ChevronsUpDown className="size-4" />
-                      </Button>
-                      {presetsExpanded ? (
-                        <RadioGroup
-                          id="desktop-canvas-background-presets"
-                          aria-label="Default backgrounds"
+                        <CollapsibleTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="group w-full justify-between"
+                          >
+                            Default backgrounds
+                            <ChevronDown className="transition-transform group-data-[state=open]:rotate-180" />
+                          </Button>
+                        </CollapsibleTrigger>
+                        <CollapsibleContent id="desktop-canvas-background-presets">
+                          <RadioGroup
+                            aria-label="Default backgrounds"
                           value={
                             canvasBackgroundPresets.some(
                               (preset) => preset.src === preferences.background
@@ -378,7 +485,7 @@ export function DesktopAppearancePage() {
                             update({ background })
                             setBackgroundError("")
                           }}
-                          className="grid grid-cols-2 gap-3"
+                          className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3"
                         >
                           {canvasBackgroundPresets.map((preset, index) => {
                             const selected =
@@ -429,8 +536,9 @@ export function DesktopAppearancePage() {
                               </label>
                             )
                           })}
-                        </RadioGroup>
-                      ) : null}
+                          </RadioGroup>
+                        </CollapsibleContent>
+                      </Collapsible>
                     </Field>
                     <SurfacePercentage
                       id="desktop-canvas-background-blur"
@@ -471,38 +579,9 @@ export function DesktopAppearancePage() {
                         {backgroundError}
                       </p>
                     ) : null}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs text-muted-foreground">
-                        Unsplash backgrounds require an internet connection.
-                      </span>
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={backgroundBusy}
-                          onClick={() => fileInput.current?.click()}
-                        >
-                          <ImagePlus data-icon="inline-start" />
-                          Choose image
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={
-                            backgroundBusy ||
-                            preferences.background === DEFAULT_CANVAS_BACKGROUND
-                          }
-                          onClick={() => {
-                            update({ background: DEFAULT_CANVAS_BACKGROUND })
-                            setBackgroundError("")
-                          }}
-                        >
-                          Use default
-                        </Button>
-                      </div>
-                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Unsplash backgrounds require an internet connection.
+                    </p>
                   </FieldGroup>
                 </CardContent>
               </Card>
@@ -515,7 +594,7 @@ export function DesktopAppearancePage() {
                   />
                 </CardHeader>
                 <CardContent>
-                  <FieldGroup className="gap-6">
+                  <FieldGroup className="gap-4 lg:grid lg:grid-cols-2 lg:items-start">
                     <SurfacePercentage
                       id="desktop-canvas-surface-transparency"
                       label="Surface transparency"
@@ -525,7 +604,6 @@ export function DesktopAppearancePage() {
                         update({ surfaceTransparency })
                       }
                     />
-                    <Separator />
                     <SurfacePercentage
                       id="desktop-canvas-surface-blur"
                       label="Surface blur"
@@ -533,7 +611,7 @@ export function DesktopAppearancePage() {
                       value={preferences.surfaceBlur}
                       onChange={(surfaceBlur) => update({ surfaceBlur })}
                     />
-                    <FieldDescription>
+                    <FieldDescription className="lg:col-span-2">
                       These settings affect cards, dialogs and floating menus,
                       not the wallpaper, header or sidebar.
                     </FieldDescription>

@@ -116,7 +116,7 @@ export function App() {
             </div>
           </SidebarInset>
           <RequestApprovalHost />
-          <Toaster />
+          <Toaster richColors />
         </SidebarProvider>
       </TooltipProvider>
     </RuntimeClientProvider>

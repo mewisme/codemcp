@@ -1,4 +1,5 @@
 import { RefreshCw } from "lucide-react"
+import { cn } from "@/lib/utils"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -55,6 +56,24 @@ export function DesktopSetupDashboard({
     (item) => item.target_id === setup.onboarding.selected_target_id
   )
   const requiredProgress = requiredSetupProgress(setup.inventory)
+  const requiredSteps =
+    setup.inventory?.steps.filter((step) => step.importance === "required") ??
+    []
+  const supportingSteps =
+    setup.inventory?.steps.filter((step) => step.importance !== "required") ??
+    []
+  const renderStep = (step: (typeof requiredSteps)[number]) => (
+    <SetupStepCard
+      key={step.id}
+      busy={setup.busy}
+      progress={setup.progress.filter((item) => item.step_id === step.id)}
+      skipped={isPresentationSkipped(setup.onboarding, step.id)}
+      step={step}
+      onExecute={(id) => void setup.executeStep(id)}
+      onSkip={(id) => void setup.skip(id)}
+      onVerify={(id) => void setup.verifyStep(id)}
+    />
+  )
   if (setup.loading)
     return (
       <section className="flex flex-col gap-5">
@@ -153,21 +172,35 @@ export function DesktopSetupDashboard({
             {setup.inventory?.steps.length ?? 0} checks
           </Badge>
         </div>
-        <div className="grid items-start gap-3 xl:grid-cols-2">
-          {setup.inventory?.steps.map((step) => (
-            <SetupStepCard
-              key={step.id}
-              busy={setup.busy}
-              progress={setup.progress.filter(
-                (item) => item.step_id === step.id
-              )}
-              skipped={isPresentationSkipped(setup.onboarding, step.id)}
-              step={step}
-              onExecute={(id) => void setup.executeStep(id)}
-              onSkip={(id) => void setup.skip(id)}
-              onVerify={(id) => void setup.verifyStep(id)}
-            />
-          ))}
+        <div
+          className={cn(
+            "grid min-w-0 items-start gap-3",
+            requiredSteps.length > 0 &&
+              supportingSteps.length > 0 &&
+              "xl:grid-cols-2"
+          )}
+          data-setup-step-columns
+        >
+          {requiredSteps.length > 0 ? (
+            <div
+              data-setup-step-column="required"
+              role="group"
+              aria-label="Required checks"
+              className="flex min-w-0 flex-col gap-3"
+            >
+              {requiredSteps.map(renderStep)}
+            </div>
+          ) : null}
+          {supportingSteps.length > 0 ? (
+            <div
+              data-setup-step-column="supporting"
+              role="group"
+              aria-label="Recommended and optional checks"
+              className="flex min-w-0 flex-col gap-3"
+            >
+              {supportingSteps.map(renderStep)}
+            </div>
+          ) : null}
         </div>
       </div>
 

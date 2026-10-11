@@ -18,7 +18,7 @@ export function DesktopApp({
       <div className="relative flex h-svh min-h-0 flex-col overflow-hidden bg-background">
         <DesktopAppContent client={client} />
       </div>
-      <Toaster />
+      <Toaster richColors />
     </DesktopMotionProvider>
   )
 }

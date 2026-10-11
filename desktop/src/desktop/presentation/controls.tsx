@@ -1,15 +1,7 @@
-import { ArrowUpRight, Monitor, Sparkles } from "lucide-react"
+import { Monitor, Sparkles } from "lucide-react"
 
-import { SegmentedModePicker } from "@/components/ui/localmode/segmented-mode-picker"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import {
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from "@/components/ui/field"
-import { Separator } from "@/components/ui/separator"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Field, FieldLabel } from "@/components/ui/field"
 
 import { DesktopAppearancePage } from "./appearance-page"
 import { type PresentationMode } from "./model"
@@ -24,11 +16,7 @@ const renderModes: Array<{ id: PresentationMode; label: string }> = [
  * The header exposes only quick presentation controls. Detailed settings
  * belong to Appearance, where they have the space to remain fully visible.
  */
-function QuickAppearanceControls({
-  onOpenAppearance,
-}: {
-  onOpenAppearance?: () => void
-}) {
+function QuickAppearanceControls() {
   const {
     preferences,
     update,
@@ -38,64 +26,68 @@ function QuickAppearanceControls({
   } = useDesktopPresentation()
   const effect = availableEffects.find((item) => item.id === effectiveEffect)
 
+  const effectLabel =
+    preferences.effect === "none"
+      ? "Off"
+      : effect
+        ? `${effect.label} · ${effectiveRenderer === "webgpu" ? "WebGPU" : "WebGL"}`
+        : "Unavailable"
+
   return (
-    <FieldGroup className="gap-4">
-      <Field>
-        <FieldLabel className="flex items-center gap-2">
-          <Monitor className="size-4" />
-          Display mode
-        </FieldLabel>
-        <SegmentedModePicker
-          aria-label="Desktop display mode"
-          items={renderModes}
-          selectedId={preferences.mode}
-          onSelect={(mode) => update({ mode })}
-        />
-        <FieldDescription>
-          {preferences.mode === "canvas"
-            ? "Canvas adds interactive effects to the Desktop shell."
-            : "Standard keeps the familiar native interface."}
-        </FieldDescription>
-      </Field>
+    <Field className="gap-2">
+      <FieldLabel className="flex items-center gap-2 text-sm">
+        <Monitor className="size-4 text-muted-foreground" />
+        Display mode
+      </FieldLabel>
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        size="sm"
+        spacing={0}
+        aria-label="Desktop display mode"
+        value={preferences.mode}
+        onValueChange={(mode) => {
+          if (mode) update({ mode: mode as PresentationMode })
+        }}
+        className="grid w-full grid-cols-2"
+      >
+        {renderModes.map((mode) => (
+          <ToggleGroupItem
+            key={mode.id}
+            value={mode.id}
+            aria-label={mode.label}
+            className="w-full min-w-0"
+          >
+            {mode.label}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
       {preferences.mode === "canvas" ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline">
-            <Sparkles data-icon="inline-start" />
-            {preferences.effect === "none"
-              ? "None"
-              : (effect?.label ?? "No compatible effect")}
-          </Badge>
-          <Badge variant="secondary">
-            {preferences.effect === "none"
-              ? "No renderer"
-              : effectiveRenderer === "webgpu"
-                ? "WebGPU"
-                : "WebGL"}
-          </Badge>
+        <div className="flex items-center justify-between gap-2 rounded-md bg-muted/40 px-2.5 py-2 text-xs">
+          <span className="flex items-center gap-1.5 text-muted-foreground">
+            <Sparkles className="size-3.5" />
+            Canvas effects
+          </span>
+          <span className="min-w-0 truncate font-medium" title={effectLabel}>
+            {effectLabel}
+          </span>
         </div>
-      ) : null}
-      {onOpenAppearance ? (
-        <>
-          <Separator />
-          <Button type="button" variant="outline" onClick={onOpenAppearance}>
-            Open appearance settings
-            <ArrowUpRight data-icon="inline-end" />
-          </Button>
-        </>
-      ) : null}
-    </FieldGroup>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Standard desktop interface, without Canvas effects.
+        </p>
+      )}
+    </Field>
   )
 }
 
 export function DesktopPresentationControls({
   compact = false,
-  onOpenAppearance,
 }: {
   compact?: boolean
-  onOpenAppearance?: () => void
 }) {
   return compact ? (
-    <QuickAppearanceControls onOpenAppearance={onOpenAppearance} />
+    <QuickAppearanceControls />
   ) : (
     <DesktopAppearancePage />
   )

@@ -55,9 +55,12 @@ export function SetupStepCard({
       <CardHeader className="pb-1">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-1">
-            <CardTitle className="flex min-w-0 items-center gap-2 text-sm">
+            <CardTitle className="flex min-w-0 items-start gap-2 text-sm">
               <StepIcon state={step.state} />
-              <span className="truncate" title={step.title}>
+              <span
+                className="min-w-0 [overflow-wrap:anywhere]"
+                title={step.title}
+              >
                 {step.title}
               </span>
             </CardTitle>
@@ -85,13 +88,20 @@ export function SetupStepCard({
         {step.components.length ? (
           <ItemGroup className="gap-1">
             {step.components.map((component) => (
-              <Item key={component.id} size="xs" variant="muted">
+              <Item
+                key={component.id}
+                size="xs"
+                variant="muted"
+                className="min-w-0"
+              >
                 <ItemMedia variant="icon">
                   {component.ready ? <CheckCircle2 /> : <CircleDashed />}
                 </ItemMedia>
-                <ItemContent>
-                  <ItemTitle>{componentTitle(component.id)}</ItemTitle>
-                  <ItemDescription>
+                <ItemContent className="min-w-0">
+                  <ItemTitle className="line-clamp-none w-full [overflow-wrap:anywhere]">
+                    {componentTitle(component.id)}
+                  </ItemTitle>
+                  <ItemDescription className="line-clamp-none [overflow-wrap:anywhere]">
                     {component.detail || canonicalStateLabel(component.state)}
                   </ItemDescription>
                 </ItemContent>
@@ -126,7 +136,9 @@ export function SetupStepCard({
                 key={item.sequence}
                 className="flex items-start justify-between gap-3 text-sm"
               >
-                <span>{item.message || item.phase}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {item.message || item.phase}
+                </span>
                 <Badge variant="outline">{item.state}</Badge>
               </div>
             ))}

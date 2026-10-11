@@ -46,7 +46,7 @@ export class DesktopRuntimeTransport implements RuntimeOperationTransport {
       !this.binding.runId
     ) {
       return Promise.reject(
-        new Error("Desktop runtime session is not bound; refresh the view")
+        new Error("Desktop runtime session is not bound")
       )
     }
     return this.invokeOperation(

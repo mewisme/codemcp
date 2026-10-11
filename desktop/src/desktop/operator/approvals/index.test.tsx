@@ -40,6 +40,13 @@ describe("DesktopApprovalsPage", () => {
       name: "Approval inspect",
     })
     expect(panel).toHaveTextContent("Approval review")
+    expect(panel).not.toHaveClass("lg:sticky", "lg:overflow-y-auto", "lg:self-start")
+    expect(panel.className).not.toMatch(/(?:max-h-|overflow-y-|sticky|top-)/)
+    const close = screen.getByRole("button", { name: "Close approval inspect" })
+    expect(close).toHaveAttribute("title", "Close approval inspect")
+    expect(close).toHaveClass("size-7")
+    expect(close.querySelectorAll("svg")).toHaveLength(1)
+    expect(close).not.toHaveTextContent(/Back|Close/)
     expect(
       screen.queryByRole("dialog", { name: "Approval review" })
     ).not.toBeInTheDocument()
