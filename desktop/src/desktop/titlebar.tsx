@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState, type MouseEvent } from "react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
+import { Kbd } from "@/components/ui/kbd"
 import { DesktopAppIcon } from "./app-icon"
 
 type HostPlatform = "macos" | "windows" | "linux" | "other"
@@ -39,7 +41,11 @@ const resizeEdges: Array<{ direction: ResizeDirection; className: string }> = [
   },
 ]
 
-export function DesktopTitlebar() {
+export function DesktopTitlebar({
+  onOpenCommand,
+}: {
+  onOpenCommand?: () => void
+}) {
   const native = isTauri()
   const [platform, setPlatform] = useState<HostPlatform | null>(null)
   const [focused, setFocused] = useState(true)
@@ -180,14 +186,32 @@ export function DesktopTitlebar() {
         ) : null}
         <div
           data-desktop-titlebar-drag-region
-          data-tauri-drag-region
           onMouseDown={drag}
           aria-label="Drag CodeMCP window"
-          className="flex h-full min-w-0 flex-1 cursor-default items-center justify-center gap-2 px-36 text-[13px] font-medium text-foreground/70"
+          className="flex h-full min-w-0 flex-1 cursor-default items-center justify-center px-36 text-[13px] font-medium text-foreground/70"
         >
-          <DesktopAppIcon className="pointer-events-none size-4 shrink-0 object-contain" />
-          <span className="pointer-events-none truncate">CodeMCP Desktop</span>
+          {!onOpenCommand ? (
+            <div className="pointer-events-none flex min-w-0 items-center gap-2">
+              <DesktopAppIcon className="size-4 shrink-0 object-contain" />
+              <span className="truncate">CodeMCP Desktop</span>
+            </div>
+          ) : null}
         </div>
+        {onOpenCommand ? (
+          <div className="pointer-events-none absolute inset-y-0 right-36 left-36 z-10 flex items-center justify-center">
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Jump to"
+              onClick={onOpenCommand}
+              className="pointer-events-auto h-7 max-w-full gap-2 px-2 text-foreground/70 hover:text-foreground"
+            >
+              <DesktopAppIcon className="pointer-events-none size-4 shrink-0 object-contain" />
+              <span className="truncate">CodeMCP Desktop</span>
+              <Kbd>Ctrl K</Kbd>
+            </Button>
+          </div>
+        ) : null}
         {!macos ? (
           <div
             className="absolute inset-y-0 right-0 z-10 flex"
@@ -322,7 +346,7 @@ function WindowsButton({
       )}
     >
       <Icon
-        className={action === "maximize" ? "size-3.5" : "size-4"}
+        className={action === "maximize" ? "size-3 scale-x-[-1]" : "size-4"}
         strokeWidth={1.75}
       />
     </button>

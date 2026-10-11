@@ -26,7 +26,6 @@ import {
   Moon,
   Palette,
   RefreshCw,
-  Search,
   Settings2,
   Sparkles,
   ShieldCheck,
@@ -56,7 +55,6 @@ import {
   CommandList,
   CommandShortcut,
 } from "@/components/ui/command"
-import { Kbd } from "@/components/ui/kbd"
 import {
   Popover,
   PopoverContent,
@@ -244,7 +242,7 @@ export function DesktopControlCenter({
     <DesktopPresentationProvider>
         <DesktopCanvasShell>
           <div className="flex h-full min-h-0 flex-col">
-            <DesktopTitlebar />
+            <DesktopTitlebar onOpenCommand={() => window.dispatchEvent(new Event("desktop:open-command"))} />
             <div className="min-h-0 flex-1 overflow-hidden">
               <HashRouter>
                 <DesktopControlCenterShell
@@ -330,7 +328,12 @@ function DesktopControlCenterShell({
       }
     }
     window.addEventListener("keydown", handleKeyDown)
-    return () => window.removeEventListener("keydown", handleKeyDown)
+    const handleOpenCommand = () => setCommandOpen(true)
+    window.addEventListener("desktop:open-command", handleOpenCommand)
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown)
+      window.removeEventListener("desktop:open-command", handleOpenCommand)
+    }
   }, [])
 
   const activePath = location.pathname.startsWith("/workspaces/")
@@ -521,7 +524,6 @@ function DesktopControlCenterShell({
             phase={runtime.phase}
             onRefresh={() => void runtime.refresh()}
             onOpenRuntime={() => go("/runtime")}
-            onOpenCommand={() => setCommandOpen(true)}
             presentationOpen={presentationOpen && overlayReady}
             onPresentationOpenChange={setPresentationOpen}
             onOpenAppearance={() => {
@@ -897,7 +899,6 @@ function DesktopHeader({
   phase,
   onRefresh,
   onOpenRuntime,
-  onOpenCommand,
   presentationOpen,
   onPresentationOpenChange,
   onOpenAppearance,
@@ -906,7 +907,6 @@ function DesktopHeader({
   phase: DesktopShellPhase
   onRefresh: () => void
   onOpenRuntime: () => void
-  onOpenCommand: () => void
   presentationOpen: boolean
   onPresentationOpenChange: (open: boolean) => void
   onOpenAppearance: () => void
@@ -928,18 +928,6 @@ function DesktopHeader({
         orientation="vertical"
         className={cn("h-5! self-center!", !sidebarOpen && "md:hidden")}
       />
-      <Button
-        variant="outline"
-        size="sm"
-        aria-label="Jump to"
-        className="pointer-events-auto absolute left-1/2 flex h-8 w-44 -translate-x-1/2 items-center justify-start gap-2 rounded-md bg-background/80 px-3 text-muted-foreground shadow-xs hover:text-foreground"
-        onClick={onOpenCommand}
-      >
-        <Search data-icon="inline-start" />
-        <span>Jump to</span>
-        <Kbd className="ml-auto">Ctrl K</Kbd>
-      </Button>
-
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <Button
           data-desktop-runtime-status

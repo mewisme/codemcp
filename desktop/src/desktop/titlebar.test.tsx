@@ -93,6 +93,25 @@ describe("DesktopTitlebar", () => {
     )
   })
 
+  it("opens command navigation from the combined title without dragging", async () => {
+    windowMock.native = true
+    const onOpenCommand = vi.fn()
+    render(<DesktopTitlebar onOpenCommand={onOpenCommand} />)
+    const button = screen.getByRole("button", { name: "Jump to" })
+    expect(button).toHaveTextContent("CodeMCP Desktop")
+    expect(button).toHaveTextContent("Ctrl K")
+    expect(screen.getByLabelText("Drag CodeMCP window")).not.toContainElement(
+      button
+    )
+    await userEvent.setup().click(button)
+    expect(onOpenCommand).toHaveBeenCalledOnce()
+    expect(windowMock.startDragging).not.toHaveBeenCalled()
+    fireEvent.mouseDown(screen.getByLabelText("Drag CodeMCP window"), {
+      button: 0,
+    })
+    expect(windowMock.startDragging).toHaveBeenCalledOnce()
+  })
+
   it("operates the native window and preserves resize and drag affordances", async () => {
     windowMock.native = true
     const user = userEvent.setup()

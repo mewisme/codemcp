@@ -342,15 +342,8 @@ describe("DesktopApp setup gate", () => {
     await screen.findByRole("button", { name: "Open active agents" })
 
     const jump = screen.getByRole("button", { name: /Jump to/i })
-    expect(jump).toHaveClass(
-      "absolute",
-      "left-1/2",
-      "-translate-x-1/2",
-      "flex",
-      "h-8",
-      "w-44",
-      "justify-start"
-    )
+    expect(jump.closest("[data-desktop-titlebar]")).toBeInTheDocument()
+    expect(jump).toHaveTextContent("CodeMCP Desktop")
     expect(jump).toHaveTextContent("Ctrl K")
     expect(
       screen.queryByRole("combobox", { name: "Active runtime target" })
