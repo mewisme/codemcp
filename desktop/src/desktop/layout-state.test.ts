@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { readDesktopLayoutState, useDesktopLayoutState } from "./layout-state"
+import { DEFAULT_OPENAI_PANELS } from "./openai-panel-layout"
 
 describe("Desktop layout state", () => {
   beforeEach(() => {
@@ -12,7 +13,7 @@ describe("Desktop layout state", () => {
     expect(readDesktopLayoutState()).toEqual({
       route: "/home",
       sidebarOpen: true,
-      openaiPanels: { primary: 65, fanout: 35 },
+      openaiPanels: DEFAULT_OPENAI_PANELS,
       openaiCollapsed: false,
     })
 
@@ -20,7 +21,7 @@ describe("Desktop layout state", () => {
     expect(readDesktopLayoutState()).toEqual({
       route: "/home",
       sidebarOpen: true,
-      openaiPanels: { primary: 65, fanout: 35 },
+      openaiPanels: DEFAULT_OPENAI_PANELS,
       openaiCollapsed: false,
     })
   })
@@ -40,7 +41,7 @@ describe("Desktop layout state", () => {
     expect(JSON.parse(raw ?? "{}")).toEqual({
       route: "/activity",
       sidebarOpen: false,
-      openaiPanels: { primary: 65, fanout: 35 },
+      openaiPanels: DEFAULT_OPENAI_PANELS,
       openaiCollapsed: false,
     })
     for (const forbidden of [
@@ -54,6 +55,35 @@ describe("Desktop layout state", () => {
     ]) {
       expect(raw).not.toContain(forbidden)
     }
+  })
+
+  it("constrains legacy wide fanout layouts on load while preserving smaller widths", () => {
+    for (const [before, after] of [
+      [{ primary: 65, fanout: 35 }, DEFAULT_OPENAI_PANELS],
+      [{ primary: 40, fanout: 60 }, DEFAULT_OPENAI_PANELS],
+      [
+        { primary: 75, fanout: 25 },
+        { primary: 75, fanout: 25 },
+      ],
+    ]) {
+      window.localStorage.setItem(
+        "codemcp-desktop-layout-v1",
+        JSON.stringify({ route: "/openai", openaiPanels: before })
+      )
+      expect(readDesktopLayoutState().openaiPanels).toEqual(after)
+    }
+  })
+
+  it("never writes a subagent pane wider than one third", () => {
+    const { result } = renderHook(() => useDesktopLayoutState())
+    act(() => {
+      result.current.update({ openaiPanels: { primary: 50, fanout: 50 } })
+    })
+    expect(result.current.state.openaiPanels).toEqual(DEFAULT_OPENAI_PANELS)
+    expect(
+      JSON.parse(localStorage.getItem("codemcp-desktop-layout-v1") ?? "{}")
+        .openaiPanels
+    ).toEqual(DEFAULT_OPENAI_PANELS)
   })
 
   it("ignores obsolete Home resizable layout preferences", () => {

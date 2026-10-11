@@ -2,7 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { GroupImperativeHandle } from "react-resizable-panels"
 import { useTheme } from "@/components/layout/theme-provider"
 import { useDesktopPresentation } from "./presentation/state"
-import { commitOpenAIUserPanelLayout } from "./openai-panel-layout"
+import {
+  commitOpenAIUserPanelLayout,
+  constrainOpenAIExpandedPanels,
+  MAX_OPENAI_FANOUT_PERCENT,
+  MIN_OPENAI_PRIMARY_PERCENT,
+} from "./openai-panel-layout"
 import { useDesktopCanvasWallpaper } from "./presentation/native-wallpaper"
 import {
   resolveWebViewCanvasEffect,
@@ -443,9 +448,9 @@ function TargetOpenAIWorkspace({
   >("idle")
   const resizePhaseRef = useRef<"idle" | "dragging" | "settling">("idle")
   const panelGroupRef = useRef<GroupImperativeHandle | null>(null)
-  const expandedPanelsRef = useRef(panels)
+  const expandedPanelsRef = useRef(constrainOpenAIExpandedPanels(panels))
   useLayoutEffect(() => {
-    expandedPanelsRef.current = panels
+    expandedPanelsRef.current = constrainOpenAIExpandedPanels(panels)
   }, [panels])
   const resizePendingRef = useRef(new Set<string>())
   const resizeFrameRef = useRef<number | null>(null)
@@ -1496,7 +1501,11 @@ function TargetOpenAIWorkspace({
           orientation="horizontal"
           id="desktop-openai-panels"
           groupRef={panelGroupRef}
-          defaultLayout={collapsed ? { primary: 100, fanout: 0 } : panels}
+          defaultLayout={
+            collapsed
+              ? { primary: 100, fanout: 0 }
+              : constrainOpenAIExpandedPanels(panels)
+          }
           onLayoutChanged={(layout, meta) => {
             if (!meta.isUserInteraction) return
             commitOpenAIUserPanelLayout(
@@ -1510,8 +1519,8 @@ function TargetOpenAIWorkspace({
         >
           <ResizablePanel
             id="primary"
-            defaultSize="65%"
-            minSize="40%"
+            defaultSize={`${MIN_OPENAI_PRIMARY_PERCENT}%`}
+            minSize={`${MIN_OPENAI_PRIMARY_PERCENT}%`}
             maxSize="100%"
           >
             <div className="flex h-full min-h-0 flex-col gap-2 pr-2">
@@ -1562,9 +1571,9 @@ function TargetOpenAIWorkspace({
           />
           <ResizablePanel
             id="fanout"
-            defaultSize="35%"
+            defaultSize={`${MAX_OPENAI_FANOUT_PERCENT}%`}
             minSize="20%"
-            maxSize="60%"
+            maxSize={`${MAX_OPENAI_FANOUT_PERCENT}%`}
             collapsible
             collapsedSize="0%"
             collapsedThreshold="8%"

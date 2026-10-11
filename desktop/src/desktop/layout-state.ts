@@ -1,4 +1,8 @@
 import { useCallback, useState } from "react"
+import {
+  constrainOpenAIExpandedPanels,
+  DEFAULT_OPENAI_PANELS,
+} from "./openai-panel-layout"
 
 export const desktopRoutePaths = [
   "/home",
@@ -27,7 +31,7 @@ const storageKey = "codemcp-desktop-layout-v1"
 const defaults: DesktopLayoutState = {
   route: "/home",
   sidebarOpen: true,
-  openaiPanels: { primary: 65, fanout: 35 },
+  openaiPanels: DEFAULT_OPENAI_PANELS,
   openaiCollapsed: false,
 }
 
@@ -43,7 +47,7 @@ export function readDesktopLayoutState(): DesktopLayoutState {
           ? value.sidebarOpen
           : defaults.sidebarOpen,
       openaiPanels: validOpenAIPanels(value.openaiPanels)
-        ? value.openaiPanels
+        ? constrainOpenAIExpandedPanels(value.openaiPanels)
         : defaults.openaiPanels,
       openaiCollapsed:
         typeof value.openaiCollapsed === "boolean"
@@ -74,7 +78,15 @@ export function useDesktopLayoutState() {
 
   const update = useCallback((patch: Partial<DesktopLayoutState>) => {
     setState((current) => {
-      const next = { ...current, ...patch }
+      const next = {
+        ...current,
+        ...patch,
+        openaiPanels: patch.openaiPanels
+          ? validOpenAIPanels(patch.openaiPanels)
+            ? constrainOpenAIExpandedPanels(patch.openaiPanels)
+            : current.openaiPanels
+          : current.openaiPanels,
+      }
       try {
         localStorage.setItem(storageKey, JSON.stringify(next))
       } catch {
