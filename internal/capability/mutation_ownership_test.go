@@ -93,7 +93,6 @@ func TestHumanAdaptersCannotOwnCanonicalBusinessMutations(t *testing.T) {
 	root := capabilityRepositoryRoot(t)
 	adapterRoots := []string{
 		"internal/cli",
-		"internal/interface/admin",
 		"internal/interface/tui",
 		"internal/telegram",
 	}
@@ -157,13 +156,6 @@ func TestUniversalMutationOwnershipGuardsRemainPresent(t *testing.T) {
 		},
 		"internal/cli/telegram_test.go": {
 			"TestTelegramTokenScopedAndGenericSettingsConverge",
-		},
-		"internal/interface/admin/ownership_test.go": {
-			"TestAdminInterfaceDoesNotOwnBusinessMutations",
-		},
-		"internal/interface/admin/api_test.go": {
-			"TestConfigAPIMutationUsesCanonicalSettingTransaction",
-			"TestTunnelConfigureUsesCanonicalPersistence",
 		},
 		"internal/interface/tui/page/config_test.go": {
 			"TestConfigSuccessfulEditorSaveCommitsDraftBeforeNavigation",

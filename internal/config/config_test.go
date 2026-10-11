@@ -89,9 +89,7 @@ func TestValidateNetworkExposureRequiresAuth(t *testing.T) {
 				mutate func(*Config)
 			}{
 				{name: "mcp disabled", mutate: func(cfg *Config) { cfg.HTTP.MCP.Auth.Enabled = false }},
-				{name: "admin auth disabled", mutate: func(cfg *Config) { cfg.HTTP.Admin.Auth.Enabled = false }},
 				{name: "mcp token missing", mutate: func(cfg *Config) { cfg.HTTP.MCP.Auth.TokenHash = "" }},
-				{name: "admin token missing", mutate: func(cfg *Config) { cfg.HTTP.Admin.Auth.TokenHash = "" }},
 			} {
 				t.Run(test.name, func(t *testing.T) {
 					candidate := cfg
@@ -105,7 +103,7 @@ func TestValidateNetworkExposureRequiresAuth(t *testing.T) {
 			cfg.HTTP.Admin.Auth.Enabled = false
 			cfg.HTTP.Admin.Auth.TokenHash = ""
 			if err := Validate(cfg); err != nil {
-				t.Fatalf("disabled admin endpoint unnecessarily required admin auth: %v", err)
+				t.Fatalf("retired admin HTTP settings affected MCP security validation: %v", err)
 			}
 		})
 	}
@@ -145,13 +143,13 @@ func TestValidateUnauthenticatedLoopbackRequiresAcknowledgement(t *testing.T) {
 	}
 }
 
-func TestValidateUnauthenticatedLoopbackAppliesPerEnabledEndpoint(t *testing.T) {
+func TestValidateUnauthenticatedLoopbackIgnoresRetiredAdmin(t *testing.T) {
 	cfg := Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp"
 	cfg.HTTP.Admin.Auth.Enabled = false
-	if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "allow_unauthenticated_loopback") {
-		t.Fatalf("admin auth-off without acknowledgement = %v", err)
+	if err := Validate(cfg); err != nil {
+		t.Fatalf("retired Admin auth unexpectedly requires acknowledgement: %v", err)
 	}
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if err := Validate(cfg); err != nil {
@@ -160,7 +158,7 @@ func TestValidateUnauthenticatedLoopbackAppliesPerEnabledEndpoint(t *testing.T) 
 	cfg.HTTP.Admin.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = false
 	if err := Validate(cfg); err != nil {
-		t.Fatalf("disabled admin endpoint unnecessarily required acknowledgement: %v", err)
+		t.Fatalf("retired admin endpoint unnecessarily required acknowledgement: %v", err)
 	}
 }
 

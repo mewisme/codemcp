@@ -69,7 +69,7 @@ func TestUpstreamOAuthManualCallbackDispatchUsesGoAuthorityWithoutAdminHTTP(t *t
 	}); err != nil {
 		t.Fatal(err)
 	}
-	legacy := capability.OAuthCallbackComplete
+	legacy := capability.ID("oauth.callback.complete")
 	if dispatcher.Bound(legacy) {
 		t.Fatal("protocol-only Admin HTTP callback became an operator operation")
 	}
@@ -131,21 +131,11 @@ func TestUpstreamOAuthManualCallbackDispatchUsesGoAuthorityWithoutAdminHTTP(t *t
 	if stored, err := oauthStore.Status("alpha"); err != nil || !stored.Configured {
 		t.Fatalf("OAuth credentials were not stored: %#v %v", stored, err)
 	}
-	// Until the Admin HTTP handler is retired, existing redirect_origin
-	// consumers must retain the old path with the session ID appended.
-	legacyStart, err := dispatcher.Dispatch(ctx, DispatchRequest{Operation: capability.UpstreamAuthLogin,
+	// The obsolete Admin redirect_origin must not mint a new, unusable login
+	// link after its HTTP callback listener has been retired.
+	_, err = dispatcher.Dispatch(ctx, DispatchRequest{Operation: capability.UpstreamAuthLogin,
 		Input: UpstreamOAuthInput{ID: "alpha", RedirectOrigin: "http://127.0.0.1:37422"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacyFlow := legacyStart.Value.(mcpoauth.FlowSession)
-	defer flows.Cancel(legacyFlow.ID)
-	legacyURL, err := url.Parse(legacyFlow.AuthorizationURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "http://127.0.0.1:37422/oauth/callback/" + legacyFlow.ID
-	if got := legacyURL.Query().Get("redirect_uri"); got != want {
-		t.Fatalf("legacy callback contract changed before Admin migration: got %q, want %q", got, want)
+	if err == nil || !strings.Contains(err.Error(), "redirect_uri") {
+		t.Fatalf("legacy Admin redirect origin was not rejected with migration guidance: %v", err)
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const InventoryVersion = 5
+const InventoryVersion = 6
 
 type SurfaceLifecycle struct {
 	Surface Surface `json:"surface"`
@@ -29,7 +29,6 @@ type OperationInventory struct {
 	Confirmation    ConfirmationPolicy `json:"confirmation"`
 	Effects         SemanticEffects    `json:"effects"`
 	CLI             CLIBinding         `json:"cli"`
-	Admin           []AdminBinding     `json:"admin"`
 	MCPTools        []string           `json:"mcp_tools"`
 	PlannedMCPTools []string           `json:"planned_mcp_tools,omitempty"`
 	Surfaces        []SurfaceContract  `json:"surfaces"`
@@ -51,7 +50,6 @@ type SurfaceCounts struct {
 var surfaceLifecycles = []SurfaceLifecycle{
 	{Surface: SurfaceCLI, Active: true},
 	{Surface: SurfaceTUI, Active: true},
-	{Surface: SurfaceBrowser, Active: true},
 	{Surface: SurfaceDesktop, Active: false},
 	{Surface: SurfaceTelegram, Active: true},
 }
@@ -76,7 +74,7 @@ func Inventory() InventorySnapshot {
 		operations = append(operations, OperationInventory{
 			ID: spec.ID, Kind: spec.Kind, Audience: spec.Audience, Authorization: spec.Authorization,
 			Risk: spec.Risk, Confirmation: spec.Confirmation, Effects: spec.Effects, CLI: spec.CLI,
-			Admin: append([]AdminBinding(nil), spec.Admin...), MCPTools: append([]string(nil), spec.MCPTools...),
+			MCPTools:        append([]string(nil), spec.MCPTools...),
 			PlannedMCPTools: append([]string(nil), spec.PlannedMCPTools...),
 			Surfaces:        append([]SurfaceContract(nil), spec.Surfaces...),
 		})

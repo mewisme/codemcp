@@ -39,7 +39,7 @@ func TestBootstrapBindsTelegramNavigationToCanonicalStatusOperation(t *testing.T
 	if !ok {
 		t.Fatalf("status value=%T", result.Value)
 	}
-	if result.Metadata.ID != capability.StatusOverview || !status.MCPHTTPEnabled || !status.AdminEnabled || !status.TunnelEnabled {
+	if result.Metadata.ID != capability.StatusOverview || !status.MCPHTTPEnabled || status.AdminEnabled || !status.TunnelEnabled {
 		t.Fatalf("result=%#v status=%#v", result, status)
 	}
 	if status.TunnelConfigured || status.TunnelRunning || status.TunnelReady {

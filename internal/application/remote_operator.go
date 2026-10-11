@@ -154,11 +154,10 @@ func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperato
 		{capability.ConfigPath, func(ctx context.Context, _ any) (any, error) { return ConfigSource(ctx) }},
 		{capability.ConfigVerify, func(ctx context.Context, _ any) (any, error) { return VerifyConfigContext(ctx) }},
 		{capability.HealthRead, func(ctx context.Context, _ any) (any, error) {
-			cfg, err := config.Load()
-			if err != nil {
+			if _, err := config.Load(); err != nil {
 				return HealthStatus{}, err
 			}
-			return HealthStatus{OK: true, AdminAuthEnabled: cfg.HTTP.Admin.Auth.Enabled}, nil
+			return HealthStatus{OK: true, AdminAuthEnabled: false}, nil
 		}},
 		{capability.LogsClear, func(ctx context.Context, _ any) (any, error) {
 			if err := ClearLogs(ctx); err != nil {
@@ -305,24 +304,17 @@ func beginUpstreamOAuth(ctx context.Context, services RemoteOperatorServices, in
 			return mcpoauth.FlowSession{}, errors.New("server uses static Authorization; remove it before managed OAuth login")
 		}
 	}
-	if strings.TrimSpace(input.RedirectOrigin) != "" && strings.TrimSpace(input.RedirectURI) != "" {
-		return mcpoauth.FlowSession{}, errors.New("specify either redirect_uri or redirect_origin")
+	if strings.TrimSpace(input.RedirectOrigin) != "" {
+		// Legacy redirect_origin created a callback served by Browser Admin.
+		// With that listener retired, reject instead of returning an unusable
+		// authorization link or silently changing a registered client redirect.
+		return mcpoauth.FlowSession{}, errors.New("redirect_origin requires the retired Admin callback; use redirect_uri with an exact provider-approved URL or the manual loopback default")
 	}
 	flowCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	login := mcpoauth.LoginConfig{
 		ServerID: id, ServerURL: server.URL, Scope: server.Auth.Scope, Issuer: input.Issuer,
 		ClientID: input.ClientID, ClientSecretEnvVar: input.ClientSecretEnvVar, ClientMetadataURL: input.ClientMetadataURL,
-	}
-	if strings.TrimSpace(input.RedirectOrigin) != "" {
-		// Keep the legacy Admin callback session suffix until every existing
-		// Admin/Telegram consumer has migrated in Phase 3. Manual callbacks
-		// register an exact URI instead, without a path suffix.
-		origin, err := mcpoauth.ValidateRedirectOrigin(input.RedirectOrigin)
-		if err != nil {
-			return mcpoauth.FlowSession{}, err
-		}
-		return services.OAuthFlows.Begin(flowCtx, login, strings.TrimRight(origin, "/")+"/oauth/callback", input.Scope)
 	}
 	redirectURI := mcpoauth.DefaultManualRedirectURI
 	if strings.TrimSpace(input.RedirectURI) != "" {

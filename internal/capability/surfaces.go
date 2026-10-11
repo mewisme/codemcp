@@ -19,10 +19,6 @@ var remoteBootstrapOperationIDs = idSet(
 	ConfigMigrateSecrets,
 )
 
-// Only the retired-in-Phase-5/6 Browser Admin has no protected operator
-// completion input. Telegram now has owner-bound protected replies.
-var browserBootstrapOperationIDs = idSet(UpstreamAuthComplete)
-
 var remoteHostLocalOperationIDs = idSet(
 	ServerForeground,
 	MCPStdio,
@@ -105,8 +101,7 @@ func productSurfaceExemption(spec Spec, surface Surface) (SurfaceContract, bool)
 			SafeAlternative: protocolSafeAlternative(spec),
 		}, true
 	}
-	if ((surface == SurfaceBrowser || surface == SurfaceTelegram) && remoteBootstrapOperationIDs[spec.ID]) ||
-		(surface == SurfaceBrowser && browserBootstrapOperationIDs[spec.ID]) ||
+	if (surface == SurfaceTelegram && remoteBootstrapOperationIDs[spec.ID]) ||
 		(surface == SurfaceTelegram && telegramBootstrapOperationIDs[spec.ID]) {
 		return SurfaceContract{
 			Surface:         surface,
@@ -118,7 +113,7 @@ func productSurfaceExemption(spec Spec, surface Surface) (SurfaceContract, bool)
 			SafeAlternative: cliSafeAlternative(spec),
 		}, true
 	}
-	if ((surface == SurfaceBrowser || surface == SurfaceTelegram) && remoteHostLocalOperationIDs[spec.ID]) ||
+	if (surface == SurfaceTelegram && remoteHostLocalOperationIDs[spec.ID]) ||
 		(surface == SurfaceTUI && tuiHostLocalOperationIDs[spec.ID]) {
 		return SurfaceContract{
 			Surface:         surface,
@@ -214,11 +209,10 @@ func exemptionGuardMatches(spec Spec, contract SurfaceContract) bool {
 	case SurfaceGuardProtocolAudience:
 		return spec.Audience == AudienceAgent || spec.Audience == AudienceProtocol
 	case SurfaceGuardBootstrapOperation:
-		return ((contract.Surface == SurfaceBrowser || contract.Surface == SurfaceTelegram) && remoteBootstrapOperationIDs[spec.ID]) ||
-			(contract.Surface == SurfaceBrowser && browserBootstrapOperationIDs[spec.ID]) ||
+		return (contract.Surface == SurfaceTelegram && remoteBootstrapOperationIDs[spec.ID]) ||
 			(contract.Surface == SurfaceTelegram && telegramBootstrapOperationIDs[spec.ID])
 	case SurfaceGuardHostLocalOperation:
-		return ((contract.Surface == SurfaceBrowser || contract.Surface == SurfaceTelegram) && remoteHostLocalOperationIDs[spec.ID]) ||
+		return (contract.Surface == SurfaceTelegram && remoteHostLocalOperationIDs[spec.ID]) ||
 			(contract.Surface == SurfaceTUI && tuiHostLocalOperationIDs[spec.ID])
 	case SurfaceGuardRemovedArchitecture:
 		return removedArchitectureOperationIDs[spec.ID]

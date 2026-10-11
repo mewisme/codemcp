@@ -210,11 +210,8 @@ func TestUniversalSurfaceAdapterGuardsRemainPresent(t *testing.T) {
 		"internal/interface/tui/reachability_test.go": {
 			"TestTUIProductReachabilityDescriptorsResolveLiveActions",
 		},
-		"internal/interface/admin/operation_contract_test.go": {
-			"TestPublicAdminOperationsHaveCanonicalIDs",
-		},
-		"internal/capability/adapter_enforcement_test.go": {
-			"TestBrowserFrontendAdapterEvidenceMatchesRegistry",
+		"internal/capability/retired_browser_boundary_test.go": {
+			"TestRetiredBrowserAdminNoLongerHasCapabilityBindings",
 		},
 		"internal/tools/capability_contract_test.go": {
 			"TestBuiltInToolsHaveCanonicalOperationIDs",
@@ -264,9 +261,6 @@ func TestUniversalInventoryDoesNotReintroduceRejectedTunnelModels(t *testing.T) 
 		fmt.Fprintf(&corpus, "%s %s", spec.ID, spec.CLI.CanonicalPath)
 		for _, alias := range spec.CLI.Aliases {
 			fmt.Fprintf(&corpus, " %s", alias)
-		}
-		for _, binding := range spec.Admin {
-			fmt.Fprintf(&corpus, " %s %s", binding.Method, binding.Path)
 		}
 		for _, tool := range spec.MCPTools {
 			fmt.Fprintf(&corpus, " %s", tool)

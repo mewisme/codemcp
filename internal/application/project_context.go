@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/instructioncontext"
 	"go.mewis.me/codemcp/internal/integrations/codegraph"
 	"go.mewis.me/codemcp/internal/projectcontext"
@@ -12,11 +11,9 @@ import (
 )
 
 func ProjectContextEnvironment() (bool, int) {
-	cfg, err := config.Load()
-	if err != nil {
-		return false, 0
-	}
-	return cfg.HTTP.Admin.Enabled, cfg.HTTP.Admin.Port
+	// The retired Browser Admin has no listener even when a released config
+	// contains the old http.admin keys.
+	return false, 0
 }
 
 func ProjectContextToolProfile(ctx context.Context) instructioncontext.ToolProfile {

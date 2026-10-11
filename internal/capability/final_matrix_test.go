@@ -246,7 +246,7 @@ func TestAgentInstructionOperationsRemainProtocolOnlyOnProductSurfaces(t *testin
 		if len(spec.MCPTools) == 0 {
 			t.Fatalf("operation %s lost MCP tool binding", id)
 		}
-		if spec.HasCLI() || len(spec.Admin) != 0 {
+		if spec.HasCLI() {
 			t.Fatalf("agent-only operation %s gained human/admin binding: %#v", id, spec)
 		}
 		for _, surface := range ProductSurfaces {

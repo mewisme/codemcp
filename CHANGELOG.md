@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Retired the Go Browser Admin HTTP listener, REST API, event streams, embedded Web handler and legacy `/oauth/callback/` endpoint. MCP HTTP health/tools and authentication, private runtime control, native Desktop and Telegram Mini App transports, and secure tunnel administration remain independent. Released `http.admin.*` configuration is still accepted as inert upgrade input until the planned configuration migration; it no longer binds a port, alters MCP network reloads, or causes an Admin auth warning. Upstream OAuth completion now uses protected operator-owned full callback URLs; legacy `redirect_origin` requests fail with guidance to use `redirect_uri` instead.
+
 ### Fixed
 
 - Desktop primary WebView2 now automatically reconciles its native bounds against the React workspace viewport after runtime synchronization, window resizing, or transient native layout drift. Position and size are applied atomically, corrected only when device-pixel geometry differs, and checked periodically without reloading ChatGPT; parked background agent surfaces remain offscreen.

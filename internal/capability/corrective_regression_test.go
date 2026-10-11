@@ -168,14 +168,9 @@ func TestCorrectiveRegressionEvidenceMatrix(t *testing.T) {
 			},
 		},
 		{
-			domain: "Admin API operation parity",
-			file:   "internal/interface/admin/operation_contract_test.go",
-			tests:  []string{"TestPublicAdminOperationsHaveCanonicalIDs"},
-		},
-		{
-			domain: "Browser Admin adapter parity",
-			file:   "internal/capability/adapter_enforcement_test.go",
-			tests:  []string{"TestBrowserFrontendAdapterEvidenceMatchesRegistry"},
+			domain: "retired Browser and protocol callback operation safety",
+			file:   "internal/capability/retired_browser_boundary_test.go",
+			tests:  []string{"TestRetiredBrowserAdminNoLongerHasCapabilityBindings"},
 		},
 		{
 			domain: "TUI capability parity",

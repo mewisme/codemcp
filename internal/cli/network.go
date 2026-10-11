@@ -133,21 +133,14 @@ func endpointURL(host string, port int, endpointPath string) string {
 
 func logReadyEndpoints(log *logger.Logger, cfg config.Config, plan listenerPlan) {
 	mcpEndpoints := make([]string, 0, len(plan.Addresses))
-	adminEndpoints := make([]string, 0, len(plan.Addresses))
 	for _, address := range plan.Addresses {
 		if cfg.HTTP.MCP.Enabled {
 			mcpEndpoints = append(mcpEndpoints, endpointURL(address.Host, cfg.HTTP.MCP.Port, "/mcp"))
-		}
-		if cfg.HTTP.Admin.Enabled {
-			adminEndpoints = append(adminEndpoints, endpointURL(address.Host, cfg.HTTP.Admin.Port, "/"))
 		}
 	}
 	fields := []logger.Field{logger.With("mcp_http_enabled", cfg.HTTP.MCP.Enabled)}
 	if cfg.HTTP.MCP.Enabled {
 		fields = append(fields, logger.With("mcp", mcpEndpoints))
-	}
-	if cfg.HTTP.Admin.Enabled {
-		fields = append(fields, logger.With("admin", adminEndpoints))
 	}
 	fields = append(fields, logger.WithVerbose("expose", cfg.HTTP.Exposure.Mode))
 	switch cfg.HTTP.Exposure.Mode {
@@ -175,15 +168,9 @@ func logEndpointDetails(log *logger.Logger, cfg config.Config) {
 		if cfg.HTTP.MCP.Enabled {
 			log.Detail(endpointDetailLabel("mcp", address), endpointURL(address.Host, cfg.HTTP.MCP.Port, "/mcp"))
 		}
-		if cfg.HTTP.Admin.Enabled {
-			log.Detail(endpointDetailLabel("admin", address), endpointURL(address.Host, cfg.HTTP.Admin.Port, "/"))
-		}
 	}
 	if !cfg.HTTP.MCP.Enabled {
 		log.Detail("mcp http", "disabled")
-	}
-	if !cfg.HTTP.Admin.Enabled {
-		log.Detail("admin", "disabled")
 	}
 }
 
@@ -200,15 +187,9 @@ func endpointPresentationFields(cfg config.Config) []presentation.Field {
 		if cfg.HTTP.MCP.Enabled {
 			fields = append(fields, presentation.Field{Label: endpointDetailLabel("mcp", address), Value: endpointURL(address.Host, cfg.HTTP.MCP.Port, "/mcp")})
 		}
-		if cfg.HTTP.Admin.Enabled {
-			fields = append(fields, presentation.Field{Label: endpointDetailLabel("admin", address), Value: endpointURL(address.Host, cfg.HTTP.Admin.Port, "/")})
-		}
 	}
 	if !cfg.HTTP.MCP.Enabled {
 		fields = append(fields, presentation.Field{Label: "mcp http", Value: "disabled"})
-	}
-	if !cfg.HTTP.Admin.Enabled {
-		fields = append(fields, presentation.Field{Label: "admin", Value: "disabled"})
 	}
 	return fields
 }

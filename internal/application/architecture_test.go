@@ -290,8 +290,6 @@ func TestRepresentativeWorkspaceAdaptersCannotBypassApplicationMutationOwner(t *
 	root := architectureRepositoryRoot(t)
 	files := []string{
 		"internal/cli/workspace.go",
-		"internal/interface/admin/workspaces.go",
-		"internal/interface/admin/workspace_containers.go",
 		"internal/interface/tui/page/workspace.go",
 		"internal/interface/tui/page/workspace_editor.go",
 		"internal/telegram/workspace_approval.go",

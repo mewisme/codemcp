@@ -234,7 +234,7 @@ func TestConfigSetInvalidBatchIsRejectedBeforeApproval(t *testing.T) {
 		configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "http.mcp.port", Value: "not-a-port"}),
 		configSetArgs(harness.workspaceID,
 			mcpconfigwire.Change{Key: "http.mcp.port", Value: "40124"},
-			mcpconfigwire.Change{Key: "http.admin.port", Value: "40124"},
+			mcpconfigwire.Change{Key: "http.mcp.enabled", Value: "false"},
 		),
 	} {
 		result, err := harness.runtime.Call(configApprovalContext("invalid", "invalid-request"), mcpconfigwire.SetToolName, args)

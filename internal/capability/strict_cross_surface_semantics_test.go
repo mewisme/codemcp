@@ -201,9 +201,9 @@ func TestStrictCrossSurfaceBehavioralEvidenceRemainsExecutable(t *testing.T) {
 			markers: []string{"TestUpstreamOAuthIsDiscoverableAndAuthorizationResultIsTokenFree"},
 		},
 		{
-			domain:  "upstream oauth browser projection",
-			file:    "internal/interface/admin/oauth_test.go",
-			markers: []string{"TestUpstreamOAuthAdminFlowDoesNotExposeTokens"},
+			domain:  "Go-owned upstream OAuth callback is independent of Admin HTTP",
+			file:    "internal/application/remote_operator_oauth_test.go",
+			markers: []string{"TestUpstreamOAuthManualCallbackDispatchUsesGoAuthorityWithoutAdminHTTP"},
 		},
 		{
 			domain:  "codegraph workspace lifecycle",
@@ -229,9 +229,9 @@ func TestStrictCrossSurfaceBehavioralEvidenceRemainsExecutable(t *testing.T) {
 			markers: []string{"TestProcessManagerPublishesCommittedNaturalTerminalTruth", "TestProcessManagerPublishesOneTerminalEventWhenStopRacesExit"},
 		},
 		{
-			domain:  "execution stream canonical projection",
-			file:    "internal/interface/admin/executions_test.go",
-			markers: []string{"TestWorkspaceExecutionSSEStartsWithSnapshotAndStreamsUntilCompletion"},
+			domain:  "execution canonical stream through private runtime control",
+			file:    "internal/cli/runtime_control_test.go",
+			markers: []string{"TestRuntimeControlExecutionFeedReplaysAndStreamsCombinedOutput"},
 		},
 		{
 			domain:  "completion truth and notification isolation",
@@ -250,11 +250,6 @@ func TestStrictCrossSurfaceBehavioralEvidenceRemainsExecutable(t *testing.T) {
 				"TestCanonicalLLMOperationsBindStableResultsAndProtectedCredentials",
 				"TestLLMDispatcherOwnsCustomProviderMutationAndTypedErrors",
 			},
-		},
-		{
-			domain:  "llm browser convergence",
-			file:    "internal/interface/admin/llm_test.go",
-			markers: []string{"TestLLMAdminRoutesConvergeWithCanonicalStateAndProtectCredentials"},
 		},
 		{
 			domain:  "llm telegram convergence",

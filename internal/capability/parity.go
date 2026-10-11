@@ -120,11 +120,6 @@ func productAdapterEvidence(operation OperationInventory, contract SurfaceContra
 			return nil, false
 		}
 		return []string{"command-backed action " + operation.CLI.CanonicalPath}, true
-	case SurfaceBrowser:
-		if !browserFrontendOperationIDs[operation.ID] {
-			return nil, false
-		}
-		return []string{"frontend operation " + string(operation.ID)}, true
 	case SurfaceTelegram:
 		return telegramProductAdapterEvidence(operation.ID)
 	default:

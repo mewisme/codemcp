@@ -301,7 +301,7 @@ func defaultDoctorProviders(deps DoctorDependencies) []doctor.Provider {
 			cfg := inspection.Config
 			return doctor.Component{
 				State: doctor.StateHealthy, Severity: doctor.SeverityInfo, Summary: "listener configuration is readable",
-				Flags: []doctor.Flag{{ID: "mcp_http", Value: cfg.HTTP.MCP.Enabled}, {ID: "admin", Value: cfg.HTTP.Admin.Enabled}, {ID: "secure_tunnel", Value: cfg.Tunnel.Enabled}},
+				Flags: []doctor.Flag{{ID: "mcp_http", Value: cfg.HTTP.MCP.Enabled}, {ID: "secure_tunnel", Value: cfg.Tunnel.Enabled}},
 			}, nil
 		}),
 		doctorProvider(doctor.ComponentShellProvider, func(context.Context) (doctor.Component, error) {

@@ -148,10 +148,6 @@ func TestSecurityPolicyIsOwnedByCanonicalOperationAcrossBindings(t *testing.T) {
 			id, found := ForPath(path)
 			assert("CLI "+path, id, found)
 		}
-		for _, binding := range spec.Admin {
-			id, found := ForAdmin(binding.Method, binding.Path)
-			assert("Admin "+binding.Method+" "+binding.Path, id, found)
-		}
 		for _, tool := range spec.MCPTools {
 			id, found := ForMCPTool(tool)
 			assert("MCP "+tool, id, found)

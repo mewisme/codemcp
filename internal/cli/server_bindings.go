@@ -12,11 +12,10 @@ import (
 )
 
 type httpBindings struct {
-	cfg            config.Config
-	plan           listenerPlan
-	mcpListeners   []net.Listener
-	adminListeners []net.Listener
-	servers        []*http.Server
+	cfg          config.Config
+	plan         listenerPlan
+	mcpListeners []net.Listener
+	servers      []*http.Server
 }
 
 func openHTTPBindings(cfg config.Config, plan listenerPlan) (*httpBindings, error) {
@@ -44,13 +43,6 @@ func openHTTPBindingsModeContext(ctx context.Context, cfg config.Config, plan li
 			return nil, err
 		}
 	}
-	if cfg.HTTP.Admin.Enabled {
-		bindings.adminListeners, bindings.cfg.HTTP.Admin.Port, err = listen(ctx, "admin", plan.Hosts, cfg.HTTP.Admin.Port)
-		if err != nil {
-			closeListeners(bindings.mcpListeners)
-			return nil, err
-		}
-	}
 	return bindings, nil
 }
 
@@ -58,14 +50,9 @@ func (b *httpBindings) Start(runtime *app.App, errCh chan<- error) {
 	if b == nil {
 		return
 	}
-	b.servers = make([]*http.Server, 0, len(b.mcpListeners)+len(b.adminListeners))
+	b.servers = make([]*http.Server, 0, len(b.mcpListeners))
 	for _, listener := range b.mcpListeners {
 		server := newHTTPServer(runtime.MCPHandler())
-		b.servers = append(b.servers, server)
-		go serveHTTP(server, listener, errCh)
-	}
-	for _, listener := range b.adminListeners {
-		server := newHTTPServer(runtime.AdminHandler())
 		b.servers = append(b.servers, server)
 		go serveHTTP(server, listener, errCh)
 	}
@@ -77,10 +64,8 @@ func (b *httpBindings) Shutdown() error {
 	}
 	err := shutdownServers(b.servers)
 	closeListeners(b.mcpListeners)
-	closeListeners(b.adminListeners)
 	b.servers = nil
 	b.mcpListeners = nil
-	b.adminListeners = nil
 	return err
 }
 
@@ -89,13 +74,11 @@ func (b *httpBindings) CloseUnstarted() {
 		return
 	}
 	closeListeners(b.mcpListeners)
-	closeListeners(b.adminListeners)
 	b.mcpListeners = nil
-	b.adminListeners = nil
 }
 
 func networkConfigEqual(left, right config.Config) bool {
-	return left.HTTP.MCP.Enabled == right.HTTP.MCP.Enabled && left.HTTP.MCP.Port == right.HTTP.MCP.Port && config.ExposureEqual(left.HTTP.Exposure, right.HTTP.Exposure) && left.HTTP.Admin == right.HTTP.Admin
+	return left.HTTP.MCP.Enabled == right.HTTP.MCP.Enabled && left.HTTP.MCP.Port == right.HTTP.MCP.Port && config.ExposureEqual(left.HTTP.Exposure, right.HTTP.Exposure)
 }
 
 func listenerPlanEqual(left, right listenerPlan) bool { return slices.Equal(left.Hosts, right.Hosts) }
@@ -105,16 +88,8 @@ func listenerPortsDisjoint(left config.Config, right config.Config) bool {
 	if left.HTTP.MCP.Enabled {
 		leftPorts[left.HTTP.MCP.Port] = struct{}{}
 	}
-	if left.HTTP.Admin.Enabled {
-		leftPorts[left.HTTP.Admin.Port] = struct{}{}
-	}
 	if right.HTTP.MCP.Enabled {
 		if _, exists := leftPorts[right.HTTP.MCP.Port]; exists {
-			return false
-		}
-	}
-	if right.HTTP.Admin.Enabled {
-		if _, exists := leftPorts[right.HTTP.Admin.Port]; exists {
 			return false
 		}
 	}

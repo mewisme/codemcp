@@ -37,12 +37,6 @@ func Validate(cfg Config) error {
 	if cfg.HTTP.MCP.Port < 1 || cfg.HTTP.MCP.Port > 65535 {
 		return fmt.Errorf("http.mcp.port must be between 1 and 65535: %d", cfg.HTTP.MCP.Port)
 	}
-	if cfg.HTTP.Admin.Enabled && (cfg.HTTP.Admin.Port < 1 || cfg.HTTP.Admin.Port > 65535) {
-		return fmt.Errorf("http.admin.port must be between 1 and 65535: %d", cfg.HTTP.Admin.Port)
-	}
-	if cfg.HTTP.MCP.Enabled && cfg.HTTP.Admin.Enabled && cfg.HTTP.Admin.Port == cfg.HTTP.MCP.Port {
-		return errors.New("http.admin.port must differ from http.mcp.port")
-	}
 	if _, err := NormalizeAllowDirs(cfg.Permissions.AllowDirs); err != nil {
 		return err
 	}
@@ -132,8 +126,7 @@ func Validate(cfg Config) error {
 		return fmt.Errorf("http.exposure.mode must be none, all, 0.0.0.0, or interfaces: %q", cfg.HTTP.Exposure.Mode)
 	}
 	mcpUnauthenticated := cfg.HTTP.MCP.Enabled && !cfg.HTTP.MCP.Auth.Enabled
-	adminUnauthenticated := cfg.HTTP.Admin.Enabled && !cfg.HTTP.Admin.Auth.Enabled
-	if mcpUnauthenticated || adminUnauthenticated {
+	if mcpUnauthenticated {
 		if !cfg.HTTP.Security.AllowUnauthenticatedLoopback {
 			return errors.New("disabling authentication on an enabled HTTP endpoint requires http.security.allow_unauthenticated_loopback=true; this acknowledgement is only valid with http.exposure.mode=none")
 		}
@@ -141,22 +134,16 @@ func Validate(cfg Config) error {
 			return errors.New("unauthenticated HTTP endpoints require http.exposure.mode=none (loopback only); network exposure cannot be combined with disabled authentication")
 		}
 	}
-	if exposure.Mode != ExposureNone && (cfg.HTTP.MCP.Enabled || cfg.HTTP.Admin.Enabled) {
+	if exposure.Mode != ExposureNone && cfg.HTTP.MCP.Enabled {
 		if !cfg.HTTP.Security.AllowInsecure {
 			return errors.New("non-loopback HTTP exposure requires http.security.allow_insecure=true; prefer Secure MCP Tunnel or a TLS reverse proxy")
 		}
 		if cfg.HTTP.MCP.Enabled && (!cfg.HTTP.MCP.Auth.Enabled || cfg.HTTP.MCP.Auth.TokenHash == "") {
 			return errors.New("network exposure requires MCP authentication with a configured token; run cm auth mcp create")
 		}
-		if cfg.HTTP.Admin.Enabled && (!cfg.HTTP.Admin.Auth.Enabled || cfg.HTTP.Admin.Auth.TokenHash == "") {
-			return errors.New("network exposure with the admin endpoint enabled requires admin authentication with a configured token; run cm auth admin create")
-		}
 	}
 	if cfg.HTTP.MCP.Enabled && cfg.HTTP.MCP.Auth.Enabled && cfg.HTTP.MCP.Auth.TokenHash == "" {
 		return errors.New("MCP auth is enabled but no token is configured; run cm auth mcp create")
-	}
-	if cfg.HTTP.Admin.Enabled && cfg.HTTP.Admin.Auth.Enabled && cfg.HTTP.Admin.Auth.TokenHash == "" {
-		return errors.New("admin auth is enabled but no token is configured; run cm auth admin create")
 	}
 	if err := tunnel.ValidateConfig(cfg.Tunnel); err != nil {
 		return err
@@ -175,11 +162,11 @@ func UnauthenticatedLoopbackActive(cfg Config) bool {
 	if !cfg.HTTP.Security.AllowUnauthenticatedLoopback {
 		return false
 	}
-	return (cfg.HTTP.MCP.Enabled && !cfg.HTTP.MCP.Auth.Enabled) || (cfg.HTTP.Admin.Enabled && !cfg.HTTP.Admin.Auth.Enabled)
+	return cfg.HTTP.MCP.Enabled && !cfg.HTTP.MCP.Auth.Enabled
 }
 
 func UnauthenticatedLoopbackWarning() string {
-	return "WARNING: unauthenticated loopback is active — MCP and/or Admin HTTP accept requests without credentials on loopback; re-enable authentication as soon as practical"
+	return "WARNING: unauthenticated loopback is active — MCP HTTP accepts requests without credentials on loopback; re-enable authentication as soon as practical"
 }
 
 func CleartextHTTPActive(cfg Config) bool {

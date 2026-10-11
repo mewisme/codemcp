@@ -46,7 +46,7 @@ func TestStatusReportsManagedRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := output.String()
-	for _, expected := range []string{"✓ CodeMCP is running", "Runtime", "session", "run_status", "managed", "system · " + runtimeBackendLabel("system"), "service", "cm-system-test", "Endpoints", "Config", "mcp off · admin off", "Tunnel", "✓ OpenAI Secure MCP Tunnel is connected", "tunnel_status"} {
+	for _, expected := range []string{"✓ CodeMCP is running", "Runtime", "session", "run_status", "managed", "system · " + runtimeBackendLabel("system"), "service", "cm-system-test", "Endpoints", "Config", "mcp off", "Tunnel", "✓ OpenAI Secure MCP Tunnel is connected", "tunnel_status"} {
 		if !strings.Contains(text, expected) {
 			t.Fatalf("status missing %q: %s", expected, text)
 		}
@@ -397,10 +397,13 @@ func TestRenderStatusVerboseEndpointsUsePresenterNestedFields(t *testing.T) {
 	var output bytes.Buffer
 	renderStatusEndpoints(presentation.New(&output, presentation.ModePlain, presentation.Capabilities{Width: 100, Unicode: true}), snapshot, true)
 	text := output.String()
-	for _, expected := range []string{"Endpoints", "  loopback", "    mcp http", "    admin"} {
+	for _, expected := range []string{"Endpoints", "  loopback", "    mcp http"} {
 		if !strings.Contains(text, expected) {
 			t.Fatalf("verbose endpoint presentation missing %q: %s", expected, text)
 		}
+	}
+	if strings.Contains(text, "    admin") {
+		t.Fatalf("retired Admin HTTP endpoint was still advertised: %s", text)
 	}
 }
 

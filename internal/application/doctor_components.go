@@ -25,14 +25,12 @@ func runtimeControlDoctorComponent(status runtimecontrol.RuntimeStatus, running 
 		Metrics: []doctor.Metric{
 			{ID: "pid", Value: int64(status.PID)},
 			{ID: "server_port", Value: int64(status.ServerPort)},
-			{ID: "admin_port", Value: int64(status.AdminPort)},
 			{ID: "tool_count", Value: int64(status.ToolCount)},
 		},
 		Flags: []doctor.Flag{
 			{ID: "managed", Value: status.Managed},
 			{ID: "starting", Value: status.Starting},
 			{ID: "server_enabled", Value: status.ServerEnabled},
-			{ID: "admin_enabled", Value: status.AdminEnabled},
 			{ID: "tunnel_enabled", Value: status.TunnelEnabled},
 			{ID: "tunnel_configured", Value: status.TunnelConfigured},
 			{ID: "tunnel_running", Value: status.TunnelRunning},

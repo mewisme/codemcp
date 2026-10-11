@@ -20,17 +20,16 @@ import (
 func healthCommand() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{Use: "health", Short: "Show lightweight CodeMCP health", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		cfg, err := config.Load()
-		if err != nil {
+		if _, err := config.Load(); err != nil {
 			return err
 		}
-		value := application.HealthStatus{OK: true, AdminAuthEnabled: cfg.HTTP.Admin.Auth.Enabled}
+		value := application.HealthStatus{OK: true, AdminAuthEnabled: false}
 		if asJSON {
 			return writeResultJSON(cmd, value)
 		}
 		p := commandPresenter(cmd)
 		p.StateSection(presentation.StatusSuccess, "CodeMCP configuration is healthy")
-		p.Fields(presentation.Field{Label: "ok", Value: value.OK}, presentation.Field{Label: "admin auth", Value: value.AdminAuthEnabled})
+		p.Fields(presentation.Field{Label: "ok", Value: value.OK})
 		return nil
 	}}
 	addJSONResultFlag(cmd, &asJSON)

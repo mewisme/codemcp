@@ -150,7 +150,6 @@ const (
 	TunnelConfigRead                  ID = "tunnel.config.read"
 	ActivityStream                    ID = "activity.stream"
 	ActivityView                      ID = "activity.view"
-	OAuthCallbackComplete             ID = "oauth.callback.complete"
 	IntegrationRTKStatus              ID = "integration.rtk.status"
 	IntegrationRTKEnable              ID = "integration.rtk.enable"
 	IntegrationRTKDisable             ID = "integration.rtk.disable"
@@ -343,10 +342,9 @@ func buildSpecs() []Spec {
 		operatorSensitive(LLMProviderCredentialClear, "llm provider key clear", false, "llm ollama key clear"),
 	}
 	values = append(values, integrationSpecs()...)
-	values = append(values, adminOnlySpecs()...)
+	values = append(values, auxiliaryOperatorSpecs()...)
 	values = append(values, agentOnlySpecs()...)
 	for index := range values {
-		values[index].Admin = append([]AdminBinding(nil), adminBindings[values[index].ID]...)
 		values[index].MCPTools = append(values[index].MCPTools, mcpToolBindings[values[index].ID]...)
 		values[index].PlannedMCPTools = append(values[index].PlannedMCPTools, plannedMCPToolBindings[values[index].ID]...)
 		values[index].Surfaces = surfaceContracts(values[index])
@@ -458,51 +456,6 @@ func ForPath(path string) (ID, bool) {
 	return "", false
 }
 
-func ForAdmin(method, path string) (ID, bool) {
-	want := normalizeAdminBinding(AdminBinding{Method: method, Path: path})
-	for _, spec := range specs {
-		for _, binding := range spec.Admin {
-			if normalizeAdminBinding(binding) == want {
-				return spec.ID, true
-			}
-		}
-	}
-	return "", false
-}
-
-func ForAdminRequest(method, path string) (ID, bool) {
-	want := normalizeAdminBinding(AdminBinding{Method: method, Path: path})
-	for _, spec := range specs {
-		for _, binding := range spec.Admin {
-			candidate := normalizeAdminBinding(binding)
-			if candidate.Method == want.Method && matchAdminPath(candidate.Path, want.Path) {
-				return spec.ID, true
-			}
-		}
-	}
-	return "", false
-}
-
-func matchAdminPath(pattern, path string) bool {
-	patternParts := strings.Split(strings.Trim(pattern, "/"), "/")
-	pathParts := strings.Split(strings.Trim(path, "/"), "/")
-	if len(patternParts) != len(pathParts) {
-		return false
-	}
-	for index, part := range patternParts {
-		if strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}") {
-			if strings.TrimSpace(pathParts[index]) == "" {
-				return false
-			}
-			continue
-		}
-		if part != pathParts[index] {
-			return false
-		}
-	}
-	return true
-}
-
 func ForMCPTool(name string) (ID, bool) {
 	name = strings.TrimSpace(name)
 	for _, spec := range specs {
@@ -557,7 +510,6 @@ func NormalizePath(path string) string {
 
 func cloneSpec(spec Spec) Spec {
 	spec.CLI.Aliases = append([]string(nil), spec.CLI.Aliases...)
-	spec.Admin = append([]AdminBinding(nil), spec.Admin...)
 	spec.MCPTools = append([]string(nil), spec.MCPTools...)
 	spec.PlannedMCPTools = append([]string(nil), spec.PlannedMCPTools...)
 	spec.Surfaces = append([]SurfaceContract(nil), spec.Surfaces...)

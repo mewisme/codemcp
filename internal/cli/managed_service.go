@@ -355,9 +355,6 @@ func renderManagedLifecycleResultWithReadiness(cmd *cobra.Command, message strin
 		} else {
 			fields = append(fields, presentation.Field{Label: "mcp http", Value: "disabled"})
 		}
-		if status.AdminEnabled {
-			fields = append(fields, presentation.Field{Label: "admin", Value: fmt.Sprintf("http://127.0.0.1:%d/", status.AdminPort)})
-		}
 		presenter.NestedFields(fields...)
 		renderManagedReadinessScopesExcept(presenter, status, skipReadiness)
 		if _, streamed := skipReadiness["tunnel"]; !streamed {
@@ -420,9 +417,6 @@ func renderManagedRestartResult(cmd *cobra.Command, spec managed.Spec, manager m
 			fields = append(fields, presentation.Field{Label: "mcp http", Value: fmt.Sprintf("http://127.0.0.1:%d/mcp", status.ServerPort)})
 		} else {
 			fields = append(fields, presentation.Field{Label: "mcp http", Value: "disabled"})
-		}
-		if status.AdminEnabled {
-			fields = append(fields, presentation.Field{Label: "admin", Value: fmt.Sprintf("http://127.0.0.1:%d/", status.AdminPort)})
 		}
 		presenter.NestedFields(fields...)
 		if warning := managed.PersistenceWarning(spec); warning != "" {

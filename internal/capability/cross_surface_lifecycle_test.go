@@ -64,11 +64,6 @@ func TestCrossSurfaceLifecycleRegressionEvidenceMatrix(t *testing.T) {
 			},
 		},
 		{
-			domain:  "workspace relocation admin projection",
-			file:    "internal/interface/admin/api_test.go",
-			markers: []string{"TestWorkspaceAPIRelocateDuplicateConflictAndResolution"},
-		},
-		{
 			domain:  "workspace relocation tui projection",
 			file:    "internal/interface/tui/page/workspace_test.go",
 			markers: []string{"TestWorkspaceRelocateEditorUsesFinalEnterSubmit"},
@@ -101,11 +96,6 @@ func TestCrossSurfaceLifecycleRegressionEvidenceMatrix(t *testing.T) {
 				"TestScopedAndUniversalStaticSettingParity",
 				"TestTunnelAdminGenericScopedAndFlagParity",
 			},
-		},
-		{
-			domain:  "settings admin projection",
-			file:    "internal/interface/admin/api_test.go",
-			markers: []string{"TestConfigAPIMutationUsesCanonicalSettingTransaction"},
 		},
 		{
 			domain:  "settings telegram projection",
@@ -166,11 +156,6 @@ func TestCrossSurfaceLifecycleRegressionEvidenceMatrix(t *testing.T) {
 			domain:  "telegram mini app realtime reconnect",
 			file:    "desktop/src/mini-app/app.test.tsx",
 			markers: []string{"suspends the realtime socket while Telegram marks the Mini App inactive and reconnects on activation"},
-		},
-		{
-			domain:  "browser admin realtime reconnect",
-			file:    "desktop/src/features/observability/pages/activity.test.tsx",
-			markers: []string{"reconnects the activity stream without reloading the page"},
 		},
 		{
 			domain: "tui realtime reconnect and pinned detail",

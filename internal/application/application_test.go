@@ -262,8 +262,10 @@ func TestSetAuthEnabledRequiresConfiguredToken(t *testing.T) {
 	if _, err := SetAuthEnabled(t.Context(), "mcp", true); err == nil {
 		t.Fatal("MCP auth enabled without token")
 	}
-	if _, err := SetAuthEnabled(t.Context(), "admin", true); err == nil {
-		t.Fatal("admin auth enabled without token")
+	// Retired Admin auth is a read-compatible legacy setting until Phase 7;
+	// it no longer guards a network listener or requires its old token.
+	if _, err := SetAuthEnabled(t.Context(), "admin", true); err != nil {
+		t.Fatalf("legacy Admin auth setting unexpectedly blocked MCP config: %v", err)
 	}
 }
 

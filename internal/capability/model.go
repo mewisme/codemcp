@@ -1,7 +1,5 @@
 package capability
 
-import "strings"
-
 type ID string
 
 type Kind string
@@ -75,15 +73,15 @@ const (
 	SurfaceTelegram Surface = "telegram"
 )
 
-// ProductSurfaces is the strict operator/reviewer parity boundary. Admin API is
-// Browser transport and MCP is an agent/protocol projection rather than a
-// product interface of its own.
-var ProductSurfaces = []Surface{SurfaceCLI, SurfaceTUI, SurfaceBrowser, SurfaceDesktop, SurfaceTelegram}
+// ProductSurfaces is the strict operator/reviewer parity boundary. Retired
+// Browser Admin is not an active product adapter; MCP is an agent/protocol
+// projection rather than an operator interface of its own.
+var ProductSurfaces = []Surface{SurfaceCLI, SurfaceTUI, SurfaceDesktop, SurfaceTelegram}
 
 // AllSurfaces is kept as the canonical product-surface iteration set.
 var AllSurfaces = ProductSurfaces
 
-var TransportSurfaces = []Surface{SurfaceAdminAPI, SurfaceMCP}
+var TransportSurfaces = []Surface{SurfaceMCP}
 
 type SurfaceState string
 
@@ -126,11 +124,6 @@ type CLIBinding struct {
 	Aliases       []string `json:"aliases,omitempty"`
 }
 
-type AdminBinding struct {
-	Method string `json:"method"`
-	Path   string `json:"path"`
-}
-
 type Spec struct {
 	ID              ID
 	Kind            Kind
@@ -140,7 +133,6 @@ type Spec struct {
 	Confirmation    ConfirmationPolicy
 	Effects         SemanticEffects
 	CLI             CLIBinding
-	Admin           []AdminBinding
 	MCPTools        []string
 	PlannedMCPTools []string
 	Surfaces        []SurfaceContract
@@ -167,10 +159,4 @@ func (spec Spec) CLIPaths() []string {
 	paths = append(paths, spec.CLI.CanonicalPath)
 	paths = append(paths, spec.CLI.Aliases...)
 	return paths
-}
-
-func normalizeAdminBinding(binding AdminBinding) AdminBinding {
-	binding.Method = strings.ToUpper(strings.TrimSpace(binding.Method))
-	binding.Path = "/" + strings.Trim(strings.TrimSpace(binding.Path), "/")
-	return binding
 }

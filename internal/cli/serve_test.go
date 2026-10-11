@@ -20,7 +20,7 @@ import (
 	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
 )
 
-func TestWaitRuntimeHTTPReadyRequiresMCPAndAdminListeners(t *testing.T) {
+func TestWaitRuntimeHTTPReadyRequiresOnlyMCPListener(t *testing.T) {
 	mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/health" {
 			http.NotFound(w, r)
@@ -29,20 +29,16 @@ func TestWaitRuntimeHTTPReadyRequiresMCPAndAdminListeners(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer mcp.Close()
-	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
-	defer admin.Close()
 	cfg := config.Default()
 	cfg.HTTP.MCP.Port = testServerPort(t, mcp.Listener.Addr())
 	cfg.HTTP.Admin.Enabled = true
-	cfg.HTTP.Admin.Port = testServerPort(t, admin.Listener.Addr())
+	cfg.HTTP.Admin.Port = 1 // No Admin listener should be consulted.
 	if err := waitRuntimeHTTPReady(context.Background(), cfg, time.Second); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestWaitRuntimeHTTPReadyRejectsMissingListener(t *testing.T) {
-	mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
-	defer mcp.Close()
+func TestWaitRuntimeHTTPReadyRejectsMissingMCPListener(t *testing.T) {
 	missing, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -50,9 +46,9 @@ func TestWaitRuntimeHTTPReadyRejectsMissingListener(t *testing.T) {
 	missingPort := testServerPort(t, missing.Addr())
 	_ = missing.Close()
 	cfg := config.Default()
-	cfg.HTTP.MCP.Port = testServerPort(t, mcp.Listener.Addr())
+	cfg.HTTP.MCP.Port = missingPort
 	cfg.HTTP.Admin.Enabled = true
-	cfg.HTTP.Admin.Port = missingPort
+	cfg.HTTP.Admin.Port = 1
 	err = waitRuntimeHTTPReady(context.Background(), cfg, 100*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "server listeners did not become ready") {
 		t.Fatalf("error = %v", err)
@@ -62,14 +58,14 @@ func TestWaitRuntimeHTTPReadyRejectsMissingListener(t *testing.T) {
 func TestTunnelOnlyRuntimeRequiresNoHTTPListeners(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Enabled = false
-	cfg.HTTP.Admin.Enabled = false
+	cfg.HTTP.Admin.Enabled = true
 	bindings, err := openHTTPBindings(cfg, listenerPlan{Hosts: []string{"127.0.0.1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer bindings.CloseUnstarted()
-	if len(bindings.mcpListeners) != 0 || len(bindings.adminListeners) != 0 {
-		t.Fatalf("tunnel-only listeners mcp=%d admin=%d", len(bindings.mcpListeners), len(bindings.adminListeners))
+	if len(bindings.mcpListeners) != 0 {
+		t.Fatalf("tunnel-only listener count = %d", len(bindings.mcpListeners))
 	}
 	if err := waitRuntimeHTTPReady(context.Background(), cfg, 10*time.Millisecond); err != nil {
 		t.Fatalf("tunnel-only HTTP readiness = %v", err)
@@ -121,7 +117,7 @@ func TestRuntimeReadinessComponentsUseNotificationServiceReadiness(t *testing.T)
 	}
 }
 
-func TestOpenHTTPBindingsFallsBackWhenAdminPortIsBusy(t *testing.T) {
+func TestOpenHTTPBindingsIgnoresOccupiedLegacyAdminPort(t *testing.T) {
 	occupied, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -136,8 +132,134 @@ func TestOpenHTTPBindingsFallsBackWhenAdminPortIsBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer bindings.CloseUnstarted()
-	if bindings.cfg.HTTP.Admin.Port == cfg.HTTP.Admin.Port {
-		t.Fatalf("admin port did not fall back from occupied port %d", cfg.HTTP.Admin.Port)
+	if len(bindings.mcpListeners) != 0 || len(bindings.servers) != 0 || bindings.cfg.HTTP.Admin.Port != cfg.HTTP.Admin.Port {
+		t.Fatalf("retired Admin unexpectedly created/fell back a listener: %#v", bindings)
+	}
+}
+
+func TestServeIgnoresEnabledLegacyAdminPortAndReloadPreservesMCP(t *testing.T) {
+	defer configformat.SetRootPath("")
+	root := t.TempDir()
+	if err := configformat.SetRootPath(root); err != nil {
+		t.Fatal(err)
+	}
+	admin, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	mcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpPort := testServerPort(t, mcp.Addr())
+	if err := mcp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.HTTP.MCP.Port = mcpPort
+	cfg.HTTP.MCP.Auth.Enabled = false
+	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
+	cfg.Tunnel.Enabled = false
+	cfg.HTTP.Admin.Enabled = true
+	cfg.HTTP.Admin.Port = testServerPort(t, admin.Addr())
+	cfg.HTTP.Admin.Auth.TokenHash = ""
+	if err := config.Save(cfg); err != nil {
+		t.Fatalf("obsolete Admin auth/occupied port should be inert: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cmd := &cobra.Command{Use: "test"}
+	cmd.SetContext(ctx)
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	done := make(chan error, 1)
+	go func() { done <- runServer(cmd, nil) }()
+	stopped := false
+	defer func() {
+		cancel()
+		if stopped {
+			return
+		}
+		select {
+		case <-done:
+		case <-time.After(12 * time.Second):
+			t.Error("MCP-only runtime did not stop after cancellation")
+		}
+	}()
+	deadline := time.Now().Add(6 * time.Second)
+	var status runtimeStatusResult
+	for time.Now().Before(deadline) {
+		queryCtx, queryCancel := context.WithTimeout(t.Context(), 350*time.Millisecond)
+		current, statusErr := requestRuntimeStatus(queryCtx)
+		queryCancel()
+		if statusErr == nil && current.Lifecycle == "ready" {
+			status = current
+			break
+		}
+		if statusErr != nil && !runtimecontrol.IsUnavailable(statusErr) {
+			t.Fatal(statusErr)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if status.Lifecycle != "ready" || !status.ServerEnabled || status.ServerPort != mcpPort ||
+		status.AdminEnabled || status.AdminPort != 0 {
+		t.Fatalf("legacy Admin changed MCP-only runtime identity: %#v", status)
+	}
+	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil}}
+	for _, test := range []struct {
+		path string
+		want int
+	}{
+		{"/health", http.StatusOK},
+		{"/api/health", http.StatusNotFound},
+		{"/api/workspaces", http.StatusNotFound},
+		{"/admin/", http.StatusNotFound},
+		{"/oauth/callback/session-old", http.StatusNotFound},
+		{"/", http.StatusNotFound},
+	} {
+		response, err := client.Get("http://127.0.0.1:" + strconv.Itoa(mcpPort) + test.path)
+		if err != nil {
+			t.Fatalf("MCP server request %s: %v", test.path, err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != test.want {
+			t.Fatalf("MCP server path %s status=%d want %d", test.path, response.StatusCode, test.want)
+		}
+	}
+	cfg.HTTP.Admin.Port = 1 // also valid as inert compatibility on reload
+	cfg.HTTP.Admin.Auth.Enabled = false
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	reloadCtx, reloadCancel := context.WithTimeout(t.Context(), 5*time.Second)
+	reload, err := requestRuntimeReload(reloadCtx)
+	reloadCancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reload.NetworkRestarted || reload.ServerPort != mcpPort || reload.AdminEnabled || reload.AdminPort != 0 {
+		t.Fatalf("legacy Admin config restarted MCP listener: %#v", reload)
+	}
+	response, err := client.Get("http://127.0.0.1:" + strconv.Itoa(mcpPort) + "/health")
+	if err != nil {
+		t.Fatalf("MCP listener failed after legacy Admin reload: %v", err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("MCP listener health after Admin reload: %d", response.StatusCode)
+	}
+	if err := requestRuntimeShutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		stopped = true
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("MCP-only runtime shutdown: %v", err)
+		}
+	case <-time.After(12 * time.Second):
+		t.Fatal("MCP-only runtime did not stop after private-control shutdown")
 	}
 }
 

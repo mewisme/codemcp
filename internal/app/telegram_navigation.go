@@ -22,7 +22,7 @@ func (a *App) telegramStatusOverview(ctx context.Context) (application.StatusOve
 	return application.StatusOverview{
 		RuntimeRunning:               a.running,
 		MCPHTTPEnabled:               cfg.HTTP.MCP.Enabled,
-		AdminEnabled:                 cfg.HTTP.Admin.Enabled,
+		AdminEnabled:                 false,
 		TunnelEnabled:                cfg.Tunnel.Enabled,
 		TunnelConfigured:             tunnelSnapshot.Configured,
 		TunnelRunning:                tunnelSnapshot.Status.Running,

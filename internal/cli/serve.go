@@ -66,8 +66,8 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		configSpan.FailMessage("Server runtime config validation failed", err, tracepkg.String("path", source.Path), tracepkg.String("format", string(source.Format)))
 		return err
 	}
-	configSpan.EndMessage("Server runtime configuration loaded", tracepkg.String("path", source.Path), tracepkg.String("format", string(source.Format)), tracepkg.Bool("exists", true), tracepkg.Bool("mcp_http_enabled", cfg.HTTP.MCP.Enabled), tracepkg.Bool("admin_enabled", cfg.HTTP.Admin.Enabled), tracepkg.Bool("tunnel_enabled", cfg.Tunnel.Enabled), tracepkg.String("exposure_mode", string(cfg.HTTP.Exposure.Mode)), tracepkg.Any("interfaces", append([]string(nil), cfg.HTTP.Exposure.Interfaces...)))
-	logCommandDebug(cmd, "SERVER", "server.config.loaded", "Runtime configuration loaded", logger.WithDebug("mcp_http", cfg.HTTP.MCP.Enabled), logger.WithDebug("admin", cfg.HTTP.Admin.Enabled), logger.WithDebug("tunnel", cfg.Tunnel.Enabled), logger.WithDebug("expose", cfg.HTTP.Exposure.Mode))
+	configSpan.EndMessage("Server runtime configuration loaded", tracepkg.String("path", source.Path), tracepkg.String("format", string(source.Format)), tracepkg.Bool("exists", true), tracepkg.Bool("mcp_http_enabled", cfg.HTTP.MCP.Enabled), tracepkg.Bool("tunnel_enabled", cfg.Tunnel.Enabled), tracepkg.String("exposure_mode", string(cfg.HTTP.Exposure.Mode)), tracepkg.Any("interfaces", append([]string(nil), cfg.HTTP.Exposure.Interfaces...)))
+	logCommandDebug(cmd, "SERVER", "server.config.loaded", "Runtime configuration loaded", logger.WithDebug("mcp_http", cfg.HTTP.MCP.Enabled), logger.WithDebug("tunnel", cfg.Tunnel.Enabled), logger.WithDebug("expose", cfg.HTTP.Exposure.Mode))
 
 	runtimeCtx, runtimeCancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer runtimeCancel()
@@ -85,9 +85,6 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	}
 	listenerComponents := 0
 	if cfg.HTTP.MCP.Enabled {
-		listenerComponents++
-	}
-	if cfg.HTTP.Admin.Enabled {
 		listenerComponents++
 	}
 	listenerCount := len(plan.Hosts) * listenerComponents
@@ -161,14 +158,6 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 			commandPresenter(cmd).Fields(presentation.Field{Label: "configured port", Value: cfg.HTTP.MCP.Port}, presentation.Field{Label: "port", Value: bindings.cfg.HTTP.MCP.Port})
 		} else {
 			log.Warning("NETWORK", "server.mcp.port-fallback", "Configured MCP HTTP port is unavailable; using next available port", nil, logger.With("configured_port", cfg.HTTP.MCP.Port), logger.With("port", bindings.cfg.HTTP.MCP.Port))
-		}
-	}
-	if bindings.cfg.HTTP.Admin.Port != cfg.HTTP.Admin.Port {
-		if commandSession != nil {
-			commandPresenter(cmd).ChildStatus(presentation.StatusWarning, "Configured admin port is unavailable; using next available port")
-			commandPresenter(cmd).Fields(presentation.Field{Label: "configured port", Value: cfg.HTTP.Admin.Port}, presentation.Field{Label: "port", Value: bindings.cfg.HTTP.Admin.Port})
-		} else {
-			log.Warning("NETWORK", "server.admin.port-fallback", "Configured admin port is unavailable; using next available port", nil, logger.With("configured_port", cfg.HTTP.Admin.Port), logger.With("port", bindings.cfg.HTTP.Admin.Port))
 		}
 	}
 	cfg = bindings.cfg
@@ -248,7 +237,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	if err := runtime.BindChatGPTWebDesktopRuntime(desktop.WebSurfaces()); err != nil {
 		return err
 	}
-	errCh := make(chan error, max(1, len(bindings.mcpListeners)+len(bindings.adminListeners)))
+	errCh := make(chan error, max(1, len(bindings.mcpListeners)))
 	reload := func(reloadCtx context.Context) (result runtimeReloadResult, reloadErr error) {
 		if reloadCtx == nil {
 			reloadCtx = context.Background()
@@ -267,7 +256,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		if commandSession != nil {
 			commandSession.Update(presentation.ProgressPhase{ID: "server.reloading", Label: "Reloading server listeners", State: presentation.ProgressRunning})
 		}
-		reloadSpan := tracepkg.Start(reloadCtx, "CONFIG", "server.reload", "Reloading server runtime", tracepkg.Int("old_mcp_port", previousCfg.HTTP.MCP.Port), tracepkg.Int("old_admin_port", previousCfg.HTTP.Admin.Port), tracepkg.String("old_exposure_mode", string(previousCfg.HTTP.Exposure.Mode)))
+		reloadSpan := tracepkg.Start(reloadCtx, "CONFIG", "server.reload", "Reloading server runtime", tracepkg.Int("old_mcp_port", previousCfg.HTTP.MCP.Port), tracepkg.String("old_exposure_mode", string(previousCfg.HTTP.Exposure.Mode)))
 		defer func() {
 			if commandSession != nil {
 				if reloadErr != nil {
@@ -276,7 +265,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 					commandSession.Success("server.reloading", "Reloading server listeners", "Server listeners reloaded")
 				}
 			}
-			fields := []tracepkg.Field{tracepkg.Bool("network_restarted", networkRestarted), tracepkg.Bool("restore_performed", restorePerformed), tracepkg.Int("old_mcp_port", previousCfg.HTTP.MCP.Port), tracepkg.Int("old_admin_port", previousCfg.HTTP.Admin.Port), tracepkg.Int("new_mcp_port", next.HTTP.MCP.Port), tracepkg.Int("new_admin_port", next.HTTP.Admin.Port), tracepkg.String("new_exposure_mode", string(next.HTTP.Exposure.Mode))}
+			fields := []tracepkg.Field{tracepkg.Bool("network_restarted", networkRestarted), tracepkg.Bool("restore_performed", restorePerformed), tracepkg.Int("old_mcp_port", previousCfg.HTTP.MCP.Port), tracepkg.Int("new_mcp_port", next.HTTP.MCP.Port), tracepkg.String("new_exposure_mode", string(next.HTTP.Exposure.Mode))}
 			if reloadErr != nil {
 				reloadSpan.FailMessage("Server runtime reload failed", reloadErr, fields...)
 			} else {
@@ -302,7 +291,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 			configReloadSpan.FailMessage("Reload configuration validation failed", reloadErr)
 			return result, reloadErr
 		}
-		configReloadSpan.EndMessage("Reload configuration loaded and validated", tracepkg.Int("mcp_port", next.HTTP.MCP.Port), tracepkg.Int("admin_port", next.HTTP.Admin.Port), tracepkg.String("exposure_mode", string(next.HTTP.Exposure.Mode)), tracepkg.Any("interfaces", append([]string(nil), next.HTTP.Exposure.Interfaces...)))
+		configReloadSpan.EndMessage("Reload configuration loaded and validated", tracepkg.Int("mcp_port", next.HTTP.MCP.Port), tracepkg.String("exposure_mode", string(next.HTTP.Exposure.Mode)), tracepkg.Any("interfaces", append([]string(nil), next.HTTP.Exposure.Interfaces...)))
 
 		planReloadSpan := tracepkg.Start(reloadCtx, "NETWORK", "server.reload.listener-plan", "Resolving reload listener plan", tracepkg.Any("previous_hosts", append([]string(nil), previousPlan.Hosts...)))
 		nextPlan, err := resolveListenerPlan(next.HTTP.Exposure)
@@ -316,7 +305,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		networkRestarted = networkConfigChanged || listenerPlanChanged
 		portDisjoint := listenerPortsDisjoint(previousCfg, next)
 		planReloadSpan.EndMessage("Reload listener plan resolved", tracepkg.Any("hosts", append([]string(nil), nextPlan.Hosts...)), tracepkg.Bool("listener_plan_changed", listenerPlanChanged), tracepkg.Bool("network_config_changed", networkConfigChanged))
-		tracepkg.Emit(reloadCtx, "NETWORK", "server.reload.decision", "Resolved server reload network decision", tracepkg.Bool("network_restarted", networkRestarted), tracepkg.Bool("network_config_changed", networkConfigChanged), tracepkg.Bool("listener_plan_changed", listenerPlanChanged), tracepkg.Bool("ports_disjoint", portDisjoint), tracepkg.Int("old_mcp_port", previousCfg.HTTP.MCP.Port), tracepkg.Int("new_mcp_port", next.HTTP.MCP.Port), tracepkg.Int("old_admin_port", previousCfg.HTTP.Admin.Port), tracepkg.Int("new_admin_port", next.HTTP.Admin.Port))
+		tracepkg.Emit(reloadCtx, "NETWORK", "server.reload.decision", "Resolved server reload network decision", tracepkg.Bool("network_restarted", networkRestarted), tracepkg.Bool("network_config_changed", networkConfigChanged), tracepkg.Bool("listener_plan_changed", listenerPlanChanged), tracepkg.Bool("ports_disjoint", portDisjoint), tracepkg.Int("old_mcp_port", previousCfg.HTTP.MCP.Port), tracepkg.Int("new_mcp_port", next.HTTP.MCP.Port))
 		setLifecycle("reloading")
 		defer setLifecycle("ready")
 		if !networkRestarted {
@@ -332,17 +321,17 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		}
 
 		openCandidate := func() (*httpBindings, error) {
-			span := tracepkg.Start(reloadCtx, "NETWORK", "server.reload.candidate-open", "Opening candidate server listeners", tracepkg.Int("mcp_port", next.HTTP.MCP.Port), tracepkg.Int("admin_port", next.HTTP.Admin.Port), tracepkg.Any("hosts", append([]string(nil), nextPlan.Hosts...)))
+			span := tracepkg.Start(reloadCtx, "NETWORK", "server.reload.candidate-open", "Opening candidate server listeners", tracepkg.Int("mcp_port", next.HTTP.MCP.Port), tracepkg.Any("hosts", append([]string(nil), nextPlan.Hosts...)))
 			candidate, err := openHTTPBindingsExactContext(reloadCtx, next, nextPlan)
 			if err != nil {
 				span.FailMessage("Candidate server listener open failed", err)
 				return nil, err
 			}
-			span.EndMessage("Candidate server listeners opened", tracepkg.Int("selected_mcp_port", candidate.cfg.HTTP.MCP.Port), tracepkg.Int("selected_admin_port", candidate.cfg.HTTP.Admin.Port), tracepkg.Int("listener_count", len(candidate.mcpListeners)+len(candidate.adminListeners)))
+			span.EndMessage("Candidate server listeners opened", tracepkg.Int("selected_mcp_port", candidate.cfg.HTTP.MCP.Port), tracepkg.Int("listener_count", len(candidate.mcpListeners)))
 			return candidate, nil
 		}
 		shutdownPrevious := func() error {
-			span := tracepkg.Start(reloadCtx, "NETWORK", "server.reload.previous-listeners-shutdown", "Shutting down previous server listeners", tracepkg.Int("listener_count", len(bindings.mcpListeners)+len(bindings.adminListeners)), tracepkg.Int("mcp_port", previousCfg.HTTP.MCP.Port), tracepkg.Int("admin_port", previousCfg.HTTP.Admin.Port))
+			span := tracepkg.Start(reloadCtx, "NETWORK", "server.reload.previous-listeners-shutdown", "Shutting down previous server listeners", tracepkg.Int("listener_count", len(bindings.mcpListeners)), tracepkg.Int("mcp_port", previousCfg.HTTP.MCP.Port))
 			err := bindings.Shutdown()
 			if err != nil {
 				span.FailMessage("Previous server listener shutdown failed", err)
@@ -353,14 +342,14 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		}
 		restorePrevious := func(reason string) error {
 			restorePerformed = true
-			span := tracepkg.Start(reloadCtx, "NETWORK", "server.reload.restore", "Restoring previous server listeners", tracepkg.String("reason", reason), tracepkg.Int("mcp_port", previousCfg.HTTP.MCP.Port), tracepkg.Int("admin_port", previousCfg.HTTP.Admin.Port))
+			span := tracepkg.Start(reloadCtx, "NETWORK", "server.reload.restore", "Restoring previous server listeners", tracepkg.String("reason", reason), tracepkg.Int("mcp_port", previousCfg.HTTP.MCP.Port))
 			restored, err := restoreHTTPBindingsContext(reloadCtx, runtime, previousCfg, previousPlan, errCh)
 			if err != nil {
 				span.FailMessage("Previous server listener restore failed", err)
 				return err
 			}
 			bindings = restored
-			span.EndMessage("Previous server listeners restored", tracepkg.Int("listener_count", len(restored.mcpListeners)+len(restored.adminListeners)))
+			span.EndMessage("Previous server listeners restored", tracepkg.Int("listener_count", len(restored.mcpListeners)))
 			return nil
 		}
 
@@ -388,7 +377,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 			if commandSession == nil {
 				logReadyEndpoints(runtime.Logger, next, nextPlan)
 			} else {
-				runtime.Logger.Diagnostic(logger.Info, "SERVER", "server.reload.endpoints", "Reloaded server endpoints", logger.WithDebug("mcp_port", next.HTTP.MCP.Port), logger.WithDebug("admin_port", next.HTTP.Admin.Port))
+				runtime.Logger.Diagnostic(logger.Info, "SERVER", "server.reload.endpoints", "Reloaded server endpoints", logger.WithDebug("mcp_port", next.HTTP.MCP.Port))
 			}
 			result = reloadResult(next, true)
 			return result, nil
@@ -420,7 +409,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		if commandSession == nil {
 			logReadyEndpoints(runtime.Logger, next, nextPlan)
 		} else {
-			runtime.Logger.Diagnostic(logger.Info, "SERVER", "server.reload.endpoints", "Reloaded server endpoints", logger.WithDebug("mcp_port", next.HTTP.MCP.Port), logger.WithDebug("admin_port", next.HTTP.Admin.Port))
+			runtime.Logger.Diagnostic(logger.Info, "SERVER", "server.reload.endpoints", "Reloaded server endpoints", logger.WithDebug("mcp_port", next.HTTP.MCP.Port))
 		}
 		result = reloadResult(next, true)
 		return result, nil
@@ -432,7 +421,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		tunnelStatus := runtime.Tunnel.Status()
 		overview, _ := runtime.StatusOverview(runtimeCtx)
 		fingerprint, _ := config.RuntimeFingerprint(cfgSnapshot)
-		return runtimeStatusResult{PID: os.Getpid(), RunID: metadata.RunID, Lifecycle: lifecycleSnapshot, Starting: runtimeLifecycleStarting(lifecycleSnapshot), Managed: metadata.Managed, ServiceID: metadata.ServiceID, ServiceScope: metadata.ServiceScope, StartedAt: startedAt, ConfigRoot: config.RootPath(), ConfigFingerprint: fingerprint, ServerEnabled: cfgSnapshot.HTTP.MCP.Enabled, ServerPort: cfgSnapshot.HTTP.MCP.Port, AdminEnabled: cfgSnapshot.HTTP.Admin.Enabled, AdminPort: cfgSnapshot.HTTP.Admin.Port, Exposure: cfgSnapshot.HTTP.Exposure.Mode, TunnelEnabled: cfgSnapshot.Tunnel.Enabled, TunnelConfigured: tunnel.Configured(cfgSnapshot.Tunnel), TunnelRunning: tunnelStatus.Running, TunnelReady: tunnelStatus.Ready, TunnelRestarting: tunnelStatus.Restarting, TunnelID: strings.TrimSpace(cfgSnapshot.Tunnel.ID), TunnelLastError: tunnelStatus.LastError, ToolProfile: "full", ToolCount: len(runtime.Tools.List()), Readiness: runtimeReadinessComponents(cfgSnapshot, overview, lifecycleSnapshot)}
+		return runtimeStatusResult{PID: os.Getpid(), RunID: metadata.RunID, Lifecycle: lifecycleSnapshot, Starting: runtimeLifecycleStarting(lifecycleSnapshot), Managed: metadata.Managed, ServiceID: metadata.ServiceID, ServiceScope: metadata.ServiceScope, StartedAt: startedAt, ConfigRoot: config.RootPath(), ConfigFingerprint: fingerprint, ServerEnabled: cfgSnapshot.HTTP.MCP.Enabled, ServerPort: cfgSnapshot.HTTP.MCP.Port, AdminEnabled: false, AdminPort: 0, Exposure: cfgSnapshot.HTTP.Exposure.Mode, TunnelEnabled: cfgSnapshot.Tunnel.Enabled, TunnelConfigured: tunnel.Configured(cfgSnapshot.Tunnel), TunnelRunning: tunnelStatus.Running, TunnelReady: tunnelStatus.Ready, TunnelRestarting: tunnelStatus.Restarting, TunnelID: strings.TrimSpace(cfgSnapshot.Tunnel.ID), TunnelLastError: tunnelStatus.LastError, ToolProfile: "full", ToolCount: len(runtime.Tools.List()), Readiness: runtimeReadinessComponents(cfgSnapshot, overview, lifecycleSnapshot)}
 	}
 	statusWait := func(ctx context.Context, previous string) runtimeStatusResult {
 		for {
@@ -567,11 +556,11 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		operationMu.Lock()
 		defer operationMu.Unlock()
 		setLifecycle("stopping")
-		span := tracepkg.Start(runtimeCtx, "SERVER", "server.shutdown", "Stopping server runtime", tracepkg.String("reason", reason), tracepkg.Int("mcp_port", currentCfg.HTTP.MCP.Port), tracepkg.Int("admin_port", currentCfg.HTTP.Admin.Port))
+		span := tracepkg.Start(runtimeCtx, "SERVER", "server.shutdown", "Stopping server runtime", tracepkg.String("reason", reason), tracepkg.Int("mcp_port", currentCfg.HTTP.MCP.Port))
 		if commandSession != nil {
 			commandSession.Update(presentation.ProgressPhase{ID: "server.stopping", Label: "Stopping server", State: presentation.ProgressRunning})
 		}
-		listenerSpan := tracepkg.Start(runtimeCtx, "NETWORK", "server.listeners.shutdown", "Shutting down server listeners", tracepkg.String("reason", reason), tracepkg.Int("listener_count", len(bindings.mcpListeners)+len(bindings.adminListeners)))
+		listenerSpan := tracepkg.Start(runtimeCtx, "NETWORK", "server.listeners.shutdown", "Shutting down server listeners", tracepkg.String("reason", reason), tracepkg.Int("listener_count", len(bindings.mcpListeners)))
 		err := bindings.Shutdown()
 		if err != nil {
 			listenerSpan.FailMessage("Server listener shutdown failed", err)
@@ -638,9 +627,6 @@ func runtimeReadinessComponents(cfg config.Config, overview application.StatusOv
 	if cfg.HTTP.MCP.Enabled {
 		add("mcp-http", "MCP HTTP server", true, listenersReady)
 	}
-	if cfg.HTTP.Admin.Enabled {
-		add("admin-http", "Admin HTTP server", true, listenersReady)
-	}
 	if overview.TypeSafeEnabled {
 		add("typesafe", "TypeSafe semantic provider", overview.TypeSafeConfigured, overview.TypeSafeAvailable)
 	}
@@ -691,9 +677,6 @@ func waitRuntimeHTTPReady(parent context.Context, cfg config.Config, timeout tim
 	endpoints := []string{}
 	if cfg.HTTP.MCP.Enabled {
 		endpoints = append(endpoints, endpointURL("127.0.0.1", cfg.HTTP.MCP.Port, "/health"))
-	}
-	if cfg.HTTP.Admin.Enabled {
-		endpoints = append(endpoints, endpointURL("127.0.0.1", cfg.HTTP.Admin.Port, "/"))
 	}
 	span := tracepkg.Start(parent, "NETWORK", "server.http-readiness", "Waiting for HTTP listener readiness", tracepkg.Any("endpoints", append([]string(nil), endpoints...)), tracepkg.DurationMS("timeout_ms", timeout))
 	if len(endpoints) == 0 {

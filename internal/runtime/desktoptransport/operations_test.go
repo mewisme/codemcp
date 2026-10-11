@@ -129,7 +129,7 @@ type fakeOperationDispatcher struct {
 
 func TestDesktopOAuthCallbackUsesAuthenticatedOperatorOperationNotProtocolRoute(t *testing.T) {
 	dispatcher := &fakeOperationDispatcher{bound: map[capability.ID]bool{
-		capability.UpstreamAuthComplete: true, capability.OAuthCallbackComplete: true,
+		capability.UpstreamAuthComplete: true, capability.ID("oauth.callback.complete"): true,
 	}}
 	input, err := json.Marshal(map[string]string{
 		"id": "alpha", "session_id": "session-alpha", "callback_url": "https://callback.example/path?code=PRIVATE_CODE",
@@ -141,7 +141,7 @@ func TestDesktopOAuthCallbackUsesAuthenticatedOperatorOperationNotProtocolRoute(
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := dispatchDesktopOperation(t.Context(), dispatcher, string(capability.OAuthCallbackComplete), wire); application.ErrorCodeOf(err) != application.ErrorUnsupported {
+	if _, err := dispatchDesktopOperation(t.Context(), dispatcher, "oauth.callback.complete", wire); application.ErrorCodeOf(err) != application.ErrorUnsupported {
 		t.Fatalf("protocol callback bypassed operator authorization: %v", err)
 	}
 	if dispatcher.callCount() != 0 {

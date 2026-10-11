@@ -305,10 +305,10 @@ func TestNewSharesToolRuntime(t *testing.T) {
 		t.Fatal("app runtime was not initialized")
 	}
 	if app.MCP.Server.Tools != app.Tools {
-		t.Fatal("MCP and Admin do not share the same tool runtime")
+		t.Fatal("MCP runtime does not share the canonical tool runtime")
 	}
 	if app.Upstream != app.Tools.Upstream {
-		t.Fatal("Admin and tool runtime do not share the same upstream manager")
+		t.Fatal("application and tool runtime do not share the upstream manager")
 	}
 	if _, ok := app.Tools.Registry.Schema("ponytail_turn"); !ok {
 		t.Fatal("default app missing ponytail controller tool")
@@ -456,17 +456,19 @@ func TestHandlersHonorDisabledAuthentication(t *testing.T) {
 		t.Fatalf("MCP health body = %q", body)
 	}
 
-	adminRecorder := httptest.NewRecorder()
-	app.AdminHandler().ServeHTTP(adminRecorder, httptest.NewRequest(http.MethodGet, "/api/health", nil))
-	if adminRecorder.Code != http.StatusOK {
-		t.Fatalf("admin auth-disabled health = %d", adminRecorder.Code)
+	// Legacy Browser REST endpoints must never be mounted on the MCP handler.
+	for _, path := range []string{"/api/health", "/api/workspaces", "/admin/", "/oauth/callback/old", "/"} {
+		recorder := httptest.NewRecorder()
+		app.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		if recorder.Code != http.StatusNotFound {
+			t.Fatalf("retired Browser path %q returned %d", path, recorder.Code)
+		}
 	}
 }
 
 func TestHandlersRequireEnabledAuthentication(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("mcp-test")
-	cfg.HTTP.Admin.Auth.TokenHash = auth.HashToken("admin-test")
 	app, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -478,23 +480,16 @@ func TestHandlersRequireEnabledAuthentication(t *testing.T) {
 		t.Fatalf("MCP auth-enabled status = %d", mcpRecorder.Code)
 	}
 
-	adminRecorder := httptest.NewRecorder()
-	app.AdminHandler().ServeHTTP(adminRecorder, httptest.NewRequest(http.MethodGet, "/api/health", nil))
-	if adminRecorder.Code != http.StatusUnauthorized {
-		t.Fatalf("admin auth-enabled status = %d", adminRecorder.Code)
-	}
 }
 
 func TestHandlersReadAuthenticationFromRuntimeConfigStore(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("mcp-test")
-	cfg.HTTP.Admin.Auth.TokenHash = auth.HashToken("admin-test")
 	app, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	mcpHandler := app.MCPHandler()
-	adminHandler := app.AdminHandler()
 
 	if _, err := app.Config.Update(func(next config.Config) (config.Config, error) {
 		next.HTTP.MCP.Auth.Enabled = false
@@ -508,11 +503,6 @@ func TestHandlersReadAuthenticationFromRuntimeConfigStore(t *testing.T) {
 	mcpHandler.ServeHTTP(mcpRecorder, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if mcpRecorder.Code != http.StatusOK {
 		t.Fatalf("updated MCP auth status = %d", mcpRecorder.Code)
-	}
-	adminRecorder := httptest.NewRecorder()
-	adminHandler.ServeHTTP(adminRecorder, httptest.NewRequest(http.MethodGet, "/api/health", nil))
-	if adminRecorder.Code != http.StatusOK {
-		t.Fatalf("updated admin auth status = %d", adminRecorder.Code)
 	}
 }
 
@@ -535,30 +525,6 @@ func TestBootstrapRewiresToolRuntime(t *testing.T) {
 	}
 	if app.Activity == nil || app.Logger == nil || app.MCP.Activity != app.Activity {
 		t.Fatal("bootstrap did not wire runtime telemetry")
-	}
-}
-
-func TestAdminHandlerSharesApprovalManager(t *testing.T) {
-	cfg := config.Default()
-	cfg.HTTP.Admin.Auth.Enabled = false
-	app, err := New(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	challenge, _, err := app.Tools.Approvals.CreateChallenge(approval.ChallengeInput{CallerID: "session-a", SessionHash: "hash-a", WorkspaceID: "ws_test", Source: "tunnel", TargetTool: "run_command", Arguments: map[string]any{"workspace_id": "ws_test", "command": "cm update"}, GuardCode: controlguard.CodeControlPlaneMutation, GuardReason: "guarded", Title: "Allow cm update"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	request, _, err := app.Tools.Approvals.CreateRequest(challenge.ID, "session-a", "ws_test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	httpRequest := httptest.NewRequest(http.MethodGet, "/api/requests?status=pending", nil)
-	httpRequest.RemoteAddr = "127.0.0.1:43123"
-	recorder := httptest.NewRecorder()
-	app.AdminHandler().ServeHTTP(recorder, httpRequest)
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), request.ID) {
-		t.Fatalf("approval API status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 }
 

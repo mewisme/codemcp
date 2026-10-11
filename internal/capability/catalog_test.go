@@ -9,7 +9,6 @@ func TestCatalogContractsAreCompleteAndUnique(t *testing.T) {
 	ids := map[ID]bool{}
 	paths := map[string]ID{}
 	effects := map[string]ID{}
-	admin := map[AdminBinding]ID{}
 	tools := map[string]ID{}
 
 	for _, spec := range All() {
@@ -49,20 +48,6 @@ func TestCatalogContractsAreCompleteAndUnique(t *testing.T) {
 			paths[path] = spec.ID
 			if got, ok := ForPath(path); !ok || got != spec.ID {
 				t.Fatalf("ForPath(%q)=%q,%t want %q", path, got, ok, spec.ID)
-			}
-		}
-
-		for _, binding := range spec.Admin {
-			binding = normalizeAdminBinding(binding)
-			if binding.Method == "" || binding.Path == "/" {
-				t.Fatalf("operation %s has invalid Admin binding %#v", spec.ID, binding)
-			}
-			if previous, ok := admin[binding]; ok && previous != spec.ID {
-				t.Fatalf("Admin binding %#v maps to both %s and %s", binding, previous, spec.ID)
-			}
-			admin[binding] = spec.ID
-			if got, ok := ForAdmin(binding.Method, binding.Path); !ok || got != spec.ID {
-				t.Fatalf("ForAdmin(%q,%q)=%q,%t want %q", binding.Method, binding.Path, got, ok, spec.ID)
 			}
 		}
 
@@ -182,7 +167,7 @@ func TestAgentAndProtocolOnlyOperationsAreExplicit(t *testing.T) {
 		switch spec.Audience {
 		case AudienceAgent:
 			agents++
-			if len(spec.MCPTools)+len(spec.PlannedMCPTools) == 0 || spec.HasCLI() || len(spec.Admin) != 0 {
+			if len(spec.MCPTools)+len(spec.PlannedMCPTools) == 0 || spec.HasCLI() {
 				t.Fatalf("agent-only operation has non-agent binding: %#v", spec)
 			}
 		case AudienceProtocol:
@@ -192,8 +177,8 @@ func TestAgentAndProtocolOnlyOperationsAreExplicit(t *testing.T) {
 			}
 		}
 	}
-	if agents == 0 || protocols == 0 {
-		t.Fatalf("expected explicit agent/protocol operations, got agents=%d protocols=%d", agents, protocols)
+	if agents == 0 || protocols != 0 {
+		t.Fatalf("unexpected agent/protocol operations after HTTP callback retirement: agents=%d protocols=%d", agents, protocols)
 	}
 }
 
@@ -203,42 +188,23 @@ func TestLookupReturnsDetachedSpec(t *testing.T) {
 		t.Fatal("workspace.list missing")
 	}
 	spec.CLI.Aliases = append(spec.CLI.Aliases, "mutated")
-	spec.Admin = append(spec.Admin, AdminBinding{Method: "GET", Path: "/mutated"})
 	spec.MCPTools = append(spec.MCPTools, "mutated")
 	spec.PlannedMCPTools = append(spec.PlannedMCPTools, "planned-mutated")
 	spec.Surfaces[0].State = SurfacePlanned
 
 	again, _ := Lookup(WorkspaceList)
-	if len(again.CLI.Aliases) != len(spec.CLI.Aliases)-1 || len(again.Admin) != len(spec.Admin)-1 || len(again.MCPTools) != len(spec.MCPTools)-1 || len(again.PlannedMCPTools) != len(spec.PlannedMCPTools)-1 || again.Surfaces[0].State == SurfacePlanned {
+	if len(again.CLI.Aliases) != len(spec.CLI.Aliases)-1 || len(again.MCPTools) != len(spec.MCPTools)-1 || len(again.PlannedMCPTools) != len(spec.PlannedMCPTools)-1 || again.Surfaces[0].State == SurfacePlanned {
 		t.Fatal("Lookup returned mutable catalog backing data")
 	}
 }
 
-func TestCatalogAdminRequestLookupMatchesConcreteResourcePaths(t *testing.T) {
-	cases := []struct {
-		method string
-		path   string
-		want   ID
-	}{
-		{"GET", "/api/workspaces/ws_123", WorkspaceShow},
-		{"POST", "/api/workspaces/ws_123/relocate", WorkspaceRelocate},
-		{"GET", "/api/workspaces/ws_123/executions/exec_456", ExecutionView},
-		{"DELETE", "/api/workspace-containers/wsc_123/workspaces", WorkspaceContainerRemove},
-		{"GET", "/api/upstream/server_a/auth/status", UpstreamAuthStatus},
-		{"PUT", "/api/tunnel/managed/tun_123", TunnelUpdate},
-		{"GET", "/oauth/callback/server_a", OAuthCallbackComplete},
+func TestRetiredOAuthCallbackHasNoCanonicalHTTPProtocolOperation(t *testing.T) {
+	if _, ok := Lookup(ID("oauth.callback.complete")); ok {
+		t.Fatal("removed Admin HTTP OAuth callback is still an active operation")
 	}
-	for _, tc := range cases {
-		got, ok := ForAdminRequest(tc.method, tc.path)
-		if !ok || got != tc.want {
-			t.Errorf("%s %s = %q, %t; want %q, true", tc.method, tc.path, got, ok, tc.want)
-		}
-	}
-	if _, ok := ForAdminRequest("POST", "/api/health"); ok {
-		t.Fatal("unsupported method unexpectedly resolved")
-	}
-	if _, ok := ForAdminRequest("GET", "/api/workspaces/ws_123/unknown"); ok {
-		t.Fatal("unknown concrete route unexpectedly resolved")
+	spec, ok := Lookup(UpstreamAuthComplete)
+	if !ok || spec.Authorization != AuthorizationOperator || spec.Kind != KindMutation {
+		t.Fatalf("secure upstream completion lost its operator authority: %#v", spec)
 	}
 }
 

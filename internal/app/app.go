@@ -14,8 +14,6 @@ import (
 	"go.mewis.me/codemcp/internal/explain"
 	"go.mewis.me/codemcp/internal/integrations/browser"
 	"go.mewis.me/codemcp/internal/integrations/chatgptweb"
-	"go.mewis.me/codemcp/internal/interface/admin"
-	"go.mewis.me/codemcp/internal/interface/web"
 	"go.mewis.me/codemcp/internal/logger"
 	"go.mewis.me/codemcp/internal/mcp"
 	"go.mewis.me/codemcp/internal/notification"
@@ -116,7 +114,7 @@ func NewWithLoggerContext(ctx context.Context, cfg config.Config, appLogger *log
 		ctx = context.Background()
 	}
 	observer := tracepkg.ObserverFromContext(ctx)
-	span := tracepkg.Start(ctx, "APP", "app.construct", "Constructing server runtime application", tracepkg.Bool("mcp_http_enabled", cfg.HTTP.MCP.Enabled), tracepkg.Bool("admin_enabled", cfg.HTTP.Admin.Enabled), tracepkg.Bool("tunnel_enabled", cfg.Tunnel.Enabled))
+	span := tracepkg.Start(ctx, "APP", "app.construct", "Constructing server runtime application", tracepkg.Bool("mcp_http_enabled", cfg.HTTP.MCP.Enabled), tracepkg.Bool("tunnel_enabled", cfg.Tunnel.Enabled))
 	stream := activity.NewStream()
 	configStore := config.NewRuntimeStore(cfg)
 	effectiveTelemetry := config.ResolveTelemetryEnabled(cfg, true)
@@ -128,10 +126,7 @@ func NewWithLoggerContext(ctx context.Context, cfg config.Config, appLogger *log
 		productRecorder = nil
 	}
 	toolSpan := tracepkg.Start(ctx, "APP", "app.tools.bootstrap", "Bootstrapping tool runtime")
-	toolRuntime, err := tools.NewRuntimeWithAccessChecked(cfg.Integrations, cfg.Permissions.AllowDirs, func() (bool, int) {
-		current := configStore.Snapshot()
-		return current.HTTP.Admin.Enabled, current.HTTP.Admin.Port
-	})
+	toolRuntime, err := tools.NewRuntimeWithAccessChecked(cfg.Integrations, cfg.Permissions.AllowDirs, func() (bool, int) { return false, 0 })
 	if err != nil {
 		toolSpan.FailMessage("Tool runtime bootstrap failed", err)
 		span.FailMessage("Server runtime application construction failed", err)
@@ -231,35 +226,6 @@ func (a *App) MCPHandler() http.Handler {
 	return mux
 }
 
-func (a *App) AdminHandler() http.Handler {
-	mux := http.NewServeMux()
-	cfg := a.Config.Snapshot()
-	if !cfg.HTTP.Admin.Enabled {
-		return http.NotFoundHandler()
-	}
-	adminAPI := admin.API{
-		Upstream: a.Upstream, Tools: a.Tools, Tunnel: a.Tunnel, Config: a.Config, OAuth: a.OAuth, OAuthFlows: a.OAuthFlows, Operations: a.Operations,
-		Approvals: a.Tools.Approvals, Executions: a.Tools.Executions, Notifications: a.Notifications, Activity: a.Activity,
-	}
-	adminAuth := func() (bool, string) {
-		cfg := a.Config.Snapshot()
-		return cfg.HTTP.Admin.Auth.Enabled, cfg.HTTP.Admin.Auth.TokenHash
-	}
-	adminHandler := auth.DynamicHashedMiddleware(adminAuth, admin.New(adminAPI))
-	mux.Handle("/oauth/callback/", adminAPI.OAuthCallbackHandler())
-	mux.Handle("/admin/", adminHandler)
-	mux.Handle("/api/", adminHandler)
-	mux.Handle("/api/activity/stream", auth.DynamicHashedMiddleware(adminAuth, activity.Handler(a.Activity)))
-	mux.Handle("/api/activity/", auth.DynamicHashedMiddleware(adminAuth, activity.CallHandler(a.Activity)))
-	mux.Handle("/", web.Handler())
-	return web.SecurityHeaders(mux)
-}
-
 func (a *App) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", a.MCPHandler())
-	mux.Handle("/mcp/", a.MCPHandler())
-	mux.Handle("/health", a.MCPHandler())
-	mux.Handle("/", a.AdminHandler())
-	return mux
+	return a.MCPHandler()
 }

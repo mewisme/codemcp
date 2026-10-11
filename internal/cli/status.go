@@ -302,11 +302,6 @@ func renderStatusEndpoints(presenter *presentation.Presenter, snapshot statusSna
 		} else {
 			fields = append(fields, presentation.Field{Label: "mcp http", Value: "disabled"})
 		}
-		if cfg.HTTP.Admin.Enabled {
-			fields = append(fields, presentation.Field{Label: "admin", Value: endpointURL(mcpnetwork.LoopbackHost, cfg.HTTP.Admin.Port, "/")})
-		} else {
-			fields = append(fields, presentation.Field{Label: "admin", Value: "disabled"})
-		}
 		fields = append(fields, presentation.Field{Label: "exposure", Value: statusExposureSummary(snapshot, presenter.Separator())})
 		presenter.NestedFields(fields...)
 		return
@@ -343,17 +338,11 @@ func renderStatusEndpoints(presenter *presentation.Presenter, snapshot statusSna
 		if cfg.HTTP.MCP.Enabled {
 			addressFields = append(addressFields, presentation.Field{Label: "mcp http", Value: endpointURL(address.Host, cfg.HTTP.MCP.Port, "/mcp")})
 		}
-		if cfg.HTTP.Admin.Enabled {
-			addressFields = append(addressFields, presentation.Field{Label: "admin", Value: endpointURL(address.Host, cfg.HTTP.Admin.Port, "/")})
-		}
 		presenter.NestedFields(addressFields...)
 	}
 	trailing := []presentation.Field{}
 	if !cfg.HTTP.MCP.Enabled {
 		trailing = append(trailing, presentation.Field{Label: "mcp http", Value: "disabled"})
-	}
-	if !cfg.HTTP.Admin.Enabled && len(addresses) == 0 {
-		trailing = append(trailing, presentation.Field{Label: "admin", Value: "disabled"})
 	}
 	presenter.NestedFields(trailing...)
 }
@@ -434,7 +423,7 @@ func renderStatusConfig(presenter *presentation.Presenter, snapshot statusSnapsh
 	separator := presenter.Separator()
 	fields = append(fields,
 		presentation.Field{Label: "transports", Value: fmt.Sprintf("http %s %s tunnel %s", onOff(cfg.HTTP.MCP.Enabled), separator, onOff(cfg.Tunnel.Enabled))},
-		presentation.Field{Label: "auth", Value: fmt.Sprintf("mcp %s %s admin %s", onOff(cfg.HTTP.MCP.Auth.Enabled), separator, onOff(cfg.HTTP.Admin.Auth.Enabled))},
+		presentation.Field{Label: "auth", Value: fmt.Sprintf("mcp %s", onOff(cfg.HTTP.MCP.Auth.Enabled))},
 	)
 	presenter.NestedFields(fields...)
 	for _, warning := range config.SecurityWarnings(cfg) {
@@ -468,7 +457,7 @@ func renderLegacyStatus(cmd *cobra.Command, snapshot statusSnapshot) {
 	log.Detail("format", snapshot.Source.Format)
 	log.Detail("transports", fmt.Sprintf("http=%t tunnel=%t", cfg.HTTP.MCP.Enabled, cfg.Tunnel.Enabled))
 	logEndpointDetails(log, cfg)
-	log.Detail("auth", fmt.Sprintf("mcp=%t admin=%t", cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.Admin.Auth.Enabled))
+	log.Detail("auth", fmt.Sprintf("mcp=%t", cfg.HTTP.MCP.Auth.Enabled))
 	for _, warning := range config.SecurityWarnings(cfg) {
 		name := "status.security-warning"
 		switch {

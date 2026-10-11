@@ -27,10 +27,7 @@ func (a *App) Bootstrap() error {
 		}
 		if a.Tools == nil {
 			cfg := a.Config.Snapshot()
-			toolRuntime, err := tools.NewRuntimeWithAccessChecked(cfg.Integrations, cfg.Permissions.AllowDirs, func() (bool, int) {
-				current := a.Config.Snapshot()
-				return current.HTTP.Admin.Enabled, current.HTTP.Admin.Port
-			})
+			toolRuntime, err := tools.NewRuntimeWithAccessChecked(cfg.Integrations, cfg.Permissions.AllowDirs, func() (bool, int) { return false, 0 })
 			if err != nil {
 				a.bootstrapErr = fmt.Errorf("initialize tool runtime: %w", err)
 				return

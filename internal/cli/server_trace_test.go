@@ -49,22 +49,23 @@ func TestListenerFallbackTraceIncludesConflictAndSelectedPort(t *testing.T) {
 	collector := &serverTraceCollector{}
 	ctx := tracepkg.WithObserver(context.Background(), collector.Observe)
 	cfg := config.Default()
-	cfg.HTTP.MCP.Enabled = false
+	cfg.HTTP.MCP.Enabled = true
 	cfg.HTTP.Admin.Enabled = true
 	cfg.HTTP.Admin.Port = configuredPort
+	cfg.HTTP.MCP.Port = configuredPort
 	bindings, err := openHTTPBindingsContext(ctx, cfg, listenerPlan{Hosts: []string{"127.0.0.1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer bindings.CloseUnstarted()
-	if bindings.cfg.HTTP.Admin.Port == configuredPort {
-		t.Fatalf("admin port did not fall back from %d", configuredPort)
+	if bindings.cfg.HTTP.MCP.Port == configuredPort {
+		t.Fatalf("MCP port did not fall back from %d", configuredPort)
 	}
 	events := collector.Snapshot()
-	if !serverTraceHasFields(events, "server.listener.bind.failed", map[string]any{"component": "admin", "configured_port": configuredPort, "attempted_port": configuredPort, "fallback_attempt": 0, "address_in_use": true}) {
+	if !serverTraceHasFields(events, "server.listener.bind.failed", map[string]any{"component": "mcp", "configured_port": configuredPort, "attempted_port": configuredPort, "fallback_attempt": 0, "address_in_use": true}) {
 		t.Fatalf("missing bind conflict trace: %#v", events)
 	}
-	if !serverTraceHasFields(events, "server.listener.port-selected", map[string]any{"component": "admin", "configured_port": configuredPort, "selected_port": bindings.cfg.HTTP.Admin.Port}) {
+	if !serverTraceHasFields(events, "server.listener.port-selected", map[string]any{"component": "mcp", "configured_port": configuredPort, "selected_port": bindings.cfg.HTTP.MCP.Port}) {
 		t.Fatalf("missing selected port trace: %#v", events)
 	}
 }
@@ -183,7 +184,7 @@ func TestServerReloadTraceIncludesDecisionPortsAndShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.NetworkRestarted || result.ServerPort == initialMCP || result.AdminPort == initialAdmin {
+	if !result.NetworkRestarted || result.ServerPort == initialMCP || result.AdminEnabled || result.AdminPort != 0 {
 		t.Fatalf("reload result = %#v", result)
 	}
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -201,10 +202,10 @@ func TestServerReloadTraceIncludesDecisionPortsAndShutdown(t *testing.T) {
 		t.Fatal("server did not stop")
 	}
 	events := collector.Snapshot()
-	if !serverTraceHasFields(events, "server.reload.completed", map[string]any{"network_restarted": true, "old_mcp_port": initialMCP, "new_mcp_port": result.ServerPort, "old_admin_port": initialAdmin, "new_admin_port": result.AdminPort}) {
+	if !serverTraceHasFields(events, "server.reload.completed", map[string]any{"network_restarted": true, "old_mcp_port": initialMCP, "new_mcp_port": result.ServerPort}) {
 		t.Fatalf("missing reload completion facts: %#v", events)
 	}
-	if !serverTraceHasFields(events, "server.reload.decision", map[string]any{"network_restarted": true, "old_mcp_port": initialMCP, "new_mcp_port": nextMCP, "old_admin_port": initialAdmin, "new_admin_port": nextAdmin}) {
+	if !serverTraceHasFields(events, "server.reload.decision", map[string]any{"network_restarted": true, "old_mcp_port": initialMCP, "new_mcp_port": nextMCP}) {
 		t.Fatalf("missing reload decision facts: %#v", events)
 	}
 	for _, name := range []string{"server.reload.candidate-open.completed", "server.reload.previous-listeners-shutdown.completed", "server.shutdown.completed", "server.listeners.shutdown.completed", "app.mcp.subscriptions.close.completed", "app.upstream.shutdown.completed", "runtime.control.cleanup.completed", "runtime.session.completed"} {
