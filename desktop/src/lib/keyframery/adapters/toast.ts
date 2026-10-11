@@ -26,15 +26,17 @@ export function toastAdapter(press: PressTracker): Adapter {
       )
       const to = centerOf(el.getBoundingClientRect())
       const ms = scaled(DURATIONS["cut-on-action"].enter, el)
-      // The individual translate/scale properties compose with the library's own transform transition instead of fighting it.
+      // Sonner measures its toast with getBoundingClientRect() after insertion.
+      // Scaling this element during that measurement caches a shrunken height,
+      // which Sonner then applies on hover and clips multiline content.
+      // Translation and blur preserve the measured height without fighting Sonner's transform.
       el.animate(
         [
           {
             translate: `${from.x - to.x}px ${from.y - to.y}px`,
-            scale: "0.4",
             filter: "blur(6px)",
           },
-          { translate: "0 0", scale: "1", filter: "blur(0)" },
+          { translate: "0 0", filter: "blur(0)" },
         ],
         { duration: ms, easing: easingOf(el) }
       )
