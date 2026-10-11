@@ -19,7 +19,6 @@ export type Workspace = {
 export type StatusOverview = {
   runtime_running: boolean
   mcp_http_enabled: boolean
-  admin_enabled: boolean
   tunnel_enabled: boolean
   tunnel_configured: boolean
   tunnel_running: boolean

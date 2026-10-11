@@ -269,14 +269,6 @@ export type PublicConfig = {
         token_configured: boolean
       }
     }
-    admin: {
-      enabled: boolean
-      port: number
-      auth: {
-        enabled: boolean
-        token_configured: boolean
-      }
-    }
   }
   permissions: { allow_dirs: string[] }
   shell: { path: string[] }
@@ -702,8 +694,6 @@ export type AuthStatus = {
   mcp_enabled: boolean
   mcp_configured: boolean
   mcp_legacy_bearer: boolean
-  admin_enabled: boolean
-  admin_configured: boolean
   unauthenticated_loopback: boolean
   cleartext_http: boolean
 }

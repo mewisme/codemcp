@@ -70,7 +70,6 @@ type InitResult struct {
 	ConfigPath string
 	Format     configformat.Format
 	MCPToken   string
-	AdminToken string
 }
 
 func Initialize(options InitOptions) (result InitResult, resultErr error) {
@@ -84,7 +83,7 @@ func Initialize(options InitOptions) (result InitResult, resultErr error) {
 			span.FailMessage("Configuration initialization failed", resultErr)
 			return
 		}
-		span.EndMessage("Configuration initialized", tracepkg.String("path", result.ConfigPath), tracepkg.String("format", string(result.Format)), tracepkg.Bool("mcp_token_generated", result.MCPToken != ""), tracepkg.Bool("admin_token_generated", result.AdminToken != ""))
+		span.EndMessage("Configuration initialized", tracepkg.String("path", result.ConfigPath), tracepkg.String("format", string(result.Format)), tracepkg.Bool("mcp_token_generated", result.MCPToken != ""))
 	}()
 	sourceSpan := tracepkg.Start(ctx, "CONFIG", "config.source.resolve", "Resolving configuration source", tracepkg.String("root", config.RootPath()))
 	source, err := config.Source()
@@ -103,21 +102,19 @@ func Initialize(options InitOptions) (result InitResult, resultErr error) {
 			return InitResult{}, fmt.Errorf("load existing configuration: %w", err)
 		}
 	}
-	tokenSpan := tracepkg.Start(ctx, "AUTH", "auth.tokens.generate", "Generating initial authentication tokens", tracepkg.String("kinds", "mcp,admin"))
+	tokenSpan := tracepkg.Start(ctx, "AUTH", "auth.tokens.generate", "Generating initial authentication tokens", tracepkg.String("kinds", "mcp"))
 	mcpToken := auth.GenerateToken("mcp")
-	adminToken := auth.GenerateToken("admin")
-	tokenSpan.EndMessage("Initial authentication tokens generated", tracepkg.Bool("mcp_generated", true), tracepkg.Bool("admin_generated", true))
-	hashSpan := tracepkg.Start(ctx, "AUTH", "auth.tokens.hash", "Hashing initial authentication tokens", tracepkg.Int("count", 2))
+	tokenSpan.EndMessage("Initial authentication tokens generated", tracepkg.Bool("mcp_generated", true))
+	hashSpan := tracepkg.Start(ctx, "AUTH", "auth.tokens.hash", "Hashing initial authentication tokens", tracepkg.Int("count", 1))
 	cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken(mcpToken)
-	cfg.HTTP.Admin.Auth.TokenHash = auth.HashToken(adminToken)
-	hashSpan.EndMessage("Initial authentication tokens hashed", tracepkg.Int("count", 2))
+	hashSpan.EndMessage("Initial authentication tokens hashed", tracepkg.Int("count", 1))
 	validateSpan := tracepkg.Start(ctx, "CONFIG", "config.validate", "Validating initial configuration")
 	if err := config.Validate(cfg); err != nil {
 		validateSpan.FailMessage("Initial configuration validation failed", err)
 		return InitResult{}, err
 	}
 	validateSpan.EndMessage("Initial configuration validated")
-	rollbackSecrets, err := replaceAuthSecrets(config.RootPath(), map[string]string{"mcp": mcpToken, "admin": adminToken})
+	rollbackSecrets, err := replaceAuthSecrets(config.RootPath(), map[string]string{"mcp": mcpToken})
 	if err != nil {
 		return InitResult{}, fmt.Errorf("store initial authentication tokens: %w", err)
 	}
@@ -134,7 +131,7 @@ func Initialize(options InitOptions) (result InitResult, resultErr error) {
 		persistFields = append(persistFields, tracepkg.Int64("bytes", info.Size()))
 	}
 	persistSpan.EndMessage("Initial configuration persisted", persistFields...)
-	result = InitResult{Config: cfg, ConfigPath: path, Format: configformat.JSON, MCPToken: mcpToken, AdminToken: adminToken}
+	result = InitResult{Config: cfg, ConfigPath: path, Format: configformat.JSON, MCPToken: mcpToken}
 	return result, nil
 }
 
@@ -176,10 +173,13 @@ func PurgeStoredSecretsContext(ctx context.Context, root string) error {
 		return err
 	}
 	entries := secretinventory.Names(inventory)
-	changes := make([]secretstore.Change, 0, len(entries))
+	changes := make([]secretstore.Change, 0, len(entries)+1)
 	for _, entry := range entries {
 		changes = append(changes, secretstore.Change{Name: entry})
 	}
+	// The old Admin HTTP bearer secret is no longer an active credential,
+	// but must still be deleted when removing an upgraded config root.
+	changes = append(changes, secretstore.Change{Name: auth.AdminTokenSecretName})
 	if err := secretstore.New(root).Apply(changes); err != nil {
 		span.FailMessage("Stored configuration secret purge failed", err, tracepkg.Int("secret_count", len(entries)))
 		return err
@@ -506,7 +506,7 @@ func reloadPersistedConfigIfRunning(ctx context.Context) (configReloadResult, bo
 		span.FailMessage("Runtime configuration reload failed", err)
 		return configReloadResult{}, false, err
 	}
-	span.EndMessage("Runtime configuration reloaded", tracepkg.Bool("runtime_running", true), tracepkg.Bool("runtime_reloaded", true), tracepkg.Int("pid", result.PID), tracepkg.Bool("network_restarted", result.NetworkRestarted), tracepkg.Bool("server_enabled", result.ServerEnabled), tracepkg.Int("server_port", result.ServerPort), tracepkg.Bool("admin_enabled", result.AdminEnabled), tracepkg.Int("admin_port", result.AdminPort), tracepkg.String("exposure", string(result.Exposure)))
+	span.EndMessage("Runtime configuration reloaded", tracepkg.Bool("runtime_running", true), tracepkg.Bool("runtime_reloaded", true), tracepkg.Int("pid", result.PID), tracepkg.Bool("network_restarted", result.NetworkRestarted), tracepkg.Bool("server_enabled", result.ServerEnabled), tracepkg.Int("server_port", result.ServerPort), tracepkg.String("exposure", string(result.Exposure)))
 	return result, true, nil
 }
 

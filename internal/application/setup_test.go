@@ -101,7 +101,7 @@ func TestSetupCoreReusesExternalInstallAndRepeatedExecuteIsNoop(t *testing.T) {
 	deps.Initialize = func(InitOptions) (InitResult, error) {
 		initializeCalls++
 		configured = true
-		return InitResult{MCPToken: "raw-mcp-secret", AdminToken: "raw-admin-secret"}, nil
+		return InitResult{MCPToken: "raw-mcp-secret"}, nil
 	}
 	deps.RuntimeUp = func(context.Context) (RuntimeActionResult, error) {
 		runtimeCalls++
@@ -194,7 +194,7 @@ func TestSetupCoreDelegatesCanonicalInstallAndNeverProjectsInitSecrets(t *testin
 		options.Observe(InstallCutoverEvent{Stage: "configure", State: "running", Message: "initializing"})
 		installed, configured, running = true, true, true
 		return InstallCurrentResult{Setup: InstallSetupResult{
-			Initialized: true, MCPToken: "mcp-super-secret", AdminToken: "admin-super-secret",
+			Initialized: true, MCPToken: "mcp-super-secret",
 		}}, nil
 	}
 	service := &SetupService{deps: deps}

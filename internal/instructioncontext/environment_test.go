@@ -15,7 +15,7 @@ func TestLoadEnvironmentSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot, err := LoadEnvironmentSnapshot(EnvironmentOptions{
-		WorkspaceID: "ws_test", WorkspaceRoot: root, CWD: cwd, EffectiveRoots: []string{root, allowed, root}, AdminEnabled: true, AdminPort: 37422,
+		WorkspaceID: "ws_test", WorkspaceRoot: root, CWD: cwd, EffectiveRoots: []string{root, allowed, root},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -32,9 +32,6 @@ func TestLoadEnvironmentSnapshot(t *testing.T) {
 	if len(snapshot.EffectiveRoots) != 2 || snapshot.EffectiveRoots[0] != root || snapshot.EffectiveRoots[1] != allowed {
 		t.Fatalf("roots = %#v", snapshot.EffectiveRoots)
 	}
-	if !snapshot.Admin.Enabled || snapshot.Admin.URL != "http://127.0.0.1:37422/" {
-		t.Fatalf("admin = %#v", snapshot.Admin)
-	}
 }
 
 func TestLoadEnvironmentSnapshotDefaultsCWDAndRoots(t *testing.T) {
@@ -46,9 +43,6 @@ func TestLoadEnvironmentSnapshotDefaultsCWDAndRoots(t *testing.T) {
 	root = canonicalTestPath(t, root)
 	if snapshot.CWD != root || len(snapshot.EffectiveRoots) != 1 || snapshot.EffectiveRoots[0] != root {
 		t.Fatalf("snapshot = %#v", snapshot)
-	}
-	if snapshot.Admin.Enabled || snapshot.Admin.URL != "" {
-		t.Fatalf("admin = %#v", snapshot.Admin)
 	}
 }
 
@@ -70,13 +64,10 @@ func TestLoadEnvironmentSnapshotRejectsWorkspaceRootOutsideEffectiveRoots(t *tes
 	}
 }
 
-func TestLoadEnvironmentSnapshotValidatesRequiredFieldsAndAdminPort(t *testing.T) {
+func TestLoadEnvironmentSnapshotValidatesRequiredFields(t *testing.T) {
 	root := t.TempDir()
 	if _, err := LoadEnvironmentSnapshot(EnvironmentOptions{WorkspaceRoot: root}); err == nil {
 		t.Fatal("expected missing workspace id to fail")
-	}
-	if _, err := LoadEnvironmentSnapshot(EnvironmentOptions{WorkspaceID: "ws_test", WorkspaceRoot: root, AdminEnabled: true, AdminPort: 0}); err == nil {
-		t.Fatal("expected invalid admin port to fail")
 	}
 }
 

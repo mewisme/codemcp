@@ -68,9 +68,9 @@ func (m *fakeServiceManager) Start(spec managed.Spec) error {
 	stream := runtimeevent.NewStream(runtimeevent.Metadata{RunID: runID, PID: os.Getpid(), Managed: true, ServiceID: spec.ID, ServiceScope: string(spec.Scope)})
 	var control *runtimeControl
 	created, err := startRuntimeControl(runtimeControlOptions{RunID: runID, Managed: true, ServiceID: spec.ID, ServiceScope: string(spec.Scope), StartedAt: time.Now(), Events: stream, Reload: func(context.Context) (runtimeReloadResult, error) {
-		return runtimeReloadResult{PID: os.Getpid(), ServerPort: 41001, AdminEnabled: true, AdminPort: 41002, Exposure: config.ExposureNone}, nil
+		return runtimeReloadResult{PID: os.Getpid(), ServerPort: 41001, Exposure: config.ExposureNone}, nil
 	}, Status: func() runtimeStatusResult {
-		status := runtimeStatusResult{PID: os.Getpid(), RunID: runID, Managed: true, ServiceID: spec.ID, ServiceScope: string(spec.Scope), ConfigRoot: spec.ConfigRoot, ServerPort: 41001, AdminEnabled: true, AdminPort: 41002, Exposure: config.ExposureNone}
+		status := runtimeStatusResult{PID: os.Getpid(), RunID: runID, Managed: true, ServiceID: spec.ID, ServiceScope: string(spec.Scope), ConfigRoot: spec.ConfigRoot, ServerPort: 41001, Exposure: config.ExposureNone}
 		if m.readiness != nil {
 			ready := m.readiness.Load()
 			status.TunnelEnabled, status.TunnelConfigured, status.TunnelRunning, status.TunnelReady = true, true, true, ready
@@ -112,7 +112,7 @@ func TestManagedUpAndDownLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.Admin.Auth.Enabled = false, false
+	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
@@ -191,7 +191,7 @@ func TestManagedUpWaitsForTelegramAndTunnelAndStreamsReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.Admin.Auth.Enabled = false, false
+	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
@@ -235,7 +235,7 @@ func TestManagedUpAllowsHTTPTransportWhenDisabledTunnelSecretIsMissing(t *testin
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.Admin.Auth.Enabled = false, false
+	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.HTTP.MCP.Enabled = true
 	cfg.Tunnel.Enabled = false
@@ -287,7 +287,7 @@ func TestManagedRestartKeepsServiceInstalledAndStartsNewRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.Admin.Auth.Enabled = false, false
+	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
@@ -677,7 +677,7 @@ func TestManagedRestartUpdatesChangedDefinitionWithoutUninstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.Admin.Auth.Enabled = false, false
+	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
@@ -725,7 +725,7 @@ func TestManagedUpRejectsForegroundRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.Admin.Auth.Enabled = false, false
+	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)

@@ -15,7 +15,6 @@ func TestReloadConfigConvergesSemanticApprovalPolicy(t *testing.T) {
 	cfg := config.Default()
 	cfg.Approval.Semantic.Enabled = false
 	cfg.HTTP.MCP.Auth.TokenHash = "test-mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "test-admin-hash"
 	app, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)

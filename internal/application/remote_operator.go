@@ -28,8 +28,7 @@ type ConfigPatchInput struct {
 }
 
 type HealthStatus struct {
-	OK               bool `json:"ok"`
-	AdminAuthEnabled bool `json:"admin_auth_enabled"`
+	OK bool `json:"ok"`
 }
 
 type ProcessInput struct {
@@ -157,7 +156,7 @@ func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperato
 			if _, err := config.Load(); err != nil {
 				return HealthStatus{}, err
 			}
-			return HealthStatus{OK: true, AdminAuthEnabled: false}, nil
+			return HealthStatus{OK: true}, nil
 		}},
 		{capability.LogsClear, func(ctx context.Context, _ any) (any, error) {
 			if err := ClearLogs(ctx); err != nil {

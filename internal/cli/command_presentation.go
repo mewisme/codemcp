@@ -101,12 +101,9 @@ var commandPresentationTitleOverrides = map[string]string{
 	"config migrate":         "Migrate credentials",
 	"config migrate secrets": "Migrate secret files",
 
-	"auth mcp create":    "Authentication",
-	"auth mcp enable":    "Authentication",
-	"auth mcp disable":   "Authentication",
-	"auth admin create":  "Authentication",
-	"auth admin enable":  "Authentication",
-	"auth admin disable": "Authentication",
+	"auth mcp create":  "Authentication",
+	"auth mcp enable":  "Authentication",
+	"auth mcp disable": "Authentication",
 
 	"request grant revoke":     "Runtime session grant",
 	"request approve":          "Control approval request",

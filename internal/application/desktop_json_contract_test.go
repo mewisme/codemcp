@@ -108,7 +108,7 @@ func TestDesktopCanonicalOutputJSONContracts(t *testing.T) {
 		{"container", WorkspaceContainerView{ID: "wsc_one", Name: "team", WorkspaceIDs: []string{"ws_one"}}, []string{"id", "name", "workspace_ids"}, []string{"ID", "WorkspaceIDs"}},
 		{"prompt", instructioncontext.ScopedPrompt{Definition: instructioncontext.PromptDefinition{Version: 1, Name: "commit"}}, []string{"scope", "definition"}, []string{"Scope", "Definition"}},
 		{"process-clear", ProcessClearResult{Deleted: true}, []string{"deleted"}, []string{"Deleted"}},
-		{"health", HealthStatus{OK: true}, []string{"ok", "admin_auth_enabled"}, []string{"OK", "AdminAuthEnabled"}},
+		{"health", HealthStatus{OK: true}, []string{"ok"}, []string{"OK", "AdminAuthEnabled", "admin_auth_enabled"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

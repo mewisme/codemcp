@@ -121,12 +121,12 @@ func initCommand() *cobra.Command {
 			}
 			fields := []presentation.Field{{Label: "config", Value: result.ConfigPath}, {Label: "format", Value: result.Format}}
 			fields = append(fields, endpointPresentationFields(result.Config)...)
-			fields = append(fields, presentation.Field{Label: "mcp token", Value: result.MCPToken}, presentation.Field{Label: "admin token", Value: result.AdminToken})
+			fields = append(fields, presentation.Field{Label: "mcp token", Value: result.MCPToken})
 			renderMutationSuccess(cmd, "CodeMCP initialized", fields...)
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "rewrite config and rotate both tokens if already initialized")
+	cmd.Flags().BoolVar(&force, "force", false, "rewrite config and rotate the MCP token if already initialized")
 	return cmd
 }
 
@@ -150,10 +150,9 @@ func purgeStoredSecrets(root string) error { return application.PurgeStoredSecre
 func removeConfigRoot(root string) error   { return application.RemoveConfigRoot(root) }
 
 func authCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "auth", Short: "Manage MCP and admin authentication"}
+	cmd := &cobra.Command{Use: "auth", Short: "Manage MCP HTTP authentication"}
 	cmd.AddCommand(
 		authKindCommand("mcp"),
-		authKindCommand("admin"),
 		authStatusCommand(),
 	)
 	return cmd
@@ -182,11 +181,7 @@ func authCreateCommand(kind string) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logCommandVerbose(cmd, "AUTH", "auth.token.rotating", "Creating or rotating authentication token", logger.WithVerbose("type", kind))
-			key := "http.mcp.auth.token"
-			if kind == "admin" {
-				key = "http.admin.auth.token"
-			}
-			result, err := settingService().Rotate(cmd.Context(), key)
+			result, err := settingService().Rotate(cmd.Context(), "http.mcp.auth.token")
 			if err != nil {
 				return err
 			}
@@ -194,11 +189,7 @@ func authCreateCommand(kind string) *cobra.Command {
 			return nil
 		},
 	}
-	key := "http.mcp.auth.token"
-	if kind == "admin" {
-		key = "http.admin.auth.token"
-	}
-	return markScopedSettings(cmd, key)
+	return markScopedSettings(cmd, "http.mcp.auth.token")
 }
 
 func authToggleCommand(kind string, enabled bool) *cobra.Command {
@@ -211,11 +202,7 @@ func authToggleCommand(kind string, enabled bool) *cobra.Command {
 		Short: action + " " + kind + " authentication",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logCommandVerbose(cmd, "AUTH", "auth.state.updating", "Updating authentication state", logger.WithVerbose("type", kind), logger.WithVerbose("enabled", enabled))
-			key := "http.mcp.auth.enabled"
-			if kind == "admin" {
-				key = "http.admin.auth.enabled"
-			}
-			if err := scopedSettingSet(cmd, key, strconv.FormatBool(enabled)); err != nil {
+			if err := scopedSettingSet(cmd, "http.mcp.auth.enabled", strconv.FormatBool(enabled)); err != nil {
 				return err
 			}
 			state := "disabled"
@@ -226,11 +213,7 @@ func authToggleCommand(kind string, enabled bool) *cobra.Command {
 			return nil
 		},
 	}
-	key := "http.mcp.auth.enabled"
-	if kind == "admin" {
-		key = "http.admin.auth.enabled"
-	}
-	return markScopedSettings(cmd, key)
+	return markScopedSettings(cmd, "http.mcp.auth.enabled")
 }
 
 func authStatusCommand() *cobra.Command {
@@ -251,12 +234,6 @@ func authStatusCommand() *cobra.Command {
 					presentation.Field{Label: "configured", Value: status.MCPConfigured},
 					presentation.Field{Label: "legacy bearer", Value: status.MCPLegacyBearer},
 				)
-				presenter.Spacer()
-				presenter.Section("Admin")
-				presenter.Fields(
-					presentation.Field{Label: "enabled", Value: status.AdminEnabled},
-					presentation.Field{Label: "configured", Value: status.AdminConfigured},
-				)
 				return nil
 			}
 			presenter.Section("Authentication")
@@ -265,12 +242,6 @@ func authStatusCommand() *cobra.Command {
 				presentation.Field{Label: "enabled", Value: status.MCPEnabled},
 				presentation.Field{Label: "configured", Value: status.MCPConfigured},
 				presentation.Field{Label: "legacy bearer", Value: status.MCPLegacyBearer},
-			)
-			presenter.Spacer()
-			presenter.SubsectionItem("Admin", true)
-			presenter.NestedFields(
-				presentation.Field{Label: "enabled", Value: status.AdminEnabled},
-				presentation.Field{Label: "configured", Value: status.AdminConfigured},
 			)
 			return nil
 		},

@@ -92,7 +92,7 @@ func TestInstallCurrentCompletesConfigurationRuntimeAndSupplements(t *testing.T)
 		if options.Context == nil {
 			t.Fatal("initialize context missing")
 		}
-		return InitResult{ConfigPath: filepath.Join(t.TempDir(), "config.json"), Format: configformat.JSON, MCPToken: "mcp_once", AdminToken: "admin_once"}, nil
+		return InitResult{ConfigPath: filepath.Join(t.TempDir(), "config.json"), Format: configformat.JSON, MCPToken: "mcp_once"}, nil
 	}
 	deps.RuntimeUp = func(_ context.Context, binary string) (RuntimeActionResult, error) {
 		sequence = append(sequence, "runtime")
@@ -113,7 +113,7 @@ func TestInstallCurrentCompletesConfigurationRuntimeAndSupplements(t *testing.T)
 	if want := []string{"install", "initialize", "runtime", "supplemental"}; !reflect.DeepEqual(sequence, want) {
 		t.Fatalf("sequence=%v want=%v", sequence, want)
 	}
-	if !result.Setup.Initialized || result.Setup.MCPToken != "mcp_once" || result.Setup.AdminToken != "admin_once" || result.Setup.Runtime == nil || !result.Setup.Runtime.Service.Running {
+	if !result.Setup.Initialized || result.Setup.MCPToken != "mcp_once" || result.Setup.Runtime == nil || !result.Setup.Runtime.Service.Running {
 		t.Fatalf("setup=%#v", result.Setup)
 	}
 }

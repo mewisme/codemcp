@@ -54,7 +54,6 @@ func newRealConfigSetHarness(t *testing.T) realConfigSetHarness {
 	cfg := config.Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-configured-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-configured-hash"
 	cfg.Permissions.MCPConfigWrite = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
@@ -112,7 +111,7 @@ func TestConfigSetApprovedStaticBatchAppliesOnceAndReloadsOnce(t *testing.T) {
 			t.Fatalf("reload request=%s %s auth=%q", r.Method, r.URL.Path, r.Header.Get("Authorization"))
 		}
 		reloads.Add(1)
-		_ = json.NewEncoder(w).Encode(runtimecontrol.ReloadResult{PID: os.Getpid(), ServerEnabled: true, ServerPort: 40123, AdminEnabled: true, AdminPort: 40124})
+		_ = json.NewEncoder(w).Encode(runtimecontrol.ReloadResult{PID: os.Getpid(), ServerEnabled: true, ServerPort: 40123})
 	}))
 	defer server.Close()
 	writeConfigSetRuntimeState(t, harness.root, runtimecontrol.State{
@@ -121,7 +120,7 @@ func TestConfigSetApprovedStaticBatchAppliesOnceAndReloadsOnce(t *testing.T) {
 
 	args := configSetArgs(harness.workspaceID,
 		mcpconfigwire.Change{Key: "http.mcp.port", Value: "40123"},
-		mcpconfigwire.Change{Key: "http.admin.port", Value: "40124"},
+		mcpconfigwire.Change{Key: "agent.max_parallel", Value: "6"},
 	)
 	before, err := config.Load()
 	if err != nil {
@@ -135,7 +134,7 @@ func TestConfigSetApprovedStaticBatchAppliesOnceAndReloadsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if unchanged.HTTP.MCP.Port != before.HTTP.MCP.Port || unchanged.HTTP.Admin.Port != before.HTTP.Admin.Port || reloads.Load() != 0 || harness.provider.applies.Load() != 0 {
+	if unchanged.HTTP.MCP.Port != before.HTTP.MCP.Port || reloads.Load() != 0 || harness.provider.applies.Load() != 0 {
 		t.Fatalf("mutation happened before approval: cfg=%#v reloads=%d applies=%d", unchanged, reloads.Load(), harness.provider.applies.Load())
 	}
 	request, created, err := harness.runtime.Approvals.CreateRequestWithTitle(challengeID(t, first), "static-batch", harness.workspaceID, "Update ports")
@@ -157,7 +156,7 @@ func TestConfigSetApprovedStaticBatchAppliesOnceAndReloadsOnce(t *testing.T) {
 		result.RuntimeSync != mcpconfigwire.RuntimeSyncCurrent || !result.RuntimeReloaded || !result.Changed || result.ChangeCount != 2 {
 		t.Fatalf("result=%#v applies=%d reloads=%d", result, harness.provider.applies.Load(), reloads.Load())
 	}
-	if !reflect.DeepEqual(result.Keys, []string{"http.mcp.port", "http.admin.port"}) ||
+	if !reflect.DeepEqual(result.Keys, []string{"http.mcp.port", "agent.max_parallel"}) ||
 		len(result.Outcomes) != 2 || !result.Outcomes[0].Changed || !result.Outcomes[1].Changed {
 		t.Fatalf("safe outcomes=%#v", result)
 	}
@@ -165,7 +164,7 @@ func TestConfigSetApprovedStaticBatchAppliesOnceAndReloadsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.HTTP.MCP.Port != 40123 || loaded.HTTP.Admin.Port != 40124 {
+	if loaded.HTTP.MCP.Port != 40123 {
 		t.Fatalf("approved values not persisted: %#v", loaded)
 	}
 	data, _ := json.Marshal(retry)
@@ -204,7 +203,7 @@ func TestConfigSetStoppedRuntimePersistsWithoutReload(t *testing.T) {
 	harness := newRealConfigSetHarness(t)
 	args := configSetArgs(harness.workspaceID,
 		mcpconfigwire.Change{Key: "http.mcp.port", Value: "40123"},
-		mcpconfigwire.Change{Key: "http.admin.port", Value: "40124"},
+		mcpconfigwire.Change{Key: "agent.max_parallel", Value: "6"},
 	)
 	result := approveAndRetryConfigSet(t, harness, "stopped", args)
 	if result.IsError {
@@ -219,7 +218,7 @@ func TestConfigSetStoppedRuntimePersistsWithoutReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.HTTP.MCP.Port != 40123 || loaded.HTTP.Admin.Port != 40124 {
+	if loaded.HTTP.MCP.Port != 40123 {
 		t.Fatalf("stopped mutation not persisted: %#v", loaded)
 	}
 }
@@ -253,7 +252,7 @@ func TestConfigSetInvalidBatchIsRejectedBeforeApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.HTTP.MCP.Port != before.HTTP.MCP.Port || after.HTTP.Admin.Port != before.HTTP.Admin.Port {
+	if after.HTTP.MCP.Port != before.HTTP.MCP.Port {
 		t.Fatalf("invalid batch changed config: before=%#v after=%#v", before, after)
 	}
 }
@@ -305,7 +304,7 @@ func TestConfigSetClaimedApprovalSurvivesDisablingHTTPListener(t *testing.T) {
 	var reloads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		reloads.Add(1)
-		_ = json.NewEncoder(w).Encode(runtimecontrol.ReloadResult{PID: os.Getpid(), ServerEnabled: false, AdminEnabled: true, AdminPort: 37422})
+		_ = json.NewEncoder(w).Encode(runtimecontrol.ReloadResult{PID: os.Getpid(), ServerEnabled: false})
 	}))
 	defer server.Close()
 	writeConfigSetRuntimeState(t, harness.root, runtimecontrol.State{
@@ -347,7 +346,7 @@ func TestConfigSetReloadFailureRollsBackWithSafeError(t *testing.T) {
 	})
 	args := configSetArgs(harness.workspaceID,
 		mcpconfigwire.Change{Key: "http.mcp.port", Value: "40123"},
-		mcpconfigwire.Change{Key: "http.admin.port", Value: "40124"},
+		mcpconfigwire.Change{Key: "agent.max_parallel", Value: "6"},
 	)
 	result := approveAndRetryConfigSet(t, harness, "rollback", args)
 	if !result.IsError {
@@ -363,7 +362,7 @@ func TestConfigSetReloadFailureRollsBackWithSafeError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.HTTP.MCP.Port != before.HTTP.MCP.Port || after.HTTP.Admin.Port != before.HTTP.Admin.Port {
+	if after.HTTP.MCP.Port != before.HTTP.MCP.Port {
 		t.Fatalf("rollback did not restore config: before=%#v after=%#v", before, after)
 	}
 	data, _ := json.Marshal(result)

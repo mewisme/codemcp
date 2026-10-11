@@ -22,7 +22,6 @@ func TestFormatInstructionsStableOrderingAndByteCount(t *testing.T) {
 		Environment: EnvironmentSnapshot{
 			Platform: "linux", OS: "linux", Arch: "amd64", Go: "go1.27.0", PID: 123,
 			WorkspaceID: "ws_test", WorkspaceRoot: "/workspace", CWD: "/workspace/sub", EffectiveRoots: []string{"/workspace", "/shared"},
-			Admin: AdminSnapshot{Enabled: true, URL: "http://127.0.0.1:37422/"},
 		},
 		Git:        GitSnapshot{IsRepo: true, Root: "/workspace", Branch: "main", StatusShort: "## main\n M a.go", RecentCommits: []string{"abc first", "def second"}},
 		AutoMemory: AutoMemorySnapshot{Loaded: true, Content: "remember pnpm", Bytes: 13},

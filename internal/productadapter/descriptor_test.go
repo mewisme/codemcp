@@ -123,7 +123,6 @@ func TestSecretContractsExposeProtectedInputAndOneTimeRecovery(t *testing.T) {
 		{operation: capability.LLMProviderCredentialSet, policy: SecretPolicyProtectedInput},
 		{operation: capability.TunnelAdminKeySet, policy: SecretPolicyProtectedInput},
 		{operation: capability.AuthMCPRotate, policy: SecretPolicyOneTimeOutput},
-		{operation: capability.AuthAdminRotate, policy: SecretPolicyOneTimeOutput},
 	}
 	for _, test := range tests {
 		policy, recovery := SecretContractFor(test.operation)

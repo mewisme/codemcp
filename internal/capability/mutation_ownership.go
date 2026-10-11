@@ -81,7 +81,6 @@ func buildMutationOwners() map[ID]MutationOwner {
 	add(MutationOwnerApplicationSettings, ConfigSet, ConfigPatch)
 	add(MutationOwnerApplicationAuth,
 		AuthMCPRotate, AuthMCPEnable, AuthMCPDisable,
-		AuthAdminRotate, AuthAdminEnable, AuthAdminDisable,
 	)
 	add(MutationOwnerApplicationPrompts, PromptCreate, PromptUpdate, PromptDelete, AgentPromptCreate, AgentPromptUpdate, AgentPromptDelete)
 	add(MutationOwnerApplicationSkills, SkillInstall, SkillUpdate, SkillRemove)

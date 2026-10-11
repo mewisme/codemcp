@@ -228,7 +228,6 @@ func TestTunnelListExactLifecycleContract(t *testing.T) {
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.Admin.Key = "admin-test"
 	cfg.Tunnel.Admin.WorkspaceID = "ws_admin"
@@ -276,7 +275,6 @@ func TestTunnelUseExactLifecycleContract(t *testing.T) {
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.Admin.Key = "admin-test"
 	cfg.Tunnel.Admin.WorkspaceID = "ws_admin"

@@ -13,7 +13,6 @@ func TestBootstrapBindsTelegramNavigationToCanonicalStatusOperation(t *testing.T
 	t.Setenv("CM_CONFIG_DIR", root)
 	cfg := config.Default()
 	cfg.HTTP.MCP.Enabled = true
-	cfg.HTTP.Admin.Enabled = true
 	cfg.Tunnel.Enabled = true
 
 	value, err := New(cfg)
@@ -39,7 +38,7 @@ func TestBootstrapBindsTelegramNavigationToCanonicalStatusOperation(t *testing.T
 	if !ok {
 		t.Fatalf("status value=%T", result.Value)
 	}
-	if result.Metadata.ID != capability.StatusOverview || !status.MCPHTTPEnabled || status.AdminEnabled || !status.TunnelEnabled {
+	if result.Metadata.ID != capability.StatusOverview || !status.MCPHTTPEnabled || !status.TunnelEnabled {
 		t.Fatalf("result=%#v status=%#v", result, status)
 	}
 	if status.TunnelConfigured || status.TunnelRunning || status.TunnelReady {

@@ -15,10 +15,9 @@ import (
 	"testing"
 )
 
-// Reconciled after the screenshot.capture capability gained bounded,
-// owner-scoped Chromium screenshot provider and lease accessors.
-const applicationExportFingerprint = "4ff6e540c599ec378e37c707e4038db" +
-	"7dcdb167ebc7bff0d8cd59dd1491dfb00"
+// Reconciled after retiring the Admin HTTP auth and project-context API.
+const applicationExportFingerprint = "32114ba276abf3f46aecb754aa562d71" +
+	"900a12cba0f978e53f05ee54d426bcdc"
 
 func TestUniversalOperationAndSurfaceGate(t *testing.T) {
 	operations := All()

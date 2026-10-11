@@ -123,7 +123,6 @@ func runTelegramSetup(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	cfg.HTTP.MCP.Enabled = false
-	cfg.HTTP.Admin.Enabled = false
 	cfg.Tunnel.Enabled = false
 	runtime, err := app.NewWithLoggerContext(cmd.Context(), cfg, commandLogger(cmd))
 	if err != nil {

@@ -33,8 +33,6 @@ func reloadResult(cfg config.Config, networkRestarted bool) runtimeReloadResult 
 		NetworkRestarted: networkRestarted,
 		ServerEnabled:    cfg.HTTP.MCP.Enabled,
 		ServerPort:       cfg.HTTP.MCP.Port,
-		AdminEnabled:     false,
-		AdminPort:        0,
 		Exposure:         cfg.HTTP.Exposure.Mode,
 	}
 }

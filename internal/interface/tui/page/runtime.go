@@ -41,9 +41,6 @@ const (
 	AuthMCPEnable        SystemCommand = "auth.mcp.enable"
 	AuthMCPDisable       SystemCommand = "auth.mcp.disable"
 	AuthMCPRotate        SystemCommand = "auth.mcp.rotate"
-	AuthAdminEnable      SystemCommand = "auth.admin.enable"
-	AuthAdminDisable     SystemCommand = "auth.admin.disable"
-	AuthAdminRotate      SystemCommand = "auth.admin.rotate"
 	InstallRun           SystemCommand = "install.run"
 	UpdateCheck          SystemCommand = "update.check"
 	UpdateApply          SystemCommand = "update.apply"
@@ -442,12 +439,12 @@ func (page *RuntimePage) openCommand(command SystemCommand) (tea.Cmd, error) {
 		page.confirm = component.NewConfirmButtons("Uninitialize", "Cancel", false)
 		page.overlay = systemOverlayConfirm
 		return nil, nil
-	case AuthMCPRotate, AuthAdminRotate, RuntimeDownUser, RuntimeDownSystem, RuntimeRestartUser, RuntimeRestartSystem:
+	case AuthMCPRotate, RuntimeDownUser, RuntimeDownSystem, RuntimeRestartUser, RuntimeRestartSystem:
 		page.pending = command
 		page.confirm = component.NewConfirmButtons(page.confirmActionLabel(), "Cancel", false)
 		page.overlay = systemOverlayConfirm
 		return nil, nil
-	case RuntimeUpUser, RuntimeUpSystem, MCPHTTPEnable, MCPHTTPDisable, AuthMCPEnable, AuthMCPDisable, AuthAdminEnable, AuthAdminDisable, UpdateCheck:
+	case RuntimeUpUser, RuntimeUpSystem, MCPHTTPEnable, MCPHTTPDisable, AuthMCPEnable, AuthMCPDisable, UpdateCheck:
 		return page.startOperation(command), nil
 	default:
 		return nil, fmt.Errorf("unsupported system action: %s", command)
@@ -528,19 +525,13 @@ func (page *RuntimePage) startOperation(command SystemCommand) tea.Cmd {
 			_, msg.err = application.SetAuthEnabled(ctx, "mcp", true)
 		case AuthMCPDisable:
 			_, msg.err = application.SetAuthEnabled(ctx, "mcp", false)
-		case AuthAdminEnable:
-			_, msg.err = application.SetAuthEnabled(ctx, "admin", true)
-		case AuthAdminDisable:
-			_, msg.err = application.SetAuthEnabled(ctx, "admin", false)
 		case AuthMCPRotate:
 			msg.token, _, msg.err = application.RotateAuthToken(ctx, "mcp")
-		case AuthAdminRotate:
-			msg.token, _, msg.err = application.RotateAuthToken(ctx, "admin")
 		case ConfigInitialize:
 			result, err := application.Initialize(application.InitOptions{Context: ctx})
 			msg.err = err
 			if err == nil {
-				msg.token = "MCP token: " + result.MCPToken + "\nAdmin token: " + result.AdminToken
+				msg.token = "MCP token: " + result.MCPToken
 				msg.notice = "Configuration initialized"
 			}
 		case ConfigUninitialize:
@@ -577,7 +568,7 @@ func (page *RuntimePage) finishOperation(msg systemOperationMsg) tea.Cmd {
 	}
 	if msg.token != "" {
 		page.secret = msg.token
-		page.secretKind = "admin"
+		page.secretKind = "mcp"
 		if msg.command == AuthMCPRotate {
 			page.secretKind = "mcp"
 		} else if msg.command == ConfigInitialize {
@@ -711,7 +702,7 @@ func (page *RuntimePage) runtimeItems() []runtimeItem {
 	if page.runtime.SystemService.Supported {
 		items = append(items, page.serviceItem(page.runtime.SystemService))
 	}
-	return append(items, page.authItem("mcp"), page.authItem("admin"), page.installItem(), page.updateItem(), page.aboutItem())
+	return append(items, page.authItem("mcp"), page.installItem(), page.updateItem(), page.aboutItem())
 }
 
 func (page *RuntimePage) syncDetail(items []runtimeItem) error {
@@ -781,15 +772,6 @@ func (page *RuntimePage) runtimeDetailBindings(row component.Row) []component.De
 			add("e", label, command)
 		}
 		add("t", "rotate token", AuthMCPRotate)
-	case "auth.admin":
-		if page.auth.AdminConfigured || page.auth.AdminEnabled {
-			command, label := AuthAdminEnable, "enable"
-			if page.auth.AdminEnabled {
-				command, label = AuthAdminDisable, "disable"
-			}
-			add("e", label, command)
-		}
-		add("t", "rotate token", AuthAdminRotate)
 	case "installation":
 		add("i", "install", InstallRun)
 	case "update":
@@ -823,7 +805,7 @@ func (page *RuntimePage) runtimeItem() runtimeItem {
 			mcpHTTP = endpoint(status.ServerPort, "/mcp")
 		}
 		description = fmt.Sprintf("%s · pid %d · %s", state, status.PID, mode)
-		fields = [][2]string{{"State", state}, {"PID", fmt.Sprint(status.PID)}, {"Session", status.RunID}, {"Mode", mode}, {"Service", status.ServiceID}, {"Started", timeLabel(status.StartedAt)}, {"MCP HTTP", mcpHTTP}, {"Admin", adminEndpoint(status)}, {"Exposure", string(status.Exposure)}, {"Tunnel", runtimeTunnelStatus(status)}}
+		fields = [][2]string{{"State", state}, {"PID", fmt.Sprint(status.PID)}, {"Session", status.RunID}, {"Mode", mode}, {"Service", status.ServiceID}, {"Started", timeLabel(status.StartedAt)}, {"MCP HTTP", mcpHTTP}, {"Exposure", string(status.Exposure)}, {"Tunnel", runtimeTunnelStatus(status)}}
 	}
 	return runtimeItem{row: component.Row{ID: "runtime", Title: "MCP runtime process", Description: description, Search: "runtime process status service server"}, detailTitle: "MCP runtime process", detail: detailFields(fields...)}
 }
@@ -895,9 +877,6 @@ func (page *RuntimePage) serviceItem(service application.ServiceOverview) runtim
 
 func (page *RuntimePage) authItem(kind string) runtimeItem {
 	enabled, configured := page.auth.MCPEnabled, page.auth.MCPConfigured
-	if kind == "admin" {
-		enabled, configured = page.auth.AdminEnabled, page.auth.AdminConfigured
-	}
 	state := "disabled"
 	if enabled {
 		state = "enabled"
@@ -909,12 +888,7 @@ func (page *RuntimePage) authItem(kind string) runtimeItem {
 	title := "MCP HTTP authentication"
 	description := state + " · token " + configuredText
 	scope := "Controls authentication only; the MCP HTTP listener is controlled by MCP HTTP server."
-	if kind == "admin" {
-		title = "Admin UI authentication"
-		scope = "Controls authentication for the Admin UI only."
-	} else {
-		description += " · auth only"
-	}
+	description += " · auth only"
 	security := "Token hashes are persisted; plaintext is shown once after rotation."
 	legacyBearer := "n/a"
 	if kind == "mcp" {
@@ -1001,7 +975,7 @@ func (page *RuntimePage) statusView(width int) string {
 
 func (page *RuntimePage) confirmActionLabel() string {
 	switch page.pending {
-	case AuthMCPRotate, AuthAdminRotate:
+	case AuthMCPRotate:
 		return "Rotate"
 	case RuntimeDownUser, RuntimeDownSystem:
 		return "Stop & remove"
@@ -1018,8 +992,6 @@ func (page *RuntimePage) confirmTitle() string {
 	switch page.pending {
 	case AuthMCPRotate:
 		return "Rotate MCP token?"
-	case AuthAdminRotate:
-		return "Rotate admin token?"
 	case RuntimeDownUser, RuntimeDownSystem:
 		return "Stop and remove managed service?"
 	case RuntimeRestartUser, RuntimeRestartSystem:
@@ -1033,7 +1005,7 @@ func (page *RuntimePage) confirmTitle() string {
 
 func (page *RuntimePage) confirmDescription() string {
 	switch page.pending {
-	case AuthMCPRotate, AuthAdminRotate:
+	case AuthMCPRotate:
 		return "The previous token stops working immediately. The new plaintext token is shown once and is not persisted by the TUI."
 	case RuntimeDownUser, RuntimeDownSystem:
 		return "The managed service is stopped and uninstalled. Configuration and runtime logs are preserved."
@@ -1058,9 +1030,9 @@ func operationNotice(msg systemOperationMsg) string {
 		return "Managed installation updated"
 	case UpdateApply:
 		return "Update completed"
-	case AuthMCPEnable, AuthAdminEnable:
+	case AuthMCPEnable:
 		return "Authentication enabled"
-	case AuthMCPDisable, AuthAdminDisable:
+	case AuthMCPDisable:
 		return "Authentication disabled"
 	case ConfigInitialize:
 		return "Configuration initialized"
@@ -1081,7 +1053,7 @@ func systemOperationTitle(command SystemCommand) string {
 		return "Installing managed binary"
 	case MCPHTTPEnable, MCPHTTPDisable:
 		return "Updating MCP HTTP server"
-	case AuthMCPRotate, AuthAdminRotate:
+	case AuthMCPRotate:
 		return "Rotating authentication token"
 	case ConfigInitialize:
 		return "Initializing configuration"
@@ -1104,13 +1076,6 @@ func endpoint(port int, path string) string {
 		return ""
 	}
 	return fmt.Sprintf("http://127.0.0.1:%d%s", port, path)
-}
-
-func adminEndpoint(status runtimecontrol.RuntimeStatus) string {
-	if !status.AdminEnabled {
-		return "disabled"
-	}
-	return endpoint(status.AdminPort, "/")
 }
 
 func valueInt(value int) string {

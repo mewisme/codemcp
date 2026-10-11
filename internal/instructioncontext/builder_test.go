@@ -44,7 +44,7 @@ func TestBuildAssemblesInstructionContext(t *testing.T) {
 			Groups:     []ToolCapabilityGroup{{Domain: "git", Tools: []string{"git_log", "git_push"}}},
 			TotalTools: 2, IncludedTools: 2,
 		},
-		AdminEnabled: true, AdminPort: 37422, Now: func() time.Time { return loadedAt },
+		Now: func() time.Time { return loadedAt },
 	})
 	if err != nil {
 		t.Fatal(err)

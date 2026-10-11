@@ -24,7 +24,6 @@ func TestConfigGetKeepsManagedSecretsOutOfResultsAndActivity(t *testing.T) {
 	cfg := config.Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.TokenHash = "configured-mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "configured-admin-hash"
 	cfg.Permissions.MCPConfigRead = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)

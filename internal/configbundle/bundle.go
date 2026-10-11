@@ -356,17 +356,20 @@ func presentationSafeConfig(data []byte) ([]byte, error) {
 		return nil, errors.New("config export requires an object root")
 	}
 	if httpConfig, ok := root["http"].(map[string]any); ok {
-		for _, endpoint := range []string{"mcp", "admin"} {
+		for _, endpoint := range []string{"mcp"} {
 			if endpointConfig, ok := httpConfig[endpoint].(map[string]any); ok {
 				if auth, ok := endpointConfig["auth"].(map[string]any); ok {
 					delete(auth, "token_hash")
 				}
 			}
 		}
+		delete(httpConfig, "admin")
 	}
+	delete(root, "admin")
 	if auth, ok := root["auth"].(map[string]any); ok {
 		delete(auth, "mcp_token_hash")
 		delete(auth, "admin_token_hash")
+		delete(auth, "admin_enabled")
 	}
 	if tunnel, ok := root["tunnel"].(map[string]any); ok {
 		delete(tunnel, "api_key")

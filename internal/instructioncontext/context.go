@@ -37,22 +37,16 @@ type ProjectMemoryBundle struct {
 	LoadedAt        time.Time `json:"loaded_at"`
 }
 
-type AdminSnapshot struct {
-	Enabled bool   `json:"enabled"`
-	URL     string `json:"url,omitempty"`
-}
-
 type EnvironmentSnapshot struct {
-	Platform       string        `json:"platform"`
-	OS             string        `json:"os"`
-	Arch           string        `json:"arch"`
-	Go             string        `json:"go"`
-	PID            int           `json:"pid"`
-	WorkspaceID    string        `json:"workspace_id"`
-	WorkspaceRoot  string        `json:"workspace_root"`
-	CWD            string        `json:"cwd"`
-	EffectiveRoots []string      `json:"effective_roots"`
-	Admin          AdminSnapshot `json:"admin"`
+	Platform       string   `json:"platform"`
+	OS             string   `json:"os"`
+	Arch           string   `json:"arch"`
+	Go             string   `json:"go"`
+	PID            int      `json:"pid"`
+	WorkspaceID    string   `json:"workspace_id"`
+	WorkspaceRoot  string   `json:"workspace_root"`
+	CWD            string   `json:"cwd"`
+	EffectiveRoots []string `json:"effective_roots"`
 }
 
 type GitSnapshot struct {

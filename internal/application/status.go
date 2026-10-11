@@ -10,7 +10,6 @@ import (
 type StatusOverview struct {
 	RuntimeRunning               bool   `json:"runtime_running"`
 	MCPHTTPEnabled               bool   `json:"mcp_http_enabled"`
-	AdminEnabled                 bool   `json:"admin_enabled"`
 	TunnelEnabled                bool   `json:"tunnel_enabled"`
 	TunnelConfigured             bool   `json:"tunnel_configured"`
 	TunnelRunning                bool   `json:"tunnel_running"`

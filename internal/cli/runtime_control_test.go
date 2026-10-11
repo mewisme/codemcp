@@ -139,9 +139,9 @@ func TestRuntimeControlReloadStatusAndShutdownRoundTrip(t *testing.T) {
 	stream := runtimeevent.NewStream(runtimeevent.Metadata{RunID: "run_test", PID: os.Getpid()})
 	shutdown := make(chan struct{}, 1)
 	control, err := startRuntimeControl(runtimeControlOptions{RunID: "run_test", StartedAt: time.Now(), Events: stream, Reload: func(context.Context) (runtimeReloadResult, error) {
-		return runtimeReloadResult{PID: os.Getpid(), NetworkRestarted: true, ServerPort: 41001, AdminEnabled: true, AdminPort: 41002, Exposure: config.ExposureNone}, nil
+		return runtimeReloadResult{PID: os.Getpid(), NetworkRestarted: true, ServerPort: 41001, Exposure: config.ExposureNone}, nil
 	}, Status: func() runtimeStatusResult {
-		return runtimeStatusResult{PID: os.Getpid(), RunID: "run_test", ConfigRoot: root, ServerPort: 41001, AdminEnabled: true, AdminPort: 41002, Exposure: config.ExposureNone, TunnelEnabled: true, TunnelConfigured: true, TunnelRunning: true, TunnelReady: true, TunnelID: "tunnel_test"}
+		return runtimeStatusResult{PID: os.Getpid(), RunID: "run_test", ConfigRoot: root, ServerPort: 41001, Exposure: config.ExposureNone, TunnelEnabled: true, TunnelConfigured: true, TunnelRunning: true, TunnelReady: true, TunnelID: "tunnel_test"}
 	}, Shutdown: func() {
 		select {
 		case shutdown <- struct{}{}:
@@ -158,7 +158,7 @@ func TestRuntimeControlReloadStatusAndShutdownRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.PID != os.Getpid() || !result.NetworkRestarted || result.ServerPort != 41001 || result.AdminPort != 41002 {
+	if result.PID != os.Getpid() || !result.NetworkRestarted || result.ServerPort != 41001 {
 		t.Fatalf("reload result = %#v", result)
 	}
 	status, err := requestRuntimeStatus(ctx)

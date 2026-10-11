@@ -122,7 +122,7 @@ func TestStageReleasedStateIsTransactionalAndSemantic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.HTTP.MCP.Auth.TokenHash != "mcp-hash" || cfg.HTTP.Admin.Auth.TokenHash != "admin-hash" || !cfg.HTTP.MCP.Auth.LegacyBearer {
+	if cfg.HTTP.MCP.Auth.TokenHash != "mcp-hash" || !cfg.HTTP.MCP.Auth.LegacyBearer {
 		t.Fatalf("auth semantics not preserved: %#v", cfg.HTTP)
 	}
 	if !tunnel.AdminEnabled(cfg.Tunnel) || cfg.Tunnel.Admin.OrganizationID != "org_stage" || cfg.Tunnel.Admin.Verified || cfg.Tunnel.Admin.ReadAccess || cfg.Tunnel.Admin.ManageAccess {

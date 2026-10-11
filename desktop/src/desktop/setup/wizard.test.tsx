@@ -38,7 +38,7 @@ describe("DesktopSetupWizard", () => {
   beforeEach(() => vi.clearAllMocks())
   it("groups canonical configuration keys into smaller namespace pages", () => {
     expect(configGroup("http.mcp.port")).toBe("http.mcp")
-    expect(configGroup("http.admin.port")).toBe("http.admin")
+    // Retired Admin keys are removed from the canonical inventory.
     expect(configGroup("telegram.enabled")).toBe("telegram.enabled")
     expect(configGroup("agent.default_backend")).toBe("agent.default_backend")
   })

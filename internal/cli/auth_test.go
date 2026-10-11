@@ -14,10 +14,15 @@ import (
 
 func TestAuthCommandUsesNestedHierarchy(t *testing.T) {
 	cmd := authCommand()
-	for _, path := range [][]string{{"mcp", "create"}, {"mcp", "enable"}, {"mcp", "disable"}, {"admin", "create"}, {"admin", "enable"}, {"admin", "disable"}} {
+	for _, path := range [][]string{{"mcp", "create"}, {"mcp", "enable"}, {"mcp", "disable"}} {
 		resolved, _, err := cmd.Find(path)
 		if err != nil || resolved.Name() != path[len(path)-1] {
 			t.Fatalf("auth path %v resolved to %v: %v", path, resolved, err)
+		}
+	}
+	for _, child := range cmd.Commands() {
+		if child.Name() == "admin" {
+			t.Fatal("retired Admin auth subcommand remains registered")
 		}
 	}
 	if resolved, _, err := cmd.Find([]string{"mcp-create"}); err == nil && resolved.Name() == "mcp-create" {
@@ -73,9 +78,7 @@ func TestAuthStatusUsesStructuredPresenterWithoutHashes(t *testing.T) {
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = true
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-sensitive-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-sensitive-hash"
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -89,10 +92,13 @@ func TestAuthStatusUsesStructuredPresenterWithoutHashes(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := output.String()
-	for _, expected := range []string{"Authentication", "MCP", "Admin", "enabled", "configured", "legacy bearer"} {
+	for _, expected := range []string{"Authentication", "MCP", "enabled", "configured", "legacy bearer"} {
 		if !strings.Contains(text, expected) {
 			t.Fatalf("auth status missing %q: %q", expected, text)
 		}
+	}
+	if strings.Contains(text, "Admin") {
+		t.Fatalf("retired Admin auth shown: %s", text)
 	}
 	for _, forbidden := range []string{"mcp-sensitive-hash", "admin-sensitive-hash", "enabled=true", "configured=true"} {
 		if strings.Contains(text, forbidden) {

@@ -18,7 +18,6 @@ func prepareTelemetryCLIConfig(t *testing.T) string {
 	t.Setenv(configformat.EnvConfigDir, root)
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)

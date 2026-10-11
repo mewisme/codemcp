@@ -6,7 +6,6 @@ func TestSemanticApprovalDefaultsAndFieldMutation(t *testing.T) {
 	cfg := Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.TokenHash = "test-mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "test-admin-hash"
 	got := cfg.Approval.Semantic
 	if !got.Enabled || got.Provider != "typesafe" || got.TimeoutMS != 1500 || got.MinimumConfidence != 0.8 ||
 		got.FailMode != "require_approval" || got.LowAction != "allow" || got.MediumAction != "require_approval" ||
@@ -53,7 +52,6 @@ func TestSemanticApprovalRejectsUnsafeFailureAndMalformedPolicy(t *testing.T) {
 	}
 	cfg = Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "test-mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "test-admin-hash"
 	cfg.Approval.Semantic.LowAction = "execute"
 	if err := Validate(cfg); err == nil {
 		t.Fatal("semantic approval accepted unknown risk action")

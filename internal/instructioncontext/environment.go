@@ -14,8 +14,6 @@ type EnvironmentOptions struct {
 	WorkspaceRoot  string
 	CWD            string
 	EffectiveRoots []string
-	AdminEnabled   bool
-	AdminPort      int
 }
 
 func LoadEnvironmentSnapshot(opts EnvironmentOptions) (EnvironmentSnapshot, error) {
@@ -45,16 +43,9 @@ func LoadEnvironmentSnapshot(opts EnvironmentOptions) (EnvironmentSnapshot, erro
 	if !withinAnyRoot(roots, cwd) {
 		return EnvironmentSnapshot{}, errors.New("cwd is outside effective roots")
 	}
-	admin := AdminSnapshot{Enabled: opts.AdminEnabled}
-	if opts.AdminEnabled {
-		if opts.AdminPort < 1 || opts.AdminPort > 65535 {
-			return EnvironmentSnapshot{}, fmt.Errorf("admin port must be between 1 and 65535: %d", opts.AdminPort)
-		}
-		admin.URL = fmt.Sprintf("http://127.0.0.1:%d/", opts.AdminPort)
-	}
 	return EnvironmentSnapshot{
 		Platform: runtime.GOOS, OS: runtime.GOOS, Arch: runtime.GOARCH, Go: runtime.Version(), PID: os.Getpid(),
-		WorkspaceID: workspaceID, WorkspaceRoot: workspaceRoot, CWD: cwd, EffectiveRoots: roots, Admin: admin,
+		WorkspaceID: workspaceID, WorkspaceRoot: workspaceRoot, CWD: cwd, EffectiveRoots: roots,
 	}, nil
 }
 

@@ -10,7 +10,6 @@ func TestRuntimeFingerprintIgnoresSecretsButTracksConfig(t *testing.T) {
 	}
 	secret := cfg
 	secret.HTTP.MCP.Auth.TokenHash = "mcp-secret"
-	secret.HTTP.Admin.Auth.TokenHash = "admin-secret"
 	secret.Tunnel.APIKey = "runtime-secret"
 	secret.Tunnel.Admin.Key = "tunnel-admin-secret"
 	withSecrets, err := RuntimeFingerprint(secret)

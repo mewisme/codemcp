@@ -628,7 +628,6 @@ function runtimeClientFixture(): RuntimeClient {
       return {
         runtime_running: true,
         mcp_http_enabled: true,
-        admin_enabled: true,
         tunnel_enabled: true,
         tunnel_configured: true,
         tunnel_running: true,

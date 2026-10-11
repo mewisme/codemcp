@@ -254,7 +254,7 @@ func TestWritableManagedSecretInventoryHasProtectedConfigSetPath(t *testing.T) {
 		t.Fatal("managed-secret inventory unexpectedly empty")
 	}
 
-	for _, key := range []string{"http.mcp.auth.token", "http.admin.auth.token"} {
+	for _, key := range []string{"http.mcp.auth.token"} {
 		spec, ok := config.SettingByKey(key)
 		if !ok || !spec.Secret || spec.Writable || !spec.Rotatable || spec.ValueRole != config.SettingValueGenerated {
 			t.Fatalf("generated credential metadata drift for %s: %#v", key, spec)
@@ -263,7 +263,7 @@ func TestWritableManagedSecretInventoryHasProtectedConfigSetPath(t *testing.T) {
 			t.Fatalf("generated credential %s accepted user-supplied input", key)
 		}
 	}
-	for _, path := range []string{"auth mcp create", "auth admin create"} {
+	for _, path := range []string{"auth mcp create"} {
 		command := commandByRelativePath(newRootCommand(), path)
 		if command == nil {
 			t.Fatalf("generated credential command %q missing", path)

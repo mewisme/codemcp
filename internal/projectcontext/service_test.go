@@ -53,7 +53,6 @@ func TestServiceBuildIgnoresLegacyGlobalPolicyAndUsesSelectedSubproject(t *testi
 	}
 	service := New(manager, func() instructioncontext.ToolProfile { return instructioncontext.ToolProfile{Name: "full", Count: 77} })
 	service.MemoryStore = memory.NewStore(t.TempDir())
-	service.Environment = func() (bool, int) { return true, 37422 }
 	result, err := service.Build(context.Background(), item.ID, Options{Path: "packages/app", IncludeMemory: true, IncludeSkills: true})
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +65,7 @@ func TestServiceBuildIgnoresLegacyGlobalPolicyAndUsesSelectedSubproject(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !os.SameFile(resultRootInfo, subInfo) || result.WorkspaceID != item.ID || result.InstructionContext.ToolProfile.Count != 77 || !result.InstructionContext.Environment.Admin.Enabled || result.InstructionContext.Environment.Admin.URL != "http://127.0.0.1:37422/" {
+	if !os.SameFile(resultRootInfo, subInfo) || result.WorkspaceID != item.ID || result.InstructionContext.ToolProfile.Count != 77 {
 		t.Fatalf("result = %#v", result)
 	}
 	if strings.Contains(result.InstructionContext.InstructionsText, "managed context") || !strings.Contains(result.InstructionContext.InstructionsText, "subproject instruction") || strings.Contains(result.InstructionContext.InstructionsText, "disabled user context") {

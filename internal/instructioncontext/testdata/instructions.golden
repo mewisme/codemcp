@@ -24,7 +24,6 @@ workflow
 - effective_roots:
   - /workspace
   - /shared
-- admin: disabled
 
 ## Git
 - repository: true

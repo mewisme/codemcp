@@ -182,8 +182,8 @@ func TestProjectContextUsesInjectedEnvironment(t *testing.T) {
 		t.Fatalf("project_context failed: %#v %v", result, err)
 	}
 	project := result.StructuredContent.(ProjectContextResult)
-	if !project.InstructionContext.Environment.Admin.Enabled || project.InstructionContext.Environment.Admin.URL != "http://127.0.0.1:37422/" {
-		t.Fatalf("admin environment=%#v", project.InstructionContext.Environment.Admin)
+	if project.InstructionContext.Environment.WorkspaceID != item.ID {
+		t.Fatalf("environment workspace=%#v", project.InstructionContext.Environment)
 	}
 }
 

@@ -60,9 +60,6 @@ const (
 	AuthMCPRotate              ID = "auth.mcp.rotate"
 	AuthMCPEnable              ID = "auth.mcp.enable"
 	AuthMCPDisable             ID = "auth.mcp.disable"
-	AuthAdminRotate            ID = "auth.admin.rotate"
-	AuthAdminEnable            ID = "auth.admin.enable"
-	AuthAdminDisable           ID = "auth.admin.disable"
 	AuthStatus                 ID = "auth.status"
 	WorkspaceContainerList     ID = "workspace.container.list"
 	WorkspaceContainerCreate   ID = "workspace.container.create"
@@ -231,7 +228,6 @@ func buildSpecs() []Spec {
 			"agent config backend", "agent config parallel",
 			"http mcp enable", "http mcp disable", "http mcp port", "http exposure mode", "http exposure interface add", "http exposure interface remove",
 			"http security insecure allow", "http security insecure deny", "http security loopback auth allow", "http security loopback auth require",
-			"http admin enable", "http admin disable", "http admin port",
 			"auth mcp legacy bearer enable", "auth mcp legacy bearer disable",
 			"permissions allow dir add", "permissions allow dir remove",
 			"shell path",
@@ -271,9 +267,6 @@ func buildSpecs() []Spec {
 		operatorSensitive(AuthMCPRotate, "auth mcp create", false),
 		operatorSensitive(AuthMCPEnable, "auth mcp enable", false),
 		operatorSensitive(AuthMCPDisable, "auth mcp disable", false),
-		operatorSensitive(AuthAdminRotate, "auth admin create", false),
-		operatorSensitive(AuthAdminEnable, "auth admin enable", false),
-		operatorSensitive(AuthAdminDisable, "auth admin disable", false),
 		operatorQuery(AuthStatus, "auth status"),
 		operatorQuery(WorkspaceContainerList, "workspace container list"),
 		operatorMutation(WorkspaceContainerCreate, "workspace container create", RiskState, false),

@@ -48,7 +48,6 @@ func installCommand() *cobra.Command {
 				fields = append(fields,
 					presentation.Field{Label: "config", Value: result.Setup.ConfigPath},
 					presentation.Field{Label: "mcp token", Value: result.Setup.MCPToken},
-					presentation.Field{Label: "admin token", Value: result.Setup.AdminToken},
 				)
 			}
 			if result.Setup.Runtime != nil {

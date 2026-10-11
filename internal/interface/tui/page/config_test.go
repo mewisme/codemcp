@@ -34,7 +34,6 @@ func TestConfigPageLoadsAndNeverRendersSecrets(t *testing.T) {
 		t.Fatalf("overview=%#v loaded=%t", page.overview, page.loaded)
 	}
 	page.overview.Config.HTTP.MCP.Auth.TokenHash = "MCP_HASH_SECRET"
-	page.overview.Config.HTTP.Admin.Auth.TokenHash = "ADMIN_HASH_SECRET"
 	page.overview.Config.Tunnel.APIKey = "TUNNEL_RUNTIME_SECRET"
 	page.overview.Config.Tunnel.Admin.Key = "TUNNEL_ADMIN_SECRET"
 	page.rebuildBrowser("")
@@ -219,7 +218,6 @@ func TestConfigAccessDomainNeverRendersCredentialSecrets(t *testing.T) {
 	updated, _ := page.Update(page.Init()())
 	page = updated.(*ConfigPage)
 	page.overview.Config.HTTP.MCP.Auth.TokenHash = "DOMAIN_MCP_SECRET"
-	page.overview.Config.HTTP.Admin.Auth.TokenHash = "DOMAIN_ADMIN_SECRET"
 	page.rebuildBrowser("")
 	view := ansi.Strip(page.View(100, 30))
 	if strings.Contains(view, "DOMAIN_MCP_SECRET") || strings.Contains(view, "DOMAIN_ADMIN_SECRET") {
@@ -589,7 +587,6 @@ func prepareConfigPageRoot(t *testing.T) string {
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-hash"
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}

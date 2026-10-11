@@ -232,7 +232,7 @@ func validEntryKind(kind EntryKind) bool {
 
 func SecretContractFor(operation capability.ID) (SecretPolicy, string) {
 	switch operation {
-	case capability.AuthMCPRotate, capability.AuthAdminRotate:
+	case capability.AuthMCPRotate:
 		return SecretPolicyOneTimeOutput, "rotate the credential again if the one-time value is lost"
 	case capability.ConfigSet, capability.ConfigPatch,
 		capability.LLMProviderCredentialSet,

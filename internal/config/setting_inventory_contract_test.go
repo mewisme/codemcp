@@ -10,8 +10,7 @@ func TestUniversalSettingInventoryCoversPersistedConfigSchema(t *testing.T) {
 	want := []string{
 		"agent.default_backend", "agent.max_parallel",
 		"attribution.commit", "attribution.pull_request",
-		"http.admin.enabled", "http.admin.port",
-		"http.admin.auth.enabled", "http.admin.auth.token_hash", "http.mcp.auth.enabled", "http.mcp.auth.legacy_bearer", "http.mcp.auth.token_hash",
+		"http.mcp.auth.enabled", "http.mcp.auth.legacy_bearer", "http.mcp.auth.token_hash",
 		"explain.mode", "approval.semantic.critical_action", "approval.semantic.enabled", "approval.semantic.fail_mode", "approval.semantic.high_action",
 		"approval.semantic.low_action", "approval.semantic.medium_action", "approval.semantic.minimum_confidence", "approval.semantic.provider", "approval.semantic.timeout_ms",
 		"integrations.browser.enabled", "integrations.browser.minimized", "integrations.browser.path", "integrations.caveman.active", "integrations.caveman.mode", "integrations.codegraph.enabled", "integrations.codegraph.path",
@@ -119,7 +118,7 @@ func TestTunnelAdminSettingRolesSeparateConfiguredInputsFromDerivedState(t *test
 			t.Fatalf("derived state %q has invalid metadata: %#v ok=%t", key, spec, ok)
 		}
 	}
-	for _, key := range []string{"http.mcp.auth.token", "http.admin.auth.token"} {
+	for _, key := range []string{"http.mcp.auth.token"} {
 		spec, ok := SettingByKey(key)
 		if !ok || spec.ValueRole != SettingValueGenerated {
 			t.Fatalf("generated setting %q has invalid metadata: %#v ok=%t", key, spec, ok)
@@ -151,7 +150,6 @@ func TestUniversalSettingManagedCredentialVocabulary(t *testing.T) {
 	}{
 		"telegram.token":                {state: "telegram.token_configured", presentation: SettingPresentationMaskedPreview, writable: true, clearable: true},
 		"http.mcp.auth.token":           {state: "http.mcp.auth.token_configured", presentation: SettingPresentationMaskedPreview, rotatable: true},
-		"http.admin.auth.token":         {state: "http.admin.auth.token_configured", presentation: SettingPresentationMaskedPreview, rotatable: true},
 		"integrations.typesafe.api_key": {state: "integrations.typesafe.api_key_configured", presentation: SettingPresentationMaskedPreview, writable: true, clearable: true},
 		"tunnel.api_key":                {state: "tunnel.api_key_configured", presentation: SettingPresentationMaskedPreview, writable: true, clearable: true},
 		"tunnel.admin.key":              {state: "tunnel.admin.key_configured", presentation: SettingPresentationMaskedPreview, writable: true, clearable: true, verifiable: true},
@@ -166,14 +164,14 @@ func TestUniversalSettingManagedCredentialVocabulary(t *testing.T) {
 			t.Fatalf("managed credential metadata mismatch for %q: %#v", key, spec)
 		}
 	}
-	for _, hash := range []string{"http.mcp.auth.token_hash", "http.admin.auth.token_hash"} {
+	for _, hash := range []string{"http.mcp.auth.token_hash"} {
 		spec, ok := SettingByKey(hash)
 		if !ok || !spec.InternalOnly || spec.Secret {
 			t.Fatalf("storage hash %q became a user-managed secret: %#v ok=%t", hash, spec, ok)
 		}
 	}
 	for _, spec := range SettingsByPrefix("auth") {
-		if strings.HasSuffix(spec.Key, "_token_hash") || spec.Key == "http.mcp.auth.token" || spec.Key == "http.admin.auth.token" {
+		if strings.HasSuffix(spec.Key, "_token_hash") || spec.Key == "http.mcp.auth.token" {
 			t.Fatalf("internal/write-only credential leaked into readable settings: %#v", spec)
 		}
 	}

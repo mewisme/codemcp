@@ -50,8 +50,6 @@ func TestListenerFallbackTraceIncludesConflictAndSelectedPort(t *testing.T) {
 	ctx := tracepkg.WithObserver(context.Background(), collector.Observe)
 	cfg := config.Default()
 	cfg.HTTP.MCP.Enabled = true
-	cfg.HTTP.Admin.Enabled = true
-	cfg.HTTP.Admin.Port = configuredPort
 	cfg.HTTP.MCP.Port = configuredPort
 	bindings, err := openHTTPBindingsContext(ctx, cfg, listenerPlan{Hosts: []string{"127.0.0.1"}})
 	if err != nil {
@@ -84,7 +82,6 @@ func TestHTTPReadinessTraceAggregatesRetries(t *testing.T) {
 	ctx := tracepkg.WithObserver(context.Background(), collector.Observe)
 	cfg := config.Default()
 	cfg.HTTP.MCP.Port = testServerPort(t, server.Listener.Addr())
-	cfg.HTTP.Admin.Enabled = false
 	if err := waitRuntimeHTTPReady(ctx, cfg, time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -149,12 +146,9 @@ func TestServerReloadTraceIncludesDecisionPortsAndShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	initialMCP := freeServerTracePort(t)
-	initialAdmin := freeServerTracePort(t)
 	cfg := config.Default()
 	cfg.HTTP.MCP.Port = initialMCP
-	cfg.HTTP.Admin.Port = initialAdmin
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.Enabled = false
 	if err := config.Save(cfg); err != nil {
@@ -172,9 +166,7 @@ func TestServerReloadTraceIncludesDecisionPortsAndShutdown(t *testing.T) {
 	waitServerTraceReady(t)
 
 	nextMCP := freeServerTracePort(t)
-	nextAdmin := freeServerTracePort(t)
 	cfg.HTTP.MCP.Port = nextMCP
-	cfg.HTTP.Admin.Port = nextAdmin
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +176,7 @@ func TestServerReloadTraceIncludesDecisionPortsAndShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.NetworkRestarted || result.ServerPort == initialMCP || result.AdminEnabled || result.AdminPort != 0 {
+	if !result.NetworkRestarted || result.ServerPort == initialMCP {
 		t.Fatalf("reload result = %#v", result)
 	}
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 3*time.Second)

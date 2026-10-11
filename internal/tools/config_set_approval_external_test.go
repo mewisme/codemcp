@@ -59,7 +59,6 @@ func newConfigApprovalHarness(t *testing.T) *configApprovalHarness {
 	cfg := config.Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-configured-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-configured-hash"
 	cfg.Permissions.MCPConfigWrite = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
@@ -374,7 +373,6 @@ func TestConfigSetApprovalRejectsChangedOrderAndStaleConfig(t *testing.T) {
 		cfg := config.Default()
 		cfg.Tunnel.Enabled = false
 		cfg.HTTP.MCP.Auth.TokenHash = "mcp-configured-hash"
-		cfg.HTTP.Admin.Auth.TokenHash = "admin-configured-hash"
 		cfg.Permissions.MCPConfigWrite = true
 		if err := config.Save(cfg); err != nil {
 			t.Fatal(err)

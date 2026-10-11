@@ -16,7 +16,6 @@ import type { StatusOverview, Tool, Workspace } from "@/lib/runtime-domain"
 const status: StatusOverview = {
   runtime_running: true,
   mcp_http_enabled: false,
-  admin_enabled: true,
   tunnel_enabled: true,
   tunnel_configured: true,
   tunnel_running: true,

@@ -15,7 +15,6 @@ func TestReloadConfigReducesAgentCapacityWithoutKillingExistingWork(t *testing.T
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	app, err := New(cfg)
 	if err != nil {
@@ -60,7 +59,6 @@ func TestReloadConfigReducesAgentCapacityWithoutKillingExistingWork(t *testing.T
 func TestReloadConfigUpdatesLiveRuntime(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	app, err := New(cfg)
 	if err != nil {
@@ -91,7 +89,6 @@ func TestReloadConfigUpdatesLiveRuntime(t *testing.T) {
 func TestReloadConfigUpdatesShellPath(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	app, err := New(cfg)
 	if err != nil {
@@ -114,7 +111,6 @@ func TestReloadConfigReconcilesTelegramSubfeaturePreferencesWithoutPrerequisites
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	app, err := New(cfg)
 	if err != nil {
@@ -160,7 +156,6 @@ func TestReloadConfigPreservesExplicitDefaultOnOptOuts(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	app, err := New(cfg)
 	if err != nil {
@@ -191,7 +186,6 @@ func TestReloadConfigKeepsTelegramNotificationProviderRegisteredAcrossAvailabili
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	app, err := New(cfg)
 	if err != nil {
@@ -230,7 +224,6 @@ func TestReloadConfigKeepsTelegramNotificationProviderRegisteredAcrossAvailabili
 func TestReloadConfigSyncsTunnelAdminKeyWithoutRuntimeReconfigure(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	app, err := New(cfg)
 	if err != nil {
@@ -253,7 +246,6 @@ func TestReloadConfigSyncsTunnelAdminKeyWithoutRuntimeReconfigure(t *testing.T) 
 func TestReloadConfigFailedApplyRestoresCommittedConfig(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	app, err := New(cfg)
 	if err != nil {
@@ -301,7 +293,6 @@ func TestReloadConfigFailedApplyRestoresCommittedConfig(t *testing.T) {
 func TestReloadConfigCommitsBeforeRuntimeApply(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	app, err := New(cfg)
 	if err != nil {

@@ -85,7 +85,7 @@ func TestRuntimeLoadAllowsMissingRuntimeSecretWhenTunnelEnabled(t *testing.T) {
 	configPath := filepath.Join(root, "config.json")
 	secretPath := filepath.Join(root, "tunnel.json")
 	cfg := Default()
-	cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.Admin.Auth.Enabled = false, false
+	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.Enabled = true
 	cfg.Tunnel.ID = "tunnel_test"
@@ -162,7 +162,7 @@ func writeTunnelRecoveryFixture(t *testing.T, configPath, secretPath string, tun
 	t.Helper()
 	cfg := Default()
 	cfg.Tunnel.Enabled = tunnelEnabled
-	cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.Admin.Auth.Enabled = false, false
+	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	configData, err := configformat.MarshalPath(configPath, cfg)
 	if err != nil {

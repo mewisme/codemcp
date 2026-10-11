@@ -90,7 +90,7 @@ var telegramLiveAdapterOperations = idSet(
 	LLMProviderSelect, LLMProviderModels, LLMProviderProbe, LLMProviderCredentialSet, LLMProviderCredentialClear,
 	CompletionList, CompletionView, CompletionCurrent, CompletionDoctor, CompletionFeed,
 	ConfigExport, ConfigGet, ConfigList, ConfigSet, ConfigPatch, ConfigPath, ConfigSnapshotRead, ConfigVerify,
-	AuthStatus, AuthMCPRotate, AuthMCPEnable, AuthMCPDisable, AuthAdminRotate, AuthAdminEnable, AuthAdminDisable,
+	AuthStatus, AuthMCPRotate, AuthMCPEnable, AuthMCPDisable,
 	PromptList, PromptGet, PromptCreate, PromptUpdate, PromptDelete,
 	WorkspaceContainerList, WorkspaceContainerCreate, WorkspaceContainerShow, WorkspaceContainerRename, WorkspaceContainerDelete,
 	WorkspaceContainerAdd, WorkspaceContainerRemove, WorkspaceContainerMembershipList,

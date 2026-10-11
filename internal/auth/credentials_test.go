@@ -12,7 +12,7 @@ func TestAuthTokenSecretStoreLifecycle(t *testing.T) {
 	defer restore()
 
 	root := t.TempDir()
-	for _, kind := range []string{"mcp", "admin"} {
+	for _, kind := range []string{"mcp"} {
 		configured, err := TokenConfigured(root, kind)
 		if err != nil || configured {
 			t.Fatalf("%s initial configured=%t err=%v", kind, configured, err)
@@ -40,7 +40,7 @@ func TestAuthTokenSecretStoreLifecycle(t *testing.T) {
 
 func TestAuthTokenSecretInventoryIsStable(t *testing.T) {
 	got := SecretEntries()
-	want := []string{MCPTokenSecretName, AdminTokenSecretName}
+	want := []string{MCPTokenSecretName}
 	if len(got) != len(want) {
 		t.Fatalf("entries=%v want=%v", got, want)
 	}
@@ -49,7 +49,7 @@ func TestAuthTokenSecretInventoryIsStable(t *testing.T) {
 			t.Fatalf("entries=%v want=%v", got, want)
 		}
 	}
-	for _, kind := range []string{"", "missing"} {
+	for _, kind := range []string{"", "missing", "admin"} {
 		if _, err := LoadToken(t.TempDir(), kind); err == nil {
 			t.Fatalf("invalid kind %q accepted", kind)
 		}

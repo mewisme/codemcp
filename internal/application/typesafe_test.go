@@ -169,6 +169,5 @@ func typeSafeTestConfig() config.Config {
 	cfg := config.Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-configured-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-configured-hash"
 	return cfg
 }

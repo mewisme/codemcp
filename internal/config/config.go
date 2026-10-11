@@ -129,7 +129,6 @@ type HTTPConfig struct {
 	Exposure ExposureConfig     `json:"exposure"`
 	Security HTTPSecurityConfig `json:"security"`
 	MCP      MCPHTTPConfig      `json:"mcp"`
-	Admin    AdminHTTPConfig    `json:"admin"`
 }
 
 type HTTPSecurityConfig struct {
@@ -155,17 +154,6 @@ type MCPHTTPConfig struct {
 	Enabled bool              `json:"enabled"`
 	Port    int               `json:"port"`
 	Auth    MCPHTTPAuthConfig `json:"auth"`
-}
-
-type AdminHTTPConfig struct {
-	Enabled bool           `json:"enabled"`
-	Port    int            `json:"port"`
-	Auth    HTTPAuthConfig `json:"auth"`
-}
-
-type HTTPAuthConfig struct {
-	Enabled   bool   `json:"enabled"`
-	TokenHash string `json:"token_hash,omitempty"`
 }
 
 type MCPHTTPAuthConfig struct {
@@ -205,7 +193,6 @@ func Default() Config {
 			MCP: MCPHTTPConfig{Enabled: true, Port: 37421, Auth: MCPHTTPAuthConfig{
 				Enabled: true, LegacyBearer: true,
 			}},
-			Admin: AdminHTTPConfig{Enabled: true, Port: 37422, Auth: HTTPAuthConfig{Enabled: true}},
 		},
 		Agent:       AgentConfig{DefaultBackend: "chatgpt-web", MaxParallel: 5},
 		Permissions: PermissionsConfig{AllowDirs: []string{}, MCPConfigRead: true, MCPConfigWrite: true},
@@ -376,6 +363,12 @@ func loadAtWithTunnelSecretPolicy(configPath, secretPath string, policy tunnelSe
 	if err := configformat.Unmarshal(configformat.JSON, data, &cfg); err != nil {
 		return cfg, err
 	}
+	// Old releases persisted an independent Admin HTTP endpoint. Its input is
+	// accepted for upgrade, but never becomes an active setting or output.
+	retiredAdmin, err := containsRetiredHTTPAdmin(data)
+	if err != nil {
+		return cfg, err
+	}
 	legacyNotifications, err := migrateLegacyNotificationConfig(data, &cfg)
 	if err != nil {
 		return cfg, err
@@ -402,12 +395,26 @@ func loadAtWithTunnelSecretPolicy(configPath, secretPath string, policy tunnelSe
 	if err != nil {
 		return cfg, err
 	}
-	if legacyNotifications || legacyHTTP || legacyExplain || migrateSecrets || legacyRuntime != "" || legacyAdmin != "" {
+	if retiredAdmin || legacyNotifications || legacyHTTP || legacyExplain || migrateSecrets || legacyRuntime != "" || legacyAdmin != "" {
 		if err := saveAt(configPath, secretPath, cfg); err != nil {
 			return cfg, fmt.Errorf("migrate configuration: %w", err)
 		}
 	}
 	return cfg, nil
+}
+
+func containsRetiredHTTPAdmin(data []byte) (bool, error) {
+	decoded, err := configformat.DecodeGeneric(configformat.JSON, data)
+	if err != nil {
+		return false, err
+	}
+	root, ok := decoded.(map[string]any)
+	if !ok {
+		return false, errors.New("configuration must be an object")
+	}
+	http, _ := root["http"].(map[string]any)
+	_, exists := http["admin"]
+	return exists, nil
 }
 
 // migrateLegacyNotificationConfig preserves explicitly disabled provider preferences
@@ -558,10 +565,9 @@ func migrateLegacyHTTPConfig(data []byte, cfg *Config) (bool, error) {
 			Enabled: cfg.HTTP.MCP.Enabled, Port: cfg.HTTP.MCP.Port, Expose: cfg.HTTP.Exposure,
 			AllowInsecureHTTP: cfg.HTTP.Security.AllowInsecure, AllowUnauthenticatedLoopback: cfg.HTTP.Security.AllowUnauthenticatedLoopback,
 		},
-		Admin: legacyAdminConfig{Enabled: cfg.HTTP.Admin.Enabled, Port: cfg.HTTP.Admin.Port},
 		Auth: legacyAuthConfig{
 			MCPEnabled: cfg.HTTP.MCP.Auth.Enabled, MCPLegacyBearer: cfg.HTTP.MCP.Auth.LegacyBearer,
-			AdminEnabled: cfg.HTTP.Admin.Auth.Enabled, MCPTokenHash: cfg.HTTP.MCP.Auth.TokenHash, AdminTokenHash: cfg.HTTP.Admin.Auth.TokenHash,
+			MCPTokenHash: cfg.HTTP.MCP.Auth.TokenHash,
 		},
 	}
 	if err := configformat.Unmarshal(configformat.JSON, data, &legacy); err != nil {
@@ -589,9 +595,6 @@ func migrateLegacyHTTPConfig(data []byte, cfg *Config) (bool, error) {
 		},
 		MCP: MCPHTTPConfig{Enabled: legacy.Server.Enabled, Port: legacy.Server.Port, Auth: MCPHTTPAuthConfig{
 			Enabled: legacy.Auth.MCPEnabled, TokenHash: legacy.Auth.MCPTokenHash, LegacyBearer: legacy.Auth.MCPLegacyBearer,
-		}},
-		Admin: AdminHTTPConfig{Enabled: legacy.Admin.Enabled, Port: legacy.Admin.Port, Auth: HTTPAuthConfig{
-			Enabled: legacy.Auth.AdminEnabled, TokenHash: legacy.Auth.AdminTokenHash,
 		}},
 	}
 	return true, nil
@@ -759,6 +762,11 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 	delete(merged, "server")
 	delete(merged, "admin")
 	delete(merged, "auth")
+	// MergeGeneric preserves unknown fields from pre-retirement releases.
+	// Remove only this retired HTTP namespace; tunnel.admin is independent.
+	if http, ok := merged["http"].(map[string]any); ok {
+		delete(http, "admin")
+	}
 	if approvalObject, ok := merged["approval"].(map[string]any); ok {
 		delete(approvalObject, "explain")
 	}

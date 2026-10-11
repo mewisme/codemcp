@@ -294,8 +294,6 @@ func (s *SettingService) Rotate(ctx context.Context, key string) (result Setting
 	switch spec.Key {
 	case "http.mcp.auth.token":
 		kind = "mcp"
-	case "http.admin.auth.token":
-		kind = "admin"
 	default:
 		return SettingResult{}, fmt.Errorf("setting %q is not rotatable", key)
 	}
@@ -381,9 +379,6 @@ func (s *SettingService) presentSecret(ctx context.Context, spec config.FieldSpe
 	case "http.mcp.auth.token":
 		value, err := authSecretPreview(config.RootPath(), "mcp", true)
 		return SettingResult{Value: value, Configured: boolPointer(true)}, err
-	case "http.admin.auth.token":
-		value, err := authSecretPreview(config.RootPath(), "admin", true)
-		return SettingResult{Value: value, Configured: boolPointer(true)}, err
 	case "telegram.token":
 		raw, err := readTelegramToken()
 		if err != nil {
@@ -455,12 +450,9 @@ func (s *SettingService) resolveAndCheckDynamic(ctx context.Context, key string,
 
 func readConfiguredSetting(ctx context.Context, key string) (bool, bool, error) {
 	switch key {
-	case "http.mcp.auth.token_configured", "http.admin.auth.token_configured":
+	case "http.mcp.auth.token_configured":
 		status, err := GetAuthStatusContext(ctx)
-		if key == "http.mcp.auth.token_configured" {
-			return status.MCPConfigured, true, err
-		}
-		return status.AdminConfigured, true, err
+		return status.MCPConfigured, true, err
 	case "tunnel.api_key_configured":
 		dashboard, err := TunnelStatus()
 		if err != nil {

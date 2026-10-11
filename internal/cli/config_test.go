@@ -24,7 +24,6 @@ import (
 func TestSetConfigValueTyped(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if err := setConfigValue(&cfg, "http.mcp.port", "4000"); err != nil {
 		t.Fatal(err)
@@ -32,8 +31,8 @@ func TestSetConfigValueTyped(t *testing.T) {
 	if err := setConfigValue(&cfg, "http.exposure", "true"); err != nil {
 		t.Fatal(err)
 	}
-	if err := setConfigValue(&cfg, "http.admin.enabled", "false"); err != nil {
-		t.Fatal(err)
+	if err := setConfigValue(&cfg, "http.admin.enabled", "false"); err == nil {
+		t.Fatal("retired Admin HTTP setting remained writable")
 	}
 	if err := setConfigValue(&cfg, "tunnel.control_plane_base_url", "https://api.openai.com"); err != nil {
 		t.Fatal(err)
@@ -65,7 +64,7 @@ func TestSetConfigValueTyped(t *testing.T) {
 	if err := setConfigValue(&cfg, "shell.path", "/opt/tools,/usr/local/custom/bin"); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.HTTP.MCP.Port != 4000 || cfg.HTTP.Exposure.Mode != config.ExposureWildcard || cfg.HTTP.Admin.Enabled || cfg.Integrations.Ponytail.Active || cfg.Integrations.Ponytail.Mode != "ultra" || cfg.Integrations.Caveman.Active || cfg.Integrations.Caveman.Mode != "wenyan-ultra" || cfg.Integrations.Fanout.Active || cfg.Integrations.Fanout.Mode != "aggressive" || cfg.Tunnel.ControlPlaneBaseURL != "https://api.openai.com" || cfg.Tunnel.OrganizationID != "org-test" || len(cfg.Permissions.AllowDirs) != 2 || len(cfg.Shell.Path) != 2 {
+	if cfg.HTTP.MCP.Port != 4000 || cfg.HTTP.Exposure.Mode != config.ExposureWildcard || cfg.Integrations.Ponytail.Active || cfg.Integrations.Ponytail.Mode != "ultra" || cfg.Integrations.Caveman.Active || cfg.Integrations.Caveman.Mode != "wenyan-ultra" || cfg.Integrations.Fanout.Active || cfg.Integrations.Fanout.Mode != "aggressive" || cfg.Tunnel.ControlPlaneBaseURL != "https://api.openai.com" || cfg.Tunnel.OrganizationID != "org-test" || len(cfg.Permissions.AllowDirs) != 2 || len(cfg.Shell.Path) != 2 {
 		t.Fatalf("cfg = %#v", cfg)
 	}
 	if err := setConfigValue(&cfg, "integrations.ponytail.mode", "review"); err == nil {
@@ -88,7 +87,6 @@ func TestConfigSetValidationMatchesSharedDomain(t *testing.T) {
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-hash"
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +110,6 @@ func TestConfigSetSecretValueDoesNotLeakIntoPresentationOrDiagnostics(t *testing
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-hash"
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -202,10 +199,9 @@ func TestInteractiveConfigKeyIsRemoved(t *testing.T) {
 func TestSensitiveConfigValuesAreRedacted(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "secret"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-secret"
 	cfg.Tunnel.APIKey = "secret"
 	cfg.Tunnel.Admin.Key = "tunnel-admin-secret"
-	for _, key := range []string{"http.mcp.auth.token_hash", "http.admin.auth.token_hash", "tunnel.api_key", "tunnel.admin.key"} {
+	for _, key := range []string{"http.mcp.auth.token_hash", "tunnel.api_key", "tunnel.admin.key"} {
 		value, err := getConfigValue(cfg, key)
 		if err != nil {
 			t.Fatal(err)
@@ -219,7 +215,6 @@ func TestSensitiveConfigValuesAreRedacted(t *testing.T) {
 func TestConfigListDoesNotHTMLEscapeRedactionMarker(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "secret"
-	cfg.HTTP.Admin.Auth.TokenHash = "secret"
 	cfg.Tunnel.APIKey = "secret"
 	cmd := &cobra.Command{}
 	var out bytes.Buffer
@@ -239,26 +234,25 @@ func TestConfigListDoesNotHTMLEscapeRedactionMarker(t *testing.T) {
 func TestConfigParentTraversalAndFlatOutput(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-secret"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-secret"
 	cfg.Tunnel.APIKey = "tunnel-secret"
 
-	parent, err := getConfigValue(cfg, "http.admin")
+	parent, err := getConfigValue(cfg, "http.mcp")
 	if err != nil {
 		t.Fatal(err)
 	}
 	object, ok := parent.(map[string]any)
-	if !ok || object["enabled"] != true || object["port"] != int64(37422) {
-		t.Fatalf("admin subtree = %#v", parent)
+	if !ok || object["enabled"] != true || object["port"] != int64(37421) {
+		t.Fatalf("MCP subtree = %#v", parent)
 	}
 
 	cmd := &cobra.Command{}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	if err := printConfigSelection(cmd, cfg, "http.admin", true, configOutputOptions{}); err != nil {
+	if err := printConfigSelection(cmd, cfg, "http.mcp", true, configOutputOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	text := out.String()
-	for _, want := range []string{"http.admin.enabled = true", "http.admin.port = 37422"} {
+	for _, want := range []string{"http.mcp.enabled = true", "http.mcp.port = 37421"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("flat output missing %q:\n%s", want, text)
 		}
@@ -268,7 +262,6 @@ func TestConfigParentTraversalAndFlatOutput(t *testing.T) {
 func TestConfigJSONOutputAndRedaction(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-secret"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-secret"
 	cfg.Tunnel.APIKey = "tunnel-secret"
 
 	cmd := &cobra.Command{}
@@ -286,8 +279,8 @@ func TestConfigJSONOutputAndRedaction(t *testing.T) {
 			t.Fatalf("JSON output missing %q:\n%s", want, text)
 		}
 	}
-	if strings.Count(text, `"token_hash": "<redacted>"`) != 2 {
-		t.Fatalf("JSON output should redact both HTTP token hashes: %s", text)
+	if strings.Count(text, `"token_hash": "<redacted>"`) != 1 {
+		t.Fatalf("JSON output should redact the MCP HTTP token hash: %s", text)
 	}
 }
 
@@ -334,11 +327,11 @@ func TestConfigHumanListUsesPresenterRowsWhilePlainRemainsCompatible(t *testing.
 	human := &cobra.Command{}
 	human.SetOut(presentation.WrapWriter(&humanOutput, presentation.Capabilities{Width: 100, Unicode: true, Interactive: true}))
 	setCommandPresentationTitle(human, "Configuration")
-	if err := printConfigSelection(human, cfg, "http.admin", true, configOutputOptions{}); err != nil {
+	if err := printConfigSelection(human, cfg, "http.mcp", true, configOutputOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	closeCommandProgress(human, nil)
-	for _, expected := range []string{"┌  Configuration", "│  ▸ http.admin", "│  Key", "Value", "http.admin.enabled", "true", "http.admin.port", "37422", "└  Done"} {
+	for _, expected := range []string{"┌  Configuration", "│  ▸ http.mcp", "│  Key", "Value", "http.mcp.enabled", "true", "http.mcp.port", "37421", "└  Done"} {
 		if !strings.Contains(humanOutput.String(), expected) {
 			t.Fatalf("human config output missing %q: %q", expected, humanOutput.String())
 		}
@@ -347,10 +340,10 @@ func TestConfigHumanListUsesPresenterRowsWhilePlainRemainsCompatible(t *testing.
 	var plainOutput bytes.Buffer
 	plain := &cobra.Command{}
 	plain.SetOut(&plainOutput)
-	if err := printConfigSelection(plain, cfg, "http.admin", true, configOutputOptions{}); err != nil {
+	if err := printConfigSelection(plain, cfg, "http.mcp", true, configOutputOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"http.admin.enabled = true", "http.admin.port = 37422"} {
+	for _, expected := range []string{"http.mcp.enabled = true", "http.mcp.port = 37421"} {
 		if !strings.Contains(plainOutput.String(), expected) {
 			t.Fatalf("plain config output missing %q: %q", expected, plainOutput.String())
 		}
@@ -376,9 +369,9 @@ func TestUniversalConfigHumanListGroupsSettingsByFirstChildKey(t *testing.T) {
 		"Key",
 		"Value",
 		"Accepts",
-		"http.admin.enabled",
+		"http.mcp.enabled",
 		"true | false",
-		"http.admin.port",
+		"http.mcp.port",
 		"integer 1..65535",
 		"│  ▸ approval",
 		"approval.semantic.enabled",
@@ -415,14 +408,14 @@ func TestUniversalConfigHumanListGroupsSettingsByFirstChildKey(t *testing.T) {
 			t.Fatalf("scoped table columns do not share global widths:\nfirst=%q\nother=%q", headerLines[0], line)
 		}
 	}
-	adminLine := configListLineContaining(text, "http.admin.enabled")
+	mcpLine := configListLineContaining(text, "http.mcp.enabled")
 	llmLine := configListLineContaining(text, "llm.provider")
-	if adminLine == "" || llmLine == "" {
+	if mcpLine == "" || llmLine == "" {
 		t.Fatalf("missing cross-scope rows: %q", text)
 	}
-	if strings.Index(adminLine, "http.admin.enabled") != strings.Index(llmLine, "llm.provider") ||
-		strings.Index(adminLine, "true | false") != strings.Index(llmLine, "<provider-id>") {
-		t.Fatalf("cross-scope Key/Accepts columns are not globally aligned:\nadmin=%q\nllm=%q", adminLine, llmLine)
+	if strings.Index(mcpLine, "http.mcp.enabled") != strings.Index(llmLine, "llm.provider") ||
+		strings.Index(mcpLine, "true | false") != strings.Index(llmLine, "<provider-id>") {
+		t.Fatalf("cross-scope Key/Accepts columns are not globally aligned:\nmcp=%q\nllm=%q", mcpLine, llmLine)
 	}
 }
 
@@ -573,7 +566,7 @@ func TestConfigRichPaletteSeparatesStructureLabelsAndValues(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetOut(presentation.WrapWriter(&output, caps))
 	setCommandPresentationTitle(cmd, "Configuration")
-	if err := printConfigSelection(cmd, cfg, "http.admin", true, configOutputOptions{}); err != nil {
+	if err := printConfigSelection(cmd, cfg, "http.mcp", true, configOutputOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	closeCommandProgress(cmd, nil)
@@ -581,16 +574,16 @@ func TestConfigRichPaletteSeparatesStructureLabelsAndValues(t *testing.T) {
 	text := output.String()
 	for _, expected := range []string{
 		theme.Render(presentation.RoleRail, "┌"),
-		theme.Render(presentation.RoleRail, "│") + "  " + theme.Render(presentation.RoleStructure, "▸") + " " + theme.Render(presentation.RoleHeading, "http.admin"),
-		theme.Render(presentation.RoleLabel, "http.admin.enabled"),
+		theme.Render(presentation.RoleRail, "│") + "  " + theme.Render(presentation.RoleStructure, "▸") + " " + theme.Render(presentation.RoleHeading, "http.mcp"),
+		theme.Render(presentation.RoleLabel, "http.mcp.enabled"),
 	} {
 		if !strings.Contains(text, expected) {
 			t.Fatalf("config palette missing %q: %q", expected, text)
 		}
 	}
 	for _, forbidden := range []string{
-		theme.Render(presentation.RoleActive, "http.admin"),
-		theme.Render(presentation.RoleStructure, "http.admin"),
+		theme.Render(presentation.RoleActive, "http.mcp"),
+		theme.Render(presentation.RoleStructure, "http.mcp"),
 		theme.Render(presentation.RoleActive, "true"),
 	} {
 		if strings.Contains(text, forbidden) {
@@ -857,7 +850,7 @@ func TestUniversalConfigReadProjectionAndWriteOnlySecrets(t *testing.T) {
 			t.Fatalf("config list leaked %q: %s", forbidden, output)
 		}
 	}
-	for _, want := range []string{"http.mcp.auth.token", "http.admin.auth.token", "mcp_********legacy", "admin_********legacy"} {
+	for _, want := range []string{"http.mcp.auth.token", "mcp_********legacy"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("config list missing %q: %s", want, output)
 		}
@@ -886,10 +879,6 @@ func TestConfigListUsesMaskedPreviewForEveryManagedSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adminToken, _, err := application.RotateAuthToken(t.Context(), "admin")
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	service := application.NewSettingService()
 	values := map[string]string{
@@ -912,7 +901,6 @@ func TestConfigListUsesMaskedPreviewForEveryManagedSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	values["http.mcp.auth.token"] = mcpToken
-	values["http.admin.auth.token"] = adminToken
 	values["tunnel.api_key"] = cfg.Tunnel.APIKey
 	values["tunnel.admin.key"] = cfg.Tunnel.Admin.Key
 
@@ -1056,7 +1044,6 @@ func isolateUniversalConfigCLI(t *testing.T) string {
 	t.Cleanup(func() { _ = configformat.SetRootPath(previous) })
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-configured-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-configured-hash"
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}

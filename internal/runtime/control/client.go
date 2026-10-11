@@ -39,8 +39,6 @@ type ReloadResult struct {
 	NetworkRestarted bool                `json:"network_restarted"`
 	ServerEnabled    bool                `json:"server_enabled"`
 	ServerPort       int                 `json:"server_port"`
-	AdminEnabled     bool                `json:"admin_enabled"`
-	AdminPort        int                 `json:"admin_port"`
 	Exposure         config.ExposureMode `json:"exposure"`
 }
 
@@ -67,8 +65,6 @@ type RuntimeStatus struct {
 	ConfigFingerprint string               `json:"config_fingerprint,omitempty"`
 	ServerEnabled     bool                 `json:"server_enabled"`
 	ServerPort        int                  `json:"server_port"`
-	AdminEnabled      bool                 `json:"admin_enabled"`
-	AdminPort         int                  `json:"admin_port"`
 	Exposure          config.ExposureMode  `json:"exposure"`
 	TunnelEnabled     bool                 `json:"tunnel_enabled"`
 	TunnelConfigured  bool                 `json:"tunnel_configured"`

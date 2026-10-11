@@ -37,7 +37,6 @@ func TestChatGPTWebConfigValidation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			cfg := Default()
 			cfg.HTTP.MCP.Auth.TokenHash = "test-token-hash"
-			cfg.HTTP.Admin.Auth.TokenHash = "test-admin-token-hash"
 			test.mutate(&cfg)
 			err := Validate(cfg)
 			if err == nil || !strings.Contains(err.Error(), test.wantErr) {

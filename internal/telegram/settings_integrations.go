@@ -784,36 +784,18 @@ func (ui *Interface) authScreen(ctx context.Context, owner ViewOwner) (Screen, e
 	if err != nil {
 		return Screen{}, err
 	}
-	adminToggleOp, adminToggleLabel := capability.AuthAdminEnable, "Enable admin auth"
-	if authStatus.AdminEnabled {
-		adminToggleOp, adminToggleLabel = capability.AuthAdminDisable, "Disable admin auth"
-	}
-	adminToggle, err := ui.stateButton(owner, adminToggleLabel, CallbackOpen, ActionState{Route: RouteOperation, Back: RouteAuth, Operation: adminToggleOp, ForceConfirm: true})
-	if err != nil {
-		return Screen{}, err
-	}
-	if authStatus.AdminEnabled {
-		adminToggle.Role = ButtonRoleDestructive
-	} else {
-		adminToggle.Role = ButtonRolePositive
-	}
-	adminRotate, err := ui.stateButton(owner, "Rotate admin credential", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteAuth, Operation: capability.AuthAdminRotate, ForceConfirm: true, SecretInput: true})
-	if err != nil {
-		return Screen{}, err
-	}
 	back, _ := ui.backButton(owner, RouteHome)
 	home, _ := ui.homeButton(owner)
 	return Screen{Rich: BuildRichPresentation(
 		RichBlock{Kind: RichHeading, Title: "Authentication", Text: "Private administration access"},
 		FieldsBlock("Credentials",
 			[]string{"MCP auth", boolState(authStatus.MCPEnabled)}, []string{"MCP credential", configuredLabel(authStatus.MCPConfigured)},
-			[]string{"Admin auth", boolState(authStatus.AdminEnabled)}, []string{"Admin credential", configuredLabel(authStatus.AdminConfigured)},
 			[]string{"Bot token", token.Value}, []string{"Authorized users", fmt.Sprint(len(userIDs))},
 		),
 		RichBlock{Kind: RichDetails, Title: "Credential handling", Text: "Generated credentials are sent as protected content and are never rendered into the ordinary administration message."},
 	), Keyboard: BoundedActionGroups(ActionGroups{
-		Primary:    []Button{mcpToggle, adminToggle, usersButton},
-		Secondary:  []Button{mcpRotate, adminRotate, tokenButton},
+		Primary:    []Button{mcpToggle, usersButton},
+		Secondary:  []Button{mcpRotate, tokenButton},
 		Navigation: []Button{back, home},
 	})}, nil
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -56,6 +57,29 @@ func TestReleasedV033AdminConfigPreservesSurvivingSettings(t *testing.T) {
 				if cfg.Tunnel.Admin.WorkspaceID != "workspace-released" {
 					t.Fatalf("%s: unrelated tunnel admin scope lost: %q", stage, cfg.Tunnel.Admin.WorkspaceID)
 				}
+				serialized, err := os.ReadFile(filepath.Join(root, "config.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var tree map[string]any
+				if err := json.Unmarshal(serialized, &tree); err != nil {
+					t.Fatal(err)
+				}
+				for _, retired := range []string{"admin", "auth", "server"} {
+					if _, exists := tree[retired]; exists {
+						t.Fatalf("%s: retired legacy root %q still persisted", stage, retired)
+					}
+				}
+				httpTree, ok := tree["http"].(map[string]any)
+				if !ok {
+					t.Fatalf("%s: missing canonical HTTP scope", stage)
+				}
+				if _, exists := httpTree["admin"]; exists {
+					t.Fatalf("%s: retired Admin HTTP scope still persisted", stage)
+				}
+				if _, exists := httpTree["mcp"]; !exists {
+					t.Fatalf("%s: canonical MCP HTTP scope removed", stage)
+				}
 				return cfg
 			}
 			cfg := check("before save")
@@ -64,5 +88,43 @@ func TestReleasedV033AdminConfigPreservesSurvivingSettings(t *testing.T) {
 			}
 			check("after save")
 		})
+	}
+}
+
+func TestRetiredAdminHTTPIsNotAnActiveSettingOrFreshConfigField(t *testing.T) {
+	cfg := Default()
+	serialized, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		HTTP map[string]any `json:"http"`
+	}
+	if err := json.Unmarshal(serialized, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := decoded.HTTP["admin"]; ok {
+		t.Fatal("fresh configuration still exposes retired HTTP Admin")
+	}
+	for _, key := range []string{
+		"http.admin", "http.admin.enabled", "http.admin.port",
+		"http.admin.auth.enabled", "http.admin.auth.token",
+		"http.admin.auth.token_hash", "http.admin.auth.token_configured",
+	} {
+		if _, exists := FieldByKey(key); exists {
+			t.Errorf("retired field %q is in the canonical inventory", key)
+		}
+		if _, exists := SettingByKey(key); exists {
+			t.Errorf("retired setting %q is in the operator inventory", key)
+		}
+		if err := SetValue(&cfg, key, "false"); err == nil {
+			t.Errorf("retired setting %q still accepts mutations", key)
+		}
+	}
+	if _, ok := FieldByKey("tunnel.admin.key"); !ok {
+		t.Fatal("retiring HTTP Admin removed unrelated tunnel administration")
+	}
+	if _, ok := SettingByKey("http.mcp.auth.token"); !ok {
+		t.Fatal("retiring HTTP Admin removed managed MCP credentials")
 	}
 }

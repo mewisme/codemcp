@@ -19,35 +19,6 @@ export const canonicalPresentationContract = {
       "confirmation": "none",
       "input": "resource"
     },
-    "auth.admin.disable": {
-      "operation": "auth.admin.disable",
-      "title": "Disable Admin Auth",
-      "subject": "Admin Auth",
-      "category": "change",
-      "danger": "caution",
-      "confirmation": "none",
-      "input": "form"
-    },
-    "auth.admin.enable": {
-      "operation": "auth.admin.enable",
-      "title": "Enable Admin Auth",
-      "subject": "Admin Auth",
-      "category": "change",
-      "danger": "caution",
-      "confirmation": "none",
-      "input": "form"
-    },
-    "auth.admin.rotate": {
-      "operation": "auth.admin.rotate",
-      "title": "Create Admin Auth",
-      "subject": "Admin Auth",
-      "category": "create",
-      "danger": "caution",
-      "confirmation": "none",
-      "input": "form",
-      "secret_policy": "one-time-output",
-      "secret_recovery": "rotate the credential again if the one-time value is lost"
-    },
     "auth.mcp.disable": {
       "operation": "auth.mcp.disable",
       "title": "Disable MCP Auth",

@@ -106,18 +106,14 @@ var fieldSpecs = []FieldSpec{
 	{Key: "agent.default_backend", Label: "Default agent backend", Section: FieldSectionRuntime, Description: "sets the backend used when managed agent spawn omits an explicit backend", Details: "Defaults to chatgpt-web. Backend selection remains readiness-gated; CodeMCP never silently falls back when the selected backend is unavailable.", Kind: FieldString, Editable: true, Related: []string{"agent.max_parallel", "integrations.chatgpt_web.enabled"}},
 	{Key: "agent.max_parallel", Label: "Maximum parallel agents", Section: FieldSectionRuntime, Description: "sets the global concurrent managed-agent limit", Details: "This limit applies to all managed-agent backends.", Kind: FieldInt, Editable: true, Input: boundedIntInput(1, 128), Related: []string{"agent.default_backend"}},
 	{Key: "http.mcp.enabled", Label: "MCP HTTP server", Section: FieldSectionRuntime, Description: "controls whether the MCP HTTP transport is enabled", Details: "When disabled, clients cannot connect through the local HTTP MCP server. At least one MCP transport must remain enabled, so the Secure MCP Tunnel must be enabled before this can be disabled by itself.", Kind: FieldBool, Editable: true, Related: []string{"http.mcp.port", "http.exposure.mode", "http.mcp.auth.enabled", "tunnel.enabled"}},
-	{Key: "http.exposure.mode", Label: "Exposure", Section: FieldSectionRuntime, Description: "controls which local network addresses expose the HTTP servers", Details: "Loopback access is always retained. Any non-loopback exposure requires http.security.allow_insecure=true and valid authentication for each enabled HTTP endpoint.", Kind: FieldEnum, Options: []string{"none", "all", "0.0.0.0", "interfaces"}, Values: []FieldValueSpec{{Value: "none", Description: "Bind only to loopback."}, {Value: "all", Description: "Bind loopback plus every eligible address discovered on all interfaces."}, {Value: "0.0.0.0", Description: "Bind one IPv4 wildcard listener and expose eligible IPv4 addresses."}, {Value: "interfaces", Description: "Bind loopback plus addresses from http.exposure.interfaces."}}, Editable: true, Related: []string{"http.exposure.interfaces", "http.security.allow_insecure", "http.mcp.auth.enabled", "http.admin.auth.enabled"}},
+	{Key: "http.exposure.mode", Label: "Exposure", Section: FieldSectionRuntime, Description: "controls which local network addresses expose the MCP HTTP server", Details: "Loopback access is always retained. Any non-loopback exposure requires http.security.allow_insecure=true and valid authentication for the enabled MCP HTTP endpoint.", Kind: FieldEnum, Options: []string{"none", "all", "0.0.0.0", "interfaces"}, Values: []FieldValueSpec{{Value: "none", Description: "Bind only to loopback."}, {Value: "all", Description: "Bind loopback plus every eligible address discovered on all interfaces."}, {Value: "0.0.0.0", Description: "Bind one IPv4 wildcard listener and expose eligible IPv4 addresses."}, {Value: "interfaces", Description: "Bind loopback plus addresses from http.exposure.interfaces."}}, Editable: true, Related: []string{"http.exposure.interfaces", "http.security.allow_insecure", "http.mcp.auth.enabled"}},
 	{Key: "http.exposure.interfaces", Label: "Exposure interfaces", Section: FieldSectionRuntime, Description: "lists network interfaces used when exposure mode is interfaces", Details: "Each name must resolve to an available interface with at least one eligible IP address at runtime. Duplicate names are removed and values are normalized before persistence.", Kind: FieldList, Editable: true, Input: FieldInputSpec{ItemShape: "interface"}, Guidance: "Set http.exposure.mode=interfaces before relying on this list.", Related: []string{"http.exposure.mode", "http.security.allow_insecure"}},
-	{Key: "http.mcp.port", Label: "MCP HTTP port", Section: FieldSectionRuntime, Description: "sets the TCP port for the MCP HTTP server", Details: "Valid range is 1-65535. When both MCP and admin HTTP servers are enabled, their ports must differ.", Kind: FieldInt, Editable: true, Input: boundedIntInput(1, 65535), Related: []string{"http.mcp.enabled", "http.admin.port"}},
-	{Key: "http.security.allow_insecure", Label: "Allow insecure HTTP", Section: FieldSectionRuntime, Description: "allows authenticated plain HTTP endpoints beyond loopback", Details: "This opt-in is required for non-loopback exposure. It does not disable authentication requirements; exposed enabled endpoints still require configured credentials. Prefer the Secure MCP Tunnel or a TLS reverse proxy when possible.", Kind: FieldBool, Editable: true, Related: []string{"http.exposure.mode", "http.mcp.auth.enabled", "http.admin.auth.enabled", "tunnel.enabled"}},
-	{Key: "http.security.allow_unauthenticated_loopback", Label: "Allow unauthenticated loopback", Section: FieldSectionRuntime, Description: "WARNING: acknowledges intentionally disabling MCP/Admin HTTP authentication on loopback", Details: "Required before http.mcp.auth.enabled or http.admin.auth.enabled can be turned off while the corresponding HTTP server remains enabled. Valid only with http.exposure.mode=none. Unauthenticated listeners accept any local process as a client; prefer keeping authentication enabled.", Kind: FieldBool, Editable: true, Guidance: "Set this only for trusted local development, then re-enable authentication promptly.", Related: []string{"http.mcp.auth.enabled", "http.admin.auth.enabled", "http.exposure.mode", "http.mcp.enabled", "http.admin.enabled"}},
-	{Key: "http.admin.enabled", Label: "Admin server", Section: FieldSectionRuntime, Description: "controls whether the admin HTTP server is enabled", Details: "When enabled, the admin endpoint listens using the configured admin port and the same network exposure policy. If admin authentication is enabled, a configured admin credential is required.", Kind: FieldBool, Editable: true, Related: []string{"http.admin.port", "http.admin.auth.enabled", "http.exposure.mode"}},
-	{Key: "http.admin.port", Label: "Admin port", Section: FieldSectionRuntime, Description: "sets the TCP port for the admin HTTP server", Details: "Valid range is 1-65535 while the admin server is enabled. When both HTTP servers are enabled, this port must differ from http.mcp.port.", Kind: FieldInt, Editable: true, Input: boundedIntInput(1, 65535), Related: []string{"http.admin.enabled", "http.mcp.port"}},
+	{Key: "http.mcp.port", Label: "MCP HTTP port", Section: FieldSectionRuntime, Description: "sets the TCP port for the MCP HTTP server", Details: "Valid range is 1-65535.", Kind: FieldInt, Editable: true, Input: boundedIntInput(1, 65535), Related: []string{"http.mcp.enabled"}},
+	{Key: "http.security.allow_insecure", Label: "Allow insecure HTTP", Section: FieldSectionRuntime, Description: "allows authenticated plain HTTP endpoints beyond loopback", Details: "This opt-in is required for non-loopback exposure. It does not disable authentication requirements; exposed enabled endpoints still require configured credentials. Prefer the Secure MCP Tunnel or a TLS reverse proxy when possible.", Kind: FieldBool, Editable: true, Related: []string{"http.exposure.mode", "http.mcp.auth.enabled", "tunnel.enabled"}},
+	{Key: "http.security.allow_unauthenticated_loopback", Label: "Allow unauthenticated loopback", Section: FieldSectionRuntime, Description: "WARNING: acknowledges intentionally disabling MCP HTTP authentication on loopback", Details: "Required before http.mcp.auth.enabled can be turned off while the MCP HTTP server remains enabled. Valid only with http.exposure.mode=none. Unauthenticated listeners accept any local process as a client; prefer keeping authentication enabled.", Kind: FieldBool, Editable: true, Guidance: "Set this only for trusted local development, then re-enable authentication promptly.", Related: []string{"http.mcp.auth.enabled", "http.exposure.mode", "http.mcp.enabled"}},
 	{Key: "http.mcp.auth.enabled", Label: "MCP authentication", Section: FieldSectionAccess, Description: "controls token authentication for the MCP HTTP endpoint", Details: "When the MCP HTTP server is enabled and this setting is true, an MCP credential must be configured. Disabling authentication while the MCP HTTP server remains enabled requires http.security.allow_unauthenticated_loopback=true and http.exposure.mode=none. Non-loopback HTTP exposure always requires MCP authentication with a configured credential.", Kind: FieldBool, Editable: true, Related: []string{"http.mcp.auth.token_hash", "http.mcp.enabled", "http.exposure.mode", "http.security.allow_unauthenticated_loopback"}},
 	{Key: "http.mcp.auth.legacy_bearer", Label: "Legacy MCP bearer", Section: FieldSectionAccess, Description: "allows the existing static MCP token as a compatibility bearer credential", Details: "OAuth is canonical for protected HTTP/SSE MCP transports. Keep this enabled during migration for clients that still send the managed MCP token directly, then disable it once all clients use OAuth.", Kind: FieldBool, Editable: true, Related: []string{"http.mcp.auth.enabled", "http.mcp.auth.token_hash"}},
-	{Key: "http.admin.auth.enabled", Label: "Admin authentication", Section: FieldSectionAccess, Description: "controls token authentication for the admin HTTP endpoint", Details: "When the admin server is enabled and this setting is true, an admin credential must be configured. Disabling authentication while the admin server remains enabled requires http.security.allow_unauthenticated_loopback=true and http.exposure.mode=none. Non-loopback exposure with the admin endpoint enabled always requires admin authentication.", Kind: FieldBool, Editable: true, Related: []string{"http.admin.auth.token_hash", "http.admin.enabled", "http.exposure.mode", "http.security.allow_unauthenticated_loopback"}},
 	{Key: "http.mcp.auth.token_hash", Label: "MCP credential", Section: FieldSectionAccess, Description: "stores the managed credential hash used by MCP HTTP authentication", Details: "The raw token is never exposed through config views. This field is managed by the MCP authentication workflow and is not directly editable through config set.", Kind: FieldReadOnly, Sensitive: true, Guidance: "Manage this credential with the MCP auth token workflow.", Related: []string{"http.mcp.auth.enabled", "http.mcp.enabled"}},
-	{Key: "http.admin.auth.token_hash", Label: "Admin credential", Section: FieldSectionAccess, Description: "stores the managed credential hash used by admin HTTP authentication", Details: "The raw token is never exposed through config views. This field is managed by the admin authentication workflow and is not directly editable through config set.", Kind: FieldReadOnly, Sensitive: true, Guidance: "Manage this credential with the admin auth token workflow.", Related: []string{"http.admin.auth.enabled", "http.admin.enabled"}},
 	{Key: "permissions.allow_dirs", Label: "Allowed directories", Section: FieldSectionAccess, Description: "adds global filesystem roots that registered workspaces may access", Details: "These roots extend workspace-local access for filesystem and shell operations. Paths must be absolute, are normalized, and apply globally in addition to per-workspace allowed directories.", Kind: FieldList, Editable: true, Input: FieldInputSpec{ItemShape: "absolute-path"}},
 	{Key: "permissions.mcp_config_read", Label: "MCP agent config reads", Section: FieldSectionAccess, Description: "allows agent-facing MCP configuration read tools to access the global CodeMCP setting projection", Details: "Enabled by default. This exposes only the bounded non-secret global setting projection; MCP transport authentication and workspace access do not broaden that projection.", Kind: FieldBool, Editable: true},
 	{Key: "permissions.mcp_config_write", Label: "MCP agent config writes", Section: FieldSectionAccess, Description: "allows the guarded agent-facing MCP configuration mutation workflow to target eligible global settings", Details: "Enabled by default. This grants eligibility only; config_set still requires mandatory local approval and cannot write managed secrets.", Kind: FieldBool, Editable: true, Related: []string{"permissions.mcp_config_read"}},
@@ -347,18 +343,6 @@ func SetValue(cfg *Config, key, raw string) error {
 			return err
 		}
 		cfg.HTTP.Security.AllowUnauthenticatedLoopback = value
-	case "http.admin.enabled":
-		value, err := parseBoolField(raw, key)
-		if err != nil {
-			return err
-		}
-		cfg.HTTP.Admin.Enabled = value
-	case "http.admin.port":
-		value, err := parseIntField(raw, key)
-		if err != nil {
-			return err
-		}
-		cfg.HTTP.Admin.Port = value
 	case "http.mcp.auth.enabled":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
@@ -371,12 +355,6 @@ func SetValue(cfg *Config, key, raw string) error {
 			return err
 		}
 		cfg.HTTP.MCP.Auth.LegacyBearer = value
-	case "http.admin.auth.enabled":
-		value, err := parseBoolField(raw, key)
-		if err != nil {
-			return err
-		}
-		cfg.HTTP.Admin.Auth.Enabled = value
 	case "permissions.allow_dirs":
 		cfg.Permissions.AllowDirs = splitFieldList(raw)
 	case "permissions.mcp_config_read":
@@ -683,8 +661,8 @@ func SetValue(cfg *Config, key, raw string) error {
 		cfg.Tunnel.ControlPlaneBaseURL = raw
 	case "tunnel.organization_id":
 		cfg.Tunnel.OrganizationID = raw
-	case "http.mcp.auth.token_hash", "http.admin.auth.token_hash":
-		return errors.New("token hashes cannot be set through config; use cm auth <mcp|admin> create")
+	case "http.mcp.auth.token_hash":
+		return errors.New("token hashes cannot be set through config; use cm auth mcp create")
 	default:
 		return fmt.Errorf("unsupported config key: %s", key)
 	}
@@ -751,20 +729,12 @@ func RawValue(cfg Config, key string) (string, error) {
 		return strconv.FormatBool(cfg.HTTP.Security.AllowInsecure), nil
 	case "http.security.allow_unauthenticated_loopback":
 		return strconv.FormatBool(cfg.HTTP.Security.AllowUnauthenticatedLoopback), nil
-	case "http.admin.enabled":
-		return strconv.FormatBool(cfg.HTTP.Admin.Enabled), nil
-	case "http.admin.port":
-		return strconv.Itoa(cfg.HTTP.Admin.Port), nil
 	case "http.mcp.auth.enabled":
 		return strconv.FormatBool(cfg.HTTP.MCP.Auth.Enabled), nil
 	case "http.mcp.auth.legacy_bearer":
 		return strconv.FormatBool(cfg.HTTP.MCP.Auth.LegacyBearer), nil
-	case "http.admin.auth.enabled":
-		return strconv.FormatBool(cfg.HTTP.Admin.Auth.Enabled), nil
 	case "http.mcp.auth.token_hash":
 		return cfg.HTTP.MCP.Auth.TokenHash, nil
-	case "http.admin.auth.token_hash":
-		return cfg.HTTP.Admin.Auth.TokenHash, nil
 	case "permissions.allow_dirs":
 		return strings.Join(cfg.Permissions.AllowDirs, ","), nil
 	case "permissions.mcp_config_read":
@@ -969,7 +939,6 @@ func RedactedTree(cfg Config) (map[string]any, error) {
 		return nil, errors.New("config view is not an object")
 	}
 	setTreeValue(tree, "http.mcp.auth.token_hash", RedactedValue)
-	setTreeValue(tree, "http.admin.auth.token_hash", RedactedValue)
 	setTreeValue(tree, "tunnel.api_key", RedactedValue)
 	setTreeValue(tree, "tunnel.admin.key", RedactedValue)
 	return tree, nil
@@ -1009,17 +978,11 @@ func canonicalFieldKey(key string) string {
 		"server.expose.interfaces":              "http.exposure.interfaces",
 		"server.allow_insecure_http":            "http.security.allow_insecure",
 		"server.allow_unauthenticated_loopback": "http.security.allow_unauthenticated_loopback",
-		"admin.enabled":                         "http.admin.enabled",
-		"admin.port":                            "http.admin.port",
 		"auth.mcp_enabled":                      "http.mcp.auth.enabled",
 		"auth.mcp_legacy_bearer":                "http.mcp.auth.legacy_bearer",
-		"auth.admin_enabled":                    "http.admin.auth.enabled",
 		"auth.mcp_token_hash":                   "http.mcp.auth.token_hash",
-		"auth.admin_token_hash":                 "http.admin.auth.token_hash",
 		"auth.mcp_token":                        "http.mcp.auth.token",
-		"auth.admin_token":                      "http.admin.auth.token",
 		"auth.mcp_token_configured":             "http.mcp.auth.token_configured",
-		"auth.admin_token_configured":           "http.admin.auth.token_configured",
 		"approval.explain.mode":                 "explain.mode",
 	}
 	if canonical, ok := aliases[key]; ok {

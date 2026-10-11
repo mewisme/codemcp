@@ -10,12 +10,6 @@ import (
 	"go.mewis.me/codemcp/internal/workspace"
 )
 
-func ProjectContextEnvironment() (bool, int) {
-	// The retired Browser Admin has no listener even when a released config
-	// contains the old http.admin keys.
-	return false, 0
-}
-
 func ProjectContextToolProfile(ctx context.Context) instructioncontext.ToolProfile {
 	if ctx == nil {
 		ctx = context.Background()
@@ -41,7 +35,6 @@ func NewProjectContextService(ctx context.Context, manager *workspace.Manager) *
 		ToolProfile: func() instructioncontext.ToolProfile {
 			return profile
 		},
-		Environment:          ProjectContextEnvironment,
 		IntegrationProviders: []projectcontext.IntegrationInstructionProvider{RTKProjectContextInstruction},
 		IntegrationProjectionProviders: []projectcontext.IntegrationProjectionProvider{
 			codegraph.ProjectContextProjectionProvider(codeGraph.runtime, manager),

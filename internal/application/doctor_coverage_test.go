@@ -69,8 +69,6 @@ func TestRuntimeDiagnosticFieldsRequireExplicitDoctorReconciliation(t *testing.T
 		"config_fingerprint": dispositionContext,
 		"server_enabled":     dispositionFlag,
 		"server_port":        dispositionMetric,
-		"admin_enabled":      dispositionContext, // retained control-wire compatibility; listener retired
-		"admin_port":         dispositionContext, // removed from active doctor network metrics
 		"exposure":           dispositionContext,
 		"tunnel_enabled":     dispositionFlag,
 		"tunnel_configured":  dispositionFlag,

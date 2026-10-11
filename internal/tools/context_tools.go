@@ -125,10 +125,6 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 	memoryStore := memory.NewWorkspaceStore(memory.DefaultRoot(), workspaces)
 	memoryIndex := memory.NewHybridIndex(memory.NewLocalEmbedder(), memory.DefaultHybridWeights())
 	memoryLifecycle := memory.NewIndexLifecycle(memoryStore, memoryIndex)
-	var environment ProjectContextEnvironment
-	if len(environments) > 0 {
-		environment = environments[0]
-	}
 	contextService := projectcontext.NewService(projectcontext.ServiceOptions{
 		Workspaces:  workspaces,
 		MemoryStore: &memoryStore,
@@ -139,7 +135,6 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 			}
 			return InstructionToolInventory(snapshot)
 		},
-		Environment:                    environment,
 		IntegrationProjectionProviders: append([]projectcontext.IntegrationProjectionProvider(nil), providers.Projections...),
 		Semantic:                       providers.Semantic,
 	})

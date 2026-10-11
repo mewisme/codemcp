@@ -196,13 +196,6 @@ func httpSettingsCommand() *cobra.Command {
 		scopedValueCommand("port", "Set MCP HTTP port", "MCP HTTP port updated", "http.mcp.port"),
 	)
 
-	admin := &cobra.Command{Use: "admin", Short: "Manage the Admin HTTP endpoint"}
-	admin.AddCommand(
-		scopedToggleCommand("enable", "Enable Admin HTTP server", "Admin HTTP server enabled", "http.admin.enabled", true),
-		scopedToggleCommand("disable", "Disable Admin HTTP server", "Admin HTTP server disabled", "http.admin.enabled", false),
-		scopedValueCommand("port", "Set Admin HTTP port", "Admin HTTP port updated", "http.admin.port"),
-	)
-
 	exposure := &cobra.Command{Use: "exposure", Short: "Manage shared HTTP network exposure"}
 	exposure.AddCommand(scopedValueCommand("mode", "Set HTTP exposure mode", "Exposure mode updated", "http.exposure.mode"))
 	interfaces := &cobra.Command{Use: "interface", Short: "Manage exposed network interfaces"}
@@ -227,7 +220,7 @@ func httpSettingsCommand() *cobra.Command {
 	loopback.AddCommand(auth)
 	security.AddCommand(insecure, loopback)
 
-	cmd.AddCommand(mcp, admin, exposure, security)
+	cmd.AddCommand(mcp, exposure, security)
 	return cmd
 }
 

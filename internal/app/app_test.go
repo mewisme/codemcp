@@ -248,7 +248,6 @@ func TestReloadedShellDisableDoesNotDisableIndependentDesktopClient(t *testing.T
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Notifications.Completion.Telegram = false
 	application, err := New(cfg)
@@ -341,7 +340,6 @@ func TestTunnelOnlyRuntimeDoesNotCreateMCPHTTPRuntime(t *testing.T) {
 func TestReloadConfigSwitchesMCPHTTPRuntime(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	app, err := New(cfg)
 	if err != nil {
@@ -372,7 +370,6 @@ func TestReloadConfigReconcilesExistingSingleTunnelClient(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.Enabled = false
 	cfg.Tunnel.ID = "tunnel_old"
@@ -440,7 +437,6 @@ func TestNewKeepsControllerToolsWhenFeatureInactive(t *testing.T) {
 func TestHandlersHonorDisabledAuthentication(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	app, err := New(cfg)
 	if err != nil {
@@ -493,7 +489,6 @@ func TestHandlersReadAuthenticationFromRuntimeConfigStore(t *testing.T) {
 
 	if _, err := app.Config.Update(func(next config.Config) (config.Config, error) {
 		next.HTTP.MCP.Auth.Enabled = false
-		next.HTTP.Admin.Auth.Enabled = false
 		next.HTTP.Security.AllowUnauthenticatedLoopback = true
 		return next, nil
 	}); err != nil {

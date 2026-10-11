@@ -655,7 +655,6 @@ func setupTunnelPageConfig(t *testing.T, value tunnel.Config) {
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if value.Admin.Key != "" && !value.Admin.ReadAccess && !value.Admin.ManageAccess {
 		value.Admin.ReadAccess, value.Admin.ManageAccess = true, true

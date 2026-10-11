@@ -16,8 +16,6 @@ type AuthStatus struct {
 	MCPEnabled              bool `json:"mcp_enabled"`
 	MCPConfigured           bool `json:"mcp_configured"`
 	MCPLegacyBearer         bool `json:"mcp_legacy_bearer"`
-	AdminEnabled            bool `json:"admin_enabled"`
-	AdminConfigured         bool `json:"admin_configured"`
 	UnauthenticatedLoopback bool `json:"unauthenticated_loopback"`
 	CleartextHTTP           bool `json:"cleartext_http"`
 }
@@ -42,21 +40,11 @@ func BindAuthOperations(dispatcher *Dispatcher) error {
 			token, status, err := RotateAuthToken(ctx, "mcp")
 			return AuthRotationResult{Token: token, Status: status}, err
 		}},
-		{capability.AuthAdminRotate, func(ctx context.Context, _ any) (any, error) {
-			token, status, err := RotateAuthToken(ctx, "admin")
-			return AuthRotationResult{Token: token, Status: status}, err
-		}},
 		{capability.AuthMCPEnable, func(ctx context.Context, _ any) (any, error) {
 			return SetAuthEnabled(ctx, "mcp", true)
 		}},
 		{capability.AuthMCPDisable, func(ctx context.Context, _ any) (any, error) {
 			return SetAuthEnabled(ctx, "mcp", false)
-		}},
-		{capability.AuthAdminEnable, func(ctx context.Context, _ any) (any, error) {
-			return SetAuthEnabled(ctx, "admin", true)
-		}},
-		{capability.AuthAdminDisable, func(ctx context.Context, _ any) (any, error) {
-			return SetAuthEnabled(ctx, "admin", false)
 		}},
 	}
 	for _, binding := range bindings {
@@ -79,7 +67,7 @@ func GetAuthStatusContext(ctx context.Context) (AuthStatus, error) {
 		return AuthStatus{}, err
 	}
 	status := authStatus(cfg)
-	span.EndMessage("Authentication status loaded", tracepkg.Bool("mcp_enabled", status.MCPEnabled), tracepkg.Bool("mcp_configured", status.MCPConfigured), tracepkg.Bool("admin_enabled", status.AdminEnabled), tracepkg.Bool("admin_configured", status.AdminConfigured), tracepkg.Bool("unauthenticated_loopback", status.UnauthenticatedLoopback), tracepkg.Bool("cleartext_http", status.CleartextHTTP))
+	span.EndMessage("Authentication status loaded", tracepkg.Bool("mcp_enabled", status.MCPEnabled), tracepkg.Bool("mcp_configured", status.MCPConfigured), tracepkg.Bool("unauthenticated_loopback", status.UnauthenticatedLoopback), tracepkg.Bool("cleartext_http", status.CleartextHTTP))
 	return status, nil
 }
 
@@ -108,14 +96,8 @@ func RotateAuthToken(ctx context.Context, kind string) (string, AuthStatus, erro
 	hashSpan := tracepkg.Start(ctx, "AUTH", "auth.token.hash", "Hashing authentication token", tracepkg.String("kind", kind))
 	hash := auth.HashToken(token)
 	hashSpan.EndMessage("Authentication token hashed", tracepkg.String("kind", kind))
-	if kind == "mcp" {
-		cfg.HTTP.MCP.Auth.TokenHash = hash
-		cfg.HTTP.MCP.Auth.Enabled = true
-	} else {
-		cfg.HTTP.Admin.Auth.TokenHash = hash
-		cfg.HTTP.Admin.Auth.Enabled = true
-		cfg.HTTP.Admin.Enabled = true
-	}
+	cfg.HTTP.MCP.Auth.TokenHash = hash
+	cfg.HTTP.MCP.Auth.Enabled = true
 	validateSpan := tracepkg.Start(ctx, "AUTH", "auth.config.validate", "Validating authentication configuration", tracepkg.String("kind", kind))
 	if err := config.Validate(cfg); err != nil {
 		validateSpan.FailMessage("Authentication configuration validation failed", err)
@@ -151,11 +133,7 @@ func SetAuthEnabled(ctx context.Context, kind string, enabled bool) (AuthStatus,
 		return AuthStatus{}, err
 	}
 	normalizeSpan.EndMessage("Authentication kind normalized", tracepkg.String("kind", kind))
-	key := "http.mcp.auth.enabled"
-	if kind == "admin" {
-		key = "http.admin.auth.enabled"
-	}
-	applied, err := NewSettingService().Apply(ctx, []SettingChange{{Key: key, Value: fmt.Sprint(enabled)}})
+	applied, err := NewSettingService().Apply(ctx, []SettingChange{{Key: "http.mcp.auth.enabled", Value: fmt.Sprint(enabled)}})
 	if err != nil {
 		span.FailMessage("Authentication state update failed", err)
 		return AuthStatus{}, err
@@ -167,7 +145,7 @@ func SetAuthEnabled(ctx context.Context, kind string, enabled bool) (AuthStatus,
 
 func normalizeAuthKind(kind string) (string, error) {
 	kind = strings.ToLower(strings.TrimSpace(kind))
-	if kind != "mcp" && kind != "admin" {
+	if kind != "mcp" {
 		return "", fmt.Errorf("unsupported auth kind: %s", kind)
 	}
 	return kind, nil
@@ -176,22 +154,15 @@ func normalizeAuthKind(kind string) (string, error) {
 func authStatus(cfg config.Config) AuthStatus {
 	return AuthStatus{
 		MCPEnabled: cfg.HTTP.MCP.Auth.Enabled, MCPConfigured: cfg.HTTP.MCP.Auth.TokenHash != "", MCPLegacyBearer: cfg.HTTP.MCP.Auth.LegacyBearer,
-		AdminEnabled: cfg.HTTP.Admin.Auth.Enabled, AdminConfigured: cfg.HTTP.Admin.Auth.TokenHash != "",
 		UnauthenticatedLoopback: config.UnauthenticatedLoopbackActive(cfg),
 		CleartextHTTP:           config.CleartextHTTPActive(cfg),
 	}
 }
 
 func authEnabled(status AuthStatus, kind string) bool {
-	if kind == "admin" {
-		return status.AdminEnabled
-	}
 	return status.MCPEnabled
 }
 
 func authConfigured(status AuthStatus, kind string) bool {
-	if kind == "admin" {
-		return status.AdminConfigured
-	}
 	return status.MCPConfigured
 }

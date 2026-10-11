@@ -18,10 +18,9 @@ func TestFieldSetValuePreservesTypedBehavior(t *testing.T) {
 		t.Fatalf("background job notification defaults are invalid: %#v", cfg.Notifications.BackgroundJob)
 	}
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	for key, value := range map[string]string{
-		"http.mcp.port": "4000", "http.exposure": "true", "http.admin.enabled": "false",
+		"http.mcp.port": "4000", "http.exposure": "true",
 		"integrations.ponytail.active": "false", "integrations.ponytail.mode": "ULTRA", "integrations.caveman.active": "false", "integrations.caveman.mode": "WENYAN-ULTRA",
 		"integrations.fanout.active": "false", "integrations.fanout.mode": "AGGRESSIVE",
 		"integrations.rtk.enabled": "false", "integrations.rtk.path": "/opt/rtk/bin/rtk",
@@ -34,7 +33,7 @@ func TestFieldSetValuePreservesTypedBehavior(t *testing.T) {
 			t.Fatalf("%s: %v", key, err)
 		}
 	}
-	if cfg.HTTP.MCP.Port != 4000 || cfg.HTTP.Exposure.Mode != ExposureWildcard || cfg.HTTP.Admin.Enabled || cfg.Integrations.Ponytail.Active || cfg.Integrations.Ponytail.Mode != "ultra" || cfg.Integrations.Caveman.Active || cfg.Integrations.Caveman.Mode != "wenyan-ultra" || cfg.Integrations.Fanout.Active || cfg.Integrations.Fanout.Mode != "aggressive" || cfg.Integrations.RTK.Enabled || cfg.Integrations.RTK.Path != "/opt/rtk/bin/rtk" || !cfg.Integrations.CodeGraph.Enabled || cfg.Integrations.CodeGraph.Path != "/opt/codegraph/bin/codegraph" || len(cfg.Permissions.AllowDirs) != 2 || len(cfg.Shell.Path) != 2 || !cfg.Notifications.Completion.Enabled || cfg.Notifications.Completion.Shell || !cfg.Notifications.Completion.Telegram || !cfg.Notifications.BackgroundJob.Enabled || cfg.Notifications.BackgroundJob.Shell || !cfg.Notifications.BackgroundJob.Telegram {
+	if cfg.HTTP.MCP.Port != 4000 || cfg.HTTP.Exposure.Mode != ExposureWildcard || cfg.Integrations.Ponytail.Active || cfg.Integrations.Ponytail.Mode != "ultra" || cfg.Integrations.Caveman.Active || cfg.Integrations.Caveman.Mode != "wenyan-ultra" || cfg.Integrations.Fanout.Active || cfg.Integrations.Fanout.Mode != "aggressive" || cfg.Integrations.RTK.Enabled || cfg.Integrations.RTK.Path != "/opt/rtk/bin/rtk" || !cfg.Integrations.CodeGraph.Enabled || cfg.Integrations.CodeGraph.Path != "/opt/codegraph/bin/codegraph" || len(cfg.Permissions.AllowDirs) != 2 || len(cfg.Shell.Path) != 2 || !cfg.Notifications.Completion.Enabled || cfg.Notifications.Completion.Shell || !cfg.Notifications.Completion.Telegram || !cfg.Notifications.BackgroundJob.Enabled || cfg.Notifications.BackgroundJob.Shell || !cfg.Notifications.BackgroundJob.Telegram {
 		t.Fatalf("cfg=%#v", cfg)
 	}
 	if value, err := RawValue(cfg, "shell.path"); err != nil || value != "/opt/tools,/usr/local/custom/bin" {
@@ -65,7 +64,6 @@ func TestFieldSetValueValidationIsTransactional(t *testing.T) {
 	cfg := Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin"
 	original := cfg.HTTP.MCP.Port
 	if err := SetValueValidated(&cfg, "http.mcp.port", "70000"); err == nil || !strings.Contains(err.Error(), "between 1 and 65535") {
 		t.Fatalf("err=%v", err)
@@ -96,10 +94,9 @@ func TestFieldSetValueValidationIsTransactional(t *testing.T) {
 func TestFieldReadOnlyAndSensitiveValuesNeverExposeSecrets(t *testing.T) {
 	cfg := Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-secret"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-secret"
 	cfg.Tunnel.APIKey = "runtime-secret"
 	cfg.Tunnel.Admin.Key = "admin-tunnel-secret"
-	for _, key := range []string{"http.mcp.auth.token_hash", "http.admin.auth.token_hash", "tunnel.api_key", "tunnel.admin.key"} {
+	for _, key := range []string{"http.mcp.auth.token_hash", "tunnel.api_key", "tunnel.admin.key"} {
 		spec, ok := FieldByKey(key)
 		if !ok || !spec.Sensitive {
 			t.Fatalf("spec=%#v ok=%t", spec, ok)
@@ -208,13 +205,9 @@ func TestLegacyHTTPSettingKeysCanonicalizeWithoutEnteringInventory(t *testing.T)
 		"server.enabled":         "http.mcp.enabled",
 		"server.port":            "http.mcp.port",
 		"server.expose.mode":     "http.exposure.mode",
-		"admin.enabled":          "http.admin.enabled",
-		"admin.port":             "http.admin.port",
 		"auth.mcp_enabled":       "http.mcp.auth.enabled",
 		"auth.mcp_legacy_bearer": "http.mcp.auth.legacy_bearer",
-		"auth.admin_enabled":     "http.admin.auth.enabled",
 		"auth.mcp_token":         "http.mcp.auth.token",
-		"auth.admin_token":       "http.admin.auth.token",
 	}
 	for legacy, canonical := range tests {
 		if got := canonicalFieldKey(legacy); got != canonical {

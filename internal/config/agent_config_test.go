@@ -8,7 +8,6 @@ import (
 func TestManagedAgentConfigDefaults(t *testing.T) {
 	cfg := Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "test-mcp"
-	cfg.HTTP.Admin.Auth.TokenHash = "test-admin"
 	if cfg.Agent.DefaultBackend != "chatgpt-web" || cfg.Agent.MaxParallel != 5 {
 		t.Fatalf("agent defaults=%#v", cfg.Agent)
 	}
@@ -32,7 +31,6 @@ func TestManagedAgentConfigValidation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			cfg := Default()
 			cfg.HTTP.MCP.Auth.TokenHash = "test-mcp"
-			cfg.HTTP.Admin.Auth.TokenHash = "test-admin"
 			test.edit(&cfg)
 			if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("validation error=%v want substring %q", err, test.want)
@@ -44,7 +42,6 @@ func TestManagedAgentConfigValidation(t *testing.T) {
 func TestManagedAgentConfigFieldsRoundTrip(t *testing.T) {
 	cfg := Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "test-mcp"
-	cfg.HTTP.Admin.Auth.TokenHash = "test-admin"
 	if err := SetValueValidated(&cfg, "agent.default_backend", "test-backend"); err != nil {
 		t.Fatal(err)
 	}

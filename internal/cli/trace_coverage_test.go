@@ -60,8 +60,8 @@ func commandTraceContracts() map[string]commandTraceContract {
 	add(commandTraceInstrumented, []string{"install.apply.completed"}, "install")
 	add(commandTraceTrivial, nil, "_service uninstall")
 	add(commandTraceTrivial, nil, "_service postinstall")
-	add(commandTraceInstrumented, []string{"auth.token.rotate.completed"}, "auth admin create", "auth mcp create")
-	add(commandTraceInstrumented, []string{"auth.state.set.completed"}, "auth admin disable", "auth admin enable", "auth mcp disable", "auth mcp enable")
+	add(commandTraceInstrumented, []string{"auth.token.rotate.completed"}, "auth mcp create")
+	add(commandTraceInstrumented, []string{"auth.state.set.completed"}, "auth mcp disable", "auth mcp enable")
 	add(commandTraceInstrumented, []string{"auth.status.completed"}, "auth status")
 	add(commandTraceInstrumented, []string{"completion.script.generate.completed", "completion.generate.completed"}, "completion")
 	add(commandTraceInstrumented, []string{"config.source.inspect.completed"}, "config path")
@@ -73,7 +73,6 @@ func commandTraceContracts() map[string]commandTraceContract {
 		"agent config backend", "agent config parallel",
 		"http mcp enable", "http mcp disable", "http mcp port", "http exposure mode", "http exposure interface add", "http exposure interface remove",
 		"http security insecure allow", "http security insecure deny", "http security loopback auth allow", "http security loopback auth require",
-		"http admin enable", "http admin disable", "http admin port",
 		"auth mcp legacy bearer enable", "auth mcp legacy bearer disable",
 		"permissions allow dir add", "permissions allow dir remove",
 		"shell path",

@@ -19,7 +19,10 @@ import (
 
 func TestInventoryCoversManagedSecretFamiliesWithoutValues(t *testing.T) {
 	root := t.TempDir()
-	if err := auth.StoreTokens(root, "mcp-secret-value", "admin-secret-value"); err != nil {
+	if err := auth.StoreToken(root, "mcp", "mcp-secret-value"); err != nil {
+		t.Fatal(err)
+	}
+	if err := secretstore.New(root).Set(auth.AdminTokenSecretName, "admin-secret-value"); err != nil {
 		t.Fatal(err)
 	}
 	tunnelRuntime := secretstore.AccountName(secretstore.DomainTunnel, "runtime-key")
@@ -54,6 +57,9 @@ func TestInventoryCoversManagedSecretFamiliesWithoutValues(t *testing.T) {
 	byDomain := map[secretstore.Domain]int{}
 	for _, descriptor := range inventory {
 		byDomain[descriptor.Domain]++
+		if descriptor.Account == auth.AdminTokenSecretName {
+			t.Fatal("retired Admin credential reappeared in current secret inventory")
+		}
 		if descriptor.PortablePolicy != PortableExcluded {
 			t.Fatalf("unexpected portable policy: %#v", descriptor)
 		}
@@ -90,7 +96,7 @@ func TestRecognizedAccountUsesCanonicalRegistrationBoundaries(t *testing.T) {
 			t.Errorf("known managed account was not recognized: %s", account)
 		}
 	}
-	for _, account := range []string{secretstore.AccountName(secretstore.DomainCluster, "unknown"), secretstore.AccountName(secretstore.DomainAuth, "unknown"), secretstore.Name("other", "credential")} {
+	for _, account := range []string{auth.AdminTokenSecretName, secretstore.AccountName(secretstore.DomainCluster, "unknown"), secretstore.AccountName(secretstore.DomainAuth, "unknown"), secretstore.Name("other", "credential")} {
 		if RecognizedAccount(account) {
 			t.Errorf("unknown account was recognized: %s", account)
 		}

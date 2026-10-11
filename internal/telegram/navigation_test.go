@@ -368,7 +368,7 @@ func TestStatusOverviewPresentationAvoidsGenericCompletionAndStaleLogsWarning(t 
 	runtime := &Runtime{health: Health{LogsMiniApp: LogsMiniAppHealth{Enabled: true, State: MiniAppReady}}}
 	ui := &Interface{runtime: runtime}
 	text := RichFallback(ui.statusOverviewPresentation(application.StatusOverview{
-		RuntimeRunning: true, MCPHTTPEnabled: false, AdminEnabled: false,
+		RuntimeRunning: true, MCPHTTPEnabled: false,
 		TunnelEnabled: true, TunnelConfigured: true, TunnelRunning: true,
 		TelegramEnabled: true, TelegramConfigured: true, TelegramHealthy: true,
 		LogsMiniAppEnabled: true, LogsMiniAppAvailable: true, LogsMiniAppEffective: true,

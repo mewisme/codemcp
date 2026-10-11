@@ -106,7 +106,6 @@ func (recorder *telemetryReconcilerRecorder) SetEnabled(value bool) {
 func telemetryTestService(t *testing.T, cfg config.Config) *TelemetryService {
 	t.Helper()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	root := t.TempDir()
 	t.Setenv(configformat.EnvConfigDir, root)

@@ -89,7 +89,7 @@ func TestTransformReleasedCredentialsStagesRecoverableSecretsAndRetainsSource(t 
 	if result.SourceRelease != SourceRelease || result.DestinationRoot != filepath.Clean(destination) {
 		t.Fatalf("result identity = %#v", result)
 	}
-	if !result.Inventory.AuthHashes.MCPConfigured || !result.Inventory.AuthHashes.AdminConfigured {
+	if !result.Inventory.AuthHashes.MCPConfigured {
 		t.Fatalf("auth inventory = %#v", result.Inventory.AuthHashes)
 	}
 	if result.Inventory.Tunnel != 2 || result.Inventory.OAuth != 3 || result.Inventory.Upstream != 2 || result.Inventory.Cluster != 1 {

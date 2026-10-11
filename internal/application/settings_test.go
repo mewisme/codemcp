@@ -295,7 +295,7 @@ func TestSettingServiceApplyIsAtomicAndReloadsRunningRuntimeOnce(t *testing.T) {
 			t.Fatalf("request=%s %s auth=%q", r.Method, r.URL.Path, r.Header.Get("Authorization"))
 		}
 		calls.Add(1)
-		_ = json.NewEncoder(w).Encode(runtimecontrol.ReloadResult{PID: os.Getpid(), ServerEnabled: true, ServerPort: 40123, AdminPort: 40124})
+		_ = json.NewEncoder(w).Encode(runtimecontrol.ReloadResult{PID: os.Getpid(), ServerEnabled: true, ServerPort: 40123})
 	}))
 	defer server.Close()
 	writeRuntimeState(t, root, runtimecontrol.State{
@@ -305,7 +305,7 @@ func TestSettingServiceApplyIsAtomicAndReloadsRunningRuntimeOnce(t *testing.T) {
 	service := NewSettingService()
 	applied, err := service.Apply(t.Context(), []SettingChange{
 		{Key: "http.mcp.port", Value: "40123"},
-		{Key: "http.admin.port", Value: "40124"},
+		{Key: "agent.max_parallel", Value: "6"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -317,14 +317,14 @@ func TestSettingServiceApplyIsAtomicAndReloadsRunningRuntimeOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.HTTP.MCP.Port != 40123 || loaded.HTTP.Admin.Port != 40124 {
+	if loaded.HTTP.MCP.Port != 40123 {
 		t.Fatalf("multi-setting mutation was not persisted atomically: %#v", loaded)
 	}
 
 	before := loaded
 	_, err = service.Apply(t.Context(), []SettingChange{
 		{Key: "http.mcp.port", Value: "40223"},
-		{Key: "http.admin.port", Value: "70000"},
+		{Key: "agent.max_parallel", Value: "0"},
 	})
 	if err == nil {
 		t.Fatal("invalid multi-setting mutation unexpectedly succeeded")
@@ -356,7 +356,6 @@ func TestSettingServiceApplyStaticNoOpDoesNotReloadRunningRuntime(t *testing.T) 
 	defaults := config.Default()
 	applied, err := NewSettingService().Apply(t.Context(), []SettingChange{
 		{Key: "http.mcp.port", Value: strconv.Itoa(defaults.HTTP.MCP.Port)},
-		{Key: "http.admin.port", Value: strconv.Itoa(defaults.HTTP.Admin.Port)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -370,7 +369,6 @@ func TestSettingServiceApplyStaticStoppedRuntimeReportsNoReload(t *testing.T) {
 	isolateSettingServiceConfig(t)
 	applied, err := NewSettingService().Apply(t.Context(), []SettingChange{
 		{Key: "http.mcp.port", Value: "40123"},
-		{Key: "http.admin.port", Value: "40124"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -382,7 +380,7 @@ func TestSettingServiceApplyStaticStoppedRuntimeReportsNoReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.HTTP.MCP.Port != 40123 || loaded.HTTP.Admin.Port != 40124 {
+	if loaded.HTTP.MCP.Port != 40123 {
 		t.Fatalf("stopped-runtime mutation not persisted: %#v", loaded)
 	}
 }
@@ -405,7 +403,7 @@ func TestSettingServiceApplyStaticReloadFailureRollsBack(t *testing.T) {
 
 	_, err = NewSettingService().Apply(t.Context(), []SettingChange{
 		{Key: "http.mcp.port", Value: "40123"},
-		{Key: "http.admin.port", Value: "40124"},
+		{Key: "agent.max_parallel", Value: "6"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "persisted configuration rolled back") {
 		t.Fatalf("err=%v", err)
@@ -464,7 +462,6 @@ func TestTunnelAdminGenericBatchAndDomainFacadeConverge(t *testing.T) {
 
 	base := config.Default()
 	base.HTTP.MCP.Auth.TokenHash = "mcp-configured-hash"
-	base.HTTP.Admin.Auth.TokenHash = "admin-configured-hash"
 	if err := config.Save(base); err != nil {
 		t.Fatal(err)
 	}
@@ -1403,7 +1400,6 @@ func isolateSettingServiceConfig(t *testing.T) string {
 	cfg := config.Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-configured-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-configured-hash"
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}

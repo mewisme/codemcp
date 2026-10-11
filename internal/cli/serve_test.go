@@ -31,8 +31,6 @@ func TestWaitRuntimeHTTPReadyRequiresOnlyMCPListener(t *testing.T) {
 	defer mcp.Close()
 	cfg := config.Default()
 	cfg.HTTP.MCP.Port = testServerPort(t, mcp.Listener.Addr())
-	cfg.HTTP.Admin.Enabled = true
-	cfg.HTTP.Admin.Port = 1 // No Admin listener should be consulted.
 	if err := waitRuntimeHTTPReady(context.Background(), cfg, time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -47,8 +45,6 @@ func TestWaitRuntimeHTTPReadyRejectsMissingMCPListener(t *testing.T) {
 	_ = missing.Close()
 	cfg := config.Default()
 	cfg.HTTP.MCP.Port = missingPort
-	cfg.HTTP.Admin.Enabled = true
-	cfg.HTTP.Admin.Port = 1
 	err = waitRuntimeHTTPReady(context.Background(), cfg, 100*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "server listeners did not become ready") {
 		t.Fatalf("error = %v", err)
@@ -58,7 +54,6 @@ func TestWaitRuntimeHTTPReadyRejectsMissingMCPListener(t *testing.T) {
 func TestTunnelOnlyRuntimeRequiresNoHTTPListeners(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Enabled = false
-	cfg.HTTP.Admin.Enabled = true
 	bindings, err := openHTTPBindings(cfg, listenerPlan{Hosts: []string{"127.0.0.1"}})
 	if err != nil {
 		t.Fatal(err)
@@ -125,14 +120,12 @@ func TestOpenHTTPBindingsIgnoresOccupiedLegacyAdminPort(t *testing.T) {
 	defer occupied.Close()
 	cfg := config.Default()
 	cfg.HTTP.MCP.Enabled = false
-	cfg.HTTP.Admin.Enabled = true
-	cfg.HTTP.Admin.Port = testServerPort(t, occupied.Addr())
 	bindings, err := openHTTPBindings(cfg, listenerPlan{Hosts: []string{"127.0.0.1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer bindings.CloseUnstarted()
-	if len(bindings.mcpListeners) != 0 || len(bindings.servers) != 0 || bindings.cfg.HTTP.Admin.Port != cfg.HTTP.Admin.Port {
+	if len(bindings.mcpListeners) != 0 || len(bindings.servers) != 0 {
 		t.Fatalf("retired Admin unexpectedly created/fell back a listener: %#v", bindings)
 	}
 }
@@ -161,9 +154,6 @@ func TestServeIgnoresEnabledLegacyAdminPortAndReloadPreservesMCP(t *testing.T) {
 	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.Enabled = false
-	cfg.HTTP.Admin.Enabled = true
-	cfg.HTTP.Admin.Port = testServerPort(t, admin.Addr())
-	cfg.HTTP.Admin.Auth.TokenHash = ""
 	if err := config.Save(cfg); err != nil {
 		t.Fatalf("obsolete Admin auth/occupied port should be inert: %v", err)
 	}
@@ -202,8 +192,7 @@ func TestServeIgnoresEnabledLegacyAdminPortAndReloadPreservesMCP(t *testing.T) {
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	if status.Lifecycle != "ready" || !status.ServerEnabled || status.ServerPort != mcpPort ||
-		status.AdminEnabled || status.AdminPort != 0 {
+	if status.Lifecycle != "ready" || !status.ServerEnabled || status.ServerPort != mcpPort {
 		t.Fatalf("legacy Admin changed MCP-only runtime identity: %#v", status)
 	}
 	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil}}
@@ -227,8 +216,6 @@ func TestServeIgnoresEnabledLegacyAdminPortAndReloadPreservesMCP(t *testing.T) {
 			t.Fatalf("MCP server path %s status=%d want %d", test.path, response.StatusCode, test.want)
 		}
 	}
-	cfg.HTTP.Admin.Port = 1 // also valid as inert compatibility on reload
-	cfg.HTTP.Admin.Auth.Enabled = false
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +225,7 @@ func TestServeIgnoresEnabledLegacyAdminPortAndReloadPreservesMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reload.NetworkRestarted || reload.ServerPort != mcpPort || reload.AdminEnabled || reload.AdminPort != 0 {
+	if reload.NetworkRestarted || reload.ServerPort != mcpPort {
 		t.Fatalf("legacy Admin config restarted MCP listener: %#v", reload)
 	}
 	response, err := client.Get("http://127.0.0.1:" + strconv.Itoa(mcpPort) + "/health")
@@ -281,8 +268,6 @@ func TestDefaultOnUnconfiguredTunnelKeepsMCPHTTPRuntimeAvailable(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Port = port
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
@@ -345,8 +330,7 @@ func TestTunnelOnlyServePublishesRuntimeControl(t *testing.T) {
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Enabled = false
-	cfg.HTTP.Admin.Enabled = false
-	cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.Admin.Auth.Enabled = false, false
+	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/poll") {

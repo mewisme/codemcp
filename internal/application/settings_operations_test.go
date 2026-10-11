@@ -45,7 +45,7 @@ func TestSettingOperationsUseCanonicalMetadataSearchAndAtomicApply(t *testing.T)
 		Operation: capability.ConfigSet,
 		Input: ConfigSetInput{Action: "apply", Changes: []SettingChange{
 			{Key: "http.mcp.port", Value: "40125"},
-			{Key: "http.admin.enabled", Value: "false"},
+			{Key: "agent.max_parallel", Value: "6"},
 		}},
 	})
 	if err != nil {

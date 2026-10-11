@@ -84,8 +84,6 @@ type Options struct {
 	IncludeSkills       bool
 	PlanName            string
 	PlanView            PlanView
-	AdminEnabled        bool
-	AdminPort           int
 	BackgroundWork      instructioncontext.BackgroundWorkCapabilities
 }
 
@@ -107,7 +105,6 @@ type Service struct {
 	MemoryStore                    memory.Store
 	ToolProfile                    func() instructioncontext.ToolProfile
 	ToolInventory                  func(context.Context) instructioncontext.ToolInventory
-	Environment                    func() (bool, int)
 	IntegrationProviders           []IntegrationInstructionProvider
 	IntegrationProjectionProviders []IntegrationProjectionProvider
 	Semantic                       semantic.Provider
@@ -127,7 +124,6 @@ type ServiceOptions struct {
 	MemoryStore                    *memory.Store
 	ToolProfile                    func() instructioncontext.ToolProfile
 	ToolInventory                  func(context.Context) instructioncontext.ToolInventory
-	Environment                    func() (bool, int)
 	IntegrationProviders           []IntegrationInstructionProvider
 	IntegrationProjectionProviders []IntegrationProjectionProvider
 	Semantic                       semantic.Provider
@@ -138,7 +134,6 @@ func NewService(options ServiceOptions) *Service {
 		Workspaces:                     options.Workspaces,
 		ToolProfile:                    options.ToolProfile,
 		ToolInventory:                  options.ToolInventory,
-		Environment:                    options.Environment,
 		IntegrationProviders:           append([]IntegrationInstructionProvider(nil), options.IntegrationProviders...),
 		IntegrationProjectionProviders: append([]IntegrationProjectionProvider(nil), options.IntegrationProjectionProviders...),
 		Semantic:                       options.Semantic,
@@ -197,10 +192,6 @@ func (s *Service) Build(ctx context.Context, workspaceID string, opts Options) (
 		toolCapabilities = inventory.Capabilities
 	} else if s.ToolProfile != nil {
 		profile = s.ToolProfile()
-	}
-	adminEnabled, adminPort := opts.AdminEnabled, opts.AdminPort
-	if !adminEnabled && adminPort == 0 && s.Environment != nil {
-		adminEnabled, adminPort = s.Environment()
 	}
 	integrationInstructions := make([]instructioncontext.IntegrationInstruction, 0)
 	seenIntegrationIDs := map[string]bool{}
@@ -269,7 +260,6 @@ func (s *Service) Build(ctx context.Context, workspaceID string, opts Options) (
 		SkipGit: !opts.IncludeGit, SkipMemory: !opts.IncludeMemory, SkipSkills: !opts.IncludeSkills,
 		IntegrationInstructions: integrationInstructions,
 		IntegrationDiagnostics:  integrationDiagnostics,
-		AdminEnabled:            adminEnabled, AdminPort: adminPort,
 	})
 	if err != nil {
 		return Result{}, err

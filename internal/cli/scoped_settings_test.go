@@ -104,7 +104,6 @@ func TestScopedAndUniversalStaticSettingParity(t *testing.T) {
 		want       string
 	}{
 		{name: "http-mcp", key: "http.mcp.port", value: "43123", scopedArgs: []string{"http", "mcp", "port", "43123"}, want: "43123"},
-		{name: "http-admin", key: "http.admin.port", value: "43124", scopedArgs: []string{"http", "admin", "port", "43124"}, want: "43124"},
 		{name: "auth", key: "http.mcp.auth.legacy_bearer", value: "false", scopedArgs: []string{"auth", "mcp", "legacy", "bearer", "disable"}, want: "false"},
 		{name: "permissions", key: "permissions.allow_dirs", value: allowDirA + "," + allowDirB, scopedArgs: []string{"permissions", "allow", "dir", "add", allowDirA}, want: allowDirA + "," + allowDirB},
 		{name: "shell", key: "shell.path", value: shellPathA + "," + shellPathB, scopedArgs: []string{"shell", "path", shellPathA + "," + shellPathB}, want: shellPathA + "," + shellPathB},
@@ -433,7 +432,6 @@ func initializeScopedConfigRoot(t *testing.T, root string) {
 	withScopedConfigRoot(t, root, func() {
 		cfg := config.Default()
 		cfg.HTTP.MCP.Auth.TokenHash = "mcp-configured-hash"
-		cfg.HTTP.Admin.Auth.TokenHash = "admin-configured-hash"
 		if err := config.Save(cfg); err != nil {
 			t.Fatal(err)
 		}

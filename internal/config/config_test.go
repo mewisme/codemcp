@@ -22,7 +22,6 @@ func TestValidateRequiresAuthTokens(t *testing.T) {
 		t.Fatal("expected missing auth token validation error")
 	}
 	cfg.HTTP.MCP.Auth.TokenHash = "configured"
-	cfg.HTTP.Admin.Auth.TokenHash = "configured"
 	if err := Validate(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +31,6 @@ func TestValidateRequiresAtLeastOneMCPTransport(t *testing.T) {
 	cfg := Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.HTTP.MCP.Enabled = false
 	if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "at least one MCP transport") {
@@ -80,7 +78,6 @@ func TestValidateNetworkExposureRequiresAuth(t *testing.T) {
 			cfg.HTTP.Exposure = exposure
 			cfg.HTTP.Security.AllowInsecure = true
 			cfg.HTTP.MCP.Auth.TokenHash = "mcp"
-			cfg.HTTP.Admin.Auth.TokenHash = "admin"
 			if err := Validate(cfg); err != nil {
 				t.Fatal(err)
 			}
@@ -99,9 +96,6 @@ func TestValidateNetworkExposureRequiresAuth(t *testing.T) {
 					}
 				})
 			}
-			cfg.HTTP.Admin.Enabled = false
-			cfg.HTTP.Admin.Auth.Enabled = false
-			cfg.HTTP.Admin.Auth.TokenHash = ""
 			if err := Validate(cfg); err != nil {
 				t.Fatalf("retired admin HTTP settings affected MCP security validation: %v", err)
 			}
@@ -114,7 +108,6 @@ func TestValidateNetworkExposureRequiresExplicitInsecureHTTPOptIn(t *testing.T) 
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.Exposure = ExposureConfig{Mode: ExposureAll, Interfaces: []string{}}
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin"
 	if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "http.security.allow_insecure") {
 		t.Fatalf("network exposure without insecure HTTP opt-in = %v", err)
 	}
@@ -128,7 +121,6 @@ func TestValidateUnauthenticatedLoopbackRequiresAcknowledgement(t *testing.T) {
 	cfg := Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "allow_unauthenticated_loopback") {
 		t.Fatalf("auth-off without acknowledgement = %v", err)
 	}
@@ -147,7 +139,6 @@ func TestValidateUnauthenticatedLoopbackIgnoresRetiredAdmin(t *testing.T) {
 	cfg := Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp"
-	cfg.HTTP.Admin.Auth.Enabled = false
 	if err := Validate(cfg); err != nil {
 		t.Fatalf("retired Admin auth unexpectedly requires acknowledgement: %v", err)
 	}
@@ -155,7 +146,6 @@ func TestValidateUnauthenticatedLoopbackIgnoresRetiredAdmin(t *testing.T) {
 	if err := Validate(cfg); err != nil {
 		t.Fatal(err)
 	}
-	cfg.HTTP.Admin.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = false
 	if err := Validate(cfg); err != nil {
 		t.Fatalf("retired admin endpoint unnecessarily required acknowledgement: %v", err)
@@ -181,7 +171,6 @@ func TestSecurityWarningsIncludeCleartextHTTP(t *testing.T) {
 func TestValidateBuiltinOpenAITunnel(t *testing.T) {
 	cfg := Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.Enabled = true
 	if err := Validate(cfg); err != nil {
@@ -266,7 +255,6 @@ func TestConfigJSONRoundTrip(t *testing.T) {
 	secretPath := filepath.Join(root, "tunnel.json")
 	cfg := Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-hash"
 	cfg.Tunnel.ID = "tunnel_0123456789abcdef0123456789abcdef"
 	cfg.Tunnel.APIKey = "tunnel-secret"
 	cfg.Tunnel.Admin.Key = "admin-secret"
@@ -394,10 +382,10 @@ func TestLegacyHTTPRootsMigrateOnceAndRewriteCanonicalTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.HTTP.MCP.Enabled || cfg.HTTP.MCP.Port != 41021 || cfg.HTTP.Admin.Enabled || cfg.HTTP.Admin.Port != 41022 {
+	if !cfg.HTTP.MCP.Enabled || cfg.HTTP.MCP.Port != 41021 {
 		t.Fatalf("legacy endpoint migration = %#v", cfg.HTTP)
 	}
-	if cfg.HTTP.MCP.Auth.Enabled || cfg.HTTP.MCP.Auth.LegacyBearer || cfg.HTTP.MCP.Auth.TokenHash != "legacy-mcp-hash" || cfg.HTTP.Admin.Auth.Enabled {
+	if cfg.HTTP.MCP.Auth.Enabled || cfg.HTTP.MCP.Auth.LegacyBearer || cfg.HTTP.MCP.Auth.TokenHash != "legacy-mcp-hash" {
 		t.Fatalf("legacy auth migration = %#v", cfg.HTTP)
 	}
 	if !cfg.HTTP.Security.AllowUnauthenticatedLoopback || cfg.HTTP.Security.AllowInsecure || cfg.HTTP.Exposure.Mode != ExposureNone {
@@ -547,7 +535,6 @@ func TestValidatePonytailDefaultMode(t *testing.T) {
 	cfg := Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	for _, mode := range []string{"lite", "full", "ultra"} {
 		cfg.Integrations.Ponytail.Mode = mode
@@ -567,7 +554,6 @@ func TestValidateCavemanDefaultMode(t *testing.T) {
 	cfg := Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	for _, mode := range []string{"lite", "full", "ultra", "wenyan-lite", "wenyan-full", "wenyan-ultra"} {
 		cfg.Integrations.Caveman.Mode = mode
@@ -587,7 +573,6 @@ func TestValidateFanoutDefaultMode(t *testing.T) {
 	cfg := Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	for _, mode := range []string{"auto", "conservative", "aggressive"} {
 		cfg.Integrations.Fanout.Mode = mode
@@ -943,7 +928,6 @@ func TestConfigSaveRollsBackMainConfigWhenTunnelSecretWriteFails(t *testing.T) {
 	}
 	cfg := Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.APIKey = "new-secret"
 	called := false
@@ -994,7 +978,6 @@ func TestConfigSaveDoesNotTouchTunnelSecretWhenMainConfigWriteFails(t *testing.T
 	}
 	cfg := Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.APIKey = "new-secret"
 	if err := saveAt(configPath, secretPath, cfg); err == nil {

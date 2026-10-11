@@ -25,7 +25,6 @@ const target = {
 const status = {
   runtime_running: true,
   mcp_http_enabled: true,
-  admin_enabled: true,
   tunnel_enabled: false,
   telegram_enabled: true,
   telegram_healthy: true,

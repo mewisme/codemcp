@@ -1120,7 +1120,6 @@ func (ui *Interface) statusOverviewPresentation(status application.StatusOvervie
 		StateBlock(runtimeTone, "Runtime "+runtimeLabel, ""),
 		FieldsBlock("Services",
 			[]string{"MCP HTTP", boolState(status.MCPHTTPEnabled)},
-			[]string{"Admin UI", boolState(status.AdminEnabled)},
 			[]string{"Secure MCP Tunnel", effectiveState(status.TunnelEnabled, status.TunnelConfigured, status.TunnelReady || status.TunnelRunning)},
 		),
 	}

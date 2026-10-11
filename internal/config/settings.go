@@ -95,19 +95,7 @@ var virtualSettingSpecs = []FieldSpec{
 		ScopedCommands: []string{"auth mcp create", "auth status"},
 	},
 	{
-		Key: "http.admin.auth.token", Label: "Admin token", Section: FieldSectionAccess, Kind: FieldString,
-		Virtual: true, Secret: true, Rotatable: true, ConfiguredStateKey: "http.admin.auth.token_configured",
-		Presentation: SettingPresentationMaskedPreview, ApplicationOwner: "auth.credentials",
-		ValueRole:      SettingValueGenerated,
-		ScopedCommands: []string{"auth admin create", "auth status"},
-	},
-	{
 		Key: "http.mcp.auth.token_configured", Label: "MCP token configured", Section: FieldSectionAccess, Kind: FieldBool,
-		Virtual: true, Derived: true, Readable: true, ApplicationOwner: "auth.credentials",
-		ScopedCommands: []string{"auth status"},
-	},
-	{
-		Key: "http.admin.auth.token_configured", Label: "Admin token configured", Section: FieldSectionAccess, Kind: FieldBool,
 		Virtual: true, Derived: true, Readable: true, ApplicationOwner: "auth.credentials",
 		ScopedCommands: []string{"auth status"},
 	},
@@ -261,20 +249,13 @@ func normalizeSettingSpec(spec FieldSpec) FieldSpec {
 		spec.ScopedCommands = []string{"http security insecure allow", "http security insecure deny"}
 	case "http.security.allow_unauthenticated_loopback":
 		spec.ScopedCommands = []string{"http security loopback auth allow", "http security loopback auth require"}
-	case "http.admin.enabled":
-		spec.ScopedCommands = []string{"http admin enable", "http admin disable"}
-	case "http.admin.port":
-		spec.ScopedCommands = []string{"http admin port"}
 	case "http.mcp.auth.enabled":
 		spec.ApplicationOwner = "auth"
 		spec.ScopedCommands = []string{"auth mcp enable", "auth mcp disable"}
-	case "http.admin.auth.enabled":
-		spec.ApplicationOwner = "auth"
-		spec.ScopedCommands = []string{"auth admin enable", "auth admin disable"}
 	case "http.mcp.auth.legacy_bearer":
 		spec.ApplicationOwner = "auth"
 		spec.ScopedCommands = []string{"auth mcp legacy bearer enable", "auth mcp legacy bearer disable"}
-	case "http.mcp.auth.token_hash", "http.admin.auth.token_hash":
+	case "http.mcp.auth.token_hash":
 		spec.InternalOnly = true
 		spec.Readable, spec.Writable, spec.DefaultReset = false, false, false
 		spec.ReadKey, spec.WriteKey = "", ""

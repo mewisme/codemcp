@@ -41,7 +41,6 @@ func TestTelegramPairingPromotesSetupToAuthorizedRuntime(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", root)
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "test-mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "test-admin-hash"
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +139,6 @@ func TestTelegramPairingRejectsWrongCodeWithoutAuthorization(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", root)
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "test-mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "test-admin-hash"
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}

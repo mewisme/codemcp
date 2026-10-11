@@ -36,7 +36,6 @@ type InstallSetupResult struct {
 	ConfigPath   string               `json:"config_path,omitempty"`
 	ConfigFormat string               `json:"config_format,omitempty"`
 	MCPToken     string               `json:"mcp_token,omitempty"`
-	AdminToken   string               `json:"admin_token,omitempty"`
 	Runtime      *RuntimeActionResult `json:"runtime,omitempty"`
 }
 
@@ -256,7 +255,6 @@ func finalizeInstalledSetup(ctx context.Context, binary string, options InstallC
 		setup.ConfigPath = initialized.ConfigPath
 		setup.ConfigFormat = string(initialized.Format)
 		setup.MCPToken = initialized.MCPToken
-		setup.AdminToken = initialized.AdminToken
 		emitInstallCutover(options.Observe, "configure", "success", "CodeMCP configuration initialized", false)
 	case errors.Is(err, ErrConfigurationExists):
 		emitInstallCutover(options.Observe, "configure", "success", "Existing CodeMCP configuration preserved", false)

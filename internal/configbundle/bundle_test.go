@@ -3,6 +3,7 @@ package configbundle
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -122,7 +123,6 @@ func TestExportAndImportKeepLLMProviderStateSecretFree(t *testing.T) {
 	t.Setenv(configformat.EnvConfigDir, root)
 	portableConfig := validConfig()
 	portableConfig.HTTP.MCP.Auth.Enabled = false
-	portableConfig.HTTP.Admin.Auth.Enabled = false
 	portableConfig.HTTP.Security.AllowUnauthenticatedLoopback = true
 	writeConfigFile(t, root, portableConfig)
 	store := llm.NewStore(root)
@@ -216,7 +216,6 @@ func TestExportAndImportKeepLLMProviderStateSecretFree(t *testing.T) {
 func TestImportPreservesExplicitDefaultOnDisables(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	for _, contract := range config.DefaultOnCapabilityContracts() {
 		if err := config.SetValue(&cfg, contract.Key, "false"); err != nil {
@@ -584,12 +583,13 @@ func TestImportForceMergesExistingMainConfig(t *testing.T) {
 	result := raw.(map[string]any)
 	httpConfig := result["http"].(map[string]any)
 	mcp := httpConfig["mcp"].(map[string]any)
-	admin := httpConfig["admin"].(map[string]any)
 	mcpAuth := mcp["auth"].(map[string]any)
-	adminAuth := admin["auth"].(map[string]any)
 	custom := result["custom"].(map[string]any)
-	if mcp["port"] != int64(40200) || mcp["existing_only"] != true || mcpAuth["token_hash"] != "target-mcp-hash" || adminAuth["token_hash"] != "target-admin-hash" || custom["nested"] != "keep" {
+	if mcp["port"] != int64(40200) || mcp["existing_only"] != true || mcpAuth["token_hash"] != "target-mcp-hash" || custom["nested"] != "keep" {
 		t.Fatalf("merged import = %#v", result)
+	}
+	if _, remains := httpConfig["admin"]; remains {
+		t.Fatal("retired Admin HTTP config was preserved by force import")
 	}
 }
 
@@ -598,7 +598,10 @@ func TestPreserveExistingSecretsUsesCanonicalInventory(t *testing.T) {
 	defer restore()
 	existingRoot := t.TempDir()
 	stagedRoot := t.TempDir()
-	if err := auth.StoreTokens(existingRoot, "mcp-preserved", "admin-preserved"); err != nil {
+	if err := auth.StoreToken(existingRoot, "mcp", "mcp-preserved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := secretstore.New(existingRoot).Set(auth.AdminTokenSecretName, "admin-preserved"); err != nil {
 		t.Fatal(err)
 	}
 	if err := secretstore.New(existingRoot).Apply([]secretstore.Change{
@@ -613,7 +616,6 @@ func TestPreserveExistingSecretsUsesCanonicalInventory(t *testing.T) {
 	}
 	for account, want := range map[string]string{
 		auth.SecretEntries()[0]:                                           "mcp-preserved",
-		auth.SecretEntries()[1]:                                           "admin-preserved",
 		telegramcredential.BotTokenSecretName:                             "telegram-preserved",
 		typesafeintegration.APIKeySecretName:                              "typesafe-preserved",
 		secretstore.AccountName(secretstore.DomainCluster, "relay-token"): "relay-preserved",
@@ -622,6 +624,9 @@ func TestPreserveExistingSecretsUsesCanonicalInventory(t *testing.T) {
 		if err != nil || got != want {
 			t.Fatalf("preserved secret %s=%q err=%v", account, got, err)
 		}
+	}
+	if _, err := secretstore.New(stagedRoot).Get(auth.AdminTokenSecretName); !errors.Is(err, secretstore.ErrNotFound) {
+		t.Fatalf("retired Admin secret unexpectedly survived config import: %v", err)
 	}
 }
 
@@ -640,7 +645,6 @@ func validConfig() config.Config {
 	cfg := config.Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-hash"
 	return cfg
 }
 

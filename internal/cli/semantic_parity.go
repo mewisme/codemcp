@@ -23,7 +23,7 @@ func healthCommand() *cobra.Command {
 		if _, err := config.Load(); err != nil {
 			return err
 		}
-		value := application.HealthStatus{OK: true, AdminAuthEnabled: false}
+		value := application.HealthStatus{OK: true}
 		if asJSON {
 			return writeResultJSON(cmd, value)
 		}

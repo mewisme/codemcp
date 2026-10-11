@@ -30,7 +30,6 @@ func TestConfigReadHTTPNeverReturnsManagedSecretsOrUnsafeURLValues(t *testing.T)
 
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "configured-mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "configured-admin-hash"
 	if !cfg.Permissions.MCPConfigRead {
 		t.Fatal("fresh config must enable bounded MCP config reads")
 	}
@@ -110,7 +109,6 @@ func TestDefaultMCPConfigWriteEligibilityStillRequiresCanonicalApproval(t *testi
 	t.Cleanup(func() { _ = configformat.SetRootPath(previous) })
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "configured-mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "configured-admin-hash"
 	if !cfg.Permissions.MCPConfigWrite {
 		t.Fatal("fresh config must enable MCP config write eligibility")
 	}
@@ -179,7 +177,6 @@ func TestExplicitMCPConfigWriteOptOutRemainsImmediate(t *testing.T) {
 	t.Cleanup(func() { _ = configformat.SetRootPath(previous) })
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "configured-mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "configured-admin-hash"
 	cfg.Permissions.MCPConfigWrite = false
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)

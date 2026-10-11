@@ -32,8 +32,6 @@ type BuildOptions struct {
 	SkipSkills              bool
 	IntegrationInstructions []IntegrationInstruction
 	IntegrationDiagnostics  []IntegrationDiagnostic
-	AdminEnabled            bool
-	AdminPort               int
 	Now                     func() time.Time
 }
 
@@ -71,7 +69,6 @@ func Build(ctx context.Context, opts BuildOptions) (InstructionContext, error) {
 	}
 	environment, err := LoadEnvironmentSnapshot(EnvironmentOptions{
 		WorkspaceID: workspaceID, WorkspaceRoot: workspaceRoot, CWD: opts.CWD, EffectiveRoots: roots,
-		AdminEnabled: opts.AdminEnabled, AdminPort: opts.AdminPort,
 	})
 	if err != nil {
 		return InstructionContext{}, err

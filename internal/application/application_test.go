@@ -43,22 +43,18 @@ func TestInitializeAndAuthLifecycle(t *testing.T) {
 	if len(configFiles) != 1 || configFiles[0] != "config.json" {
 		t.Fatalf("fresh init config files=%v", configFiles)
 	}
-	if !strings.HasPrefix(result.MCPToken, "mcp_") || !strings.HasPrefix(result.AdminToken, "admin_") {
+	if !strings.HasPrefix(result.MCPToken, "mcp_") {
 		t.Fatalf("generated tokens have unexpected format")
 	}
 	storedMCP, err := auth.LoadToken(root, "mcp")
 	if err != nil || storedMCP != result.MCPToken {
 		t.Fatalf("stored MCP token=%q err=%v", storedMCP, err)
 	}
-	storedAdmin, err := auth.LoadToken(root, "admin")
-	if err != nil || storedAdmin != result.AdminToken {
-		t.Fatalf("stored admin token=%q err=%v", storedAdmin, err)
-	}
 	status, err := GetAuthStatus()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !status.MCPEnabled || !status.MCPConfigured || !status.AdminEnabled || !status.AdminConfigured {
+	if !status.MCPEnabled || !status.MCPConfigured {
 		t.Fatalf("status = %#v", status)
 	}
 	if _, err := SetConfigField(t.Context(), "http.security.allow_unauthenticated_loopback", "true"); err != nil {
@@ -156,7 +152,10 @@ func TestPurgeStoredSecretsRemovesAuthCredentials(t *testing.T) {
 	restore := secretstore.UseMemoryForTesting()
 	defer restore()
 
-	if err := auth.StoreTokens(root, "mcp_secret_for_purge", "admin_secret_for_purge"); err != nil {
+	if err := auth.StoreToken(root, "mcp", "mcp_secret_for_purge"); err != nil {
+		t.Fatal(err)
+	}
+	if err := secretstore.New(root).Set(auth.AdminTokenSecretName, "admin_secret_for_purge"); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeTelegramToken("telegram_secret_for_purge"); err != nil {
@@ -172,10 +171,11 @@ func TestPurgeStoredSecretsRemovesAuthCredentials(t *testing.T) {
 	if err := PurgeStoredSecrets(root); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"mcp", "admin"} {
-		if _, err := auth.LoadToken(root, kind); !errors.Is(err, secretstore.ErrNotFound) {
-			t.Fatalf("%s auth secret remained after purge: %v", kind, err)
-		}
+	if _, err := auth.LoadToken(root, "mcp"); !errors.Is(err, secretstore.ErrNotFound) {
+		t.Fatalf("MCP auth secret remained after purge: %v", err)
+	}
+	if _, err := secretstore.New(root).Get(auth.AdminTokenSecretName); !errors.Is(err, secretstore.ErrNotFound) {
+		t.Fatalf("retired Admin auth secret remained after purge: %v", err)
 	}
 	if _, err := readTelegramToken(); !errors.Is(err, secretstore.ErrNotFound) {
 		t.Fatalf("telegram secret remained after purge: %v", err)
@@ -254,7 +254,6 @@ func TestSetAuthEnabledRequiresConfiguredToken(t *testing.T) {
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
@@ -262,10 +261,9 @@ func TestSetAuthEnabledRequiresConfiguredToken(t *testing.T) {
 	if _, err := SetAuthEnabled(t.Context(), "mcp", true); err == nil {
 		t.Fatal("MCP auth enabled without token")
 	}
-	// Retired Admin auth is a read-compatible legacy setting until Phase 7;
-	// it no longer guards a network listener or requires its old token.
-	if _, err := SetAuthEnabled(t.Context(), "admin", true); err != nil {
-		t.Fatalf("legacy Admin auth setting unexpectedly blocked MCP config: %v", err)
+	// Retired Admin auth has no operator entry point or mutable credential.
+	if _, err := SetAuthEnabled(t.Context(), "admin", true); err == nil {
+		t.Fatal("retired Admin auth was accepted")
 	}
 }
 
@@ -277,7 +275,6 @@ func TestConfigMutationUsesDomainValidationAndPreservesSecrets(t *testing.T) {
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-hash"
 	cfg.Tunnel.APIKey = "runtime-secret"
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
@@ -294,7 +291,7 @@ func TestConfigMutationUsesDomainValidationAndPreservesSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Config.HTTP.MCP.Port != 40123 || result.Config.HTTP.MCP.Auth.TokenHash != "mcp-hash" || result.Config.HTTP.Admin.Auth.TokenHash != "admin-hash" || result.Config.Tunnel.APIKey != "runtime-secret" {
+	if result.Config.HTTP.MCP.Port != 40123 || result.Config.HTTP.MCP.Auth.TokenHash != "mcp-hash" || result.Config.Tunnel.APIKey != "runtime-secret" {
 		t.Fatalf("config mutation changed unrelated values: %#v", result.Config)
 	}
 }
@@ -307,7 +304,6 @@ func TestConfigMutationEmitsDeepTraceWithoutSecrets(t *testing.T) {
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-secret-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-secret-hash"
 	cfg.Tunnel.APIKey = "runtime-secret-key"
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
@@ -346,7 +342,6 @@ func TestRotateAuthTokenTraceDoesNotLeakCredential(t *testing.T) {
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "old-secret-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "old-admin-secret-hash"
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +390,6 @@ func TestConfigExportImportPreservesSafetyAndState(t *testing.T) {
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "admin-hash"
 	cfg.HTTP.MCP.Port = 40123
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
@@ -409,7 +403,6 @@ func TestConfigExportImportPreservesSafetyAndState(t *testing.T) {
 	}
 	cfg.HTTP.MCP.Port = 40234
 	cfg.HTTP.MCP.Auth.TokenHash = "target-mcp-hash"
-	cfg.HTTP.Admin.Auth.TokenHash = "target-admin-hash"
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +416,7 @@ func TestConfigExportImportPreservesSafetyAndState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.HTTP.MCP.Port != 40123 || loaded.HTTP.MCP.Auth.TokenHash != "target-mcp-hash" || loaded.HTTP.Admin.Auth.TokenHash != "target-admin-hash" {
+	if loaded.HTTP.MCP.Port != 40123 || loaded.HTTP.MCP.Auth.TokenHash != "target-mcp-hash" {
 		t.Fatalf("import did not restore original config: %#v", loaded)
 	}
 }

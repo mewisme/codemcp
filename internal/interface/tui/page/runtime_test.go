@@ -30,12 +30,12 @@ func TestRuntimePageBuildsSystemRows(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		page.runtime.SystemService = application.ServiceOverview{Scope: managed.ScopeSystem, Supported: true}
 	}
-	page.auth = application.AuthStatus{MCPConfigured: true, MCPLegacyBearer: true, AdminConfigured: true}
+	page.auth = application.AuthStatus{MCPConfigured: true, MCPLegacyBearer: true}
 	page.install = application.InstallationOverview{}
 	page.about = application.AboutInfo{Version: "v1.2.3"}
 	page.rebuildBrowser("")
 	ids := map[string]bool{}
-	for _, id := range []string{"runtime", "transport.mcp-http", "service.user", "auth.mcp", "auth.admin", "installation", "update", "about"} {
+	for _, id := range []string{"runtime", "transport.mcp-http", "service.user", "auth.mcp", "installation", "update", "about"} {
 		if !page.browser.SelectID(id) {
 			t.Fatalf("row missing: %s", id)
 		}
@@ -70,10 +70,10 @@ func TestRuntimeRowsUseDescriptiveTitlesAndDescriptions(t *testing.T) {
 	if mcpHTTP.Title != "MCP HTTP server" || !strings.Contains(mcpHTTP.Description, "port closed") {
 		t.Fatalf("MCP HTTP row=%#v", mcpHTTP)
 	}
-	mcpAuthItem, adminAuthItem := page.authItem("mcp"), page.authItem("admin")
-	mcpAuth, adminAuth := mcpAuthItem.row, adminAuthItem.row
-	if mcpAuth.Title != "MCP HTTP authentication" || adminAuth.Title != "Admin UI authentication" || !strings.Contains(mcpAuth.Description, "auth only") || !strings.Contains(mcpAuthItem.detail, "listener is controlled by MCP HTTP server") || !strings.Contains(mcpAuthItem.detail, "Legacy bearer") {
-		t.Fatalf("authentication rows MCP=%#v admin=%#v", mcpAuth, adminAuth)
+	mcpAuthItem := page.authItem("mcp")
+	mcpAuth := mcpAuthItem.row
+	if mcpAuth.Title != "MCP HTTP authentication" || !strings.Contains(mcpAuth.Description, "auth only") || !strings.Contains(mcpAuthItem.detail, "listener is controlled by MCP HTTP server") || !strings.Contains(mcpAuthItem.detail, "Legacy bearer") {
+		t.Fatalf("authentication row MCP=%#v", mcpAuth)
 	}
 }
 
@@ -186,7 +186,7 @@ func TestRuntimeMCPHTTPStoppedTogglePersistsAndRespectsTransportInvariant(t *tes
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.Admin.Auth.Enabled = false, false
+	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.Enabled, cfg.Tunnel.ID, cfg.Tunnel.APIKey = true, "tunnel_test", "tunnel-key"
 	if err := config.Save(cfg); err != nil {

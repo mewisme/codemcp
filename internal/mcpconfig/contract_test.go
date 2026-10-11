@@ -54,7 +54,7 @@ func TestAgentConfigEligibilityFollowsExplicitPermissionFlags(t *testing.T) {
 }
 
 func TestSecretProjectionNeverContainsSecretOrMaskedPreview(t *testing.T) {
-	for _, key := range []string{"http.mcp.auth.token", "http.admin.auth.token", "tunnel.api_key", "tunnel.admin.key", "llm.api_key"} {
+	for _, key := range []string{"http.mcp.auth.token", "tunnel.api_key", "tunnel.admin.key", "llm.api_key"} {
 		spec, ok := config.SettingByKey(key)
 		if !ok {
 			t.Fatalf("setting %q missing", key)

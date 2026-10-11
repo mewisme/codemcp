@@ -31,10 +31,6 @@ agent send | operation:managed-agent.send
 agent spawn | operation:managed-agent.spawn
 agent wait | operation:managed-agent.wait
 agent | namespace
-auth admin create | operation:auth.admin.rotate
-auth admin disable | operation:auth.admin.disable
-auth admin enable | operation:auth.admin.enable
-auth admin | namespace
 auth mcp create | operation:auth.mcp.rotate
 auth mcp disable | operation:auth.mcp.disable
 auth mcp enable | operation:auth.mcp.enable
@@ -71,10 +67,6 @@ execution stream | operation:execution.stream
 execution view | operation:execution.view
 execution | namespace
 health | operation:health.read
-http admin disable | operation:config.set:accepted-path
-http admin enable | operation:config.set:accepted-path
-http admin port | operation:config.set:accepted-path
-http admin | namespace
 http exposure interface add | operation:config.set:accepted-path
 http exposure interface remove | operation:config.set:accepted-path
 http exposure interface | namespace

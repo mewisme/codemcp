@@ -370,11 +370,6 @@ func formatEnvironment(env EnvironmentSnapshot) string {
 			lines = append(lines, "  - "+root)
 		}
 	}
-	if env.Admin.Enabled {
-		lines = append(lines, "- admin: "+displayValue(env.Admin.URL))
-	} else {
-		lines = append(lines, "- admin: disabled")
-	}
 	return strings.Join(lines, "\n")
 }
 

@@ -369,9 +369,7 @@ func TestTunnelOnlyConfigCannotDisableTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.HTTP.MCP.Enabled = false
-	cfg.HTTP.Admin.Enabled = false
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
@@ -418,7 +416,6 @@ func setupTunnelApplicationRoot(t *testing.T, tunnelConfig tunnel.Config) {
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel = tunnelConfig
 	if err := config.Save(cfg); err != nil {

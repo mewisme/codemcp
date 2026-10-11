@@ -49,7 +49,6 @@ func TestRenderTunnelLifecycleUsesSharedProgress(t *testing.T) {
 func TestConfigureManagedTunnelRequiresSeparateRuntimeKey(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.Admin.Key = "admin-only"
 	cfg.Tunnel.Admin.WorkspaceID = "ws_admin"
@@ -123,7 +122,7 @@ func TestFetchTunnelStatusUsesPersistedMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.Admin.Auth.Enabled = false, false
+	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)

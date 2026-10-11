@@ -25,7 +25,6 @@ func TestTypeSafeScopedSettingsUseCanonicalSettingService(t *testing.T) {
 	defer restore()
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
-	cfg.HTTP.Admin.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
