@@ -333,6 +333,34 @@ function ToastStack({
   )
 }
 
+function TooltipSurface({
+  surface,
+}: {
+  surface: NativeOverlaySurface & { anchor: NativeOverlayRect }
+}) {
+  // Anchor is the actual Radix tooltip rectangle measured in the trusted
+  // shell, not the sidebar trigger. No second placement engine or native
+  // focus acquisition is needed: reproduce the same screen coordinates.
+  return createPortal(
+    <div
+      data-native-overlay-hit
+      data-native-overlay-surface-id={surface.id}
+      data-native-tooltip
+      role="tooltip"
+      className="pointer-events-none fixed z-40 flex max-w-xs items-center rounded-md bg-foreground px-3 py-1.5 text-xs text-background shadow-md"
+      style={{
+        left: surface.anchor.x,
+        top: surface.anchor.y,
+        width: surface.anchor.width,
+        minHeight: surface.anchor.height,
+      }}
+    >
+      {surface.title}
+    </div>,
+    document.body
+  )
+}
+
 export function NativeOverlayPresentation({
   frame,
   onAction,
@@ -467,6 +495,10 @@ export function NativeOverlayPresentation({
               : null
           case "toast":
             return null
+          case "tooltip":
+            return surface.anchor
+              ? <TooltipSurface key={surface.id} surface={{ ...surface, anchor: surface.anchor }} />
+              : null
         }
       })}
     </>

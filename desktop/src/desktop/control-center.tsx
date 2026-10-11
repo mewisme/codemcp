@@ -121,6 +121,7 @@ import { useDesktopRuntimeShell, type DesktopShellPhase } from "./runtime-shell"
 import type { DesktopSetupClient } from "./setup/client"
 import { DesktopTitlebar } from "./titlebar"
 import { DesktopNativeToastMirror } from "./native-toast-mirror"
+import { DesktopNativeTooltipMirror } from "./native-tooltip-mirror"
 import { setDesktopSurfaceRouteActive } from "./native"
 
 // Operator screens are substantial and are not required to paint Home. Keep
@@ -754,6 +755,7 @@ function DesktopControlCenterShell({
           onReview={reviewApproval}
         />
         <DesktopNativeToastMirror active={activePath === "/openai"} />
+        <DesktopNativeTooltipMirror active={activePath === "/openai"} />
         <span
           className="sr-only"
           data-desktop-presentation-mode={preferences.mode}

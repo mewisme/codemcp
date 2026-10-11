@@ -23,6 +23,14 @@ body[data-native-sonner-mirrored] [data-sonner-toaster] {
   visibility: hidden;
 }
 
+/* The trusted Radix tooltip remains mounted and measured for exact native
+   positioning; suppress only its pixels after the native renderer confirms
+   that the corresponding owner-attached tooltip is visible. */
+[data-slot="tooltip-content"][data-native-tooltip-mirrored] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* The titlebar now lives inside the Canvas shell. Anchor the sidebar to
    its own content wrapper rather than to the window viewport, otherwise the
    first titlebar-height of the sidebar sits behind the titlebar and clips. */

@@ -106,4 +106,19 @@ describe("native overlay registry", () => {
       review: { requestId: "req", tool: "config", workspace: "ws" },
     }, vi.fn())).toThrow()
   })
+
+  it("requires a non-interactive, measured anchor for passive tooltips", () => {
+    const registry = new NativeOverlayRegistry("tooltip-session")
+    const tooltip: NativeOverlaySurface = {
+      id: "native-tooltip-1", kind: "tooltip", title: "OpenAI Workspace",
+      anchor: { x: 54, y: 120, width: 132, height: 29 },
+      dismissible: false,
+    }
+    registry.open(tooltip, vi.fn())
+    expect(registry.snapshot(theme).surfaces).toEqual([tooltip])
+    expect(() => registry.open({ ...tooltip, anchor: undefined }, vi.fn())).toThrow()
+    expect(() => registry.open({ ...tooltip, dismissible: true }, vi.fn())).toThrow()
+    expect(() => registry.open({ ...tooltip, options: [{ id: "accept", label: "Accept" }] }, vi.fn())).toThrow()
+    expect(() => registry.open({ ...tooltip, anchor: { x: 54, y: 120, width: 0, height: 29 } }, vi.fn())).toThrow()
+  })
 })

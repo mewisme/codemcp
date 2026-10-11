@@ -422,6 +422,22 @@ fn verify_input(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
     let overlay_window = app
         .get_window(overlay::OVERLAY_WINDOW)
         .ok_or("overlay window missing")?;
+    // This smoke test intentionally replaces the overlay document's body
+    // to probe native hit regions. Wait for the real bundled React entrypoint
+    // to install its receiver first; otherwise an early body rewrite removes
+    // the React root before its module has even finished loading.
+    let bootstrap_deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while eval_browser(
+        app,
+        overlay::OVERLAY_WEBVIEW,
+        "typeof window.__codemcpOverlayReceive === 'function'",
+    )? != serde_json::Value::Bool(true)
+    {
+        if std::time::Instant::now() > bootstrap_deadline {
+            return Err("native overlay React bootstrap did not finish before hit testing".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
     owner
         .set_position(PhysicalPosition::new(250, 150))
         .map_err(|e| e.to_string())?;
@@ -1149,9 +1165,56 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
             return Err(format!("wrong passive toast action: {action}"));
         }
         app.unlisten(listener);
+        let mut with_tooltip: serde_json::Value =
+            serde_json::to_value(&toast_frame).map_err(|e| e.to_string())?;
+        with_tooltip["revision"] = serde_json::json!(19);
+        with_tooltip["surfaces"]
+            .as_array_mut()
+            .ok_or("invalid tooltip frame")?
+            .push(serde_json::json!({
+                "id":"native-tooltip-sidebar", "kind":"tooltip",
+                "title":"OpenAI Workspace", "dismissible":false,
+                "anchor":{"x":65,"y":110,"width":150,"height":30}
+            }));
+        let tooltip_frame: overlay::bridge::Frame =
+            serde_json::from_value(with_tooltip.clone()).map_err(|e| e.to_string())?;
+        overlay::bridge::desktop_overlay_host_present(app.clone(), shell.clone(), tooltip_frame)?;
+        let tooltip_deadline = Instant::now() + Duration::from_secs(5);
+        let tooltip_rect = loop {
+            let result = eval_browser(app, overlay::OVERLAY_WEBVIEW,
+                "(()=>{const e=document.querySelector('[data-native-tooltip]');if(!e)return null;const r=e.getBoundingClientRect();return {text:e.textContent,x:r.x+r.width/2,y:r.y+r.height/2,w:r.width,h:r.height}})()")?;
+            if result["text"] == "OpenAI Workspace"
+                && result["w"].as_f64().unwrap_or_default() >= 149.0
+            {
+                break result;
+            }
+            if Instant::now() > tooltip_deadline {
+                return Err("collapsed sidebar tooltip failed to render in native WebView2".into());
+            }
+            std::thread::sleep(Duration::from_millis(35));
+        };
+        let tooltip_point = WinPoint {
+            x: origin.x + tooltip_rect["x"].as_f64().ok_or("tooltip x")? as i32,
+            y: origin.y + tooltip_rect["y"].as_f64().ok_or("tooltip y")? as i32,
+        };
+        let hit_deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            if unsafe { GetAncestor(WindowFromPoint(tooltip_point), 2) }
+                == native.hwnd().map_err(|e| e.to_string())?.0
+            {
+                break;
+            }
+            if Instant::now() > hit_deadline {
+                return Err("managed child WebView2 remained above native sidebar tooltip".into());
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        if unsafe { GetForegroundWindow() } != before {
+            return Err("native sidebar tooltip stole focus from its owner".into());
+        }
         let mut stacked: serde_json::Value =
             serde_json::to_value(&toast_frame).map_err(|e| e.to_string())?;
-        stacked["revision"] = serde_json::json!(19);
+        stacked["revision"] = serde_json::json!(20);
         stacked["surfaces"]
             .as_array_mut()
             .ok_or("invalid toast stack")?
@@ -1178,7 +1241,7 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
         }
         let mut plain: serde_json::Value =
             serde_json::to_value(&toast_frame).map_err(|e| e.to_string())?;
-        plain["revision"] = serde_json::json!(20);
+        plain["revision"] = serde_json::json!(21);
         let passive: overlay::bridge::Frame =
             serde_json::from_value(plain).map_err(|e| e.to_string())?;
         overlay::bridge::desktop_overlay_host_present(app.clone(), shell.clone(), passive)?;
@@ -1197,6 +1260,7 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
         "approval_review": approval_review,
         "dismissed":hidden,
         "surface_types":verified, "toast_over_child":true, "toast_dialog_stacking":true,
+        "tooltip_over_child":true, "tooltip_passive_focus":true,
     }))
 }
 

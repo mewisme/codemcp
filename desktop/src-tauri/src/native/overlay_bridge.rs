@@ -121,7 +121,7 @@ fn validate(frame: &Frame) -> Result<(), String> {
             || !ids.insert(surface.id.as_str())
             || !matches!(
                 surface.kind.as_str(),
-                "dialog" | "command" | "popover" | "menu" | "toast"
+                "dialog" | "command" | "popover" | "menu" | "toast" | "tooltip"
             )
             || surface.title.len() > 250
             || surface.description.as_ref().is_some_and(|s| s.len() > 2000)
@@ -150,7 +150,9 @@ fn validate(frame: &Frame) -> Result<(), String> {
                 return Err("invalid native overlay review".into());
             }
         }
-        if matches!(surface.kind.as_str(), "popover" | "menu") && surface.anchor.is_none() {
+        if matches!(surface.kind.as_str(), "popover" | "menu" | "tooltip")
+            && surface.anchor.is_none()
+        {
             return Err("anchored native overlay requires an anchor".into());
         }
         if let Some(anchor) = &surface.anchor {
@@ -164,6 +166,16 @@ fn validate(frame: &Frame) -> Result<(), String> {
             }
         }
         let options = surface.options.as_deref().unwrap_or_default();
+        if surface.kind == "tooltip"
+            && (!options.is_empty()
+                || surface.dismissible != Some(false)
+                || surface
+                    .anchor
+                    .as_ref()
+                    .is_none_or(|anchor| anchor.width == 0.0 || anchor.height == 0.0))
+        {
+            return Err("native tooltip cannot contain interactive controls".into());
+        }
         if options.len() > MAX_OPTIONS {
             return Err("too many native overlay options".into());
         }
@@ -243,14 +255,24 @@ pub fn desktop_overlay_host_present(
                 .iter()
                 .any(|surface| matches!(surface.kind.as_str(), "dialog" | "command"))
         });
-    input::set_mode(
-        &app,
-        if modal {
-            input::InputMode::Modal
-        } else {
-            input::InputMode::Passthrough
-        },
-    )?;
+    #[cfg(windows)]
+    let already_visible = input::native_visible(&app)?;
+    #[cfg(not(windows))]
+    let already_visible = false;
+    // A passive-to-passive update (hovering the next sidebar item, scrolling,
+    // refreshing toast text) must keep its existing native paint region until
+    // the React renderer supplies the next measured regions. Clearing to an
+    // empty Win32 region here would briefly make every tooltip/toast vanish.
+    if modal || was_modal || !already_visible {
+        input::set_mode(
+            &app,
+            if modal {
+                input::InputMode::Modal
+            } else {
+                input::InputMode::Passthrough
+            },
+        )?;
+    }
     let encoded = serde_json::to_string(&frame).map_err(|e| e.to_string())?;
     let overlay = app
         .get_webview(OVERLAY_WINDOW)
@@ -269,11 +291,8 @@ pub fn desktop_overlay_host_present(
     {
         // Refreshing a countdown/error or switching stacked dialogs must not
         // reactivate and steal focus when the native overlay is already open.
-        // Tauri's cached visibility can disagree with the actual Win32
-        // WS_VISIBLE bit after dismiss/ShowWindow. Always inspect the native
-        // HWND before deciding whether a passive toast or anchored menu needs
-        // to be shown again.
-        let already_visible = input::native_visible(&app)?;
+        // Already inspected the real Win32 WS_VISIBLE state before changing
+        // the native region; do not consult Tauri's cached visibility.
         if was_modal && !modal {
             // An approval may resolve while a passive toast is still active.
             // Restore the original ChatGPT focus without hiding the toast.
@@ -596,6 +615,50 @@ mod tests {
         assert!(validate(&frame).is_err());
         frame.surfaces[0].review = None;
         frame.surfaces[0].title = "đ".repeat(150);
+        assert!(validate(&frame).is_err());
+    }
+
+    #[test]
+    fn tooltip_must_be_anchored_and_cannot_expose_actions_or_approval() {
+        let mut frame = empty_frame();
+        frame.surfaces.push(Surface {
+            id: "native-tooltip-1".into(),
+            kind: "tooltip".into(),
+            title: "OpenAI Workspace".into(),
+            description: None,
+            options: None,
+            anchor: Some(Anchor {
+                x: 54.0,
+                y: 120.0,
+                width: 132.0,
+                height: 29.0,
+            }),
+            dismissible: Some(false),
+            review: None,
+            toast_level: None,
+        });
+        assert!(validate(&frame).is_ok());
+        frame.surfaces[0].anchor = None;
+        assert!(validate(&frame).is_err());
+        frame.surfaces[0].anchor = Some(Anchor {
+            x: 54.0,
+            y: 120.0,
+            width: 0.0,
+            height: 29.0,
+        });
+        assert!(validate(&frame).is_err());
+        frame.surfaces[0].anchor.as_mut().unwrap().width = 132.0;
+        frame.surfaces[0].dismissible = Some(true);
+        assert!(validate(&frame).is_err());
+        frame.surfaces[0].dismissible = Some(false);
+        frame.surfaces[0].options = Some(vec![OptionItem {
+            id: "approve".into(),
+            label: "Approve".into(),
+            description: None,
+            shortcut: None,
+            disabled: None,
+            destructive: None,
+        }]);
         assert!(validate(&frame).is_err());
     }
 }

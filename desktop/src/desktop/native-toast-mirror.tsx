@@ -2,24 +2,9 @@ import { useEffect, useRef } from "react"
 import { toast, useSonner, type Action, type ToastT } from "sonner"
 
 import { useNativeOverlay, type NativeOverlayContextValue } from "./native-overlay-provider"
-import type { NativeOverlaySurface, NativeOverlayToastLevel } from "./native-overlay-model"
+import { boundedNativeOverlayText, type NativeOverlaySurface, type NativeOverlayToastLevel } from "./native-overlay-model"
 
 const MAX_NATIVE_TOASTS = 3
-
-// Rust validates UTF-8 byte lengths, not JS UTF-16 string lengths. Keep
-// Vietnamese/multilingual messages valid without dropping the whole stack.
-function boundedText(input: string, maxBytes: number) {
-  const encoder = new TextEncoder()
-  let output = ""
-  let bytes = 0
-  for (const character of input) {
-    const size = encoder.encode(character).length
-    if (bytes + size > maxBytes) break
-    output += character
-    bytes += size
-  }
-  return output
-}
 
 // The isolated overlay is presentation-only. Mirror text notifications, never
 // JSX/functions/promises or arbitrary React elements. Business callbacks stay
@@ -50,16 +35,16 @@ export function nativeToastSurface(
   return {
     id,
     kind: "toast",
-    title: boundedText(entry.title, 250),
+    title: boundedNativeOverlayText(entry.title, 250),
     description: typeof entry.description === "string"
-      ? boundedText(entry.description, 2000) : undefined,
+      ? boundedNativeOverlayText(entry.description, 2000) : undefined,
     toastLevel: level,
     dismissible: entry.dismissible !== false,
     options: [
       ...(readableAction(entry.action)
-        ? [{ id: "action", label: boundedText(String(readableAction(entry.action)!.label), 250) }] : []),
+        ? [{ id: "action", label: boundedNativeOverlayText(String(readableAction(entry.action)!.label), 250) }] : []),
       ...(readableAction(entry.cancel)
-        ? [{ id: "cancel", label: boundedText(String(readableAction(entry.cancel)!.label), 250) }] : []),
+        ? [{ id: "cancel", label: boundedNativeOverlayText(String(readableAction(entry.cancel)!.label), 250) }] : []),
     ],
   }
 }

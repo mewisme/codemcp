@@ -1,7 +1,7 @@
 /** Presentation-only messages between trusted Desktop shell and native overlay.
  * Do not put approval tokens, tool arguments, secrets or executable callbacks
  * into these descriptors. Actions resolve solely through the shell registry. */
-export type NativeOverlayKind = "dialog" | "command" | "popover" | "menu" | "toast"
+export type NativeOverlayKind = "dialog" | "command" | "popover" | "menu" | "toast" | "tooltip"
 export type NativeOverlayToastLevel = "info" | "success" | "warning" | "error" | "loading"
 
 export interface NativeOverlayRect {
@@ -78,6 +78,20 @@ export interface NativeOverlayRendered {
   surfaceIds: string[]
 }
 
+/** Enforce bridge limits in UTF-8 bytes, not JavaScript UTF-16 code units. */
+export function boundedNativeOverlayText(input: string, maxBytes: number) {
+  const encoder = new TextEncoder()
+  let output = ""
+  let bytes = 0
+  for (const character of input) {
+    const count = encoder.encode(character).length
+    if (bytes + count > maxBytes) break
+    output += character
+    bytes += count
+  }
+  return output
+}
+
 const TOKEN = /^[\w.-]{1,96}$/
 const MAX_SURFACES = 12
 const MAX_OPTIONS = 32
@@ -91,14 +105,17 @@ export function validateNativeOverlaySurface(
 ): NativeOverlaySurface {
   if (
     !TOKEN.test(value.id) ||
-    !["dialog", "command", "popover", "menu", "toast"].includes(value.kind) ||
+    !["dialog", "command", "popover", "menu", "toast", "tooltip"].includes(value.kind) ||
     value.title.length > 250 ||
     value.description?.length && value.description.length > 2000 ||
     (value.options?.length ?? 0) > MAX_OPTIONS ||
     (value.review && value.kind !== "dialog") ||
     (value.toastLevel && (value.kind !== "toast" ||
       !["info", "success", "warning", "error", "loading"].includes(value.toastLevel))) ||
-    (value.kind === "popover" || value.kind === "menu") && !value.anchor
+    (value.kind === "popover" || value.kind === "menu" || value.kind === "tooltip") && !value.anchor ||
+    (value.kind === "tooltip" &&
+      ((value.options?.length ?? 0) > 0 || value.dismissible !== false ||
+        !value.anchor?.width || !value.anchor?.height))
   ) {
     throw new Error("Invalid native overlay descriptor")
   }
