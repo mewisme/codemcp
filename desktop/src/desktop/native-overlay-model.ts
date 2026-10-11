@@ -1,7 +1,8 @@
 /** Presentation-only messages between trusted Desktop shell and native overlay.
  * Do not put approval tokens, tool arguments, secrets or executable callbacks
  * into these descriptors. Actions resolve solely through the shell registry. */
-export type NativeOverlayKind = "dialog" | "command" | "popover" | "menu"
+export type NativeOverlayKind = "dialog" | "command" | "popover" | "menu" | "toast"
+export type NativeOverlayToastLevel = "info" | "success" | "warning" | "error" | "loading"
 
 export interface NativeOverlayRect {
   x: number
@@ -40,6 +41,7 @@ export interface NativeOverlaySurface {
   anchor?: NativeOverlayRect
   dismissible?: boolean
   review?: NativeOverlayApprovalReview
+  toastLevel?: NativeOverlayToastLevel
 }
 
 export interface NativeOverlayTheme {
@@ -89,11 +91,13 @@ export function validateNativeOverlaySurface(
 ): NativeOverlaySurface {
   if (
     !TOKEN.test(value.id) ||
-    !["dialog", "command", "popover", "menu"].includes(value.kind) ||
+    !["dialog", "command", "popover", "menu", "toast"].includes(value.kind) ||
     value.title.length > 250 ||
     value.description?.length && value.description.length > 2000 ||
     (value.options?.length ?? 0) > MAX_OPTIONS ||
     (value.review && value.kind !== "dialog") ||
+    (value.toastLevel && (value.kind !== "toast" ||
+      !["info", "success", "warning", "error", "loading"].includes(value.toastLevel))) ||
     (value.kind === "popover" || value.kind === "menu") && !value.anchor
   ) {
     throw new Error("Invalid native overlay descriptor")

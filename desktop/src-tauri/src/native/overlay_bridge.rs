@@ -44,6 +44,7 @@ pub struct Surface {
     anchor: Option<Anchor>,
     dismissible: Option<bool>,
     review: Option<ApprovalReview>,
+    toast_level: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,11 +121,18 @@ fn validate(frame: &Frame) -> Result<(), String> {
             || !ids.insert(surface.id.as_str())
             || !matches!(
                 surface.kind.as_str(),
-                "dialog" | "command" | "popover" | "menu"
+                "dialog" | "command" | "popover" | "menu" | "toast"
             )
             || surface.title.len() > 250
             || surface.description.as_ref().is_some_and(|s| s.len() > 2000)
             || (surface.review.is_some() && surface.kind != "dialog")
+            || surface.toast_level.as_ref().is_some_and(|level| {
+                surface.kind != "toast"
+                    || !matches!(
+                        level.as_str(),
+                        "info" | "success" | "warning" | "error" | "loading"
+                    )
+            })
         {
             return Err("invalid native overlay surface".into());
         }
@@ -225,6 +233,16 @@ pub fn desktop_overlay_host_present(
         .surfaces
         .iter()
         .any(|surface| matches!(surface.kind.as_str(), "dialog" | "command"));
+    let was_modal = current_frame()
+        .lock()
+        .map_err(|_| "overlay frame lock poisoned")?
+        .as_ref()
+        .is_some_and(|previous| {
+            previous
+                .surfaces
+                .iter()
+                .any(|surface| matches!(surface.kind.as_str(), "dialog" | "command"))
+        });
     input::set_mode(
         &app,
         if modal {
@@ -251,13 +269,32 @@ pub fn desktop_overlay_host_present(
     {
         // Refreshing a countdown/error or switching stacked dialogs must not
         // reactivate and steal focus when the native overlay is already open.
-        let already_visible = app
-            .get_window(OVERLAY_WINDOW)
-            .ok_or("native overlay window unavailable")?
-            .is_visible()
-            .map_err(|e| e.to_string())?;
-        if !already_visible {
+        // Tauri's cached visibility can disagree with the actual Win32
+        // WS_VISIBLE bit after dismiss/ShowWindow. Always inspect the native
+        // HWND before deciding whether a passive toast or anchored menu needs
+        // to be shown again.
+        let already_visible = input::native_visible(&app)?;
+        if was_modal && !modal {
+            // An approval may resolve while a passive toast is still active.
+            // Restore the original ChatGPT focus without hiding the toast.
+            let _ = input::restore(&app);
+        }
+        if modal && !was_modal {
+            // A request may arrive while a passive notification already
+            // occupies the owned window. Escalate to a focused modal even
+            // though the native HWND is already visible.
             if let Err(error) = input::activate(&app) {
+                reset();
+                let _ = input::deactivate(&app);
+                return Err(error);
+            }
+        } else if !already_visible {
+            let result = if modal {
+                input::activate(&app).map(|_| ())
+            } else {
+                input::show_passive(&app)
+            };
+            if let Err(error) = result {
                 reset();
                 let _ = input::deactivate(&app);
                 return Err(error);
@@ -440,6 +477,7 @@ mod tests {
             anchor: None,
             dismissible: None,
             review: None,
+            toast_level: None,
         });
         assert!(validate(&frame).is_ok());
         frame.surfaces.push(frame.surfaces[0].clone());
@@ -467,6 +505,7 @@ mod tests {
             anchor: None,
             dismissible: Some(true),
             review: None,
+            toast_level: None,
         });
         assert!(validate(&frame).is_err());
         frame.surfaces[0].anchor = Some(Anchor {
@@ -504,6 +543,7 @@ mod tests {
                 expires_at: Some("2030-01-01T00:00:00Z".into()),
                 error: None,
             }),
+            toast_level: None,
         };
         frame.surfaces.push(surface.clone());
         assert!(validate(&frame).is_ok());
@@ -517,6 +557,45 @@ mod tests {
         surface.review.as_mut().unwrap().request_id = "req-123".into();
         surface.review.as_mut().unwrap().error = Some("x".repeat(501));
         frame.surfaces[0] = surface;
+        assert!(validate(&frame).is_err());
+    }
+
+    #[test]
+    fn passive_toast_metadata_is_bounded_and_cannot_carry_approval_details() {
+        let mut frame = empty_frame();
+        frame.surfaces.push(Surface {
+            id: "native-sonner-1".into(),
+            kind: "toast".into(),
+            title: "Runtime synchronizing".into(),
+            description: None,
+            options: Some(vec![OptionItem {
+                id: "action".into(),
+                label: "Retry".into(),
+                description: None,
+                shortcut: None,
+                disabled: None,
+                destructive: None,
+            }]),
+            anchor: None,
+            dismissible: Some(true),
+            review: None,
+            toast_level: Some("info".into()),
+        });
+        assert!(validate(&frame).is_ok());
+        frame.surfaces[0].toast_level = Some("javascript".into());
+        assert!(validate(&frame).is_err());
+        frame.surfaces[0].toast_level = Some("info".into());
+        frame.surfaces[0].review = Some(ApprovalReview {
+            request_id: "req".into(),
+            tool: "config".into(),
+            workspace: "ws".into(),
+            source: None,
+            expires_at: None,
+            error: None,
+        });
+        assert!(validate(&frame).is_err());
+        frame.surfaces[0].review = None;
+        frame.surfaces[0].title = "đ".repeat(150);
         assert!(validate(&frame).is_err());
     }
 }

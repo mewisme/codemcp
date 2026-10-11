@@ -82,4 +82,28 @@ describe("native overlay registry", () => {
     })).toBe(false)
     expect(onDismiss).not.toHaveBeenCalled()
   })
+
+  it("accepts bounded passive toasts and rejects forged levels or toast approvals", () => {
+    const registry = new NativeOverlayRegistry("toast-session")
+    const onAction = vi.fn()
+    registry.open({
+      id: "native-sonner-1", kind: "toast", title: "Synchronizing managed-agent state",
+      toastLevel: "info", dismissible: true,
+      options: [{ id: "action", label: "Details" }],
+    }, onAction)
+    const revision = registry.revision
+    expect(registry.dispatch({
+      session: registry.session, revision, surfaceId: "native-sonner-1",
+      actionId: "action",
+    })).toBe(true)
+    expect(onAction).toHaveBeenCalledWith("action")
+    expect(() => registry.open({
+      id: "invalid-toast", kind: "toast", title: "Wrong type",
+      toastLevel: "dialog" as "info",
+    }, vi.fn())).toThrow()
+    expect(() => registry.open({
+      id: "sensitive-toast", kind: "toast", title: "Request",
+      review: { requestId: "req", tool: "config", workspace: "ws" },
+    }, vi.fn())).toThrow()
+  })
 })

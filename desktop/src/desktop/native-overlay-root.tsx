@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
+import { CircleCheck, Info, LoaderCircle, OctagonX, TriangleAlert, X } from "lucide-react"
+import { createPortal } from "react-dom"
 
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -106,7 +108,7 @@ function DialogSurface({
   }, [review, noDeadline])
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onAction("dismiss") }}>
-      <DialogContent data-native-overlay-hit className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-lg" showCloseButton={surface.dismissible !== false}>
+      <DialogContent data-native-overlay-hit data-native-overlay-surface-id={surface.id} className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-lg" showCloseButton={surface.dismissible !== false}>
         <DialogHeader>
           <DialogTitle>{surface.title}</DialogTitle>
           {surface.description && <DialogDescription className="whitespace-pre-wrap">{surface.description}</DialogDescription>}
@@ -175,7 +177,7 @@ function CommandSurface({
 }) {
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onAction("dismiss") }}>
-      <DialogContent data-native-overlay-hit className="overflow-hidden p-0 sm:max-w-md" showCloseButton={false}>
+      <DialogContent data-native-overlay-hit data-native-overlay-surface-id={surface.id} className="overflow-hidden p-0 sm:max-w-md" showCloseButton={false}>
         <DialogHeader className="sr-only">
           <DialogTitle>{surface.title}</DialogTitle>
           <DialogDescription>{surface.description ?? "Select a command"}</DialogDescription>
@@ -213,7 +215,7 @@ function PopoverSurface({
   return (
     <Popover open onOpenChange={(open) => { if (!open) onAction("dismiss") }} modal={false}>
       <VirtualAnchor anchor={surface.anchor} />
-      <PopoverContent data-native-overlay-hit align="start" sideOffset={6}>
+      <PopoverContent data-native-overlay-hit data-native-overlay-surface-id={surface.id} align="start" sideOffset={6}>
         <PopoverTitle>{surface.title}</PopoverTitle>
         {surface.description && <PopoverDescription>{surface.description}</PopoverDescription>}
         <OverlayOptions surface={surface} onAction={onAction} />
@@ -239,7 +241,7 @@ function MenuSurface({
           style={{ left: anchor.x, top: anchor.y, width: anchor.width, height: anchor.height }}
         />
       </DropdownMenuTrigger>
-      <DropdownMenuContent data-native-overlay-hit align="start" sideOffset={6} className="min-w-48">
+      <DropdownMenuContent data-native-overlay-hit data-native-overlay-surface-id={surface.id} align="start" sideOffset={6} className="min-w-48">
         {(surface.options ?? []).map((option) => (
           <DropdownMenuItem
             key={option.id}
@@ -253,6 +255,81 @@ function MenuSurface({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+function ToastStack({
+  surfaces,
+  onAction,
+}: {
+  surfaces: NativeOverlaySurface[]
+  onAction: (surfaceId: string, actionId: string) => void
+}) {
+  if (!surfaces.length) return null
+  const icons = {
+    success: CircleCheck,
+    info: Info,
+    warning: TriangleAlert,
+    error: OctagonX,
+    loading: LoaderCircle,
+  }
+  return createPortal(
+    <div
+      data-native-toast-stack
+      className="pointer-events-none fixed right-4 bottom-4 z-40 flex w-[min(23rem,calc(100vw-2rem))] flex-col gap-2"
+    >
+      {surfaces.map((surface) => {
+        const level = surface.toastLevel ?? "info"
+        const Icon = icons[level]
+        return (
+          <div
+            key={surface.id}
+            data-native-overlay-hit
+            data-native-overlay-surface-id={surface.id}
+            data-native-toast={level}
+            role={level === "error" ? "alert" : "status"}
+            className="pointer-events-auto flex gap-3 rounded-xl border border-border/80 bg-popover/95 px-4 py-3 text-sm text-popover-foreground shadow-xl backdrop-blur-xl"
+          >
+            <Icon
+              aria-hidden="true"
+              className={`mt-0.5 size-4 shrink-0 ${level === "error" ? "text-destructive" : level === "warning" ? "text-amber-500" : "text-muted-foreground"} ${level === "loading" ? "animate-spin" : ""}`}
+            />
+            <div className="min-w-0 flex-1 break-words">
+              <p className="font-medium">{surface.title}</p>
+              {surface.description ? (
+                <p className="mt-1 text-xs text-muted-foreground">{surface.description}</p>
+              ) : null}
+              {surface.options?.map((option) => (
+                <Button
+                  key={option.id}
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={option.disabled}
+                  className="mt-2"
+                  onClick={() => onAction(surface.id, option.id)}
+                >
+                  {option.label}
+                </Button>
+              ))}
+            </div>
+            {surface.dismissible !== false ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="-mt-1 -mr-2 shrink-0"
+                aria-label="Dismiss notification"
+                onClick={() => onAction(surface.id, "dismiss")}
+              >
+                <X aria-hidden="true" />
+              </Button>
+            ) : null}
+          </div>
+        )
+      })}
+    </div>,
+    document.body
   )
 }
 
@@ -282,11 +359,13 @@ export function NativeOverlayPresentation({
   useEffect(() => {
     let pending = 0
     let last = ""
+    const activeIds = new Set(frame.surfaces.map((surface) => surface.id))
     const refresh = () => {
       window.cancelAnimationFrame(pending)
       pending = window.requestAnimationFrame(() => {
         const scale = window.devicePixelRatio || 1
         const regions = Array.from(document.querySelectorAll<HTMLElement>("[data-native-overlay-hit]"))
+          .filter((element) => activeIds.has(element.dataset.nativeOverlaySurfaceId ?? ""))
           .map((element) => {
             const rect = element.getBoundingClientRect()
             return {
@@ -327,12 +406,18 @@ export function NativeOverlayPresentation({
     let frameId = 0
     const verify = () => {
       if (disposed) return
-      const elements = document.querySelectorAll<HTMLElement>("[data-native-overlay-hit]")
-      const rendered = elements.length >= frame.surfaces.length &&
-        Array.from(elements).every((element) => {
+      const elements = Array.from(
+        document.querySelectorAll<HTMLElement>("[data-native-overlay-hit]")
+      )
+      // Fencing must use exact surface IDs, not merely the number of portal
+      // nodes: a closing Radix dialog can outlive a newly queued toast frame.
+      const rendered = frame.surfaces.every((surface) =>
+        elements.some((element) => {
+          if (element.dataset.nativeOverlaySurfaceId !== surface.id) return false
           const bounds = element.getBoundingClientRect()
           return bounds.width > 0 && bounds.height > 0
         })
+      )
       if (rendered) {
         void invoke("desktop_overlay_host_rendered", {
           session: frame.session,
@@ -361,6 +446,10 @@ export function NativeOverlayPresentation({
   // and popovers, the most recently registered surface is painted last.
   return (
     <>
+      <ToastStack
+        surfaces={frame.surfaces.filter((surface) => surface.kind === "toast")}
+        onAction={send}
+      />
       {frame.surfaces.map((surface) => {
         const handle = (id: string) => send(surface.id, id)
         switch (surface.kind) {
@@ -376,6 +465,8 @@ export function NativeOverlayPresentation({
             return surface.anchor
               ? <MenuSurface key={surface.id} surface={{ ...surface, anchor: surface.anchor }} onAction={handle} />
               : null
+          case "toast":
+            return null
         }
       })}
     </>

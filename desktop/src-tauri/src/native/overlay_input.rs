@@ -288,6 +288,29 @@ mod windows {
         Ok(true)
     }
 
+    /// Passive notifications are owner-attached but never take keyboard focus
+    /// from ChatGPT's composer or the active application.
+    pub fn show_passive<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+        let owner = app
+            .get_window("main")
+            .ok_or("Desktop owner window unavailable")?;
+        if !owner.is_visible().map_err(|e| e.to_string())?
+            || owner.is_minimized().map_err(|e| e.to_string())?
+        {
+            return Err("Desktop owner is not visible for passive overlay".into());
+        }
+        let overlay = app
+            .get_window(super::super::OVERLAY_WINDOW)
+            .ok_or("native overlay has not been prepared")?;
+        unsafe {
+            ShowWindow(
+                overlay.hwnd().map_err(|e| e.to_string())?.0,
+                SW_SHOWNOACTIVATE,
+            );
+        }
+        Ok(())
+    }
+
     pub fn restore<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         let bookmark = {
             let mut input = state()
@@ -509,6 +532,7 @@ pub fn reset<R: tauri::Runtime>(app: &AppHandle<R>) {
 #[cfg(windows)]
 pub use windows::{
     activate, capture, capture_with_target, focused_window_belongs_to_overlay, restore,
+    show_passive,
 };
 
 #[cfg(windows)]

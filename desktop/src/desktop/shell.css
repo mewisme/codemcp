@@ -16,6 +16,13 @@ body {
   overflow: hidden;
 }
 
+/* Hide the shell's Sonner copy only after every displayed notification has
+   been acknowledged by the native overlay WebView. On failure or navigation
+   the original Sonner UI remains the fallback without duplicate notices. */
+body[data-native-sonner-mirrored] [data-sonner-toaster] {
+  visibility: hidden;
+}
+
 /* The titlebar now lives inside the Canvas shell. Anchor the sidebar to
    its own content wrapper rather than to the window viewport, otherwise the
    first titlebar-height of the sidebar sits behind the titlebar and clips. */

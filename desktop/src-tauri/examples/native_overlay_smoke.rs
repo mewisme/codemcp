@@ -732,6 +732,7 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
     use tauri::{Listener, Manager};
+    use websurface::NativeWebSurfaceAdapter;
     let shell = app
         .get_webview("shell")
         .ok_or("trusted smoke shell missing")?;
@@ -1033,12 +1034,169 @@ fn verify_react_bridge(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
         verified.push(kind);
         overlay::bridge::desktop_overlay_host_dismiss(app.clone(), shell.clone())?;
     }
+    // Sonner notifications must be genuinely native, unlike a high z-index
+    // HTML toast in the owner's shell WebView. A passive native toast has
+    // interactive hit regions but must not steal the active ChatGPT focus.
+    let root = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("webviews")
+        .join("toast-behind-child-smoke");
+    let adapter = websurface::TauriChildWebviewAdapter::new(app.clone(), owner.clone(), root);
+    let label = "surface_8888888888888888";
+    adapter.create(label, true).map_err(|e| e.to_string())?;
+    let toast_result = (|| -> Result<(), String> {
+        use websurface::{NativeWebSurfaceAdapter, SurfaceBounds};
+        adapter.set_route_active(true).map_err(|e| e.to_string())?;
+        adapter
+            .set_bounds(
+                label,
+                SurfaceBounds {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 400.0,
+                    height: 260.0,
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        adapter
+            .set_visible(label, true)
+            .map_err(|e| e.to_string())?;
+        // The owner is the foreground window; showing a passive notification
+        // over its child must not activate the separate native overlay.
+        owner.set_focus().map_err(|e| e.to_string())?;
+        std::thread::sleep(Duration::from_millis(100));
+        let before = unsafe { GetForegroundWindow() };
+        let toast_frame: overlay::bridge::Frame = serde_json::from_value(serde_json::json!({
+            "session":"smoke-react", "revision":18,
+            "theme":{"scheme":"dark","mode":"canvas","surfaceTransparency":24,"surfaceBlur":50,"reducedMotion":false},
+            "surfaces":[{
+                "id":"smoke-toast", "kind":"toast",
+                "title":"Native toast above ChatGPT WebView2",
+                "description":"Compositor notification test",
+                "toastLevel":"info",
+                "dismissible":true,
+                "options":[{"id":"action","label":"Inspect"}]
+            }]
+        })).map_err(|e| e.to_string())?;
+        let (sender, receiver) = mpsc::sync_channel::<String>(2);
+        let listener = app.listen_any("codemcp:native-overlay:action", move |event| {
+            let _ = sender.try_send(event.payload().to_owned());
+        });
+        overlay::bridge::desktop_overlay_host_present(
+            app.clone(),
+            shell.clone(),
+            toast_frame.clone(),
+        )?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let rect = loop {
+            let result = eval_browser(app, overlay::OVERLAY_WEBVIEW,
+                "(()=>{const e=document.querySelector('[data-native-toast]');if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,w:r.width,h:r.height}})()")?;
+            if result.is_object() && result["w"].as_f64().unwrap_or_default() > 0.0 {
+                break result;
+            }
+            if Instant::now() > deadline {
+                let debug = eval_browser(app, overlay::OVERLAY_WEBVIEW,
+                    "({url:location.href,html:document.body.innerHTML.slice(0,1100),root:typeof window.__codemcpOverlayReceive,error:window.__codemcpToastError || null})")?;
+                return Err(format!(
+                    "passive native toast did not render above managed WebView: {debug}"
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(35));
+        };
+        if unsafe { GetForegroundWindow() } != before {
+            return Err("passive native toast stole focus from its owner".into());
+        }
+        let native = app
+            .get_window(overlay::OVERLAY_WINDOW)
+            .ok_or("native toast missing")?;
+        let origin = native.outer_position().map_err(|e| e.to_string())?;
+        let point = WinPoint {
+            x: origin.x + rect["x"].as_f64().ok_or("toast x missing")? as i32,
+            y: origin.y + rect["y"].as_f64().ok_or("toast y missing")? as i32,
+        };
+        let hit_deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            if unsafe { GetAncestor(WindowFromPoint(point), 2) }
+                == native.hwnd().map_err(|e| e.to_string())?.0
+            {
+                break;
+            }
+            if Instant::now() > hit_deadline {
+                return Err("ChatGPT child remained above the native toast's hit region".into());
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        let button = eval_browser(app, overlay::OVERLAY_WEBVIEW,
+            "(()=>{const r=document.querySelector('[data-native-toast] button').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()")?;
+        for kind in ["mousePressed", "mouseReleased"] {
+            devtools(
+                app,
+                overlay::OVERLAY_WEBVIEW,
+                "Input.dispatchMouseEvent",
+                serde_json::json!({
+                    "type":kind, "x":button["x"], "y":button["y"], "button":"left",
+                    "buttons":if kind=="mousePressed" {1} else {0}, "clickCount":1
+                }),
+            )?;
+        }
+        let action = receiver
+            .recv_timeout(Duration::from_secs(4))
+            .map_err(|_| "native toast action did not reach Desktop shell")?;
+        let action: serde_json::Value = serde_json::from_str(&action).map_err(|e| e.to_string())?;
+        if action["actionId"] != "action" || action["surfaceId"] != "smoke-toast" {
+            return Err(format!("wrong passive toast action: {action}"));
+        }
+        app.unlisten(listener);
+        let mut stacked: serde_json::Value =
+            serde_json::to_value(&toast_frame).map_err(|e| e.to_string())?;
+        stacked["revision"] = serde_json::json!(19);
+        stacked["surfaces"]
+            .as_array_mut()
+            .ok_or("invalid toast stack")?
+            .push(serde_json::json!({
+                "id": "stacked-dialog", "kind":"dialog", "title":"Approval above native toast",
+                "options":[{"id":"deny","label":"Deny"}],
+                "dismissible":true
+            }));
+        let modal: overlay::bridge::Frame =
+            serde_json::from_value(stacked).map_err(|e| e.to_string())?;
+        overlay::bridge::desktop_overlay_host_present(app.clone(), shell.clone(), modal)?;
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            let both = eval_browser(app, overlay::OVERLAY_WEBVIEW,
+                "Boolean(document.querySelector('[data-native-toast]') && document.querySelector('[data-slot=dialog-content]'))")?
+                == serde_json::Value::Bool(true);
+            if both {
+                break;
+            }
+            if Instant::now() > deadline {
+                return Err("native approval did not stack above passive toast".into());
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let mut plain: serde_json::Value =
+            serde_json::to_value(&toast_frame).map_err(|e| e.to_string())?;
+        plain["revision"] = serde_json::json!(20);
+        let passive: overlay::bridge::Frame =
+            serde_json::from_value(plain).map_err(|e| e.to_string())?;
+        overlay::bridge::desktop_overlay_host_present(app.clone(), shell.clone(), passive)?;
+        if !overlay::input::native_visible(app)? {
+            return Err("removing approval unexpectedly hid remaining native toast".into());
+        }
+        overlay::bridge::desktop_overlay_host_dismiss(app.clone(), shell.clone())?;
+        Ok(())
+    })();
+    let _ = adapter.close(label);
+    toast_result?;
+    verified.push("toast");
     let _ = overlay_webview;
     Ok(serde_json::json!({
         "rendered":rendered, "theme_synced":true, "action_roundtrip":true,
         "approval_review": approval_review,
         "dismissed":hidden,
-        "surface_types":verified,
+        "surface_types":verified, "toast_over_child":true, "toast_dialog_stacking":true,
     }))
 }
 

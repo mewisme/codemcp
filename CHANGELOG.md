@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop Sonner notifications in OpenAI Workspace now render as passive native overlay toasts above ChatGPT WebView2 rather than being covered by the browser. Simple text notices, severity, optional actions and dismissals are mirrored from the existing Sonner store into the local compositor; the shell copy remains until the native renderer confirms visibility. Native toast hit regions accept clicks without stealing ChatGPT composer focus on arrival, and an incoming approval dialog correctly takes precedence over an already visible toast.
+
 - Desktop Approval prompts now wait for a verified, visible native React dialog before suppressing the full request review. Failed or stalled overlays automatically return to the trusted shell fallback, and pending requests remain discoverable while the runtime session binding is being restored (decision actions remain fenced). Native WebView2 placement now obeys the active Desktop route, so late visibility updates cannot put ChatGPT over Connections, Approvals, or other pages; authenticated browser sessions remain alive offscreen.
 
 - Desktop primary WebView2 now automatically reconciles its native bounds against the React workspace viewport after runtime synchronization, window resizing, or transient native layout drift. Position and size are applied atomically, corrected only when device-pixel geometry differs, and checked periodically without reloading ChatGPT; parked background agent surfaces remain offscreen.
