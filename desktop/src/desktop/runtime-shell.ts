@@ -32,6 +32,10 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
       try {
         const next = await client.targets()
         setSnapshot(next)
+        // Target discovery is complete even if attaching the selected runtime
+        // takes longer (especially when WSL development uses `go run`).
+        // Keep that wait in the separate "connecting" phase.
+        setDiscovering(false)
         const selectedId = next.active_target_id ?? next.selected?.target_id
         const selected = next.targets.find(
           (target) => target.target_id === selectedId
@@ -185,8 +189,8 @@ export function resolveDesktopShellPhase(
   discovering: boolean,
   switching: boolean
 ): DesktopShellPhase {
-  if (discovering) return "discovering"
   if (switching) return "connecting"
+  if (discovering) return "discovering"
   if (!snapshot) return "disconnected"
   if (
     snapshot.connection.phase === "degraded" ||

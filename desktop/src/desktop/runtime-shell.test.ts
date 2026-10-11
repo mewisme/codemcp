@@ -21,6 +21,7 @@ describe("Desktop runtime shell", () => {
     const connected = snapshot("connected")
 
     expect(resolveDesktopShellPhase(null, true, false)).toBe("discovering")
+    expect(resolveDesktopShellPhase(connected, true, true)).toBe("connecting")
     expect(resolveDesktopShellPhase(connected, false, true)).toBe("connecting")
     expect(resolveDesktopShellPhase(null, false, false)).toBe("disconnected")
     expect(resolveDesktopShellPhase(connected, false, false)).toBe("connected")
@@ -65,6 +66,24 @@ describe("Desktop runtime shell", () => {
 
     await waitFor(() => expect(result.current.phase).toBe("connected"))
     expect(fixture.activateCalls).toEqual(["target_aaaaaaaaaaaaaaaa"])
+  })
+
+  it("leaves discovering once target inventory is available while attachment is pending", async () => {
+    const fixture = clientFixture("disconnected")
+    let completeAttachment!: (value: RuntimeSwitchResult) => void
+    fixture.client.activateTarget = () => new Promise<RuntimeSwitchResult>((resolve) => {
+      completeAttachment = resolve
+    })
+    const { result } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+
+    await waitFor(() => expect(result.current.phase).toBe("connecting"))
+    expect(result.current.targets).toHaveLength(2)
+    expect(result.current.selectedTargetId).toBe("target_aaaaaaaaaaaaaaaa")
+
+    await act(async () => {
+      completeAttachment(switchResult(snapshot("connected")))
+    })
+    await waitFor(() => expect(result.current.phase).toBe("connected"))
   })
 
   it("rediscovers automatically when initial native target discovery fails", async () => {

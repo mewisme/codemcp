@@ -42,6 +42,9 @@ const START_READY_TIMEOUT: Duration = Duration::from_secs(20);
 const TARGET_RETRY_INTERVAL: Duration = Duration::from_millis(250);
 const STUCK_RECONNECT_ATTEMPTS: u32 = 12;
 const SESSION_RECOVERY_COOLDOWN: Duration = Duration::from_secs(60);
+// Share recent inventory reads across shell initialization and tray refresh.
+// The selected target is still inspected directly before every attachment.
+const DISCOVERY_CACHE_TTL: Duration = Duration::from_secs(15);
 
 struct PublishableConnectionObserver {
     local: ConnectionStateStore,
@@ -147,6 +150,7 @@ pub struct RuntimeTargetManager {
     host_engine: String,
     surface_host: Arc<DesktopSurfaceHost>,
     catalog: RwLock<HashMap<String, (RuntimeTargetLocator, RuntimeTarget)>>,
+    discovery: Mutex<Option<(Instant, Result<RuntimeDiscovery, String>)>>,
     active: Mutex<Option<ActiveRuntime>>,
     switch_lock: Mutex<()>,
     last_session_recovery: Mutex<Option<Instant>>,
@@ -327,6 +331,7 @@ impl RuntimeTargetManager {
             host_engine: platform.host_engine().to_owned(),
             surface_host,
             catalog: RwLock::new(HashMap::new()),
+            discovery: Mutex::new(None),
             active: Mutex::new(None),
             switch_lock: Mutex::new(()),
             last_session_recovery: Mutex::new(None),
@@ -336,12 +341,26 @@ impl RuntimeTargetManager {
     }
 
     pub async fn discover_targets(&self) -> Result<RuntimeTargetsSnapshot, String> {
-        let discovery = self
-            .launcher
-            .discover()
-            .await
-            .map_err(|error| error.to_string())?;
-        self.update_catalog(&discovery).await;
+        // Keep the lock across inspection to coalesce concurrent WSL `go run`
+        // callers. Cache errors briefly too, rather than immediately starting
+        // the same expensive failed command for every waiting consumer.
+        let discovery = {
+            let mut cached = self.discovery.lock().await;
+            if let Some(result) = cached
+                .as_ref()
+                .filter(|(at, _)| at.elapsed() < DISCOVERY_CACHE_TTL)
+                .map(|(_, result)| result.clone())
+            {
+                result
+            } else {
+                let result = self.launcher.discover().await.map_err(|e| e.to_string());
+                if let Ok(value) = &result {
+                    self.update_catalog(value).await;
+                }
+                *cached = Some((Instant::now(), result.clone()));
+                result
+            }
+        }?;
 
         let selected = self.preferences.selected();
         let selected_target_id = selected

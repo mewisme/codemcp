@@ -13,7 +13,8 @@ use crate::protocol::ConnectionPhase;
 use super::{state::NativeState, MAIN_WINDOW_LABEL};
 
 const TRAY_ID: &str = "codemcp-desktop";
-const TRAY_REFRESH_SECS: u64 = 20;
+// WSL dev discovery can invoke the Go compiler; avoid constant background scans.
+const TRAY_REFRESH_SECS: u64 = 60;
 
 pub struct TrayMenuState {
     runtime: MenuItem<tauri::Wry>,

@@ -1565,6 +1565,60 @@ describe("Desktop native OpenAI child binding", () => {
     )
   })
 
+  it("updates a running agent tab when its ChatGPT title arrives without remounting the surface", async () => {
+    let title: string | undefined
+    vi.mocked(readDesktopOpenAIState).mockImplementation(async () => ({
+      target_id: "target_title",
+      run_id: "run_title",
+      connection_generation: 1,
+      synchronized: true,
+      agents: [{ ...first, title }],
+      surfaces: [firstSurface],
+    }))
+    const user = userEvent.setup()
+    render(
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_title"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed={false}
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    const originalTab = await screen.findByRole("tab", { name: /abcdef/ })
+    const surface = screen.getByLabelText(`Managed agent ${first.id} surface`)
+    expect(originalTab.querySelector("span[title]")).toHaveAttribute(
+      "title",
+      first.id
+    )
+
+    title = "  Investigate native approval overlay layering  "
+    await user.click(
+      screen.getByRole("button", { name: "Refresh OpenAI workspace" })
+    )
+    const namedTab = await screen.findByRole("tab", {
+      name: /Investigate native approval overlay layering/,
+    })
+    expect(namedTab).toBe(originalTab)
+    expect(namedTab.querySelector("span[title]")).toHaveAttribute(
+      "title",
+      "Investigate native approval overlay layering"
+    )
+    expect(screen.getByLabelText(`Managed agent ${first.id} surface`)).toBe(
+      surface
+    )
+
+    title = "  "
+    await user.click(
+      screen.getByRole("button", { name: "Refresh OpenAI workspace" })
+    )
+    expect(await screen.findByRole("tab", { name: /abcdef/ })).toBe(originalTab)
+  })
+
   it("switches two real child WebSurfaces without creating or cancelling executions", async () => {
     const other: DesktopAgentSurface = {
       ...firstSurface,

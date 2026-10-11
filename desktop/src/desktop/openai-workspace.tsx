@@ -1527,13 +1527,16 @@ function TargetOpenAIWorkspace({
                             >
                               <TabsTrigger
                                 value={agent.id}
-                                className="max-w-48"
+                                className="max-w-48 min-w-0"
                                 onContextMenu={() => setSelected(agent.id)}
                                 onClick={() => setSelected(agent.id)}
                               >
                                 <Bot data-icon="inline-start" />
-                                <span className="truncate">
-                                  {agent.id.slice(-6)}
+                                <span
+                                  className="min-w-0 truncate"
+                                  title={agent.title?.trim() || agent.id}
+                                >
+                                  {agent.title?.trim() || agent.id.slice(-6)}
                                 </span>
                                 <span
                                   className={
