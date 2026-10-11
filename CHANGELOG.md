@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Desktop Settings now includes an About card with a hidden seven-tap Build number unlock for Desktop-only Developer options. The Developer tab stays hidden until unlocked, persists locally across launches, and can be turned off to hide it again without changing Go runtime configuration. Unlocking shows one confirmation toast, with no tap-count hints.
+
 ### Removed
 
 - **Upgrade guidance:** After upgrading from `v0.3.3` or a supported legacy configuration, the removed Browser Admin listener, HTTP API, bearer token and callback endpoint are no longer available. Current configuration automatically drops `http.admin.*` while retaining MCP HTTP authentication, workspace registrations and `tunnel.admin.*` settings. Use native Desktop, CLI/TUI or Telegram to operate CodeMCP; restart an upstream OAuth login and paste the full callback URL through a protected operator input rather than redirecting to the removed Admin endpoint. Providers must approve the exact redirect URI. See the operations and integrations guides for commands and privacy limitations.

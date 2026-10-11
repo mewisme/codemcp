@@ -125,6 +125,64 @@ describe("DesktopApp setup gate", () => {
     ).toBeInTheDocument()
   })
 
+  it("unlocks the hidden Desktop Developer tab only after seven Build number clicks", async () => {
+    const client = setupClient(true)
+    const setSetting = vi.spyOn(client, "setSetting")
+    const user = userEvent.setup()
+    const { unmount } = renderDesktop(client)
+
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    await user.click(screen.getByRole("tab", { name: "Desktop" }))
+    expect(
+      screen.queryByRole("tab", { name: "Developer" })
+    ).not.toBeInTheDocument()
+
+    const buildNumber = screen.getByRole("button", { name: "Build number" })
+    for (let click = 0; click < 6; click++) {
+      await user.click(buildNumber)
+      expect(
+        screen.queryByRole("tab", { name: "Developer" })
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByText("Developer mode unlocked")
+      ).not.toBeInTheDocument()
+    }
+
+    await user.click(buildNumber)
+    expect(
+      await screen.findByRole("tab", { name: "Developer" })
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText("Developer mode unlocked")
+    ).toBeInTheDocument()
+    expect(setSetting).not.toHaveBeenCalled()
+
+    unmount()
+    const remounted = renderDesktop(client)
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    expect(
+      await screen.findByRole("tab", { name: "Developer" })
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole("tab", { name: "Developer" }))
+    await user.click(
+      screen.getByRole("button", { name: "Turn off Developer Mode" })
+    )
+    expect(
+      screen.queryByRole("tab", { name: "Developer" })
+    ).not.toBeInTheDocument()
+    expect(setSetting).not.toHaveBeenCalled()
+
+    remounted.unmount()
+    renderDesktop(client)
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    expect(
+      screen.queryByRole("tab", { name: "Developer" })
+    ).not.toBeInTheDocument()
+  })
+
   it("renders the Desktop control center and routes between shell areas", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()
@@ -262,23 +320,21 @@ describe("DesktopApp setup gate", () => {
     const popover = document.querySelector('[data-slot="popover-content"]')
     expect(popover).toBeInTheDocument()
     expect(popover).toHaveClass("p-0", "gap-0")
-    expect(screen.getByRole("radiogroup", { name: "Desktop display mode" })).toHaveClass(
-      "grid",
-      "w-full",
-      "grid-cols-2"
+    expect(
+      screen.getByRole("radiogroup", { name: "Desktop display mode" })
+    ).toHaveClass("grid", "w-full", "grid-cols-2")
+    expect(
+      screen.getByRole("radiogroup", { name: "Desktop theme" })
+    ).toHaveClass("grid", "w-full", "grid-cols-3")
+    expect(
+      screen.getByRole("radio", { name: "Light theme" })
+    ).toHaveTextContent("Light")
+    expect(
+      screen.getByRole("radio", { name: "System theme" })
+    ).toHaveTextContent("System")
+    await user.click(
+      screen.getByRole("button", { name: "Appearance settings" })
     )
-    expect(screen.getByRole("radiogroup", { name: "Desktop theme" })).toHaveClass(
-      "grid",
-      "w-full",
-      "grid-cols-3"
-    )
-    expect(screen.getByRole("radio", { name: "Light theme" })).toHaveTextContent(
-      "Light"
-    )
-    expect(screen.getByRole("radio", { name: "System theme" })).toHaveTextContent(
-      "System"
-    )
-    await user.click(screen.getByRole("button", { name: "Appearance settings" }))
     expect(screen.getByRole("tab", { name: "Appearance" })).toBeInTheDocument()
   })
 

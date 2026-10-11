@@ -9,6 +9,7 @@ import {
   type CSSProperties,
 } from "react"
 import { cn } from "@/lib/utils"
+import { toast } from "sonner"
 import {
   Activity,
   ArrowUpRight,
@@ -89,6 +90,11 @@ import { DesktopConnectionsPage, DesktopHomePage } from "./home"
 import { DesktopRuntimeClient } from "./runtime-client"
 import { DesktopApprovalAttention } from "./approval-attention"
 import { DesktopLauncherSettings } from "./lifecycle/settings"
+import {
+  DesktopAboutSection,
+  DesktopDeveloperSettings,
+} from "./lifecycle/developer-options"
+import { useDesktopDeveloperMode } from "./lifecycle/developer-mode"
 import { DesktopNotificationSettings } from "./lifecycle/notification-settings"
 import { DesktopRuntimeToast } from "./runtime-toast"
 import { DesktopAppIcon } from "./app-icon"
@@ -215,7 +221,8 @@ const pageDescriptions: Record<DesktopRoutePath, string> = {
   "/settings": "Desktop preferences and runtime setup",
 }
 
-type SettingsSection = "appearance" | "desktop" | "notifications" | "setup"
+type SettingsSection =
+  "appearance" | "desktop" | "notifications" | "setup" | "developer"
 
 const settingsSections: Record<
   SettingsSection,
@@ -236,6 +243,10 @@ const settingsSections: Record<
   setup: {
     label: "Setup",
     description: "Runtime configuration and readiness",
+  },
+  developer: {
+    label: "Developer",
+    description: "Desktop-only developer options",
   },
 }
 
@@ -280,6 +291,12 @@ function DesktopControlCenterShell({
   const [presentationOpen, setPresentationOpen] = useState(false)
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection>("appearance")
+  const { enabled: developerModeEnabled, setEnabled: setDeveloperModeEnabled } =
+    useDesktopDeveloperMode()
+  const visibleSettingsSection =
+    !developerModeEnabled && settingsSection === "developer"
+      ? "desktop"
+      : settingsSection
   const { preferences } = useDesktopPresentation()
 
   const runtime = useDesktopRuntimeShell(setupClient)
@@ -353,7 +370,9 @@ function DesktopControlCenterShell({
     [activePath]
   )
   const settingsContext =
-    location.pathname === "/settings" ? settingsSections[settingsSection] : null
+    location.pathname === "/settings"
+      ? settingsSections[visibleSettingsSection]
+      : null
 
   const go = useCallback(
     (path: DesktopRoutePath) => {
@@ -728,8 +747,17 @@ function DesktopControlCenterShell({
                     element={
                       <DesktopSettingsPage
                         setupClient={setupClient}
-                        section={settingsSection}
+                        section={visibleSettingsSection}
                         onSectionChange={setSettingsSection}
+                        developerModeEnabled={developerModeEnabled}
+                        onDeveloperModeUnlock={() => {
+                          setDeveloperModeEnabled(true)
+                          toast.success("Developer mode unlocked")
+                        }}
+                        onDeveloperModeDisable={() => {
+                          setDeveloperModeEnabled(false)
+                          setSettingsSection("desktop")
+                        }}
                       />
                     }
                   />
@@ -773,10 +801,16 @@ function DesktopSettingsPage({
   setupClient,
   section,
   onSectionChange,
+  developerModeEnabled,
+  onDeveloperModeUnlock,
+  onDeveloperModeDisable,
 }: {
   setupClient: DesktopSetupClient
   section: SettingsSection
   onSectionChange: (section: SettingsSection) => void
+  developerModeEnabled: boolean
+  onDeveloperModeUnlock: () => void
+  onDeveloperModeDisable: () => void
 }) {
   return (
     <Tabs
@@ -793,12 +827,21 @@ function DesktopSettingsPage({
         <TabsTrigger value="desktop">Desktop</TabsTrigger>
         <TabsTrigger value="notifications">Notifications</TabsTrigger>
         <TabsTrigger value="setup">Setup</TabsTrigger>
+        {developerModeEnabled && (
+          <TabsTrigger value="developer">Developer</TabsTrigger>
+        )}
       </TabsList>
       <TabsContent value="appearance">
         <DesktopPresentationSettings />
       </TabsContent>
       <TabsContent value="desktop">
-        <DesktopLauncherSettings />
+        <div className="flex flex-col gap-4">
+          <DesktopLauncherSettings />
+          <DesktopAboutSection
+            developerModeEnabled={developerModeEnabled}
+            onUnlock={onDeveloperModeUnlock}
+          />
+        </div>
       </TabsContent>
       <TabsContent value="notifications">
         <DesktopNotificationSettings />
@@ -810,6 +853,11 @@ function DesktopSettingsPage({
       >
         <DesktopSetupDashboard client={setupClient} />
       </TabsContent>
+      {developerModeEnabled && (
+        <TabsContent value="developer">
+          <DesktopDeveloperSettings onDisable={onDeveloperModeDisable} />
+        </TabsContent>
+      )}
     </Tabs>
   )
 }
@@ -1010,15 +1058,27 @@ function DesktopThemeToggle() {
       aria-label="Desktop theme"
       className="grid w-full grid-cols-3"
     >
-      <ToggleGroupItem value="light" aria-label="Light theme" className="w-full min-w-0">
+      <ToggleGroupItem
+        value="light"
+        aria-label="Light theme"
+        className="w-full min-w-0"
+      >
         <Sun data-icon="inline-start" />
         Light
       </ToggleGroupItem>
-      <ToggleGroupItem value="dark" aria-label="Dark theme" className="w-full min-w-0">
+      <ToggleGroupItem
+        value="dark"
+        aria-label="Dark theme"
+        className="w-full min-w-0"
+      >
         <Moon data-icon="inline-start" />
         Dark
       </ToggleGroupItem>
-      <ToggleGroupItem value="system" aria-label="System theme" className="w-full min-w-0">
+      <ToggleGroupItem
+        value="system"
+        aria-label="System theme"
+        className="w-full min-w-0"
+      >
         <Laptop data-icon="inline-start" />
         System
       </ToggleGroupItem>
