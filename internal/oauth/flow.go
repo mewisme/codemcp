@@ -23,6 +23,10 @@ import (
 const (
 	defaultFlowTTL        = 10 * time.Minute
 	defaultFlowMaxPending = 128
+	// This is an unserved, loopback-only redirect for browser URL-copy flows.
+	// Providers requiring a pre-registered URI must use that exact URI instead.
+	DefaultManualRedirectURI = "http://127.0.0.1:37423/oauth/callback"
+	maxCallbackURLBytes      = 16 << 10
 )
 
 type FlowSession struct {
@@ -69,6 +73,17 @@ func NewFlowManager(store *Store) *FlowManager {
 }
 
 func (m *FlowManager) Begin(ctx context.Context, config LoginConfig, redirectBase, extraScope string) (FlowSession, error) {
+	return m.begin(ctx, config, redirectBase, extraScope, true)
+}
+
+// BeginManual registers an exact callback URI. Unlike the legacy HTTP callback
+// handler, it does not need to encode the random flow ID in the redirect path:
+// the operator supplies the independent session ID when completing the flow.
+func (m *FlowManager) BeginManual(ctx context.Context, config LoginConfig, redirectURI, extraScope string) (FlowSession, error) {
+	return m.begin(ctx, config, redirectURI, extraScope, false)
+}
+
+func (m *FlowManager) begin(ctx context.Context, config LoginConfig, redirectBase, extraScope string, appendSessionID bool) (FlowSession, error) {
 	ctx = m.store.traceContext(ctx)
 	config.ServerID = strings.TrimSpace(config.ServerID)
 	config.ServerURL = strings.TrimSpace(config.ServerURL)
@@ -116,9 +131,12 @@ func (m *FlowManager) Begin(ctx context.Context, config LoginConfig, redirectBas
 	if err != nil {
 		return fail("OAuth login session allocation failed", err)
 	}
-	redirectURL, err := flowRedirectURL(redirectBase, id)
-	if err != nil {
-		return fail("OAuth callback URL construction failed", err)
+	redirectURL := redirectBase
+	if appendSessionID {
+		redirectURL, err = flowRedirectURL(redirectBase, id)
+		if err != nil {
+			return fail("OAuth callback URL construction failed", err)
+		}
 	}
 	registration, err := m.store.resolveRegistration(ctx, config, discovery, redirectURL, scopes)
 	if err != nil {
@@ -147,6 +165,73 @@ func (m *FlowManager) Begin(ctx context.Context, config LoginConfig, redirectBas
 	reserved = false
 	span.EndMessage("OAuth login flow prepared", tracepkg.URL("authorization_endpoint", discovery.AuthServerMeta.AuthorizationEndpoint), tracepkg.URL("token_endpoint", discovery.AuthServerMeta.TokenEndpoint), tracepkg.String("registration", registration.Kind), tracepkg.String("token_auth_method", registration.TokenAuthMethod), tracepkg.Any("scopes", append([]string(nil), scopes...)), tracepkg.Int("scope_count", len(scopes)), tracepkg.String("callback_origin", redirectBase), tracepkg.Int64("flow_ttl_ms", m.ttl.Milliseconds()))
 	return FlowSession{ID: id, AuthorizationURL: authorizationURL, ExpiresAt: expiresAt}, nil
+}
+
+// CompleteURL validates the browser-supplied callback against the pending
+// session's registered URI, upstream and OAuth state before consuming it.
+// The URL is never fetched or used as the token exchange redirect_uri.
+func (m *FlowManager) CompleteURL(ctx context.Context, sessionID, serverID, serverURL, callbackURL string) (Credential, error) {
+	if m == nil {
+		return Credential{}, errors.New("OAuth flow manager is unavailable")
+	}
+	if sessionID == "" || serverID == "" || serverURL == "" {
+		return Credential{}, errors.New("OAuth session and upstream identity are required")
+	}
+	if len(callbackURL) == 0 || len(callbackURL) > maxCallbackURLBytes {
+		return Credential{}, errors.New("OAuth callback URL is missing or too large")
+	}
+	callback, err := url.Parse(strings.TrimSpace(callbackURL))
+	if err != nil || callback == nil || callback.Opaque != "" || callback.User != nil || callback.Fragment != "" || callback.RawFragment != "" || callback.Host == "" {
+		return Credential{}, errors.New("OAuth callback URL is invalid")
+	}
+	if err := validateRedirectURL(callback.Scheme + "://" + callback.Host + callback.EscapedPath()); err != nil {
+		return Credential{}, errors.New("OAuth callback URL is invalid")
+	}
+
+	m.mu.Lock()
+	m.cleanupLocked(m.clock()())
+	pending, ok := m.sessions[sessionID]
+	m.mu.Unlock()
+	if !ok {
+		return Credential{}, errors.New("OAuth login session not found or expired")
+	}
+	if pending.Config.ServerID != serverID || pending.Config.ServerURL != serverURL {
+		return Credential{}, errors.New("OAuth login session belongs to another upstream server")
+	}
+	expected, err := url.Parse(pending.RedirectURL)
+	if err != nil || callback.Scheme != expected.Scheme || !strings.EqualFold(callback.Host, expected.Host) ||
+		callback.EscapedPath() != expected.EscapedPath() || callback.ForceQuery || expected.RawQuery != "" {
+		return Credential{}, errors.New("OAuth callback URL does not match the registered redirect URI")
+	}
+	params, err := url.ParseQuery(callback.RawQuery)
+	if err != nil {
+		return Credential{}, errors.New("OAuth callback URL has invalid query parameters")
+	}
+	for _, key := range []string{"state", "code", "iss", "error", "error_description"} {
+		if len(params[key]) > 1 {
+			return Credential{}, errors.New("OAuth callback URL contains duplicate security parameters")
+		}
+	}
+	state, code, issuer := params.Get("state"), params.Get("code"), params.Get("iss")
+	oauthError, description := params.Get("error"), params.Get("error_description")
+	if state == "" || state != pending.State {
+		return Credential{}, errors.New("OAuth callback state is missing or mismatched")
+	}
+	if (oauthError == "" && code == "") || (oauthError != "" && code != "") || (oauthError == "" && description != "") {
+		return Credential{}, errors.New("OAuth callback must contain one authorization result")
+	}
+	if oauthError == "" {
+		if err := ValidateIssuerResponse(issuer, pending.Discovery.Issuer, pending.Discovery.AuthServerMeta.AuthorizationResponseIssParameterSupported); err != nil {
+			return Credential{}, errors.New("OAuth callback issuer is missing or mismatched")
+		}
+	}
+	credential, err := m.Complete(ctx, sessionID, state, code, issuer, oauthError, description)
+	if err != nil {
+		// Token-server errors and user-controlled OAuth error descriptions may
+		// contain authorization codes or other secrets. Never echo them.
+		return Credential{}, errors.New("OAuth authorization failed; start a new login session")
+	}
+	return credential, nil
 }
 
 func (m *FlowManager) Complete(ctx context.Context, id, state, code, issuer, oauthError, errorDescription string) (Credential, error) {
@@ -381,20 +466,31 @@ func ValidateRedirectOrigin(raw string) (string, error) {
 		return "", errors.New("redirect origin must not contain path, query, fragment, or user info")
 	}
 	if value.Scheme == "http" && !isLoopbackHost(value.Hostname()) {
-		return "", errors.New("HTTP OAuth callback origins must use a loopback host; use HTTPS for remote admin access")
+		return "", errors.New("HTTP OAuth callback origins must use a loopback host; use HTTPS for remote callbacks")
 	}
 	return value.Scheme + "://" + value.Host, nil
 }
 
 func validateRedirectURL(raw string) error {
 	value, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || value.Host == "" || (value.Scheme != "http" && value.Scheme != "https") {
+	if err != nil || value.Host == "" || (value.Scheme != "http" && value.Scheme != "https") ||
+		value.User != nil || value.Opaque != "" || value.RawQuery != "" || value.Fragment != "" || value.RawFragment != "" || value.ForceQuery {
 		return errors.New("OAuth redirect URL must be absolute HTTP or HTTPS")
 	}
 	if value.Scheme == "http" && !isLoopbackHost(value.Hostname()) {
 		return errors.New("HTTP OAuth redirect URLs must use a loopback host")
 	}
 	return nil
+}
+
+// ValidateRedirectURI is the public form used by operator login workflows.
+// A pre-registered OAuth client may require an exact HTTPS redirect URI.
+func ValidateRedirectURI(raw string) (string, error) {
+	value := strings.TrimSpace(raw)
+	if err := validateRedirectURL(value); err != nil {
+		return "", err
+	}
+	return value, nil
 }
 
 func isLoopbackHost(host string) bool {

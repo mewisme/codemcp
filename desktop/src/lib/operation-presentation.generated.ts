@@ -1304,6 +1304,15 @@ export const canonicalPresentationContract = {
       "confirmation": "none",
       "input": "form"
     },
+    "upstream.server.auth.complete": {
+      "operation": "upstream.server.auth.complete",
+      "title": "Complete Upstream Server Auth",
+      "subject": "Upstream Server Auth",
+      "category": "change",
+      "danger": "caution",
+      "confirmation": "none",
+      "input": "form"
+    },
     "upstream.server.auth.login": {
       "operation": "upstream.server.auth.login",
       "title": "Login Upstream Server Auth",

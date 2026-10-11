@@ -17,6 +17,10 @@ var remoteBootstrapOperationIDs = idSet(
 	ConfigImport,
 	ConfigMigrate,
 	ConfigMigrateSecrets,
+	// OAuth callback data must enter through a protected client input path.
+	// Browser Admin has its separate protocol callback; Telegram acquires a
+	// protected, owner-bound input path before this operator action goes live.
+	UpstreamAuthComplete,
 )
 
 var remoteHostLocalOperationIDs = idSet(
@@ -44,6 +48,9 @@ var remoteHostLocalOperationIDs = idSet(
 )
 
 var tuiHostLocalOperationIDs = idSet(
+	// Protected browser callback entry uses a host terminal in the CLI until
+	// the TUI acquires its own secure input flow in Phase 3.
+	UpstreamAuthComplete,
 	IntegrationBrowserStatus,
 	IntegrationBrowserDoctor,
 	IntegrationChatGPTWebStatus,

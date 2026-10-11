@@ -304,6 +304,7 @@ up | operation:runtime.up
 upgrade check | operation:update.check
 upgrade | operation:update.apply
 upstream server add | operation:upstream.server.add
+upstream server auth complete | operation:upstream.server.auth.complete
 upstream server auth login | operation:upstream.server.auth.login
 upstream server auth logout | operation:upstream.server.auth.logout
 upstream server auth status | operation:upstream.server.auth.status

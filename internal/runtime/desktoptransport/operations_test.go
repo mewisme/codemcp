@@ -127,6 +127,39 @@ type fakeOperationDispatcher struct {
 	started chan struct{}
 }
 
+func TestDesktopOAuthCallbackUsesAuthenticatedOperatorOperationNotProtocolRoute(t *testing.T) {
+	dispatcher := &fakeOperationDispatcher{bound: map[capability.ID]bool{
+		capability.UpstreamAuthComplete: true, capability.OAuthCallbackComplete: true,
+	}}
+	input, err := json.Marshal(map[string]string{
+		"id": "alpha", "session_id": "session-alpha", "callback_url": "https://callback.example/path?code=PRIVATE_CODE",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(InvokePayload{Input: input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dispatchDesktopOperation(t.Context(), dispatcher, string(capability.OAuthCallbackComplete), wire); application.ErrorCodeOf(err) != application.ErrorUnsupported {
+		t.Fatalf("protocol callback bypassed operator authorization: %v", err)
+	}
+	if dispatcher.callCount() != 0 {
+		t.Fatal("rejected protocol callback reached Go dispatcher")
+	}
+	result, err := dispatchDesktopOperation(t.Context(), dispatcher, string(capability.UpstreamAuthComplete), wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, ok := result.(map[string]any)
+	if !ok || value["operation"] != string(capability.UpstreamAuthComplete) {
+		t.Fatalf("unexpected completion dispatch result: %#v", result)
+	}
+	if dispatcher.callCount() != 1 || dispatcher.ifaces[0] != application.OperationInterfaceDesktop || dispatcher.calls[0].Operation != capability.UpstreamAuthComplete {
+		t.Fatal("operator action did not use authenticated Desktop operation transport")
+	}
+}
+
 func (dispatcher *fakeOperationDispatcher) Bound(id capability.ID) bool {
 	dispatcher.mu.Lock()
 	defer dispatcher.mu.Unlock()

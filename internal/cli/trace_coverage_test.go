@@ -129,6 +129,7 @@ func commandTraceContracts() map[string]commandTraceContract {
 	add(commandTraceInstrumented, []string{"upstream.status.list.completed"}, "upstream server status")
 	add(commandTraceInstrumented, []string{"upstream.tools.discover.completed", "upstream.tools.list.completed"}, "upstream server tools")
 	add(commandTraceInstrumented, []string{"oauth.login.completed"}, "upstream server auth login")
+	add(commandTraceTrivial, nil, "upstream server auth complete")
 	add(commandTraceInstrumented, []string{"oauth.store.delete.completed"}, "upstream server auth logout")
 	add(commandTraceInstrumented, []string{"oauth.store.status.completed"}, "upstream server auth status")
 	add(commandTraceInstrumented, []string{"request.list.completed"}, "request list")

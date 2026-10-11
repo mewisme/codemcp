@@ -92,6 +92,7 @@ const (
 	UpstreamServerStatus       ID = "upstream.server.status"
 	UpstreamServerTools        ID = "upstream.server.tools"
 	UpstreamAuthLogin          ID = "upstream.server.auth.login"
+	UpstreamAuthComplete       ID = "upstream.server.auth.complete"
 	UpstreamAuthStatus         ID = "upstream.server.auth.status"
 	UpstreamAuthLogout         ID = "upstream.server.auth.logout"
 	TunnelStatus               ID = "tunnel.status"
@@ -303,6 +304,7 @@ func buildSpecs() []Spec {
 		operatorQueryOpenWorld(UpstreamServerStatus, "upstream server status"),
 		operatorQueryOpenWorld(UpstreamServerTools, "upstream server tools"),
 		operatorSensitive(UpstreamAuthLogin, "upstream server auth login", true),
+		operatorSensitive(UpstreamAuthComplete, "upstream server auth complete", true),
 		operatorQuery(UpstreamAuthStatus, "upstream server auth status"),
 		operatorSensitive(UpstreamAuthLogout, "upstream server auth logout", true),
 		operatorQuery(TunnelStatus, "tunnel status"),

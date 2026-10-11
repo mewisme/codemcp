@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.mewis.me/codemcp/internal/application"
+	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/logger"
 	mcpoauth "go.mewis.me/codemcp/internal/oauth"
@@ -17,7 +18,101 @@ import (
 
 func upstreamServerAuthCommand() *cobra.Command {
 	command := &cobra.Command{Use: "auth", Short: "Manage OAuth authorization for an Upstream server"}
-	command.AddCommand(upstreamServerAuthLoginCommand(), upstreamServerAuthStatusCommand(), upstreamServerAuthLogoutCommand())
+	command.AddCommand(upstreamServerAuthLoginCommand(), upstreamServerAuthCompleteCommand(), upstreamServerAuthStatusCommand(), upstreamServerAuthLogoutCommand())
+	return command
+}
+
+// Completion runs in the same process as BeginManual: pending OAuth sessions
+// are intentionally kept only in Go memory and never persisted across runs.
+func upstreamServerAuthCompleteCommand() *cobra.Command {
+	var redirectURI, issuer, clientID, clientSecretEnv, clientMetadataURL, extraScope string
+	var noOpen bool
+	var timeout time.Duration
+	command := &cobra.Command{
+		Use:               "complete <id>",
+		Short:             "Authorize an Upstream using a pasted OAuth callback URL",
+		Long:              "Start OAuth and enter the complete browser callback URL through protected input. Do not provide authorization codes as command arguments. For pre-registered clients, --redirect-uri must match the provider's registered URI. An unserved loopback redirect may display a browser connection error; copy the address-bar URL if supported.",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeUpstreamID,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			manager, err := loadUpstreamManagerForCommand(cmd)
+			if err != nil {
+				return err
+			}
+			server, ok := manager.Get(args[0])
+			if !ok {
+				return &upstreamServerNotFoundError{ServerID: args[0]}
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
+			defer cancel()
+			store := oauthStoreForCommand(cmd)
+			flows := mcpoauth.NewFlowManager(store)
+			services := application.RemoteOperatorServices{OAuth: store, OAuthFlows: flows, Upstream: manager.service.Manager()}
+			dispatcher := application.NewDispatcher()
+			if err := application.BindRemoteOperatorOperations(dispatcher, services); err != nil {
+				return err
+			}
+			ctx = application.WithOperationInterface(ctx, application.OperationInterfaceCLI)
+			started, err := dispatcher.Dispatch(ctx, application.DispatchRequest{
+				Operation: capability.UpstreamAuthLogin,
+				Input: application.UpstreamOAuthInput{
+					ID: server.ID, RedirectURI: redirectURI, Issuer: issuer, ClientID: clientID,
+					ClientSecretEnvVar: clientSecretEnv, ClientMetadataURL: clientMetadataURL, Scope: extraScope,
+				},
+			})
+			if err != nil {
+				return err
+			}
+			session, ok := started.Value.(mcpoauth.FlowSession)
+			if !ok {
+				return fmt.Errorf("OAuth login returned an invalid session")
+			}
+			defer flows.Cancel(session.ID)
+			commandProgressSession(cmd).Append(func(p *presentation.Presenter) {
+				p.ChildStatus(presentation.StatusInfo, "Authorization required")
+				p.Fields(presentation.Field{Label: "url", Value: session.AuthorizationURL})
+			})
+			if !noOpen {
+				if err := application.OpenBrowser(session.AuthorizationURL); err != nil {
+					commandProgressSession(cmd).Append(func(p *presentation.Presenter) {
+						p.ChildStatus(presentation.StatusWarning, "Could not open browser; use the URL above")
+					})
+				}
+			}
+			callbackURL, err := readProtectedInput(cmd, protectedInputOptions{
+				Label: "Callback URL", MaxBytes: maxProtectedInputBytes,
+			})
+			defer zeroProtectedString(&callbackURL)
+			if err != nil {
+				return err
+			}
+			completed, err := dispatcher.Dispatch(ctx, application.DispatchRequest{
+				Operation: capability.UpstreamAuthComplete,
+				Input: application.UpstreamOAuthCompleteInput{
+					ID: server.ID, SessionID: session.ID, CallbackURL: callbackURL,
+				},
+			})
+			if err != nil {
+				return err
+			}
+			status, ok := completed.Value.(mcpoauth.Status)
+			if !ok || !status.Configured {
+				return fmt.Errorf("OAuth completion returned no credential status")
+			}
+			renderEntityMutationSuccess(cmd, "Authorization stored", server.ID,
+				presentation.Field{Label: "issuer", Value: status.Issuer},
+				presentation.Field{Label: "registration", Value: status.Registration})
+			return nil
+		},
+	}
+	command.Flags().StringVar(&redirectURI, "redirect-uri", "", "exact provider-approved HTTP(S) callback URI (default: unserved loopback URL)")
+	command.Flags().StringVar(&issuer, "issuer", "", "authorization server issuer")
+	command.Flags().StringVar(&clientID, "client-id", "", "pre-registered OAuth client ID")
+	command.Flags().StringVar(&clientSecretEnv, "client-secret-env", "", "environment variable containing the OAuth client secret")
+	command.Flags().StringVar(&clientMetadataURL, "client-metadata-url", "", "Client ID Metadata Document URL")
+	command.Flags().StringVar(&extraScope, "scope", "", "additional OAuth scopes")
+	command.Flags().BoolVar(&noOpen, "no-open", false, "print the authorization URL without opening a browser")
+	command.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "OAuth login timeout")
 	return command
 }
 

@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Upstream MCP OAuth now supports Go-owned, operator-authorized completion using a full browser callback URL, without requiring the Admin HTTP callback listener. The new `upstream.server.auth.complete` operation validates the registered redirect URI, pending session/upstream, OAuth state and issuer before one-time PKCE token exchange and returns credential status without exposing secrets. Operators can use `cm upstream server auth complete <id>` to start and finish a manual flow in one process with masked/protected callback input; `--redirect-uri` supports provider-approved pre-registered callbacks while the default uses an unserved loopback URI. The existing CLI/TUI automatic loopback OAuth login remains available.
+
 - Desktop primary ChatGPT composer now offers inline slash Prompt prefix autocomplete (`/c`) and expands an exact `/name` on Space to Go-rendered text without sending a chat message or creating a managed agent. The old Prompt dialog is removed; users select global/workspace scope in the header, with built-in directives and Skills taking precedence.
 
 - Desktop Settings now includes launcher-local controls for native OS notifications: a master switch, independent approval/completion/background-job event switches, and optional suppression while Desktop is focused. Disabling Desktop toasts does not affect approval dialogs or the backend's Shell and Telegram notification channels. A Windows-specific NSIS bundle uses the CodeMCP Desktop application identity and icons for installed native notifications; regular Tauri development builds continue to use Windows PowerShell branding.

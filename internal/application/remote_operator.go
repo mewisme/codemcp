@@ -74,11 +74,20 @@ type ManagedTunnelDeleteInput struct {
 type UpstreamOAuthInput struct {
 	ID                 string `json:"id"`
 	RedirectOrigin     string `json:"redirect_origin,omitempty"`
+	RedirectURI        string `json:"redirect_uri,omitempty"`
 	Issuer             string `json:"issuer,omitempty"`
 	ClientID           string `json:"client_id,omitempty"`
 	ClientSecretEnvVar string `json:"client_secret_env_var,omitempty"`
 	ClientMetadataURL  string `json:"client_metadata_url,omitempty"`
 	Scope              string `json:"scope,omitempty"`
+}
+
+// CallbackURL is transient authorization material and must never be returned
+// from the operation or included in logs, errors, or persisted UI state.
+type UpstreamOAuthCompleteInput struct {
+	ID          string `json:"id"`
+	SessionID   string `json:"session_id"`
+	CallbackURL string `json:"callback_url"`
 }
 
 type RemoteOperatorServices struct {
@@ -248,6 +257,9 @@ func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperato
 		{capability.UpstreamAuthLogin, typedOperation[UpstreamOAuthInput](capability.UpstreamAuthLogin, func(ctx context.Context, input UpstreamOAuthInput) (any, error) {
 			return beginUpstreamOAuth(ctx, services, input)
 		})},
+		{capability.UpstreamAuthComplete, typedOperation[UpstreamOAuthCompleteInput](capability.UpstreamAuthComplete, func(ctx context.Context, input UpstreamOAuthCompleteInput) (any, error) {
+			return completeUpstreamOAuth(ctx, services, input)
+		})},
 		{capability.UpstreamAuthLogout, typedOperation[UpstreamOAuthInput](capability.UpstreamAuthLogout, func(_ context.Context, input UpstreamOAuthInput) (any, error) {
 			id := strings.TrimSpace(input.ID)
 			if services.OAuth == nil {
@@ -293,14 +305,58 @@ func beginUpstreamOAuth(ctx context.Context, services RemoteOperatorServices, in
 			return mcpoauth.FlowSession{}, errors.New("server uses static Authorization; remove it before managed OAuth login")
 		}
 	}
-	origin, err := mcpoauth.ValidateRedirectOrigin(input.RedirectOrigin)
-	if err != nil {
-		return mcpoauth.FlowSession{}, err
+	if strings.TrimSpace(input.RedirectOrigin) != "" && strings.TrimSpace(input.RedirectURI) != "" {
+		return mcpoauth.FlowSession{}, errors.New("specify either redirect_uri or redirect_origin")
 	}
 	flowCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return services.OAuthFlows.Begin(flowCtx, mcpoauth.LoginConfig{
+	login := mcpoauth.LoginConfig{
 		ServerID: id, ServerURL: server.URL, Scope: server.Auth.Scope, Issuer: input.Issuer,
 		ClientID: input.ClientID, ClientSecretEnvVar: input.ClientSecretEnvVar, ClientMetadataURL: input.ClientMetadataURL,
-	}, strings.TrimRight(origin, "/")+"/oauth/callback", input.Scope)
+	}
+	if strings.TrimSpace(input.RedirectOrigin) != "" {
+		// Keep the legacy Admin callback session suffix until every existing
+		// Admin/Telegram consumer has migrated in Phase 3. Manual callbacks
+		// register an exact URI instead, without a path suffix.
+		origin, err := mcpoauth.ValidateRedirectOrigin(input.RedirectOrigin)
+		if err != nil {
+			return mcpoauth.FlowSession{}, err
+		}
+		return services.OAuthFlows.Begin(flowCtx, login, strings.TrimRight(origin, "/")+"/oauth/callback", input.Scope)
+	}
+	redirectURI := mcpoauth.DefaultManualRedirectURI
+	if strings.TrimSpace(input.RedirectURI) != "" {
+		redirectURI = input.RedirectURI
+	}
+	redirectURI, err := mcpoauth.ValidateRedirectURI(redirectURI)
+	if err != nil {
+		return mcpoauth.FlowSession{}, err
+	}
+	return services.OAuthFlows.BeginManual(flowCtx, login, redirectURI, input.Scope)
+}
+
+func completeUpstreamOAuth(ctx context.Context, services RemoteOperatorServices, input UpstreamOAuthCompleteInput) (mcpoauth.Status, error) {
+	const op = capability.UpstreamAuthComplete
+	if services.OAuth == nil || services.OAuthFlows == nil || services.Upstream == nil {
+		return mcpoauth.Status{}, operationError(op, ErrorUnavailable, errors.New("upstream OAuth flow is unavailable"))
+	}
+	if input.ID == "" || input.SessionID == "" || input.CallbackURL == "" {
+		return mcpoauth.Status{}, operationError(op, ErrorInvalidArgument, errors.New("id, session_id and callback_url are required"))
+	}
+	server, ok := services.Upstream.Get(input.ID)
+	if !ok || server.Transport != "http" || server.Auth.Type == "none" {
+		return mcpoauth.Status{}, operationError(op, ErrorNotFound, errors.New("eligible upstream server was not found"))
+	}
+	credential, err := services.OAuthFlows.CompleteURL(ctx, input.SessionID, input.ID, server.URL, input.CallbackURL)
+	if err != nil {
+		// CompleteURL reports only safe, non-secret-bearing failures.
+		return mcpoauth.Status{}, operationError(op, ErrorInvalidArgument, err)
+	}
+	if credential.ServerID != input.ID {
+		return mcpoauth.Status{}, operationError(op, ErrorConflict, errors.New("OAuth upstream identity changed"))
+	}
+	if services.Upstream != nil {
+		_ = services.Upstream.Disconnect(input.ID)
+	}
+	return services.OAuth.Status(input.ID)
 }

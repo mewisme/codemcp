@@ -91,7 +91,7 @@ func buildMutationOwners() map[ID]MutationOwner {
 	)
 	add(MutationOwnerApplicationUpstream,
 		UpstreamServerAdd, UpstreamServerConfigure, UpstreamServerRemove, UpstreamServerEnable, UpstreamServerDisable,
-		UpstreamAuthLogin, UpstreamAuthLogout, UpstreamCall,
+		UpstreamAuthLogin, UpstreamAuthComplete, UpstreamAuthLogout, UpstreamCall,
 	)
 	add(MutationOwnerApplicationTunnel,
 		TunnelSync, TunnelConfigure, TunnelAdminKeySet, TunnelAdminKeyVerify, TunnelAdminKeyRemove,
