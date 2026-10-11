@@ -22,7 +22,6 @@
   },
   "include": [
     "vite.config.ts",
-    "vite.admin-web.config.ts",
     "vite.mini-app.config.ts",
     "vite.shared.ts",
     "vitest.config.ts",

@@ -173,7 +173,6 @@ function ConnectionsSummary({
     ? [
         ["Desktop runtime", phase === "connected"],
         ["MCP HTTP", status.mcp_http_enabled],
-        ["Admin", status.admin_enabled],
         ["Tunnel", status.tunnel_enabled && status.tunnel_ready],
         ["Telegram", status.telegram_enabled && status.telegram_healthy],
       ]

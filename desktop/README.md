@@ -1,17 +1,12 @@
-# Desktop frontend package (`desktop/`)
+# Desktop and Telegram Mini App frontends (`desktop/`)
 
-Shared React frontend package for CodeMCP Desktop, Browser Admin, and Telegram Mini App. The three products share React, TypeScript, Tailwind CSS, shadcn/Base UI/Radix primitives, tests, and selected domain presentation code while keeping separate entrypoints, transports, shells, and build artifacts.
-
-The default Vite target is CodeMCP Desktop. Browser Admin and Telegram Mini App are explicit secondary targets so Go builds can produce only the embedded web assets they require without Rust or Tauri.
+Shared React, TypeScript, Tailwind CSS, and shadcn components for the native CodeMCP Desktop client and Telegram Mini App. Browser Admin is retired; Go embeds only the Mini App. Native Desktop and Mini App use distinct entrypoints, transports, and artifacts.
 
 ## Requirements
 
-Frontend-only workflows require:
-
-- Node.js 24+
-- pnpm 11+
-
-Native Desktop development additionally requires Rust 1.90+ and the Tauri v2 platform prerequisites. Windows uses the installed WebView2 runtime; Linux requires WebKitGTK 4.1 development libraries; macOS requires Xcode command-line tools. Go build/test/run flows do not require Rust or Tauri.
+- Node.js 24+ and pnpm 11+ for frontend workflows.
+- Native Desktop development requires Rust 1.90+ and Tauri v2 platform prerequisites. Windows uses WebView2, Linux requires WebKitGTK 4.1 development libraries, and macOS requires Xcode command-line tools.
+- Go build/test/run flows do not require Rust or Tauri.
 
 ## Install and checks
 
@@ -20,46 +15,40 @@ pnpm --dir desktop install --frozen-lockfile
 pnpm --dir desktop test
 pnpm --dir desktop lint
 pnpm --dir desktop typecheck
+pnpm --dir desktop test:e2e
 ```
+
+Playwright checks Telegram Mini App in mobile and desktop viewports.
 
 ## Development targets
 
 ```bash
 pnpm --dir desktop dev
 pnpm --dir desktop dev:desktop
-pnpm --dir desktop dev:admin
 pnpm --dir desktop dev:mini-app
 ```
 
-`dev` and `dev:desktop` use the Desktop Vite target. Admin and Mini App development always select their explicit configs.
+The default Vite target is Desktop. Mini App uses its explicit Vite config.
 
 ## Build targets
 
 ```bash
 pnpm --dir desktop build
 pnpm --dir desktop build:desktop
-pnpm --dir desktop build:admin
 pnpm --dir desktop build:mini-app
 pnpm --dir desktop build:embedded
 ```
 
 Artifact ownership:
 
-- `build` / `build:desktop` → `desktop/dist/`, launcher-private Desktop web assets.
-- `build:admin` → `internal/interface/web/dist/`, embedded by the Go Browser Admin.
-- `build:mini-app` → `internal/telegram/mini-app-dist/`, embedded by the Go Telegram adapter.
-- `build:embedded` → Admin + Mini App only. Canonical Go build/test/run/up/restart/serve flows use this target and do not require Rust/Tauri.
-
-The Desktop artifact is never copied into a Go embed directory.
-
-## Entry and config ownership
-
-- `vite.config.ts` — default Desktop target rooted at `src/desktop/`.
-- `vite.admin-web.config.ts` — Browser Admin target using `index.html`.
+- `build` / `build:desktop` → `desktop/dist/`, launcher-private Tauri web assets.
+- `build:mini-app` / `build:embedded` → `internal/telegram/mini-app-dist/`, Go-embedded Telegram Mini App assets. `build:embedded` is the Go/release frontend prerequisite and never builds Desktop or Admin Web.
+- `vite.config.ts` — native Desktop target rooted at `src/desktop/`.
 - `vite.mini-app.config.ts` — Telegram Mini App target using `mini-app.html`.
 - `vite.shared.ts` — shared React/Tailwind/alias configuration.
+- `src/lib/api-types.ts` — transport-neutral frontend DTOs for Desktop and Mini App.
 
-The existing Admin source remains under `src/` until shared transport/view extraction is performed. The Mini App remains under `src/mini-app/`.
+The Desktop artifact is never copied into a Go embed directory.
 
 ## Native Desktop shell
 

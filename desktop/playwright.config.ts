@@ -1,6 +1,5 @@
 import { defineConfig } from "@playwright/test"
 
-const adminURL = "http://127.0.0.1:4473"
 const miniAppURL = "http://127.0.0.1:4474/mini-app.html"
 
 export default defineConfig({
@@ -22,13 +21,6 @@ export default defineConfig({
   webServer: [
     {
       command:
-        "./node_modules/.bin/vite --force --config vite.admin-web.config.ts --host 127.0.0.1 --port 4473 --strictPort",
-      url: adminURL,
-      reuseExistingServer: !process.env.CI,
-      timeout: 60_000,
-    },
-    {
-      command:
         "./node_modules/.bin/vite --force --config vite.mini-app.config.ts --host 127.0.0.1 --port 4474 --strictPort",
       url: miniAppURL,
       reuseExistingServer: !process.env.CI,
@@ -36,26 +28,6 @@ export default defineConfig({
     },
   ],
   projects: [
-    {
-      name: "admin-desktop",
-      testMatch: /admin\.spec\.ts/,
-      use: { baseURL: adminURL, viewport: { width: 1440, height: 900 } },
-    },
-    {
-      name: "admin-tablet",
-      testMatch: /admin\.spec\.ts/,
-      use: { baseURL: adminURL, viewport: { width: 820, height: 1180 } },
-    },
-    {
-      name: "admin-mobile",
-      testMatch: /admin\.spec\.ts/,
-      use: {
-        baseURL: adminURL,
-        viewport: { width: 375, height: 844 },
-        isMobile: true,
-        hasTouch: true,
-      },
-    },
     {
       name: "mini-mobile",
       testMatch: /mini-app\.spec\.ts/,

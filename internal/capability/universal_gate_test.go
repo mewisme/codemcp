@@ -233,8 +233,11 @@ func TestUniversalSurfaceAdapterGuardsRemainPresent(t *testing.T) {
 			"TestValidateRejectsGenericHiddenDispatchAsReachability",
 			"TestValidateRequiresCanonicalOwnerAndConfirmationConsumption",
 		},
-		"desktop/src/lib/product-reachability.test.ts": {
-			"classifies every live canonical API binding under a concrete product route and component",
+		"internal/telegram/mini_app_frontend_retirement_test.go": {
+			"TestEmbeddedFrontendBuildHasNoBrowserAdminEntrypoint",
+		},
+		"internal/telegram/mini_app_frontend_transport_test.go": {
+			"TestSurvivingDesktopAndMiniAppDoNotImportAdminBrowserModules",
 		},
 	}
 	paths := make([]string, 0, len(guards))

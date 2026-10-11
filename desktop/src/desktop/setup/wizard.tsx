@@ -324,7 +324,7 @@ export function DesktopSetupWizard({
               <ReviewCard
                 icon={Network}
                 title="Client connections"
-                description="Browser Admin, Telegram Mini App, MCP clients, and Desktop remain separate surfaces. You can connect additional clients after first run without changing required runtime readiness."
+                description="Telegram Mini App, CLI/TUI, MCP clients, and native Desktop remain separate surfaces. You can connect additional clients after first run without changing required runtime readiness."
                 skipped={isPresentationSkipped(setup.onboarding, "clients")}
               />
             ) : null}

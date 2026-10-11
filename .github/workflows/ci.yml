@@ -161,8 +161,7 @@ jobs:
       - name: Prepare frontend fixture
         if: needs.changes.outputs.full == 'true'
         run: |
-          mkdir -p internal/interface/web/dist internal/telegram/mini-app-dist/assets
-          printf '<!doctype html><html><body>CI</body></html>\n' > internal/interface/web/dist/index.html
+          mkdir -p internal/telegram/mini-app-dist/assets
           printf '<!doctype html><html><head><script src="https://telegram.org/js/telegram-web-app.js?56"></script></head><body><div data-codemcp-mini-app-root>Loading CodeMCP Mini App</div><script type="module" src="/assets/mini-app.js"></script></body></html>\n' > internal/telegram/mini-app-dist/mini-app.html
           printf 'document.querySelector("[data-codemcp-mini-app-root]");\n' > internal/telegram/mini-app-dist/assets/mini-app.js
 
@@ -247,8 +246,7 @@ jobs:
       - name: Prepare frontend fixture
         if: needs.changes.outputs.full == 'true'
         run: |
-          mkdir -p internal/interface/web/dist internal/telegram/mini-app-dist/assets
-          printf '<!doctype html><html><body>CI</body></html>\n' > internal/interface/web/dist/index.html
+          mkdir -p internal/telegram/mini-app-dist/assets
           printf '<!doctype html><html><head><script src="https://telegram.org/js/telegram-web-app.js?56"></script></head><body><div data-codemcp-mini-app-root>Loading CodeMCP Mini App</div><script type="module" src="/assets/mini-app.js"></script></body></html>\n' > internal/telegram/mini-app-dist/mini-app.html
           printf 'document.querySelector("[data-codemcp-mini-app-root]");\n' > internal/telegram/mini-app-dist/assets/mini-app.js
 
@@ -315,8 +313,7 @@ jobs:
         if: needs.changes.outputs.full == 'true'
         shell: bash
         run: |
-          mkdir -p internal/interface/web/dist internal/telegram/mini-app-dist/assets
-          printf '<!doctype html><html><body>CI</body></html>\n' > internal/interface/web/dist/index.html
+          mkdir -p internal/telegram/mini-app-dist/assets
           printf '<!doctype html><html><head><script src="https://telegram.org/js/telegram-web-app.js?56"></script></head><body><div data-codemcp-mini-app-root>Loading CodeMCP Mini App</div><script type="module" src="/assets/mini-app.js"></script></body></html>\n' > internal/telegram/mini-app-dist/mini-app.html
           printf 'document.querySelector("[data-codemcp-mini-app-root]");\n' > internal/telegram/mini-app-dist/assets/mini-app.js
 
@@ -413,8 +410,7 @@ jobs:
       - name: Prepare frontend fixture
         if: needs.changes.outputs.full == 'true'
         run: |
-          mkdir -p internal/interface/web/dist internal/telegram/mini-app-dist/assets
-          printf '<!doctype html><html><body>CI</body></html>\n' > internal/interface/web/dist/index.html
+          mkdir -p internal/telegram/mini-app-dist/assets
           printf '<!doctype html><html><head><script src="https://telegram.org/js/telegram-web-app.js?56"></script></head><body><div data-codemcp-mini-app-root>Loading CodeMCP Mini App</div><script type="module" src="/assets/mini-app.js"></script></body></html>\n' > internal/telegram/mini-app-dist/mini-app.html
           printf 'document.querySelector("[data-codemcp-mini-app-root]");\n' > internal/telegram/mini-app-dist/assets/mini-app.js
 

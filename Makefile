@@ -59,7 +59,7 @@ help:
 		'                  tools execution process workspace skills prompt upstream mcp tunnel' \
 		'                  http permissions shell notification telemetry telegram integration' \
 		'                  status health network activity doctor agent completion version' \
-		'  frontend-dev   Run the Browser Admin Vite development server'
+		'  frontend-dev   Run the Telegram Mini App Vite development server'
 
 bootstrap:
 	$(PNPM) --dir desktop install --frozen-lockfile
@@ -111,7 +111,7 @@ security-baseline:
 	$(NODE) scripts/ci/security/gosec-baseline.mjs --update
 
 frontend-dev:
-	$(PNPM) --dir desktop dev:admin
+	$(PNPM) --dir desktop dev:mini-app
 
 endif
 

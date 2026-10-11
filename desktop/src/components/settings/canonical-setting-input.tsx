@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
-import type { SettingFieldSpec } from "@/lib/api"
+import type { SettingFieldSpec } from "@/lib/api-types"
 
 export function CanonicalSettingInput({
   spec,

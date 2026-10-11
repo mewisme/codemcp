@@ -217,6 +217,7 @@ describe("Desktop Home command dashboard", () => {
     expect(within(home).getByText("Current work")).toBeInTheDocument()
     expect(within(home).getByText("Recent activity")).toBeInTheDocument()
     expect(within(home).getByText("Project access")).toBeInTheDocument()
+    expect(within(home).queryByText("Admin")).not.toBeInTheDocument()
     expect(within(home).getByText("workspace-b")).toBeInTheDocument()
     expect(within(home).getByText("project_context")).toBeInTheDocument()
     expect(within(home).queryByText("Running work")).not.toBeInTheDocument()

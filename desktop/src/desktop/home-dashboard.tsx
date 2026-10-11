@@ -112,11 +112,6 @@ function ServiceFootnote({
           ready: status.mcp_http_enabled,
         },
         {
-          name: "Admin",
-          enabled: status.admin_enabled,
-          ready: status.admin_enabled,
-        },
-        {
           name: "Tunnel",
           enabled: status.tunnel_enabled,
           ready: status.tunnel_ready,

@@ -4,7 +4,6 @@ import {
   DesktopRuntimeClient,
   type DesktopRuntimeInvoke,
 } from "@/desktop/runtime-client"
-import { AdminHTTPClient } from "@/lib/admin-http-client"
 import type { SettingResult } from "@/lib/api-types"
 import type {
   RuntimeClient,
@@ -72,17 +71,6 @@ const setting: SettingResult = {
   RuntimeReloaded: true,
 }
 
-const byPath = new Map<string, unknown>([
-  ["/api/status", status],
-  ["/api/doctor", doctor],
-  ["/api/about", about],
-  ["/api/workspaces", [workspace]],
-  ["/api/workspaces/ws_contract", workspace],
-  ["/api/tools", tools],
-  ["/api/settings?catalog=true", [setting]],
-  ["/api/settings/http.mcp.port", setting],
-])
-
 const byOperation = new Map<RuntimeOperation, unknown>([
   ["status.overview", status],
   ["doctor.read", doctor],
@@ -112,52 +100,6 @@ async function expectSharedContract(client: RuntimeClient) {
 }
 
 describe("RuntimeClient cross-adapter contract", () => {
-  it("preserves the same shared domain results through Browser Admin HTTP", async () => {
-    const calls: Array<{ path: string; method: string; body?: unknown }> = []
-    const client = new AdminHTTPClient(
-      async <T>(path: string, init?: RequestInit) => {
-        calls.push({
-          path,
-          method: init?.method ?? "GET",
-          body: init?.body ? JSON.parse(String(init.body)) : undefined,
-        })
-        if (!byPath.has(path)) throw new Error(`unexpected Admin path: ${path}`)
-        return byPath.get(path) as T
-      }
-    )
-
-    await expectSharedContract(client)
-
-    expect(calls).toEqual([
-      { path: "/api/status", method: "GET", body: undefined },
-      { path: "/api/doctor", method: "GET", body: undefined },
-      { path: "/api/about", method: "GET", body: undefined },
-      { path: "/api/workspaces", method: "GET", body: undefined },
-      {
-        path: "/api/workspaces/ws_contract",
-        method: "GET",
-        body: undefined,
-      },
-      { path: "/api/tools", method: "GET", body: undefined },
-      {
-        path: "/api/settings?catalog=true",
-        method: "GET",
-        body: undefined,
-      },
-      {
-        path: "/api/settings/http.mcp.port",
-        method: "PUT",
-        body: {
-          Action: "set",
-          Value: "40125",
-          SecretSource: "",
-          ExpectedValue: "39125",
-          CheckExpected: true,
-        },
-      },
-    ])
-  })
-
   it("preserves the same shared domain results through canonical Desktop operations", async () => {
     const calls: Array<{
       operation: RuntimeOperation

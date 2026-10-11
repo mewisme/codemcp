@@ -26,7 +26,7 @@ Default flow:
 
 Options:
   --no-deps       Skip pnpm install.
-  --skip-frontend Use existing internal/interface/web/dist assets and skip pnpm install/build.
+  --skip-frontend Use existing internal/telegram/mini-app-dist assets and skip pnpm install/build.
   -h, --help      Show this help.`)
     process.exit(0)
   } else fail(`unknown argument: ${arg}`)
@@ -40,13 +40,13 @@ console.log(`[INFO] repository: ${root}`)
 console.log(`[INFO] platform: ${process.platform}/${process.arch}`)
 
 if (options.skipFrontend) {
-  await requireFile("internal/interface/web/dist/index.html")
+  await requireFile("internal/telegram/mini-app-dist/mini-app.html")
 } else {
   await requireFile("desktop/package.json")
   await requireFile("desktop/pnpm-lock.yaml")
   if (options.installDeps) run("pnpm", ["--dir", "desktop", "install", "--frozen-lockfile"])
   run("pnpm", ["--dir", "desktop", "build:embedded"])
-  await requireFile("internal/interface/web/dist/index.html")
+  await requireFile("internal/telegram/mini-app-dist/mini-app.html")
 }
 
 const binaryPath = installedBinaryPath()
