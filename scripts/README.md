@@ -34,4 +34,4 @@ Frontend-only development, tests, coverage, lint, typechecking, formatting, end-
 | `release/install-inno-setup.ps1` | Install and verify the pinned Inno Setup compiler used by Windows CI and tagged releases. |
 | `release/build-windows-setup.ps1` | Compile the native Windows setup from canonical `cm.exe` and emit its payload SHA-256 provenance record. |
 | `release/verify-windows-setup-payload.sh` | Verify staged setup payload provenance against the canonical GoReleaser Windows archive before publication. |
-| `release/smoke.mjs` | `make release-smoke` and native CI; cross-process built-binary/runtime behavior only. |
+| `release/smoke.mjs` | `make release-smoke` and native CI; isolated CLI workspace registration, MCP HTTP health/discovery/tools, managed install and graceful runtime shutdown without Browser Admin HTTP. |

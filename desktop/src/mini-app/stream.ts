@@ -3,7 +3,7 @@ import type {
   ExecutionFeedEvent,
   ExecutionInfo,
   LogEvent,
-} from "@/lib/api"
+} from "@/lib/api-types"
 
 export type MiniAppFeed = "runtime" | "executions" | "tools"
 export type StreamState =

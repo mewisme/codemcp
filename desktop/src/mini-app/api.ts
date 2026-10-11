@@ -1,6 +1,6 @@
-import type { ExecutionSnapshot, LogsSnapshot, ToolCallDetail } from "@/lib/api"
+import type { ExecutionSnapshot, LogsSnapshot, ToolCallDetail } from "@/lib/api-types"
 
-export type { LogEvent, LogsSnapshot } from "@/lib/api"
+export type { LogEvent, LogsSnapshot } from "@/lib/api-types"
 
 export type LogsQuery = {
   tail?: number

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 
-import type { SettingResult } from "@/lib/api"
+import type { SettingResult } from "@/lib/api-types"
 
 import type { RuntimeTargetView } from "../native"
 import type { DesktopSetupClient } from "./client"

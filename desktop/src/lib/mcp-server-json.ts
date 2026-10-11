@@ -1,4 +1,4 @@
-import type { UpstreamServer } from "@/lib/api"
+import type { UpstreamServer } from "@/lib/api-types"
 
 export type UpstreamServerJSONItem = {
   key: string

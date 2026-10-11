@@ -5,7 +5,7 @@ import {
   type DesktopRuntimeInvoke,
 } from "@/desktop/runtime-client"
 import { AdminHTTPClient } from "@/lib/admin-http-client"
-import type { SettingResult } from "@/lib/api"
+import type { SettingResult } from "@/lib/api-types"
 import type {
   RuntimeClient,
   RuntimeOperation,

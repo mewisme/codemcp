@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import type { ApprovalRequest } from "@/lib/api"
+import type { ApprovalRequest } from "@/lib/api-types"
 import { DesktopNativeOverlayProvider } from "./native-overlay-provider"
 import { DesktopApprovalAttention } from "./approval-attention"
 import { NATIVE_OVERLAY_EVENTS, type NativeOverlayFrame } from "./native-overlay-model"

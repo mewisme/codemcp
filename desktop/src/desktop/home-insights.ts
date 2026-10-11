@@ -5,7 +5,7 @@ import {
   type OperatorAgent,
 } from "./operator/client"
 import { readDesktopOperatorState, type DesktopOperatorState } from "./native"
-import type { ApprovalRequest } from "@/lib/api"
+import type { ApprovalRequest } from "@/lib/api-types"
 
 export type HomeInsights = {
   agents: OperatorAgent[] | null

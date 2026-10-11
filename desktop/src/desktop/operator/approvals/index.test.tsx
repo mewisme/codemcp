@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
-import type { ApprovalRequest } from "@/lib/api"
+import type { ApprovalRequest } from "@/lib/api-types"
 import { DesktopApprovalsPage } from "./index"
 import * as operatorClient from "../client"
 

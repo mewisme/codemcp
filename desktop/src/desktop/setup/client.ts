@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import type { SettingResult } from "@/lib/api"
+import type { SettingResult } from "@/lib/api-types"
 
 import { desktopRuntimeClient } from "../runtime-client"
 import {

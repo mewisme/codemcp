@@ -83,7 +83,7 @@ import {
 import type { DesktopShellPhase } from "./runtime-shell"
 import { DesktopPageHeaderActions } from "./page-header-actions"
 import { toast } from "sonner"
-import type { ScopedPrompt } from "@/lib/api"
+import type { ScopedPrompt } from "@/lib/api-types"
 import { useStatusToast } from "./use-status-toast"
 
 // Closing a tab only dismisses presentation history. Transitional states

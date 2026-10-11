@@ -51,7 +51,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Textarea } from "@/components/ui/textarea"
-import type { ApprovalRequest } from "@/lib/api"
+import type { ApprovalRequest } from "@/lib/api-types"
 import { DesktopPageHeaderActions } from "../../page-header-actions"
 import { useStatusToast } from "../../use-status-toast"
 

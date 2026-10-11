@@ -20,7 +20,7 @@ import {
   ItemGroup,
   ItemTitle,
 } from "@/components/ui/item"
-import type { SettingResult } from "@/lib/api"
+import type { SettingResult } from "@/lib/api-types"
 
 import { configGroup, settingsForStep } from "./model"
 import { useSetupErrorToast } from "./use-setup-error-toast"

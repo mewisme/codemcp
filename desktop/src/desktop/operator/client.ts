@@ -1,4 +1,4 @@
-import type { ApprovalRequest } from "@/lib/api"
+import type { ApprovalRequest } from "@/lib/api-types"
 import type { DesktopAgentSnapshot } from "@/desktop/native"
 import { invokeDesktopRuntimeOperation } from "@/desktop/native"
 

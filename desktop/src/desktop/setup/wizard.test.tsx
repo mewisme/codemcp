@@ -14,7 +14,7 @@ vi.mock("sonner", () => ({
 }))
 
 import { ThemeProvider } from "@/components/layout/theme-provider"
-import type { SettingResult } from "@/lib/api"
+import type { SettingResult } from "@/lib/api-types"
 
 import type {
   RuntimeSwitchResult,

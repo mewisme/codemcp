@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ThemeProvider } from "@/components/layout/theme-provider"
-import type { SettingResult } from "@/lib/api"
+import type { SettingResult } from "@/lib/api-types"
 import type { RuntimeClient } from "@/lib/runtime-client"
 import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
 

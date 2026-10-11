@@ -1,5 +1,5 @@
 import type { RuntimeTargetKind } from "../native"
-import type { SettingResult } from "@/lib/api"
+import type { SettingResult } from "@/lib/api-types"
 
 export type SetupImportance = "required" | "recommended" | "optional"
 export type SetupState =

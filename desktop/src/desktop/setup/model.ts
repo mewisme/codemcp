@@ -1,5 +1,5 @@
 import type { RuntimeTargetView } from "../native"
-import type { SettingResult } from "@/lib/api"
+import type { SettingResult } from "@/lib/api-types"
 import type {
   LauncherOnboardingState,
   OnboardingStepId,

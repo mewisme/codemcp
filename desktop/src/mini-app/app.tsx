@@ -39,7 +39,7 @@ import type {
   ExecutionSnapshot as ExecutionDetailSnapshot,
   LogEvent,
   ToolCallDetail,
-} from "@/lib/api"
+} from "@/lib/api-types"
 import { cn } from "@/lib/utils"
 import {
   authenticateTelegramSession,

@@ -24,8 +24,6 @@ const defaultSentinel = path.join(defaultConfigDir, "release-smoke-sentinel")
 const allowedDir = path.join(home, "allowed")
 const globalArgs = ["--config-dir", configDir]
 const serverPort = await freePort()
-let adminPort = await freePort()
-while (adminPort === serverPort) adminPort = await freePort()
 let child = null
 
 env.CM_INSTALL_DIR = installRoot
@@ -52,12 +50,11 @@ try {
   run(["init"], { quiet: true })
   run(["config", "set", "permissions.allow_dirs", allowedDir], { quiet: true })
   run(["config", "set", "http.mcp.port", String(serverPort)], { quiet: true })
-  run(["config", "set", "http.admin.port", String(adminPort)], { quiet: true })
   run(["config", "set", "http.security.allow_unauthenticated_loopback", "true"], { quiet: true })
   run(["config", "set", "http.mcp.auth.enabled", "false"], { quiet: true })
-  run(["config", "set", "http.admin.auth.enabled", "false"], { quiet: true })
   run(["config", "verify"], { quiet: true })
 
+  const workspaceID = await registerWorkspace(allowedDir)
   child = spawn(binary, [...globalArgs, "serve"], {
     env,
     stdio: ["ignore", "pipe", "pipe"],
@@ -69,9 +66,7 @@ try {
   child.stderr.on("data", (chunk) => { stderr += chunk.toString() })
 
   await waitForHealth(`http://127.0.0.1:${serverPort}/health`, child, () => `${stdout}\n${stderr}`)
-  await waitForHealth(`http://127.0.0.1:${adminPort}/api/health`, child, () => `${stdout}\n${stderr}`)
 
-  const workspaceID = await registerWorkspace(adminPort, allowedDir)
   await verifyMCP(serverPort, workspaceID)
 
   await stopRuntimeChild(child)
@@ -82,7 +77,7 @@ try {
     fail("isolated release smoke modified the default config root")
   }
 
-  console.log("[OK] release smoke: binary -> install -> init -> serve -> health -> MCP -> graceful shutdown -> uninit")
+  console.log("[OK] release smoke: binary -> install -> init -> CLI workspace -> serve -> MCP health/discovery/tools -> graceful shutdown -> uninit")
 } finally {
   if (child) await stopChild(child).catch(() => undefined)
   await rm(home, { recursive: true, force: true })
@@ -135,11 +130,18 @@ async function verifyMCP(port, workspaceID) {
 
   const tools = await mcpRequest(port, "tools/list", {}, 2)
   assertStatus(tools.response, 200, "tools/list")
+  if (tools.body?.error || !Array.isArray(tools.body?.result?.tools)) {
+    fail(`tools/list returned invalid JSON-RPC tools: ${JSON.stringify(tools.body)}`)
+  }
   const names = new Set((tools.body?.result?.tools || []).map((tool) => tool?.name))
   if (!names.has("get_version")) fail(`get_version missing from tools/list: ${JSON.stringify(tools.body)}`)
+  if (!names.has("workspace_status")) fail(`workspace_status missing from tools/list: ${JSON.stringify(tools.body)}`)
 
   const version = await mcpRequest(port, "tools/call", { name: "get_version", arguments: {} }, 3)
   assertStatus(version.response, 200, "get_version")
+  if (version.body?.error || version.body?.result?.isError === true) {
+    fail(`get_version returned JSON-RPC/tool error: ${JSON.stringify(version.body)}`)
+  }
   const value = version.body?.result?.structuredContent
   if (!value || typeof value.version !== "string") {
     fail(`get_version returned invalid structured content: ${JSON.stringify(version.body)}`)
@@ -150,22 +152,36 @@ async function verifyMCP(port, workspaceID) {
     arguments: { workspace_id: workspaceID },
   }, 4)
   assertStatus(workspace.response, 200, "workspace_status")
-  if (workspace.body?.result?.isError === true) {
+  if (workspace.body?.error || workspace.body?.result?.isError === true ||
+      !workspace.body?.result || typeof workspace.body.result !== "object") {
     fail(`workspace_status returned tool error: ${JSON.stringify(workspace.body)}`)
+  }
+  const workspaceStatus = workspace.body.result.structuredContent
+  if (workspaceStatus?.workspace_id !== workspaceID ||
+      typeof workspaceStatus.workspace_root !== "string" ||
+      workspaceStatus.online !== true) {
+    fail(`workspace_status returned the wrong or incomplete workspace: ${JSON.stringify(workspace.body)}`)
   }
 }
 
-async function registerWorkspace(port, workspacePath) {
-  const response = await fetch(`http://127.0.0.1:${port}/api/workspaces`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path: workspacePath }),
-    signal: AbortSignal.timeout(5000),
-  })
-  assertStatus(response, 200, "workspace register")
-  const body = await response.json()
-  if (typeof body?.id !== "string" || !body.id) fail(`workspace register returned invalid body: ${JSON.stringify(body)}`)
-  return body.id
+async function registerWorkspace(workspacePath) {
+  // Use the public CLI, never a Browser Admin REST endpoint. Register before
+  // serve so the runtime starts with an already isolated workspace registry.
+  run(["workspace", "register", workspacePath], { quiet: true })
+  const raw = run(["workspace", "list", "--json"], { quiet: true })
+  let workspaces
+  try {
+    workspaces = JSON.parse(raw)
+  } catch {
+    fail("workspace list --json returned invalid JSON")
+  }
+  const canonical = await realpath(workspacePath)
+  if (!Array.isArray(workspaces)) fail("workspace list --json returned a non-list")
+  for (const item of workspaces) {
+    if (typeof item?.id !== "string" || !item.id || typeof item?.path !== "string") continue
+    if (await realpath(item.path).catch(() => null) === canonical) return item.id
+  }
+  fail("workspace was not registered by the isolated CLI")
 }
 
 async function mcpRequest(port, method, params, id) {

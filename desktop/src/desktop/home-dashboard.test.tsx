@@ -8,7 +8,7 @@ vi.mock("sonner", () => ({
   toast: { error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
 }))
 
-import type { ApprovalRequest } from "@/lib/api"
+import type { ApprovalRequest } from "@/lib/api-types"
 import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
 import type { DesktopOperatorState, RuntimeTargetView } from "./native"
 import type { OperatorAgent } from "./operator/client"
