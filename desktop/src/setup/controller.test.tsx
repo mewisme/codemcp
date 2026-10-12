@@ -138,6 +138,59 @@ function fixture() {
 }
 
 describe("Desktop Setup session lifecycle", () => {
+  it("ignores a stale inventory response after the selected target changes", async () => {
+    const f = fixture()
+    let resolveOld!: (value: SetupInventory) => void
+    const old = new Promise<SetupInventory>((resolve) => {
+      resolveOld = resolve
+    })
+    f.client.inspect = vi.fn((id) =>
+      id === targetId ? old : Promise.resolve(inventory(id))
+    )
+    const { result, unmount } = renderHook(() =>
+      useDesktopSetupController(f.client, true)
+    )
+    await waitFor(() =>
+      expect(result.current.onboarding.selected_target_id).toBe(targetId)
+    )
+    await act(async () => {
+      await result.current.selectTarget(secondTargetId)
+    })
+    expect(result.current.inventory?.target_id).toBe(secondTargetId)
+    await act(async () => resolveOld(inventory(targetId)))
+    expect(result.current.inventory?.target_id).toBe(secondTargetId)
+    unmount()
+  })
+
+  it("rejects a protected write result from a replaced session without retrying", async () => {
+    const f = fixture()
+    let finishWrite!: (value: SettingResult) => void
+    const pendingWrite = new Promise<SettingResult>((resolve) => {
+      finishWrite = resolve
+    })
+    f.setSetting.mockImplementationOnce(() => pendingWrite)
+    const { result, rerender, unmount } = renderHook(
+      ({ runtimeSession }) =>
+        useDesktopSetupController(f.client, false, { session: runtimeSession }),
+      { initialProps: { runtimeSession: session() } }
+    )
+    await waitFor(() => expect(result.current.configCatalogReady).toBe(true))
+    let obsolete!: Promise<boolean>
+    act(() => {
+      obsolete = result.current.saveSetting(setting, "50125")
+    })
+    await waitFor(() => expect(f.setSetting).toHaveBeenCalledTimes(1))
+    rerender({ runtimeSession: session("run_b") })
+    await waitFor(() => expect(result.current.configCatalogReady).toBe(true))
+    await act(async () => {
+      finishWrite(setting)
+      expect(await obsolete).toBe(false)
+    })
+    expect(f.setSetting).toHaveBeenCalledTimes(1)
+    expect(result.current.settingsError).toBe("")
+    unmount()
+  })
+
   it("settles a rejected catalog once and reloads only on explicit retry", async () => {
     const f = fixture()
     f.settings.mockRejectedValueOnce(Error("offline"))
