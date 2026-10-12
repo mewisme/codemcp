@@ -74,6 +74,58 @@ describe("DesktopApp setup gate", () => {
     expect(screen.getByText("Cloudflare Quick Tunnel")).toBeInTheDocument()
   })
 
+  it("keeps one session-bound Setup client while navigating between Desktop pages", async () => {
+    const client = setupClient(true)
+    const bindings: Array<{ targetId: string; generation?: number; runId?: string }> = []
+    client.withRuntimeSession = (binding) => {
+      bindings.push(binding)
+      return client
+    }
+    const user = userEvent.setup()
+    renderDesktop(client)
+
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await screen.findByRole("button", { name: "OpenAI Workspace" })
+    const active = {
+      targetId: "target_0123456789abcdef",
+      generation: 1,
+      runId: "run_fixture",
+    }
+    expect(bindings.at(-1)).toEqual(active)
+    const initialBindings = bindings.length
+
+    await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
+    await screen.findByText("Native ChatGPT surface unavailable")
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    await user.click(screen.getByRole("tab", { name: "Setup" }))
+    await screen.findByText("Runtime target")
+    await user.click(screen.getByRole("button", { name: "Runtime" }))
+    await screen.findByLabelText("Runtime page title")
+
+    // Route changes do not create or switch a runtime session.
+    expect(bindings).toHaveLength(initialBindings)
+    expect(bindings.at(-1)).toEqual(active)
+  })
+
+  it("does not invoke Setup configuration while a native session has no run ID", async () => {
+    const client = setupClient(true)
+    const targets = client.targets.bind(client)
+    client.targets = async () => {
+      const next = await targets()
+      delete next.connection.run_id
+      return next
+    }
+    const settings = vi.spyOn(client, "settings")
+    const user = userEvent.setup()
+    renderDesktop(client)
+
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    await user.click(screen.getByRole("tab", { name: "Setup" }))
+    expect(screen.getByRole("status")).toHaveTextContent("Runtime session is not ready")
+    expect(settings).not.toHaveBeenCalled()
+  })
+
   it("keeps Setup mounted across settings tabs without reloading its initial inventory", async () => {
     const client = setupClient(true)
     const inspect = vi.spyOn(client, "inspect")
@@ -707,6 +759,7 @@ function setupClient(completed: boolean): DesktopSetupClient {
         connection: {
           phase: "connected",
           target_id: targetId,
+          run_id: "run_fixture",
           control_connected: true,
           stream_connected: true,
           reconnect_attempt: 0,

@@ -7,6 +7,7 @@ import type {
   RuntimeTargetsSnapshot,
 } from "@/native/runtime"
 import {
+  resolveDesktopActiveRuntimeSession,
   resolveDesktopShellPhase,
   runtimeInventoryNeedsSync,
   useDesktopRuntimeShell,
@@ -58,6 +59,56 @@ describe("Desktop runtime shell", () => {
     const valid = snapshot("connected")
     expect(runtimeInventoryNeedsSync(valid)).toBe(false)
     expect(resolveDesktopShellPhase(valid, false, false)).toBe("connected")
+  })
+
+  it("publishes exactly one complete session for every Desktop route", () => {
+    const valid = snapshot("connected")
+    expect(resolveDesktopActiveRuntimeSession(valid)).toEqual({
+      targetId: "target_aaaaaaaaaaaaaaaa",
+      generation: 1,
+      runId: "run_target_aaaaaaaaaaaaaaaa",
+    })
+
+    const missingRun = structuredClone(valid)
+    delete missingRun.connection.run_id
+    expect(resolveDesktopActiveRuntimeSession(missingRun)).toBeNull()
+
+    const staleTarget = structuredClone(valid)
+    staleTarget.connection.target_id = "target_bbbbbbbbbbbbbbbb"
+    expect(resolveDesktopActiveRuntimeSession(staleTarget)).toBeNull()
+
+    const staleInventory = structuredClone(valid)
+    staleInventory.targets[0].active = false
+    expect(resolveDesktopActiveRuntimeSession(staleInventory)).toBeNull()
+
+    const invalidGeneration = structuredClone(valid)
+    invalidGeneration.switch_generation = Number.NaN
+    expect(resolveDesktopActiveRuntimeSession(invalidGeneration)).toBeNull()
+
+    const disconnected = snapshot("reconnecting")
+    expect(resolveDesktopActiveRuntimeSession(disconnected)).toBeNull()
+
+    const replacement = snapshot("connected", "target_bbbbbbbbbbbbbbbb")
+    expect(resolveDesktopActiveRuntimeSession(replacement)).toEqual({
+      targetId: "target_bbbbbbbbbbbbbbbb",
+      generation: 2,
+      runId: "run_target_bbbbbbbbbbbbbbbb",
+    })
+  })
+
+  it("does not expose a Connected state without a complete runtime session", async () => {
+    const fixture = clientFixture("connected")
+    const missing = snapshot("connected")
+    delete missing.connection.run_id
+    fixture.client.targets = async () => structuredClone(missing)
+    const { result, unmount } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+    try {
+      await waitFor(() => expect(result.current.snapshot).not.toBeNull())
+      expect(result.current.session).toBeNull()
+      expect(result.current.phase).toBe("connecting")
+    } finally {
+      unmount()
+    }
   })
 
   it("refreshes a stale active target automatically after native startup attachment", async () => {
@@ -317,6 +368,7 @@ function snapshot(
     connection: {
       phase,
       target_id: activeTargetId,
+      run_id: "run_" + activeTargetId,
       control_connected: phase === "connected" || phase === "degraded",
       stream_connected: phase === "connected",
       reconnect_attempt: phase === "reconnecting" ? 1 : 0,

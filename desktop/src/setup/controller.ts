@@ -509,12 +509,37 @@ export function useDesktopSetupController(
           }
         }
         setInventory(await client.inspect(targetId))
-        if (Object.keys(pendingSettings).length > 0 && !attached) {
-          await client.activateTarget(targetId)
+        let settingsClient = client
+        if (Object.keys(pendingSettings).length > 0) {
+          // Setup inspection can run before the Go runtime is attached. Only
+          // the native activation result (or a verified live inventory) can
+          // authorize subsequent canonical configuration writes.
+          const session = attached
+            ? await client.targets()
+            : await client.activateTarget(targetId)
+          const activeId = "target" in session
+            ? session.target.target_id
+            : session.active_target_id
+          if (client.withRuntimeSession) {
+            if (
+              activeId !== targetId ||
+              session.connection.target_id !== targetId ||
+              (session.connection.phase !== "connected" &&
+                session.connection.phase !== "degraded") ||
+              !session.connection.run_id
+            ) {
+              throw new Error("Selected runtime session is not ready for configuration")
+            }
+            settingsClient = client.withRuntimeSession({
+              targetId,
+              generation: session.switch_generation,
+              runId: session.connection.run_id,
+            })
+          }
           attached = true
         }
         for (const pending of Object.values(pendingSettings)) {
-          await client.setSetting(pending.item.Spec.Key, pending.value, {
+          await settingsClient.setSetting(pending.item.Spec.Key, pending.value, {
             action: pending.action,
             expectedValue:
               pending.action === "set" && !pending.item.Spec.Secret

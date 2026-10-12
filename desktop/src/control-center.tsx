@@ -43,8 +43,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { RuntimeClient } from "@/lib/runtime-client"
 import { useRuntimeClient } from "@/lib/runtime-client-context"
+import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
 
-import { DesktopRuntimeClient } from "./runtime-client"
+import { DesktopRuntimeClient, type DesktopRuntimeBinding } from "./runtime-client"
 import { DesktopApprovalAttention } from "./approval-attention"
 import { DesktopLauncherSettings } from "./lifecycle/settings"
 import { DesktopAboutSection, DesktopDeveloperSettings } from "./lifecycle/developer-options"
@@ -74,6 +75,8 @@ const sidebarStyle = {
   "--sidebar-width": "15.5rem",
   "--sidebar-width-icon": "3.25rem",
 } as CSSProperties
+
+const unavailableRuntimeSession: DesktopRuntimeBinding = { targetId: "" }
 
 type SettingsSection = "appearance" | "desktop" | "setup"
 type DesktopSettingsSection = "general" | "notifications"
@@ -131,7 +134,7 @@ function DesktopControlCenterShell({
   const { preferences } = useDesktopPresentation()
 
   const runtime = useDesktopRuntimeShell(setupClient)
-  const operatorTarget = runtime.activeTarget?.target_id ?? ""
+  const operatorTarget = runtime.session?.targetId ?? ""
   const { selectTarget, targets, snapshot } = runtime
   const activeTargetId = snapshot?.active_target_id
   const operatorConnection = runtime.snapshot?.connection ?? {
@@ -147,18 +150,14 @@ function DesktopControlCenterShell({
   const boundRuntimeClient = useMemo(
     () =>
       runtimeClient instanceof DesktopRuntimeClient
-        ? runtimeClient.withBinding({
-            targetId: operatorTarget,
-            generation: runtime.snapshot?.switch_generation,
-            runId: operatorConnection.run_id ?? undefined,
-          })
+        ? runtimeClient.withBinding(runtime.session ?? unavailableRuntimeSession)
         : runtimeClient,
-    [
-      runtimeClient,
-      operatorTarget,
-      runtime.snapshot?.switch_generation,
-      operatorConnection.run_id,
-    ]
+    [runtimeClient, runtime.session]
+  )
+  const boundSetupClient = useMemo(
+    () =>
+      setupClient.withRuntimeSession?.(runtime.session ?? unavailableRuntimeSession) ?? setupClient,
+    [setupClient, runtime.session]
   )
 
   useEffect(() => {
@@ -254,6 +253,7 @@ function DesktopControlCenterShell({
   })
 
   return (
+    <RuntimeClientProvider client={boundRuntimeClient}>
     <TooltipProvider>
       <SidebarProvider
         open={layout.sidebarOpen}
@@ -332,14 +332,15 @@ function DesktopControlCenterShell({
                 updateLayout={updateLayout}
                 runtime={runtime}
                 boundRuntimeClient={boundRuntimeClient}
-                operatorTarget={operatorTarget}
+                session={runtime.session}
                 operatorConnection={operatorConnection}
                 webviewObscured={webviewObscured}
                 overlayReady={overlayReady}
                 onWorkspaceMenuOpenChange={setWorkspaceMenuOpen}
                 settingsPage={
                   <DesktopSettingsPage
-                    setupClient={setupClient}
+                    setupClient={boundSetupClient}
+                    sessionReady={runtime.session !== null}
                     section={settingsSection}
                     onSectionChange={setSettingsSection}
                     developerModeEnabled={developerModeEnabled}
@@ -364,8 +365,8 @@ function DesktopControlCenterShell({
         <DesktopApprovalAttention
           connected={runtime.phase === "connected"}
           targetId={operatorTarget}
-          generation={runtime.snapshot?.switch_generation}
-          runId={operatorConnection.run_id}
+          generation={runtime.session?.generation}
+          runId={runtime.session?.runId}
           onOpenChange={setApprovalOpen}
           presentationReady={overlayReady}
           onReview={reviewApproval}
@@ -380,11 +381,13 @@ function DesktopControlCenterShell({
         </span>
       </SidebarProvider>
     </TooltipProvider>
+    </RuntimeClientProvider>
   )
 }
 
 function DesktopSettingsPage({
   setupClient,
+  sessionReady,
   section,
   onSectionChange,
   developerModeEnabled,
@@ -392,6 +395,7 @@ function DesktopSettingsPage({
   onDeveloperModeDisable,
 }: {
   setupClient: DesktopSetupClient
+  sessionReady: boolean
   section: SettingsSection
   onSectionChange: (section: SettingsSection) => void
   developerModeEnabled: boolean
@@ -464,7 +468,13 @@ function DesktopSettingsPage({
         value="setup"
         className="data-[state=inactive]:hidden"
       >
-        <DesktopSetupDashboard client={setupClient} />
+        {sessionReady ? (
+          <DesktopSetupDashboard client={setupClient} />
+        ) : (
+          <div role="status" className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
+            Runtime session is not ready. Configuration becomes available after the active runtime reconnects.
+          </div>
+        )}
       </TabsContent>
     </Tabs>
   )

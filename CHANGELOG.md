@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop pages now consume a shared, validated runtime-session identity from the shell (target, switch generation and run ID), with the bound RuntimeClient provided to route descendants. Navigation no longer reconstructs potentially mixed session bindings; connecting, target-switch and incomplete-session states do not authorize operator actions or mount Setup configuration. First-run staged configuration writes capture the activated session before applying changes, preserving the native session guard.
+
 - ChatGPT Web managed-agent turns now treat unavailable optional model and effort capability detection as a bounded, non-blocking preflight while preserving strict verification of explicitly requested models. The Desktop WebView and Chromium paths close recognized model pickers and verify a unique, focused, unobstructed composer before inserting prompts; unsafe popovers, dialogs, or lost focus prevent accidental submission.
 
 - ChatGPT Web managed-agent explicit model selection now recognizes the current model button and nested picker in addition to the legacy control, and validates the selected model before continuing. Added bounded read-only DOM capability detection for model rows, Think, effort sliders, and Temporary Chat onboarding without changing automatic effort or prompt submission behavior.

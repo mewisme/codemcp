@@ -5,6 +5,7 @@ import type { RuntimeClient } from "@/lib/runtime-client"
 import { DesktopConnectionsPage, DesktopHomePage } from "../home"
 import type { DesktopLayoutState } from "../layout-state"
 import type { DesktopConnectionSnapshot } from "../native/runtime"
+import type { DesktopRuntimeBinding } from "../runtime-client"
 import type { useDesktopRuntimeShell } from "../runtime-shell"
 
 // Operator screens are substantial and are not required to paint Home. Keep
@@ -51,7 +52,7 @@ type DesktopShellRoutesProps = {
   updateLayout: (patch: Partial<DesktopLayoutState>) => void
   runtime: ReturnType<typeof useDesktopRuntimeShell>
   boundRuntimeClient: RuntimeClient
-  operatorTarget: string
+  session: DesktopRuntimeBinding | null
   operatorConnection: DesktopConnectionSnapshot
   webviewObscured: boolean
   overlayReady: boolean
@@ -65,7 +66,7 @@ export function DesktopShellRoutes({
   updateLayout,
   runtime,
   boundRuntimeClient,
-  operatorTarget,
+  session,
   operatorConnection,
   webviewObscured,
   overlayReady,
@@ -76,10 +77,11 @@ export function DesktopShellRoutes({
   const deepLinkParams = new URLSearchParams(location.search)
   const deepLinkWorkspace = deepLinkParams.get("workspace_id") ?? undefined
   const deepLinkResource = deepLinkParams.get("resource_id") ?? undefined
+  const operatorTarget = session?.targetId ?? ""
   const operatorKey = [
     operatorTarget,
-    operatorConnection.run_id,
-    runtime.snapshot?.switch_generation,
+    session?.runId,
+    session?.generation,
   ].join(":")
 
   return (
@@ -107,8 +109,8 @@ export function DesktopShellRoutes({
               runtimeClient={boundRuntimeClient}
               phase={runtime.phase}
               activeTarget={runtime.activeTarget}
-              generation={runtime.snapshot?.switch_generation}
-              runId={operatorConnection.run_id ?? undefined}
+              generation={session?.generation}
+              runId={session?.runId}
             />
           }
         />
@@ -138,8 +140,8 @@ export function DesktopShellRoutes({
               phase={runtime.phase}
               binding={{
                 targetId: operatorTarget,
-                generation: runtime.snapshot?.switch_generation,
-                runId: operatorConnection.run_id ?? undefined,
+                generation: session?.generation,
+                runId: session?.runId,
               }}
             />
           }
@@ -152,8 +154,8 @@ export function DesktopShellRoutes({
               targetId={operatorTarget}
               workspaceId={deepLinkWorkspace}
               focusId={deepLinkResource}
-              generation={runtime.snapshot?.switch_generation}
-              runId={operatorConnection.run_id ?? undefined}
+              generation={session?.generation}
+              runId={session?.runId}
               connected={runtime.phase === "connected"}
             />
           }
@@ -175,7 +177,7 @@ export function DesktopShellRoutes({
               key={operatorKey}
               targetId={operatorTarget}
               workspaceId={deepLinkWorkspace}
-              switchGeneration={runtime.snapshot?.switch_generation}
+              switchGeneration={session?.generation}
               connection={operatorConnection}
             />
           }
@@ -189,9 +191,9 @@ export function DesktopShellRoutes({
               workspaceId={deepLinkWorkspace}
               focusId={deepLinkResource}
               connected={runtime.phase === "connected"}
-              generation={runtime.snapshot?.switch_generation}
-              runId={operatorConnection.run_id ?? undefined}
-              switchGeneration={runtime.snapshot?.switch_generation ?? 0}
+              generation={session?.generation}
+              runId={session?.runId}
+              switchGeneration={session?.generation ?? 0}
             />
           }
         />
@@ -202,8 +204,8 @@ export function DesktopShellRoutes({
               target={runtime.activeTarget}
               phase={runtime.phase}
               onRefresh={runtime.refresh}
-              generation={runtime.snapshot?.switch_generation}
-              runId={operatorConnection.run_id ?? undefined}
+              generation={session?.generation}
+              runId={session?.runId}
             />
           }
         />
@@ -213,8 +215,8 @@ export function DesktopShellRoutes({
             <DesktopOperationBrowser
               key={operatorKey}
               targetId={operatorTarget}
-              generation={runtime.snapshot?.switch_generation}
-              runId={operatorConnection.run_id ?? undefined}
+              generation={session?.generation}
+              runId={session?.runId}
               connected={runtime.phase === "connected"}
             />
           }

@@ -8,6 +8,7 @@ import {
   type DesktopConnectionPhase,
   type RuntimeTargetsSnapshot,
 } from "@/native/runtime"
+import type { DesktopRuntimeBinding } from "./runtime-client"
 
 export type DesktopShellPhase =
   | "discovering"
@@ -118,7 +119,14 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
   // identity/active flags come from an earlier (potentially slow) discovery.
   // Startup attachment or a native reconnect may finish AFTER discovery:
   // refresh that inventory without issuing another target activation.
-  const inventoryNeedsSync = snapshot !== null && runtimeInventoryNeedsSync(snapshot)
+  const session = useMemo(
+    () => switching ? null : resolveDesktopActiveRuntimeSession(snapshot),
+    [snapshot, switching]
+  )
+  const inventoryNeedsSync = snapshot !== null && (
+    runtimeInventoryNeedsSync(snapshot) ||
+    ((snapshot.connection.phase === "connected" || snapshot.connection.phase === "degraded") && !session)
+  )
   useEffect(() => {
     if (!inventoryNeedsSync) return
     let cancelled = false
@@ -236,7 +244,7 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
       attachment.stage === "bootstrapping" ||
       attachment.stage === "preparing")
   const phase = nativePhase === "connected" || nativePhase === "degraded"
-    ? nativePhase
+    ? (session ? nativePhase : "connecting" as const)
     : attaching ? "connecting" as const
     : relevantAttachment && attachment.stage === "failed"
       ? "disconnected" as const
@@ -247,6 +255,7 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
     targets: snapshot?.targets ?? [],
     selectedTargetId,
     activeTarget,
+    session,
     phase,
     error: phase !== "connected" && relevantAttachment && attachment.stage === "failed"
       ? (attachment.error || "Desktop runtime attachment failed")
@@ -256,6 +265,21 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
     refresh,
     selectTarget,
   }
+}
+
+/** The Desktop shell is the single frontend authority for runtime RPC identity. */
+export function resolveDesktopActiveRuntimeSession(
+  snapshot: RuntimeTargetsSnapshot | null
+): DesktopRuntimeBinding | null {
+  if (!snapshot) return null
+  const { active_target_id: targetId, connection, switch_generation: generation } = snapshot
+  if (
+    (connection.phase !== "connected" && connection.phase !== "degraded") ||
+    !targetId || connection.target_id !== targetId ||
+    !connection.run_id || !Number.isSafeInteger(generation) || generation < 0 ||
+    !snapshot.targets.some((target) => target.target_id === targetId && target.active)
+  ) return null
+  return { targetId, generation, runId: connection.run_id }
 }
 
 export function resolveDesktopShellPhase(

@@ -13,6 +13,10 @@ vi.mock("sonner", () => ({
   },
 }))
 
+vi.mock("../app-icon", () => ({
+  DesktopAppIcon: () => null,
+}))
+
 import { ThemeProvider } from "@/components/layout/theme-provider"
 import type { SettingResult } from "@/lib/api-types"
 
@@ -113,6 +117,11 @@ describe("DesktopSetupWizard", () => {
       kind: "native_windows",
       platform: "windows",
     })
+    const boundSessions: Array<{ targetId: string; generation?: number; runId?: string }> = []
+    client.withRuntimeSession = (binding) => {
+      boundSessions.push(binding)
+      return { ...client }
+    }
     const user = userEvent.setup()
     const onComplete = vi.fn()
 
@@ -181,6 +190,11 @@ describe("DesktopSetupWizard", () => {
       stepId: "core.runtime",
     })
     expect(client.activateCalls).toEqual([client.target.target_id])
+    expect(boundSessions).toEqual([{
+      targetId: client.target.target_id,
+      generation: 1,
+      runId: "run_fixture",
+    }])
     expect(client.setCalls).toEqual([{ key: "http.mcp.port", value: "40125" }])
     expect(client.onboarding.completed).toBe(true)
     expect(client.onboarding.completion_version).toBe(1)
@@ -595,6 +609,7 @@ function connectedSnapshot(targetId: string) {
   return {
     phase: "connected" as const,
     target_id: targetId,
+    run_id: "run_fixture",
     control_connected: true,
     stream_connected: true,
     reconnect_attempt: 0,

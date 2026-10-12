@@ -1,7 +1,11 @@
 import { invoke } from "@tauri-apps/api/core"
 import type { SettingResult } from "@/lib/api-types"
 
-import { desktopRuntimeClient } from "../runtime-client"
+import {
+  desktopRuntimeClient,
+  type DesktopRuntimeBinding,
+  type DesktopRuntimeClient,
+} from "../runtime-client"
 import {
   readRuntimeTargets,
   switchRuntimeTarget,
@@ -35,31 +39,41 @@ export interface DesktopSetupClient {
       secretSource?: string
     }
   ): Promise<SettingResult>
+  /** Return a new Setup facade using the exact captured native runtime session. */
+  withRuntimeSession?(binding: DesktopRuntimeBinding): DesktopSetupClient
 }
 
-export const desktopSetupClient: DesktopSetupClient = {
-  targets: readRuntimeTargets,
-  inspect: (targetId) =>
-    invoke<SetupInventory>("desktop_setup_inspect", { target_id: targetId }),
-  execute: (targetId, stepId) =>
-    invoke<SetupExecutionResponse>("desktop_setup_execute", {
-      target_id: targetId,
-      step_id: stepId,
-    }),
-  verify: (targetId, stepId) =>
-    invoke<SetupVerificationResponse>("desktop_setup_verify", {
-      target_id: targetId,
-      step_id: stepId,
-    }),
-  readOnboarding: () =>
-    invoke<LauncherOnboardingState>("desktop_onboarding_state"),
-  saveOnboarding: (onboarding) =>
-    invoke<LauncherOnboardingState>("desktop_onboarding_save", { onboarding }),
-  activateTarget: switchRuntimeTarget,
-  settings: () => desktopRuntimeClient.settings({ includeCatalog: true }),
-  setSetting: (key, value, options) =>
-    desktopRuntimeClient.setSetting(key, value, {
-      ...options,
-      secretSource: options?.secretSource ?? "desktop-protected-input",
-    }),
+export function createDesktopSetupClient(
+  runtimeClient: DesktopRuntimeClient = desktopRuntimeClient
+): DesktopSetupClient {
+  return {
+    targets: readRuntimeTargets,
+    inspect: (targetId) =>
+      invoke<SetupInventory>("desktop_setup_inspect", { target_id: targetId }),
+    execute: (targetId, stepId) =>
+      invoke<SetupExecutionResponse>("desktop_setup_execute", {
+        target_id: targetId,
+        step_id: stepId,
+      }),
+    verify: (targetId, stepId) =>
+      invoke<SetupVerificationResponse>("desktop_setup_verify", {
+        target_id: targetId,
+        step_id: stepId,
+      }),
+    readOnboarding: () =>
+      invoke<LauncherOnboardingState>("desktop_onboarding_state"),
+    saveOnboarding: (onboarding) =>
+      invoke<LauncherOnboardingState>("desktop_onboarding_save", { onboarding }),
+    activateTarget: switchRuntimeTarget,
+    settings: () => runtimeClient.settings({ includeCatalog: true }),
+    setSetting: (key, value, options) =>
+      runtimeClient.setSetting(key, value, {
+        ...options,
+        secretSource: options?.secretSource ?? "desktop-protected-input",
+      }),
+    withRuntimeSession: (binding) =>
+      createDesktopSetupClient(runtimeClient.withBinding(binding)),
+  }
 }
+
+export const desktopSetupClient = createDesktopSetupClient()
