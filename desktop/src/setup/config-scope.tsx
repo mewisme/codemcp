@@ -1,5 +1,6 @@
-import { useState } from "react"
+import { useId, useState } from "react"
 import { Check, ChevronLeft, ChevronRight, RotateCcw, Save } from "lucide-react"
+import { toast } from "sonner"
 
 import { CanonicalSettingInput } from "@/components/settings/canonical-setting-input"
 import { Badge } from "@/components/ui/badge"
@@ -35,6 +36,9 @@ export function ConfigScopeStep({
   onSave,
   pendingSettings = {},
   deferred = false,
+  onRetry,
+  editable = true,
+  availability = "ready",
 }: {
   step: OnboardingStepId
   settings: SettingResult[]
@@ -48,8 +52,11 @@ export function ConfigScopeStep({
   ) => Promise<boolean>
   pendingSettings?: Record<string, { value: string; action: string }>
   deferred?: boolean
+  onRetry?: () => void
+  editable?: boolean
+  availability?: "ready" | "no-target" | "offline"
 }) {
-  useSetupErrorToast(`desktop-setup-config-${step}`, error)
+  useSetupErrorToast(`desktop-setup-config-${step}`, deferred ? error : "")
   const scoped = settingsForStep(settings, step)
   const groups = Array.from(
     new Set(scoped.map((item) => configGroup(item.Spec.Key)))
@@ -73,8 +80,30 @@ export function ConfigScopeStep({
     )
   }
 
-  if (error) {
-    return null
+  if (error || availability !== "ready") {
+    const noTarget = availability === "no-target"
+    const offline = availability === "offline"
+    return (
+      <Card size="sm" role="alert" className="min-w-0">
+        <CardHeader>
+          <CardTitle>
+            {noTarget ? "Select a runtime target" : offline ? "Runtime session unavailable" : "Configuration unavailable"}
+          </CardTitle>
+          <CardDescription className="break-words">
+            {error || (noTarget
+              ? "Select a runtime target to load its configuration."
+              : "The selected runtime is reconnecting. Configuration will reload after the session is ready.")}
+          </CardDescription>
+        </CardHeader>
+        {onRetry && !offline && !noTarget ? (
+          <CardContent>
+            <Button size="sm" variant="outline" onClick={onRetry}>
+              <RotateCcw /> Retry configuration
+            </Button>
+          </CardContent>
+        ) : null}
+      </Card>
+    )
   }
 
   return (
@@ -139,6 +168,7 @@ export function ConfigScopeStep({
                 }
                 item={item}
                 busy={busyKey === item.Spec.Key}
+                disabled={!editable || Boolean(busyKey)}
                 onSave={onSave}
                 deferred={deferred}
                 pending={pendingSettings[item.Spec.Key]}
@@ -158,12 +188,14 @@ export function ConfigScopeStep({
 function ConfigSettingEditor({
   item,
   busy,
+  disabled,
   onSave,
   deferred,
   pending,
 }: {
   item: SettingResult
   busy: boolean
+  disabled: boolean
   onSave: (
     item: SettingResult,
     value: string,
@@ -173,6 +205,7 @@ function ConfigSettingEditor({
   pending?: { value: string; action: string }
 }) {
   const { Spec: spec } = item
+  const inputId = useId()
   const [value, setValue] = useState(
     spec.Secret ? "" : (pending?.value ?? item.Value)
   )
@@ -183,8 +216,12 @@ function ConfigSettingEditor({
   const dirty = spec.Secret ? value.trim() !== "" : value !== item.Value
 
   async function save(action: "set" | "unset" | "rotate" | "verify" = "set") {
+    if (busy || disabled) return
     const ok = await onSave(item, value, action)
-    if (ok && spec.Secret) setValue("")
+    if (ok) {
+      if (spec.Secret) setValue("")
+      toast.success(deferred ? "Configuration change staged" : "Configuration updated")
+    }
   }
 
   return (
@@ -233,7 +270,7 @@ function ConfigSettingEditor({
           <ReadOnlyValue item={item} />
         ) : (
           <Field>
-            <FieldLabel>
+            <FieldLabel htmlFor={inputId}>
               {spec.Secret
                 ? item.Configured
                   ? "Replace credential"
@@ -242,8 +279,10 @@ function ConfigSettingEditor({
             </FieldLabel>
             <CanonicalSettingInput
               spec={spec}
+              id={inputId}
               value={value}
               onChange={setValue}
+              disabled={disabled}
             />
             {spec.Guidance ? (
               <FieldDescription>{spec.Guidance}</FieldDescription>
@@ -256,7 +295,7 @@ function ConfigSettingEditor({
             <ButtonGroup>
               {spec.Clearable ? (
                 <Button
-                  disabled={busy}
+                  disabled={busy || disabled || !writable}
                   size="sm"
                   variant="outline"
                   onClick={() => void save("unset")}
@@ -267,7 +306,7 @@ function ConfigSettingEditor({
               ) : null}
               {spec.Verifiable ? (
                 <Button
-                  disabled={busy}
+                  disabled={busy || disabled}
                   size="sm"
                   variant="outline"
                   onClick={() => void save("verify")}
@@ -278,12 +317,22 @@ function ConfigSettingEditor({
               ) : null}
               {writable ? (
                 <Button
-                  disabled={busy || !dirty}
+                  disabled={busy || disabled || !dirty}
                   size="sm"
                   onClick={() => void save("set")}
                 >
                   <Save />
                   {busy ? "Saving..." : deferred ? "Stage change" : "Save"}
+                </Button>
+              ) : null}
+              {spec.Rotatable ? (
+                <Button
+                  disabled={busy || disabled || !writable}
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void save("rotate")}
+                >
+                  <RotateCcw /> Rotate
                 </Button>
               ) : null}
             </ButtonGroup>

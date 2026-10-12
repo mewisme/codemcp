@@ -226,11 +226,6 @@ export function DesktopSetupDashboard({
             The same canonical config registry used during first run remains
             available here after setup.
           </p>
-          {setup.settingsError && !setup.settingsLoading ? (
-            <Button size="sm" variant="outline" onClick={() => void setup.loadSettings(undefined, true)}>
-              <RefreshCw /> Retry configuration
-            </Button>
-          ) : null}
         </div>
         <Tabs defaultValue="runtime">
           <TabsList variant="line" className="h-auto flex-wrap justify-start">
@@ -251,6 +246,9 @@ export function DesktopSetupDashboard({
                 error={setup.settingsError}
                 busyKey={setup.settingBusy}
                 onSave={setup.saveSetting}
+                editable={Boolean(session) && setup.configCatalogReady && !setup.busy}
+                availability={!setup.onboarding.selected_target_id ? "no-target" : session || !onSelectRuntimeTarget ? "ready" : "offline"}
+                onRetry={() => void setup.loadSettings(undefined, true)}
               />
             </TabsContent>
           ))}

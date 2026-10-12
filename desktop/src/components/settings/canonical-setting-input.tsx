@@ -14,18 +14,23 @@ export function CanonicalSettingInput({
   spec,
   value,
   onChange,
+  id,
+  disabled: externallyDisabled = false,
 }: {
   spec: SettingFieldSpec
   value: string
   onChange: (value: string) => void
+  id?: string
+  disabled?: boolean
 }) {
-  const disabled = !spec.Writable
+  const disabled = externallyDisabled || !spec.Writable
 
   if (spec.Kind === "bool") {
     const checked = value.trim().toLowerCase() === "true"
     return (
       <div className="flex items-center gap-3 rounded-lg border p-3">
         <Switch
+          id={id}
           checked={checked}
           disabled={disabled}
           onCheckedChange={(next) => onChange(String(next))}
@@ -40,7 +45,7 @@ export function CanonicalSettingInput({
   if (spec.Kind === "enum" && spec.Options?.length) {
     return (
       <Select disabled={disabled} value={value} onValueChange={onChange}>
-        <SelectTrigger className="w-full">
+        <SelectTrigger id={id} className="w-full">
           <SelectValue placeholder="Select a value" />
         </SelectTrigger>
         <SelectContent>
@@ -62,6 +67,7 @@ export function CanonicalSettingInput({
   if (spec.Kind === "list") {
     return (
       <Textarea
+        id={id}
         disabled={disabled}
         placeholder={
           spec.Input?.item_shape
@@ -76,6 +82,7 @@ export function CanonicalSettingInput({
 
   return (
     <Input
+      id={id}
       disabled={disabled}
       min={
         spec.Kind === "int" && spec.Input?.has_min_int

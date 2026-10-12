@@ -188,6 +188,10 @@ export function useDesktopSetupController(
         if (!isCurrent()) return false
         setSettings(next)
         setSettingsTargetId(targetId)
+        if (next.length === 0) {
+          setSettingsError("The selected runtime returned an empty canonical configuration catalog.")
+          return false
+        }
         const unsupported = unsupportedConfigSections(next)
         if (unsupported.length) {
           setSettingsError(
