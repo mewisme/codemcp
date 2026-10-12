@@ -33,12 +33,14 @@ function CommandDialog({
   description = "Search for a command to run...",
   children,
   className,
+  surface,
   showCloseButton = false,
   ...props
 }: React.ComponentProps<typeof Dialog> & {
   title?: string
   description?: string
   className?: string
+  surface?: "glass"
   showCloseButton?: boolean
 }) {
   return (
@@ -48,6 +50,7 @@ function CommandDialog({
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
       <DialogContent
+        data-desktop-surface={surface}
         className={cn(
           "top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0",
           className

@@ -41,8 +41,19 @@ parallel stores, protocol clients or renderers.
 renders the sidebar. `shell/control-center.tsx` coordinates the single runtime
 shell, persisted layout, target/session binding and native WebView parking
 acknowledgment. `shell/header.tsx` owns connection status and appearance controls;
-`shell/command-palette.tsx` and `shell/use-command-palette.ts` own Command-K and
-titlebar events; `shell/settings-page.tsx` with `shell/settings-model.ts` owns
+`shell/command-palette.tsx`, `shell/command-center-catalog.ts`,
+`shell/command-center-model.ts` and `shell/use-command-palette.ts` own the
+Command-K command center and titlebar events. It searches navigation routes,
+native-discovered runtime targets, shell actions and appearance preferences;
+its command registry delegates execution to the existing shell state owners.
+`Ctrl/Cmd+K` opens it, `>` restricts to actions, `/` to pages, `@` to runtimes,
+`#` to settings, and `Alt+P` pins the active result. Pins and recent command IDs
+are local UI preferences, not backend resources or authority.
+The Command Center uses the shared Canvas surface opacity/blur and a centered
+glass dialog. Navigation routes have no single-letter key bindings.
+Managed ChatGPT native WebViews install a document-start shortcut guard so
+the embedded website cannot consume Ctrl/Cmd+K as its own command.
+`shell/settings-page.tsx` with `shell/settings-model.ts` owns
 Appearance, Desktop/Notifications/Developer and Setup tab presentation.
 The titlebar, shell-local confirmations, layout model and colocated tests live
 under `shell/`; runtime operation authority stays in its existing modules.

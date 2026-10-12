@@ -368,12 +368,27 @@ function DesktopControlCenterShell({
             </DesktopCanvasPageEffect>
           </SidebarInset>
 
-          <DesktopCommandPalette
-            open={commandOpen && overlayReady}
-            currentPath={location.pathname}
-            onOpenChange={setCommandOpen}
-            onNavigate={go}
-          />
+          {commandOpen ? (
+            <DesktopCommandPalette
+              open={commandOpen && overlayReady}
+              currentPath={location.pathname}
+              runtimePhase={runtime.phase}
+              runtimeTargets={runtime.targets}
+              selectedRuntimeTargetId={runtime.selectedTargetId}
+              sidebarOpen={layout.sidebarOpen}
+              onOpenChange={setCommandOpen}
+              onNavigate={go}
+              onRefreshRuntime={() => void runtime.refresh()}
+              onSelectRuntimeTarget={(targetId) => void selectTarget(targetId)}
+              onToggleSidebar={() =>
+                updateLayout({ sidebarOpen: !layout.sidebarOpen })
+              }
+              onOpenSettings={(section) => {
+                setSettingsSection(section)
+                go("/settings")
+              }}
+            />
+          ) : null}
           <DesktopApprovalAttention
             connected={runtime.phase === "connected"}
             targetId={operatorTarget}

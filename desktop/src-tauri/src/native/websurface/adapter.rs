@@ -335,6 +335,9 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
             // Backing alpha stays opaque unless Canvas is explicitly enabled.
             .transparent(true)
             .initialization_script(APPEARANCE_BOOTSTRAP)
+            // Consume the browser's own Command+K handler in every managed
+            // ChatGPT surface, including agents. The shell owns this shortcut.
+            .initialization_script(include_str!("../command_shortcut_guard.js"))
             .on_navigation(surface_navigation_allowed)
             .on_new_window(|_, _| NewWindowResponse::Deny)
             .on_download(|_, _| false);

@@ -12,9 +12,7 @@ describe("Desktop shell navigation", () => {
     expect(navigation.map((item) => item.path).sort()).toEqual(
       [...desktopRoutePaths].sort()
     )
-    expect(new Set(navigation.map((item) => item.shortcut)).size).toBe(
-      navigation.length
-    )
+    expect(navigation.every((item) => !("shortcut" in item))).toBe(true)
     expect(
       navigation.every((item) => Boolean(pageDescriptions[item.path]))
     ).toBe(true)

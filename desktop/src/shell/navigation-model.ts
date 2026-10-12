@@ -18,28 +18,26 @@ export type NavigationItem = {
   path: DesktopRoutePath
   label: string
   icon: typeof House
-  shortcut?: string
 }
 
 export const primaryNavigation: NavigationItem[] = [
-  { path: "/home", label: "Home", icon: House, shortcut: "H" },
-  { path: "/openai", label: "OpenAI Workspace", icon: Sparkles, shortcut: "O" },
+  { path: "/home", label: "Home", icon: House },
+  { path: "/openai", label: "OpenAI Workspace", icon: Sparkles },
   {
     path: "/workspaces",
     label: "Workspaces",
     icon: FolderKanban,
-    shortcut: "W",
   },
-  { path: "/agents", label: "Agents", icon: Bot, shortcut: "A" },
+  { path: "/agents", label: "Agents", icon: Bot },
 ]
 
 export const secondaryNavigation: NavigationItem[] = [
-  { path: "/connections", label: "Connections", icon: Cable, shortcut: "C" },
-  { path: "/activity", label: "Activity", icon: Activity, shortcut: "Y" },
-  { path: "/approvals", label: "Approvals", icon: ShieldCheck, shortcut: "P" },
-  { path: "/runtime", label: "Runtime", icon: ServerCog, shortcut: "R" },
-  { path: "/advanced", label: "Advanced", icon: Layers3, shortcut: "V" },
-  { path: "/settings", label: "Settings", icon: Settings2, shortcut: "S" },
+  { path: "/connections", label: "Connections", icon: Cable },
+  { path: "/activity", label: "Activity", icon: Activity },
+  { path: "/approvals", label: "Approvals", icon: ShieldCheck },
+  { path: "/runtime", label: "Runtime", icon: ServerCog },
+  { path: "/advanced", label: "Advanced", icon: Layers3 },
+  { path: "/settings", label: "Settings", icon: Settings2 },
 ]
 
 export const navigation = [...primaryNavigation, ...secondaryNavigation]

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Desktop Command Center replaces the simple `Ctrl/Cmd+K` page picker with searchable pages, actions, native runtime targets, and appearance settings. Category prefixes (`>`, `/`, `@`, `#`), pinned commands, recent history, keyboard navigation, and a command details pane make the controls available without leaving the current page.
+- Managed ChatGPT WebViews now intercept `Ctrl/Cmd+K` before the embedded website handles it, preventing its own command/search interface from opening inside primary and agent surfaces.
+
 - Desktop approval prompts now group concurrent requests from agents and sessions in one non-dismissible, oldest-first tab list. Each request can be reviewed and approved or denied independently; resolved and timed-out requests leave the list automatically, while new requests do not interrupt the currently selected tab or repeatedly steal window focus.
 - Go runtime now permits up to three approval attempts for the same session and guarded action when a pending request times out (the initial request plus two retries). Agent-facing approval responses explain when and how to request another review; denied requests cannot use timeout retries, and the retry budget resets after an approved action is consumed.
 - Desktop Developer options now offers **Export Diagnostics** backed by a reusable, transport-neutral CodeMCP diagnostics collector. The versioned, numeric-only event and incident schema supports multiple independent subsystem sources and cross-source before/after snapshots, with bounded in-memory retention and manual JSON export. WebView2 geometry tracing is its first producer; runtime, IPC and other clients can adopt the same format without moving ownership of native surfaces or recording ChatGPT content, URLs or credentials.
@@ -23,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Desktop Command Center is centered onscreen and honors the Canvas surface transparency and blur preferences. Category prefixes also work when the search field is unfocused, and legacy single-letter page shortcuts have been removed.
 - Desktop Titlebar page actions now use true 28px icon buttons instead of visually squeezing text-sized buttons. Neutral actions use ghost styling, while primary actions retain their emphasis; standard Header mode preserves its original button sizes and labels.
 - Desktop Appearance now offers a persisted Header/Titlebar layout choice. Titlebar mode preserves the 36px native window bar, moves shared runtime and sidebar controls plus page-specific actions into compact, tooltip-labeled titlebar buttons, and hides both the standalone app header and page title card. The centered `Ctrl+K` page title automatically condenses when space is limited; classic Header mode retains its existing layout.
 - Desktop operational status badges now share consistent success, error, warning, information, debug, active, and neutral colors across runtime and ChatGPT connection headers, agents, approvals, activity, setup, workspaces, tools, Canvas, and the Telegram Mini App. The verified ChatGPT connection badge now sits beside its session label, while category and count badges keep their original neutral treatment.
