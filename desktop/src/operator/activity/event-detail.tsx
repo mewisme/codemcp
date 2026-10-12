@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react"
 
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { JsonViewer } from "@/components/display/json-viewer"
+import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
+import { StatusBadge } from "@/components/display/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -33,22 +35,6 @@ import {
 import { type ActivityRecord, activityStatus } from "./records"
 
 const height = "h-[max(16rem,calc(100dvh-22rem))] max-h-[72rem]"
-
-function StatusBadge({ status }: { status: string }) {
-  return (
-    <Badge
-      variant={
-        /error|failed|fatal/i.test(status)
-          ? "destructive"
-          : /warn|cancelled/i.test(status)
-            ? "secondary"
-            : "outline"
-      }
-    >
-      {status || "unknown"}
-    </Badge>
-  )
-}
 
 export type ActivitySurface =
   "runtime" | "activity" | "tools" | "executions" | "completions"
@@ -182,7 +168,7 @@ export function ActivityEventDetail({
             </CardDescription>
           </div>
           {event ? (
-            <StatusBadge
+            <SemanticStatusBadge
               status={
                 surface === "runtime" ? event.level : activityStatus(event)
               }
@@ -225,7 +211,9 @@ export function ActivityEventDetail({
                 {event.tool ? (
                   <Badge variant="secondary">{event.tool}</Badge>
                 ) : null}
-                {event.status ? <StatusBadge status={event.status} /> : null}
+                {event.status ? (
+                  <SemanticStatusBadge status={event.status} />
+                ) : null}
                 {record && record.steps.length > 1 ? (
                   <Badge variant="outline">{record.steps.length} updates</Badge>
                 ) : null}
@@ -298,7 +286,9 @@ export function ActivityEventDetail({
                       >
                         <div className="flex min-w-0 flex-1 flex-col gap-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            <StatusBadge status={activityStatus(step)} />
+                            <SemanticStatusBadge
+                              status={activityStatus(step)}
+                            />
                             <span className="text-xs text-muted-foreground">
                               {step.time}
                             </span>
@@ -351,11 +341,13 @@ export function ActivityEventDetail({
                   ) : null}
                   {diagnostic?.diagnostic?.redacted ||
                   diagnostic?.diagnostic?.truncated ? (
-                    <Badge variant="outline">
+                    <StatusBadge
+                      tone={diagnostic.diagnostic.redacted ? "info" : "warn"}
+                    >
                       {diagnostic.diagnostic.redacted
                         ? "Sensitive values redacted"
                         : "Response truncated"}
-                    </Badge>
+                    </StatusBadge>
                   ) : null}
                   {(
                     [

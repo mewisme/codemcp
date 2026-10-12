@@ -11,9 +11,10 @@ import { useEffect } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
 
+import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
+import { StatusBadge } from "@/components/display/status-badge"
 import { StateCut } from "@/components/keyframery/state-cut"
 import { ValueCut } from "@/components/keyframery/value-cut"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -423,7 +424,7 @@ export function DesktopHomeDashboard({
                           </ItemDescription>
                         </ItemContent>
                         <ItemActions className="shrink-0">
-                          <Badge variant="outline">{agent.state}</Badge>
+                          <SemanticStatusBadge status={agent.state} />
                           <ArrowRight />
                         </ItemActions>
                       </button>
@@ -488,7 +489,7 @@ export function DesktopHomeDashboard({
                           </ItemDescription>
                         </ItemContent>
                         {workspace.available === false ? (
-                          <Badge variant="destructive">Unavailable</Badge>
+                          <StatusBadge tone="error">Unavailable</StatusBadge>
                         ) : (
                           <CircleCheck
                             className="size-4 shrink-0 text-muted-foreground"

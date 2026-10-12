@@ -1,6 +1,18 @@
-import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
+import { StatusBadge } from "@/components/display/status-badge"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemTitle,
+} from "@/components/ui/item"
 
 import { useStatusToast } from "../../shell/use-status-toast"
 
@@ -48,9 +60,9 @@ export function FinishStep({
                     : "Canonical setup"}
                 </ItemDescription>
               </ItemContent>
-              <Badge variant={step.ready ? "secondary" : "outline"}>
+              <StatusBadge tone={step.ready ? "success" : "warn"}>
                 {step.ready ? "Ready" : "Incomplete"}
-              </Badge>
+              </StatusBadge>
             </Item>
           ))}
         </ItemGroup>

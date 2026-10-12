@@ -16,6 +16,10 @@ import {
   useState,
 } from "react"
 
+import {
+  StatusBadge,
+  type StatusBadgeTone,
+} from "@/components/display/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -876,6 +880,39 @@ export function DesktopCanvasHero({
     inViewport &&
     !failed &&
     (renderer === "webgpu" ? webgpu === "available" : webgl2 === "available")
+  const rendererLabel =
+    !effect || !renderer
+      ? "Unavailable"
+      : !active || !inViewport
+        ? reducedMotion
+          ? "Reduced motion"
+          : "Paused"
+        : failed
+          ? "Static fallback"
+          : hadWebGpuFailure
+            ? "WebGL fallback"
+            : !running &&
+                preferences.renderer !== "webgl" &&
+                webgpu === "checking"
+              ? "Checking GPU"
+              : !running && webgl2 === "checking" && renderer === "webgl"
+                ? "Checking GPU"
+                : !running && renderer === "webgl" && webgl2 === "unavailable"
+                  ? "Static fallback"
+                  : renderer === "webgpu"
+                    ? "WebGPU"
+                    : "WebGL"
+  const rendererTone: StatusBadgeTone =
+    rendererLabel === "Unavailable"
+      ? "error"
+      : rendererLabel === "Static fallback" ||
+          rendererLabel === "WebGL fallback"
+        ? "warn"
+        : rendererLabel === "Checking GPU"
+          ? "info"
+          : rendererLabel === "Paused" || rendererLabel === "Reduced motion"
+            ? "neutral"
+            : "success"
   const resetKey = `${variantKey}:${retryRevision}`
 
   return (
@@ -946,37 +983,10 @@ export function DesktopCanvasHero({
             <Sparkles data-icon="inline-start" />
             {effect ? effect.replace("-", " ") : "No supported effect"}
           </Badge>
-          <Badge
-            variant="outline"
-            className="border border-border bg-background/90 text-[10px]"
-          >
+          <StatusBadge tone={rendererTone} className="text-[10px]">
             <Cpu data-icon="inline-start" />
-            {!effect || !renderer
-              ? "Unavailable"
-              : !active || !inViewport
-                ? reducedMotion
-                  ? "Reduced motion"
-                  : "Paused"
-                : failed
-                  ? "Static fallback"
-                  : hadWebGpuFailure
-                    ? "WebGL fallback"
-                    : !running &&
-                        preferences.renderer !== "webgl" &&
-                        webgpu === "checking"
-                      ? "Checking GPU"
-                      : !running &&
-                          webgl2 === "checking" &&
-                          renderer === "webgl"
-                        ? "Checking GPU"
-                        : !running &&
-                            renderer === "webgl" &&
-                            webgl2 === "unavailable"
-                          ? "Static fallback"
-                          : renderer === "webgpu"
-                            ? "WebGPU"
-                            : "WebGL"}
-          </Badge>
+            {rendererLabel}
+          </StatusBadge>
         </div>
       </div>
     </section>

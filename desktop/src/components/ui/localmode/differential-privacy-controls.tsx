@@ -4,6 +4,7 @@ import { ChevronDown, Lock, ShieldCheck } from "lucide-react"
 import { Slider as SliderPrimitive } from "radix-ui"
 
 import { cn } from "cn"
+import { StatusBadge } from "@/components/display/status-badge"
 import { Badge } from "@/components/ui/badge"
 import {
   Collapsible,
@@ -164,9 +165,9 @@ export function DifferentialPrivacyControls({
           Differential Privacy
         </span>
         <span className="flex items-center gap-2">
-          <Badge variant={enabled ? "default" : "outline"}>
+          <StatusBadge tone={enabled ? "success" : "neutral"}>
             {enabled ? "On" : "Off"}
-          </Badge>
+          </StatusBadge>
           <ChevronDown
             className="size-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-180"
             aria-hidden
@@ -320,8 +321,8 @@ export function DpAppliedBadge({
   className,
 }: DpAppliedBadgeProps) {
   return (
-    <Badge
-      variant="secondary"
+    <StatusBadge
+      tone="success"
       className={cn("gap-1.5 font-normal", className)}
       title={`Differential privacy applied with ε=${epsilon}`}
     >
@@ -331,7 +332,7 @@ export function DpAppliedBadge({
       {dimensions != null && (
         <span className="font-mono text-muted-foreground">· {dimensions}d</span>
       )}
-    </Badge>
+    </StatusBadge>
   )
 }
 

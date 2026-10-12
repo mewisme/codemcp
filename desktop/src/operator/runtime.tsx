@@ -14,7 +14,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 
 import { JsonViewer } from "@/components/display/json-viewer"
-import { Badge } from "@/components/ui/badge"
+import { StatusBadge } from "@/components/display/status-badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
@@ -325,9 +325,9 @@ export function DesktopRuntimeOperatorPage({
               </p>
             </div>
             {readiness.length > 0 && (
-              <Badge variant={allReady ? "secondary" : "outline"}>
+              <StatusBadge tone={allReady ? "success" : "warn"}>
                 {readyCount} / {readiness.length} ready
-              </Badge>
+              </StatusBadge>
             )}
           </div>
           {readiness.length ? (
@@ -414,11 +414,13 @@ export function DesktopRuntimeOperatorPage({
                             {part.configured ? "Configured" : "Not configured"}
                           </TableCell>
                           <TableCell className="text-right">
-                            <Badge
-                              variant={
-                                connected && part.ready && part.configured
-                                  ? "secondary"
-                                  : "outline"
+                            <StatusBadge
+                              tone={
+                                !connected
+                                  ? "error"
+                                  : part.ready && part.configured
+                                    ? "success"
+                                    : "warn"
                               }
                             >
                               {!connected
@@ -426,7 +428,7 @@ export function DesktopRuntimeOperatorPage({
                                 : part.ready && part.configured
                                   ? "Ready"
                                   : "Pending"}
-                            </Badge>
+                            </StatusBadge>
                           </TableCell>
                         </TableRow>
                       ))}

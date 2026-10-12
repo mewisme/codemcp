@@ -19,6 +19,7 @@ import {
 import { useLocation, useNavigate } from "react-router-dom"
 import { toast } from "sonner"
 
+import { StatusBadge } from "@/components/display/status-badge"
 import { ListCut } from "@/components/keyframery/list-cut"
 import { LoadCut } from "@/components/keyframery/load-cut"
 import { MatchCut } from "@/components/keyframery/match-cut"
@@ -515,8 +516,8 @@ export function DesktopWorkspaceManagement({
                                     </span>
                                   </ItemContent>
                                   {workspace ? (
-                                    <Badge
-                                      variant={
+                                    <StatusBadge
+                                      tone={
                                         workspace.available === false
                                           ? "destructive"
                                           : "outline"
@@ -525,7 +526,7 @@ export function DesktopWorkspaceManagement({
                                       {workspace.available === false
                                         ? "Unavailable"
                                         : "Available"}
-                                    </Badge>
+                                    </StatusBadge>
                                   ) : null}
                                   <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
                                 </button>

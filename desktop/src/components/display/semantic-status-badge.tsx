@@ -1,6 +1,8 @@
 import { semanticStatusTone } from "@/components/display/semantic-status"
-import { Badge } from "@/components/ui/badge"
-import { cn } from "@/lib/utils"
+import {
+  StatusBadge,
+  type StatusBadgeTone,
+} from "@/components/display/status-badge"
 
 export function SemanticStatusBadge({
   status,
@@ -10,25 +12,11 @@ export function SemanticStatusBadge({
   className?: string
 }) {
   const tone = semanticStatusTone(status)
+  const badgeTone: StatusBadgeTone =
+    tone === "danger" ? "error" : tone === "warning" ? "warn" : tone
   return (
-    <Badge
-      className={cn(
-        "shrink-0",
-        tone === "success" &&
-          "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-        tone === "warning" &&
-          "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400",
-        className
-      )}
-      variant={
-        tone === "danger"
-          ? "destructive"
-          : tone === "active"
-            ? "secondary"
-            : "outline"
-      }
-    >
+    <StatusBadge tone={badgeTone} className={className}>
       {status}
-    </Badge>
+    </StatusBadge>
   )
 }

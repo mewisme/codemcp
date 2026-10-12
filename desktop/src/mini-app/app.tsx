@@ -17,6 +17,7 @@ import { JsonViewer } from "@/components/display/json-viewer"
 import { ResponsiveDialog } from "@/components/display/responsive-dialog"
 import { semanticStatusTone } from "@/components/display/semantic-status"
 import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
+import { StatusBadge } from "@/components/display/status-badge"
 import { TextViewer } from "@/components/display/text-viewer"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -1047,14 +1048,15 @@ function ConnectionBadge({
   paused: boolean
 }) {
   if (paused && state === "live")
-    return <Badge variant="secondary">Paused</Badge>
-  if (state === "live") return <Badge variant="outline">Live</Badge>
-  if (state === "suspended") return <Badge variant="secondary">Inactive</Badge>
+    return <StatusBadge tone="neutral">Paused</StatusBadge>
+  if (state === "live") return <StatusBadge tone="success">Live</StatusBadge>
+  if (state === "suspended")
+    return <StatusBadge tone="neutral">Inactive</StatusBadge>
   if (state === "reconnecting")
-    return <Badge variant="secondary">Reconnecting</Badge>
+    return <StatusBadge tone="active">Reconnecting</StatusBadge>
   if (state === "disconnected")
-    return <Badge variant="destructive">Offline</Badge>
-  return <Badge variant="secondary">Connecting</Badge>
+    return <StatusBadge tone="error">Offline</StatusBadge>
+  return <StatusBadge tone="active">Connecting</StatusBadge>
 }
 
 function ActivityEmptyState({

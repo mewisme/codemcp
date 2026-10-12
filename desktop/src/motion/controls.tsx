@@ -1,6 +1,6 @@
 import { Clapperboard, RotateCcw } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
+import { StatusBadge } from "@/components/display/status-badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { DesktopScrubber } from "@/components/ui/desktop-scrubber"
@@ -66,9 +66,11 @@ export function DesktopMotionInteractionSettings() {
           description="Animate Desktop controls and feedback."
         />
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline">
+          <StatusBadge
+            tone={active ? "success" : reducedMotion ? "info" : "neutral"}
+          >
             {active ? "Active" : reducedMotion ? "Reduced motion" : "Off"}
-          </Badge>
+          </StatusBadge>
           <Button
             size="sm"
             variant="outline"

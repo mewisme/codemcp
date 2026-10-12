@@ -1,5 +1,6 @@
 import { RefreshCw } from "lucide-react"
 
+import { StatusBadge } from "@/components/display/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -109,15 +110,13 @@ export function DesktopSetupDashboard({
                 Setup always executes in the selected target environment.
               </CardDescription>
             </div>
-            <Badge
-              variant={
-                requiredSetupReady(setup.inventory) ? "secondary" : "outline"
-              }
+            <StatusBadge
+              tone={requiredSetupReady(setup.inventory) ? "success" : "warn"}
             >
               {requiredSetupReady(setup.inventory)
                 ? "Required setup ready"
                 : "Required setup incomplete"}
-            </Badge>
+            </StatusBadge>
             <Button
               disabled={setup.loading || Boolean(setup.busy)}
               size="sm"

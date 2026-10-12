@@ -27,7 +27,10 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
-import { Badge } from "@/components/ui/badge"
+import {
+  StatusBadge,
+  type StatusBadgeTone,
+} from "@/components/display/status-badge"
 
 /** Tool invocation status taxonomy. */
 export type ToolStatus =
@@ -49,32 +52,32 @@ export interface ToolCall {
 
 const STATUS_META: Record<
   ToolStatus,
-  { label: string; icon: React.ReactNode; badge: string }
+  { label: string; icon: React.ReactNode; tone: StatusBadgeTone }
 > = {
   pending: {
     label: "Pending",
     icon: <CircleDashed className="size-3" />,
-    badge: "bg-muted text-muted-foreground",
+    tone: "neutral",
   },
   running: {
     label: "Running",
     icon: <Loader2 className="size-3 animate-spin" />,
-    badge: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+    tone: "active",
   },
   streaming: {
     label: "Streaming",
     icon: <Loader2 className="size-3 animate-spin" />,
-    badge: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+    tone: "active",
   },
   completed: {
     label: "Completed",
     icon: <CheckCircle2 className="size-3" />,
-    badge: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+    tone: "success",
   },
   error: {
     label: "Error",
     icon: <AlertCircle className="size-3" />,
-    badge: "bg-destructive/15 text-destructive",
+    tone: "error",
   },
 }
 
@@ -143,10 +146,10 @@ export function ToolHeader({
       <span className="min-w-0 truncate font-medium text-foreground">
         {name}
       </span>
-      <Badge className={cn("ml-2 shrink-0 gap-1", meta.badge)}>
+      <StatusBadge tone={meta.tone} className="ml-2 shrink-0 gap-1">
         {meta.icon}
         {meta.label}
-      </Badge>
+      </StatusBadge>
       <ChevronDown
         className={cn(
           "ml-auto size-4 shrink-0 text-muted-foreground transition-transform",

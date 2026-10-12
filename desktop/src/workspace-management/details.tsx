@@ -12,6 +12,7 @@ import { useState } from "react"
 
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { JsonViewer } from "@/components/display/json-viewer"
+import { StatusBadge } from "@/components/display/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -101,13 +102,11 @@ export function WorkspaceDetail({
               {workspace.path}
             </CardDescription>
           </div>
-          <Badge
-            variant={
-              workspace.available === false ? "destructive" : "secondary"
-            }
+          <StatusBadge
+            tone={workspace.available === false ? "error" : "success"}
           >
             {workspace.available === false ? "Unavailable" : "Available"}
-          </Badge>
+          </StatusBadge>
           <Button
             variant="ghost"
             size="icon-sm"

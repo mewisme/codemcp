@@ -15,6 +15,10 @@ import { ChevronDown, CornerDownRight, Flag, Loader2 } from "lucide-react"
 import { cn } from "cn"
 import { JsonViewer } from "@/components/display/json-viewer"
 import { Badge } from "@/components/ui/badge"
+import {
+  StatusBadge,
+  type StatusBadgeTone,
+} from "@/components/display/status-badge"
 
 /** An agent step (mirrors `@localmode/core` `AgentStep`). */
 export interface AgentStep {
@@ -40,23 +44,23 @@ const DEFAULT_TOOL_COLOR = "bg-muted text-muted-foreground"
 
 const FINISH_REASON_META: Record<
   AgentFinishReason,
-  { label: string; className: string } | null
+  { label: string; tone: StatusBadgeTone } | null
 > = {
   finish: null,
   max_steps: {
     label: "Max steps reached",
-    className: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+    tone: "warn",
   },
   timeout: {
     label: "Timed out",
-    className: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+    tone: "warn",
   },
   loop_detected: {
     label: "Loop detected",
-    className: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+    tone: "warn",
   },
-  aborted: { label: "Aborted", className: "bg-muted text-muted-foreground" },
-  error: { label: "Error", className: "bg-destructive/15 text-destructive" },
+  aborted: { label: "Aborted", tone: "neutral" },
+  error: { label: "Error", tone: "error" },
 }
 
 /** Props for {@link AgentStepTimeline}. */
@@ -137,7 +141,7 @@ export function AgentStepTimeline({
       {finishMeta && (
         <div className="flex gap-3">
           <span aria-hidden="true" className="w-3.5 shrink-0" />
-          <Badge className={finishMeta.className}>{finishMeta.label}</Badge>
+          <StatusBadge tone={finishMeta.tone}>{finishMeta.label}</StatusBadge>
         </div>
       )}
 

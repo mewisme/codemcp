@@ -135,6 +135,7 @@ function TargetOpenAIWorkspace({
         onCollapsedChange={onCollapsedChange}
         agents={agents}
         chatGPTStatus={chatGPTStatus}
+        verifiedSurfaceReady={session.verifiedSurfaceReady}
         primary={primary}
         connected={connected}
         primaryRevealNonce={primaryRevealNonce}

@@ -1,6 +1,6 @@
 import { Clock3, TerminalSquare } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
+import { StatusBadge } from "@/components/display/status-badge"
 import { Separator } from "@/components/ui/separator"
 
 /** Safe identity-only summary shared by the native overlay and DOM fallback. */
@@ -24,12 +24,12 @@ export function ApprovalRequestSummary({
         <span className="text-xs font-medium text-muted-foreground">
           Requested operation
         </span>
-        <Badge variant={urgent ? "destructive" : "secondary"}>
+        <StatusBadge tone={urgent ? "error" : "warn"}>
           <Clock3 aria-hidden="true" className="size-3" />
           <span role="timer" aria-label="Approval time remaining">
             {countdown}
           </span>
-        </Badge>
+        </StatusBadge>
       </div>
       <div className="min-w-0 rounded-xl border bg-muted/20 p-3.5">
         <div className="flex min-w-0 items-center gap-3">

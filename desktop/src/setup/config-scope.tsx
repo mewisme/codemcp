@@ -2,6 +2,7 @@ import { Check, ChevronLeft, ChevronRight, RotateCcw, Save } from "lucide-react"
 import { useId, useState } from "react"
 import { toast } from "sonner"
 
+import { StatusBadge } from "@/components/display/status-badge"
 import { CanonicalSettingInput } from "@/components/settings/canonical-setting-input"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -246,7 +247,9 @@ function ConfigSettingEditor({
           </div>
           <div className="flex flex-wrap gap-1">
             {spec.Secret ? <Badge variant="outline">Secret</Badge> : null}
-            {pending ? <Badge variant="secondary">Pending apply</Badge> : null}
+            {pending ? (
+              <StatusBadge tone="warn">Pending apply</StatusBadge>
+            ) : null}
             {spec.Rotatable ? (
               <Badge variant="outline">Managed rotation</Badge>
             ) : null}
@@ -256,9 +259,9 @@ function ConfigSettingEditor({
               <Badge variant="outline">Read only</Badge>
             ) : null}
             {item.Configured !== undefined ? (
-              <Badge variant={item.Configured ? "secondary" : "outline"}>
+              <StatusBadge tone={item.Configured ? "success" : "warn"}>
                 {item.Configured ? "Configured" : "Not configured"}
-              </Badge>
+              </StatusBadge>
             ) : null}
           </div>
         </div>

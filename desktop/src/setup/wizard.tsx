@@ -1,6 +1,7 @@
 import { Check, ChevronLeft, ChevronRight } from "lucide-react"
 import type { CSSProperties } from "react"
 
+import { StatusBadge } from "@/components/display/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
@@ -151,12 +152,12 @@ export function DesktopSetupWizard({
                           setup.onboarding.skipped_optional_ids,
                           step.id
                         ) ? (
-                          <Badge
-                            variant="outline"
+                          <StatusBadge
+                            tone="neutral"
                             className="ml-auto text-[10px]"
                           >
                             Skipped
-                          </Badge>
+                          </StatusBadge>
                         ) : null}
                       </SidebarMenuButton>
                     </SidebarMenuItem>
@@ -199,7 +200,11 @@ export function DesktopSetupWizard({
               </p>
             </div>
 
-            <WizardStepContent current={current} setup={setup} target={target} />
+            <WizardStepContent
+              current={current}
+              setup={setup}
+              target={target}
+            />
 
             <Separator />
 

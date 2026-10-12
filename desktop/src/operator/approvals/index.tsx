@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import { DetailSummary } from "@/components/display/detail-row"
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { JsonViewer } from "@/components/display/json-viewer"
+import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -103,7 +104,7 @@ function ApprovalInspectContent({
               decision={detail.status === "approved" ? "approved" : "rejected"}
             />
           ) : (
-            <Badge variant="outline">{detail.status}</Badge>
+            <SemanticStatusBadge status={detail.status} />
           )}
         </div>
         <DetailSummary
@@ -509,13 +510,7 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
                 <ItemContent className="min-w-0">
                   <ItemTitle className="flex flex-wrap items-center gap-2">
                     <span className="truncate">{request.title}</span>
-                    <Badge
-                      variant={
-                        request.status === "pending" ? "outline" : "secondary"
-                      }
-                    >
-                      {request.status}
-                    </Badge>
+                    <SemanticStatusBadge status={request.status} />
                   </ItemTitle>
                   <ItemDescription className="text-xs break-all">
                     {request.target_tool} · {request.workspace_id} ·{" "}

@@ -131,8 +131,8 @@ describe("DesktopAgentsPage", () => {
       "failed"
     )
     expect(failed.querySelector('[data-slot="badge"]')).toHaveAttribute(
-      "data-variant",
-      "destructive"
+      "data-status-tone",
+      "error"
     )
     expect(
       screen.queryByRole("button", { name: /Cancel agent/ })

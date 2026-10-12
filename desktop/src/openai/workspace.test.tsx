@@ -2016,6 +2016,15 @@ describe("Desktop native OpenAI child binding", () => {
       authenticated: true,
     })
     expect(await screen.findByText("Connected")).toBeInTheDocument()
+    const statusBadge = screen
+      .getByText("Connected")
+      .closest('[data-slot="badge"]')
+    const chatGPTBadge = screen
+      .getByText("ChatGPT")
+      .closest('[data-slot="badge"]')
+    expect(statusBadge?.nextElementSibling).toBe(chatGPTBadge)
+    expect(statusBadge).toHaveClass("h-5")
+    expect(chatGPTBadge).toHaveClass("h-5")
     expect(
       screen.queryByRole("button", {
         name: /Sign in again|Sign in to ChatGPT|Reopen ChatGPT/i,

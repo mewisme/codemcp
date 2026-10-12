@@ -1,5 +1,4 @@
 import {
-  CircleCheck,
   Eye,
   EyeOff,
   LogIn,
@@ -11,7 +10,6 @@ import {
 } from "lucide-react"
 import type { Dispatch, SetStateAction } from "react"
 
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -89,12 +87,6 @@ export function OpenAIWorkspaceToolbar({
 }: Props) {
   return (
     <DesktopPageHeaderActions>
-      {connected && verifiedSurfaceReady && (
-        <Badge variant="secondary" className="shrink-0 gap-1.5">
-          <CircleCheck data-icon="inline-start" className="text-success" />
-          <span className="hidden sm:inline">Connected</span>
-        </Badge>
-      )}
       {connected &&
         chatGPTStatus?.desktop_host_available &&
         chatGPTStatus.enabled &&

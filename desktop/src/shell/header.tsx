@@ -12,6 +12,7 @@ import {
   Sun,
 } from "lucide-react"
 
+import { statusToneClasses } from "@/components/display/status-badge-tone"
 import { useTheme } from "@/components/layout/theme-provider"
 import { Button } from "@/components/ui/button"
 import {
@@ -216,13 +217,13 @@ function ConnectionStatusIcon({ phase }: { phase: DesktopShellPhase }) {
 
 function phaseTone(phase: DesktopShellPhase) {
   if (phase === "connected") {
-    return "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+    return statusToneClasses.success
   }
   if (phase === "degraded") {
-    return "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+    return statusToneClasses.warn
   }
   if (phase === "disconnected") {
-    return "border-destructive/30 bg-destructive/10 text-destructive"
+    return statusToneClasses.error
   }
-  return "border-border bg-muted/50 text-muted-foreground"
+  return statusToneClasses.active
 }

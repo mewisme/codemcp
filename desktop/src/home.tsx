@@ -9,8 +9,8 @@ import {
 } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 
+import { StatusBadge } from "@/components/display/status-badge"
 import { StateCut } from "@/components/keyframery/state-cut"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -213,9 +213,9 @@ function ConnectionsSummary({
                   <ItemTitle>{label}</ItemTitle>
                 </ItemContent>
                 <StateCut state={ready ? "ready" : "not-ready"}>
-                  <Badge variant={ready ? "secondary" : "outline"}>
+                  <StatusBadge tone={ready ? "success" : "warn"}>
                     {ready ? "Ready" : "Not ready"}
-                  </Badge>
+                  </StatusBadge>
                 </StateCut>
               </Item>
             ))}

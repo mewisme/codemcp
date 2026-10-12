@@ -1,8 +1,21 @@
 import { Check, Wrench } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
+import { StatusBadge } from "@/components/display/status-badge"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item"
 
 import type { SetupComponent } from "../types"
 import { Summary } from "./summary"
@@ -54,9 +67,18 @@ export function SystemStep({
                 {component.detail || component.state}
               </ItemDescription>
             </ItemContent>
-            <Badge variant={component.ready ? "secondary" : "outline"}>
+            <StatusBadge
+              tone={
+                component.ready
+                  ? "success"
+                  : component.state === "failed" ||
+                      component.state === "unavailable"
+                    ? "error"
+                    : "warn"
+              }
+            >
               {component.ready ? "Ready" : component.state}
-            </Badge>
+            </StatusBadge>
           </Item>
         ))}
       </ItemGroup>

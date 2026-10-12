@@ -6,6 +6,8 @@ import {
   Wrench,
 } from "lucide-react"
 
+import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
+import { StatusBadge } from "@/components/display/status-badge"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -80,7 +82,9 @@ export function SetupStepCard({
             </Badge>
             <StateBadge step={step} />
             {step.existing ? <Badge variant="outline">Existing</Badge> : null}
-            {skipped ? <Badge variant="outline">Skipped for now</Badge> : null}
+            {skipped ? (
+              <StatusBadge tone="neutral">Skipped for now</StatusBadge>
+            ) : null}
           </div>
         </div>
       </CardHeader>
@@ -105,11 +109,20 @@ export function SetupStepCard({
                     {component.detail || canonicalStateLabel(component.state)}
                   </ItemDescription>
                 </ItemContent>
-                <Badge variant={component.ready ? "secondary" : "outline"}>
+                <StatusBadge
+                  tone={
+                    component.ready
+                      ? "success"
+                      : component.state === "failed" ||
+                          component.state === "unavailable"
+                        ? "error"
+                        : "warn"
+                  }
+                >
                   {component.ready
                     ? "Ready"
                     : canonicalStateLabel(component.state)}
-                </Badge>
+                </StatusBadge>
               </Item>
             ))}
           </ItemGroup>
@@ -139,7 +152,7 @@ export function SetupStepCard({
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {item.message || item.phase}
                 </span>
-                <Badge variant="outline">{item.state}</Badge>
+                <SemanticStatusBadge status={item.state} />
               </div>
             ))}
           </div>
@@ -184,10 +197,12 @@ export function SetupStepCard({
 }
 
 function StateBadge({ step }: { step: SetupStep }) {
-  if (step.ready) return <Badge variant="secondary">Ready</Badge>
+  if (step.ready) return <StatusBadge tone="success">Ready</StatusBadge>
   if (step.state === "failed")
-    return <Badge variant="destructive">Failed</Badge>
-  return <Badge variant="outline">{canonicalStateLabel(step.state)}</Badge>
+    return <StatusBadge tone="error">Failed</StatusBadge>
+  return (
+    <StatusBadge tone="warn">{canonicalStateLabel(step.state)}</StatusBadge>
+  )
 }
 
 function StepIcon({ state }: { state: SetupStep["state"] }) {

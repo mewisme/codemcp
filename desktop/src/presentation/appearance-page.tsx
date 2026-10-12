@@ -13,6 +13,7 @@ import {
 } from "lucide-react"
 import { useRef, useState } from "react"
 
+import { StatusBadge } from "@/components/display/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardHeader } from "@/components/ui/card"
@@ -562,7 +563,7 @@ export function DesktopAppearancePage() {
                           <span className="text-xs text-muted-foreground">
                             Your image
                           </span>
-                          <Badge variant="outline">Active</Badge>
+                          <StatusBadge tone="success">Active</StatusBadge>
                         </div>
                       </div>
                     ) : null}
@@ -671,7 +672,17 @@ export function DesktopAppearancePage() {
                       </Select>
                       <FieldDescription className="flex flex-wrap items-center gap-2">
                         <span>Active:</span>
-                        <Badge variant="outline">
+                        <StatusBadge
+                          tone={
+                            preferences.effect === "none"
+                              ? "neutral"
+                              : !availableEffects.length
+                                ? checking
+                                  ? "info"
+                                  : "warn"
+                                : "success"
+                          }
+                        >
                           {preferences.effect === "none"
                             ? "Not required"
                             : !availableEffects.length
@@ -681,7 +692,7 @@ export function DesktopAppearancePage() {
                               : effectiveRenderer === "webgpu"
                                 ? "WebGPU"
                                 : "WebGL"}
-                        </Badge>
+                        </StatusBadge>
                         {preferences.effect !== "none" &&
                         preferences.renderer !== "webgl" &&
                         webgpu === "checking" ? (

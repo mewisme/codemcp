@@ -14,6 +14,7 @@ import {
 } from "lucide-react"
 import { useMemo, useState } from "react"
 
+import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -95,19 +96,7 @@ function filterValue(event: ActivityEvent, surface: ActivitySurface) {
 }
 
 function StateBadge({ value }: { value: string }) {
-  return (
-    <Badge
-      variant={
-        /error|failed|fatal/i.test(value)
-          ? "destructive"
-          : /warn|cancelled/i.test(value)
-            ? "secondary"
-            : "outline"
-      }
-    >
-      {value || "unknown"}
-    </Badge>
-  )
+  return <SemanticStatusBadge status={value || "unknown"} />
 }
 
 function EntryRow({

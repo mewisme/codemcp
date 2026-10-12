@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { JsonViewer } from "@/components/display/json-viewer"
+import { StatusBadge } from "@/components/display/status-badge"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -391,7 +392,7 @@ export function DesktopOperationBrowser({
                             )}
                           </Badge>
                           {!operation.readiness.ready && (
-                            <Badge variant="destructive">Unavailable</Badge>
+                            <StatusBadge tone="error">Unavailable</StatusBadge>
                           )}
                         </div>
                       </div>
@@ -427,9 +428,9 @@ export function DesktopOperationBrowser({
                     </div>
                     <div className="flex gap-1">
                       <Badge variant="outline">{category}</Badge>
-                      <Badge variant={executable ? "secondary" : "destructive"}>
+                      <StatusBadge tone={executable ? "success" : "error"}>
                         {executable ? "Available" : "Unavailable"}
-                      </Badge>
+                      </StatusBadge>
                     </div>
                   </div>
                   {!selected.readiness.ready ? (

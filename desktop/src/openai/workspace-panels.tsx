@@ -1,4 +1,4 @@
-import { Bot, Square } from "lucide-react"
+import { Bot, CircleCheck, Square } from "lucide-react"
 import {
   type Dispatch,
   type SetStateAction,
@@ -8,6 +8,8 @@ import {
 } from "react"
 import type { GroupImperativeHandle } from "react-resizable-panels"
 
+import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
+import { StatusBadge } from "@/components/display/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -45,6 +47,7 @@ type Props = {
   onCollapsedChange: (value: boolean) => void
   agents: ReturnType<typeof useOpenAIAgents>
   chatGPTStatus: DesktopChatGPTStatus | null
+  verifiedSurfaceReady: boolean
   primary?: DesktopAgentSurface
   connected: boolean
   primaryRevealNonce: number
@@ -67,6 +70,7 @@ export function OpenAIWorkspacePanels({
   onCollapsedChange,
   agents,
   chatGPTStatus,
+  verifiedSurfaceReady,
   primary,
   connected,
   primaryRevealNonce,
@@ -133,9 +137,17 @@ export function OpenAIWorkspacePanels({
               <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
                 PRIMARY SESSION
               </span>
-              <Badge variant="outline" className="font-normal">
-                ChatGPT
-              </Badge>
+              <div className="flex items-center gap-1">
+                {connected && verifiedSurfaceReady && (
+                  <StatusBadge tone="success" className="gap-1.5">
+                    <CircleCheck data-icon="inline-start" />
+                    Connected
+                  </StatusBadge>
+                )}
+                <Badge variant="outline" className="font-normal">
+                  ChatGPT
+                </Badge>
+              </div>
             </div>
             <NativeSurfaceRegion
               surfaceId={primary?.surface_id}
@@ -214,7 +226,7 @@ export function OpenAIWorkspacePanels({
             />
             {current && (
               <div className="flex min-h-8 shrink-0 items-center gap-2">
-                <Badge variant="outline">{current.agent.state}</Badge>
+                <SemanticStatusBadge status={current.agent.state} />
                 <span className="truncate text-xs text-muted-foreground">
                   {current.agent.backend} · turn {current.agent.turn} ·{" "}
                   {current.agent.workspace_id}
