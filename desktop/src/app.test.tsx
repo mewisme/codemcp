@@ -580,7 +580,7 @@ describe("DesktopApp setup gate", () => {
     expect(screen.getByRole("tab", { name: "Appearance" })).toBeInTheDocument()
   })
 
-  it("keeps both shell headers aligned and the collapsed sidebar icon-only", async () => {
+  it("keeps one permanent sidebar trigger and a clickable collapsed logo", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()
     renderDesktop(client)
@@ -590,20 +590,11 @@ describe("DesktopApp setup gate", () => {
     const headerTrigger = document.querySelector(
       "[data-desktop-sidebar-trigger='header']"
     )
-    const sidebarTrigger = document.querySelector(
-      "[data-desktop-sidebar-trigger='sidebar']"
-    )
     expect(headerTrigger).toBeInTheDocument()
-    expect(sidebarTrigger).toBeInTheDocument()
-    expect(sidebarTrigger).toHaveClass(
-      "hidden",
-      "group-data-[collapsible=icon]:flex",
-      "mx-auto"
-    )
-    expect(sidebarTrigger?.parentElement).toBe(
-      document.querySelector("[data-slot='sidebar-header']")
-    )
-    expect(sidebarTrigger?.parentElement).toHaveClass(
+    expect(
+      document.querySelector("[data-desktop-sidebar-trigger='sidebar']")
+    ).toBeNull()
+    expect(document.querySelector("[data-slot='sidebar-header']")).toHaveClass(
       "h-14",
       "shrink-0",
       "flex-row",
@@ -617,21 +608,25 @@ describe("DesktopApp setup gate", () => {
       "data-collapsible",
       "icon"
     )
-    expect(headerTrigger).toHaveClass("md:hidden")
+    expect(headerTrigger).toBeVisible()
     expect(
       document.querySelector(
         "[data-desktop-canvas-header] [data-slot='separator']"
       )
-    ).toHaveClass("md:hidden")
-    await user.click(sidebarTrigger as HTMLElement)
+    ).toBeVisible()
+    expect(appButton).toBeVisible()
+    expect(appButton.closest("[data-slot='sidebar-menu']")).not.toHaveClass(
+      "group-data-[collapsible=icon]:hidden"
+    )
+    await user.click(headerTrigger as HTMLElement)
     expect(document.querySelector("[data-slot='sidebar']")).toHaveAttribute(
       "data-state",
       "expanded"
     )
-    expect(headerTrigger).not.toHaveClass("md:hidden")
+    expect(headerTrigger).toBeVisible()
     await user.click(headerTrigger as HTMLElement)
     expect(appButton).toHaveClass("h-10")
-    expect(appButton.closest("[data-slot='sidebar-menu']")).toHaveClass(
+    expect(appButton.closest("[data-slot='sidebar-menu']")).not.toHaveClass(
       "group-data-[collapsible=icon]:hidden"
     )
     expect(appButton.querySelector("img")).toHaveClass("size-9")
@@ -648,6 +643,202 @@ describe("DesktopApp setup gate", () => {
       "Runtime page title"
     )
   })
+
+  it("moves the same shell actions into the titlebar, tracks the current page, and restores Header mode", async () => {
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    await user.click(screen.getByRole("radio", { name: "Titlebar" }))
+
+    const titlebar = document.querySelector(
+      "[data-desktop-titlebar]"
+    ) as HTMLElement
+    expect(titlebar).toHaveAttribute("data-header-layout", "titlebar")
+    expect(titlebar).toHaveClass("h-9")
+    expect(document.querySelector("[data-desktop-canvas-header]")).toBeNull()
+    expect(document.querySelector("[data-desktop-page-title]")).toBeNull()
+    expect(
+      within(titlebar).getByRole("button", { name: "Toggle Sidebar" })
+    ).toBeVisible()
+    expect(
+      within(titlebar).getByRole("button", { name: "Toggle Sidebar" })
+    ).toHaveClass("size-7!")
+    expect(
+      within(titlebar).getByRole("button", { name: /Runtime status:/ })
+    ).toBeVisible()
+    expect(
+      within(titlebar).getByRole("button", { name: /Runtime status:/ })
+    ).toHaveClass("h-5", "px-2")
+    expect(
+      within(titlebar).getByRole("button", { name: /Runtime status:/ })
+    ).toHaveAttribute("data-status-tone", "success")
+    expect(
+      titlebar.querySelector('[data-desktop-header-actions-layout="titlebar"]')
+    ).toHaveClass("gap-1")
+    expect(
+      within(titlebar).getByRole("button", { name: "Refresh runtime targets" })
+    ).toBeVisible()
+    expect(
+      within(titlebar).getByRole("button", {
+        name: "Customize Desktop appearance",
+      })
+    ).toBeVisible()
+    expect(
+      within(titlebar).getByRole("button", { name: "Jump to" })
+    ).toHaveTextContent(/CodeMCP Desktop\s*\/\s*Settings/)
+    expect(
+      document.querySelectorAll("[data-desktop-runtime-status]")
+    ).toHaveLength(1)
+
+    await user.click(screen.getByRole("button", { name: "Agents" }))
+    expect(
+      within(titlebar).getByRole("button", { name: "Jump to" })
+    ).toHaveTextContent(/CodeMCP Desktop\s*\/\s*Agents/)
+    const refreshAgents = within(titlebar).getByRole("button", {
+      name: "Refresh agents",
+    })
+    expect(refreshAgents).toBeVisible()
+    expect(
+      refreshAgents.closest("[data-desktop-page-actions]")
+    ).toHaveAttribute("data-desktop-page-actions-layout", "titlebar")
+    expect(
+      titlebar.querySelector("[data-desktop-page-actions-separator]")
+    ).toBeInTheDocument()
+    await user.hover(refreshAgents)
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Refresh agents"
+    )
+    await user.unhover(refreshAgents)
+    const trigger = within(titlebar).getByRole("button", {
+      name: "Toggle Sidebar",
+    })
+    await user.click(trigger)
+    expect(document.querySelector("[data-slot='sidebar']")).toHaveAttribute(
+      "data-collapsible",
+      "icon"
+    )
+    const logo = screen.getByRole("button", { name: "CodeMCP Desktop" })
+    expect(logo).toBeVisible()
+    await user.click(logo)
+    expect(
+      within(titlebar).getByRole("button", { name: "Jump to" })
+    ).toHaveTextContent(/CodeMCP Desktop\s*\/\s*Home/)
+    expect(
+      within(titlebar).getByRole("button", { name: "Refresh overview" })
+    ).toBeVisible()
+    await user.click(within(titlebar).getByRole("button", { name: "Jump to" }))
+    expect(
+      await screen.findByRole("dialog", { name: "Navigate CodeMCP Desktop" })
+    ).toBeVisible()
+    await user.keyboard("{Escape}")
+
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    await user.click(screen.getByRole("radio", { name: "Header" }))
+    expect(titlebar).toHaveAttribute("data-header-layout", "header")
+    expect(titlebar).toHaveClass("h-9")
+    expect(
+      document.querySelector("[data-desktop-canvas-header]")
+    ).toBeInTheDocument()
+    expect(
+      document.querySelector("[data-desktop-page-title]")
+    ).toBeInTheDocument()
+    expect(
+      document.querySelector("[data-desktop-titlebar-page-actions]")
+    ).toBeNull()
+    expect(
+      document.querySelector("[data-desktop-sidebar-trigger='titlebar']")
+    ).toBeNull()
+    expect(
+      document.querySelector("[data-desktop-sidebar-trigger='header']")
+    ).toBeVisible()
+    expect(
+      document.querySelectorAll("[data-desktop-runtime-status]")
+    ).toHaveLength(1)
+    expect(
+      JSON.parse(
+        window.localStorage.getItem("codemcp-desktop-presentation-v1") ?? "{}"
+      )
+    ).toMatchObject({ headerLayout: "header" })
+  })
+
+  it("keeps compact page actions accessible on Workspace and OpenAI routes", async () => {
+    window.localStorage.setItem(
+      "codemcp-desktop-presentation-v1",
+      JSON.stringify({ headerLayout: "titlebar" })
+    )
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    const titlebar = document.querySelector(
+      "[data-desktop-titlebar]"
+    ) as HTMLElement
+
+    await user.click(screen.getByRole("button", { name: "Workspaces" }))
+    const workspaceAction = await within(titlebar).findByRole("button", {
+      name: "Register workspace",
+    })
+    expect(workspaceAction).toBeVisible()
+    expect(workspaceAction).toHaveAttribute("data-size", "sm")
+    expect(
+      workspaceAction.querySelector("[data-desktop-action-label]")
+    ).toBeInTheDocument()
+    await user.hover(workspaceAction)
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Register workspace"
+    )
+    await user.unhover(workspaceAction)
+
+    await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
+    expect(document.querySelector("[data-desktop-page-title]")).toBeNull()
+    expect(
+      await within(titlebar).findByRole("button", {
+        name: "Refresh OpenAI workspace",
+      })
+    ).toBeVisible()
+    const details = await within(titlebar).findByRole("button", {
+      name: "OpenAI workspace details and actions",
+    })
+    await user.hover(details)
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "OpenAI workspace details and actions"
+    )
+    await user.unhover(details)
+  })
+
+  it.each([
+    { name: "Toggle Sidebar", tooltip: "Toggle sidebar" },
+    { name: /^Runtime status:/, tooltip: "View runtime details" },
+    { name: "Refresh runtime targets", tooltip: "Refresh runtime targets" },
+    {
+      name: "Customize Desktop appearance",
+      tooltip: "Customize Desktop appearance",
+    },
+  ])(
+    "shows the $tooltip tooltip on the titlebar",
+    async ({ name, tooltip }) => {
+      window.localStorage.setItem(
+        "codemcp-desktop-presentation-v1",
+        JSON.stringify({ headerLayout: "titlebar" })
+      )
+      const user = userEvent.setup()
+      renderDesktop(setupClient(true))
+      await screen.findByLabelText("CodeMCP Desktop navigation")
+      const titlebar = document.querySelector(
+        "[data-desktop-titlebar]"
+      ) as HTMLElement
+      const control = within(titlebar).getByRole("button", { name })
+      await user.hover(control)
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(tooltip)
+      if (name === "Customize Desktop appearance") {
+        await user.click(control)
+        expect(
+          await screen.findByRole("button", { name: "Appearance settings" })
+        ).toBeVisible()
+      }
+    }
+  )
 
   it("keeps the default Sidebar tooltip on OpenAI when navigation is collapsed", async () => {
     const user = userEvent.setup()

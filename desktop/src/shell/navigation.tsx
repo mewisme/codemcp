@@ -12,7 +12,6 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
-  SidebarTrigger,
 } from "@/components/ui/sidebar"
 import { cn } from "@/lib/utils"
 
@@ -50,17 +49,17 @@ export function DesktopSidebar({
       aria-label="CodeMCP Desktop navigation"
     >
       <SidebarHeader className="h-14 shrink-0 flex-row items-center border-b border-sidebar-border px-3 py-0 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2">
-        <SidebarMenu className="group-data-[collapsible=icon]:hidden">
+        <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton
               size="lg"
               tooltip="CodeMCP Desktop"
               aria-label="CodeMCP Desktop"
               onClick={() => onNavigate("/home")}
-              className="h-10 rounded-lg px-1"
+              className="h-10 rounded-lg px-1 group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-9! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0!"
             >
-              <DesktopAppIcon className="size-9 shrink-0 rounded-xl border border-sidebar-border bg-sidebar-accent object-contain p-1" />
-              <span className="grid min-w-0 flex-1 gap-0.5 text-left leading-tight">
+              <DesktopAppIcon className="size-9 shrink-0 rounded-xl border border-sidebar-border bg-sidebar-accent object-contain p-1 group-data-[collapsible=icon]:size-8" />
+              <span className="grid min-w-0 flex-1 gap-0.5 text-left leading-tight group-data-[collapsible=icon]:hidden">
                 <span className="truncate text-sm font-semibold tracking-tight">
                   CodeMCP
                 </span>
@@ -71,10 +70,6 @@ export function DesktopSidebar({
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
-        <SidebarTrigger
-          data-desktop-sidebar-trigger="sidebar"
-          className="mx-auto hidden size-9! group-data-[collapsible=icon]:flex"
-        />
       </SidebarHeader>
 
       <SidebarContent className="gap-3 px-2 pt-3">

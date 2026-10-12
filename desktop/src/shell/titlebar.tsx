@@ -1,11 +1,20 @@
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { Copy, Minus, Square, X } from "lucide-react"
-import { type MouseEvent, useCallback, useEffect, useState } from "react"
+import {
+  type MouseEvent,
+  type Ref,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
+import { Separator } from "@/components/ui/separator"
 import { cn } from "@/lib/utils"
 
 import { DesktopAppIcon } from "./app-icon"
@@ -44,13 +53,30 @@ const resizeEdges: Array<{ direction: ResizeDirection; className: string }> = [
 
 export function DesktopTitlebar({
   onOpenCommand,
+  headerLayout = "header",
+  pageLabel,
+  leftSlotRef,
+  pageActionsSlotRef,
+  rightSlotRef,
 }: {
   onOpenCommand?: () => void
+  headerLayout?: "header" | "titlebar"
+  pageLabel?: string
+  leftSlotRef?: Ref<HTMLDivElement>
+  pageActionsSlotRef?: Ref<HTMLDivElement>
+  rightSlotRef?: Ref<HTMLDivElement>
 }) {
   const native = isTauri()
   const [platform, setPlatform] = useState<HostPlatform | null>(null)
   const [focused, setFocused] = useState(true)
   const [maximized, setMaximized] = useState(false)
+  const titlebarRef = useRef<HTMLDivElement>(null)
+  const leftGroupRef = useRef<HTMLDivElement>(null)
+  const rightGroupRef = useRef<HTMLDivElement>(null)
+  const fullLabelRef = useRef<HTMLSpanElement>(null)
+  const [commandMaxWidth, setCommandMaxWidth] = useState<number | null>(null)
+  const [compact, setCompact] = useState(false)
+  const combined = headerLayout === "titlebar"
 
   useEffect(() => {
     if (!native) return
@@ -150,17 +176,61 @@ export function DesktopTitlebar({
   }
 
   const macos = platform === "macos"
+
+  // The command button must stay centered in the WINDOW, not the gap between
+  // asymmetric native controls and application actions.
+  useLayoutEffect(() => {
+    if (!combined || !onOpenCommand) {
+      return
+    }
+    const titlebar = titlebarRef.current
+    if (!titlebar) return
+    const measure = () => {
+      const box = titlebar.getBoundingClientRect()
+      if (box.width <= 0) return
+      const center = box.left + box.width / 2
+      const leftEdge =
+        leftGroupRef.current?.getBoundingClientRect().right ?? box.left
+      const rightEdge =
+        rightGroupRef.current?.getBoundingClientRect().left ?? box.right
+      const available = Math.max(
+        0,
+        Math.floor(2 * Math.min(center - leftEdge, rightEdge - center) - 16)
+      )
+      setCommandMaxWidth(available)
+      const fullWidth = fullLabelRef.current?.getBoundingClientRect().width ?? 0
+      if (fullWidth > 0) setCompact(fullWidth + 16 > available)
+    }
+    measure()
+    window.addEventListener("resize", measure)
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null
+    for (const node of [
+      titlebar,
+      leftGroupRef.current,
+      rightGroupRef.current,
+    ]) {
+      if (node) observer?.observe(node)
+    }
+    return () => {
+      window.removeEventListener("resize", measure)
+      observer?.disconnect()
+    }
+  }, [combined, macos, onOpenCommand, pageLabel])
+
   return (
     <>
       <div
+        ref={titlebarRef}
         data-desktop-titlebar
+        data-header-layout={headerLayout}
         data-titlebar-platform={macos ? "macos" : "windows"}
         data-window-focused={focused}
         className="relative z-30 flex h-9 shrink-0 items-center border-b border-border/70 bg-background/95 text-foreground select-none"
       >
         {macos ? (
           <div
-            className="absolute left-3 z-10 flex items-center gap-2"
+            className="absolute inset-y-0 left-3 z-10 flex items-center gap-2"
             role="group"
             aria-label="Window controls"
           >
@@ -185,11 +255,20 @@ export function DesktopTitlebar({
             />
           </div>
         ) : null}
+        <Separator
+          data-desktop-window-controls-separator
+          data-window-controls-side={macos ? "left" : "right"}
+          orientation="vertical"
+          className={cn(
+            "pointer-events-none absolute top-1/2 z-10 h-4! -translate-y-1/2 bg-border/80",
+            macos ? "left-[76px]" : "right-[138px]"
+          )}
+        />
         <div
           data-desktop-titlebar-drag-region
           onMouseDown={drag}
           aria-label="Drag CodeMCP window"
-          className="flex h-full min-w-0 flex-1 cursor-default items-center justify-center px-36 text-[13px] font-medium text-foreground/70"
+          className="absolute inset-0 flex cursor-default items-center justify-center text-[13px] font-medium text-foreground/70"
         >
           {!onOpenCommand ? (
             <div className="pointer-events-none flex min-w-0 items-center gap-2">
@@ -198,19 +277,82 @@ export function DesktopTitlebar({
             </div>
           ) : null}
         </div>
+        {combined ? (
+          <>
+            <div
+              ref={leftGroupRef}
+              data-titlebar-left-group
+              className={cn(
+                "absolute inset-y-0 z-10 flex items-center",
+                macos ? "left-24" : "left-3"
+              )}
+            >
+              <div ref={leftSlotRef} className="flex items-center" />
+              <div
+                ref={pageActionsSlotRef}
+                data-desktop-titlebar-page-actions
+                className="flex min-w-0 items-center"
+              />
+            </div>
+            <div
+              ref={rightGroupRef}
+              data-titlebar-right-group
+              className={cn(
+                "absolute inset-y-0 z-10 flex items-center",
+                macos ? "right-3" : "right-36"
+              )}
+            >
+              <div ref={rightSlotRef} className="flex items-center" />
+            </div>
+          </>
+        ) : null}
         {onOpenCommand ? (
-          <div className="pointer-events-none absolute inset-y-0 right-36 left-36 z-10 flex items-center justify-center">
+          <div
+            data-titlebar-command-container
+            className={cn(
+              "pointer-events-none absolute inset-y-0 left-1/2 z-10 flex -translate-x-1/2 items-center justify-center",
+              !combined && "max-w-[calc(100%-18rem)]"
+            )}
+            style={
+              combined && commandMaxWidth !== null
+                ? { maxWidth: commandMaxWidth }
+                : undefined
+            }
+          >
             <Button
               variant="ghost"
               size="sm"
               aria-label="Jump to"
               onClick={onOpenCommand}
-              className="pointer-events-auto h-7 max-w-full gap-2 px-2 text-foreground/70 hover:text-foreground"
+              data-titlebar-command
+              data-compact={combined && compact}
+              className="pointer-events-auto h-7 max-w-full min-w-0 gap-2 px-2 text-foreground/70 hover:text-foreground"
             >
               <DesktopAppIcon className="pointer-events-none size-4 shrink-0 object-contain" />
-              <span className="truncate">CodeMCP Desktop</span>
-              <Kbd>Ctrl K</Kbd>
+              <span className="shrink-0">CodeMCP Desktop</span>
+              {combined && pageLabel && !compact ? (
+                <>
+                  <span className="shrink-0 text-muted-foreground">/</span>
+                  <span className="truncate">{pageLabel}</span>
+                </>
+              ) : null}
+              {(!combined || !compact) && (
+                <Kbd className="shrink-0">Ctrl K</Kbd>
+              )}
             </Button>
+            {combined && pageLabel ? (
+              <span
+                ref={fullLabelRef}
+                aria-hidden="true"
+                className="pointer-events-none invisible absolute flex items-center gap-2 text-[13px] whitespace-nowrap"
+              >
+                <span className="w-4" />
+                <span>CodeMCP Desktop</span>
+                <span>/</span>
+                <span>{pageLabel}</span>
+                <Kbd>Ctrl K</Kbd>
+              </span>
+            ) : null}
           </div>
         ) : null}
         {!macos ? (

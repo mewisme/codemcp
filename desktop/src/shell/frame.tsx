@@ -1,26 +1,52 @@
-import type { ReactNode } from "react"
-import { HashRouter } from "react-router-dom"
+import { type ReactNode, useState } from "react"
+import { HashRouter, useLocation } from "react-router-dom"
 
 import { DesktopCanvasShell } from "../presentation/canvas-hero"
-import { DesktopPresentationProvider } from "../presentation/state"
+import {
+  DesktopPresentationProvider,
+  useDesktopPresentation,
+} from "../presentation/state"
+import { activeDesktopNavigationPath, navigation } from "./navigation-model"
 import { DesktopTitlebar } from "./titlebar"
+import { DesktopTitlebarSlotContext } from "./titlebar-slots"
 
 /** One presentation owner and one router for every Desktop shell route. */
 export function DesktopShellFrame({ children }: { children: ReactNode }) {
   return (
     <DesktopPresentationProvider>
       <DesktopCanvasShell>
-        <div className="flex h-full min-h-0 flex-col">
-          <DesktopTitlebar
-            onOpenCommand={() =>
-              window.dispatchEvent(new Event("desktop:open-command"))
-            }
-          />
-          <div className="min-h-0 flex-1 overflow-hidden">
-            <HashRouter>{children}</HashRouter>
-          </div>
-        </div>
+        <HashRouter>
+          <DesktopShellFrameContent>{children}</DesktopShellFrameContent>
+        </HashRouter>
       </DesktopCanvasShell>
     </DesktopPresentationProvider>
+  )
+}
+
+function DesktopShellFrameContent({ children }: { children: ReactNode }) {
+  const { preferences } = useDesktopPresentation()
+  const location = useLocation()
+  const [left, setLeft] = useState<HTMLDivElement | null>(null)
+  const [pageActions, setPageActions] = useState<HTMLDivElement | null>(null)
+  const [right, setRight] = useState<HTMLDivElement | null>(null)
+  const activePath = activeDesktopNavigationPath(location.pathname)
+  const pageLabel = navigation.find((item) => item.path === activePath)?.label
+
+  return (
+    <DesktopTitlebarSlotContext.Provider value={{ left, pageActions, right }}>
+      <div className="flex h-full min-h-0 flex-col">
+        <DesktopTitlebar
+          headerLayout={preferences.headerLayout}
+          pageLabel={pageLabel}
+          leftSlotRef={setLeft}
+          pageActionsSlotRef={setPageActions}
+          rightSlotRef={setRight}
+          onOpenCommand={() =>
+            window.dispatchEvent(new Event("desktop:open-command"))
+          }
+        />
+        <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
+      </div>
+    </DesktopTitlebarSlotContext.Provider>
   )
 }

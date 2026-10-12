@@ -6,11 +6,21 @@ import {
   useMemo,
   useState,
 } from "react"
+import { createPortal } from "react-dom"
 import { useLocation, useNavigate } from "react-router-dom"
 import { toast } from "sonner"
 
-import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
-import { TooltipProvider } from "@/components/ui/tooltip"
+import {
+  SidebarInset,
+  SidebarProvider,
+  SidebarTrigger,
+} from "@/components/ui/sidebar"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import type { RuntimeClient } from "@/lib/runtime-client"
 import { useRuntimeClient } from "@/lib/runtime-client-context"
 import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
@@ -34,7 +44,7 @@ import { DesktopRuntimeToast } from "../runtime-toast"
 import type { DesktopSetupClient } from "../setup/client"
 import { DesktopCommandPalette } from "./command-palette"
 import { DesktopShellFrame } from "./frame"
-import { DesktopHeader } from "./header"
+import { DesktopHeader, DesktopHeaderActions } from "./header"
 import {
   type DesktopRoutePath,
   isDesktopRoute,
@@ -50,6 +60,7 @@ import {
 import { DesktopShellRoutes } from "./routes"
 import { type SettingsSection, settingsSections } from "./settings-model"
 import { DesktopSettingsPage } from "./settings-page"
+import { useDesktopTitlebarSlots } from "./titlebar-slots"
 import { useDesktopCommandPalette } from "./use-command-palette"
 
 const sidebarStyle = {
@@ -92,6 +103,8 @@ function DesktopControlCenterShell({
   const { enabled: developerModeEnabled, setEnabled: setDeveloperModeEnabled } =
     useDesktopDeveloperMode()
   const { preferences } = useDesktopPresentation()
+  const titlebarSlots = useDesktopTitlebarSlots()
+  const titlebarMode = preferences.headerLayout === "titlebar"
 
   const runtime = useDesktopRuntimeShell(setupClient)
   const sessionTargetId = runtime.session?.targetId ?? ""
@@ -228,25 +241,62 @@ function DesktopControlCenterShell({
             onNavigate={go}
           />
 
+          {titlebarMode && titlebarSlots.left
+            ? createPortal(
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <SidebarTrigger
+                      data-desktop-sidebar-trigger="titlebar"
+                      aria-label="Toggle Sidebar"
+                      className="size-7!"
+                    />
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom" sideOffset={6}>
+                    Toggle sidebar
+                  </TooltipContent>
+                </Tooltip>,
+                titlebarSlots.left
+              )
+            : null}
+          {titlebarMode && titlebarSlots.right
+            ? createPortal(
+                <DesktopHeaderActions
+                  compact
+                  phase={runtime.phase}
+                  onRefresh={() => void runtime.refresh()}
+                  onOpenRuntime={() => go("/runtime")}
+                  presentationOpen={presentationOpen && overlayReady}
+                  onPresentationOpenChange={setPresentationOpen}
+                  onOpenAppearance={() => {
+                    setPresentationOpen(false)
+                    setSettingsSection("appearance")
+                    go("/settings")
+                  }}
+                />,
+                titlebarSlots.right
+              )
+            : null}
+
           <SidebarInset
             className={cn(
               "min-h-0 w-0 min-w-0 flex-1 overflow-hidden",
               preferences.mode === "canvas" && "bg-background/50"
             )}
           >
-            <DesktopHeader
-              sidebarOpen={layout.sidebarOpen}
-              phase={runtime.phase}
-              onRefresh={() => void runtime.refresh()}
-              onOpenRuntime={() => go("/runtime")}
-              presentationOpen={presentationOpen && overlayReady}
-              onPresentationOpenChange={setPresentationOpen}
-              onOpenAppearance={() => {
-                setPresentationOpen(false)
-                setSettingsSection("appearance")
-                go("/settings")
-              }}
-            />
+            {!titlebarMode ? (
+              <DesktopHeader
+                phase={runtime.phase}
+                onRefresh={() => void runtime.refresh()}
+                onOpenRuntime={() => go("/runtime")}
+                presentationOpen={presentationOpen && overlayReady}
+                onPresentationOpenChange={setPresentationOpen}
+                onOpenAppearance={() => {
+                  setPresentationOpen(false)
+                  setSettingsSection("appearance")
+                  go("/settings")
+                }}
+              />
+            ) : null}
 
             <DesktopCanvasPageEffect
               nativeSurface={location.pathname === "/openai"}
@@ -275,14 +325,16 @@ function DesktopControlCenterShell({
                   onRefresh={() => void runtime.refresh()}
                   onNavigate={go}
                 />
-                <DesktopPageTitle
-                  title={settingsContext?.label ?? current.label}
-                  subtitle={
-                    settingsContext?.description ??
-                    pageDescriptions[current.path]
-                  }
-                  target={runtime.activeTarget?.name}
-                />
+                {!titlebarMode ? (
+                  <DesktopPageTitle
+                    title={settingsContext?.label ?? current.label}
+                    subtitle={
+                      settingsContext?.description ??
+                      pageDescriptions[current.path]
+                    }
+                    target={runtime.activeTarget?.name}
+                  />
+                ) : null}
                 <DesktopShellRoutes
                   activePath={activePath}
                   layout={layout}

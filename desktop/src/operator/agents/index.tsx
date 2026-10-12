@@ -56,7 +56,10 @@ import { cn } from "@/lib/utils"
 import type { DesktopAgentSnapshot } from "@/native/operator"
 
 import { DesktopConfirmation } from "../../shell/desktop-confirmation"
-import { DesktopPageHeaderActions } from "../../shell/page-header-actions"
+import {
+  DesktopPageActionTooltip,
+  DesktopPageHeaderActions,
+} from "../../shell/page-header-actions"
 import { useStatusToast } from "../../shell/use-status-toast"
 import {
   cancelOperatorAgent,
@@ -324,16 +327,18 @@ export function DesktopAgentsPage({
             <Badge variant="outline" className="hidden md:inline-flex">
               <ValueCut value={running} /> active
             </Badge>
-            <Button
-              size="icon-sm"
-              variant="outline"
-              aria-label="Refresh agents"
-              title="Refresh agents"
-              disabled={!active || loading}
-              onClick={() => setRefreshCount((value) => value + 1)}
-            >
-              <RefreshCw />
-            </Button>
+            <DesktopPageActionTooltip label="Refresh agents">
+              <Button
+                size="icon-sm"
+                variant="outline"
+                aria-label="Refresh agents"
+                title="Refresh agents"
+                disabled={!active || loading}
+                onClick={() => setRefreshCount((value) => value + 1)}
+              >
+                <RefreshCw />
+              </Button>
+            </DesktopPageActionTooltip>
           </DesktopPageHeaderActions>
           <div className="flex flex-wrap items-center gap-2">
             <InputGroup

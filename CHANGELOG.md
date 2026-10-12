@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Desktop Appearance now offers a persisted Header/Titlebar layout choice. Titlebar mode preserves the 36px native window bar, moves shared runtime and sidebar controls plus page-specific actions into compact, tooltip-labeled titlebar buttons, and hides both the standalone app header and page title card. The centered `Ctrl+K` page title automatically condenses when space is limited; classic Header mode retains its existing layout.
 - Desktop operational status badges now share consistent success, error, warning, information, debug, active, and neutral colors across runtime and ChatGPT connection headers, agents, approvals, activity, setup, workspaces, tools, Canvas, and the Telegram Mini App. The verified ChatGPT connection badge now sits beside its session label, while category and count badges keep their original neutral treatment.
 - The clickable Desktop runtime connection indicator now renders the shared compact status badge itself, rather than a recolored button. It retains keyboard access, the Runtime navigation action, and the status tooltip in both header layouts.
 - Desktop OpenAI Workspace now limits the managed-agent pane to one-third of the available width, reserving at least two-thirds for the primary ChatGPT session. Previously saved wider layouts are automatically constrained on restore, while pane collapse and smaller user-selected widths remain supported.

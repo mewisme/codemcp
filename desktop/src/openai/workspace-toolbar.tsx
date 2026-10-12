@@ -23,7 +23,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import type { DesktopAgentSurface } from "@/native"
-import { DesktopPageHeaderActions } from "@/shell/page-header-actions"
+import {
+  DesktopPageActionTooltip,
+  DesktopPageHeaderActions,
+} from "@/shell/page-header-actions"
 
 import type { useOpenAIAgents } from "./use-openai-agents"
 import type { useOpenAIAppearance } from "./use-openai-appearance"
@@ -92,49 +95,70 @@ export function OpenAIWorkspaceToolbar({
         chatGPTStatus.enabled &&
         !chatGPTStatus.desktop_primary_attached &&
         !primaryId && (
-          <Button
-            size="sm"
-            variant={
-              chatGPTStatus.desktop_profile_ready ? "outline" : "default"
+          <DesktopPageActionTooltip
+            label={
+              signingIn
+                ? "Checking ChatGPT sign-in"
+                : chatGPTStatus.desktop_profile_ready
+                  ? "Reopen ChatGPT"
+                  : "Sign in to ChatGPT"
             }
-            disabled={signingIn}
-            onClick={() => void login()}
           >
-            {signingIn ? <RefreshCw className="animate-spin" /> : <LogIn />}
-            {signingIn
-              ? chatGPTStatus.desktop_profile_ready
-                ? "Restoring ChatGPT session"
-                : "Checking ChatGPT sign-in"
-              : chatGPTStatus.desktop_profile_ready
-                ? "Reopen ChatGPT"
-                : "Sign in to ChatGPT"}
-          </Button>
+            <Button
+              size="sm"
+              aria-label={
+                signingIn
+                  ? "Checking ChatGPT sign-in"
+                  : chatGPTStatus.desktop_profile_ready
+                    ? "Reopen ChatGPT"
+                    : "Sign in to ChatGPT"
+              }
+              variant={
+                chatGPTStatus.desktop_profile_ready ? "outline" : "default"
+              }
+              disabled={signingIn}
+              onClick={() => void login()}
+            >
+              {signingIn ? <RefreshCw className="animate-spin" /> : <LogIn />}
+              <span data-desktop-action-label>
+                {signingIn
+                  ? chatGPTStatus.desktop_profile_ready
+                    ? "Restoring ChatGPT session"
+                    : "Checking ChatGPT sign-in"
+                  : chatGPTStatus.desktop_profile_ready
+                    ? "Reopen ChatGPT"
+                    : "Sign in to ChatGPT"}
+              </span>
+            </Button>
+          </DesktopPageActionTooltip>
         )}
       {connected && (
         <DropdownMenu
           open={promptScopeMenuOpen && menuPresentationReady}
           onOpenChange={setPromptScopeMenuOpen}
         >
-          <DropdownMenuTrigger asChild>
-            <Button
-              size="sm"
-              variant="outline"
-              aria-label="Select Prompt workspace"
-              title="Use /name followed by Space in the primary ChatGPT composer"
-            >
-              <TerminalSquare />
-              <span className="hidden md:inline">
-                Prompts ·{" "}
-                {promptWorkspaceId
-                  ? (promptWorkspaces
-                      .find((item) => item.id === promptWorkspaceId)
-                      ?.path.split("/")
-                      .filter(Boolean)
-                      .at(-1) ?? "Workspace")
-                  : "Global"}
-              </span>
-            </Button>
-          </DropdownMenuTrigger>
+          <DesktopPageActionTooltip label="Select Prompt workspace">
+            <DropdownMenuTrigger asChild>
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label="Select Prompt workspace"
+                title="Use /name followed by Space in the primary ChatGPT composer"
+              >
+                <TerminalSquare />
+                <span data-desktop-action-label className="hidden md:inline">
+                  Prompts ·{" "}
+                  {promptWorkspaceId
+                    ? (promptWorkspaces
+                        .find((item) => item.id === promptWorkspaceId)
+                        ?.path.split("/")
+                        .filter(Boolean)
+                        .at(-1) ?? "Workspace")
+                    : "Global"}
+                </span>
+              </Button>
+            </DropdownMenuTrigger>
+          </DesktopPageActionTooltip>
           <DropdownMenuContent
             align="end"
             className="max-h-80 w-72 overflow-y-auto"
@@ -168,28 +192,32 @@ export function OpenAIWorkspaceToolbar({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      <Button
-        variant="outline"
-        size="icon-sm"
-        aria-label="Refresh OpenAI workspace"
-        title="Refresh OpenAI workspace"
-        onClick={() => refresh()}
-      >
-        <RefreshCw />
-      </Button>
+      <DesktopPageActionTooltip label="Refresh OpenAI workspace">
+        <Button
+          variant="outline"
+          size="icon-sm"
+          aria-label="Refresh OpenAI workspace"
+          title="Refresh OpenAI workspace"
+          onClick={() => refresh()}
+        >
+          <RefreshCw />
+        </Button>
+      </DesktopPageActionTooltip>
       <DropdownMenu
         open={detailsOpen && menuPresentationReady}
         onOpenChange={setDetailsOpen}
       >
-        <DropdownMenuTrigger asChild>
-          <Button
-            size="icon-sm"
-            variant="outline"
-            aria-label="OpenAI workspace details and actions"
-          >
-            <MoreHorizontal />
-          </Button>
-        </DropdownMenuTrigger>
+        <DesktopPageActionTooltip label="OpenAI workspace details and actions">
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="icon-sm"
+              variant="outline"
+              aria-label="OpenAI workspace details and actions"
+            >
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+        </DesktopPageActionTooltip>
         <DropdownMenuContent
           align="end"
           className="w-64 min-w-64 bg-popover/95 backdrop-blur-xl"

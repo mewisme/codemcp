@@ -61,6 +61,13 @@ describe("DesktopTitlebar", () => {
       "data-titlebar-platform",
       "windows"
     )
+    expect(document.querySelector("[data-desktop-titlebar]")).toHaveClass("h-9")
+    expect(
+      document.querySelector("[data-desktop-window-controls-separator]")
+    ).toHaveAttribute("data-window-controls-side", "right")
+    expect(
+      document.querySelector("[data-desktop-window-controls-separator]")
+    ).toHaveClass("right-[138px]", "pointer-events-none")
     expect(screen.getByRole("button", { name: "Close window" })).toBeDisabled()
     expect(
       screen.getByRole("button", { name: "Minimize window" })
@@ -91,7 +98,32 @@ describe("DesktopTitlebar", () => {
     expect(screen.getByRole("button", { name: "Minimize window" })).toHaveClass(
       "rounded-full"
     )
+    expect(
+      document.querySelector("[data-desktop-window-controls-separator]")
+    ).toHaveAttribute("data-window-controls-side", "left")
+    expect(
+      document.querySelector("[data-desktop-window-controls-separator]")
+    ).toHaveClass("left-[76px]", "pointer-events-none")
   })
+
+  it.each(["header", "titlebar"] as const)(
+    "preserves the 36px titlebar in %s layout without changing window controls",
+    (headerLayout) => {
+      const { container } = render(
+        <DesktopTitlebar headerLayout={headerLayout} onOpenCommand={() => {}} />
+      )
+      const titlebar = container.querySelector("[data-desktop-titlebar]")
+      expect(titlebar).toHaveClass("h-9")
+      expect(titlebar).not.toHaveClass("h-11")
+      expect(container.querySelectorAll("[data-window-action]")).toHaveLength(3)
+      expect(
+        container.querySelectorAll("[data-desktop-window-controls-separator]")
+      ).toHaveLength(1)
+      expect(
+        container.querySelector("[data-desktop-titlebar-drag-region]")
+      ).toBeInTheDocument()
+    }
+  )
 
   it("opens command navigation from the combined title without dragging", async () => {
     windowMock.native = true
@@ -110,6 +142,75 @@ describe("DesktopTitlebar", () => {
       button: 0,
     })
     expect(windowMock.startDragging).toHaveBeenCalledOnce()
+  })
+
+  it("keeps the command centered and drops page/shortcut when the side controls need room", async () => {
+    const onOpenCommand = vi.fn()
+    let width = 1000
+    let rightStart = 650
+    let leftWidth = 36
+    const rect = (left: number, size: number) =>
+      ({ left, right: left + size, width: size }) as DOMRect
+    const bounds = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.hasAttribute("data-desktop-titlebar")) return rect(0, width)
+        if (this.hasAttribute("data-titlebar-left-group"))
+          return rect(12, leftWidth)
+        if (this.hasAttribute("data-titlebar-right-group"))
+          return rect(rightStart, 200)
+        if (
+          this.getAttribute("aria-hidden") === "true" &&
+          this.tagName === "SPAN"
+        )
+          return rect(0, 335)
+        return rect(0, 0)
+      })
+    try {
+      const { container } = render(
+        <DesktopTitlebar
+          headerLayout="titlebar"
+          pageLabel="OpenAI Workspace"
+          onOpenCommand={onOpenCommand}
+        />
+      )
+      const button = screen.getByRole("button", { name: "Jump to" })
+      expect(button.parentElement).toHaveClass("left-1/2", "-translate-x-1/2")
+      await waitFor(() =>
+        expect(button).toHaveAttribute("data-compact", "true")
+      )
+      expect(button).toHaveTextContent("CodeMCP Desktop")
+      expect(button).not.toHaveTextContent("OpenAI Workspace")
+      expect(button).not.toHaveTextContent("Ctrl K")
+
+      width = 1500
+      rightStart = 1250
+      fireEvent(window, new Event("resize"))
+      await waitFor(() =>
+        expect(button).toHaveAttribute("data-compact", "false")
+      )
+      expect(button).toHaveTextContent(
+        /CodeMCP Desktop\s*\/\s*OpenAI Workspace/
+      )
+      expect(button).toHaveTextContent("Ctrl K")
+      leftWidth = 660
+      fireEvent(window, new Event("resize"))
+      await waitFor(() =>
+        expect(button).toHaveAttribute("data-compact", "true")
+      )
+      expect(button).not.toHaveTextContent("OpenAI Workspace")
+      leftWidth = 36
+      fireEvent(window, new Event("resize"))
+      await waitFor(() =>
+        expect(button).toHaveAttribute("data-compact", "false")
+      )
+      expect(container.querySelector("[data-titlebar-command]")).toBe(button)
+      await userEvent.setup().click(button)
+      expect(onOpenCommand).toHaveBeenCalledOnce()
+      expect(windowMock.startDragging).not.toHaveBeenCalled()
+    } finally {
+      bounds.mockRestore()
+    }
   })
 
   it("operates the native window and preserves resize and drag affordances", async () => {

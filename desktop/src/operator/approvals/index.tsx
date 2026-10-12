@@ -54,7 +54,10 @@ import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import type { ApprovalRequest } from "@/lib/api-types"
 
-import { DesktopPageHeaderActions } from "../../shell/page-header-actions"
+import {
+  DesktopPageActionTooltip,
+  DesktopPageHeaderActions,
+} from "../../shell/page-header-actions"
 import { useStatusToast } from "../../shell/use-status-toast"
 import {
   listOperatorGrants,
@@ -417,16 +420,18 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
               {scoped.filter((item) => item.status === "pending").length}{" "}
               pending
             </Badge>
-            <Button
-              size="icon-sm"
-              variant="outline"
-              aria-label="Refresh approvals"
-              title="Refresh approvals"
-              disabled={!active || loading}
-              onClick={() => setRevision((value) => value + 1)}
-            >
-              <RefreshCw />
-            </Button>
+            <DesktopPageActionTooltip label="Refresh approvals">
+              <Button
+                size="icon-sm"
+                variant="outline"
+                aria-label="Refresh approvals"
+                title="Refresh approvals"
+                disabled={!active || loading}
+                onClick={() => setRevision((value) => value + 1)}
+              >
+                <RefreshCw />
+              </Button>
+            </DesktopPageActionTooltip>
           </DesktopPageHeaderActions>
           <div className="flex flex-wrap gap-2">
             <InputGroup

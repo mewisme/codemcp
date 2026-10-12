@@ -41,7 +41,10 @@ import type { RuntimeTargetView } from "@/native/runtime"
 import { DesktopHomeDashboard } from "./home-dashboard"
 import { useHomeInsights } from "./home-insights"
 import type { DesktopShellPhase } from "./runtime-shell"
-import { DesktopPageHeaderActions } from "./shell/page-header-actions"
+import {
+  DesktopPageActionTooltip,
+  DesktopPageHeaderActions,
+} from "./shell/page-header-actions"
 
 export function DesktopHomePage({
   runtimeClient,
@@ -67,23 +70,27 @@ export function DesktopHomePage({
   return (
     <>
       <DesktopPageHeaderActions>
-        <Button
-          size="icon-sm"
-          variant="outline"
-          aria-label="Refresh overview"
-          title="Refresh overview"
-          disabled={overview.loading || insights.loading}
-          onClick={() => {
-            void overview.refresh()
-            void insights.refresh()
-          }}
-        >
-          <RefreshCw
-            className={
-              overview.loading || insights.loading ? "animate-spin" : undefined
-            }
-          />
-        </Button>
+        <DesktopPageActionTooltip label="Refresh overview">
+          <Button
+            size="icon-sm"
+            variant="outline"
+            aria-label="Refresh overview"
+            title="Refresh overview"
+            disabled={overview.loading || insights.loading}
+            onClick={() => {
+              void overview.refresh()
+              void insights.refresh()
+            }}
+          >
+            <RefreshCw
+              className={
+                overview.loading || insights.loading
+                  ? "animate-spin"
+                  : undefined
+              }
+            />
+          </Button>
+        </DesktopPageActionTooltip>
       </DesktopPageHeaderActions>
       <DesktopHomeDashboard
         phase={phase}

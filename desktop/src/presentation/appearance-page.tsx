@@ -80,6 +80,7 @@ import {
   canvasEffectGroups,
   type CanvasRenderer,
   DEFAULT_CANVAS_BACKGROUND,
+  type HeaderLayout,
   isLocalCanvasBackground,
   type PresentationMode,
 } from "./model"
@@ -292,6 +293,47 @@ export function DesktopAppearancePage() {
                         {canvas
                           ? "Canvas enables wallpaper and glass surfaces, with optional visual effects."
                           : "Standard uses the native shadcn interface without GPU effects."}
+                      </FieldDescription>
+                    </Field>
+                    <Separator />
+                    <Field>
+                      <DesktopControlTrack data-desktop-header-layout>
+                        <FieldTitle
+                          id="desktop-header-layout-label"
+                          className="min-w-0 flex-1 truncate text-xs"
+                        >
+                          Desktop header layout
+                        </FieldTitle>
+                        <ToggleGroup
+                          type="single"
+                          variant="outline"
+                          size="sm"
+                          spacing={0}
+                          aria-labelledby="desktop-header-layout-label"
+                          value={preferences.headerLayout}
+                          onValueChange={(headerLayout) => {
+                            if (headerLayout)
+                              update({
+                                headerLayout: headerLayout as HeaderLayout,
+                              })
+                          }}
+                          className="ml-auto shrink-0"
+                        >
+                          <ToggleGroupItem value="header" aria-label="Header">
+                            Header
+                          </ToggleGroupItem>
+                          <ToggleGroupItem
+                            value="titlebar"
+                            aria-label="Titlebar"
+                          >
+                            Titlebar
+                          </ToggleGroupItem>
+                        </ToggleGroup>
+                      </DesktopControlTrack>
+                      <FieldDescription>
+                        {preferences.headerLayout === "titlebar"
+                          ? "Place the Desktop navigation controls in the window titlebar."
+                          : "Keep a dedicated header below the window titlebar."}
                       </FieldDescription>
                     </Field>
                     <Separator />

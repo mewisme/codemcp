@@ -51,7 +51,10 @@ import {
   readDesktopOperationCatalog,
 } from "@/native/operator"
 
-import { DesktopPageHeaderActions } from "../shell/page-header-actions"
+import {
+  DesktopPageActionTooltip,
+  DesktopPageHeaderActions,
+} from "../shell/page-header-actions"
 import { useStatusToast } from "../shell/use-status-toast"
 import {
   type DesktopCatalogScope,
@@ -255,16 +258,18 @@ export function DesktopOperationBrowser({
       className="flex flex-col gap-4"
     >
       <DesktopPageHeaderActions>
-        <Button
-          size="icon-sm"
-          variant="outline"
-          aria-label="Refresh operations"
-          title="Refresh operations"
-          disabled={!connected || loading}
-          onClick={() => setRevision((value) => value + 1)}
-        >
-          <RefreshCw />
-        </Button>
+        <DesktopPageActionTooltip label="Refresh operations">
+          <Button
+            size="icon-sm"
+            variant="outline"
+            aria-label="Refresh operations"
+            title="Refresh operations"
+            disabled={!connected || loading}
+            onClick={() => setRevision((value) => value + 1)}
+          >
+            <RefreshCw />
+          </Button>
+        </DesktopPageActionTooltip>
       </DesktopPageHeaderActions>
       <Card size="sm">
         <CardHeader>

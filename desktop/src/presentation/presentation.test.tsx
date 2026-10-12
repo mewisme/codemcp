@@ -125,6 +125,54 @@ describe("Desktop presentation preferences", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("parses Desktop header layout with a backward-compatible default", () => {
+    expect(defaultPresentation.headerLayout).toBe("header")
+    expect(parsePresentationPreferences({}).headerLayout).toBe("header")
+    expect(
+      parsePresentationPreferences({ headerLayout: "titlebar" }).headerLayout
+    ).toBe("titlebar")
+    expect(
+      parsePresentationPreferences({ headerLayout: "header" }).headerLayout
+    ).toBe("header")
+    for (const invalid of ["floating", "TITLEBAR", false, null, 1]) {
+      expect(
+        parsePresentationPreferences({ headerLayout: invalid }).headerLayout
+      ).toBe("header")
+    }
+  })
+
+  it("loads and persists Desktop header layout through appearance preferences", () => {
+    const { unmount } = renderFixture({
+      mode: "standard",
+      compactPageHeader: true,
+      headerLayout: "titlebar",
+    })
+    const layout = screen.getByRole("radiogroup", {
+      name: "Desktop header layout",
+    })
+    expect(
+      document.querySelector("[data-desktop-header-layout]")
+    ).toContainElement(layout)
+    expect(screen.getByRole("radio", { name: "Titlebar" })).toBeChecked()
+    fireEvent.click(screen.getByRole("radio", { name: "Header" }))
+    expect(screen.getByRole("radio", { name: "Header" })).toBeChecked()
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+    ).toMatchObject({
+      headerLayout: "header",
+      mode: "standard",
+      compactPageHeader: true,
+    })
+    fireEvent.click(screen.getByRole("radio", { name: "Titlebar" }))
+    expect(
+      JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
+    ).toMatchObject({ headerLayout: "titlebar", compactPageHeader: true })
+
+    unmount()
+    renderFixture()
+    expect(screen.getByRole("radio", { name: "Titlebar" })).toBeChecked()
+  })
+
   it("keeps the entire ChatGPT Canvas sync disabled by default and migrates the old effect setting", () => {
     expect(defaultPresentation.syncCanvasToWebView).toBe(false)
     expect(

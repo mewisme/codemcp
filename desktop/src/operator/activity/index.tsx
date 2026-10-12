@@ -14,7 +14,10 @@ import {
 } from "@/native/operator"
 import type { DesktopConnectionSnapshot } from "@/native/runtime"
 
-import { DesktopPageHeaderActions } from "../../shell/page-header-actions"
+import {
+  DesktopPageActionTooltip,
+  DesktopPageHeaderActions,
+} from "../../shell/page-header-actions"
 import { useStatusToast } from "../../shell/use-status-toast"
 import { ActivityEventExplorer } from "./event-explorer"
 import {
@@ -458,16 +461,18 @@ export function DesktopActivityPage({
   return (
     <section aria-label="Desktop activity" className="flex flex-col gap-4">
       <DesktopPageHeaderActions>
-        <Button
-          size="icon-sm"
-          variant="outline"
-          aria-label="Refresh activity"
-          title="Refresh activity"
-          disabled={!active || loading}
-          onClick={() => setRevision((value) => value + 1)}
-        >
-          <RefreshCw />
-        </Button>
+        <DesktopPageActionTooltip label="Refresh activity">
+          <Button
+            size="icon-sm"
+            variant="outline"
+            aria-label="Refresh activity"
+            title="Refresh activity"
+            disabled={!active || loading}
+            onClick={() => setRevision((value) => value + 1)}
+          >
+            <RefreshCw />
+          </Button>
+        </DesktopPageActionTooltip>
       </DesktopPageHeaderActions>
       <Tabs
         value={tab}

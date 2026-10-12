@@ -1,11 +1,13 @@
 import { demoControls, type DemoOptions } from "./default-presets"
 
 export type PresentationMode = "standard" | "canvas"
+export type HeaderLayout = "header" | "titlebar"
 export type CanvasRenderer = "auto" | "webgl" | "webgpu"
 export type CanvasEffect = (typeof canvasEffects)[number]["id"]
 
 export interface DesktopPresentationPreferences {
   mode: PresentationMode
+  headerLayout: HeaderLayout
   renderer: CanvasRenderer
   effect: CanvasEffect | "none"
   animate: boolean
@@ -67,6 +69,7 @@ export function recentCanvasBackgrounds(...values: string[]): string[] {
 
 export const defaultPresentation: Readonly<DesktopPresentationPreferences> = {
   mode: "standard",
+  headerLayout: "header",
   renderer: "auto",
   effect: "grid",
   animate: true,
@@ -285,6 +288,7 @@ export const canvasEffects = [
 ] as const
 
 const modes: readonly PresentationMode[] = ["standard", "canvas"]
+const headerLayouts: readonly HeaderLayout[] = ["header", "titlebar"]
 const renderers: readonly CanvasRenderer[] = ["auto", "webgl", "webgpu"]
 const effects: readonly (CanvasEffect | "none")[] = [
   "none",
@@ -305,6 +309,9 @@ export function parsePresentationPreferences(
     mode: modes.includes(record.mode as PresentationMode)
       ? (record.mode as PresentationMode)
       : defaultPresentation.mode,
+    headerLayout: headerLayouts.includes(record.headerLayout as HeaderLayout)
+      ? (record.headerLayout as HeaderLayout)
+      : defaultPresentation.headerLayout,
     renderer: renderers.includes(record.renderer as CanvasRenderer)
       ? (record.renderer as CanvasRenderer)
       : defaultPresentation.renderer,

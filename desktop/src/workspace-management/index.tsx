@@ -53,7 +53,11 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { Workspace } from "@/lib/runtime-domain"
 
 import type { DesktopShellPhase } from "../runtime-shell"
-import { DesktopPageHeaderActions } from "../shell/page-header-actions"
+import {
+  DesktopPageActionTooltip,
+  DesktopPageHeaderActions,
+} from "../shell/page-header-actions"
+import { useDesktopTitlebarSlots } from "../shell/titlebar-slots"
 import { useStatusToast } from "../shell/use-status-toast"
 import {
   createWorkspaceManagementClient,
@@ -130,6 +134,7 @@ export function DesktopWorkspaceManagement({
 }) {
   const location = useLocation()
   const navigate = useNavigate()
+  const { pageActions } = useDesktopTitlebarSlots()
   const { kind, id } = readRoute(location.pathname)
   const { targetId, generation, runId } = binding
   const client = useMemo(
@@ -314,25 +319,41 @@ export function DesktopWorkspaceManagement({
   return (
     <section data-workspace-management className="flex min-w-0 flex-col gap-4">
       <DesktopPageHeaderActions>
-        <Button
-          size="icon-sm"
-          variant="outline"
-          aria-label="Refresh workspaces"
-          title="Refresh workspaces"
-          disabled={!connected || loading || busy}
-          onClick={() => void refresh()}
+        <DesktopPageActionTooltip label="Refresh workspaces">
+          <Button
+            size="icon-sm"
+            variant="outline"
+            aria-label="Refresh workspaces"
+            title="Refresh workspaces"
+            disabled={!connected || loading || busy}
+            onClick={() => void refresh()}
+          >
+            <RefreshCw className={loading ? "animate-spin" : undefined} />
+          </Button>
+        </DesktopPageActionTooltip>
+        <DesktopPageActionTooltip
+          label={kind === "workspaces" ? "Register workspace" : "New container"}
         >
-          <RefreshCw className={loading ? "animate-spin" : undefined} />
-        </Button>
-        <Button
-          size="sm"
-          disabled={!connected || busy}
-          onClick={() =>
-            setEditor(kind === "workspaces" ? "register" : "container-create")
-          }
-        >
-          <Plus /> {kind === "workspaces" ? "Register" : "New container"}
-        </Button>
+          <Button
+            size="sm"
+            aria-label={
+              pageActions
+                ? kind === "workspaces"
+                  ? "Register workspace"
+                  : "New container"
+                : undefined
+            }
+            disabled={!connected || busy}
+            onClick={() =>
+              setEditor(kind === "workspaces" ? "register" : "container-create")
+            }
+          >
+            <Plus />
+            <span data-desktop-action-label>
+              {kind === "workspaces" ? "Register" : "New container"}
+            </span>
+          </Button>
+        </DesktopPageActionTooltip>
       </DesktopPageHeaderActions>
 
       <Tabs
