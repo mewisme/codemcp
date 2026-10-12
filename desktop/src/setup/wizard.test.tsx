@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it, vi } from "vitest"
 import { toast } from "sonner"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("sonner", () => ({
   toast: {
@@ -19,19 +19,20 @@ vi.mock("../shell/app-icon", () => ({
 
 import { ThemeProvider } from "@/components/layout/theme-provider"
 import type { SettingResult } from "@/lib/api-types"
+import type {
+  RuntimeSwitchResult,
+  RuntimeTargetKind,
+  RuntimeTargetsSnapshot,
+  RuntimeTargetView,
+} from "@/native/runtime"
+
 import {
   DesktopRuntimeClient,
   type DesktopRuntimeInvoke,
 } from "../runtime-client"
-
-import type {
-  RuntimeSwitchResult,
-  RuntimeTargetKind,
-  RuntimeTargetView,
-  RuntimeTargetsSnapshot,
-} from "@/native/runtime"
 import type { DesktopSetupClient } from "./client"
 import { defaultOnboardingState } from "./model"
+import { configGroup } from "./model"
 import type {
   LauncherOnboardingState,
   SetupExecutionResponse,
@@ -40,7 +41,6 @@ import type {
   SetupVerificationResponse,
 } from "./types"
 import { DesktopSetupWizard } from "./wizard"
-import { configGroup } from "./model"
 
 describe("DesktopSetupWizard", () => {
   beforeEach(() => vi.clearAllMocks())

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
+
 import { setDesktopSurfaceVisible } from "../native"
 import { setNativeSurfaceVisibilityInOrder } from "./native-surface-visibility"
 

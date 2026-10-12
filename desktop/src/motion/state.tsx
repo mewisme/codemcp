@@ -1,21 +1,22 @@
 import {
   createContext,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react"
 
 import { Cuts } from "@/components/keyframery/cuts"
 import { IconMoves } from "@/components/keyframery/icon-moves"
+
 import {
   defaultDesktopMotion,
   DESKTOP_MOTION_STORAGE_KEY,
-  parseDesktopMotionPreferences,
   type DesktopMotionPreferences,
+  parseDesktopMotionPreferences,
 } from "./model"
 
 function loadPreferences() {

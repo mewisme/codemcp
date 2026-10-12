@@ -1,8 +1,8 @@
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
-import { describe, expect, it, vi } from "vitest"
 import { toast } from "sonner"
+import { describe, expect, it, vi } from "vitest"
 
 vi.mock("sonner", () => ({
   toast: { error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
@@ -12,9 +12,10 @@ import type { ApprovalRequest } from "@/lib/api-types"
 import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
 import type { DesktopOperatorState } from "@/native/operator"
 import type { RuntimeTargetView } from "@/native/runtime"
-import type { OperatorAgent } from "./operator/client"
+
 import { DesktopHomeDashboard } from "./home-dashboard"
-import { useHomeInsights, type HomeInsightReaders } from "./home-insights"
+import { type HomeInsightReaders, useHomeInsights } from "./home-insights"
+import type { OperatorAgent } from "./operator/client"
 
 const target = {
   target_id: "target_1",

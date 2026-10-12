@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useState } from "react"
 import {
   Activity,
   Bot,
@@ -8,9 +7,10 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react"
+import { useCallback, useEffect, useState } from "react"
 
-import { Badge } from "@/components/ui/badge"
 import { StateCut } from "@/components/keyframery/state-cut"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -36,11 +36,11 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import type { RuntimeClient } from "@/lib/runtime-client"
 import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
-
-import type { DesktopShellPhase } from "./runtime-shell"
 import type { RuntimeTargetView } from "@/native/runtime"
+
 import { DesktopHomeDashboard } from "./home-dashboard"
 import { useHomeInsights } from "./home-insights"
+import type { DesktopShellPhase } from "./runtime-shell"
 import { DesktopPageHeaderActions } from "./shell/page-header-actions"
 
 export function DesktopHomePage({

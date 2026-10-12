@@ -1,6 +1,6 @@
 import {
-  canvasEffects,
   type CanvasEffect,
+  canvasEffects,
   type CanvasRenderer,
   type WebGPUCapability,
 } from "./model"

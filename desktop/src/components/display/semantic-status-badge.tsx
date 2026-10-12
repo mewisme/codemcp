@@ -1,5 +1,5 @@
-import { Badge } from "@/components/ui/badge"
 import { semanticStatusTone } from "@/components/display/semantic-status"
+import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 
 export function SemanticStatusBadge({

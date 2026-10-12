@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest"
+
 import {
+  type CanvasCapabilities,
   canvasCompatibilityChecking,
   compatibleCanvasEffects,
   compatibleCanvasVariant,
-  type CanvasCapabilities,
 } from "./capabilities"
 import { canvasEffects } from "./model"
 

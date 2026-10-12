@@ -1,6 +1,6 @@
 import * as React from "react"
 
-import { playGhost, snapshot, type Snapshot } from "@/lib/keyframery/ghost"
+import { playGhost, type Snapshot, snapshot } from "@/lib/keyframery/ghost"
 import {
   easingOf,
   emitCut,

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest"
 
 import type { SettingResult } from "@/lib/api-types"
-import { DesktopRuntimeClient, type DesktopRuntimeInvoke } from "../runtime-client"
+
+import {
+  DesktopRuntimeClient,
+  type DesktopRuntimeInvoke,
+} from "../runtime-client"
 import { createDesktopSetupClient } from "./client"
 
 const setting: SettingResult = {
@@ -31,7 +35,9 @@ describe("Desktop Setup runtime session binding", () => {
     const setup = createDesktopSetupClient(new DesktopRuntimeClient(invoke))
 
     await expect(setup.settings()).rejects.toThrow("not bound")
-    await expect(setup.setSetting("http.mcp.port", "40125")).rejects.toThrow("not bound")
+    await expect(setup.setSetting("http.mcp.port", "40125")).rejects.toThrow(
+      "not bound"
+    )
     expect(calls).toHaveLength(0)
   })
 
@@ -61,7 +67,14 @@ describe("Desktop Setup runtime session binding", () => {
     await first.setSetting("http.mcp.port", "", { action: "unset" })
 
     expect(calls).toEqual([
-      ["config.list", { Prefix: "", Query: "", IncludeCatalog: true }, false, "target_A", 7, "run_A"],
+      [
+        "config.list",
+        { Prefix: "", Query: "", IncludeCatalog: true },
+        false,
+        "target_A",
+        7,
+        "run_A",
+      ],
       [
         "config.set",
         {
@@ -72,7 +85,10 @@ describe("Desktop Setup runtime session binding", () => {
           ExpectedValue: "39125",
           CheckExpected: true,
         },
-        false, "target_B", 8, "run_B",
+        false,
+        "target_B",
+        8,
+        "run_B",
       ],
       [
         "config.set",
@@ -84,7 +100,10 @@ describe("Desktop Setup runtime session binding", () => {
           ExpectedValue: "",
           CheckExpected: false,
         },
-        false, "target_A", 7, "run_A",
+        false,
+        "target_A",
+        7,
+        "run_A",
       ],
     ])
   })
@@ -100,7 +119,9 @@ describe("Desktop Setup runtime session binding", () => {
       targetId: "target_A",
       generation: 7,
     })
-    await expect(stale.setSetting("http.mcp.port", "40125")).rejects.toThrow("not bound")
+    await expect(stale.setSetting("http.mcp.port", "40125")).rejects.toThrow(
+      "not bound"
+    )
     expect(calls).toHaveLength(0)
   })
 })

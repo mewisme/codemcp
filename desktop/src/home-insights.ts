@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+
+import type { ApprovalRequest } from "@/lib/api-types"
+import {
+  type DesktopOperatorState,
+  readDesktopOperatorState,
+} from "@/native/operator"
+
 import {
   listOperatorAgents,
   listOperatorRequests,
   type OperatorAgent,
 } from "./operator/client"
-import {
-  readDesktopOperatorState,
-  type DesktopOperatorState,
-} from "@/native/operator"
-import type { ApprovalRequest } from "@/lib/api-types"
 
 export type HomeInsights = {
   agents: OperatorAgent[] | null

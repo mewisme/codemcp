@@ -10,12 +10,12 @@ import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
 import { DesktopApp } from "./app"
 import * as desktopNative from "./native"
 import { DEFAULT_CANVAS_BACKGROUND } from "./presentation/model"
-import type { DesktopSetupClient } from "./setup/client"
-import type { LauncherOnboardingState, SetupInventory } from "./setup/types"
 import {
   DesktopRuntimeClient,
   type DesktopRuntimeInvoke,
 } from "./runtime-client"
+import type { DesktopSetupClient } from "./setup/client"
+import type { LauncherOnboardingState, SetupInventory } from "./setup/types"
 
 describe("DesktopApp setup gate", () => {
   beforeEach(() => {

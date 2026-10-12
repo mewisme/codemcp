@@ -1,5 +1,4 @@
-import { useState } from "react"
-import { JsonViewer } from "@/components/display/json-viewer"
+import { cn } from "cn"
 import {
   ArrowLeft,
   Copy,
@@ -9,7 +8,10 @@ import {
   Trash2,
   X,
 } from "lucide-react"
-import { cn } from "cn"
+import { useState } from "react"
+
+import { DetailTabsList } from "@/components/display/detail-tabs-list"
+import { JsonViewer } from "@/components/display/json-viewer"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -18,14 +20,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Progress } from "@/components/ui/progress"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
-import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import type { Workspace } from "@/lib/runtime-domain"
-import type { WorkspaceContainer } from "./client"
-import { panelHeight, type DangerAction, type EditorAction } from "./model"
+
 import { useStatusToast } from "../shell/use-status-toast"
+import type { WorkspaceContainer } from "./client"
+import { type DangerAction, type EditorAction, panelHeight } from "./model"
 
 export function WorkspaceDetail({
   workspace,

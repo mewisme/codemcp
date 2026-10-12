@@ -1,13 +1,4 @@
 import {
-  Suspense,
-  lazy,
-  useEffect,
-  useRef,
-  useState,
-  type ComponentType,
-  type ReactNode,
-} from "react"
-import {
   Activity,
   ArrowUpRight,
   Blocks,
@@ -15,21 +6,30 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react"
+import {
+  type ComponentType,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
-import { ScrollArea } from "@/components/ui/scroll-area"
-import { cn } from "@/lib/utils"
 import {
   CanvasPortalHost,
   CanvasPortalProvider,
 } from "@/components/ui/canvas-portal"
+import { Card } from "@/components/ui/card"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { cn } from "@/lib/utils"
 
-import { CanvasEffectBoundary } from "./effect-boundary"
 import { useCanvasBackgroundUrl } from "./background-storage"
-import type { CanvasEffect } from "./model"
 import { resolveDemoProps } from "./default-presets"
+import { CanvasEffectBoundary } from "./effect-boundary"
+import type { CanvasEffect } from "./model"
 import { useDesktopPresentation } from "./state"
 
 type EffectProps = {

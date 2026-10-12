@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
-import { DesktopControlCenter } from "./shell/control-center"
-import { DesktopMotionProvider } from "./motion/state"
 import { Toaster } from "@/components/ui/sonner"
-import { desktopSetupClient, type DesktopSetupClient } from "./setup/client"
+
+import { DesktopMotionProvider } from "./motion/state"
+import { type DesktopSetupClient, desktopSetupClient } from "./setup/client"
 import { DesktopSetupWizard } from "./setup/wizard"
+import { DesktopControlCenter } from "./shell/control-center"
 import { DesktopTitlebar } from "./shell/titlebar"
 
 export function DesktopApp({

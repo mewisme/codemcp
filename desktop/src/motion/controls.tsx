@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+
 import { SectionTitle } from "../presentation/appearance-fields"
 import { defaultDesktopMotion, type DesktopMotionPreferences } from "./model"
 import { useDesktopMotion } from "./state"

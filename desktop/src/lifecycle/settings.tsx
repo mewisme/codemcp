@@ -1,9 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react"
 import { LogOut, Minimize2, MonitorCog } from "lucide-react"
+import { type ReactNode, useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
-import { DesktopSwitcher } from "@/components/ui/desktop-switcher"
 import {
   Card,
   CardContent,
@@ -11,9 +10,9 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { DesktopSwitcher } from "@/components/ui/desktop-switcher"
 import { Field, FieldContent, FieldDescription } from "@/components/ui/field"
 import { Separator } from "@/components/ui/separator"
-import { DesktopConfirmation } from "../shell/desktop-confirmation"
 
 import {
   desktopTrayAvailable,
@@ -22,6 +21,7 @@ import {
   quitDesktop,
   setLauncherStartup,
 } from "../native"
+import { DesktopConfirmation } from "../shell/desktop-confirmation"
 
 function message(value: unknown) {
   return value instanceof Error ? value.message : String(value)

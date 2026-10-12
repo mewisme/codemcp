@@ -1,17 +1,19 @@
-import { useEffect, useRef, useState } from "react"
 import { ArrowUpRight, ShieldCheck } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
-import { Button } from "@/components/ui/button"
-import { Alert, AlertDescription } from "@/components/ui/alert"
+
 import { DetailRow } from "@/components/display/detail-row"
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
-import { ResponsiveDialog } from "@/components/display/responsive-dialog"
 import { JsonViewer } from "@/components/display/json-viewer"
+import { ResponsiveDialog } from "@/components/display/responsive-dialog"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
-import { focusDesktopForApproval } from "@/lib/desktop-approval-notification"
 import type { ApprovalRequest } from "@/lib/api-types"
-import { listOperatorRequests, resolveOperatorRequest } from "./operator/client"
+import { focusDesktopForApproval } from "@/lib/desktop-approval-notification"
+
 import { ApprovalRequestSummary } from "./approval-request-summary"
+import { listOperatorRequests, resolveOperatorRequest } from "./operator/client"
 
 const APPROVAL_RESPONSE_TIMEOUT_MS = 15_000
 
@@ -22,7 +24,12 @@ async function awaitApprovalResponse(promise: Promise<unknown>) {
       promise,
       new Promise<never>((_, reject) => {
         timer = setTimeout(
-          () => reject(new Error("Approval response timed out. Check the request status before retrying.")),
+          () =>
+            reject(
+              new Error(
+                "Approval response timed out. Check the request status before retrying."
+              )
+            ),
           APPROVAL_RESPONSE_TIMEOUT_MS
         )
       }),
@@ -166,10 +173,12 @@ export function DesktopApprovalAttention({
     setBusy(decision)
     setError("")
     try {
-      await awaitApprovalResponse(resolveOperatorRequest(targetId, id, decision, "", {
-        generation,
-        runId,
-      }))
+      await awaitApprovalResponse(
+        resolveOperatorRequest(targetId, id, decision, "", {
+          generation,
+          runId,
+        })
+      )
       if (!isCurrentAttempt()) return
       setPending((existing) => existing.filter((request) => request.id !== id))
       setDismissed((existing) => [...existing, id])
@@ -203,13 +212,20 @@ export function DesktopApprovalAttention({
       footer={
         <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           {onReview ? (
-            <Button variant="ghost" size="sm" onClick={() => {
-              onReview(current.workspace_id, current.id)
-              setOpen(false)
-            }}>
-              Review full details <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                onReview(current.workspace_id, current.id)
+                setOpen(false)
+              }}
+            >
+              Review full details{" "}
+              <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
             </Button>
-          ) : <span />}
+          ) : (
+            <span />
+          )}
           <div className="flex items-center justify-end gap-2">
             <Button
               variant="outline"
@@ -218,8 +234,12 @@ export function DesktopApprovalAttention({
             >
               {busy === "deny" ? "Denying..." : "Deny"}
             </Button>
-            <Button disabled={Boolean(busy) || !runId || expiryPassed} onClick={() => void resolve("approve")}>
-              <ShieldCheck data-icon="inline-start" /> {busy === "approve" ? "Approving..." : "Approve"}
+            <Button
+              disabled={Boolean(busy) || !runId || expiryPassed}
+              onClick={() => void resolve("approve")}
+            >
+              <ShieldCheck data-icon="inline-start" />{" "}
+              {busy === "approve" ? "Approving..." : "Approve"}
             </Button>
           </div>
         </div>
@@ -228,18 +248,35 @@ export function DesktopApprovalAttention({
       <ApprovalRequestSummary
         tool={current.target_tool}
         workspace={current.workspace_id}
-        countdown={noDeadline ? "No deadline" : expiryPassed ? "Expired" : `${countdown} remaining`}
+        countdown={
+          noDeadline
+            ? "No deadline"
+            : expiryPassed
+              ? "Expired"
+              : `${countdown} remaining`
+        }
         urgent={!noDeadline && remaining <= 10}
       />
       {current.title && current.title !== current.target_tool && (
         <p className="mt-3 text-sm font-medium break-words">{current.title}</p>
       )}
-      {expiryPassed && <p role="status" className="mt-3 text-xs text-destructive">This request has expired. Decisions are no longer available.</p>}
+      {expiryPassed && (
+        <p role="status" className="mt-3 text-xs text-destructive">
+          This request has expired. Decisions are no longer available.
+        </p>
+      )}
       {!runId ? (
-        <Alert className="mt-3" role="status"><AlertDescription>Runtime session binding is pending. Review the request in Approvals; decisions become available when the session reconnects.</AlertDescription></Alert>
+        <Alert className="mt-3" role="status">
+          <AlertDescription>
+            Runtime session binding is pending. Review the request in Approvals;
+            decisions become available when the session reconnects.
+          </AlertDescription>
+        </Alert>
       ) : null}
       {error ? (
-        <Alert variant="destructive" className="mt-3" role="alert"><AlertDescription>{error}</AlertDescription></Alert>
+        <Alert variant="destructive" className="mt-3" role="alert">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
       ) : null}
       <Tabs key={current.id} defaultValue="request" className="mt-4">
         <DetailTabsList>

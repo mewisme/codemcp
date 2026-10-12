@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { DesktopCanvasHero } from "./canvas-hero"
+import { DesktopMotionProvider } from "../motion/state"
 import { DesktopAppearancePage } from "./appearance-page"
+import { DesktopCanvasHero } from "./canvas-hero"
 import { DesktopPresentationControls } from "./controls"
 import { demoControls, resolveDemoProps } from "./default-presets"
 import {
@@ -19,7 +20,6 @@ import {
   resolveCanvasRenderer,
 } from "./model"
 import { DesktopPresentationProvider, useDesktopPresentation } from "./state"
-import { DesktopMotionProvider } from "../motion/state"
 
 function Fixture() {
   const { preferences, effectiveRenderer, active } = useDesktopPresentation()
@@ -740,7 +740,9 @@ describe("Desktop presentation preferences", () => {
     expect(displayTrack).toContainElement(
       screen.getByRole("radiogroup", { name: "Desktop display mode" })
     )
-    expect(displayTrack?.querySelector("[data-slot='field-label']")).toBeInTheDocument()
+    expect(
+      displayTrack?.querySelector("[data-slot='field-label']")
+    ).toBeInTheDocument()
     fireEvent.click(screen.getByRole("radio", { name: "Canvas" }))
     expect(screen.getByTestId("presentation-status")).toHaveTextContent(
       "canvas:grid:webgl:false"

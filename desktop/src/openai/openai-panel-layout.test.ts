@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
+
 import {
   commitOpenAIUserPanelLayout,
   DEFAULT_OPENAI_PANELS,

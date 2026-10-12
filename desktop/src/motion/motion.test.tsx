@@ -2,14 +2,15 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { tabsCutOf } from "@/lib/keyframery/adapters/tabs"
+
+import { DesktopMotionSettings } from "./controls"
 import {
   defaultDesktopMotion,
   DESKTOP_MOTION_STORAGE_KEY,
   parseDesktopMotionPreferences,
 } from "./model"
-import { DesktopMotionSettings } from "./controls"
 import { DesktopMotionProvider, useDesktopMotion } from "./state"
-import { tabsCutOf } from "@/lib/keyframery/adapters/tabs"
 
 function MotionFixture() {
   const { active, preferences, reducedMotion } = useDesktopMotion()

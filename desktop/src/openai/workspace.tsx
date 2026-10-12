@@ -49,17 +49,31 @@ function TargetOpenAIWorkspace({
   const agents = useOpenAIAgents({ data, connected, targetId, refresh })
   const { actionError, setActionError, current } = agents
   const session = useOpenAISession({
-      connected, targetId, data, primaryId, refresh, setActionError,
-    })
+    connected,
+    targetId,
+    data,
+    primaryId,
+    refresh,
+    setActionError,
+  })
   const { chatGPTStatus } = session
   const [primaryRevealNonce, setPrimaryRevealNonce] = useState(0)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const prompts = useOpenAIPrompts({
-    connected, primaryId, primaryWorkspaceId: primary?.workspace_id, data, targetId,
+    connected,
+    primaryId,
+    primaryWorkspaceId: primary?.workspace_id,
+    data,
+    targetId,
   })
   const { promptScopeMenuOpen } = prompts
   const appearance = useOpenAIAppearance({
-    connected, primaryId, data, targetId, chatGPTStatus, primaryRevealNonce,
+    connected,
+    primaryId,
+    data,
+    targetId,
+    chatGPTStatus,
+    primaryRevealNonce,
   })
   const [tabMenuOpen, setTabMenuOpen] = useState(false)
   // Native WebView2 children are composited above HTML portals. While a menu
@@ -88,14 +102,11 @@ function TargetOpenAIWorkspace({
   const { resizePhase, beginResize, endResize, nativeSurfaceReady } =
     useNativeSurfaceResize({ primaryId, activeChildId, connected, obscured })
 
-
   return (
     <section
       aria-label="OpenAI Workspace"
       className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
     >
-
-
       <OpenAIWorkspaceToolbar
         {...agents}
         {...session}

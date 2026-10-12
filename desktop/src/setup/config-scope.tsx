@@ -1,5 +1,5 @@
-import { useId, useState } from "react"
 import { Check, ChevronLeft, ChevronRight, RotateCcw, Save } from "lucide-react"
+import { useId, useState } from "react"
 import { toast } from "sonner"
 
 import { CanonicalSettingInput } from "@/components/settings/canonical-setting-input"
@@ -24,8 +24,8 @@ import {
 import type { SettingResult } from "@/lib/api-types"
 
 import { configGroup, settingsForStep } from "./model"
-import { useSetupErrorToast } from "./use-setup-error-toast"
 import type { OnboardingStepId } from "./types"
+import { useSetupErrorToast } from "./use-setup-error-toast"
 
 export function ConfigScopeStep({
   step,

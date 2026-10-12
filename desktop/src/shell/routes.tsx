@@ -1,12 +1,14 @@
-import { lazy, Suspense, type ReactNode } from "react"
+import { lazy, type ReactNode, Suspense } from "react"
 import { Navigate, Route, Routes, useLocation } from "react-router-dom"
+
 import { Skeleton } from "@/components/ui/skeleton"
 import type { RuntimeClient } from "@/lib/runtime-client"
+
 import { DesktopConnectionsPage, DesktopHomePage } from "../home"
-import type { DesktopLayoutState } from "./layout-state"
 import type { DesktopConnectionSnapshot } from "../native/runtime"
 import type { DesktopRuntimeBinding } from "../runtime-client"
 import type { useDesktopRuntimeShell } from "../runtime-shell"
+import type { DesktopLayoutState } from "./layout-state"
 
 // Operator screens are substantial and are not required to paint Home. Keep
 // their own async bundles so startup only loads the active Desktop area.

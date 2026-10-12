@@ -1,55 +1,56 @@
 import {
+  type CSSProperties,
   useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useState,
-  type CSSProperties,
 } from "react"
-import { cn } from "@/lib/utils"
-import { toast } from "sonner"
 import { useLocation, useNavigate } from "react-router-dom"
+import { toast } from "sonner"
+
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { RuntimeClient } from "@/lib/runtime-client"
 import { useRuntimeClient } from "@/lib/runtime-client-context"
 import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
+import { cn } from "@/lib/utils"
 
-import {
-  DesktopRuntimeClient,
-  type DesktopRuntimeBinding,
-} from "../runtime-client"
 import { DesktopApprovalAttention } from "../approval-attention"
 import { useDesktopDeveloperMode } from "../lifecycle/developer-mode"
-import { DesktopRuntimeToast } from "../runtime-toast"
 import { useDesktopNativeNavigation } from "../lifecycle/navigation"
-import {
-  isDesktopRoute,
-  type DesktopRoutePath,
-  useDesktopLayoutState,
-} from "./layout-state"
+import { setDesktopSurfaceRouteActive } from "../native"
 import {
   DesktopCanvasPageEffect,
   DesktopPageTitle,
 } from "../presentation/canvas-hero"
 import { useDesktopPresentation } from "../presentation/state"
+import {
+  type DesktopRuntimeBinding,
+  DesktopRuntimeClient,
+} from "../runtime-client"
 import { useDesktopRuntimeShell } from "../runtime-shell"
+import { DesktopRuntimeToast } from "../runtime-toast"
 import type { DesktopSetupClient } from "../setup/client"
-import { setDesktopSurfaceRouteActive } from "../native"
+import { DesktopCommandPalette } from "./command-palette"
 import { DesktopShellFrame } from "./frame"
-import { DesktopShellRoutes } from "./routes"
+import { DesktopHeader } from "./header"
+import {
+  type DesktopRoutePath,
+  isDesktopRoute,
+  useDesktopLayoutState,
+} from "./layout-state"
 import { DesktopSidebar } from "./navigation"
 import {
   activeDesktopNavigationPath,
   navigation,
-  primaryNavigation,
   pageDescriptions,
+  primaryNavigation,
 } from "./navigation-model"
-import { DesktopHeader } from "./header"
-import { DesktopCommandPalette } from "./command-palette"
-import { useDesktopCommandPalette } from "./use-command-palette"
+import { DesktopShellRoutes } from "./routes"
+import { type SettingsSection, settingsSections } from "./settings-model"
 import { DesktopSettingsPage } from "./settings-page"
-import { settingsSections, type SettingsSection } from "./settings-model"
+import { useDesktopCommandPalette } from "./use-command-palette"
 
 const sidebarStyle = {
   "--sidebar-width": "15.5rem",

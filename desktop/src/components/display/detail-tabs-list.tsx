@@ -1,7 +1,7 @@
+import { cn } from "cn"
 import type { ComponentProps } from "react"
 
 import { TabsList } from "@/components/ui/tabs"
-import { cn } from "cn"
 
 /** Shared inline, underline-style navigation for detail and inspect surfaces. */
 export function DetailTabsList({

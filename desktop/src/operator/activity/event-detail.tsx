@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react"
-import { JsonViewer } from "@/components/display/json-viewer"
-import { ArrowLeft, X } from "lucide-react"
 import { cn } from "cn"
+import { ArrowLeft, X } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
 
+import { DetailTabsList } from "@/components/display/detail-tabs-list"
+import { JsonViewer } from "@/components/display/json-viewer"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -21,15 +22,15 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
-import { DetailTabsList } from "@/components/display/detail-tabs-list"
-import { activityStatus, type ActivityRecord } from "./records"
+
 import {
+  type CanonicalCallDetail,
   publicActivityEvent,
   publicInspectorJson,
   publicToolCallPayload,
   toolCallArguments,
-  type CanonicalCallDetail,
 } from "./public-json"
+import { type ActivityRecord, activityStatus } from "./records"
 
 const height = "h-[max(16rem,calc(100dvh-22rem))] max-h-[72rem]"
 

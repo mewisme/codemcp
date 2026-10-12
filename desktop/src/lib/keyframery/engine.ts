@@ -11,7 +11,7 @@ import { toastAdapter } from "./adapters/toast"
 import { toggleAdapter } from "./adapters/toggle"
 import { tunedAdapter } from "./adapters/tuned"
 import { parsePace } from "./motion"
-import { observe, type Adapter } from "./observe"
+import { type Adapter, observe } from "./observe"
 import { createPressTracker, type Press, type PressTracker } from "./press"
 
 export type DialogCut = "rack-focus" | "punch-in" | "fade" | "none"

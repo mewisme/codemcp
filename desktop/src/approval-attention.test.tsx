@@ -1,12 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { toast } from "sonner"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { ApprovalRequest } from "@/lib/api-types"
 import { focusDesktopForApproval } from "@/lib/desktop-approval-notification"
-import { listOperatorRequests, resolveOperatorRequest } from "./operator/client"
+
 import { DesktopApprovalAttention } from "./approval-attention"
+import { listOperatorRequests, resolveOperatorRequest } from "./operator/client"
 
 vi.mock("./operator/client", () => ({
   listOperatorRequests: vi.fn(),
@@ -246,32 +248,52 @@ describe("DesktopApprovalAttention", () => {
   it("allows closing a request while approval is still awaiting the runtime", async () => {
     let finish!: () => void
     vi.mocked(resolveOperatorRequest).mockImplementation(
-      () => new Promise<void>((resolve) => { finish = resolve })
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        })
     )
     const { onOpenChange } = renderAttention()
-    expect(await screen.findByText("Review configuration change")).toBeInTheDocument()
+    expect(
+      await screen.findByText("Review configuration change")
+    ).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Approve" }))
     expect(screen.getByRole("button", { name: "Approving..." })).toBeDisabled()
 
     fireEvent.click(screen.getByRole("button", { name: "Close" }))
     await waitFor(() => expect(onOpenChange).toHaveBeenLastCalledWith(false))
-    expect(screen.queryByText("Review configuration change")).not.toBeInTheDocument()
+    expect(
+      screen.queryByText("Review configuration change")
+    ).not.toBeInTheDocument()
     await act(async () => finish())
     expect(toast.success).not.toHaveBeenCalled()
-    expect(screen.queryByText("Review configuration change")).not.toBeInTheDocument()
+    expect(
+      screen.queryByText("Review configuration change")
+    ).not.toBeInTheDocument()
   })
 
   it("recovers from a hung approval call with an actionable timeout", async () => {
     vi.useFakeTimers()
     try {
-      vi.mocked(resolveOperatorRequest).mockImplementation(() => new Promise(() => {}))
+      vi.mocked(resolveOperatorRequest).mockImplementation(
+        () => new Promise(() => {})
+      )
       const { unmount } = renderAttention()
-      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
       fireEvent.click(screen.getByRole("button", { name: "Approve" }))
-      expect(screen.getByRole("button", { name: "Approving..." })).toBeDisabled()
+      expect(
+        screen.getByRole("button", { name: "Approving..." })
+      ).toBeDisabled()
 
-      await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
-      expect(screen.getByRole("alert")).toHaveTextContent("Approval response timed out")
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000)
+      })
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Approval response timed out"
+      )
       expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled()
       expect(screen.getByRole("button", { name: "Close" })).toBeEnabled()
       unmount()
@@ -286,11 +308,18 @@ describe("DesktopApprovalAttention", () => {
       vi.mocked(listOperatorRequests).mockResolvedValue([
         { ...request, expires_at: new Date(Date.now() + 1200).toISOString() },
       ])
-      vi.mocked(resolveOperatorRequest).mockImplementation(() => new Promise(() => {}))
+      vi.mocked(resolveOperatorRequest).mockImplementation(
+        () => new Promise(() => {})
+      )
       const { unmount, onOpenChange } = renderAttention()
-      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
       fireEvent.click(screen.getByRole("button", { name: "Approve" }))
-      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000)
+      })
       expect(screen.getByRole("timer")).toHaveTextContent("Expired")
       fireEvent.click(screen.getByRole("button", { name: "Close" }))
       expect(onOpenChange).toHaveBeenLastCalledWith(false)

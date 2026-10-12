@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { toastAdapter } from "./toast"
 import type { PressTracker } from "../press"
+import { toastAdapter } from "./toast"
 
 describe("Keyframery toast cut", () => {
   beforeEach(() => {
@@ -62,7 +62,9 @@ describe("Keyframery toast cut", () => {
     // Sonner caches getBoundingClientRect().height before its hover expansion.
     // A scale or transform on the toast itself would corrupt that measurement.
     const frames = animate.mock.calls[0][0] as Keyframe[]
-    expect(frames.every((frame) => !("scale" in frame) && !("transform" in frame))).toBe(true)
+    expect(
+      frames.every((frame) => !("scale" in frame) && !("transform" in frame))
+    ).toBe(true)
   })
 
   it("does not animate a toast when toast cuts are disabled", () => {

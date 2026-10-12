@@ -1,7 +1,7 @@
 import { Monitor, Sparkles } from "lucide-react"
 
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Field, FieldLabel } from "@/components/ui/field"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 
 import { DesktopAppearancePage } from "./appearance-page"
 import { type PresentationMode } from "./model"
@@ -86,11 +86,7 @@ export function DesktopPresentationControls({
 }: {
   compact?: boolean
 }) {
-  return compact ? (
-    <QuickAppearanceControls />
-  ) : (
-    <DesktopAppearancePage />
-  )
+  return compact ? <QuickAppearanceControls /> : <DesktopAppearancePage />
 }
 
 export function DesktopPresentationSettings() {

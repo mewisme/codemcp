@@ -121,20 +121,24 @@ describe("Desktop native OpenAI child binding", () => {
       connection_generation: 1,
       synchronized: true,
       agents: [],
-      surfaces: [{
-        surface_id: "surface_menu_gate",
-        owner: "launcher_primary",
-        agent_id: "",
-        workspace_id: "",
-        state: "acquired",
-      }],
+      surfaces: [
+        {
+          surface_id: "surface_menu_gate",
+          owner: "launcher_primary",
+          agent_id: "",
+          workspace_id: "",
+          state: "acquired",
+        },
+      ],
     })
     function ControlledMenu() {
       const [ready, setReady] = useState(false)
       const [requested, setRequested] = useState(false)
       return (
         <TooltipProvider>
-          <button type="button" onClick={() => setReady(true)}>Confirm parking</button>
+          <button type="button" onClick={() => setReady(true)}>
+            Confirm parking
+          </button>
           <span data-testid="menu-requested">{String(requested)}</span>
           <DesktopOpenAIWorkspace
             phase="connected"
@@ -153,10 +157,14 @@ describe("Desktop native OpenAI child binding", () => {
     const user = userEvent.setup()
     render(<ControlledMenu />)
     fireEvent.keyDown(
-      screen.getByRole("button", { name: "OpenAI workspace details and actions" }),
+      screen.getByRole("button", {
+        name: "OpenAI workspace details and actions",
+      }),
       { key: "Enter" }
     )
-    expect(await screen.findByTestId("menu-requested")).toHaveTextContent("true")
+    expect(await screen.findByTestId("menu-requested")).toHaveTextContent(
+      "true"
+    )
     expect(screen.queryByText("Workspace status")).not.toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Confirm parking" }))
     expect(await screen.findByText("Workspace status")).toBeInTheDocument()
@@ -360,9 +368,15 @@ describe("Desktop native OpenAI child binding", () => {
   it("serializes fast appearance changes so the latest agent theme wins", async () => {
     mockTheme.current = "dark"
     let finishFirst!: () => void
-    vi.mocked(setDesktopSurfaceAppearance).mockReset().mockImplementationOnce(
-      () => new Promise<void>((resolve) => { finishFirst = resolve })
-    ).mockResolvedValue(undefined)
+    vi.mocked(setDesktopSurfaceAppearance)
+      .mockReset()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishFirst = resolve
+          })
+      )
+      .mockResolvedValue(undefined)
     vi.mocked(readDesktopOpenAIState).mockResolvedValue({
       target_id: "target_theme_race",
       run_id: "run_theme_race",
@@ -386,20 +400,32 @@ describe("Desktop native OpenAI child binding", () => {
     )
     const view = render(element())
     try {
-      await waitFor(() => expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
-        firstSurface.surface_id, "dark", false, 24
-      ))
+      await waitFor(() =>
+        expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+          firstSurface.surface_id,
+          "dark",
+          false,
+          24
+        )
+      )
       mockTheme.current = "light"
       act(() => view.rerender(element()))
       expect(setDesktopSurfaceAppearance).toHaveBeenCalledTimes(1)
       await act(async () => finishFirst())
-      await waitFor(() => expect(setDesktopSurfaceAppearance).toHaveBeenLastCalledWith(
-        firstSurface.surface_id, "light", false, 24
-      ))
+      await waitFor(() =>
+        expect(setDesktopSurfaceAppearance).toHaveBeenLastCalledWith(
+          firstSurface.surface_id,
+          "light",
+          false,
+          24
+        )
+      )
     } finally {
       view.unmount()
       mockTheme.current = "light"
-      vi.mocked(setDesktopSurfaceAppearance).mockReset().mockResolvedValue(undefined)
+      vi.mocked(setDesktopSurfaceAppearance)
+        .mockReset()
+        .mockResolvedValue(undefined)
     }
   })
 
@@ -414,8 +440,10 @@ describe("Desktop native OpenAI child binding", () => {
         get matches() {
           return systemDark && query === "(prefers-color-scheme: dark)"
         },
-        addEventListener: (_type: string, listener: EventListener) => subscribers.add(listener),
-        removeEventListener: (_type: string, listener: EventListener) => subscribers.delete(listener),
+        addEventListener: (_type: string, listener: EventListener) =>
+          subscribers.add(listener),
+        removeEventListener: (_type: string, listener: EventListener) =>
+          subscribers.delete(listener),
       }),
     })
     mockTheme.current = "system"
@@ -442,20 +470,33 @@ describe("Desktop native OpenAI child binding", () => {
       </TooltipProvider>
     )
     try {
-      await waitFor(() => expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
-        firstSurface.surface_id, "light", false, 24
-      ))
+      await waitFor(() =>
+        expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+          firstSurface.surface_id,
+          "light",
+          false,
+          24
+        )
+      )
       act(() => {
         systemDark = true
         subscribers.forEach((listener) => listener(new Event("change")))
       })
-      await waitFor(() => expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
-        firstSurface.surface_id, "dark", false, 24
-      ))
+      await waitFor(() =>
+        expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+          firstSurface.surface_id,
+          "dark",
+          false,
+          24
+        )
+      )
     } finally {
       view.unmount()
       mockTheme.current = "light"
-      Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia })
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: originalMatchMedia,
+      })
     }
   })
 
@@ -488,7 +529,11 @@ describe("Desktop native OpenAI child binding", () => {
         },
         firstSurface,
         secondSurface,
-        { ...firstSurface, surface_id: "surface_released", state: "released" as const },
+        {
+          ...firstSurface,
+          surface_id: "surface_released",
+          state: "released" as const,
+        },
       ],
     }
     vi.mocked(readDesktopOpenAIState).mockResolvedValue(firstState)
@@ -508,20 +553,44 @@ describe("Desktop native OpenAI child binding", () => {
     const view = render(element())
     try {
       await waitFor(() => {
-        for (const id of [primaryId, firstSurface.surface_id, secondSurface.surface_id]) {
-          expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(id, "dark", false, 48)
+        for (const id of [
+          primaryId,
+          firstSurface.surface_id,
+          secondSurface.surface_id,
+        ]) {
+          expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+            id,
+            "dark",
+            false,
+            48
+          )
         }
       })
-      expect(vi.mocked(setDesktopSurfaceAppearance).mock.calls.some(
-        ([id]) => id === "surface_released"
-      )).toBe(false)
+      expect(
+        vi
+          .mocked(setDesktopSurfaceAppearance)
+          .mock.calls.some(([id]) => id === "surface_released")
+      ).toBe(false)
 
       mockPresentation.syncCanvasToWebView = true
       act(() => view.rerender(element()))
       await waitFor(() => {
-        for (const id of [primaryId, firstSurface.surface_id, secondSurface.surface_id]) {
-          expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(id, "dark", true, 48)
-          expect(setDesktopSurfaceCanvasEffect).toHaveBeenCalledWith(id, "grid", true)
+        for (const id of [
+          primaryId,
+          firstSurface.surface_id,
+          secondSurface.surface_id,
+        ]) {
+          expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+            id,
+            "dark",
+            true,
+            48
+          )
+          expect(setDesktopSurfaceCanvasEffect).toHaveBeenCalledWith(
+            id,
+            "grid",
+            true
+          )
         }
       })
 
@@ -529,7 +598,12 @@ describe("Desktop native OpenAI child binding", () => {
       act(() => view.rerender(element()))
       await waitFor(() => {
         for (const id of [firstSurface.surface_id, secondSurface.surface_id]) {
-          expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(id, "dark", true, 74)
+          expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+            id,
+            "dark",
+            true,
+            74
+          )
         }
       })
 
@@ -542,13 +616,20 @@ describe("Desktop native OpenAI child binding", () => {
         ...firstState,
         surfaces: [...firstState.surfaces, newSurface],
       })
-      fireEvent.click(screen.getByRole("button", { name: "Refresh OpenAI workspace" }))
+      fireEvent.click(
+        screen.getByRole("button", { name: "Refresh OpenAI workspace" })
+      )
       await waitFor(() => {
         expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
-          newSurface.surface_id, "dark", true, 74
+          newSurface.surface_id,
+          "dark",
+          true,
+          74
         )
         expect(setDesktopSurfaceCanvasEffect).toHaveBeenCalledWith(
-          newSurface.surface_id, "grid", true
+          newSurface.surface_id,
+          "grid",
+          true
         )
       })
 
@@ -556,9 +637,23 @@ describe("Desktop native OpenAI child binding", () => {
       mockTheme.current = "light"
       act(() => view.rerender(element()))
       await waitFor(() => {
-        for (const id of [primaryId, firstSurface.surface_id, secondSurface.surface_id, newSurface.surface_id]) {
-          expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(id, "light", false, 74)
-          expect(setDesktopSurfaceCanvasEffect).toHaveBeenCalledWith(id, "none", true)
+        for (const id of [
+          primaryId,
+          firstSurface.surface_id,
+          secondSurface.surface_id,
+          newSurface.surface_id,
+        ]) {
+          expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
+            id,
+            "light",
+            false,
+            74
+          )
+          expect(setDesktopSurfaceCanvasEffect).toHaveBeenCalledWith(
+            id,
+            "none",
+            true
+          )
         }
       })
     } finally {
@@ -626,7 +721,9 @@ describe("Desktop native OpenAI child binding", () => {
         height: 400,
         toJSON: () => ({}),
       }))
-      const agentRegion = await screen.findByLabelText(`Managed agent ${first.id} surface`)
+      const agentRegion = await screen.findByLabelText(
+        `Managed agent ${first.id} surface`
+      )
       vi.spyOn(agentRegion, "getBoundingClientRect").mockImplementation(() => ({
         x: 820,
         y: 110,
@@ -787,7 +884,10 @@ describe("Desktop native OpenAI child binding", () => {
       ).toBe(true)
       await waitFor(() =>
         expect(setDesktopSurfaceAppearance).toHaveBeenCalledWith(
-          "surface_canvas_agent", "light", true, 80
+          "surface_canvas_agent",
+          "light",
+          true,
+          80
         )
       )
       act(() => {
@@ -998,7 +1098,10 @@ describe("Desktop native OpenAI child binding", () => {
     }))
     fireEvent.scroll(window)
     await waitFor(() =>
-      expect(setDesktopSurfaceVisible).toHaveBeenCalledWith("surface_reveal", true)
+      expect(setDesktopSurfaceVisible).toHaveBeenCalledWith(
+        "surface_reveal",
+        true
+      )
     )
     vi.mocked(setDesktopSurfaceVisible).mockClear()
     vi.mocked(setDesktopSurfaceBounds).mockClear()
@@ -1008,7 +1111,9 @@ describe("Desktop native OpenAI child binding", () => {
       }),
       { key: "Enter" }
     )
-    await user.click(await screen.findByRole("menuitem", { name: "Reveal primary WebView" }))
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Reveal primary WebView" })
+    )
     await waitFor(() => {
       expect(setDesktopSurfaceBounds).toHaveBeenCalledWith("surface_reveal", {
         x: 25,
@@ -1949,23 +2054,29 @@ describe("Desktop native OpenAI child binding", () => {
     }
     vi.mocked(readDesktopOpenAIState).mockResolvedValue(state)
     let restoreCalls = 0
-    vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(async (operation) => {
-      if (operation === "integration.chatgpt-web.status") return status as never
-      if (operation === "integration.chatgpt-web.login") {
-        restoreCalls += 1
-        if (restoreCalls === 1) throw new Error("native WebView temporarily unavailable")
-        status.desktop_primary_attached = true
-        state.surfaces = [{
-          surface_id: "surface_retry",
-          owner: "launcher_primary",
-          agent_id: "",
-          workspace_id: "",
-          state: "acquired",
-        }]
-        return status as never
+    vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(
+      async (operation) => {
+        if (operation === "integration.chatgpt-web.status")
+          return status as never
+        if (operation === "integration.chatgpt-web.login") {
+          restoreCalls += 1
+          if (restoreCalls === 1)
+            throw new Error("native WebView temporarily unavailable")
+          status.desktop_primary_attached = true
+          state.surfaces = [
+            {
+              surface_id: "surface_retry",
+              owner: "launcher_primary",
+              agent_id: "",
+              workspace_id: "",
+              state: "acquired",
+            },
+          ]
+          return status as never
+        }
+        return undefined as never
       }
-      return undefined as never
-    })
+    )
     render(
       <TooltipProvider>
         <DesktopOpenAIWorkspace
@@ -2006,30 +2117,39 @@ describe("Desktop native OpenAI child binding", () => {
       connection_generation: 2,
       synchronized: true,
       agents: [],
-      surfaces: [{
-        surface_id: "surface_original",
-        owner: "launcher_primary",
-        agent_id: "",
-        workspace_id: "",
-        state: "acquired" as const,
-      }] as DesktopAgentSurface[],
-    }
-    vi.mocked(readDesktopOpenAIState).mockImplementation(async () => ({ ...state }))
-    vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(async (operation) => {
-      if (operation === "integration.chatgpt-web.status") return { ...status } as never
-      if (operation === "integration.chatgpt-web.login") {
-        status.desktop_primary_attached = true
-        state.surfaces = [{
-          surface_id: "surface_recovered",
+      surfaces: [
+        {
+          surface_id: "surface_original",
           owner: "launcher_primary",
           agent_id: "",
           workspace_id: "",
-          state: "acquired",
-        }]
-        return { ...status } as never
+          state: "acquired" as const,
+        },
+      ] as DesktopAgentSurface[],
+    }
+    vi.mocked(readDesktopOpenAIState).mockImplementation(async () => ({
+      ...state,
+    }))
+    vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(
+      async (operation) => {
+        if (operation === "integration.chatgpt-web.status")
+          return { ...status } as never
+        if (operation === "integration.chatgpt-web.login") {
+          status.desktop_primary_attached = true
+          state.surfaces = [
+            {
+              surface_id: "surface_recovered",
+              owner: "launcher_primary",
+              agent_id: "",
+              workspace_id: "",
+              state: "acquired",
+            },
+          ]
+          return { ...status } as never
+        }
+        return undefined as never
       }
-      return undefined as never
-    })
+    )
     const view = render(
       <TooltipProvider>
         <DesktopOpenAIWorkspace
@@ -2045,21 +2165,28 @@ describe("Desktop native OpenAI child binding", () => {
     )
     try {
       await waitFor(() =>
-        expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
-          "data-native-surface", "surface_original"
-        )
+        expect(
+          screen.getByLabelText("Primary ChatGPT surface")
+        ).toHaveAttribute("data-native-surface", "surface_original")
       )
-      const logins = () => vi.mocked(invokeDesktopRuntimeOperation).mock.calls.filter(
-        ([operation]) => operation === "integration.chatgpt-web.login"
-      )
+      const logins = () =>
+        vi
+          .mocked(invokeDesktopRuntimeOperation)
+          .mock.calls.filter(
+            ([operation]) => operation === "integration.chatgpt-web.login"
+          )
       expect(logins()).toHaveLength(0)
 
       // Simulate the two existing runtime/status polls observing a native
       // release after the surface had already been shown successfully.
       state.surfaces = []
       status.desktop_primary_attached = false
-      const pollState = intervalSpy.mock.calls.find(([, delay]) => delay === 1200)?.[0]
-      const pollStatus = intervalSpy.mock.calls.findLast(([, delay]) => delay === 5000)?.[0]
+      const pollState = intervalSpy.mock.calls.find(
+        ([, delay]) => delay === 1200
+      )?.[0]
+      const pollStatus = intervalSpy.mock.calls.findLast(
+        ([, delay]) => delay === 5000
+      )?.[0]
       expect(pollState).toBeDefined()
       expect(pollStatus).toBeDefined()
       await act(async () => {
@@ -2067,9 +2194,9 @@ describe("Desktop native OpenAI child binding", () => {
         await Promise.resolve()
       })
       await waitFor(() =>
-        expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
-          "data-native-surface", "unattached"
-        )
+        expect(
+          screen.getByLabelText("Primary ChatGPT surface")
+        ).toHaveAttribute("data-native-surface", "unattached")
       )
       await act(async () => {
         if (typeof pollStatus === "function") pollStatus()
@@ -2077,9 +2204,9 @@ describe("Desktop native OpenAI child binding", () => {
       })
       await waitFor(() => expect(logins()).toHaveLength(1))
       await waitFor(() =>
-        expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
-          "data-native-surface", "surface_recovered"
-        )
+        expect(
+          screen.getByLabelText("Primary ChatGPT surface")
+        ).toHaveAttribute("data-native-surface", "surface_recovered")
       )
     } finally {
       view.unmount()
@@ -2367,7 +2494,9 @@ describe("Desktop native OpenAI child binding", () => {
     }
     let active = stateA
     vi.mocked(readDesktopOpenAIState).mockImplementation(async () => active)
-    vi.mocked(invokeDesktopRuntimeOperation).mockReset().mockResolvedValue(undefined)
+    vi.mocked(invokeDesktopRuntimeOperation)
+      .mockReset()
+      .mockResolvedValue(undefined)
 
     const renderTarget = (targetId: string) => (
       <TooltipProvider>
@@ -2384,10 +2513,9 @@ describe("Desktop native OpenAI child binding", () => {
     )
     const view = render(renderTarget("target_one"))
     await waitFor(() =>
-      expect(screen.getByLabelText("Managed agent " + first.id + " surface")).toHaveAttribute(
-        "data-native-surface",
-        firstSurface.surface_id
-      )
+      expect(
+        screen.getByLabelText("Managed agent " + first.id + " surface")
+      ).toHaveAttribute("data-native-surface", firstSurface.surface_id)
     )
     active = stateB
     view.rerender(renderTarget("target_two"))
@@ -2397,22 +2525,22 @@ describe("Desktop native OpenAI child binding", () => {
         "primary_two"
       )
     )
-    expect(screen.queryByLabelText("Managed agent " + first.id + " surface")).not.toBeInTheDocument()
+    expect(
+      screen.queryByLabelText("Managed agent " + first.id + " surface")
+    ).not.toBeInTheDocument()
 
     active = stateA
     view.rerender(renderTarget("target_one"))
     await waitFor(() =>
-      expect(screen.getByLabelText("Managed agent " + first.id + " surface")).toHaveAttribute(
-        "data-native-surface",
-        firstSurface.surface_id
-      )
+      expect(
+        screen.getByLabelText("Managed agent " + first.id + " surface")
+      ).toHaveAttribute("data-native-surface", firstSurface.surface_id)
     )
     expect(
-      vi.mocked(invokeDesktopRuntimeOperation).mock.calls.some(
-        ([operation]) => operation === "managed-agent.cancel"
-      )
+      vi
+        .mocked(invokeDesktopRuntimeOperation)
+        .mock.calls.some(([operation]) => operation === "managed-agent.cancel")
     ).toBe(false)
     view.unmount()
   })
-
 })

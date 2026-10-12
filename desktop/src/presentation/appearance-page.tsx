@@ -1,4 +1,3 @@
-import { useRef, useState } from "react"
 import {
   Check,
   ChevronDown,
@@ -12,18 +11,26 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { SystemNoticeBanner } from "@/components/ui/localmode/system-notice-banner"
+import { useRef, useState } from "react"
+
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card, CardAction, CardContent, CardHeader } from "@/components/ui/card"
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
-import { DesktopSwitcher } from "@/components/ui/desktop-switcher"
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command"
 import { DesktopControlTrack } from "@/components/ui/desktop-control-track"
-import { Card, CardAction, CardContent, CardHeader } from "@/components/ui/card"
+import { DesktopSwitcher } from "@/components/ui/desktop-switcher"
 import {
   Field,
   FieldDescription,
@@ -31,7 +38,14 @@ import {
   FieldLabel,
   FieldTitle,
 } from "@/components/ui/field"
+import { SystemNoticeBanner } from "@/components/ui/localmode/system-notice-banner"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
 import {
   Select,
   SelectContent,
@@ -41,45 +55,33 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+
 import {
   DesktopMotionInteractionSettings,
   DesktopMotionSettings,
 } from "../motion/controls"
-import {
-  saveCanvasBackground,
-  useCanvasBackgroundUrl,
-} from "./background-storage"
-import { demoControls } from "./default-presets"
 import {
   EffectParameter,
   SectionTitle,
   SurfacePercentage,
 } from "./appearance-fields"
 import {
+  saveCanvasBackground,
+  useCanvasBackgroundUrl,
+} from "./background-storage"
+import { canvasCompatibilityChecking } from "./capabilities"
+import { demoControls } from "./default-presets"
+import {
   canvasBackgroundPresets,
+  type CanvasEffect,
   canvasEffectGroups,
+  type CanvasRenderer,
   DEFAULT_CANVAS_BACKGROUND,
   isLocalCanvasBackground,
-  type CanvasEffect,
-  type CanvasRenderer,
   type PresentationMode,
 } from "./model"
-import { canvasCompatibilityChecking } from "./capabilities"
 import { useDesktopPresentation } from "./state"
 import {
   supportsWebViewCanvasEffect,
@@ -473,68 +475,70 @@ export function DesktopAppearancePage() {
                         <CollapsibleContent id="desktop-canvas-background-presets">
                           <RadioGroup
                             aria-label="Default backgrounds"
-                          value={
-                            canvasBackgroundPresets.some(
-                              (preset) => preset.src === preferences.background
-                            )
-                              ? preferences.background
-                              : ""
-                          }
-                          onValueChange={(background) => {
-                            update({ background })
-                            setBackgroundError("")
-                          }}
-                          className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3"
-                        >
-                          {canvasBackgroundPresets.map((preset, index) => {
-                            const selected =
-                              preferences.background === preset.src
-                            const id = `desktop-canvas-preset-${index}`
-                            return (
-                              <label
-                                key={preset.src}
-                                htmlFor={id}
-                                data-selected={selected}
-                                className="group relative cursor-pointer overflow-hidden rounded-xl border bg-card p-1.5 transition-colors hover:border-primary/50 has-data-checked:border-primary has-data-checked:ring-1 has-data-checked:ring-primary/40"
-                              >
-                                <div className="relative overflow-hidden rounded-lg">
-                                  <img
-                                    src={preset.src}
-                                    alt=""
-                                    draggable={false}
-                                    loading="lazy"
-                                    className="aspect-video w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
-                                  />
-                                  {preset.src === DEFAULT_CANVAS_BACKGROUND ? (
-                                    <Badge
-                                      variant="secondary"
-                                      className="absolute bottom-2 left-2 border border-border/50 bg-background/85 text-[10px]"
-                                    >
-                                      Default
-                                    </Badge>
-                                  ) : null}
-                                  {selected ? (
-                                    <span
-                                      aria-hidden="true"
-                                      className="absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm"
-                                    >
-                                      <Check className="size-3.5" />
+                            value={
+                              canvasBackgroundPresets.some(
+                                (preset) =>
+                                  preset.src === preferences.background
+                              )
+                                ? preferences.background
+                                : ""
+                            }
+                            onValueChange={(background) => {
+                              update({ background })
+                              setBackgroundError("")
+                            }}
+                            className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3"
+                          >
+                            {canvasBackgroundPresets.map((preset, index) => {
+                              const selected =
+                                preferences.background === preset.src
+                              const id = `desktop-canvas-preset-${index}`
+                              return (
+                                <label
+                                  key={preset.src}
+                                  htmlFor={id}
+                                  data-selected={selected}
+                                  className="group relative cursor-pointer overflow-hidden rounded-xl border bg-card p-1.5 transition-colors hover:border-primary/50 has-data-checked:border-primary has-data-checked:ring-1 has-data-checked:ring-primary/40"
+                                >
+                                  <div className="relative overflow-hidden rounded-lg">
+                                    <img
+                                      src={preset.src}
+                                      alt=""
+                                      draggable={false}
+                                      loading="lazy"
+                                      className="aspect-video w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                                    />
+                                    {preset.src ===
+                                    DEFAULT_CANVAS_BACKGROUND ? (
+                                      <Badge
+                                        variant="secondary"
+                                        className="absolute bottom-2 left-2 border border-border/50 bg-background/85 text-[10px]"
+                                      >
+                                        Default
+                                      </Badge>
+                                    ) : null}
+                                    {selected ? (
+                                      <span
+                                        aria-hidden="true"
+                                        className="absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm"
+                                      >
+                                        <Check className="size-3.5" />
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <span className="flex min-w-0 items-center gap-2 px-1 pt-2 pb-1 text-xs">
+                                    <RadioGroupItem
+                                      id={id}
+                                      value={preset.src}
+                                      aria-label={preset.label}
+                                    />
+                                    <span className="truncate">
+                                      {preset.label}
                                     </span>
-                                  ) : null}
-                                </div>
-                                <span className="flex min-w-0 items-center gap-2 px-1 pt-2 pb-1 text-xs">
-                                  <RadioGroupItem
-                                    id={id}
-                                    value={preset.src}
-                                    aria-label={preset.label}
-                                  />
-                                  <span className="truncate">
-                                    {preset.label}
                                   </span>
-                                </span>
-                              </label>
-                            )
-                          })}
+                                </label>
+                              )
+                            })}
                           </RadioGroup>
                         </CollapsibleContent>
                       </Collapsible>

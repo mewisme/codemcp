@@ -1,5 +1,5 @@
-import { useRef } from "react"
 import { GripVertical, Sparkles } from "lucide-react"
+import { useRef } from "react"
 
 import {
   Empty,
@@ -8,6 +8,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+
 import { useNativeSurfacePlacement } from "./use-native-surface-placement"
 
 // WebViews are native children, not React DOM descendants. This rectangle is intentionally empty.

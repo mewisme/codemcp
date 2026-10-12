@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest"
+
 import type { ActivityEvent } from "./model"
-import { activityRecords } from "./records"
 import {
   publicActivityEvent,
   publicInspectorJson,
   publicToolCallPayload,
   toolCallArguments,
 } from "./public-json"
+import { activityRecords } from "./records"
 
 const event: ActivityEvent = {
   version: 1,

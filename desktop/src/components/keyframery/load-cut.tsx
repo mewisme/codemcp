@@ -5,10 +5,10 @@
 import * as React from "react"
 
 import {
-  nextLoadPhase,
-  parseHold,
   type LoadEvent,
   type LoadPhase,
+  nextLoadPhase,
+  parseHold,
 } from "@/lib/keyframery/load"
 import {
   easingOf,

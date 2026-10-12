@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react"
 import {
   Check,
   ChevronLeft,
@@ -9,11 +8,11 @@ import {
   Sparkles,
   Wrench,
 } from "lucide-react"
+import type { CSSProperties } from "react"
 
 import { useTheme } from "@/components/layout/theme-provider"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
   Card,
   CardContent,
@@ -21,6 +20,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import {
   Item,
@@ -53,11 +53,11 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar"
-
-import type { DesktopSetupClient } from "./client"
 import type { RuntimeTargetView } from "@/native/runtime"
+
 import { DesktopAppIcon } from "../shell/app-icon"
 import { useStatusToast } from "../shell/use-status-toast"
+import type { DesktopSetupClient } from "./client"
 import { ConfigScopeStep } from "./config-scope"
 import { useDesktopSetupController } from "./controller"
 import {
@@ -70,8 +70,8 @@ import {
   stepIndex,
 } from "./model"
 import { SetupStepCard } from "./step-card"
-import { useSetupErrorToast } from "./use-setup-error-toast"
 import type { OnboardingStepId, SetupComponent } from "./types"
+import { useSetupErrorToast } from "./use-setup-error-toast"
 
 const setupSidebarStyle = {
   "--sidebar-width": "16.5rem",

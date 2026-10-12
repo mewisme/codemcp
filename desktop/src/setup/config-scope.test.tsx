@@ -1,8 +1,10 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it, vi } from "vitest"
 import { toast } from "sonner"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
 import type { SettingResult } from "@/lib/api-types"
+
 import { ConfigScopeStep } from "./config-scope"
 
 vi.mock("sonner", () => ({

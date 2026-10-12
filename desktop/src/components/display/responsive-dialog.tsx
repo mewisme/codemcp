@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
-import { useIsMobile } from "@/hooks/use-mobile"
+
+import { ScrollArea } from "@/components/ui/custom/scroll-area"
 import {
   Dialog,
   DialogContent,
@@ -16,7 +17,7 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer"
-import { ScrollArea } from "@/components/ui/custom/scroll-area"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { cn } from "@/lib/utils"
 
 type Props = {

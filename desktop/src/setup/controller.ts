@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import type { SettingResult } from "@/lib/api-types"
-
 import type { RuntimeTargetView } from "@/native/runtime"
+
 import type { DesktopRuntimeBinding } from "../runtime-client"
 import type { DesktopSetupClient } from "./client"
 import {

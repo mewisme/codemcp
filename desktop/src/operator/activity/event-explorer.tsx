@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { cn } from "cn"
 import {
   Activity,
   CheckCheck,
@@ -7,12 +7,12 @@ import {
   FileText,
   FilterX,
   LoaderCircle,
-  Search,
   ScrollText,
+  Search,
   SquareTerminal,
   Wrench,
 } from "lucide-react"
-import { cn } from "cn"
+import { useMemo, useState } from "react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -47,9 +47,10 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
-import type { ActivityEvent } from "./model"
-import { activityRecords, activityStatus, type ActivityRecord } from "./records"
+
 import { ActivityEventDetail, type ActivitySurface } from "./event-detail"
+import type { ActivityEvent } from "./model"
+import { type ActivityRecord, activityRecords, activityStatus } from "./records"
 
 const eventHeight = "h-[max(16rem,calc(100dvh-22rem))] max-h-[72rem]"
 

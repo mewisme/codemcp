@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 
-import type { DesktopAgentSnapshot } from "./operator"
 import type { NativeGeometry } from "../openai/surface-diagnostics"
+import type { DesktopAgentSnapshot } from "./operator"
 
 export interface DesktopAgentSurface {
   surface_id: string

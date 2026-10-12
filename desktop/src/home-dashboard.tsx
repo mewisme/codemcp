@@ -1,6 +1,3 @@
-import { useEffect } from "react"
-import { useNavigate } from "react-router-dom"
-import { toast } from "sonner"
 import {
   Activity,
   ArrowRight,
@@ -10,7 +7,12 @@ import {
   FolderKanban,
   ShieldCheck,
 } from "lucide-react"
+import { useEffect } from "react"
+import { useNavigate } from "react-router-dom"
+import { toast } from "sonner"
 
+import { StateCut } from "@/components/keyframery/state-cut"
+import { ValueCut } from "@/components/keyframery/value-cut"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -37,12 +39,11 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
-import { ValueCut } from "@/components/keyframery/value-cut"
-import { StateCut } from "@/components/keyframery/state-cut"
-import type { RuntimeTargetView } from "@/native/runtime"
-import type { DesktopShellPhase } from "./runtime-shell"
-import type { HomeInsights } from "./home-insights"
 import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
+import type { RuntimeTargetView } from "@/native/runtime"
+
+import type { HomeInsights } from "./home-insights"
+import type { DesktopShellPhase } from "./runtime-shell"
 
 const activeAgentStates = new Set([
   "running",

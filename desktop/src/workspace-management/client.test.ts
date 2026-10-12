@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+
 import { invokeDesktopRuntimeOperation } from "@/native"
+
 import {
   createWorkspaceManagementClient,
-  workspaceMutationInput,
   readDesktopTransfer,
+  workspaceMutationInput,
 } from "./client"
 
 async function hash(bytes: Uint8Array) {

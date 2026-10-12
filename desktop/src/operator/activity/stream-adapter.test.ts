@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { toLocalmodeEvents } from "./stream-adapter"
+
 import type { DesktopOperatorStream } from "@/native/operator"
+
+import { toLocalmodeEvents } from "./stream-adapter"
 
 describe("Localmode runtime adapter", () => {
   it("bounds and filters events without forwarding arbitrary payload fields", () => {

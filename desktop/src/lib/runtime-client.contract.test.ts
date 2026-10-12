@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest"
 
-import {
-  DesktopRuntimeClient,
-  type DesktopRuntimeInvoke,
-} from "@/runtime-client"
 import type { SettingResult } from "@/lib/api-types"
 import type {
   RuntimeClient,
@@ -12,6 +8,10 @@ import type {
   RuntimeOperationOutput,
 } from "@/lib/runtime-client"
 import type { StatusOverview, Tool, Workspace } from "@/lib/runtime-domain"
+import {
+  DesktopRuntimeClient,
+  type DesktopRuntimeInvoke,
+} from "@/runtime-client"
 
 const status: StatusOverview = {
   runtime_running: true,

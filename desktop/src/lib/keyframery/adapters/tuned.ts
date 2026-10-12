@@ -2,7 +2,7 @@ import { carrySettings } from "../aim"
 import { DURATIONS, emitCut, scaled } from "../motion"
 import type { Adapter } from "../observe"
 import type { PressTracker } from "../press"
-import { optedOut, phaseOf, type Phase } from "../state"
+import { optedOut, type Phase, phaseOf } from "../state"
 
 export const TUNED_SLOTS = [
   "popover-content",

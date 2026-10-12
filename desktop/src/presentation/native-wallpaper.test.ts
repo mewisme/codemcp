@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+
 import { captureDesktopCanvasWallpaper } from "./native-wallpaper"
 
 afterEach(() => vi.restoreAllMocks())

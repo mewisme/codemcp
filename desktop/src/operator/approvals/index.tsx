@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react"
 import { RefreshCw, Search, ShieldCheck, X } from "lucide-react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
+import { DetailSummary } from "@/components/display/detail-row"
+import { DetailTabsList } from "@/components/display/detail-tabs-list"
+import { JsonViewer } from "@/components/display/json-viewer"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -14,12 +17,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { CopyButton } from "@/components/ui/localmode/copy-button"
-import { ToolApproval } from "@/components/ui/localmode/tool-approval"
-import { JsonViewer } from "@/components/display/json-viewer"
-import { DetailSummary } from "@/components/display/detail-row"
-import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
-import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -29,6 +26,18 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
+import {
   Item,
   ItemActions,
   ItemContent,
@@ -36,25 +45,16 @@ import {
   ItemGroup,
   ItemTitle,
 } from "@/components/ui/item"
-import { Skeleton } from "@/components/ui/skeleton"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/components/ui/input-group"
+import { CopyButton } from "@/components/ui/localmode/copy-button"
+import { ToolApproval } from "@/components/ui/localmode/tool-approval"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import type { ApprovalRequest } from "@/lib/api-types"
+
 import { DesktopPageHeaderActions } from "../../shell/page-header-actions"
 import { useStatusToast } from "../../shell/use-status-toast"
-
 import {
   listOperatorGrants,
   listOperatorRequests,
@@ -290,7 +290,6 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
         if (epoch.current === current) setError(errorText(cause))
       })
     // Follows the canonical request list, never initiates approval or denial.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     props.focusId,
     props.requests,

@@ -1,6 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 
 import {
   DesktopCanvasHero,
@@ -9,11 +15,6 @@ import {
   DesktopPageTitle,
 } from "./canvas-hero"
 import { DEFAULT_CANVAS_BACKGROUND, PRESENTATION_STORAGE_KEY } from "./model"
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
 import { DesktopPresentationProvider, useDesktopPresentation } from "./state"
 
 const failures = vi.hoisted(() => ({ renders: 0 }))

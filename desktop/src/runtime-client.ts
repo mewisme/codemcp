@@ -5,7 +5,6 @@ import {
   type RuntimeOperationOutput,
   type RuntimeOperationTransport,
 } from "@/lib/runtime-client"
-
 import { invokeDesktopRuntimeOperation } from "@/native/operator"
 
 export type DesktopRuntimeInvoke = <K extends RuntimeOperation>(

@@ -1,5 +1,4 @@
 import { RefreshCw } from "lucide-react"
-import { cn } from "@/lib/utils"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -11,7 +10,6 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
-import { Spinner } from "@/components/ui/spinner"
 import {
   Select,
   SelectContent,
@@ -20,10 +18,13 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
+import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { cn } from "@/lib/utils"
 
-import type { DesktopSetupClient } from "./client"
 import type { DesktopRuntimeBinding } from "../runtime-client"
+import { useStatusToast } from "../shell/use-status-toast"
+import type { DesktopSetupClient } from "./client"
 import { ConfigScopeStep } from "./config-scope"
 import { useDesktopSetupController } from "./controller"
 import {
@@ -33,7 +34,6 @@ import {
 } from "./model"
 import { SetupStepCard } from "./step-card"
 import { useSetupErrorToast } from "./use-setup-error-toast"
-import { useStatusToast } from "../shell/use-status-toast"
 
 export function DesktopSetupDashboard({
   client,

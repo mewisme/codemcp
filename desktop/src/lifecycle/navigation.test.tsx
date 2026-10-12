@@ -1,11 +1,12 @@
 import { act, renderHook, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 
-import {
-  useDesktopNativeNavigation,
-  type DesktopNavigationOptions,
-} from "./navigation"
 import type { DesktopNavigationIntent } from "@/native/navigation"
+
+import {
+  type DesktopNavigationOptions,
+  useDesktopNativeNavigation,
+} from "./navigation"
 
 function harness(initial: DesktopNavigationIntent | null) {
   let notify: (intent: DesktopNavigationIntent) => void = () => {}

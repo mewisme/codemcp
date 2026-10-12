@@ -1,24 +1,22 @@
-import { useState } from "react"
-import { toast } from "sonner"
-import { JsonViewer } from "@/components/display/json-viewer"
 import {
   ArrowUpCircle,
   ChevronDown,
-  RefreshCw,
-  Server,
-  MoreHorizontal,
-  CircleCheck,
   CircleAlert,
+  CircleCheck,
+  MoreHorizontal,
+  RefreshCw,
   RotateCcw,
+  Server,
   Square,
   Wrench,
 } from "lucide-react"
+import { useState } from "react"
+import { toast } from "sonner"
 
+import { JsonViewer } from "@/components/display/json-viewer"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { DesktopConfirmation } from "../shell/desktop-confirmation"
-import { Separator } from "@/components/ui/separator"
 import {
   Collapsible,
   CollapsibleContent,
@@ -37,6 +35,7 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty"
+import { Separator } from "@/components/ui/separator"
 import {
   Table,
   TableBody,
@@ -45,16 +44,17 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-
-import type { RuntimeTargetView } from "@/native/runtime"
 import { invokeDesktopRuntimeOperation } from "@/native/operator"
+import type { RuntimeTargetView } from "@/native/runtime"
 import {
   manageRuntimeTarget,
   readRuntimeTargets,
   retryRuntimeTarget,
   startRuntimeTarget,
 } from "@/native/runtime"
+
 import type { DesktopShellPhase } from "../runtime-shell"
+import { DesktopConfirmation } from "../shell/desktop-confirmation"
 import { useStatusToast } from "../shell/use-status-toast"
 
 type RuntimeAction = "restart" | "down" | "update"

@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Toaster } from "@/components/ui/sonner"
 
 import {
+  type DesktopNotificationPreferences,
   readDesktopNotificationPreferences,
   setDesktopNotificationPreferences,
-  type DesktopNotificationPreferences,
 } from "../native"
 import { DesktopNotificationSettings } from "./notification-settings"
 

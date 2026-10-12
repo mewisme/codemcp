@@ -3,6 +3,7 @@ import type {
   DesktopRuntimeAttachmentStatus,
   RuntimeTargetView,
 } from "@/native/runtime"
+
 import type { DesktopShellPhase } from "./runtime-shell"
 
 export type DesktopRecovery = {

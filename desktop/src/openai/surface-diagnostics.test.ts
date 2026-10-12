@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest"
+
+import { diagnostics } from "../diagnostics/collector"
 import {
-  resetWebViewDetector,
-  recordSurfaceGeometry,
   type NativeGeometry,
+  recordSurfaceGeometry,
+  resetWebViewDetector,
   type SurfaceBounds,
 } from "./surface-diagnostics"
-import { diagnostics } from "../diagnostics/collector"
 
 const dom: SurfaceBounds = { x: 200, y: 90, width: 780, height: 620 }
 function geometry(bounds: SurfaceBounds = dom): NativeGeometry {

@@ -2,7 +2,7 @@ import { aimAt, carrySettings, mirrorCut } from "../aim"
 import { DURATIONS, emitCut, scaled } from "../motion"
 import type { Adapter } from "../observe"
 import type { Press, PressTracker } from "../press"
-import { optedOut, phaseOf, type Phase } from "../state"
+import { optedOut, type Phase, phaseOf } from "../state"
 
 const CONTENT =
   '[data-slot="dialog-content"],[data-slot="alert-dialog-content"]'

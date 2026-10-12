@@ -2,7 +2,7 @@ import { carrySettings, mirrorCut } from "../aim"
 import { DURATIONS, emitCut, reducedMotion, scaled } from "../motion"
 import type { Adapter } from "../observe"
 import type { PressTracker } from "../press"
-import { optedOut, phaseOf, type Phase } from "../state"
+import { optedOut, type Phase, phaseOf } from "../state"
 
 const PANELS =
   '[data-slot="sheet-content"],[data-slot="drawer-popup"],[data-slot="drawer-content"][data-vaul-drawer]'

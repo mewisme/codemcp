@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react"
 import { Bell, BellOff, RefreshCw } from "lucide-react"
+import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -14,9 +14,9 @@ import { DesktopSwitcher } from "@/components/ui/desktop-switcher"
 import { Field, FieldContent, FieldDescription } from "@/components/ui/field"
 
 import {
+  type DesktopNotificationPreferences,
   readDesktopNotificationPreferences,
   setDesktopNotificationPreferences,
-  type DesktopNotificationPreferences,
 } from "../native"
 
 const notificationTypes: {

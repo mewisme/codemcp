@@ -16,28 +16,40 @@ export function ApprovalRequestSummary({
   urgent: boolean
 }) {
   return (
-    <section aria-label="Requested operation" className="flex min-w-0 flex-col gap-3">
+    <section
+      aria-label="Requested operation"
+      className="flex min-w-0 flex-col gap-3"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-medium text-muted-foreground">Requested operation</span>
+        <span className="text-xs font-medium text-muted-foreground">
+          Requested operation
+        </span>
         <Badge variant={urgent ? "destructive" : "secondary"}>
           <Clock3 aria-hidden="true" className="size-3" />
-          <span role="timer" aria-label="Approval time remaining">{countdown}</span>
+          <span role="timer" aria-label="Approval time remaining">
+            {countdown}
+          </span>
         </Badge>
       </div>
       <div className="min-w-0 rounded-xl border bg-muted/20 p-3.5">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-background">
-            <TerminalSquare aria-hidden="true" className="size-4 text-muted-foreground" />
+            <TerminalSquare
+              aria-hidden="true"
+              className="size-4 text-muted-foreground"
+            />
           </span>
           <div className="min-w-0">
-            <p className="break-words font-medium">{tool}</p>
+            <p className="font-medium break-words">{tool}</p>
             <p className="text-xs text-muted-foreground">Tool request</p>
           </div>
         </div>
         <Separator className="my-3" />
         <div className="grid min-w-0 grid-cols-[5rem_minmax(0,1fr)] items-start gap-2 text-xs">
           <span className="text-muted-foreground">Workspace</span>
-          <span className="min-w-0 break-all font-mono text-foreground">{workspace}</span>
+          <span className="min-w-0 font-mono break-all text-foreground">
+            {workspace}
+          </span>
         </div>
       </div>
     </section>

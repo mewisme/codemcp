@@ -1,4 +1,8 @@
-import type { ExecutionSnapshot, LogsSnapshot, ToolCallDetail } from "@/lib/api-types"
+import type {
+  ExecutionSnapshot,
+  LogsSnapshot,
+  ToolCallDetail,
+} from "@/lib/api-types"
 
 export type { LogEvent, LogsSnapshot } from "@/lib/api-types"
 

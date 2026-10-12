@@ -1,18 +1,19 @@
 import type { LucideIcon } from "lucide-react"
 import { Check, ChevronDown } from "lucide-react"
 import { useState } from "react"
+
 import { Button } from "@/components/ui/button"
+import { CardDescription, CardTitle } from "@/components/ui/card"
+import { DesktopColorPicker } from "@/components/ui/desktop-color-picker"
+import { DesktopControlTrack } from "@/components/ui/desktop-control-track"
+import { DesktopScrubber } from "@/components/ui/desktop-scrubber"
+import { DesktopSwitcher } from "@/components/ui/desktop-switcher"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import { CardTitle, CardDescription } from "@/components/ui/card"
-import { DesktopColorPicker } from "@/components/ui/desktop-color-picker"
-import { DesktopScrubber } from "@/components/ui/desktop-scrubber"
-import { DesktopControlTrack } from "@/components/ui/desktop-control-track"
-import { DesktopSwitcher } from "@/components/ui/desktop-switcher"
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import {
   Select,
   SelectContent,
@@ -21,6 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+
 import type { DemoControl } from "./default-presets"
 import type { CanvasEffect } from "./model"
 

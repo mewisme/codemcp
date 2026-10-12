@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react"
 import { Check, LoaderCircle, Trash2 } from "lucide-react"
+import { useEffect, useState } from "react"
+
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -20,8 +21,14 @@ import {
 } from "@/components/ui/dialog"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import type { Workspace } from "@/lib/runtime-domain"
+
 import type { WorkspaceContainer } from "./client"
 import type { DangerAction, EditorAction } from "./model"
 
@@ -197,26 +204,32 @@ export function DangerDialog({
               <FieldLabel htmlFor="workspace-confirm-id">
                 Type{" "}
                 <TooltipProvider>
-                <Tooltip open={copyTooltipOpen} onOpenChange={setCopyTooltipOpen}>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      className="cursor-copy rounded-sm font-mono underline decoration-dotted underline-offset-4 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
-                      aria-label={`Copy workspace ID ${id}`}
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(id).then(() => {
-                          setCopied(true)
-                          setCopyTooltipOpen(true)
-                        }).catch(() => setCopied(false))
-                      }}
-                    >
-                      {id}
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    {copied ? "Copied to clipboard" : "Click to copy"}
-                  </TooltipContent>
-                </Tooltip>
+                  <Tooltip
+                    open={copyTooltipOpen}
+                    onOpenChange={setCopyTooltipOpen}
+                  >
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        className="cursor-copy rounded-sm font-mono underline decoration-dotted underline-offset-4 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
+                        aria-label={`Copy workspace ID ${id}`}
+                        onClick={() => {
+                          void navigator.clipboard
+                            ?.writeText(id)
+                            .then(() => {
+                              setCopied(true)
+                              setCopyTooltipOpen(true)
+                            })
+                            .catch(() => setCopied(false))
+                        }}
+                      >
+                        {id}
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {copied ? "Copied to clipboard" : "Click to copy"}
+                    </TooltipContent>
+                  </Tooltip>
                 </TooltipProvider>{" "}
                 to confirm
               </FieldLabel>

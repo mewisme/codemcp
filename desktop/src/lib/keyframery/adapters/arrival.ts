@@ -1,5 +1,5 @@
-import { emitCut, reducedMotion, scaled } from "../motion"
 import { isOutline, punch, redraw } from "../icon"
+import { emitCut, reducedMotion, scaled } from "../motion"
 import type { Adapter } from "../observe"
 import { optedOut } from "../state"
 import { responsesOff } from "./toggle"

@@ -1,6 +1,6 @@
-import type { StatusOverview, Tool, Workspace } from "@/lib/runtime-domain"
 import type { SettingResult } from "@/lib/api-types"
 import type { canonicalPresentationContract } from "@/lib/operation-presentation.generated"
+import type { StatusOverview, Tool, Workspace } from "@/lib/runtime-domain"
 
 type CanonicalOperation = keyof typeof canonicalPresentationContract.operations
 

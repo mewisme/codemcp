@@ -4,13 +4,13 @@
 
 import * as React from "react"
 
-import { playGhost, snapshot, type Snapshot } from "@/lib/keyframery/ghost"
+import { playGhost, type Snapshot, snapshot } from "@/lib/keyframery/ghost"
 import {
+  type CutPhase,
   easingOf,
   emitCut,
   reducedMotion,
   scaled,
-  type CutPhase,
 } from "@/lib/keyframery/motion"
 import { optedOut } from "@/lib/keyframery/state"
 

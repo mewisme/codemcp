@@ -600,7 +600,9 @@ describe("Telegram Activity Mini App", () => {
     const moreDetailTabs = within(
       screen.getByRole("tablist", { name: "More detail" })
     )
-    expect(moreDetailTabs.getByRole("tab", { name: "Metadata" })).toBeInTheDocument()
+    expect(
+      moreDetailTabs.getByRole("tab", { name: "Metadata" })
+    ).toBeInTheDocument()
     expect(moreDetailTabs.getByRole("tab", { name: "Raw" })).toBeInTheDocument()
     code = screen.getByRole("code")
     expect(code.textContent).toContain('"call_id": "call_test"')

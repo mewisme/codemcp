@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react"
 import { AlignLeft, Play, RefreshCw, Search } from "lucide-react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
+import { DetailTabsList } from "@/components/display/detail-tabs-list"
+import { JsonViewer } from "@/components/display/json-viewer"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -12,9 +14,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { JsonViewer } from "@/components/display/json-viewer"
-import { DetailTabsList } from "@/components/display/detail-tabs-list"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -23,15 +22,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import { Textarea } from "@/components/ui/textarea"
 import {
   Empty,
   EmptyDescription,
@@ -43,18 +33,29 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from "@/components/ui/input-group"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
+import { Textarea } from "@/components/ui/textarea"
+import {
+  type DesktopOperationDescriptor,
+  invokeDesktopRuntimeOperation,
+  readDesktopOperationCatalog,
+} from "@/native/operator"
+
 import { DesktopPageHeaderActions } from "../shell/page-header-actions"
 import { useStatusToast } from "../shell/use-status-toast"
 import {
-  invokeDesktopRuntimeOperation,
-  readDesktopOperationCatalog,
-  type DesktopOperationDescriptor,
-} from "@/native/operator"
-import {
-  SCOPES,
-  scopeForOperation,
   type DesktopCatalogScope,
+  scopeForOperation,
+  SCOPES,
 } from "./catalog-model"
 
 function errorText(value: unknown) {

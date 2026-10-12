@@ -1,8 +1,9 @@
 import { render } from "@testing-library/react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
 import { toast } from "sonner"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { DesktopConnectionSnapshot } from "@/native/runtime"
+
 import { DesktopRuntimeToast } from "./runtime-toast"
 
 vi.mock("sonner", () => ({

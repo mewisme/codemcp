@@ -1,8 +1,8 @@
 import { act, render, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { NativeSurfaceRegion } from "./native-surface-region"
 import { setDesktopSurfaceBounds } from "../native"
+import { NativeSurfaceRegion } from "./native-surface-region"
 import { setNativeSurfaceVisibilityInOrder } from "./native-surface-visibility"
 
 vi.mock("../native", () => ({

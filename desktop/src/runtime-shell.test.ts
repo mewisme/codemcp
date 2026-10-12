@@ -3,9 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import type {
   RuntimeSwitchResult,
-  RuntimeTargetView,
   RuntimeTargetsSnapshot,
+  RuntimeTargetView,
 } from "@/native/runtime"
+
 import {
   resolveDesktopActiveRuntimeSession,
   resolveDesktopShellPhase,
@@ -49,12 +50,16 @@ describe("Desktop runtime shell", () => {
     missingActive.active_target_id = undefined
     missingActive.targets[0].active = false
     expect(runtimeInventoryNeedsSync(missingActive)).toBe(true)
-    expect(resolveDesktopShellPhase(missingActive, false, false)).toBe("connecting")
+    expect(resolveDesktopShellPhase(missingActive, false, false)).toBe(
+      "connecting"
+    )
 
     const staleTarget = snapshot("connected")
     staleTarget.connection.target_id = "target_bbbbbbbbbbbbbbbb"
     expect(runtimeInventoryNeedsSync(staleTarget)).toBe(true)
-    expect(resolveDesktopShellPhase(staleTarget, false, false)).toBe("connecting")
+    expect(resolveDesktopShellPhase(staleTarget, false, false)).toBe(
+      "connecting"
+    )
 
     const valid = snapshot("connected")
     expect(runtimeInventoryNeedsSync(valid)).toBe(false)
@@ -101,7 +106,9 @@ describe("Desktop runtime shell", () => {
     const missing = snapshot("connected")
     delete missing.connection.run_id
     fixture.client.targets = async () => structuredClone(missing)
-    const { result, unmount } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+    const { result, unmount } = renderHook(() =>
+      useDesktopRuntimeShell(fixture.client)
+    )
     try {
       await waitFor(() => expect(result.current.snapshot).not.toBeNull())
       expect(result.current.session).toBeNull()
@@ -138,14 +145,20 @@ describe("Desktop runtime shell", () => {
     fixture.client.targets = async () => {
       discoveries++
       return structuredClone(
-        discoveries === 1 ? stale : snapshot("connected", "target_bbbbbbbbbbbbbbbb")
+        discoveries === 1
+          ? stale
+          : snapshot("connected", "target_bbbbbbbbbbbbbbbb")
       )
     }
     const { result } = renderHook(() => useDesktopRuntimeShell(fixture.client))
 
-    await waitFor(() => expect(result.current.selectedTargetId).toBe("target_bbbbbbbbbbbbbbbb"))
+    await waitFor(() =>
+      expect(result.current.selectedTargetId).toBe("target_bbbbbbbbbbbbbbbb")
+    )
     expect(result.current.phase).toBe("connected")
-    expect(result.current.activeTarget?.target_id).toBe("target_bbbbbbbbbbbbbbbb")
+    expect(result.current.activeTarget?.target_id).toBe(
+      "target_bbbbbbbbbbbbbbbb"
+    )
     expect(result.current.snapshot?.switch_generation).toBe(2)
     expect(fixture.activateCalls).toEqual([])
   })
@@ -161,7 +174,9 @@ describe("Desktop runtime shell", () => {
     }
 
     vi.useFakeTimers()
-    const { result, unmount } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+    const { result, unmount } = renderHook(() =>
+      useDesktopRuntimeShell(fixture.client)
+    )
     try {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1)
@@ -208,9 +223,10 @@ describe("Desktop runtime shell", () => {
   it("leaves discovering once target inventory is available while attachment is pending", async () => {
     const fixture = clientFixture("disconnected")
     let completeAttachment!: (value: RuntimeSwitchResult) => void
-    fixture.client.activateTarget = () => new Promise<RuntimeSwitchResult>((resolve) => {
-      completeAttachment = resolve
-    })
+    fixture.client.activateTarget = () =>
+      new Promise<RuntimeSwitchResult>((resolve) => {
+        completeAttachment = resolve
+      })
     const { result } = renderHook(() => useDesktopRuntimeShell(fixture.client))
 
     await waitFor(() => expect(result.current.phase).toBe("connecting"))
@@ -233,7 +249,9 @@ describe("Desktop runtime shell", () => {
     }
 
     vi.useFakeTimers()
-    const { result, unmount } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+    const { result, unmount } = renderHook(() =>
+      useDesktopRuntimeShell(fixture.client)
+    )
     try {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1)

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
+
+import type {
+  DesktopConnectionSnapshot,
+  RuntimeTargetView,
+} from "@/native/runtime"
+
 import { desktopRecovery } from "./recovery"
-import type { DesktopConnectionSnapshot, RuntimeTargetView } from "@/native/runtime"
 
 const connection: DesktopConnectionSnapshot = {
   phase: "connected",
@@ -69,14 +74,29 @@ describe("Desktop recovery presentations", () => {
       "connecting",
       "",
       target,
-      { ...connection, phase: "disconnected", control_connected: false, stream_connected: false },
-      { stage: "bootstrapping", target_id: target.target_id, elapsed_ms: 31000, attempt: 2 }
+      {
+        ...connection,
+        phase: "disconnected",
+        control_connected: false,
+        stream_connected: false,
+      },
+      {
+        stage: "bootstrapping",
+        target_id: target.target_id,
+        elapsed_ms: 31000,
+        attempt: 2,
+      }
     )
     expect(bootstrapping?.message).toContain("Bootstrapping Desktop session")
     expect(bootstrapping?.message).toContain("attempt 2")
     expect(bootstrapping?.action).toBe("runtime")
     expect(
-      desktopRecovery("disconnected", "Desktop runtime attachment timed out during preparing", target, connection)?.message
+      desktopRecovery(
+        "disconnected",
+        "Desktop runtime attachment timed out during preparing",
+        target,
+        connection
+      )?.message
     ).toContain("timed out")
   })
 })

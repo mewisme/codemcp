@@ -2,20 +2,28 @@ import { useEffect, useRef, useState } from "react"
 
 import { useTheme } from "@/components/layout/theme-provider"
 import {
-type DesktopChatGPTStatus,
-  type DesktopOpenAIState,   setDesktopSurfaceAppearance,   setDesktopSurfaceCanvasEffect,
-setDesktopSurfaceCanvasWallpaper,
+  type DesktopChatGPTStatus,
+  type DesktopOpenAIState,
+  setDesktopSurfaceAppearance,
+  setDesktopSurfaceCanvasEffect,
+  setDesktopSurfaceCanvasWallpaper,
 } from "@/native"
 import { useDesktopCanvasWallpaper } from "@/presentation/native-wallpaper"
 import { useDesktopPresentation } from "@/presentation/state"
 import {
-  resolveWebViewCanvasEffect, shouldSyncCanvasToWebView,
+  resolveWebViewCanvasEffect,
+  shouldSyncCanvasToWebView,
 } from "@/presentation/webview-effect-sync"
 
 import { useManagedAgentSurfacePresentation } from "./openai-managed-surface-presentation"
 
 export function useOpenAIAppearance({
-  connected, primaryId, data, targetId, chatGPTStatus, primaryRevealNonce,
+  connected,
+  primaryId,
+  data,
+  targetId,
+  chatGPTStatus,
+  primaryRevealNonce,
 }: {
   connected: boolean
   primaryId?: string
@@ -250,7 +258,12 @@ export function useOpenAIAppearance({
   ])
 
   return {
-    preferences, syncCanvas, canvasWallpaper, wallpaperStatus,
-    webviewEffect, canvasEffectActive, currentEffectStatus,
+    preferences,
+    syncCanvas,
+    canvasWallpaper,
+    wallpaperStatus,
+    webviewEffect,
+    canvasEffectActive,
+    currentEffectStatus,
   }
 }

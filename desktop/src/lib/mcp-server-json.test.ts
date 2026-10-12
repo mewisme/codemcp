@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+
 import { analyzeUpstreamServerJSON } from "@/lib/mcp-server-json"
 
 describe("Upstream JSON parser", () => {

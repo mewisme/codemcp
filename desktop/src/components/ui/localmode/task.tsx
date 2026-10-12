@@ -111,9 +111,7 @@ export function TaskItem({ step, className, ...props }: TaskItemProps) {
 
       {(expanded || isFinish) && (
         <div className="mt-2 space-y-2 pl-7">
-          {step.toolArgs && (
-            <JsonViewer value={step.toolArgs} />
-          )}
+          {step.toolArgs && <JsonViewer value={step.toolArgs} />}
           {step.observation && (
             <p className="text-xs [overflow-wrap:anywhere] break-words whitespace-pre-wrap text-muted-foreground">
               {step.observation}

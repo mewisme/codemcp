@@ -1,8 +1,10 @@
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { ApprovalRequest } from "@/lib/api-types"
+
 import { DesktopApprovalAttention } from "./approval-attention"
 
 const mocks = vi.hoisted(() => ({
@@ -74,23 +76,35 @@ describe("single trusted React approval dialog", () => {
     )
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(true))
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
-    expect(screen.queryByText("Confirm settings update")).not.toBeInTheDocument()
+    expect(
+      screen.queryByText("Confirm settings update")
+    ).not.toBeInTheDocument()
     rerender(<Harness presentationReady onOpenChange={onOpenChange} />)
-    expect(await screen.findByText("Confirm settings update")).toBeInTheDocument()
+    expect(
+      await screen.findByText("Confirm settings update")
+    ).toBeInTheDocument()
   })
 
   it("shows complete request details and resolves through the bound Go runtime", async () => {
     const user = userEvent.setup()
     const onOpenChange = vi.fn()
     render(<Harness onOpenChange={onOpenChange} />)
-    expect(await screen.findByText("Confirm settings update")).toBeInTheDocument()
+    expect(
+      await screen.findByText("Confirm settings update")
+    ).toBeInTheDocument()
     expect(screen.getByText(/needs-review/)).toBeInTheDocument()
     expect(screen.getByRole("dialog")).toBeInTheDocument()
     expect(onOpenChange).toHaveBeenCalledWith(true)
     await user.click(screen.getByRole("button", { name: "Approve" }))
-    await waitFor(() => expect(mocks.resolve).toHaveBeenCalledWith(
-      "target_a", request.id, "approve", "", { generation: 5, runId: "run_a" }
-    ))
+    await waitFor(() =>
+      expect(mocks.resolve).toHaveBeenCalledWith(
+        "target_a",
+        request.id,
+        "approve",
+        "",
+        { generation: 5, runId: "run_a" }
+      )
+    )
   })
 
   it("keeps the request review accessible without executing the decision", async () => {
@@ -98,7 +112,9 @@ describe("single trusted React approval dialog", () => {
     const onReview = vi.fn()
     render(<Harness onReview={onReview} />)
     await screen.findByText("Confirm settings update")
-    await user.click(screen.getByRole("button", { name: /Review full details/ }))
+    await user.click(
+      screen.getByRole("button", { name: /Review full details/ })
+    )
     expect(onReview).toHaveBeenCalledWith("ws_test", request.id)
     expect(mocks.resolve).not.toHaveBeenCalled()
   })
@@ -108,32 +124,48 @@ describe("single trusted React approval dialog", () => {
     render(<Harness runId="" />)
     await screen.findByText("Confirm settings update")
     expect(mocks.list).toHaveBeenCalledWith("target_a", {
-      generation: 5, runId: undefined,
+      generation: 5,
+      runId: undefined,
     })
     expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled()
     expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled()
-    expect(screen.getByRole("button", { name: /Review full details/ })).toBeEnabled()
+    expect(
+      screen.getByRole("button", { name: /Review full details/ })
+    ).toBeEnabled()
     await user.keyboard("{Escape}")
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    )
   })
 
   it("does not resolve a stale request after switching targets", async () => {
     const user = userEvent.setup()
     mocks.list.mockImplementation(async (target: string) =>
-      target === "target_a" ? [request] : [{ ...request, target_tool: "run_command" }]
+      target === "target_a"
+        ? [request]
+        : [{ ...request, target_tool: "run_command" }]
     )
     const { rerender } = render(<Harness />)
     await screen.findByText("Confirm settings update")
     rerender(<Harness targetId="target_b" runId="run_b" />)
-    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith(
-      "target_b", { generation: 5, runId: "run_b" }
-    ))
+    await waitFor(() =>
+      expect(mocks.list).toHaveBeenCalledWith("target_b", {
+        generation: 5,
+        runId: "run_b",
+      })
+    )
     expect(mocks.resolve).not.toHaveBeenCalled()
     // Fresh request data may open again, but it must carry the new runtime binding.
     const approve = await screen.findByRole("button", { name: "Approve" })
     await user.click(approve)
-    await waitFor(() => expect(mocks.resolve).toHaveBeenCalledWith(
-      "target_b", request.id, "approve", "", { generation: 5, runId: "run_b" }
-    ))
+    await waitFor(() =>
+      expect(mocks.resolve).toHaveBeenCalledWith(
+        "target_b",
+        request.id,
+        "approve",
+        "",
+        { generation: 5, runId: "run_b" }
+      )
+    )
   })
 })

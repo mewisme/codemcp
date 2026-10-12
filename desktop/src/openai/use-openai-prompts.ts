@@ -11,7 +11,11 @@ import {
 } from "@/native"
 
 export function useOpenAIPrompts({
-  connected, primaryId, primaryWorkspaceId, data, targetId,
+  connected,
+  primaryId,
+  primaryWorkspaceId,
+  data,
+  targetId,
 }: {
   connected: boolean
   primaryId?: string
@@ -236,14 +240,16 @@ export function useOpenAIPrompts({
     targetId,
   ])
 
-
   const selectPromptWorkspace = (value: string) => {
     promptScopeExplicit.current = true
     setPromptWorkspaceId(value)
   }
   return {
-    promptScopeMenuOpen, setPromptScopeMenuOpen,
-    promptWorkspaces, promptWorkspaceId, promptDefinitions,
+    promptScopeMenuOpen,
+    setPromptScopeMenuOpen,
+    promptWorkspaces,
+    promptWorkspaceId,
+    promptDefinitions,
     selectPromptWorkspace,
   }
 }

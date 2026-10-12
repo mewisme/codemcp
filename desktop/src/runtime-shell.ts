@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
-import type { DesktopSetupClient } from "./setup/client"
 import {
+  type DesktopConnectionPhase,
+  type DesktopRuntimeAttachmentStatus,
   readDesktopAttachmentStatus,
   readDesktopConnectionState,
-  type DesktopRuntimeAttachmentStatus,
-  type DesktopConnectionPhase,
   type RuntimeTargetsSnapshot,
 } from "@/native/runtime"
+
 import type { DesktopRuntimeBinding } from "./runtime-client"
+import type { DesktopSetupClient } from "./setup/client"
 
 export type DesktopShellPhase =
   | "discovering"
@@ -26,7 +27,8 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
   const [discovering, setDiscovering] = useState(true)
   const [switching, setSwitching] = useState(false)
   const [error, setError] = useState("")
-  const [attachment, setAttachment] = useState<DesktopRuntimeAttachmentStatus | null>(null)
+  const [attachment, setAttachment] =
+    useState<DesktopRuntimeAttachmentStatus | null>(null)
   const refreshing = useRef(false)
   const switchingPending = useRef(false)
   const [switchTimedOut, setSwitchTimedOut] = useState(false)
@@ -39,7 +41,9 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
     switchTimer.current = setTimeout(() => {
       setSwitchTimedOut(true)
       setSwitching(false)
-      setError("Runtime activation is taking too long. Check the native connection state or retry after it finishes.")
+      setError(
+        "Runtime activation is taking too long. Check the native connection state or retry after it finishes."
+      )
     }, SWITCH_TIMEOUT_MS)
     return true
   }, [])
@@ -50,9 +54,12 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
     setSwitchTimedOut(false)
     setSwitching(false)
   }, [])
-  useEffect(() => () => {
-    if (switchTimer.current) clearTimeout(switchTimer.current)
-  }, [])
+  useEffect(
+    () => () => {
+      if (switchTimer.current) clearTimeout(switchTimer.current)
+    },
+    []
+  )
 
   const refresh = useCallback(
     async (reconnect = true) => {
@@ -97,7 +104,9 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
         const message = errorText(value)
         // Native startup owns the ongoing single-flight attach. Its
         // attachment-status IPC reports progress; this is not an error.
-        setError(message.includes("attachment is already in progress") ? "" : message)
+        setError(
+          message.includes("attachment is already in progress") ? "" : message
+        )
         return null
       } finally {
         setDiscovering(false)
@@ -120,13 +129,15 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
   // Startup attachment or a native reconnect may finish AFTER discovery:
   // refresh that inventory without issuing another target activation.
   const session = useMemo(
-    () => switching ? null : resolveDesktopActiveRuntimeSession(snapshot),
+    () => (switching ? null : resolveDesktopActiveRuntimeSession(snapshot)),
     [snapshot, switching]
   )
-  const inventoryNeedsSync = snapshot !== null && (
-    runtimeInventoryNeedsSync(snapshot) ||
-    ((snapshot.connection.phase === "connected" || snapshot.connection.phase === "degraded") && !session)
-  )
+  const inventoryNeedsSync =
+    snapshot !== null &&
+    (runtimeInventoryNeedsSync(snapshot) ||
+      ((snapshot.connection.phase === "connected" ||
+        snapshot.connection.phase === "degraded") &&
+        !session))
   useEffect(() => {
     if (!inventoryNeedsSync) return
     let cancelled = false
@@ -136,7 +147,10 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
     // The first attempt may overlap an in-flight discovery/activation, or
     // receive an inventory cached before cutover. Retry at a bounded cadence
     // until the native target binding is reflected in the React shell.
-    const interval = window.setInterval(() => void refresh(false), INVENTORY_RECONCILE_MS)
+    const interval = window.setInterval(
+      () => void refresh(false),
+      INVENTORY_RECONCILE_MS
+    )
     return () => {
       cancelled = true
       window.clearInterval(interval)
@@ -167,7 +181,10 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
     const interval = window.setInterval(() => {
       if (pending || closed) return
       pending = true
-      void Promise.all([readDesktopConnectionState(), readDesktopAttachmentStatus()])
+      void Promise.all([
+        readDesktopConnectionState(),
+        readDesktopAttachmentStatus(),
+      ])
         .then(([connection, progress]) => {
           if (closed) return
           setAttachment(progress)
@@ -238,17 +255,23 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
 
   const nativePhase = resolveDesktopShellPhase(snapshot, discovering, switching)
   const selectedId = snapshot?.active_target_id ?? snapshot?.selected?.target_id
-  const relevantAttachment = !!attachment?.target_id && attachment.target_id === selectedId
-  const attaching = relevantAttachment &&
+  const relevantAttachment =
+    !!attachment?.target_id && attachment.target_id === selectedId
+  const attaching =
+    relevantAttachment &&
     (attachment.stage === "inspecting" ||
       attachment.stage === "bootstrapping" ||
       attachment.stage === "preparing")
-  const phase = nativePhase === "connected" || nativePhase === "degraded"
-    ? (session ? nativePhase : "connecting" as const)
-    : attaching ? "connecting" as const
-    : relevantAttachment && attachment.stage === "failed"
-      ? "disconnected" as const
-      : nativePhase
+  const phase =
+    nativePhase === "connected" || nativePhase === "degraded"
+      ? session
+        ? nativePhase
+        : ("connecting" as const)
+      : attaching
+        ? ("connecting" as const)
+        : relevantAttachment && attachment.stage === "failed"
+          ? ("disconnected" as const)
+          : nativePhase
 
   return {
     snapshot,
@@ -257,9 +280,12 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
     activeTarget,
     session,
     phase,
-    error: phase !== "connected" && relevantAttachment && attachment.stage === "failed"
-      ? (attachment.error || "Desktop runtime attachment failed")
-      : error,
+    error:
+      phase !== "connected" &&
+      relevantAttachment &&
+      attachment.stage === "failed"
+        ? attachment.error || "Desktop runtime attachment failed"
+        : error,
     attachment,
     switchTimedOut,
     refresh,
@@ -272,13 +298,23 @@ export function resolveDesktopActiveRuntimeSession(
   snapshot: RuntimeTargetsSnapshot | null
 ): DesktopRuntimeBinding | null {
   if (!snapshot) return null
-  const { active_target_id: targetId, connection, switch_generation: generation } = snapshot
+  const {
+    active_target_id: targetId,
+    connection,
+    switch_generation: generation,
+  } = snapshot
   if (
     (connection.phase !== "connected" && connection.phase !== "degraded") ||
-    !targetId || connection.target_id !== targetId ||
-    !connection.run_id || !Number.isSafeInteger(generation) || generation < 0 ||
-    !snapshot.targets.some((target) => target.target_id === targetId && target.active)
-  ) return null
+    !targetId ||
+    connection.target_id !== targetId ||
+    !connection.run_id ||
+    !Number.isSafeInteger(generation) ||
+    generation < 0 ||
+    !snapshot.targets.some(
+      (target) => target.target_id === targetId && target.active
+    )
+  )
+    return null
   return { targetId, generation, runId: connection.run_id }
 }
 
@@ -289,8 +325,18 @@ export function resolveDesktopShellPhase(
 ): DesktopShellPhase {
   if (!snapshot) return discovering ? "discovering" : "disconnected"
   if (runtimeInventoryNeedsSync(snapshot)) return "connecting"
-  if (snapshot.connection.phase === "degraded" || snapshot.targets.find((target) => target.target_id === snapshot.active_target_id)?.degraded) return "degraded"
-  if (snapshot.connection.phase === "connected" || snapshot.connection.phase === "reconnecting") return connectionPhase(snapshot.connection.phase)
+  if (
+    snapshot.connection.phase === "degraded" ||
+    snapshot.targets.find(
+      (target) => target.target_id === snapshot.active_target_id
+    )?.degraded
+  )
+    return "degraded"
+  if (
+    snapshot.connection.phase === "connected" ||
+    snapshot.connection.phase === "reconnecting"
+  )
+    return connectionPhase(snapshot.connection.phase)
   if (switching) return "connecting"
   if (discovering) return "discovering"
   return connectionPhase(snapshot.connection.phase)
@@ -299,14 +345,23 @@ export function resolveDesktopShellPhase(
 // A connected socket alone cannot authorize UI operations: the inventory
 // must identify that SAME active target. Otherwise the header and Runtime
 // page can disagree and operation requests can carry a stale binding.
-export function runtimeInventoryNeedsSync(snapshot: RuntimeTargetsSnapshot): boolean {
-  if (snapshot.connection.phase !== "connected" && snapshot.connection.phase !== "degraded") {
+export function runtimeInventoryNeedsSync(
+  snapshot: RuntimeTargetsSnapshot
+): boolean {
+  if (
+    snapshot.connection.phase !== "connected" &&
+    snapshot.connection.phase !== "degraded"
+  ) {
     return false
   }
   const targetId = snapshot.connection.target_id
-  return !targetId ||
+  return (
+    !targetId ||
     snapshot.active_target_id !== targetId ||
-    !snapshot.targets.some((target) => target.target_id === targetId && target.active)
+    !snapshot.targets.some(
+      (target) => target.target_id === targetId && target.active
+    )
+  )
 }
 
 function connectionPhase(phase: DesktopConnectionPhase): DesktopShellPhase {

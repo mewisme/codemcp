@@ -3,9 +3,10 @@ import { describe, expect, it, vi } from "vitest"
 
 import type { SettingResult } from "@/lib/api-types"
 import type {
-  RuntimeTargetView,
   RuntimeTargetsSnapshot,
+  RuntimeTargetView,
 } from "@/native/runtime"
+
 import type { DesktopRuntimeBinding } from "../runtime-client"
 import type { DesktopSetupClient } from "./client"
 import { useDesktopSetupController } from "./controller"

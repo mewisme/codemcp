@@ -1,9 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
+
 import type { ApprovalRequest } from "@/lib/api-types"
-import { DesktopApprovalsPage } from "./index"
+
 import * as operatorClient from "../client"
+import { DesktopApprovalsPage } from "./index"
 
 vi.mock("../client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../client")>()
@@ -40,7 +42,11 @@ describe("DesktopApprovalsPage", () => {
       name: "Approval inspect",
     })
     expect(panel).toHaveTextContent("Approval review")
-    expect(panel).not.toHaveClass("lg:sticky", "lg:overflow-y-auto", "lg:self-start")
+    expect(panel).not.toHaveClass(
+      "lg:sticky",
+      "lg:overflow-y-auto",
+      "lg:self-start"
+    )
     expect(panel.className).not.toMatch(/(?:max-h-|overflow-y-|sticky|top-)/)
     const close = screen.getByRole("button", { name: "Close approval inspect" })
     expect(close).toHaveAttribute("title", "Close approval inspect")
@@ -99,7 +105,9 @@ describe("DesktopApprovalsPage", () => {
       container.querySelectorAll('[data-desktop-surface="glass"]')
     ).toHaveLength(3)
     expect(
-      screen.getByRole("textbox", { name: "Search approvals" }).closest('[data-desktop-surface="glass"]')
+      screen
+        .getByRole("textbox", { name: "Search approvals" })
+        .closest('[data-desktop-surface="glass"]')
     ).toBeTruthy()
     expect(
       screen.getByRole("combobox", { name: "Filter approval status" })

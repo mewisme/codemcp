@@ -1,16 +1,16 @@
+import "./keyframery.css"
+
 import { useEffect, useLayoutEffect } from "react"
 
 import {
   applyMenus,
+  type Menus,
+  type Responses,
   setEnabled,
   setPace,
   setResponses,
   start,
-  type Menus,
-  type Responses,
 } from "@/lib/keyframery/engine"
-
-import "./keyframery.css"
 
 export type CutsProps = Menus & {
   /** Duration multiplier for the whole app. Beats --kf-pace in your CSS. */

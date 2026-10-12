@@ -1,12 +1,14 @@
 import { lazy, useState } from "react"
+
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { DesktopPresentationSettings } from "../presentation/controls"
-import { DesktopLauncherSettings } from "../lifecycle/settings"
+
 import {
   DesktopAboutSection,
   DesktopDeveloperSettings,
 } from "../lifecycle/developer-options"
 import { DesktopNotificationSettings } from "../lifecycle/notification-settings"
+import { DesktopLauncherSettings } from "../lifecycle/settings"
+import { DesktopPresentationSettings } from "../presentation/controls"
 import type { DesktopRuntimeBinding } from "../runtime-client"
 import type { DesktopSetupClient } from "../setup/client"
 import type { SettingsSection } from "./settings-model"

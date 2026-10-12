@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useRef, useState } from "react"
 import {
   ArrowLeft,
   Bot,
@@ -9,14 +8,16 @@ import {
   Send,
   X,
 } from "lucide-react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
-import { cn } from "@/lib/utils"
 
-import { Badge } from "@/components/ui/badge"
-import { ValueCut } from "@/components/keyframery/value-cut"
+import { DetailSummary } from "@/components/display/detail-row"
+import { DetailTabsList } from "@/components/display/detail-tabs-list"
+import { JsonViewer } from "@/components/display/json-viewer"
+import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
 import { StateCut } from "@/components/keyframery/state-cut"
-import { CopyButton } from "@/components/ui/localmode/copy-button"
-import { Response } from "@/components/ui/localmode/response"
+import { ValueCut } from "@/components/keyframery/value-cut"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -25,23 +26,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { DetailSummary } from "@/components/display/detail-row"
-import { DetailTabsList } from "@/components/display/detail-tabs-list"
-import { JsonViewer } from "@/components/display/json-viewer"
-import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemGroup,
-  ItemTitle,
-} from "@/components/ui/item"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/components/ui/input-group"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import {
   Empty,
   EmptyDescription,
@@ -49,21 +33,37 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Skeleton } from "@/components/ui/skeleton"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemGroup,
+  ItemTitle,
+} from "@/components/ui/item"
+import { CopyButton } from "@/components/ui/localmode/copy-button"
+import { Response } from "@/components/ui/localmode/response"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { cn } from "@/lib/utils"
 import type { DesktopAgentSnapshot } from "@/native/operator"
+
+import { DesktopConfirmation } from "../../shell/desktop-confirmation"
 import { DesktopPageHeaderActions } from "../../shell/page-header-actions"
 import { useStatusToast } from "../../shell/use-status-toast"
-import { DesktopConfirmation } from "../../shell/desktop-confirmation"
-
 import {
   cancelOperatorAgent,
   getOperatorAgent,
   listOperatorAgents,
-  sendOperatorAgent,
   type OperatorAgent,
+  sendOperatorAgent,
 } from "../client"
 
 export interface DesktopAgentsPageProps {

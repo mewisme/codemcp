@@ -1,10 +1,26 @@
-import { type Dispatch, type SetStateAction,useCallback, useEffect, useRef, useState } from "react"
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 
-import { type DesktopChatGPTStatus, type DesktopOpenAIState,invokeDesktopRuntimeOperation } from "@/native"
+import {
+  type DesktopChatGPTStatus,
+  type DesktopOpenAIState,
+  invokeDesktopRuntimeOperation,
+} from "@/native"
 import { useStatusToast } from "@/shell/use-status-toast"
 
 export function useOpenAISession({
-  connected, targetId, data, primaryId, refresh, setActionError,
+  connected,
+  targetId,
+  data,
+  primaryId,
+  refresh,
+  setActionError,
 }: {
   connected: boolean
   targetId: string
@@ -146,13 +162,19 @@ export function useOpenAISession({
       return
     // An unverified profile may require an actual user sign-in. Open it once
     // automatically, but do not repeatedly relaunch an unfinished login.
-    if (!chatGPTStatus.desktop_profile_ready && autoRestore.current.attempts > 0)
+    if (
+      !chatGPTStatus.desktop_profile_ready &&
+      autoRestore.current.attempts > 0
+    )
       return
     let cancelled = false
     let timer: number
     const schedule = () => {
       const { attempts, lastAttemptAt } = autoRestore.current
-      const backoff = attempts === 0 ? 0 : Math.min(30000, 2000 * 2 ** Math.min(attempts - 1, 4))
+      const backoff =
+        attempts === 0
+          ? 0
+          : Math.min(30000, 2000 * 2 ** Math.min(attempts - 1, 4))
       const delay = Math.max(0, lastAttemptAt + backoff - Date.now())
       timer = window.setTimeout(async () => {
         if (cancelled) return

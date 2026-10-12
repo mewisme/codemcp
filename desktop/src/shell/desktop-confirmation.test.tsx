@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
+
 import { DesktopConfirmation } from "./desktop-confirmation"
 
 describe("shared Desktop confirmation", () => {
@@ -31,7 +32,8 @@ describe("shared Desktop confirmation", () => {
     const confirm = vi.fn()
     const { rerender } = render(
       <DesktopConfirmation
-        open onOpenChange={close}
+        open
+        onOpenChange={close}
         title="Quit CodeMCP Desktop?"
         description="Go runtime stays running."
         confirmLabel="Quit"
@@ -44,7 +46,8 @@ describe("shared Desktop confirmation", () => {
     expect(confirm).not.toHaveBeenCalled()
     rerender(
       <DesktopConfirmation
-        open onOpenChange={close}
+        open
+        onOpenChange={close}
         title="Quit CodeMCP Desktop?"
         description="Go runtime stays running."
         confirmLabel="Quit"

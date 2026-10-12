@@ -1,12 +1,13 @@
-import { isTauri, invoke } from "@tauri-apps/api/core"
+import { invoke, isTauri } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { Copy, Minus, Square, X } from "lucide-react"
-import { useCallback, useEffect, useState, type MouseEvent } from "react"
+import { type MouseEvent, useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
 
-import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
+import { cn } from "@/lib/utils"
+
 import { DesktopAppIcon } from "./app-icon"
 
 type HostPlatform = "macos" | "windows" | "linux" | "other"

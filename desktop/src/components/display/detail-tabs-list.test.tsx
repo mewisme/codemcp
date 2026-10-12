@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 
 import { Tabs, TabsTrigger } from "@/components/ui/tabs"
+
 import { DetailTabsList } from "./detail-tabs-list"
 
 describe("DetailTabsList", () => {

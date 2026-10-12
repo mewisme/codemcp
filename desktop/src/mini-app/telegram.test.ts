@@ -14,8 +14,8 @@ import {
   saveMiniAppPreferences,
   setTelegramVerticalSwipesEnabled,
   telegramHaptic,
-  toggleTelegramFullscreen,
   type TelegramWebApp,
+  toggleTelegramFullscreen,
 } from "@/mini-app/telegram"
 
 describe("Telegram Mini App adapter", () => {

@@ -1,5 +1,6 @@
 import {
   createContext,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -7,26 +8,25 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react"
 
+import { clearCanvasBackground } from "./background-storage"
+import {
+  type CanvasEngine,
+  compatibleCanvasEffects,
+  compatibleCanvasVariant,
+} from "./capabilities"
+import type { CanvasEffect } from "./model"
 import {
   defaultPresentation,
-  recentCanvasBackgrounds,
+  type DesktopPresentationPreferences,
   isLocalCanvasBackground,
   parsePresentationPreferences,
   PRESENTATION_STORAGE_KEY,
+  recentCanvasBackgrounds,
   resolveCanvasRenderer,
-  type DesktopPresentationPreferences,
   type WebGPUCapability,
 } from "./model"
-import { clearCanvasBackground } from "./background-storage"
-import {
-  compatibleCanvasEffects,
-  compatibleCanvasVariant,
-  type CanvasEngine,
-} from "./capabilities"
-import type { CanvasEffect } from "./model"
 
 function loadPreferences() {
   if (typeof window === "undefined") return { ...defaultPresentation }
@@ -114,14 +114,24 @@ export function DesktopPresentationProvider({
   useLayoutEffect(() => {
     const body = document.body
     body.dataset.desktopPresentationMode = preferences.mode
-    body.style.setProperty("--desktop-canvas-surface-opacity", `${100 - preferences.surfaceTransparency}%`)
-    body.style.setProperty("--desktop-canvas-surface-blur", `${preferences.surfaceBlur / 100 * 32}px`)
+    body.style.setProperty(
+      "--desktop-canvas-surface-opacity",
+      `${100 - preferences.surfaceTransparency}%`
+    )
+    body.style.setProperty(
+      "--desktop-canvas-surface-blur",
+      `${(preferences.surfaceBlur / 100) * 32}px`
+    )
     return () => {
       delete body.dataset.desktopPresentationMode
       body.style.removeProperty("--desktop-canvas-surface-opacity")
       body.style.removeProperty("--desktop-canvas-surface-blur")
     }
-  }, [preferences.mode, preferences.surfaceTransparency, preferences.surfaceBlur])
+  }, [
+    preferences.mode,
+    preferences.surfaceTransparency,
+    preferences.surfaceBlur,
+  ])
   // Cross-window storage updates must not be written back by their receivers.
   // A ref also composes multiple local updates in one event tick correctly.
   const preferencesRef = useRef(preferences)

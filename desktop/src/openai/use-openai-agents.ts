@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
-import { type DesktopOpenAIState,invokeDesktopRuntimeOperation } from "@/native"
+import {
+  type DesktopOpenAIState,
+  invokeDesktopRuntimeOperation,
+} from "@/native"
 
-import { type ChildTab,isExecutingOpenAIAgent, projectOpenAIChildren } from "./openai-projection"
+import {
+  type ChildTab,
+  isExecutingOpenAIAgent,
+  projectOpenAIChildren,
+} from "./openai-projection"
 
 // Closing a tab only dismisses presentation history. Transitional states
 // are not terminal and must not expose a misleading Close action.
@@ -20,9 +27,11 @@ export function isClosableAgent(state: string): boolean {
   return closableAgentStates.has(state.toLowerCase())
 }
 
-
 export function useOpenAIAgents({
-  data, connected, targetId, refresh,
+  data,
+  connected,
+  targetId,
+  refresh,
 }: {
   data: DesktopOpenAIState | null
   connected: boolean
@@ -136,8 +145,19 @@ export function useOpenAIAgents({
   )
 
   return {
-    selected, setSelected, hidden, setHidden, dismissedTabs, setDismissedTabs,
-    cancelling, actionError, setActionError, children, current,
-    terminalTabs, hiddenRunning, cancelAgent,
+    selected,
+    setSelected,
+    hidden,
+    setHidden,
+    dismissedTabs,
+    setDismissedTabs,
+    cancelling,
+    actionError,
+    setActionError,
+    children,
+    current,
+    terminalTabs,
+    hiddenRunning,
+    cancelAgent,
   }
 }

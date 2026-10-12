@@ -2,13 +2,15 @@ import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { describe, expect, it, vi } from "vitest"
+
 import type { Workspace } from "@/lib/runtime-domain"
-import { DesktopWorkspaceManagement } from "./index"
+
 import type {
   WorkspaceContainer,
   WorkspaceManagementClient,
   WorkspaceOperation,
 } from "./client"
+import { DesktopWorkspaceManagement } from "./index"
 
 const initialWorkspaces: Workspace[] = [
   {

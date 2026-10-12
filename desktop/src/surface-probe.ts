@@ -19,7 +19,9 @@ declare global {
 
 const input = document.querySelector<HTMLTextAreaElement>("[data-probe-input]")!
 const output = document.querySelector<HTMLOutputElement>("[data-probe-events]")!
-const dropzone = document.querySelector<HTMLDivElement>("[data-probe-dropzone]")!
+const dropzone = document.querySelector<HTMLDivElement>(
+  "[data-probe-dropzone]"
+)!
 const surface =
   new URLSearchParams(window.location.search).get("surface") ?? "surface"
 

@@ -1,12 +1,10 @@
-import { useEffect, useRef, useState } from "react"
 import { getVersion } from "@tauri-apps/api/app"
 import { isTauri } from "@tauri-apps/api/core"
 import { Code2, Download } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
-import { DesktopAppIcon } from "../shell/app-icon"
-import { downloadDiagnostics } from "../diagnostics/export"
 import {
   Card,
   CardContent,
@@ -14,7 +12,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+
 import desktopPackage from "../../package.json"
+import { downloadDiagnostics } from "../diagnostics/export"
+import { DesktopAppIcon } from "../shell/app-icon"
 
 const REQUIRED_TAPS = 7
 const MAX_TAP_INTERVAL_MS = 2000

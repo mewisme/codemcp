@@ -1,8 +1,9 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
-import { DesktopDeveloperSettings } from "./developer-options"
+
 import { downloadDiagnostics } from "../diagnostics/export"
+import { DesktopDeveloperSettings } from "./developer-options"
 
 vi.mock("../diagnostics/export", () => ({
   downloadDiagnostics: vi.fn(),

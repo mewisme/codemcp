@@ -2,6 +2,8 @@ import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { Toaster } from "@/components/ui/sonner"
+
 import {
   desktopTrayAvailable,
   hideDesktop,
@@ -10,8 +12,6 @@ import {
   setLauncherStartup,
 } from "../native"
 import { DesktopLauncherSettings } from "./settings"
-import { Toaster } from "@/components/ui/sonner"
-
 
 vi.mock("../native", () => ({
   desktopTrayAvailable: vi.fn(),

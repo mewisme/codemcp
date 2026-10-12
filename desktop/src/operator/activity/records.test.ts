@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { activityRecords, activityStatus } from "./records"
+
 import type { ActivityEvent } from "./model"
+import { activityRecords, activityStatus } from "./records"
 
 function event(
   sequence: number,

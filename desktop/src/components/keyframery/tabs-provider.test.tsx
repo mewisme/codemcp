@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { tabsCutOf } from "@/lib/keyframery/adapters/tabs"
+
 import { KeyframeryTabsProvider } from "./tabs-provider"
 
 function fixture() {

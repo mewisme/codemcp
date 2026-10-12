@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import { HashRouter } from "react-router-dom"
+
 import { DesktopCanvasShell } from "../presentation/canvas-hero"
 import { DesktopPresentationProvider } from "../presentation/state"
 import { DesktopTitlebar } from "./titlebar"

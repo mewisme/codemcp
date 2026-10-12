@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 
-import { type DesktopOpenAIState,readDesktopOpenAIState } from "@/native"
+import { type DesktopOpenAIState, readDesktopOpenAIState } from "@/native"
 
 export function useOpenAIState(connected: boolean, targetId: string) {
   const [data, setData] = useState<DesktopOpenAIState | null>(null)

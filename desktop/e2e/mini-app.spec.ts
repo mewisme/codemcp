@@ -9,7 +9,9 @@ import {
 
 // Long JSON lines wrap within the bounded Mini App detail viewport. Validate
 // independent scroll containers without requiring horizontal overflow.
-async function expectWrappedScrollArea(scrollArea: import("@playwright/test").Locator) {
+async function expectWrappedScrollArea(
+  scrollArea: import("@playwright/test").Locator
+) {
   const viewport = scrollArea.locator(
     ':scope > [data-slot="scroll-area-viewport"]'
   )

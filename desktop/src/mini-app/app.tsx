@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowLeftIcon,
   CirclePauseIcon,
@@ -11,6 +10,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { DetailSummary } from "@/components/display/detail-row"
 import { JsonViewer } from "@/components/display/json-viewer"
@@ -20,6 +20,7 @@ import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
 import { TextViewer } from "@/components/display/text-viewer"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/custom/scroll-area"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -28,7 +29,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { ScrollArea } from "@/components/ui/custom/scroll-area"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -50,12 +50,12 @@ import {
   applyExecutionEvent,
   applyToolEvent,
   boundedAppend,
-  parseStreamFrame,
-  streamURL,
   type ExecutionSnapshot,
   type MiniAppFeed,
+  parseStreamFrame,
   type RuntimeSnapshot,
   type StreamState,
+  streamURL,
   type ToolRecord,
   type ToolSnapshot,
 } from "@/mini-app/stream"
@@ -69,13 +69,13 @@ import {
   hideTelegramKeyboard,
   initializeTelegramMiniApp,
   loadMiniAppPreferences,
+  type MiniAppPreferences,
   saveMiniAppPreferences,
   setTelegramVerticalSwipesEnabled,
   telegramHaptic,
   telegramNativeControls,
   telegramWebApp,
   toggleTelegramFullscreen,
-  type MiniAppPreferences,
 } from "@/mini-app/telegram"
 
 type SelectedItem = { feed: MiniAppFeed; key: string }

@@ -1,13 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react"
-import { useLocation, useNavigate } from "react-router-dom"
-import { toast } from "sonner"
+import { cn } from "cn"
 import {
   ArrowRight,
   Boxes,
@@ -17,10 +8,20 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react"
-import { cn } from "cn"
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
+import { useLocation, useNavigate } from "react-router-dom"
+import { toast } from "sonner"
+
 import { ListCut } from "@/components/keyframery/list-cut"
-import { MatchCut } from "@/components/keyframery/match-cut"
 import { LoadCut } from "@/components/keyframery/load-cut"
+import { MatchCut } from "@/components/keyframery/match-cut"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -49,23 +50,24 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { Workspace } from "@/lib/runtime-domain"
+
 import type { DesktopShellPhase } from "../runtime-shell"
 import { DesktopPageHeaderActions } from "../shell/page-header-actions"
 import { useStatusToast } from "../shell/use-status-toast"
 import {
   createWorkspaceManagementClient,
-  workspaceMutationInput,
   type WorkspaceBinding,
   type WorkspaceContainer,
   type WorkspaceManagementClient,
+  workspaceMutationInput,
 } from "./client"
-import { OperationDialog, DangerDialog } from "./dialogs"
-import { WorkspaceDetail, ContainerDetail } from "./details"
+import { ContainerDetail, WorkspaceDetail } from "./details"
+import { DangerDialog, OperationDialog } from "./dialogs"
 import {
-  panelHeight,
   type Action,
   type DangerAction,
   type EditorAction,
+  panelHeight,
   type ResourceKind,
 } from "./model"
 

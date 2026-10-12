@@ -271,9 +271,7 @@ export function AgentStepCard({
 
       {!isFinish && open && (
         <div id={contentId} className="mt-2 space-y-2">
-          {step.toolArgs && (
-            <JsonViewer value={step.toolArgs} />
-          )}
+          {step.toolArgs && <JsonViewer value={step.toolArgs} />}
           {observation && (
             <div className="text-xs text-muted-foreground">
               <p className="[overflow-wrap:anywhere] break-words whitespace-pre-wrap">

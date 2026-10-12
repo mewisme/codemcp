@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react"
-import { describe, expect, it, vi } from "vitest"
 import { toast } from "sonner"
+import { describe, expect, it, vi } from "vitest"
 vi.mock("sonner", () => ({
   toast: {
     error: vi.fn(),
@@ -10,12 +10,13 @@ vi.mock("sonner", () => ({
     dismiss: vi.fn(),
   },
 }))
-import { DesktopActivityPage } from "./index"
-import type { DesktopConnectionSnapshot } from "@/native/runtime"
 import type {
   DesktopOperatorState,
   DesktopOperatorStream,
 } from "@/native/operator"
+import type { DesktopConnectionSnapshot } from "@/native/runtime"
+
+import { DesktopActivityPage } from "./index"
 
 function connection(target: string, run: string): DesktopConnectionSnapshot {
   return {

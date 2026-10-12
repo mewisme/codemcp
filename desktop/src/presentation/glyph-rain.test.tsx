@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ReactNode } from "react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@/components/ui/canvas-ui/GlyphRain", () => ({
   GlyphRain: ({ children }: { children: ReactNode }) => (

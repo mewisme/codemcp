@@ -1,4 +1,3 @@
-import { cn } from "@/lib/utils"
 import {
   ArrowUpRight,
   CircleAlert,
@@ -12,6 +11,7 @@ import {
   Settings2,
   Sun,
 } from "lucide-react"
+
 import { useTheme } from "@/components/layout/theme-provider"
 import { Button } from "@/components/ui/button"
 import {
@@ -22,6 +22,8 @@ import {
 import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { cn } from "@/lib/utils"
+
 import { DesktopPresentationControls } from "../presentation/controls"
 import { useDesktopPresentation } from "../presentation/state"
 import type { DesktopShellPhase } from "../runtime-shell"

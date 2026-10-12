@@ -1,4 +1,4 @@
-import { playGhost, snapshot, type Snapshot } from "../ghost"
+import { playGhost, type Snapshot, snapshot } from "../ghost"
 import { easingOf, emitCut, reducedMotion, scaled } from "../motion"
 import type { Adapter } from "../observe"
 import type { PressTracker } from "../press"

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 
 import { cn } from "@/lib/utils"
+
 import type { SetupStep } from "./types"
 
 /** Independent stacks prevent short supporting cards from inheriting the
@@ -23,12 +24,18 @@ export function SetupStepColumns({
       )}
     >
       {required.length > 0 ? (
-        <div data-setup-step-column="required" className="flex min-w-0 flex-col gap-3">
+        <div
+          data-setup-step-column="required"
+          className="flex min-w-0 flex-col gap-3"
+        >
           {required.map(renderStep)}
         </div>
       ) : null}
       {supporting.length > 0 ? (
-        <div data-setup-step-column="supporting" className="flex min-w-0 flex-col gap-3">
+        <div
+          data-setup-step-column="supporting"
+          className="flex min-w-0 flex-col gap-3"
+        >
           {supporting.map(renderStep)}
         </div>
       ) : null}

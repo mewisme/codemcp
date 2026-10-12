@@ -1,5 +1,5 @@
 import { ChevronRight, Workflow } from "lucide-react"
-import { cn } from "@/lib/utils"
+
 import {
   Sidebar,
   SidebarContent,
@@ -14,14 +14,16 @@ import {
   SidebarRail,
   SidebarTrigger,
 } from "@/components/ui/sidebar"
+import { cn } from "@/lib/utils"
+
+import type { DesktopShellPhase } from "../runtime-shell"
 import { DesktopAppIcon } from "./app-icon"
 import type { DesktopRoutePath } from "./layout-state"
-import type { DesktopShellPhase } from "../runtime-shell"
 import {
+  type NavigationItem,
+  phaseLabel,
   primaryNavigation,
   secondaryNavigation,
-  phaseLabel,
-  type NavigationItem,
 } from "./navigation-model"
 
 export function DesktopSidebar({

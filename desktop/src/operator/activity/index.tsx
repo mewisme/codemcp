@@ -1,14 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react"
 import { RefreshCw } from "lucide-react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { ActivityEventExplorer } from "./event-explorer"
-import { DesktopPageHeaderActions } from "../../shell/page-header-actions"
-import { useStatusToast } from "../../shell/use-status-toast"
-
-import type { DesktopConnectionSnapshot } from "@/native/runtime"
 import type {
   DesktopOperatorState,
   DesktopOperatorStream,
@@ -17,11 +12,16 @@ import {
   invokeDesktopRuntimeOperation,
   readDesktopOperatorState,
 } from "@/native/operator"
+import type { DesktopConnectionSnapshot } from "@/native/runtime"
+
+import { DesktopPageHeaderActions } from "../../shell/page-header-actions"
+import { useStatusToast } from "../../shell/use-status-toast"
+import { ActivityEventExplorer } from "./event-explorer"
 import {
+  type ActivityEvent,
   parseActivityHistory,
   shouldReconcileStream,
   streamRecoveryNotice,
-  type ActivityEvent,
 } from "./model"
 
 export interface DesktopActivityPageProps {

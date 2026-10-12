@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+
 import { useCanvasBackgroundUrl } from "./background-storage"
 
 const MAX_IMAGE_BYTES = 1_150_000

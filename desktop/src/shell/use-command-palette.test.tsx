@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
+
 import { useDesktopCommandPalette } from "./use-command-palette"
 
 describe("Desktop command palette shell shortcuts", () => {

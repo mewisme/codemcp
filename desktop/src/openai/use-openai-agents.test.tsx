@@ -1,7 +1,10 @@
 import { act, renderHook, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { type DesktopOpenAIState,invokeDesktopRuntimeOperation } from "@/native"
+import {
+  type DesktopOpenAIState,
+  invokeDesktopRuntimeOperation,
+} from "@/native"
 
 import { useOpenAIAgents } from "./use-openai-agents"
 
@@ -42,7 +45,13 @@ describe("OpenAI agent presentation ownership", () => {
   it("resets hidden and dismissed tabs for a replacement runtime without cancelling Go agents", async () => {
     const refresh = vi.fn()
     const view = renderHook(
-      ({ data }) => useOpenAIAgents({ data, targetId: "target_one", connected: true, refresh }),
+      ({ data }) =>
+        useOpenAIAgents({
+          data,
+          targetId: "target_one",
+          connected: true,
+          refresh,
+        }),
       { initialProps: { data: state() } }
     )
     await waitFor(() => expect(view.result.current.children).toHaveLength(1))
@@ -64,7 +73,13 @@ describe("OpenAI agent presentation ownership", () => {
   it("refuses to cancel stale sessions, but routes current cancellation through Go", async () => {
     const refresh = vi.fn()
     const view = renderHook(
-      ({ data }) => useOpenAIAgents({ data, targetId: "target_one", connected: true, refresh }),
+      ({ data }) =>
+        useOpenAIAgents({
+          data,
+          targetId: "target_one",
+          connected: true,
+          refresh,
+        }),
       { initialProps: { data: { ...state(), target_id: "stale_target" } } }
     )
     await act(async () => view.result.current.cancelAgent(agent.id))

@@ -1,8 +1,9 @@
-import { useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
+import { useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsTrigger } from "@/components/ui/tabs"
+
 import { DetailTabsList } from "./detail-tabs-list"
 
 type JsonMode = "tree" | "raw"

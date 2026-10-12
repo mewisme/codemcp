@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 
-import { RuntimeClientContext } from "@/lib/runtime-client-context"
 import type { RuntimeClient } from "@/lib/runtime-client"
+import { RuntimeClientContext } from "@/lib/runtime-client-context"
 
 export function RuntimeClientProvider({
   children,
