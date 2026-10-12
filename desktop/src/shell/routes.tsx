@@ -41,7 +41,7 @@ const DesktopOperationBrowser = lazy(() =>
   }))
 )
 const DesktopOpenAIWorkspace = lazy(() =>
-  import("../openai-workspace").then((module) => ({
+  import("../openai/workspace").then((module) => ({
     default: module.DesktopOpenAIWorkspace,
   }))
 )

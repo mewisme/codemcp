@@ -1,11 +1,12 @@
 import { useEffect, useRef } from "react"
+
 import {
   setDesktopSurfaceAppearance,
   setDesktopSurfaceCanvasEffect,
   setDesktopSurfaceCanvasWallpaper,
-} from "./native"
-import type { DesktopCanvasWallpaper } from "./presentation/native-wallpaper"
-import type { WebViewCanvasEffect } from "./presentation/webview-effect-sync"
+} from "@/native"
+import type { DesktopCanvasWallpaper } from "@/presentation/native-wallpaper"
+import type { WebViewCanvasEffect } from "@/presentation/webview-effect-sync"
 
 type ManagedSurfacePresentation = {
   connected: boolean

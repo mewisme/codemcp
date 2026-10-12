@@ -26,7 +26,7 @@ independent Telegram client. There is **no** Browser Admin `src/App.tsx`,
 | Tauri protocol | `../src-tauri/src/protocol/{contract,client,transport}.rs` | Secure native protocol session, control/stream channels, heartbeat and reconnect |
 | Tauri native host | `../src-tauri/src/native/` | Runtime discovery/switch, WebView registry/profile/geometry/parking, OS window/tray/notifications, setup bootstrap |
 | Desktop React shell | `main.tsx`, `app.tsx`, `shell/`, `runtime-shell.ts`, `runtime-client.ts`, `native/`, `native.ts` | Setup-or-shell entry, route/lazy boundaries, sidebar navigation, runtime read models, immutable target-bound operation client and typed native IPC facade |
-| Desktop feature UI | `openai-workspace.tsx`, `operator/`, `workspace-management/`, `setup/`, `lifecycle/` | Page state, forms, inspector and presentation of Go-owned operations |
+| Desktop feature UI | `openai/`, `operator/`, `workspace-management/`, `setup/`, `lifecycle/` | Page state, forms, inspector and presentation of Go-owned operations |
 | Desktop appearance | `presentation/`, `motion/` | **One** Standard/Canvas presentation state, surface variables, optional effects and reduced-motion policy |
 | Telegram client | `mini-app/` | Telegram session and API, independent live feed and mobile UI; no Tauri IPC dependency |
 | Shared UI and contracts | `components/`, `lib/`, `hooks/` | Shadcn primitives, narrowly shared compositions, canonical DTOs and transport abstractions |
@@ -68,8 +68,13 @@ authenticated and processing; never replace parking with a reload or implicit ca
 Standard and Canvas use the **same** component structure and surface configuration,
 with Canvas materials/effects applied by the existing presentation owner.
 
-`openai-workspace.tsx` owns native surface selection, Go-owned primary/agent
-read models, panel layout and appearance configuration. Under `openai/`,
+`openai/workspace.tsx` composes the Go-owned primary/agent read model,
+authentication status, Prompts, agent tabs, native presentation and layout without
+introducing another runtime authority. Feature-owned modules include
+`use-openai-{state,session,prompts,agents,appearance}.ts`,
+`workspace-toolbar.tsx`, `agent-tabs.tsx` and `workspace-panels.tsx`.
+The shell preserves a lazy route import of this feature and the target-keyed
+remount boundary. Under `openai/`,
 `native-surface-region.tsx` renders only the native placeholder and
 resize/occlusion preview; `use-native-surface-placement.ts` owns DOM rectangle
 observation, queued bounds, visibility ordering and native reconciliation;
@@ -142,14 +147,14 @@ The TypeScript static local import/export graph covers 447 files and 868 resolve
 local edges (excluding CSS, JSON and other non-TS assets). Notable incoming edge
 counts: `components/ui/button.tsx` 55, `native.ts` 48,
 `lib/api-types.ts` 24. The largest regular Desktop composition points are
-`shell/control-center.tsx`, `openai-workspace.tsx`,
+`shell/control-center.tsx`, `openai/workspace.tsx`,
 `setup/wizard.tsx` and `operator/agents/index.tsx`.
 `presentation/model.ts` and `default-presets.ts` have a reciprocal
 import involving `import type`, **not evidence of a runtime execution cycle**.
 These are refactoring hot spots, not proofs of current runtime defects.
 
 Known existing extractions to reuse include `openai/openai-panel-layout.ts`,
-`openai-projection.ts`, `openai-managed-surface-presentation.ts`,
+`openai/openai-projection.ts`, `openai/openai-managed-surface-presentation.ts`,
 `openai/native-surface-visibility.ts`, `presentation/state.tsx`,
 `operator/activity/{records,stream-adapter}.ts`,
 `setup/{client,model}.ts` and

@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useState } from "react"
-import { describe, expect, it, vi } from "vitest"
 import { toast } from "sonner"
+import { describe, expect, it, vi } from "vitest"
+
 import { TooltipProvider } from "@/components/ui/tooltip"
 vi.mock("sonner", () => ({
   toast: {
@@ -13,26 +14,27 @@ vi.mock("sonner", () => ({
     dismiss: vi.fn(),
   },
 }))
-import { DesktopOpenAIWorkspace } from "./openai-workspace"
-import {
-  invokeDesktopRuntimeOperation,
-  readDesktopOpenAIState,
-  setDesktopSurfaceAppearance,
-  setDesktopSurfaceCanvasWallpaper,
-  setDesktopSurfaceCanvasEffect,
-  setDesktopSurfaceSlashPrompts,
-  takeDesktopSurfaceSlashPrompt,
-  applyDesktopSurfaceSlashPrompt,
-  setDesktopSurfaceBounds,
-  reconcileDesktopSurfaceBounds,
-  setDesktopSurfaceVisible,
-} from "./native"
 import type {
   DesktopAgentSnapshot,
   DesktopAgentSurface,
   DesktopChatGPTStatus,
-} from "./native"
+} from "@/native"
+import {
+  applyDesktopSurfaceSlashPrompt,
+  invokeDesktopRuntimeOperation,
+  readDesktopOpenAIState,
+  reconcileDesktopSurfaceBounds,
+  setDesktopSurfaceAppearance,
+  setDesktopSurfaceBounds,
+  setDesktopSurfaceCanvasEffect,
+  setDesktopSurfaceCanvasWallpaper,
+  setDesktopSurfaceSlashPrompts,
+  setDesktopSurfaceVisible,
+  takeDesktopSurfaceSlashPrompt,
+} from "@/native"
+
 import { projectOpenAIChildren } from "./openai-projection"
+import { DesktopOpenAIWorkspace } from "./workspace"
 
 const mockPresentation = vi.hoisted(() => ({
   mode: "standard" as "standard" | "canvas",
@@ -58,18 +60,18 @@ vi.mock("@/components/layout/theme-provider", () => ({
   useTheme: () => ({ theme: mockTheme.current }),
 }))
 
-vi.mock("./presentation/state", () => ({
+vi.mock("@/presentation/state", () => ({
   useDesktopPresentation: () => ({
     preferences: mockPresentation,
     effectiveEffect: mockPresentation.currentEffect,
     active: mockPresentation.active,
   }),
 }))
-vi.mock("./presentation/native-wallpaper", () => ({
+vi.mock("@/presentation/native-wallpaper", () => ({
   useDesktopCanvasWallpaper: () => mockCanvasWallpaper.current,
 }))
 
-vi.mock("./native", () => ({
+vi.mock("@/native", () => ({
   readDesktopOpenAIState: vi.fn(),
   setDesktopSurfaceAppearance: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceCanvasWallpaper: vi.fn().mockResolvedValue(undefined),
@@ -2339,4 +2341,78 @@ describe("Desktop native OpenAI child binding", () => {
       })
     ).not.toBeInTheDocument()
   })
+  it("remounts target-bound OpenAI state without leaking native child tabs across target switches", async () => {
+    const primaryFor = (id: string): DesktopAgentSurface => ({
+      surface_id: id,
+      owner: "launcher_primary",
+      agent_id: "",
+      workspace_id: "",
+      state: "acquired",
+    })
+    const stateA: Awaited<ReturnType<typeof readDesktopOpenAIState>> = {
+      target_id: "target_one",
+      run_id: "run_one",
+      connection_generation: 1,
+      synchronized: true,
+      agents: [first],
+      surfaces: [primaryFor("primary_one"), firstSurface],
+    }
+    const stateB: Awaited<ReturnType<typeof readDesktopOpenAIState>> = {
+      target_id: "target_two",
+      run_id: "run_two",
+      connection_generation: 2,
+      synchronized: true,
+      agents: [],
+      surfaces: [primaryFor("primary_two")],
+    }
+    let active = stateA
+    vi.mocked(readDesktopOpenAIState).mockImplementation(async () => active)
+    vi.mocked(invokeDesktopRuntimeOperation).mockReset().mockResolvedValue(undefined)
+
+    const renderTarget = (targetId: string) => (
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId={targetId}
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed={false}
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    const view = render(renderTarget("target_one"))
+    await waitFor(() =>
+      expect(screen.getByLabelText("Managed agent " + first.id + " surface")).toHaveAttribute(
+        "data-native-surface",
+        firstSurface.surface_id
+      )
+    )
+    active = stateB
+    view.rerender(renderTarget("target_two"))
+    await waitFor(() =>
+      expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
+        "data-native-surface",
+        "primary_two"
+      )
+    )
+    expect(screen.queryByLabelText("Managed agent " + first.id + " surface")).not.toBeInTheDocument()
+
+    active = stateA
+    view.rerender(renderTarget("target_one"))
+    await waitFor(() =>
+      expect(screen.getByLabelText("Managed agent " + first.id + " surface")).toHaveAttribute(
+        "data-native-surface",
+        firstSurface.surface_id
+      )
+    )
+    expect(
+      vi.mocked(invokeDesktopRuntimeOperation).mock.calls.some(
+        ([operation]) => operation === "managed-agent.cancel"
+      )
+    ).toBe(false)
+    view.unmount()
+  })
+
 })

@@ -1,7 +1,8 @@
-import source from "../src-tauri/src/native/slash_prompt_bridge.js?raw"
 // @ts-expect-error Vitest provides jsdom, but the Desktop tsconfig omits Node/jsdom types.
 import { JSDOM } from "jsdom"
 import { describe, expect, it, vi } from "vitest"
+
+import source from "../../src-tauri/src/native/slash_prompt_bridge.js?raw"
 
 type Bridge = {
   configure: (names: string[]) => boolean

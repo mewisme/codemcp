@@ -1,0 +1,140 @@
+import { useLayoutEffect, useState } from "react"
+
+import type { DesktopShellPhase } from "@/runtime-shell"
+import { useStatusToast } from "@/shell/use-status-toast"
+
+import { useNativeSurfaceResize } from "./use-native-resize"
+import { useOpenAIAgents } from "./use-openai-agents"
+import { useOpenAIAppearance } from "./use-openai-appearance"
+import { useOpenAIPrompts } from "./use-openai-prompts"
+import { useOpenAISession } from "./use-openai-session"
+import { useOpenAIState } from "./use-openai-state"
+import { OpenAIWorkspacePanels } from "./workspace-panels"
+import { OpenAIWorkspaceToolbar } from "./workspace-toolbar"
+
+type WorkspaceProps = {
+  phase: DesktopShellPhase
+  targetId: string
+  panels: Record<string, number>
+  collapsed: boolean
+  obscured: boolean
+  menuPresentationReady?: boolean
+  onMenuOpenChange?: (open: boolean) => void
+  onPanelsChange: (value: Record<string, number>) => void
+  onCollapsedChange: (value: boolean) => void
+}
+
+export function DesktopOpenAIWorkspace(props: WorkspaceProps) {
+  return <TargetOpenAIWorkspace key={props.targetId} {...props} />
+}
+
+function TargetOpenAIWorkspace({
+  phase,
+  targetId,
+  panels,
+  collapsed,
+  obscured,
+  menuPresentationReady = true,
+  onMenuOpenChange,
+  onPanelsChange,
+  onCollapsedChange,
+}: WorkspaceProps) {
+  const connected = phase === "connected"
+  const { data, error, refresh } = useOpenAIState(connected, targetId)
+  const primary = data?.surfaces.find(
+    (surface) =>
+      surface.owner === "launcher_primary" && surface.state === "acquired"
+  )
+  const primaryId = primary?.surface_id
+  const agents = useOpenAIAgents({ data, connected, targetId, refresh })
+  const { actionError, setActionError, current } = agents
+  const session = useOpenAISession({
+      connected, targetId, data, primaryId, refresh, setActionError,
+    })
+  const { chatGPTStatus } = session
+  const [primaryRevealNonce, setPrimaryRevealNonce] = useState(0)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const prompts = useOpenAIPrompts({
+    connected, primaryId, primaryWorkspaceId: primary?.workspace_id, data, targetId,
+  })
+  const { promptScopeMenuOpen } = prompts
+  const appearance = useOpenAIAppearance({
+    connected, primaryId, data, targetId, chatGPTStatus, primaryRevealNonce,
+  })
+  const [tabMenuOpen, setTabMenuOpen] = useState(false)
+  // Native WebView2 children are composited above HTML portals. While a menu
+  // overlaps their bounds, suspend the surface instead of rendering the menu
+  // behind an opaque child window. Reactivate it when the menu closes.
+  const menuOccluded = detailsOpen || tabMenuOpen || promptScopeMenuOpen
+  useLayoutEffect(() => {
+    onMenuOpenChange?.(menuOccluded)
+    return () => onMenuOpenChange?.(false)
+  }, [menuOccluded, onMenuOpenChange])
+  useStatusToast({
+    id: "desktop-openai-state",
+    level: actionError || error ? "error" : "info",
+    message:
+      connected &&
+      (actionError ||
+        error ||
+        (data &&
+          !data.synchronized &&
+          "Synchronizing native managed-agent state with the active runtime.")),
+  })
+
+  const fanoutVisible = connected && !collapsed
+  const activeChildId =
+    fanoutVisible && current?.live ? current.surfaceId : undefined
+  const { resizePhase, beginResize, endResize, nativeSurfaceReady } =
+    useNativeSurfaceResize({ primaryId, activeChildId, connected, obscured })
+
+
+  return (
+    <section
+      aria-label="OpenAI Workspace"
+      className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
+    >
+
+
+      <OpenAIWorkspaceToolbar
+        {...agents}
+        {...session}
+        {...prompts}
+        {...appearance}
+        connected={connected}
+        primary={primary}
+        primaryId={primaryId}
+        menuPresentationReady={menuPresentationReady}
+        detailsOpen={detailsOpen}
+        setDetailsOpen={setDetailsOpen}
+        collapsed={collapsed}
+        onCollapsedChange={onCollapsedChange}
+        obscured={obscured}
+        resizePhase={resizePhase}
+        setPrimaryRevealNonce={setPrimaryRevealNonce}
+        refresh={refresh}
+      />
+      <OpenAIWorkspacePanels
+        targetId={targetId}
+        panels={panels}
+        collapsed={collapsed}
+        obscured={obscured}
+        menuPresentationReady={menuPresentationReady}
+        onPanelsChange={onPanelsChange}
+        onCollapsedChange={onCollapsedChange}
+        agents={agents}
+        chatGPTStatus={chatGPTStatus}
+        primary={primary}
+        connected={connected}
+        primaryRevealNonce={primaryRevealNonce}
+        menuOccluded={menuOccluded}
+        resizePhase={resizePhase}
+        beginResize={beginResize}
+        endResize={endResize}
+        nativeSurfaceReady={nativeSurfaceReady}
+        tabMenuOpen={tabMenuOpen}
+        setTabMenuOpen={setTabMenuOpen}
+      />
+    </section>
+  )
+}
