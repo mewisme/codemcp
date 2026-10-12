@@ -1,10 +1,6 @@
 import {
   ArrowUpRight,
-  CircleAlert,
-  CircleCheck,
-  CircleX,
   Laptop,
-  LoaderCircle,
   Moon,
   Palette,
   RefreshCw,
@@ -12,7 +8,6 @@ import {
   Sun,
 } from "lucide-react"
 
-import { statusToneClasses } from "@/components/display/status-badge-tone"
 import { useTheme } from "@/components/layout/theme-provider"
 import { Button } from "@/components/ui/button"
 import {
@@ -29,6 +24,7 @@ import { DesktopPresentationControls } from "../presentation/controls"
 import { useDesktopPresentation } from "../presentation/state"
 import type { DesktopShellPhase } from "../runtime-shell"
 import { phaseLabel } from "./navigation-model"
+import { DesktopRuntimeStatusBadge } from "./runtime-status-badge"
 
 export function DesktopHeader({
   sidebarOpen,
@@ -65,18 +61,11 @@ export function DesktopHeader({
         className={cn("h-5! self-center!", !sidebarOpen && "md:hidden")}
       />
       <div className="ml-auto flex shrink-0 items-center gap-2">
-        <Button
-          data-desktop-runtime-status
-          variant="outline"
-          size="sm"
-          className={cn("h-8 gap-1.5 rounded-full px-2.5", phaseTone(phase))}
-          aria-label={`Runtime status: ${phaseLabel(phase)}`}
+        <DesktopRuntimeStatusBadge
+          phase={phase}
           title={`View runtime details · ${phaseLabel(phase)}`}
           onClick={onOpenRuntime}
-        >
-          <ConnectionStatusIcon phase={phase} />
-          <span>{phaseLabel(phase)}</span>
-        </Button>
+        />
 
         <Button
           size="icon-sm"
@@ -196,34 +185,4 @@ function DesktopThemeToggle() {
       </ToggleGroupItem>
     </ToggleGroup>
   )
-}
-
-function ConnectionStatusIcon({ phase }: { phase: DesktopShellPhase }) {
-  if (
-    phase === "discovering" ||
-    phase === "connecting" ||
-    phase === "reconnecting"
-  ) {
-    return <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
-  }
-  if (phase === "connected") {
-    return <CircleCheck aria-hidden="true" className="size-3.5" />
-  }
-  if (phase === "degraded") {
-    return <CircleAlert aria-hidden="true" className="size-3.5" />
-  }
-  return <CircleX aria-hidden="true" className="size-3.5" />
-}
-
-function phaseTone(phase: DesktopShellPhase) {
-  if (phase === "connected") {
-    return statusToneClasses.success
-  }
-  if (phase === "degraded") {
-    return statusToneClasses.warn
-  }
-  if (phase === "disconnected") {
-    return statusToneClasses.error
-  }
-  return statusToneClasses.active
 }

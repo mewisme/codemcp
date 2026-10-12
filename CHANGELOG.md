@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Desktop operational status badges now share consistent success, error, warning, information, debug, active, and neutral colors across runtime and ChatGPT connection headers, agents, approvals, activity, setup, workspaces, tools, Canvas, and the Telegram Mini App. The verified ChatGPT connection badge now sits beside its session label, while category and count badges keep their original neutral treatment.
+- The clickable Desktop runtime connection indicator now renders the shared compact status badge itself, rather than a recolored button. It retains keyboard access, the Runtime navigation action, and the status tooltip in both header layouts.
 - Desktop OpenAI Workspace now limits the managed-agent pane to one-third of the available width, reserving at least two-thirds for the primary ChatGPT session. Previously saved wider layouts are automatically constrained on restore, while pane collapse and smaller user-selected widths remain supported.
 - Moved Desktop's `Ctrl+K` navigation trigger into the centered titlebar app title, with a clickable shortcut hint separate from the window drag region; removed the duplicate Jump to control from the page header.
 - Desktop approvals, Command Palette, runtime confirmations, and OpenAI Workspace menus now use their original shared React/shadcn components. Native ChatGPT WebView2 panels are parked offscreen only while overlapping UI is shown, keeping browser sessions alive without a duplicate presentation layer.
