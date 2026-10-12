@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Windows Desktop development source sync now updates Vite/TypeScript root configuration and removes obsolete copied source files after the Desktop frontend moved to `src/`. The initial launcher and `-SyncOnly`/`-Watch` paths keep the Windows-local app in sync without deleting dependency caches or restarting the Go runtime.
+
 - Added end-to-end Desktop Settings configuration and first-run Apply regression tests that exercise the native runtime transport with the same immutable session binding; both read and protected write operations retain target, switch generation and run identity. Completed the Desktop and native Rust session regression gates without changing backend schema or session-fence semantics.
 
 - Desktop Configuration now renders accessible loading, missing-target, offline, empty and error states instead of blank content, with an inline Retry action. Canonical setting edits, clears, verification and rotation remain disabled while the session is stale or a write is in progress; secret fields remain masked and shared Settings controls carry accessible labels.

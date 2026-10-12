@@ -69,6 +69,10 @@ if ($SyncOnly) {
 New-Item -ItemType Directory -Force -Path $destination | Out-Null
 & robocopy.exe $source $destination /E /NFL /NDL /NJH /NJS /NP /XD node_modules target dist .git /XF *.tsbuildinfo
 if ($LASTEXITCODE -ge 8) { throw "Source synchronization failed (robocopy exit $LASTEXITCODE)" }
+# /E does not prune removed files from an existing Windows work copy. Follow
+# the full config/manifests copy with the same source-root mirror as -SyncOnly,
+# so the former src/desktop tree cannot survive the source-root migration.
+Sync-DesktopSources -Source $source -Destination $destination
 
 Push-Location $destination
 $watchJob = $null

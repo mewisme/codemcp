@@ -49,6 +49,21 @@ try {
       throw "Source-only sync must exclude build caches"
     }
   }
+  # A previously initialized Windows checkout may still have the old
+  # src/desktop Vite root; source-only sync must update its root config too.
+  foreach ($relative in @("vite.config.ts", "vite.shared.ts", "tsconfig.json", "tsconfig.app.json", "tsconfig.node.json")) {
+    $actual = Join-Path $destination $relative
+    $expected = Join-Path (Split-Path -Parent $PSScriptRoot) $relative
+    if (-not (Test-Path -LiteralPath $actual -PathType Leaf) -or
+        (Get-Content -LiteralPath $actual -Raw) -cne (Get-Content -LiteralPath $expected -Raw)) {
+      throw "-SyncOnly must synchronize the current Desktop build config: $relative"
+    }
+  }
+  Set-Content -LiteralPath (Join-Path $destination "vite.config.ts") -Value "legacy Desktop root: src/desktop"
+  & (Join-Path $PSScriptRoot "windows-dev.ps1") -WindowsWorkDir $destination -SyncOnly
+  if ((Get-Content -LiteralPath (Join-Path $destination "vite.config.ts") -Raw) -notlike '*import.meta.dirname, "src"*') {
+    throw "-SyncOnly must replace an existing stale Vite root config"
+  }
 
   $global:windowsDevTestCopies = @()
   $uninitialized = Join-Path $temporary "uninitialized"
@@ -88,6 +103,9 @@ try {
   Set-Content -LiteralPath $uiFile -Value "export const start = true"
   Set-Content -LiteralPath (Join-Path $rustFixture "main.rs") -Value "fn main() {}"
   Set-Content -LiteralPath (Join-Path $publicFixture "wallpaper.webp") -Value "wallpaper"
+  foreach ($relative in (Get-DesktopDevConfigFiles)) {
+    Set-Content -LiteralPath (Join-Path $sourceFixture $relative) -Value "config=$relative"
+  }
 
   $before = Get-DesktopSourceSnapshot -Source $sourceFixture
   Set-Content -LiteralPath $renamedFile -Value "export const added = 1"
@@ -99,6 +117,10 @@ try {
   Remove-Item -LiteralPath (Join-Path $uiFixture "moved.ts")
   $deleted = Get-DesktopSourceSnapshot -Source $sourceFixture
   if ($before -cne $deleted) { throw "Watch snapshot must notice deletions" }
+  Set-Content -LiteralPath (Join-Path $sourceFixture "vite.config.ts") -Value "root=src (formerly src/desktop)"
+  if ($deleted -ceq (Get-DesktopSourceSnapshot -Source $sourceFixture)) {
+    throw "Watch snapshot must notice Desktop Vite config changes outside src"
+  }
 
   $global:windowsDevTestCopies = @()
   $global:windowsDevTestRobocopyExit = 1
@@ -108,7 +130,7 @@ try {
     $global:windowsDevWatchTicks++
     switch ($global:windowsDevWatchTicks) {
       1 { Set-Content -LiteralPath $uiFile -Value "export const updated = 'different length'" }
-      3 { Set-Content -LiteralPath (Join-Path $uiFixture "added.ts") -Value "export const added = true" }
+      3 { Set-Content -LiteralPath (Join-Path $sourceFixture "vite.config.ts") -Value "root=src (source-root change during watch)" }
       6 { throw "EXPECTED_WATCH_STOP" }
     }
   }
@@ -183,6 +205,11 @@ try {
     $global:windowsDevWatchJobRemoved++
   }
   & (Join-Path $PSScriptRoot "windows-dev.ps1") -WindowsWorkDir $destination -UseInstalledRuntime -Watch
+  if ($global:windowsDevTestCopies.Count -ne 4 -or
+      $global:windowsDevTestCopies[0].Options -notcontains "/E" -or
+      @($global:windowsDevTestCopies | Select-Object -Skip 1 | Where-Object { $_.Options -notcontains "/MIR" }).Count -ne 0) {
+    throw "Initial Windows launcher must follow its full copy with a source-root mirror to prune removed files"
+  }
   if ($global:windowsDevTestNativeDevCalls -ne 1 -or
       $global:windowsDevWatchJobStarted -ne 1 -or
       $global:windowsDevWatchJobStopped -ne 1 -or
