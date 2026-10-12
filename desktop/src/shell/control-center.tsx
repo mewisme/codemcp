@@ -199,17 +199,6 @@ function DesktopControlCenterShell({
     [navigate, setCommandOpen]
   )
 
-  const reviewApproval = useCallback(
-    (workspaceId: string, requestId: string) => {
-      const query = new URLSearchParams({
-        workspace_id: workspaceId,
-        resource_id: requestId,
-      })
-      navigate(`/approvals?${query}`)
-    },
-    [navigate]
-  )
-
   useDesktopNativeNavigation({
     ready: Boolean(snapshot),
     activeTargetId,
@@ -340,7 +329,6 @@ function DesktopControlCenterShell({
             runId={session?.runId}
             onOpenChange={setApprovalOpen}
             presentationReady={overlayReady}
-            onReview={reviewApproval}
           />
           <span
             className="sr-only"

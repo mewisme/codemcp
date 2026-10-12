@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -37,13 +37,11 @@ const request = {
 function Harness({
   targetId = "target_a",
   runId = "run_a",
-  onReview = vi.fn(),
   onOpenChange = vi.fn(),
   presentationReady = true,
 }: {
   targetId?: string
   runId?: string
-  onReview?: (workspace: string, id: string) => void
   onOpenChange?: (open: boolean) => void
   presentationReady?: boolean
 }) {
@@ -55,7 +53,6 @@ function Harness({
         runId={runId}
         generation={5}
         onOpenChange={onOpenChange}
-        onReview={onReview}
         presentationReady={presentationReady}
       />
     </TooltipProvider>
@@ -107,21 +104,20 @@ describe("single trusted React approval dialog", () => {
     )
   })
 
-  it("keeps the request review accessible without executing the decision", async () => {
-    const user = userEvent.setup()
-    const onReview = vi.fn()
-    render(<Harness onReview={onReview} />)
+  it("only presents explicit approval decisions as ways to close", async () => {
+    render(<Harness />)
     await screen.findByText("Confirm settings update")
-    await user.click(
-      screen.getByRole("button", { name: /Review full details/ })
-    )
-    expect(onReview).toHaveBeenCalledWith("ws_test", request.id)
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled()
+    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled()
+    expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Review full details/ })).not.toBeInTheDocument()
     expect(mocks.resolve).not.toHaveBeenCalled()
   })
 
-  it("disables approvals without a runtime binding but still allows closing", async () => {
+  it("does not dismiss approvals without a runtime binding", async () => {
     const user = userEvent.setup()
-    render(<Harness runId="" />)
+    const onOpenChange = vi.fn()
+    render(<Harness runId="" onOpenChange={onOpenChange} />)
     await screen.findByText("Confirm settings update")
     expect(mocks.list).toHaveBeenCalledWith("target_a", {
       generation: 5,
@@ -129,13 +125,11 @@ describe("single trusted React approval dialog", () => {
     })
     expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled()
     expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled()
-    expect(
-      screen.getByRole("button", { name: /Review full details/ })
-    ).toBeEnabled()
+    fireEvent.pointerDown(document.querySelector('[data-slot="dialog-overlay"]')!)
     await user.keyboard("{Escape}")
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
-    )
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+    expect(onOpenChange).toHaveBeenLastCalledWith(true)
+    expect(mocks.resolve).not.toHaveBeenCalled()
   })
 
   it("does not resolve a stale request after switching targets", async () => {

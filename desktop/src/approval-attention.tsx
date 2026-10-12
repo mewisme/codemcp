@@ -1,4 +1,4 @@
-import { ArrowUpRight, ShieldCheck } from "lucide-react"
+import { ShieldCheck } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
@@ -47,7 +47,6 @@ export interface DesktopApprovalAttentionProps {
   /** The native WebView must be parked before this React dialog is mounted. */
   presentationReady?: boolean
   onOpenChange: (open: boolean) => void
-  onReview?: (workspaceId: string, requestId: string) => void
 }
 
 /** Runtime-bound approval attention stays mounted regardless of the active page. */
@@ -58,7 +57,6 @@ export function DesktopApprovalAttention({
   runId,
   presentationReady = true,
   onOpenChange,
-  onReview,
 }: DesktopApprovalAttentionProps) {
   const [pending, setPending] = useState<ApprovalRequest[]>([])
   const [dismissed, setDismissed] = useState<string[]>([])
@@ -145,16 +143,6 @@ export function DesktopApprovalAttention({
     return () => window.clearInterval(timer)
   }, [currentId])
 
-  const dismiss = () => {
-    if (!current) return
-    // Closing an attention dialog must never wait for a stalled IPC call.
-    // The request itself remains pending in the runtime until resolved there.
-    decisionAttempt.current++
-    setDismissed((existing) => [...existing, current.id])
-    setBusy("")
-    setError("")
-  }
-
   const resolve = async (decision: "approve" | "deny") => {
     if (
       !current ||
@@ -204,28 +192,15 @@ export function DesktopApprovalAttention({
   return (
     <ResponsiveDialog
       open
-      onOpenChange={(next) => {
-        if (!next) dismiss()
+      onOpenChange={() => {
+        // A pending approval must not be dismissed without a runtime decision.
       }}
+      dismissible={false}
+      showCloseButton={false}
       title="Approval required"
       description="A tool is waiting for permission to continue."
       footer={
-        <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          {onReview ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                onReview(current.workspace_id, current.id)
-                setOpen(false)
-              }}
-            >
-              Review full details{" "}
-              <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
-            </Button>
-          ) : (
-            <span />
-          )}
+        <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
           <div className="flex items-center justify-end gap-2">
             <Button
               variant="outline"
@@ -268,8 +243,8 @@ export function DesktopApprovalAttention({
       {!runId ? (
         <Alert className="mt-3" role="status">
           <AlertDescription>
-            Runtime session binding is pending. Review the request in Approvals;
-            decisions become available when the session reconnects.
+            Runtime session binding is pending. Decisions become available
+            when the session reconnects.
           </AlertDescription>
         </Alert>
       ) : null}

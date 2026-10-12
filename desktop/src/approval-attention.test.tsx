@@ -188,14 +188,19 @@ describe("DesktopApprovalAttention", () => {
     }
   })
 
-  it("does not replace an intentionally dismissed approval dialog with a redundant toast", async () => {
+  it("does not dismiss an approval when clicking outside or pressing Escape", async () => {
     const user = userEvent.setup()
     const { onOpenChange } = renderAttention()
     expect(
       await screen.findByText("Review configuration change")
     ).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Close" }))
-    await waitFor(() => expect(onOpenChange).toHaveBeenLastCalledWith(false))
+    expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument()
+    fireEvent.pointerDown(document.querySelector('[data-slot="dialog-overlay"]')!)
+    await user.keyboard("{Escape}")
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+    expect(screen.getByText("Review configuration change")).toBeInTheDocument()
+    expect(onOpenChange).toHaveBeenLastCalledWith(true)
+    expect(resolveOperatorRequest).not.toHaveBeenCalled()
     expect(toast.warning).not.toHaveBeenCalled()
     expect(focusDesktopForApproval).toHaveBeenCalledTimes(1)
   })
@@ -245,7 +250,7 @@ describe("DesktopApprovalAttention", () => {
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled()
   })
 
-  it("allows closing a request while approval is still awaiting the runtime", async () => {
+  it("keeps approval open while the runtime decision is pending", async () => {
     let finish!: () => void
     vi.mocked(resolveOperatorRequest).mockImplementation(
       () =>
@@ -260,16 +265,13 @@ describe("DesktopApprovalAttention", () => {
     fireEvent.click(screen.getByRole("button", { name: "Approve" }))
     expect(screen.getByRole("button", { name: "Approving..." })).toBeDisabled()
 
-    fireEvent.click(screen.getByRole("button", { name: "Close" }))
-    await waitFor(() => expect(onOpenChange).toHaveBeenLastCalledWith(false))
-    expect(
-      screen.queryByText("Review configuration change")
-    ).not.toBeInTheDocument()
+    fireEvent.keyDown(document, { key: "Escape" })
+    expect(screen.getByText("Review configuration change")).toBeInTheDocument()
+    expect(onOpenChange).toHaveBeenLastCalledWith(true)
     await act(async () => finish())
-    expect(toast.success).not.toHaveBeenCalled()
-    expect(
-      screen.queryByText("Review configuration change")
-    ).not.toBeInTheDocument()
+    await waitFor(() => expect(onOpenChange).toHaveBeenLastCalledWith(false))
+    expect(toast.success).toHaveBeenCalledWith("Request approved")
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
   })
 
   it("recovers from a hung approval call with an actionable timeout", async () => {
@@ -295,14 +297,14 @@ describe("DesktopApprovalAttention", () => {
         "Approval response timed out"
       )
       expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled()
-      expect(screen.getByRole("button", { name: "Close" })).toBeEnabled()
+      expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument()
       unmount()
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it("lets the user close an expired request even when approval is unresolved", async () => {
+  it("keeps expired requests visible until the runtime removes them", async () => {
     vi.useFakeTimers()
     try {
       vi.mocked(listOperatorRequests).mockResolvedValue([
@@ -321,7 +323,13 @@ describe("DesktopApprovalAttention", () => {
         await vi.advanceTimersByTimeAsync(2000)
       })
       expect(screen.getByRole("timer")).toHaveTextContent("Expired")
-      fireEvent.click(screen.getByRole("button", { name: "Close" }))
+      fireEvent.keyDown(document, { key: "Escape" })
+      expect(onOpenChange).toHaveBeenLastCalledWith(true)
+      expect(screen.getByRole("timer")).toHaveTextContent("Expired")
+      vi.mocked(listOperatorRequests).mockResolvedValue([])
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500)
+      })
       expect(onOpenChange).toHaveBeenLastCalledWith(false)
       expect(screen.queryByRole("timer")).not.toBeInTheDocument()
       unmount()

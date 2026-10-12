@@ -31,6 +31,7 @@ type Props = {
   wide?: boolean
   scrollbars?: "vertical" | "horizontal" | "both"
   showCloseButton?: boolean
+  dismissible?: boolean
 }
 
 export function ResponsiveDialog({
@@ -44,6 +45,7 @@ export function ResponsiveDialog({
   wide = false,
   scrollbars = "vertical",
   showCloseButton = true,
+  dismissible = true,
 }: Props) {
   const mobile = useIsMobile()
   if (mobile) {
@@ -54,7 +56,7 @@ export function ResponsiveDialog({
           ? "overflow-x-auto overflow-y-hidden"
           : "overflow-x-hidden overflow-y-auto"
     return (
-      <Drawer open={open} onOpenChange={onOpenChange}>
+      <Drawer open={open} onOpenChange={onOpenChange} dismissible={dismissible}>
         <DrawerContent
           className="min-h-0 min-w-0 overflow-hidden"
           style={{
@@ -98,6 +100,15 @@ export function ResponsiveDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={showCloseButton}
+        onPointerDownOutside={
+          dismissible ? undefined : (event) => event.preventDefault()
+        }
+        onInteractOutside={
+          dismissible ? undefined : (event) => event.preventDefault()
+        }
+        onEscapeKeyDown={
+          dismissible ? undefined : (event) => event.preventDefault()
+        }
         className={cn(
           "min-w-0 overflow-hidden sm:max-w-2xl",
           wide && "sm:max-w-4xl"
