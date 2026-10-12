@@ -13,9 +13,9 @@ import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
 import type { DesktopOperatorState } from "@/native/operator"
 import type { RuntimeTargetView } from "@/native/runtime"
 
-import { DesktopHomeDashboard } from "./home-dashboard"
-import { type HomeInsightReaders, useHomeInsights } from "./home-insights"
-import type { OperatorAgent } from "./operator/client"
+import type { OperatorAgent } from "../operator/client"
+import { DesktopHomeDashboard } from "./dashboard"
+import { type HomeInsightReaders, useHomeInsights } from "./insights"
 
 const target = {
   target_id: "target_1",

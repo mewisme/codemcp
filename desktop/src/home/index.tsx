@@ -7,9 +7,9 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
 
 import { StatusBadge } from "@/components/display/status-badge"
+import { Button } from "@/components/ui/button"
 import { StateCut } from "@/components/keyframery/state-cut"
 import {
   Card,
@@ -34,17 +34,17 @@ import {
 } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { RuntimeClient } from "@/lib/runtime-client"
-import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
+import type { StatusOverview } from "@/lib/runtime-domain"
 import type { RuntimeTargetView } from "@/native/runtime"
 
-import { DesktopHomeDashboard } from "./home-dashboard"
-import { useHomeInsights } from "./home-insights"
-import type { DesktopShellPhase } from "./runtime-shell"
+import type { DesktopShellPhase } from "../runtime-shell"
 import {
-  DesktopPageActionButton,
   DesktopPageActionTooltip,
   DesktopPageHeaderActions,
-} from "./shell/page-header-actions"
+} from "../shell/page-header-actions"
+import { DesktopHomeDashboard } from "./dashboard"
+import { useHomeInsights } from "./insights"
+import { useDesktopOverview } from "./overview"
 
 export function DesktopHomePage({
   runtimeClient,
@@ -71,7 +71,7 @@ export function DesktopHomePage({
     <>
       <DesktopPageHeaderActions>
         <DesktopPageActionTooltip label="Refresh overview">
-          <DesktopPageActionButton
+          <Button
             size="icon-sm"
             variant="outline"
             aria-label="Refresh overview"
@@ -89,7 +89,7 @@ export function DesktopHomePage({
                   : undefined
               }
             />
-          </DesktopPageActionButton>
+          </Button>
         </DesktopPageActionTooltip>
       </DesktopPageHeaderActions>
       <DesktopHomeDashboard
@@ -240,44 +240,4 @@ function ConnectionsSummary({
       </CardContent>
     </Card>
   )
-}
-
-function useDesktopOverview(
-  runtimeClient: RuntimeClient,
-  phase: DesktopShellPhase
-) {
-  const [status, setStatus] = useState<StatusOverview | null>(null)
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState("")
-
-  const refresh = useCallback(async () => {
-    if (phase !== "connected" && phase !== "degraded") {
-      setStatus(null)
-      setWorkspaces([])
-      return
-    }
-    setLoading(true)
-    setError("")
-    try {
-      const [nextStatus, nextWorkspaces] = await Promise.all([
-        runtimeClient.status(),
-        runtimeClient.workspaces(),
-      ])
-      setStatus(nextStatus)
-      setWorkspaces(nextWorkspaces)
-    } catch (value) {
-      setError(value instanceof Error ? value.message : String(value))
-    } finally {
-      setLoading(false)
-    }
-  }, [phase, runtimeClient])
-
-  useEffect(() => {
-    queueMicrotask(() => {
-      void refresh()
-    })
-  }, [refresh])
-
-  return { status, workspaces, loading, error, refresh }
 }

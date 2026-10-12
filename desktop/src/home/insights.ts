@@ -10,7 +10,7 @@ import {
   listOperatorAgents,
   listOperatorRequests,
   type OperatorAgent,
-} from "./operator/client"
+} from "../operator/client"
 
 export type HomeInsights = {
   agents: OperatorAgent[] | null
