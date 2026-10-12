@@ -43,7 +43,7 @@ Artifact ownership:
 
 - `build` / `build:desktop` → `desktop/dist/`, launcher-private Tauri web assets.
 - `build:mini-app` / `build:embedded` → `internal/telegram/mini-app-dist/`, Go-embedded Telegram Mini App assets. `build:embedded` is the Go/release frontend prerequisite and never builds Desktop or Admin Web.
-- `vite.config.ts` — native Desktop target rooted at `src/desktop/`.
+- `vite.config.ts` — native Desktop target rooted at `src/` (with the separate Telegram `mini-app/` entrypoint).
 - `vite.mini-app.config.ts` — Telegram Mini App target using `mini-app.html`.
 - `vite.shared.ts` — shared React/Tailwind/alias configuration.
 - `src/lib/api-types.ts` — transport-neutral frontend DTOs for Desktop and Mini App.

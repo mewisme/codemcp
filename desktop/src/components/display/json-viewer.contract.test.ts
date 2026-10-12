@@ -33,10 +33,10 @@ describe("Desktop JSON rendering contract", () => {
     expect(source).toContain('value="raw"')
     expect(source).not.toContain("showModes")
     for (const path of [
-      "desktop/operator/activity/event-detail.tsx",
-      "desktop/operator/approvals/index.tsx",
-      "desktop/operator/runtime.tsx",
-      "desktop/workspace-management/details.tsx",
+      "operator/activity/event-detail.tsx",
+      "operator/approvals/index.tsx",
+      "operator/runtime.tsx",
+      "workspace-management/details.tsx",
     ]) {
       const consumer = Object.entries(sourceFiles).find(([file]) =>
         file.endsWith(path)

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   DesktopRuntimeClient,
   type DesktopRuntimeInvoke,
-} from "@/desktop/runtime-client"
+} from "@/runtime-client"
 import type { SettingResult } from "@/lib/api-types"
 import type {
   RuntimeClient,

@@ -22,7 +22,6 @@ func TestEmbeddedFrontendBuildHasNoBrowserAdminEntrypoint(t *testing.T) {
 		"desktop/vite.admin-web.config.ts",
 		"desktop/src/App.tsx",
 		"desktop/src/router.tsx",
-		"desktop/src/main.tsx",
 		"desktop/src/lib/admin-http-client.ts",
 		"desktop/src/lib/admin-navigation.ts",
 		"desktop/src/lib/api.ts",
@@ -35,7 +34,8 @@ func TestEmbeddedFrontendBuildHasNoBrowserAdminEntrypoint(t *testing.T) {
 	}
 
 	for _, relative := range []string{
-		"desktop/src/desktop/index.html",
+		"desktop/src/index.html",
+		"desktop/src/main.tsx",
 		"desktop/mini-app.html",
 		"desktop/vite.config.ts",
 		"desktop/vite.mini-app.config.ts",
@@ -44,6 +44,32 @@ func TestEmbeddedFrontendBuildHasNoBrowserAdminEntrypoint(t *testing.T) {
 	} {
 		if _, err := os.Stat(filepath.Join(root, relative)); err != nil {
 			t.Errorf("surviving native/Mini App source %q is missing: %v", relative, err)
+		}
+	}
+
+	// The source-root entry now belongs to native Desktop, not retired Browser Admin.
+	// Keep checking its actual bootstrap identity rather than forbidding src/main.tsx.
+	for _, entry := range []struct {
+		path      string
+		required  []string
+		forbidden []string
+	}{
+		{"desktop/src/main.tsx", []string{"DesktopApp", "desktopRuntimeClient", "data-codemcp-desktop-root"}, []string{"AdminApp", "admin-http-client"}},
+		{"desktop/src/index.html", []string{"desktop-root", "/main.tsx"}, []string{"admin-root", "mini-app-root"}},
+	} {
+		source, err := os.ReadFile(filepath.Join(root, entry.path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fragment := range entry.required {
+			if !strings.Contains(string(source), fragment) {
+				t.Errorf("%s lost native Desktop bootstrap marker %q", entry.path, fragment)
+			}
+		}
+		for _, fragment := range entry.forbidden {
+			if strings.Contains(string(source), fragment) {
+				t.Errorf("%s contains retired frontend marker %q", entry.path, fragment)
+			}
 		}
 	}
 

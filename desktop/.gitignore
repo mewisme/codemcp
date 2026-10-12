@@ -25,4 +25,4 @@ src-tauri/gen
 *.sln
 *.sw?
 
-!/src/desktop/operator/logs
+!/src/operator/logs

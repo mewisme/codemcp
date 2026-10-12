@@ -4,8 +4,8 @@ import { sharedViteConfig } from "./vite.shared.ts"
 
 export default defineConfig(
   mergeConfig(sharedViteConfig("node_modules/.vite-desktop"), {
-    root: path.resolve(import.meta.dirname, "src/desktop"),
-    // Vite's root is src/desktop, but wallpapers live in desktop/public.
+    root: path.resolve(import.meta.dirname, "src"),
+    // Desktop serves from src/, while wallpapers remain in desktop/public.
     // Without an explicit publicDir, /backgrounds/*.webp returns 404.
     publicDir: path.resolve(import.meta.dirname, "public"),
     server: {
@@ -20,10 +20,10 @@ export default defineConfig(
       emptyOutDir: true,
       rollupOptions: {
         input: {
-          main: path.resolve(import.meta.dirname, "src/desktop/index.html"),
+          main: path.resolve(import.meta.dirname, "src/index.html"),
           surfaceProbe: path.resolve(
             import.meta.dirname,
-            "src/desktop/surface-probe.html"
+            "src/surface-probe.html"
           ),
         },
       },
