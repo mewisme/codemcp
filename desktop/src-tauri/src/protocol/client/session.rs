@@ -1,5 +1,5 @@
 //! Single bound session: handshake, stream attachment and bounded request state.
-//! Control/stream workers remain owned by the parent until their separate extraction.
+//! Native callback, control and stream workers are launched from this one session.
 use super::*;
 
 pub(super) struct Session {
@@ -256,20 +256,6 @@ impl Session {
             .send(WireFrame::unauthenticated(envelope))
             .await
             .map_err(|_| ClientError::Disconnected)
-    }
-
-    pub(super) async fn resubscribe(
-        &self,
-        desired: &Arc<Mutex<HashMap<String, DesiredSubscription>>>,
-    ) -> Result<(), ClientError> {
-        let values = desired.lock().await.values().cloned().collect::<Vec<_>>();
-        if values.len() > MAX_SUBSCRIPTIONS {
-            return Err(ClientError::Capacity);
-        }
-        for subscription in values {
-            self.subscribe(&subscription).await?;
-        }
-        Ok(())
     }
 
     pub(super) async fn wait_failure(&self) -> Option<ChannelFailure> {

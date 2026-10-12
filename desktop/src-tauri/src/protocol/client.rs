@@ -1,22 +1,36 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 mod bootstrap;
+mod callbacks;
+mod control;
+mod heartbeat;
+mod reconnect;
 mod session;
 mod snapshot;
+mod stream;
 mod subscriptions;
+mod writer;
 
 use bootstrap::bounded_bootstrap;
 #[cfg(test)]
 use bootstrap::bounded_bootstrap_with_timeout;
 pub use bootstrap::{BootstrapProvider, BootstrapSpec};
+use callbacks::dispatch_callback;
+pub use callbacks::{CallbackHandler, RejectingCallbackHandler};
+use control::{spawn_control_channel, ControlChannelState};
+use heartbeat::spawn_heartbeat;
+#[cfg(test)]
+use reconnect::reconnect_delay;
 use session::Session;
 use snapshot::reason_for_error;
 pub use snapshot::{
     ConnectionObserver, ConnectionPhase, ConnectionReason, ConnectionSnapshot,
     ConnectionStateStore, NoopConnectionObserver,
 };
+use stream::spawn_stream_channel;
 use subscriptions::{resume_cursor_after_batch, DesiredSubscription};
 pub use subscriptions::{EventBatchPayload, GapPayload, StreamMessage, SubscribePayload};
+use writer::{spawn_writer, ChannelFailure};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -38,353 +52,6 @@ use super::{
     },
     transport::{BoxedDesktopStream, EndpointAddress},
 };
-
-#[async_trait]
-pub trait CallbackHandler: Send + Sync {
-    async fn handle(
-        &self,
-        name: &str,
-        payload: Option<Value>,
-    ) -> Result<Option<Value>, ProtocolError>;
-}
-
-#[derive(Debug, Default)]
-pub struct RejectingCallbackHandler;
-
-#[async_trait]
-impl CallbackHandler for RejectingCallbackHandler {
-    async fn handle(
-        &self,
-        _name: &str,
-        _payload: Option<Value>,
-    ) -> Result<Option<Value>, ProtocolError> {
-        Err(ProtocolError {
-            code: ErrorCode::Unsupported,
-            message: "desktop native callback is unsupported".to_owned(),
-            retryable: false,
-            stale: false,
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ChannelFailure {
-    Control,
-    Stream,
-}
-
-struct ControlChannelState {
-    binding: SessionBinding,
-    control_tx: mpsc::Sender<WireFrame>,
-    pending: Arc<Mutex<HashMap<String, oneshot::Sender<Envelope>>>>,
-    callbacks: Arc<dyn CallbackHandler>,
-    failure_tx: mpsc::Sender<ChannelFailure>,
-    shutdown_rx: watch::Receiver<bool>,
-}
-
-fn spawn_control_channel(
-    stream: BoxedDesktopStream,
-    outgoing: mpsc::Receiver<WireFrame>,
-    state: ControlChannelState,
-) {
-    let (reader, writer) = tokio::io::split(stream);
-
-    spawn_writer(
-        writer,
-        outgoing,
-        ChannelFailure::Control,
-        state.failure_tx.clone(),
-        state.shutdown_rx.clone(),
-    );
-
-    tokio::spawn(async move {
-        let mut reader = reader;
-        let mut shutdown_rx = state.shutdown_rx;
-        let callback_limit = Arc::new(Semaphore::new(MAX_CALLBACKS));
-
-        loop {
-            tokio::select! {
-                changed = shutdown_rx.changed() => {
-                    if changed.is_err() || *shutdown_rx.borrow() {
-                        return;
-                    }
-                }
-                incoming = timeout(HEARTBEAT_TIMEOUT, read_wire_frame(&mut reader)) => {
-                    let frame = match incoming {
-                        Ok(Ok(frame)) => frame,
-                        _ => {
-                            let _ = state.failure_tx.try_send(ChannelFailure::Control);
-                            return;
-                        }
-                    };
-                    if !frame.auth().is_empty()
-                        || frame.envelope.channel != ChannelRole::Control
-                        || frame.envelope.validate_binding(&state.binding).is_err()
-                    {
-                        let _ = state.failure_tx.try_send(ChannelFailure::Control);
-                        return;
-                    }
-
-                    match frame.envelope.kind {
-                        MessageKind::Heartbeat => {}
-                        MessageKind::Response => {
-                            if let Some(sender) = state.pending.lock().await.remove(&frame.envelope.request_id) {
-                                let _ = sender.send(frame.envelope);
-                            }
-                        }
-                        MessageKind::CallbackRequest => {
-                            let permit = match callback_limit.clone().try_acquire_owned() {
-                                Ok(permit) => permit,
-                                Err(_) => {
-                                    let response = callback_error_response(
-                                        &state.binding,
-                                        &frame.envelope,
-                                        ProtocolError {
-                                            code: ErrorCode::Unavailable,
-                                            message: "desktop callback capacity reached".to_owned(),
-                                            retryable: true,
-                                            stale: false,
-                                        },
-                                    );
-                                    let _ = state.control_tx.try_send(WireFrame::unauthenticated(response));
-                                    continue;
-                                }
-                            };
-                            let callback = state.callbacks.clone();
-                            let tx = state.control_tx.clone();
-                            let request = frame.envelope;
-                            let callback_binding = state.binding.clone();
-                            tokio::spawn(async move {
-                                let _permit = permit;
-                                let payload = request
-                                    .payload
-                                    .as_ref()
-                                    .and_then(|raw| serde_json::from_str(raw.get()).ok());
-                                let result = callback.handle(&request.name, payload).await;
-                                let response = match result {
-                                    Ok(payload) => {
-                                        let mut response = Envelope::with_binding(
-                                            MessageKind::CallbackResponse,
-                                            ChannelRole::Control,
-                                            &callback_binding,
-                                        );
-                                        response.request_id.clone_from(&request.request_id);
-                                        if let Some(payload) = payload {
-                                            if let Err(error) = response.set_payload(&payload) {
-                                                response.error = Some(ProtocolError {
-                                                    code: ErrorCode::TooLarge,
-                                                    message: error.to_string(),
-                                                    retryable: false,
-                                                    stale: false,
-                                                });
-                                            }
-                                        }
-                                        response
-                                    }
-                                    Err(error) => callback_error_response(
-                                        &callback_binding,
-                                        &request,
-                                        error,
-                                    ),
-                                };
-                                let _ = tx.send(WireFrame::unauthenticated(response)).await;
-                            });
-                        }
-                        MessageKind::Cancel => {
-                            if let Some(sender) = state.pending.lock().await.remove(&frame.envelope.request_id) {
-                                drop(sender);
-                            }
-                        }
-                        MessageKind::Close => {
-                            let _ = state.failure_tx.try_send(ChannelFailure::Control);
-                            return;
-                        }
-                        _ => {
-                            let _ = state.failure_tx.try_send(ChannelFailure::Control);
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-    });
-}
-
-fn callback_error_response(
-    binding: &SessionBinding,
-    request: &Envelope,
-    error: ProtocolError,
-) -> Envelope {
-    let mut response =
-        Envelope::with_binding(MessageKind::CallbackResponse, ChannelRole::Control, binding);
-    response.request_id.clone_from(&request.request_id);
-    response.error = Some(error);
-    response
-}
-
-fn spawn_stream_channel(
-    stream: BoxedDesktopStream,
-    binding: SessionBinding,
-    outgoing: mpsc::Receiver<WireFrame>,
-    events: broadcast::Sender<StreamMessage>,
-    desired: Arc<Mutex<HashMap<String, DesiredSubscription>>>,
-    failure_tx: mpsc::Sender<ChannelFailure>,
-    shutdown_rx: watch::Receiver<bool>,
-) {
-    let (reader, writer) = tokio::io::split(stream);
-
-    spawn_writer(
-        writer,
-        outgoing,
-        ChannelFailure::Stream,
-        failure_tx.clone(),
-        shutdown_rx.clone(),
-    );
-
-    tokio::spawn(async move {
-        let mut reader = reader;
-        let mut shutdown_rx = shutdown_rx;
-
-        loop {
-            tokio::select! {
-                changed = shutdown_rx.changed() => {
-                    if changed.is_err() || *shutdown_rx.borrow() {
-                        return;
-                    }
-                }
-                incoming = timeout(HEARTBEAT_TIMEOUT, read_wire_frame(&mut reader)) => {
-                    let frame = match incoming {
-                        Ok(Ok(frame)) => frame,
-                        _ => {
-                            let _ = failure_tx.try_send(ChannelFailure::Stream);
-                            return;
-                        }
-                    };
-                    if !frame.auth().is_empty()
-                        || frame.envelope.channel != ChannelRole::Stream
-                        || frame.envelope.validate_binding(&binding).is_err()
-                    {
-                        let _ = failure_tx.try_send(ChannelFailure::Stream);
-                        return;
-                    }
-
-                    match frame.envelope.kind {
-                        MessageKind::Heartbeat => {}
-                        MessageKind::EventBatch => {
-                            let payload: EventBatchPayload = match frame.envelope.payload_as() {
-                                Ok(payload) => payload,
-                                Err(_) => {
-                                    let _ = failure_tx.try_send(ChannelFailure::Stream);
-                                    return;
-                                }
-                            };
-                            if let Some(subscription) =
-                                desired.lock().await.get_mut(&frame.envelope.subscription_id)
-                            {
-                                subscription.payload.cursor =
-                                    resume_cursor_after_batch(subscription.payload.cursor, &payload);
-                            }
-                            let _ = events.send(StreamMessage::Batch {
-                                subscription_id: frame.envelope.subscription_id,
-                                name: frame.envelope.name,
-                                payload,
-                            });
-                        }
-                        MessageKind::Gap => {
-                            let payload = if let Some(raw) = &frame.envelope.payload {
-                                match serde_json::from_str(raw.get()) {
-                                    Ok(payload) => payload,
-                                    Err(_) => {
-                                        let _ = failure_tx.try_send(ChannelFailure::Stream);
-                                        return;
-                                    }
-                                }
-                            } else {
-                                GapPayload {
-                                    reason: "protocol_error".to_owned(),
-                                    requested_sequence: 0,
-                                    dropped_sequence: 0,
-                                    oldest_available_sequence: 0,
-                                    latest_sequence: 0,
-                                    resync_required: true,
-                                }
-                            };
-                            let _ = events.send(StreamMessage::Gap {
-                                subscription_id: frame.envelope.subscription_id,
-                                name: frame.envelope.name,
-                                payload,
-                                error: frame.envelope.error,
-                            });
-                        }
-                        _ => {
-                            let _ = failure_tx.try_send(ChannelFailure::Stream);
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-    });
-}
-
-fn spawn_writer<W>(
-    mut writer: W,
-    mut outgoing: mpsc::Receiver<WireFrame>,
-    failure: ChannelFailure,
-    failure_tx: mpsc::Sender<ChannelFailure>,
-    mut shutdown_rx: watch::Receiver<bool>,
-) where
-    W: AsyncWrite + Unpin + Send + 'static,
-{
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                changed = shutdown_rx.changed() => {
-                    if changed.is_err() || *shutdown_rx.borrow() {
-                        return;
-                    }
-                }
-                frame = outgoing.recv() => {
-                    let Some(frame) = frame else {
-                        return;
-                    };
-                    match timeout(WRITE_TIMEOUT, write_wire_frame(&mut writer, &frame)).await {
-                        Ok(Ok(())) => {}
-                        _ => {
-                            let _ = failure_tx.try_send(failure);
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-    });
-}
-
-fn spawn_heartbeat(
-    binding: SessionBinding,
-    channel: ChannelRole,
-    sender: mpsc::Sender<WireFrame>,
-    mut shutdown_rx: watch::Receiver<bool>,
-) {
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                changed = shutdown_rx.changed() => {
-                    if changed.is_err() || *shutdown_rx.borrow() {
-                        return;
-                    }
-                }
-                _ = sleep(HEARTBEAT_INTERVAL) => {
-                    let envelope = Envelope::with_binding(MessageKind::Heartbeat, channel, &binding);
-                    if sender.send(WireFrame::unauthenticated(envelope)).await.is_err() {
-                        return;
-                    }
-                }
-            }
-        }
-    });
-}
 
 pub struct DesktopProtocolClient {
     provider: Arc<dyn BootstrapProvider>,
@@ -534,152 +201,6 @@ impl DesktopProtocolClient {
         }
         Ok(())
     }
-
-    pub async fn run(self: Arc<Self>) {
-        let mut shutdown_rx = self.shutdown_tx.subscribe();
-        let mut attempt = 0_u32;
-        let mut replacements = 0_u64;
-        let mut previous_binding: Option<SessionBinding> = None;
-
-        loop {
-            if *shutdown_rx.borrow() {
-                self.observer.update(ConnectionSnapshot {
-                    phase: ConnectionPhase::Closed,
-                    ..ConnectionSnapshot::default()
-                });
-                return;
-            }
-
-            let phase = if attempt == 0 && previous_binding.is_none() {
-                ConnectionPhase::Connecting
-            } else {
-                ConnectionPhase::Reconnecting
-            };
-            self.observer.update(ConnectionSnapshot {
-                phase,
-                reconnect_attempt: attempt,
-                runtime_replacements: replacements,
-                ..ConnectionSnapshot::default()
-            });
-
-            let bootstrap = tokio::select! {
-                changed = shutdown_rx.changed() => {
-                    if changed.is_err() || *shutdown_rx.borrow() {
-                        continue;
-                    }
-                    continue;
-                }
-                result = bounded_bootstrap(self.provider.as_ref()) => result,
-            };
-
-            let session = match bootstrap {
-                Ok(spec) => {
-                    Session::connect(
-                        spec,
-                        self.callbacks.clone(),
-                        self.events.clone(),
-                        self.desired.clone(),
-                    )
-                    .await
-                }
-                Err(error) => Err(error),
-            };
-
-            match session {
-                Ok(session) => {
-                    if let Some(previous) = &previous_binding {
-                        if previous.runtime_id != session.binding.runtime_id
-                            || previous.run_id != session.binding.run_id
-                            || previous.target_id != session.binding.target_id
-                        {
-                            replacements += 1;
-                        }
-                    }
-                    previous_binding = Some(session.binding.clone());
-
-                    if let Err(error) = session.resubscribe(&self.desired).await {
-                        session.close().await;
-                        self.observer.update(ConnectionSnapshot {
-                            phase: ConnectionPhase::Degraded,
-                            reconnect_attempt: attempt,
-                            runtime_replacements: replacements,
-                            reason: Some(reason_for_error(&error)),
-                            ..ConnectionSnapshot::default()
-                        });
-                    } else {
-                        *self.current.write().await = Some(session.clone());
-                        attempt = 0;
-                        self.observer.update(ConnectionSnapshot::from_binding(
-                            ConnectionPhase::Connected,
-                            &session.binding,
-                            attempt,
-                            replacements,
-                        ));
-
-                        let failure = tokio::select! {
-                            changed = shutdown_rx.changed() => {
-                                if changed.is_err() || *shutdown_rx.borrow() {
-                                    session.close().await;
-                                    *self.current.write().await = None;
-                                    continue;
-                                }
-                                None
-                            }
-                            failure = session.wait_failure() => failure,
-                        };
-
-                        *self.current.write().await = None;
-                        session.close().await;
-                        if failure.is_some() {
-                            self.observer.update(ConnectionSnapshot {
-                                phase: ConnectionPhase::Reconnecting,
-                                reconnect_attempt: 1,
-                                runtime_replacements: replacements,
-                                reason: Some(ConnectionReason::TransportLost),
-                                ..ConnectionSnapshot::default()
-                            });
-                        }
-                    }
-                }
-                Err(error) => {
-                    self.observer.update(ConnectionSnapshot {
-                        phase: ConnectionPhase::Reconnecting,
-                        reconnect_attempt: attempt.saturating_add(1),
-                        runtime_replacements: replacements,
-                        reason: Some(reason_for_error(&error)),
-                        ..ConnectionSnapshot::default()
-                    });
-                }
-            }
-
-            attempt = attempt.saturating_add(1);
-            let delay = reconnect_delay(attempt);
-            tokio::select! {
-                _ = sleep(delay) => {}
-                changed = shutdown_rx.changed() => {
-                    if changed.is_err() || *shutdown_rx.borrow() {
-                        continue;
-                    }
-                }
-            }
-        }
-    }
-
-    pub async fn close(&self) {
-        let _ = self.shutdown_tx.send(true);
-        if let Some(session) = self.current.write().await.take() {
-            session.close().await;
-        }
-        self.observer.update(ConnectionSnapshot {
-            phase: ConnectionPhase::Closed,
-            ..ConnectionSnapshot::default()
-        });
-    }
-}
-
-fn reconnect_delay(attempt: u32) -> Duration {
-    let exponent = attempt.saturating_sub(1).min(5);
-    Duration::from_millis((250_u64 << exponent).min(5_000))
 }
 
 #[cfg(test)]
@@ -796,6 +317,48 @@ mod tests {
         fn update(&self, snapshot: ConnectionSnapshot) {
             self.snapshots.lock().unwrap().push(snapshot);
         }
+    }
+
+    #[tokio::test]
+    async fn closing_during_stalled_bootstrap_cancels_the_only_reconnect_loop() {
+        let observer = Arc::new(RecordingObserver::default());
+        let client = DesktopProtocolClient::new(
+            Arc::new(StalledBootstrap),
+            Arc::new(RejectingCallbackHandler),
+            observer.clone(),
+        );
+        let running = tokio::spawn(client.clone().run());
+        timeout(Duration::from_secs(1), async {
+            loop {
+                if observer
+                    .snapshots
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|state| state.phase == ConnectionPhase::Connecting)
+                {
+                    break;
+                }
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        timeout(Duration::from_secs(1), client.close())
+            .await
+            .expect("shutdown must not wait on a stalled provider");
+        timeout(Duration::from_secs(1), running)
+            .await
+            .expect("reconnect loop must stop when shutdown is signaled")
+            .unwrap();
+
+        assert!(client.current.read().await.is_none());
+        let snapshots = observer.snapshots.lock().unwrap();
+        assert_eq!(snapshots.last().unwrap().phase, ConnectionPhase::Closed);
+        assert!(!snapshots
+            .iter()
+            .any(|state| state.phase == ConnectionPhase::Connected));
     }
 
     fn binding(runtime: &str, run: &str, session: &str) -> SessionBinding {

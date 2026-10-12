@@ -83,6 +83,22 @@ pub(super) struct DesiredSubscription {
     pub(super) payload: SubscribePayload,
 }
 
+impl Session {
+    pub(super) async fn resubscribe(
+        &self,
+        desired: &Arc<Mutex<HashMap<String, DesiredSubscription>>>,
+    ) -> Result<(), ClientError> {
+        let values = desired.lock().await.values().cloned().collect::<Vec<_>>();
+        if values.len() > MAX_SUBSCRIPTIONS {
+            return Err(ClientError::Capacity);
+        }
+        for subscription in values {
+            self.subscribe(&subscription).await?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
