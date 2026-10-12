@@ -540,8 +540,8 @@ export function DesktopWorkspaceManagement({
                                     <StatusBadge
                                       tone={
                                         workspace.available === false
-                                          ? "destructive"
-                                          : "outline"
+                                          ? "error"
+                                          : "success"
                                       }
                                     >
                                       {workspace.available === false
