@@ -134,7 +134,16 @@ function DesktopControlCenterShell({
   const { preferences } = useDesktopPresentation()
 
   const runtime = useDesktopRuntimeShell(setupClient)
-  const operatorTarget = runtime.session?.targetId ?? ""
+  const sessionTargetId = runtime.session?.targetId ?? ""
+  const sessionGeneration = runtime.session?.generation
+  const sessionRunId = runtime.session?.runId
+  const session = useMemo(
+    () => sessionTargetId && sessionGeneration !== undefined && sessionRunId
+      ? { targetId: sessionTargetId, generation: sessionGeneration, runId: sessionRunId }
+      : null,
+    [sessionTargetId, sessionGeneration, sessionRunId]
+  )
+  const operatorTarget = session?.targetId ?? ""
   const { selectTarget, targets, snapshot } = runtime
   const activeTargetId = snapshot?.active_target_id
   const operatorConnection = runtime.snapshot?.connection ?? {
@@ -150,14 +159,14 @@ function DesktopControlCenterShell({
   const boundRuntimeClient = useMemo(
     () =>
       runtimeClient instanceof DesktopRuntimeClient
-        ? runtimeClient.withBinding(runtime.session ?? unavailableRuntimeSession)
+        ? runtimeClient.withBinding(session ?? unavailableRuntimeSession)
         : runtimeClient,
-    [runtimeClient, runtime.session]
+    [runtimeClient, session]
   )
   const boundSetupClient = useMemo(
     () =>
-      setupClient.withRuntimeSession?.(runtime.session ?? unavailableRuntimeSession) ?? setupClient,
-    [setupClient, runtime.session]
+      setupClient.withRuntimeSession?.(session ?? unavailableRuntimeSession) ?? setupClient,
+    [setupClient, session]
   )
 
   useEffect(() => {
@@ -332,7 +341,7 @@ function DesktopControlCenterShell({
                 updateLayout={updateLayout}
                 runtime={runtime}
                 boundRuntimeClient={boundRuntimeClient}
-                session={runtime.session}
+                session={session}
                 operatorConnection={operatorConnection}
                 webviewObscured={webviewObscured}
                 overlayReady={overlayReady}
@@ -340,7 +349,8 @@ function DesktopControlCenterShell({
                 settingsPage={
                   <DesktopSettingsPage
                     setupClient={boundSetupClient}
-                    sessionReady={runtime.session !== null}
+                    session={session}
+                    onSelectRuntimeTarget={selectTarget}
                     section={settingsSection}
                     onSectionChange={setSettingsSection}
                     developerModeEnabled={developerModeEnabled}
@@ -365,8 +375,8 @@ function DesktopControlCenterShell({
         <DesktopApprovalAttention
           connected={runtime.phase === "connected"}
           targetId={operatorTarget}
-          generation={runtime.session?.generation}
-          runId={runtime.session?.runId}
+          generation={session?.generation}
+          runId={session?.runId}
           onOpenChange={setApprovalOpen}
           presentationReady={overlayReady}
           onReview={reviewApproval}
@@ -387,7 +397,8 @@ function DesktopControlCenterShell({
 
 function DesktopSettingsPage({
   setupClient,
-  sessionReady,
+  session,
+  onSelectRuntimeTarget,
   section,
   onSectionChange,
   developerModeEnabled,
@@ -395,7 +406,8 @@ function DesktopSettingsPage({
   onDeveloperModeDisable,
 }: {
   setupClient: DesktopSetupClient
-  sessionReady: boolean
+  session: DesktopRuntimeBinding | null
+  onSelectRuntimeTarget: (targetId: string) => Promise<boolean>
   section: SettingsSection
   onSectionChange: (section: SettingsSection) => void
   developerModeEnabled: boolean
@@ -468,8 +480,13 @@ function DesktopSettingsPage({
         value="setup"
         className="data-[state=inactive]:hidden"
       >
-        {sessionReady ? (
-          <DesktopSetupDashboard client={setupClient} />
+        {session ? (
+          <DesktopSetupDashboard
+            key={`${session.targetId}:${session.generation}:${session.runId}`}
+            client={setupClient}
+            session={session}
+            onSelectRuntimeTarget={onSelectRuntimeTarget}
+          />
         ) : (
           <div role="status" className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
             Runtime session is not ready. Configuration becomes available after the active runtime reconnects.

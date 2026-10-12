@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import type { SettingResult } from "@/lib/api-types"
 
 import type { RuntimeTargetView } from "@/native/runtime"
+import type { DesktopRuntimeBinding } from "../runtime-client"
 import type { DesktopSetupClient } from "./client"
 import {
   canReviewRuntimeSetup,
@@ -27,10 +28,30 @@ type PendingSetting = {
   action: "set" | "unset" | "rotate" | "verify"
 }
 
+type SetupSessionOptions = {
+  session?: DesktopRuntimeBinding
+  selectActiveTarget?: (targetId: string) => Promise<boolean>
+}
+
+function sessionKey(session: DesktopRuntimeBinding | undefined, targetId: string) {
+  return session
+    ? `${session.targetId}:${session.generation ?? ""}:${session.runId ?? ""}`
+    : `setup:${targetId}`
+}
+
 export function useDesktopSetupController(
   client: DesktopSetupClient,
-  deferred = false
+  deferred = false,
+  { session, selectActiveTarget }: SetupSessionOptions = {}
 ) {
+  const sessionTargetId = session?.targetId
+  const sessionGeneration = session?.generation
+  const sessionRunId = session?.runId
+  const sessionIdentity = sessionKey(session, sessionTargetId ?? "")
+  const settingsEpoch = useRef(0)
+  const inventoryEpoch = useRef(0)
+  const targetsEpoch = useRef(0)
+  const catalogAttempts = useRef(new Set<string>())
   const [onboarding, setOnboarding] = useState<LauncherOnboardingState>(
     defaultOnboardingState
   )
@@ -51,6 +72,30 @@ export function useDesktopSetupController(
   const [busy, setBusy] = useState("")
   const [error, setError] = useState("")
 
+  useEffect(() => () => {
+    settingsEpoch.current += 1
+    inventoryEpoch.current += 1
+    targetsEpoch.current += 1
+  }, [])
+
+  useEffect(() => {
+    if (deferred) return
+    settingsEpoch.current += 1
+    inventoryEpoch.current += 1
+    catalogAttempts.current.clear()
+    let cancelled = false
+    queueMicrotask(() => {
+      if (cancelled) return
+      setSettings([])
+      setSettingsTargetId("")
+      setSettingsError("")
+      setSettingsLoading(false)
+      setSettingBusy("")
+      setPendingSettings({})
+    })
+    return () => { cancelled = true }
+  }, [deferred, sessionIdentity])
+
   const persist = useCallback(
     async (next: LauncherOnboardingState) => {
       const saved = await client.saveOnboarding(next)
@@ -62,19 +107,22 @@ export function useDesktopSetupController(
 
   const inspect = useCallback(
     async (targetId: string) => {
+      const epoch = ++inventoryEpoch.current
       if (!targetId) {
         setInventory(null)
         return null
       }
       const next = await client.inspect(targetId)
-      setInventory(next)
+      if (inventoryEpoch.current === epoch) setInventory(next)
       return next
     },
     [client]
   )
 
   const refresh = useCallback(async () => {
+    const epoch = ++targetsEpoch.current
     const snapshot = await client.targets()
+    if (epoch !== targetsEpoch.current) return snapshot
     setTargets(snapshot.targets)
     setDiscoveryIssues(snapshot.issues.map((item) => item.code))
     const targetId = onboarding.selected_target_id
@@ -87,14 +135,22 @@ export function useDesktopSetupController(
   }, [client, inspect, onboarding.selected_target_id])
 
   const loadSettings = useCallback(
-    async (targetId = onboarding.selected_target_id ?? "") => {
+    async (targetId = onboarding.selected_target_id ?? "", retry = false) => {
+      const epoch = ++settingsEpoch.current
+      const key = sessionTargetId ? sessionIdentity : `setup:${targetId}`
+      if (!retry && catalogAttempts.current.has(key)) return false
+      catalogAttempts.current.add(key)
+      const isCurrent = () => settingsEpoch.current === epoch
       if (!targetId) {
-        setSettings([])
-        setSettingsTargetId("")
+        if (isCurrent()) {
+          setSettings([])
+          setSettingsTargetId("")
+        }
         return false
       }
       if (deferred && inventory?.target_id === targetId && inventory.settings) {
         const unsupported = unsupportedConfigSections(inventory.settings)
+        if (!isCurrent()) return false
         setSettings(inventory.settings)
         setSettingsTargetId(targetId)
         const catalogError = unsupported.length
@@ -108,6 +164,7 @@ export function useDesktopSetupController(
       }
       const core = setupStep(inventory, "core.runtime")
       if (deferred || !core?.ready) {
+        if (!isCurrent()) return false
         setSettings([])
         setSettingsTargetId("")
         if (deferred)
@@ -116,20 +173,19 @@ export function useDesktopSetupController(
           )
         return false
       }
+      if (sessionTargetId !== undefined && (sessionTargetId !== targetId || !sessionRunId || sessionGeneration === undefined)) {
+        if (isCurrent()) {
+          setSettings([])
+          setSettingsTargetId("")
+          setSettingsError("Select the active runtime before loading its configuration.")
+        }
+        return false
+      }
       setSettingsLoading(true)
       setSettingsError("")
       try {
-        let currentTargets = targets
-        const active = currentTargets.find(
-          (target) => target.target_id === targetId && target.active
-        )
-        if (!active) {
-          await client.activateTarget(targetId)
-          const snapshot = await client.targets()
-          currentTargets = snapshot.targets
-          setTargets(currentTargets)
-        }
         const next = await client.settings()
+        if (!isCurrent()) return false
         setSettings(next)
         setSettingsTargetId(targetId)
         const unsupported = unsupportedConfigSections(next)
@@ -142,33 +198,33 @@ export function useDesktopSetupController(
         }
         return true
       } catch (value) {
+        if (!isCurrent()) return false
         setSettings([])
-        setSettingsTargetId("")
+        setSettingsTargetId(targetId)
         setSettingsError(errorText(value))
         return false
       } finally {
-        setSettingsLoading(false)
+        if (isCurrent()) setSettingsLoading(false)
       }
     },
-    [client, deferred, inventory, onboarding.selected_target_id, targets]
+    [client, deferred, inventory, onboarding.selected_target_id, sessionTargetId, sessionRunId, sessionGeneration, sessionIdentity]
   )
 
   useEffect(() => {
     let active = true
+    const epoch = ++targetsEpoch.current
     void (async () => {
       try {
         const [saved, snapshot] = await Promise.all([
           client.readOnboarding(),
           client.targets(),
         ])
-        if (!active) return
+        if (!active || epoch !== targetsEpoch.current) return
         setTargets(snapshot.targets)
         setDiscoveryIssues(snapshot.issues.map((item) => item.code))
-        const targetId = chooseInitialTarget(
-          saved,
-          snapshot.targets,
-          snapshot.active_target_id
-        )
+        const targetId = !deferred && sessionTargetId
+          ? sessionTargetId
+          : chooseInitialTarget(saved, snapshot.targets, snapshot.active_target_id)
         let nextState = saved
         if (targetId !== saved.selected_target_id) {
           nextState = await client.saveOnboarding({
@@ -176,11 +232,10 @@ export function useDesktopSetupController(
             selected_target_id: targetId || undefined,
           })
         }
-        if (!active) return
+        if (!active || epoch !== targetsEpoch.current) return
         setOnboarding(nextState)
         if (targetId) {
-          const nextInventory = await client.inspect(targetId)
-          if (active) setInventory(nextInventory)
+          await inspect(targetId)
         }
       } catch (value) {
         if (active) setError(errorText(value))
@@ -190,8 +245,10 @@ export function useDesktopSetupController(
     })()
     return () => {
       active = false
+      targetsEpoch.current += 1
+      inventoryEpoch.current += 1
     }
-  }, [client])
+  }, [client, deferred, sessionTargetId, inspect])
 
   useEffect(() => {
     const targetId = onboarding.selected_target_id
@@ -202,9 +259,12 @@ export function useDesktopSetupController(
       isConfigReviewStep(onboarding.last_step)
     if (
       !targetId ||
+      inventory?.target_id !== targetId ||
       (!deferred && !core?.ready) ||
       !needsCatalog ||
       settingsLoading ||
+      Boolean(settingBusy) ||
+      catalogAttempts.current.has(sessionTargetId ? sessionIdentity : `setup:${targetId}`) ||
       settingsTargetId === targetId
     ) {
       return
@@ -220,16 +280,39 @@ export function useDesktopSetupController(
     onboarding.last_step,
     onboarding.selected_target_id,
     settingsLoading,
+    settingBusy,
     settingsTargetId,
+    sessionIdentity,
+    sessionTargetId,
   ])
 
   const selectTarget = useCallback(
     async (targetId: string) => {
+      if (busy || !targetId || targetId === onboarding.selected_target_id) return
+      if (!deferred && selectActiveTarget) {
+        setBusy("target")
+        setError("")
+        try {
+          if (!(await selectActiveTarget(targetId))) {
+            setError("Unable to activate the selected runtime target.")
+          }
+        } catch (value) {
+          setError(errorText(value))
+        } finally {
+          setBusy("")
+        }
+        return
+      }
+      settingsEpoch.current++
+      inventoryEpoch.current++
+      targetsEpoch.current++
+      catalogAttempts.current.clear()
       setBusy("target")
       setError("")
       setProgress([])
       setSettings([])
       setSettingsTargetId("")
+      setSettingsLoading(false)
       setSettingsError("")
       setPendingSettings({})
       setQueuedSteps([])
@@ -247,7 +330,7 @@ export function useDesktopSetupController(
         setBusy("")
       }
     },
-    [inspect, onboarding, persist]
+    [busy, deferred, inspect, onboarding, persist, selectActiveTarget]
   )
 
   const executeStep = useCallback(
@@ -309,12 +392,19 @@ export function useDesktopSetupController(
       const targetId = onboarding.selected_target_id
       if (!targetId) return false
       if (deferred) {
+        if (busy || settingBusy) return false
         setPendingSettings((previous) => ({
           ...previous,
           [item.Spec.Key]: { item, value, action },
         }))
         return true
       }
+      if (
+        busy || settingBusy || settingsLoading || settingsError ||
+        settingsTargetId !== targetId ||
+        (sessionTargetId !== undefined && (sessionTargetId !== targetId || !sessionRunId || sessionGeneration === undefined))
+      ) return false
+      const epoch = ++settingsEpoch.current
       setSettingBusy(item.Spec.Key)
       setSettingsError("")
       try {
@@ -327,6 +417,7 @@ export function useDesktopSetupController(
             : undefined,
         })
         const next = await client.settings()
+        if (epoch !== settingsEpoch.current) return false
         setSettings(next)
         setSettingsTargetId(targetId)
         const unsupported = unsupportedConfigSections(next)
@@ -339,13 +430,13 @@ export function useDesktopSetupController(
         }
         return true
       } catch (value) {
-        setSettingsError(errorText(value))
+        if (epoch === settingsEpoch.current) setSettingsError(errorText(value))
         return false
       } finally {
-        setSettingBusy("")
+        if (epoch === settingsEpoch.current) setSettingBusy("")
       }
     },
-    [client, deferred, onboarding.selected_target_id]
+    [busy, client, deferred, onboarding.selected_target_id, sessionTargetId, sessionRunId, sessionGeneration, settingBusy, settingsError, settingsLoading, settingsTargetId]
   )
 
   const queueStep = useCallback((stepId: string, include: boolean) => {
@@ -603,7 +694,13 @@ export function useDesktopSetupController(
         return false
       }
       if (!attached) {
-        await client.activateTarget(targetId)
+        if (!deferred) {
+          if (!selectActiveTarget || !(await selectActiveTarget(targetId))) {
+            throw new Error("Selected runtime is not active")
+          }
+        } else {
+          await client.activateTarget(targetId)
+        }
       }
       const completedUiSteps = Array.from(
         new Set([...onboarding.completed_ui_steps, "finish" as const])
@@ -637,6 +734,7 @@ export function useDesktopSetupController(
     settingsTargetId,
     targets,
     queuedSteps,
+    selectActiveTarget,
   ])
 
   return {

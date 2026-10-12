@@ -23,6 +23,7 @@ import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 import type { DesktopSetupClient } from "./client"
+import type { DesktopRuntimeBinding } from "../runtime-client"
 import { ConfigScopeStep } from "./config-scope"
 import { useDesktopSetupController } from "./controller"
 import {
@@ -37,11 +38,18 @@ import { useStatusToast } from "../use-status-toast"
 export function DesktopSetupDashboard({
   client,
   compact = false,
+  session,
+  onSelectRuntimeTarget,
 }: {
   client: DesktopSetupClient
   compact?: boolean
+  session?: DesktopRuntimeBinding
+  onSelectRuntimeTarget?: (targetId: string) => Promise<boolean>
 }) {
-  const setup = useDesktopSetupController(client)
+  const setup = useDesktopSetupController(client, false, {
+    session,
+    selectActiveTarget: onSelectRuntimeTarget,
+  })
   useSetupErrorToast("desktop-setup-dashboard-error", setup.error)
   useStatusToast({
     id: "desktop-setup-dashboard-no-targets",
@@ -114,7 +122,9 @@ export function DesktopSetupDashboard({
               disabled={setup.loading || Boolean(setup.busy)}
               size="sm"
               variant="outline"
-              onClick={() => void setup.refresh()}
+              onClick={() => {
+                void setup.refresh().then(() => setup.loadSettings(undefined, true))
+              }}
             >
               <RefreshCw className={setup.busy ? "animate-spin" : ""} />
               Refresh
@@ -123,6 +133,7 @@ export function DesktopSetupDashboard({
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <Select
+            disabled={setup.loading || Boolean(setup.busy)}
             value={setup.onboarding.selected_target_id ?? ""}
             onValueChange={(value) => void setup.selectTarget(value)}
           >
@@ -215,6 +226,11 @@ export function DesktopSetupDashboard({
             The same canonical config registry used during first run remains
             available here after setup.
           </p>
+          {setup.settingsError && !setup.settingsLoading ? (
+            <Button size="sm" variant="outline" onClick={() => void setup.loadSettings(undefined, true)}>
+              <RefreshCw /> Retry configuration
+            </Button>
+          ) : null}
         </div>
         <Tabs defaultValue="runtime">
           <TabsList variant="line" className="h-auto flex-wrap justify-start">
