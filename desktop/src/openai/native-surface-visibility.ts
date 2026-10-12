@@ -1,4 +1,4 @@
-import { setDesktopSurfaceVisible } from "./native"
+import { setDesktopSurfaceVisible } from "../native"
 
 // Tauri visibility commands are asynchronous. An old React surface can
 // unmount while its hide command is still in flight, and a new surface may

@@ -84,6 +84,25 @@ pub struct SurfaceBounds {
     pub height: f64,
 }
 
+// Numeric geometry only: diagnostics must never return WebView document content,
+// browsing URLs, DOM selectors or user/session identifiers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SurfaceViewport {
+    pub width: f64,
+    pub height: f64,
+    pub device_pixel_ratio: f64,
+    pub document_width: f64,
+    pub document_height: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SurfaceGeometrySnapshot {
+    pub bounds: SurfaceBounds,
+    pub window_scale: f64,
+    pub native_visible: bool,
+    pub viewport: Option<SurfaceViewport>,
+}
+
 fn surface_rect(bounds: SurfaceBounds) -> Rect {
     Rect {
         position: Position::Logical(LogicalPosition::new(bounds.x, bounds.y)),
@@ -183,6 +202,9 @@ pub trait NativeWebSurfaceAdapter: Send + Sync {
         .into())
     }
     fn evaluate(&self, label: &str, script: &str) -> SurfaceResult<String>;
+    fn snapshot_geometry(&self, _label: &str) -> SurfaceResult<Option<SurfaceGeometrySnapshot>> {
+        Ok(None)
+    }
     fn devtools(&self, _label: &str, _method: &str, _params: &str) -> SurfaceResult<String> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "DevTools unavailable").into())
     }
@@ -457,6 +479,45 @@ impl TauriChildWebviewAdapter {
 }
 
 impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
+    fn snapshot_geometry(&self, label: &str) -> SurfaceResult<Option<SurfaceGeometrySnapshot>> {
+        #[cfg(target_os = "windows")]
+        {
+            let webview = self.webview(label)?;
+            let rect = webview.bounds()?;
+            let scale = self.window.scale_factor()?;
+            let position = rect.position.to_logical::<f64>(scale);
+            let size = rect.size.to_logical::<f64>(scale);
+            // This expression returns only finite numeric viewport dimensions.
+            // Failure to inspect the page must not suppress native HWND bounds.
+            let viewport = self.evaluate(label, "(() => ({width:innerWidth,height:innerHeight,device_pixel_ratio:devicePixelRatio,document_width:document.documentElement?.clientWidth ?? 0,document_height:document.documentElement?.clientHeight ?? 0}))()")
+                .ok()
+                .and_then(|value| serde_json::from_str::<SurfaceViewport>(&value).ok())
+                .filter(|value| {
+                    [value.width, value.height, value.device_pixel_ratio,
+                     value.document_width, value.document_height]
+                        .iter().all(|number| number.is_finite() && *number >= 0.0)
+                        && value.width > 0.0 && value.height > 0.0
+                        && value.device_pixel_ratio > 0.0
+                });
+            return Ok(Some(SurfaceGeometrySnapshot {
+                bounds: SurfaceBounds {
+                    x: position.x,
+                    y: position.y,
+                    width: size.width,
+                    height: size.height,
+                },
+                window_scale: scale,
+                native_visible: self.native_visibility(label)?,
+                viewport,
+            }));
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = label;
+            Ok(None)
+        }
+    }
+
     fn is_attached(&self, label: &str) -> bool {
         self.app.get_webview(label).is_some()
     }
@@ -1043,6 +1104,17 @@ impl std::fmt::Debug for DesktopSurfaceHost {
 }
 
 impl DesktopSurfaceHost {
+    pub fn snapshot_local_geometry(
+        &self,
+        runtime_id: &str,
+        surface_id: &str,
+    ) -> Result<Option<SurfaceGeometrySnapshot>, ProtocolError> {
+        let label = self.surface_label(runtime_id, surface_id)?;
+        self.adapter.snapshot_geometry(&label).map_err(|error| {
+            native_callback_error("inspect Desktop WebSurface geometry", error, true)
+        })
+    }
+
     pub fn set_local_route_active(&self, active: bool) -> Result<(), ProtocolError> {
         self.adapter
             .set_route_active(active)

@@ -25,7 +25,7 @@ use self::runtime::{
 };
 use self::{
     state::NativeState,
-    websurface::{SurfaceBounds, TauriChildWebviewAdapter},
+    websurface::{SurfaceBounds, SurfaceGeometrySnapshot, TauriChildWebviewAdapter},
 };
 
 const MAIN_WINDOW_LABEL: &str = "main";
@@ -171,6 +171,27 @@ pub async fn desktop_surface_set_bounds(
             },
         )
         .map_err(|error| error.message)
+}
+
+/// Diagnostic read only. The shell may inspect numeric geometry for surfaces
+/// belonging to its currently active runtime; native content is never exposed.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_surface_geometry_snapshot(
+    state: State<'_, NativeState>,
+    webview: tauri::Webview,
+    surface_id: String,
+) -> Result<Option<SurfaceGeometrySnapshot>, String> {
+    if webview.label() != SHELL_WEBVIEW_LABEL {
+        return Err("native surface diagnostics require the Desktop shell".into());
+    }
+    let runtime_id = state.runtime_targets().active_runtime_id().await?;
+    let host = Arc::clone(state.surface_host());
+    tokio::task::spawn_blocking(move || {
+        host.snapshot_local_geometry(&runtime_id, &surface_id)
+            .map_err(|error| error.message)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command(rename_all = "snake_case")]

@@ -68,6 +68,28 @@ authenticated and processing; never replace parking with a reload or implicit ca
 Standard and Canvas use the **same** component structure and surface configuration,
 with Canvas materials/effects applied by the existing presentation owner.
 
+`openai-workspace.tsx` owns native surface selection, Go-owned primary/agent
+read models, panel layout and appearance configuration. Under `openai/`,
+`native-surface-region.tsx` renders only the native placeholder and
+resize/occlusion preview; `use-native-surface-placement.ts` owns DOM rectangle
+observation, queued bounds, visibility ordering and native reconciliation;
+`use-native-resize.ts` owns the resize state machine and native ACK timeout.
+`native-surface-visibility.ts` remains the single ordered per-surface visibility
+adapter. Neither extracted module creates WebViews, changes session ownership,
+reloads agents or takes over native route activation from `shell/`.
+
+## Shared diagnostics foundation
+
+`diagnostics/collector.ts` is a standalone, transport-neutral, in-memory
+collector with a versioned JSON envelope, numeric/boolean-only measurements,
+bounded retention and cross-source incident snapshots. `diagnostics/export.ts`
+provides the single manual export action in Desktop Developer options.
+OpenAI's `openai/surface-diagnostics.ts` is only a WebView2 geometry producer;
+future runtime/IPC/setup clients can emit their own namespaced events without
+depending on WebView code or creating additional ring buffers. See
+`diagnostics/README.md` for the extension and privacy contracts. Cross-process
+Go/Rust collection is not enabled by this frontend-only foundation.
+
 ## Native IPC contract inventory
 
 The authoritative registration list is
@@ -87,7 +109,7 @@ other commands were consumed elsewhere or retained as native entrypoints.
 | Host and window | `desktop_host_platform`, `desktop_show`, `desktop_hide`, `desktop_quit`, `desktop_tray_available`, `desktop_startup_enabled`, `desktop_set_startup`, `desktop_take_navigation` |
 | Notification | `desktop_notify_approval`, `desktop_notification_preferences_get`, `desktop_notification_preferences_set` |
 | Runtime and operations | `desktop_runtime_attachment_status`, `desktop_openai_state`, `desktop_connection_state`, `desktop_runtime_targets`, `desktop_runtime_switch`, `desktop_runtime_start`, `desktop_runtime_lifecycle`, `desktop_runtime_retry`, `desktop_runtime_invoke`, `desktop_operator_state`, `desktop_operation_catalog` |
-| WebSurface | `desktop_surface_set_bounds`, `desktop_surface_reconcile_bounds`, `desktop_surface_set_visible`, `desktop_surface_set_route_active`, `desktop_surface_set_appearance`, `desktop_surface_set_canvas_effect`, `desktop_surface_set_slash_prompts`, `desktop_surface_take_slash_prompt`, `desktop_surface_apply_slash_prompt`, `desktop_surface_set_color_scheme`, `desktop_surface_set_canvas_wallpaper`, `desktop_surface_focus` |
+| WebSurface | `desktop_surface_set_bounds`, `desktop_surface_reconcile_bounds`, `desktop_surface_geometry_snapshot` (read-only diagnostics), `desktop_surface_set_visible`, `desktop_surface_set_route_active`, `desktop_surface_set_appearance`, `desktop_surface_set_canvas_effect`, `desktop_surface_set_slash_prompts`, `desktop_surface_take_slash_prompt`, `desktop_surface_apply_slash_prompt`, `desktop_surface_set_color_scheme`, `desktop_surface_set_canvas_wallpaper`, `desktop_surface_focus` |
 | Setup | `desktop_setup_inspect`, `desktop_setup_execute`, `desktop_setup_verify`, `desktop_onboarding_state`, `desktop_onboarding_save` |
 
 Do not rename commands, JSON keys, error conventions or Go wire payloads when
@@ -126,9 +148,9 @@ counts: `components/ui/button.tsx` 55, `native.ts` 48,
 import involving `import type`, **not evidence of a runtime execution cycle**.
 These are refactoring hot spots, not proofs of current runtime defects.
 
-Known existing extractions to reuse include `openai-panel-layout.ts`,
+Known existing extractions to reuse include `openai/openai-panel-layout.ts`,
 `openai-projection.ts`, `openai-managed-surface-presentation.ts`,
-`native-surface-visibility.ts`, `presentation/state.tsx`,
+`openai/native-surface-visibility.ts`, `presentation/state.tsx`,
 `operator/activity/{records,stream-adapter}.ts`,
 `setup/{client,model}.ts` and
 `workspace-management/{client,model}.ts`.

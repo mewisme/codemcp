@@ -105,15 +105,17 @@ The launcher accepts validated links such as `codemcp://desktop/approvals?worksp
 
 Go alone decides which native notifications to send. The launcher renders authenticated `notification.show` callbacks, rejects stale runtime sessions, and never executes approval or agent mutations from a notification payload. The tray's **Latest notification** item opens the last Go-provided resource destination when OS notification click activation is unavailable. Any approval decision still requires the canonical Go operation and UI confirmation.
 
-On Windows, the native adapter uses Tauri child WebViews backed by WebView2. All OpenAI surfaces use one launcher-owned persistent WebView2 data directory, so login/session state can be shared and retained without exporting cookies or storage to React, Rust application logic, or Go. The deterministic native acceptance is:
+On Windows, the native adapter uses Tauri child WebViews backed by WebView2. All OpenAI surfaces use one launcher-owned persistent WebView2 data directory, so login/session state can be shared and retained without exporting cookies or storage to React, Rust application logic, or Go.
+
+To verify **live primary and active managed-agent WebView2 instances** in an already running, signed-in Desktop, invoke this script from Windows PowerShell (the Desktop developer window must be running, with both panes visible):
 
 ```powershell
-.\desktop\scripts\windows-webview-spike.ps1
+.\desktop\scripts\windows-webview-acceptance.ps1 -SnapshotOnly
+.\desktop\scripts\windows-webview-acceptance.ps1 -AutoSmoke
+.\desktop\scripts\windows-webview-acceptance.ps1
 ```
 
-It exercises three child WebViews, exact bounds and parent resize, native hide/show state, focus across all three surfaces, WebView2 key events and IME composition, Windows system-clipboard paste, shared session and persistent cookies, persistent browser storage across restart, navigation, JavaScript evaluation, and reserved-rectangle coexistence with the React shell. Windows UI Automation independently confirms that all three native child inputs remain exposed. The probe uses a temporary profile and reports only booleans/diagnostics; it does not export cookie values.
-
-For a checkout stored inside WSL, build the Desktop Vite target from WSL first with `pnpm --dir desktop build:desktop`, then invoke the PowerShell acceptance from Windows. The acceptance intentionally avoids Windows `pnpm` on a WSL UNC path and places native Cargo output in the Windows temporary directory.
+The first command checks native pane geometry without navigating, focusing or typing into ChatGPT. It fails when fewer than two native panes are **presented inside the Desktop window**, even if a parked child controller is still alive. `-AutoSmoke` verifies route park/restore, owner resize, stable native HWND, primary/child composer focus, and **live document continuity** by comparing UI Automation document identities and enabled composers before/after navigation and resize. It fails if login buttons appear or a document is replaced. The script handles maximized windows by restoring before the resize exercise and re-maximizing afterward. No conversation text, draft, URL or credentials are read or written. The interactive command remains available for optional message-level responsiveness checks that structural acceptance cannot prove. IME composition is not a Phase 6 acceptance requirement. Take diagnostic screenshots of the *CodeMCP Desktop window only*, not the entire multi-monitor desktop.
 
 Linux and macOS keep the same Tauri shell/adapter boundary but must not advertise Windows WebView2 parity unless their native behavior is separately verified. Missing native WebSurface capabilities retain the Go Chromium/CDP fallback.
 

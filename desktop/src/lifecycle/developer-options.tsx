@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react"
 import { getVersion } from "@tauri-apps/api/app"
 import { isTauri } from "@tauri-apps/api/core"
-import { Code2 } from "lucide-react"
+import { Code2, Download } from "lucide-react"
+import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { DesktopAppIcon } from "../shell/app-icon"
+import { downloadDiagnostics } from "../diagnostics/export"
 import {
   Card,
   CardContent,
@@ -102,6 +104,30 @@ export function DesktopDeveloperSettings({
         <p className="text-sm text-muted-foreground">
           Developer mode is enabled for this desktop client.
         </p>
+        <div className="flex w-full flex-col gap-2">
+          <div className="text-sm font-medium">Diagnostics</div>
+          <p className="text-xs text-muted-foreground">
+            Keeps a limited two-minute in-memory history across registered
+            Desktop diagnostic sources. WebView2 geometry is the first source;
+            more subsystems can be added without changing the export format.
+            Only numeric and boolean metadata is recorded, never chat content,
+            URLs or credentials. Nothing is saved until you export.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              try {
+                downloadDiagnostics()
+              } catch {
+                toast.error("Unable to export diagnostics")
+              }
+            }}
+          >
+            <Download />
+            Export Diagnostics
+          </Button>
+        </div>
         <Button type="button" variant="outline" onClick={onDisable}>
           Turn off Developer Mode
         </Button>

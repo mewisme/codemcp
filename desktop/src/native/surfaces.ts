@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 
 import type { DesktopAgentSnapshot } from "./operator"
+import type { NativeGeometry } from "../openai/surface-diagnostics"
 
 export interface DesktopAgentSurface {
   surface_id: string
@@ -34,6 +35,14 @@ export interface DesktopChatGPTStatus {
 
 export function readDesktopOpenAIState() {
   return invoke<DesktopOpenAIState>("desktop_openai_state")
+}
+
+export function readDesktopSurfaceGeometry(
+  surfaceId: string
+): Promise<NativeGeometry | null> {
+  return invoke<NativeGeometry | null>("desktop_surface_geometry_snapshot", {
+    surface_id: surfaceId,
+  })
 }
 
 export function setDesktopSurfaceBounds(

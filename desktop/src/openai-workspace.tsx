@@ -7,8 +7,10 @@ import {
   constrainOpenAIExpandedPanels,
   MAX_OPENAI_FANOUT_PERCENT,
   MIN_OPENAI_PRIMARY_PERCENT,
-} from "./openai-panel-layout"
+} from "./openai/openai-panel-layout"
 import { useDesktopCanvasWallpaper } from "./presentation/native-wallpaper"
+import { NativeSurfaceRegion } from "./openai/native-surface-region"
+import { useNativeSurfaceResize } from "./openai/use-native-resize"
 import { useManagedAgentSurfacePresentation } from "./openai-managed-surface-presentation"
 import {
   resolveWebViewCanvasEffect,
@@ -19,7 +21,6 @@ import {
   CircleCheck,
   Eye,
   EyeOff,
-  GripVertical,
   LogIn,
   MoreHorizontal,
   PanelRightClose,
@@ -27,7 +28,6 @@ import {
   RefreshCw,
   TerminalSquare,
   Square,
-  Sparkles,
   X,
 } from "lucide-react"
 
@@ -68,8 +68,6 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   invokeDesktopRuntimeOperation,
   readDesktopOpenAIState,
-  setDesktopSurfaceBounds,
-  reconcileDesktopSurfaceBounds,
   setDesktopSurfaceAppearance,
   setDesktopSurfaceCanvasWallpaper,
   setDesktopSurfaceCanvasEffect,
@@ -79,7 +77,6 @@ import {
   type DesktopOpenAIState,
   type DesktopChatGPTStatus,
 } from "./native"
-import { setNativeSurfaceVisibilityInOrder } from "./native-surface-visibility"
 import {
   isExecutingOpenAIAgent,
   projectOpenAIChildren,
@@ -141,218 +138,6 @@ function useOpenAIState(connected: boolean, targetId: string) {
     error,
     refresh,
   }
-}
-
-// WebViews are native children, not React DOM descendants. This rectangle is intentionally empty.
-function NativeSurfaceRegion({
-  surfaceId,
-  active,
-  obscured,
-  label,
-  emptyDescription,
-  resizePreview = false,
-  revealNonce = 0,
-  keepVisible = false,
-  onNativeReady,
-}: {
-  surfaceId?: string
-  active: boolean
-  obscured: boolean
-  label: string
-  emptyDescription?: string
-  resizePreview?: boolean
-  revealNonce?: number
-  keepVisible?: boolean
-  onNativeReady?: (surfaceId: string) => void
-}) {
-  const element = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const node = element.current
-    if (!surfaceId || !node || !active || obscured) return
-    let cancelled = false
-    let frame = 0
-    let inFlight = false
-    let shown = false
-    let wantedVisible = false
-    let retryAfter = 0
-    type Bounds = { x: number; y: number; width: number; height: number }
-    let lastBounds: Bounds | null = null
-    let queuedBounds: Bounds | null = null
-    let lastVisibilityRefresh = Date.now()
-
-    const flush = async () => {
-      if (inFlight || cancelled) return
-      inFlight = true
-      try {
-        // A wheel gesture or a layout transition can update the DOM multiple
-        // times before a Tauri command completes. Apply only the newest
-        // rectangle, in order, instead of racing stale native moves.
-        while (queuedBounds && !cancelled) {
-          const bounds = queuedBounds
-          queuedBounds = null
-          await setDesktopSurfaceBounds(surfaceId, bounds)
-        }
-        if (!cancelled && wantedVisible && !shown) {
-          await setNativeSurfaceVisibilityInOrder(surfaceId, true)
-          shown = true
-          onNativeReady?.(surfaceId)
-        }
-      } catch {
-        // Do not cache a failed bounds/visibility update as a completed
-        // geometry change. Retry later, even if the DOM rectangle is stable.
-        lastBounds = null
-        shown = false
-        retryAfter = Date.now() + 1000
-      } finally {
-        inFlight = false
-        if (!cancelled && queuedBounds) void flush()
-      }
-    }
-
-    const sync = () => {
-      if (cancelled || Date.now() < retryAfter) return
-      const rect = node.getBoundingClientRect()
-      const insideWindow =
-        rect.bottom > 0 &&
-        rect.right > 0 &&
-        rect.top < window.innerHeight &&
-        rect.left < window.innerWidth
-      if (rect.width < 1 || rect.height < 1 || !insideWindow) {
-        wantedVisible = false
-        // Re-entering the viewport must always reapply bounds before showing
-        // the native window, even if it returns to the same coordinates.
-        lastBounds = null
-        queuedBounds = null
-        if (shown) {
-          shown = false
-          void setNativeSurfaceVisibilityInOrder(surfaceId, false).catch(
-            () => {}
-          )
-        }
-        return
-      }
-      wantedVisible = true
-      const bounds = {
-        x: rect.left,
-        y: rect.top,
-        width: rect.width,
-        height: rect.height,
-      }
-      if (
-        lastBounds?.x === bounds.x &&
-        lastBounds?.y === bounds.y &&
-        lastBounds?.width === bounds.width &&
-        lastBounds?.height === bounds.height
-      )
-        return
-      lastBounds = bounds
-      queuedBounds = bounds
-      void flush()
-    }
-    const watchLayout = () => {
-      sync()
-      frame = window.requestAnimationFrame(watchLayout)
-    }
-    const observer = new ResizeObserver(sync)
-    observer.observe(node)
-    window.addEventListener("resize", sync)
-    window.addEventListener("scroll", sync, true)
-    sync()
-    const watchdog = keepVisible
-      ? window.setInterval(() => {
-          if (cancelled || !shown || !wantedVisible || inFlight || queuedBounds) return
-          const rect = node.getBoundingClientRect()
-          if (rect.width < 1 || rect.height < 1 ||
-              rect.bottom <= 0 || rect.right <= 0 ||
-              rect.top >= window.innerHeight || rect.left >= window.innerWidth) return
-          // The native WebView2 controller can lag or lose its size on owner
-          // resize/reconnect without the React rectangle changing. Compare
-          // real native bounds and repair only when they differ. Serialize
-          // with the normal placement queue so an older watchdog cannot
-          // overwrite a newer resize/visibility transition.
-          const measured = {
-            x: rect.left, y: rect.top, width: rect.width, height: rect.height,
-          }
-          inFlight = true
-          void (async () => {
-            try {
-              await reconcileDesktopSurfaceBounds(surfaceId, measured)
-              if (!cancelled && wantedVisible &&
-                  Date.now() - lastVisibilityRefresh >= 6000) {
-                await setNativeSurfaceVisibilityInOrder(surfaceId, true)
-                lastVisibilityRefresh = Date.now()
-              }
-            } catch {
-              // Retry normal bounds + visible application once the active
-              // runtime has settled. Never reload the ChatGPT session.
-              lastBounds = null
-              shown = false
-              retryAfter = Date.now() + 1000
-            } finally {
-              inFlight = false
-              if (!cancelled && queuedBounds) void flush()
-            }
-          })()
-        }, 2500)
-      : null
-    // ResizeObserver cannot see an element moving without changing size,
-    // e.g. when a status banner appears above the native surface. Inspect
-    // its rectangle per paint, but send IPC only if geometry has changed.
-    frame = window.requestAnimationFrame(watchLayout)
-    return () => {
-      cancelled = true
-      if (watchdog !== null) window.clearInterval(watchdog)
-      window.cancelAnimationFrame(frame)
-      observer.disconnect()
-      window.removeEventListener("resize", sync)
-      window.removeEventListener("scroll", sync, true)
-      void setNativeSurfaceVisibilityInOrder(surfaceId, false).catch(() => {})
-    }
-  }, [surfaceId, active, obscured, onNativeReady, revealNonce, keepVisible])
-
-  return (
-    <div
-      ref={element}
-      data-native-surface={surfaceId ?? "unattached"}
-      aria-label={label}
-      className={
-        surfaceId
-          ? "relative min-h-0 flex-1 overflow-hidden bg-transparent"
-          : "relative min-h-0 flex-1 overflow-hidden rounded-lg border bg-background shadow-xs"
-      }
-    >
-      {!surfaceId && (
-        <Empty className="h-full min-h-[15rem] border-0">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Sparkles />
-            </EmptyMedia>
-            <EmptyTitle>Native ChatGPT surface unavailable</EmptyTitle>
-            <EmptyDescription>
-              {emptyDescription ??
-                "Attach a supported Desktop runtime and complete ChatGPT setup. Native surfaces are created by the Go runtime."}
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      )}
-      {surfaceId && (resizePreview || obscured) && (
-        <div
-          aria-hidden="true"
-          data-native-resize-preview={resizePreview ? surfaceId : undefined}
-          data-native-occlusion-preview={obscured && !resizePreview ? surfaceId : undefined}
-          data-desktop-surface="glass"
-          className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-lg border border-border/70 bg-card px-4 text-center text-muted-foreground"
-        >
-          {resizePreview && <GripVertical className="size-5 opacity-60" />}
-          <span className="max-w-full truncate text-sm font-medium text-foreground">
-            {label}
-          </span>
-          {resizePreview && <span className="text-xs">Release to resize WebView</span>}
-        </div>
-      )}
-    </div>
-  )
 }
 
 type WorkspaceProps = {
@@ -443,18 +228,11 @@ function TargetOpenAIWorkspace({
     onMenuOpenChange?.(menuOccluded)
     return () => onMenuOpenChange?.(false)
   }, [menuOccluded, onMenuOpenChange])
-  const [resizePhase, setResizePhase] = useState<
-    "idle" | "dragging" | "settling"
-  >("idle")
-  const resizePhaseRef = useRef<"idle" | "dragging" | "settling">("idle")
   const panelGroupRef = useRef<GroupImperativeHandle | null>(null)
   const expandedPanelsRef = useRef(constrainOpenAIExpandedPanels(panels))
   useLayoutEffect(() => {
     expandedPanelsRef.current = constrainOpenAIExpandedPanels(panels)
   }, [panels])
-  const resizePendingRef = useRef(new Set<string>())
-  const resizeFrameRef = useRef<number | null>(null)
-  const resizeTimeoutRef = useRef<number | null>(null)
   // Canvas sliders can emit changes faster than WebView2 IPC completes.
   // Serialize updates and discard queued snapshots after a newer change.
   const appearanceSequence = useRef<Promise<void>>(Promise.resolve())
@@ -1122,87 +900,8 @@ function TargetOpenAIWorkspace({
   ])
   const activeChildId =
     fanoutVisible && current?.live ? current.surfaceId : undefined
-  const finishNativeResize = useCallback(() => {
-    resizePhaseRef.current = "idle"
-    resizePendingRef.current.clear()
-    if (resizeFrameRef.current !== null) {
-      window.cancelAnimationFrame(resizeFrameRef.current)
-      resizeFrameRef.current = null
-    }
-    if (resizeTimeoutRef.current !== null) {
-      window.clearTimeout(resizeTimeoutRef.current)
-      resizeTimeoutRef.current = null
-    }
-    setResizePhase("idle")
-  }, [])
-
-  const nativeSurfaceReady = useCallback(
-    (surfaceId: string) => {
-      if (resizePhaseRef.current !== "settling") return
-      resizePendingRef.current.delete(surfaceId)
-      if (resizePendingRef.current.size === 0) finishNativeResize()
-    },
-    [finishNativeResize]
-  )
-
-  const beginResize = useCallback(() => {
-    if (resizePhaseRef.current !== "idle") return
-    resizePhaseRef.current = "dragging"
-    setResizePhase("dragging")
-  }, [])
-
-  // This callback is shared by pointer listeners and the resize-panel props.
-  // React Compiler cannot preserve the imperative WebView snapshot closure.
-  // The explicit dependency list and native geometry tests remain authoritative.
-  // eslint-disable-next-line react-hooks/preserve-manual-memoization
-  const endResize = useCallback(() => {
-    if (resizePhaseRef.current !== "dragging") return
-    resizePhaseRef.current = "settling"
-    resizePendingRef.current = new Set(
-      [primaryId, activeChildId].filter((id): id is string => Boolean(id))
-    )
-    if (!connected || obscured || resizePendingRef.current.size === 0) {
-      finishNativeResize()
-      return
-    }
-    // Let react-resizable-panels commit the final layout before reattaching
-    // the native children. DOM previews remain in place until both native
-    // bounds and visibility commands acknowledge completion.
-    resizeFrameRef.current = window.requestAnimationFrame(() => {
-      resizeFrameRef.current = null
-      setResizePhase("settling")
-      // Host detachment or a failed IPC must never leave previews stuck.
-      resizeTimeoutRef.current = window.setTimeout(finishNativeResize, 2000)
-    })
-  // eslint-disable-next-line react-hooks/preserve-manual-memoization
-  }, [activeChildId, connected, finishNativeResize, obscured, primaryId])
-
-  useEffect(() => {
-    if (resizePhase !== "dragging") return
-    window.addEventListener("pointerup", endResize)
-    window.addEventListener("pointercancel", endResize)
-    window.addEventListener("blur", endResize)
-    return () => {
-      window.removeEventListener("pointerup", endResize)
-      window.removeEventListener("pointercancel", endResize)
-      window.removeEventListener("blur", endResize)
-    }
-  }, [endResize, resizePhase])
-
-  useEffect(() => {
-    if (resizePhaseRef.current !== "idle" && (!connected || obscured))
-      finishNativeResize()
-  }, [connected, finishNativeResize, obscured])
-
-  useEffect(
-    () => () => {
-      if (resizeFrameRef.current !== null)
-        window.cancelAnimationFrame(resizeFrameRef.current)
-      if (resizeTimeoutRef.current !== null)
-        window.clearTimeout(resizeTimeoutRef.current)
-    },
-    []
-  )
+  const { resizePhase, beginResize, endResize, nativeSurfaceReady } =
+    useNativeSurfaceResize({ primaryId, activeChildId, connected, obscured })
 
   const cancelAgent = useCallback(
     async (agentId: string) => {

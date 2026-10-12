@@ -68,6 +68,7 @@ pub fn run() {
             native::desktop_operator_state,
             native::desktop_operation_catalog,
             native::desktop_surface_set_bounds,
+            native::desktop_surface_geometry_snapshot,
             native::desktop_surface_reconcile_bounds,
             native::desktop_surface_set_visible,
             native::desktop_surface_set_route_active,

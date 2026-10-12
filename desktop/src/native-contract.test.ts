@@ -14,6 +14,7 @@ import {
 } from "./native/runtime"
 import {
   applyDesktopSurfaceSlashPrompt,
+  readDesktopSurfaceGeometry,
   setDesktopSurfaceBounds,
   setDesktopSurfaceCanvasWallpaper,
   setDesktopSurfaceRouteActive,
@@ -148,5 +149,12 @@ describe("Desktop native IPC compatibility facade", () => {
         },
       ],
     ])
+  })
+
+  it("reads geometry through a separate read-only, active-runtime-bound native command", async () => {
+    await readDesktopSurfaceGeometry("surface_one")
+    expect(invoke).toHaveBeenCalledWith("desktop_surface_geometry_snapshot", {
+      surface_id: "surface_one",
+    })
   })
 })
