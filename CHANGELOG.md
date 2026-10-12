@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- ChatGPT Web managed-agent explicit model selection now recognizes the current model button and nested picker in addition to the legacy control, and validates the selected model before continuing. Added bounded read-only DOM capability detection for model rows, Think, effort sliders, and Temporary Chat onboarding without changing automatic effort or prompt submission behavior.
+
 - Fixed Desktop showing Connected in the header while the Runtime page still reported an unattached target until manual refresh. Desktop now reconciles the native connection identity with its target inventory after startup and reconnects, refreshes stale inventory automatically without creating another runtime session, and reports Connected only when both views agree.
 
 - Desktop OpenAI Workspace now retries restoring an authenticated primary WebView2 when its runtime attachment is lost, and automatically re-reveals a native controller that becomes hidden. If the primary native controller disappears, the Desktop host recreates it using the persisted profile and saved ChatGPT page while preserving route and dialog visibility guards; managed-agent WebViews are not replaced during recovery.
