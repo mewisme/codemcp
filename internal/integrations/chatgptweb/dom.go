@@ -166,16 +166,51 @@ func stopTurn(ctx context.Context, tab browser.BrowserTab) (stopResult, error) {
 	return result, nil
 }
 
-func dismissTemporaryChatOnboarding(ctx context.Context, tab browser.BrowserTab) error {
-	expression := fmt.Sprintf(`/*codemcp:onboarding*/(()=>{%s
-const dialogs=[...document.querySelectorAll('[role="dialog"]')].filter(visible).filter(el=>{const t=(el.innerText||el.textContent||'').replace(/\s+/g,' ');return /Not in history/i.test(t)&&/No model training/i.test(t)&&/Memory off/i.test(t);});
-if(dialogs.length>1)throw new Error('Temporary Chat onboarding is ambiguous');
-if(dialogs.length===0)return false;
-const buttons=[...dialogs[0].querySelectorAll('button')].filter(visible).filter(el=>(el.innerText||el.textContent||'').trim()==='Continue');
-if(buttons.length!==1)throw new Error('Temporary Chat onboarding has no exact Continue action');
-buttons[0].click();return true;})()`, visiblePrelude())
-	var dismissed bool
-	return tab.Evaluate(ctx, expression, &dismissed)
+type onboardingResult struct {
+	Pending bool `json:"pending"`
+	Clicked bool `json:"clicked"`
+}
+
+// temporaryChatOnboardingExpression is permitted to click only a unique,
+// recognizable Temporary Chat education dialog on the exact temporary route.
+// The caller remembers a prior click while waiting for slow React dismissal,
+// so it never double-clicks Continue after a delayed state transition.
+func temporaryChatOnboardingExpression(allowClick bool) string {
+	return fmt.Sprintf(`/*codemcp:onboarding*/(async()=>{%s
+if(location.origin!=='https://chatgpt.com'||location.pathname!=='/'||new URL(location.href).searchParams.get('temporary-chat')!=='true')throw new Error('onboarding requires Temporary Chat');
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const visibleDialogs=()=>[...document.querySelectorAll('[role="dialog"],[role="alertdialog"]')].filter(visible);
+const recognized=el=>{
+  const text=(el.innerText||el.textContent||'').replace(/\s+/g,' ').trim();
+  return /\bNot in history\b/i.test(text)&&/\bNo model training\b/i.test(text)&&/\bMemory off\b/i.test(text);
+};
+const dialogs=visibleDialogs(),matches=dialogs.filter(recognized);
+if(matches.length===0){
+  if(dialogs.length!==0)throw new Error('unrelated dialog blocks Temporary Chat onboarding');
+  return {pending:false,clicked:false};
+}
+if(matches.length!==1||dialogs.length!==1)throw new Error('Temporary Chat onboarding ambiguous or obstructed');
+if(!%t)return {pending:true,clicked:false};
+const buttons=[...matches[0].querySelectorAll('button')].filter(visible).filter(el=>(el.innerText||el.textContent||'').replace(/\s+/g,' ').trim()==='Continue');
+if(buttons.length!==1)throw new Error('Temporary Chat onboarding Continue unavailable or ambiguous');
+if(buttons[0].disabled||buttons[0].getAttribute('aria-disabled')==='true'||buttons[0].closest('[inert]'))throw new Error('Temporary Chat onboarding Continue disabled');
+buttons[0].click();
+for(let attempt=0;attempt<5;attempt++){
+  await sleep(45);
+  const now=visibleDialogs();
+  if(now.length===0)return {pending:false,clicked:true};
+  if(now.length!==1||!recognized(now[0]))throw new Error('unrelated dialog replaced Temporary Chat onboarding');
+}
+return {pending:true,clicked:true};
+})()`, visiblePrelude(), allowClick)
+}
+
+func dismissTemporaryChatOnboarding(ctx context.Context, tab browser.BrowserTab, allowClick bool) (onboardingResult, error) {
+	var result onboardingResult
+	if err := tab.Evaluate(ctx, temporaryChatOnboardingExpression(allowClick), &result); err != nil {
+		return onboardingResult{}, err
+	}
+	return result, nil
 }
 
 func normalizePrompt(value string) string {

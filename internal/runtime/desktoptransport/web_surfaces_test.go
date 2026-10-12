@@ -476,7 +476,9 @@ func TestChatGPTDriverOperatesAgainstRemoteWebSurface(t *testing.T) {
 			case strings.Contains(request.Expression, "/*codemcp:auth*/"):
 				value = json.RawMessage(`{"origin_ok":true,"temporary_chat":true,"authenticated":true,"composer":true}`)
 			case strings.Contains(request.Expression, "/*codemcp:onboarding*/"):
-				value = json.RawMessage("false")
+				value = json.RawMessage(`{"pending":false,"clicked":false}`)
+			case strings.Contains(request.Expression, "/*codemcp:free-think*/"):
+				value = json.RawMessage(`{"verified":true,"reason":"verified"}`)
 			case strings.Contains(request.Expression, "/*codemcp:surface*/"):
 				surfaceMu.Lock()
 				index := surfaceAt

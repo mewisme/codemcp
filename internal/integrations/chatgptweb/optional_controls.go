@@ -116,6 +116,42 @@ func (driver *Driver) configurePaidControls(ctx context.Context, request TurnReq
 	driver.recordOptionalControlDiagnostic("adjusted", "paid_controls_verified")
 }
 
+// configureStandaloneThink only applies when the DOM exposes a single Think
+// control without a visible paid effort slider. It never derives behavior
+// from account labels and never alters retained follow-up turns.
+func (driver *Driver) configureStandaloneThink(ctx context.Context, capabilities controlCapabilities) {
+	if capabilities.ThinkControlCount != 1 || capabilities.SliderCount != 0 {
+		return
+	}
+	driver.mu.Lock()
+	effort := driver.effortIntent
+	driver.mu.Unlock()
+	enabled, ok := effortThinkState(effort)
+	if !ok {
+		driver.recordOptionalControlDiagnostic("skipped", "think_effort_unavailable")
+		return
+	}
+	controlCtx, cancel := context.WithTimeout(ctx, optionalAdjustmentTimeout(driver.controlTimeout))
+	defer cancel()
+	result, err := configureFreeThink(controlCtx, driver.tab, enabled)
+	if err != nil {
+		driver.recordOptionalControlDiagnostic("skipped", "think_adjustment_unavailable")
+		return
+	}
+	if !result.Verified {
+		switch result.Reason {
+		case "disabled":
+			driver.recordOptionalControlDiagnostic("skipped", "think_disabled")
+		case "state_unknown":
+			driver.recordOptionalControlDiagnostic("skipped", "think_state_unavailable")
+		default:
+			driver.recordOptionalControlDiagnostic("skipped", "think_unavailable")
+		}
+		return
+	}
+	driver.recordOptionalControlDiagnostic("adjusted", "free_think_verified")
+}
+
 // prepareControlsAndComposer never treats optional capability discovery as a
 // reason to fail a turn. Explicit model selection is a separate strict gate.
 // All paths attempt bounded popover recovery, including a cancelled selection.
@@ -151,7 +187,11 @@ func (driver *Driver) prepareControlsAndComposer(ctx context.Context, request Tu
 	// Automatic model/slider interaction is best-effort and only runs on the
 	// first turn, never on retained follow-up conversations.
 	if initial && selectionErr == nil && capabilityAvailable && ctx.Err() == nil {
-		driver.configurePaidControls(ctx, request, capabilities)
+		if capabilities.ThinkControlCount == 1 && capabilities.SliderCount == 0 {
+			driver.configureStandaloneThink(ctx, capabilities)
+		} else {
+			driver.configurePaidControls(ctx, request, capabilities)
+		}
 	}
 
 	// Cleanup is local to this owned tab and cannot submit a prompt. A brief

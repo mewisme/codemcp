@@ -33,6 +33,18 @@ type driverFakeTab struct {
 	probeErr               error
 	probeUntilTimeout      bool
 	probeCalls             int
+	thinkCalls             int
+	thinkErr               error
+	thinkUntilTimeout      bool
+	thinkResult            freeThinkResult
+	thinkExpressions       []string
+	onboardingCalls        int
+	onboardingClickCalls   int
+	onboardingErr          error
+	onboardingPending      bool
+	onboardingNeverClears  bool
+	onboardingPendingPolls int
+	onboardingClicked      bool
 	autoModelCalls         int
 	chatModeCalls          int
 	chatModeErr            error
@@ -64,6 +76,7 @@ func newDriverFakeTab() *driverFakeTab {
 		send:             sendResult{Activated: true},
 		autoModel:        autoModelSelectionResult{Selected: true},
 		sliderAdjustment: sliderAdjustmentResult{Verified: true},
+		thinkResult:      freeThinkResult{Verified: true, Reason: "verified"},
 	}
 }
 
@@ -81,9 +94,54 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 	defer tab.mu.Unlock()
 	switch {
 	case strings.Contains(expression, "/*codemcp:onboarding*/"):
-		if value, ok := result.(*bool); ok {
-			*value = false
+		tab.onboardingCalls++
+		if tab.onboardingErr != nil {
+			return tab.onboardingErr
 		}
+		value, ok := result.(*onboardingResult)
+		if !ok {
+			return errors.New("onboarding result type mismatch")
+		}
+		if tab.onboardingPending {
+			if strings.Contains(expression, "if(!true)") {
+				tab.onboardingClickCalls++
+				tab.onboardingClicked = true
+				pending := tab.onboardingNeverClears || tab.onboardingPendingPolls > 0
+				*value = onboardingResult{Pending: pending, Clicked: true}
+				if !pending {
+					tab.onboardingPending = false
+				}
+				return nil
+			}
+			if tab.onboardingClicked && !tab.onboardingNeverClears {
+				if tab.onboardingPendingPolls > 0 {
+					tab.onboardingPendingPolls--
+				} else {
+					tab.onboardingPending = false
+					*value = onboardingResult{}
+					return nil
+				}
+			}
+			*value = onboardingResult{Pending: true}
+			return nil
+		}
+		*value = onboardingResult{}
+		return nil
+	case strings.Contains(expression, "/*codemcp:free-think*/"):
+		tab.thinkCalls++
+		tab.thinkExpressions = append(tab.thinkExpressions, expression)
+		if tab.thinkUntilTimeout {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		if tab.thinkErr != nil {
+			return tab.thinkErr
+		}
+		value, ok := result.(*freeThinkResult)
+		if !ok {
+			return errors.New("Think result type mismatch")
+		}
+		*value = tab.thinkResult
 		return nil
 	case strings.Contains(expression, "/*codemcp:surface*/"):
 		if tab.surfaceErrorsRemaining > 0 {

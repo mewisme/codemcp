@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- ChatGPT Web managed-agent Temporary Chat now adjusts the Free Think toggle directly from task effort: simple tasks leave Think off, while analysis and implementation tasks enable it when supported. The driver verifies the live ARIA state, avoids duplicate clicks, preserves follow-up settings, and skips unavailable or disabled controls without suppressing composer safety checks. Temporary Chat onboarding now recognizes only its own education dialog, clicks the exact Continue action at most once, waits for verified dismissal within the readiness timeout, and never dismisses unrelated permission or upgrade dialogs.
+
 - ChatGPT Web managed-agent Temporary Chat now prefers Chat mode, selects the first enabled real model when no explicit model is requested, and applies task-derived paid thinking effort using bounded, ARIA-verified slider keyboard steps. Explicit model selection remains authoritative, follow-ups preserve the current controls, and unavailable or drifting optional UI is skipped without weakening composer, connector, or submission checks. Browser DOM fixtures cover nested and flat picker variants, disabled options, 3/6-level sliders, rerenders, ambiguous controls, and nonresponsive sliders.
 
 - ChatGPT Web managed-agent turns now resolve a deterministic, bounded thinking-effort intent (`low`, `medium`, `high`) from the original task rather than bootstrap or quoted examples. Typed internal overrides take precedence; Free Think and arbitrary discrete slider scales share validated monotone mappings. Existing managed-agent spawn/client schemas and explicit model selection are unchanged; automatic UI adjustment is introduced in subsequent phases.

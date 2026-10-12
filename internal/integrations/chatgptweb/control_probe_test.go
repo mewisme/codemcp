@@ -97,6 +97,7 @@ finally { w.close(); }
 		rows               int
 		nested             bool
 		think              int
+		thinkPressed       bool
 		sliders            int
 		onboarding         bool
 		firstModelDisabled bool
@@ -114,7 +115,12 @@ finally { w.close(); }
 		{
 			name:      "free Think control without picker",
 			html:      `<form><div data-testid="prompt-textarea"></div><button aria-label="Think" aria-pressed="true">Think</button></form>`,
-			composers: 1, think: 1,
+			composers: 1, think: 1, thinkPressed: true,
+		},
+		{
+			name:      "free Think disabled state without model picker",
+			html:      `<form><div data-testid="prompt-textarea"></div><button data-testid="think-button" aria-pressed="false">Think</button></form>`,
+			composers: 1, think: 1, thinkPressed: false,
 		},
 		{
 			name:      "unknown interface fails closed",
@@ -157,7 +163,7 @@ finally { w.close(); }
 			if tc.firstModelDisabled && !capabilities.ModelRows[0].Disabled {
 				t.Fatalf("disabled model row not detected: %+v", capabilities.ModelRows)
 			}
-			if tc.think == 1 && (capabilities.ThinkPressed == nil || !*capabilities.ThinkPressed) {
+			if tc.think == 1 && (capabilities.ThinkPressed == nil || *capabilities.ThinkPressed != tc.thinkPressed) {
 				t.Fatalf("Think state not detected: %+v", capabilities)
 			}
 			if tc.sliders == 1 && (capabilities.SliderValue != "1" || capabilities.SliderDescription != "Medium") {

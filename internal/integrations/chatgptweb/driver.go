@@ -502,6 +502,7 @@ func (driver *Driver) waitFreshSurface(ctx context.Context) error {
 	defer ticker.Stop()
 	var lastAuthErr, lastDOMErr error
 	seenChatGPT := false
+	onboardingClicked := false
 	for {
 		// Desktop WebView2 navigation is asynchronous. A newly created surface
 		// still evaluates against about:blank (origin "null") until the
@@ -523,16 +524,27 @@ func (driver *Driver) waitFreshSurface(ctx context.Context) error {
 				if snapshot.TemporaryChat && snapshot.ComposerCount == 1 && (snapshot.UserTurns != 0 || snapshot.AssistantTurns != 0) {
 					return uiContractError("Temporary Chat", "fresh Temporary Chat unexpectedly contained existing conversation turns")
 				}
-				if err := dismissTemporaryChatOnboarding(probeCtx, driver.tab); err != nil {
-					// The JavaScript context may be destroyed while the SPA loads.
-					// Keep readiness bounded by surfaceTimeout rather than failing
-					// the entire agent during a transient navigation.
-					lastDOMErr = err
-				} else if snapshot.TemporaryChat && snapshot.ComposerCount == 1 {
-					evidence, authErr := driver.auth.Probe(probeCtx, driver.tab)
-					lastAuthErr = authErr
-					if authErr == nil && evidence.Ready() {
-						return nil
+				if snapshot.TemporaryChat {
+					status, err := dismissTemporaryChatOnboarding(probeCtx, driver.tab, !onboardingClicked)
+					if err != nil {
+						// A React transition can replace the execution context. Retry
+						// within surfaceTimeout rather than bypassing dialog safety.
+						// Once a click might have happened, never repeat it: the
+						// evaluation result could have been lost after Continue.
+						onboardingClicked = true
+						lastDOMErr = err
+					} else {
+						onboardingClicked = onboardingClicked || status.Clicked
+						if status.Pending {
+							lastDOMErr = errors.New("temporary chat onboarding remained visible")
+						} else if snapshot.ComposerCount == 1 {
+							lastDOMErr = nil
+							evidence, authErr := driver.auth.Probe(probeCtx, driver.tab)
+							lastAuthErr = authErr
+							if authErr == nil && evidence.Ready() {
+								return nil
+							}
+						}
 					}
 				}
 			}
