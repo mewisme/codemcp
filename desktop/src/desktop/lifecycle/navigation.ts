@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from "react"
 import { listen } from "@tauri-apps/api/event"
 
 import { isDesktopRoute } from "../layout-state"
-import { takeDesktopNavigation, type DesktopNavigationIntent } from "../native"
+import {
+  takeDesktopNavigation,
+  type DesktopNavigationIntent,
+} from "@/desktop/native/navigation"
 
 type Unlisten = () => void
 type Subscribe = (

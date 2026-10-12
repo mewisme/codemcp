@@ -2,9 +2,8 @@ import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
-import type { RuntimeTargetView } from "../native"
+import type { RuntimeTargetView } from "@/desktop/native/runtime"
 import { DesktopRuntimeOperatorPage } from "./runtime"
-
 
 const target: RuntimeTargetView = {
   target_id: "wsl:Ubuntu-24.04",
@@ -85,7 +84,9 @@ describe("Runtime management card", () => {
     expect(card).toHaveTextContent("linux / amd64")
     expect(card).toHaveTextContent("0.0.1-dev")
     expect(card).toHaveTextContent("Ready")
-    expect(screen.queryByRole("button", { name: "Restart" })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Restart" })
+    ).not.toBeInTheDocument()
 
     const user = userEvent.setup()
     await user.click(screen.getByRole("button", { name: "Refresh runtime" }))

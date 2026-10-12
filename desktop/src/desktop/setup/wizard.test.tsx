@@ -21,7 +21,7 @@ import type {
   RuntimeTargetKind,
   RuntimeTargetView,
   RuntimeTargetsSnapshot,
-} from "../native"
+} from "@/desktop/native/runtime"
 import type { DesktopSetupClient } from "./client"
 import { defaultOnboardingState } from "./model"
 import type {

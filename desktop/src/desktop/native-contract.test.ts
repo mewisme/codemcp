@@ -1,0 +1,152 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+import * as native from "./native"
+import { hideDesktop, setLauncherStartup } from "./native/lifecycle"
+import { takeDesktopNavigation } from "./native/navigation"
+import { setDesktopNotificationPreferences } from "./native/notifications"
+import {
+  invokeDesktopRuntimeOperation,
+  readDesktopOperationCatalog,
+} from "./native/operator"
+import {
+  readDesktopConnectionState,
+  switchRuntimeTarget,
+} from "./native/runtime"
+import {
+  applyDesktopSurfaceSlashPrompt,
+  setDesktopSurfaceBounds,
+  setDesktopSurfaceCanvasWallpaper,
+  setDesktopSurfaceRouteActive,
+} from "./native/surfaces"
+
+const invoke = vi.hoisted(() => vi.fn())
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
+
+describe("Desktop native IPC compatibility facade", () => {
+  beforeEach(() => invoke.mockReset().mockResolvedValue(undefined))
+
+  it("re-exports identical adapters without introducing another runtime client", () => {
+    expect(native.takeDesktopNavigation).toBe(takeDesktopNavigation)
+    expect(native.setLauncherStartup).toBe(setLauncherStartup)
+    expect(native.setDesktopNotificationPreferences).toBe(
+      setDesktopNotificationPreferences
+    )
+    expect(native.readDesktopConnectionState).toBe(readDesktopConnectionState)
+    expect(native.invokeDesktopRuntimeOperation).toBe(
+      invokeDesktopRuntimeOperation
+    )
+    expect(native.setDesktopSurfaceRouteActive).toBe(
+      setDesktopSurfaceRouteActive
+    )
+  })
+
+  it("preserves launcher, navigation and notification command serialization", async () => {
+    const preferences = {
+      enabled: true,
+      approval: false,
+      completion: true,
+      background: false,
+      suppress_when_focused: true,
+    }
+    await takeDesktopNavigation()
+    await setLauncherStartup(true)
+    await hideDesktop()
+    await setDesktopNotificationPreferences(preferences)
+
+    expect(invoke.mock.calls).toEqual([
+      ["desktop_take_navigation"],
+      ["desktop_set_startup", { enabled: true }],
+      ["desktop_hide"],
+      ["desktop_notification_preferences_set", { preferences }],
+    ])
+  })
+
+  it("preserves target and run fences for runtime and operator operations", async () => {
+    await readDesktopConnectionState()
+    await switchRuntimeTarget("target_one")
+    await readDesktopOperationCatalog("target_one", 25, 7, "run_abc")
+    await invokeDesktopRuntimeOperation(
+      "managed-agent.cancel",
+      { agent_id: "agent_one" },
+      true,
+      "target_one",
+      7,
+      "run_abc"
+    )
+
+    expect(invoke.mock.calls).toEqual([
+      ["desktop_connection_state"],
+      ["desktop_runtime_switch", { target_id: "target_one" }],
+      [
+        "desktop_operation_catalog",
+        {
+          expected_target_id: "target_one",
+          expected_generation: 7,
+          expected_run_id: "run_abc",
+          offset: 25,
+        },
+      ],
+      [
+        "desktop_runtime_invoke",
+        {
+          operation: "managed-agent.cancel",
+          input: { agent_id: "agent_one" },
+          confirmed: true,
+          expected_target_id: "target_one",
+          expected_generation: 7,
+          expected_run_id: "run_abc",
+        },
+      ],
+    ])
+  })
+
+  it("preserves WebSurface bounds, Canvas wallpaper and allowlisted Prompt arguments", async () => {
+    await setDesktopSurfaceBounds("surface_one", {
+      x: 10,
+      y: 20,
+      width: 800,
+      height: 600,
+    })
+    await setDesktopSurfaceCanvasWallpaper(
+      "surface_one",
+      "data:image/png;base64,AA==",
+      800,
+      600,
+      -10,
+      20
+    )
+    await applyDesktopSurfaceSlashPrompt("surface_one", "review", "Run review")
+
+    expect(invoke.mock.calls).toEqual([
+      [
+        "desktop_surface_set_bounds",
+        {
+          surface_id: "surface_one",
+          x: 10,
+          y: 20,
+          width: 800,
+          height: 600,
+        },
+      ],
+      [
+        "desktop_surface_set_canvas_wallpaper",
+        {
+          surface_id: "surface_one",
+          image: "data:image/png;base64,AA==",
+          width: 800,
+          height: 600,
+          offset_x: -10,
+          offset_y: 20,
+        },
+      ],
+      [
+        "desktop_surface_apply_slash_prompt",
+        {
+          surface_id: "surface_one",
+          name: "review",
+          text: "Run review",
+        },
+      ],
+    ])
+  })
+})

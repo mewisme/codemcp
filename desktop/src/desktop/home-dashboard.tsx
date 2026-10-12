@@ -39,7 +39,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { ValueCut } from "@/components/keyframery/value-cut"
 import { StateCut } from "@/components/keyframery/state-cut"
-import type { RuntimeTargetView } from "./native"
+import type { RuntimeTargetView } from "@/desktop/native/runtime"
 import type { DesktopShellPhase } from "./runtime-shell"
 import type { HomeInsights } from "./home-insights"
 import type { StatusOverview, Workspace } from "@/lib/runtime-domain"

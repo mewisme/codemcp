@@ -24,7 +24,7 @@ production Browser Admin page tree. Do not reintroduce an Admin HTTP client.
 | Go Desktop transport | repository `internal/runtime/desktopprotocol/`, `internal/runtime/desktoptransport/` | Wire contracts, session binding, authorization, event streams, WebSurface leases and transport limits |
 | Tauri protocol | `../src-tauri/src/protocol/{contract,client,transport}.rs` | Secure native protocol session, control/stream channels, heartbeat and reconnect |
 | Tauri native host | `../src-tauri/src/native/` | Runtime discovery/switch, WebView registry/profile/geometry/parking, OS window/tray/notifications, setup bootstrap |
-| Desktop React shell | `desktop/main.tsx`, `desktop/app.tsx`, `desktop/control-center.tsx`, `desktop/runtime-shell.ts`, `desktop/runtime-client.ts`, `desktop/native.ts` | Setup-or-shell entry, navigation, runtime read models, immutable target-bound operation client and typed native IPC facade |
+| Desktop React shell | `desktop/main.tsx`, `desktop/app.tsx`, `desktop/control-center.tsx`, `desktop/runtime-shell.ts`, `desktop/runtime-client.ts`, `desktop/native/`, `desktop/native.ts` | Setup-or-shell entry, navigation, runtime read models, immutable target-bound operation client and typed native IPC facade |
 | Desktop feature UI | `desktop/{openai-workspace,operator,workspace-management,setup,lifecycle}/` | Page state, forms, inspector and presentation of Go-owned operations |
 | Desktop appearance | `desktop/presentation/`, `desktop/motion/` | **One** Standard/Canvas presentation state, surface variables, optional effects and reduced-motion policy |
 | Telegram client | `mini-app/` | Telegram session and API, independent live feed and mobile UI; no Tauri IPC dependency |
@@ -37,7 +37,7 @@ parallel stores, protocol clients or renderers.
 The runtime-specific flow is:
 `DesktopApp` → `DesktopControlCenter` → `useDesktopRuntimeShell` →
 `DesktopRuntimeClient.withBinding({ targetId, generation, runId })` →
-`desktop/native.ts` Tauri IPC → Rust `RuntimeTargetManager` /
+`desktop/native/operator.ts` typed Tauri IPC (also re-exported by `desktop/native.ts`) → Rust `RuntimeTargetManager` /
 `DesktopProtocolClient` → Go Desktop transport / application dispatcher.
 
 All protected operations require the exact selected target, connection generation
@@ -59,10 +59,15 @@ with Canvas materials/effects applied by the existing presentation owner.
 
 The authoritative registration list is
 `../src-tauri/src/lib.rs` (`tauri::generate_handler!`), and the current
-TypeScript facade is `desktop/native.ts`. At the audit baseline there are
-**39 registered Tauri commands**; **31 direct `invoke()` command IDs** appear
-in `desktop/native.ts`. The eight other registered commands are consumed
-elsewhere or retained as native entrypoints.
+TypeScript compatibility facade is `desktop/native.ts`; its typed adapters live
+in `desktop/native/{runtime,surfaces,operator,lifecycle,navigation,notifications}.ts`.
+Runtime binding and target discovery use `runtime.ts`, canonical Go operations and
+read models use `operator.ts`, and the ordered native WebView route gate lives only
+in `surfaces.ts`. The facade only re-exports those modules; no second IPC client is
+created. Existing Setup native bootstrap commands remain in their dedicated Setup
+client. At the audit baseline there were **39 registered Tauri commands** and
+**31 direct `invoke()` command IDs** in the original combined facade; the eight
+other commands were consumed elsewhere or retained as native entrypoints.
 
 | Group | Registered command IDs |
 | --- | --- |

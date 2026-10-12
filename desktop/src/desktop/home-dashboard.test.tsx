@@ -10,7 +10,8 @@ vi.mock("sonner", () => ({
 
 import type { ApprovalRequest } from "@/lib/api-types"
 import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
-import type { DesktopOperatorState, RuntimeTargetView } from "./native"
+import type { DesktopOperatorState } from "@/desktop/native/operator"
+import type { RuntimeTargetView } from "@/desktop/native/runtime"
 import type { OperatorAgent } from "./operator/client"
 import { DesktopHomeDashboard } from "./home-dashboard"
 import { useHomeInsights, type HomeInsightReaders } from "./home-insights"

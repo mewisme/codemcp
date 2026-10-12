@@ -46,14 +46,14 @@ import {
   TableRow,
 } from "@/components/ui/table"
 
-import type { RuntimeTargetView } from "../native"
+import type { RuntimeTargetView } from "@/desktop/native/runtime"
+import { invokeDesktopRuntimeOperation } from "@/desktop/native/operator"
 import {
-  invokeDesktopRuntimeOperation,
   manageRuntimeTarget,
   readRuntimeTargets,
   retryRuntimeTarget,
   startRuntimeTarget,
-} from "../native"
+} from "@/desktop/native/runtime"
 import type { DesktopShellPhase } from "../runtime-shell"
 import { useStatusToast } from "../use-status-toast"
 
@@ -484,11 +484,13 @@ export function DesktopRuntimeOperatorPage({
         onOpenChange={(open) => {
           if (!open) setAction(null)
         }}
-        title={action === "down"
-          ? "Stop managed runtime?"
-          : action === "restart"
-            ? "Restart managed runtime?"
-            : "Update managed runtime?"}
+        title={
+          action === "down"
+            ? "Stop managed runtime?"
+            : action === "restart"
+              ? "Restart managed runtime?"
+              : "Update managed runtime?"
+        }
         description="This command is executed through CodeMCP's canonical runtime lifecycle. It may interrupt Desktop sessions and active work. The launcher itself will not be updated."
         confirmLabel={`Confirm ${action === "down" ? "stop" : action === "restart" ? "restart" : "update"}`}
         destructive={action === "down"}

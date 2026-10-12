@@ -1,4 +1,5 @@
-import type { DesktopAgentSnapshot, DesktopAgentSurface } from "./native"
+import type { DesktopAgentSnapshot } from "@/desktop/native/operator"
+import type { DesktopAgentSurface } from "@/desktop/native/surfaces"
 
 export type ChildTab = {
   agent: DesktopAgentSnapshot

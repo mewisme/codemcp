@@ -5,7 +5,7 @@ import {
   useDesktopNativeNavigation,
   type DesktopNavigationOptions,
 } from "./navigation"
-import type { DesktopNavigationIntent } from "../native"
+import type { DesktopNavigationIntent } from "@/desktop/native/navigation"
 
 function harness(initial: DesktopNavigationIntent | null) {
   let notify: (intent: DesktopNavigationIntent) => void = () => {}

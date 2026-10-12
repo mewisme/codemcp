@@ -9,10 +9,8 @@ import {
 } from "react-router-dom"
 import { describe, expect, it, vi } from "vitest"
 
-import type {
-  DesktopConnectionSnapshot,
-  DesktopOperatorState,
-} from "@/desktop/native"
+import type { DesktopConnectionSnapshot } from "@/desktop/native/runtime"
+import type { DesktopOperatorState } from "@/desktop/native/operator"
 import { DesktopActivityRoute } from "./index"
 
 const journal = [

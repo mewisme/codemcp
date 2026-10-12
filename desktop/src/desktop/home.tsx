@@ -38,7 +38,7 @@ import type { RuntimeClient } from "@/lib/runtime-client"
 import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
 
 import type { DesktopShellPhase } from "./runtime-shell"
-import type { RuntimeTargetView } from "./native"
+import type { RuntimeTargetView } from "@/desktop/native/runtime"
 import { DesktopHomeDashboard } from "./home-dashboard"
 import { useHomeInsights } from "./home-insights"
 import { DesktopPageHeaderActions } from "./page-header-actions"

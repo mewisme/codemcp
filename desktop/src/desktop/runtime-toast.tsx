@@ -1,7 +1,11 @@
 import { useEffect, useRef } from "react"
 import { toast } from "sonner"
 
-import type { DesktopConnectionSnapshot, DesktopRuntimeAttachmentStatus, RuntimeTargetView } from "./native"
+import type {
+  DesktopConnectionSnapshot,
+  DesktopRuntimeAttachmentStatus,
+  RuntimeTargetView,
+} from "@/desktop/native/runtime"
 import { desktopRecovery } from "./recovery"
 import type { DesktopRoutePath } from "./layout-state"
 import type { DesktopShellPhase } from "./runtime-shell"

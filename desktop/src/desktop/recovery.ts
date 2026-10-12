@@ -1,4 +1,8 @@
-import type { DesktopConnectionSnapshot, DesktopRuntimeAttachmentStatus, RuntimeTargetView } from "./native"
+import type {
+  DesktopConnectionSnapshot,
+  DesktopRuntimeAttachmentStatus,
+  RuntimeTargetView,
+} from "@/desktop/native/runtime"
 import type { DesktopShellPhase } from "./runtime-shell"
 
 export type DesktopRecovery = {

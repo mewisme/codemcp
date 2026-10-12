@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react"
 
 import type { SettingResult } from "@/lib/api-types"
 
-import type { RuntimeTargetView } from "../native"
+import type { RuntimeTargetView } from "@/desktop/native/runtime"
 import type { DesktopSetupClient } from "./client"
 import {
   canReviewRuntimeSetup,

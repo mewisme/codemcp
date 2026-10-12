@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { desktopRecovery } from "./recovery"
-import type { DesktopConnectionSnapshot, RuntimeTargetView } from "./native"
+import type { DesktopConnectionSnapshot, RuntimeTargetView } from "@/desktop/native/runtime"
 
 const connection: DesktopConnectionSnapshot = {
   phase: "connected",

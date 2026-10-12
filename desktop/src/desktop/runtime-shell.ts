@@ -7,7 +7,7 @@ import {
   type DesktopRuntimeAttachmentStatus,
   type DesktopConnectionPhase,
   type RuntimeTargetsSnapshot,
-} from "./native"
+} from "@/desktop/native/runtime"
 
 export type DesktopShellPhase =
   | "discovering"

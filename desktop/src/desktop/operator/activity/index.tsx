@@ -8,15 +8,15 @@ import { ActivityEventExplorer } from "./event-explorer"
 import { DesktopPageHeaderActions } from "../../page-header-actions"
 import { useStatusToast } from "../../use-status-toast"
 
+import type { DesktopConnectionSnapshot } from "@/desktop/native/runtime"
 import type {
-  DesktopConnectionSnapshot,
   DesktopOperatorState,
   DesktopOperatorStream,
-} from "@/desktop/native"
+} from "@/desktop/native/operator"
 import {
   invokeDesktopRuntimeOperation,
   readDesktopOperatorState,
-} from "@/desktop/native"
+} from "@/desktop/native/operator"
 import {
   parseActivityHistory,
   shouldReconcileStream,

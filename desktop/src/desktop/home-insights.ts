@@ -4,7 +4,10 @@ import {
   listOperatorRequests,
   type OperatorAgent,
 } from "./operator/client"
-import { readDesktopOperatorState, type DesktopOperatorState } from "./native"
+import {
+  readDesktopOperatorState,
+  type DesktopOperatorState,
+} from "@/desktop/native/operator"
 import type { ApprovalRequest } from "@/lib/api-types"
 
 export type HomeInsights = {

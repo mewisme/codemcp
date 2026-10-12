@@ -1,5 +1,5 @@
 import type { DevToolsEventLike } from "@/components/ui/localmode/event-log-viewer"
-import type { DesktopOperatorStream } from "@/desktop/native"
+import type { DesktopOperatorStream } from "@/desktop/native/operator"
 
 /** Allowlist only presentation-safe canonical fields; never forward raw payloads. */
 export function toLocalmodeEvents(

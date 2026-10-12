@@ -11,11 +11,11 @@ vi.mock("sonner", () => ({
   },
 }))
 import { DesktopActivityPage } from "./index"
+import type { DesktopConnectionSnapshot } from "@/desktop/native/runtime"
 import type {
-  DesktopConnectionSnapshot,
   DesktopOperatorState,
   DesktopOperatorStream,
-} from "@/desktop/native"
+} from "@/desktop/native/operator"
 
 function connection(target: string, run: string): DesktopConnectionSnapshot {
   return {

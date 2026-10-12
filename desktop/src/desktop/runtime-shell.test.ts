@@ -5,7 +5,7 @@ import type {
   RuntimeSwitchResult,
   RuntimeTargetView,
   RuntimeTargetsSnapshot,
-} from "./native"
+} from "@/desktop/native/runtime"
 import {
   resolveDesktopShellPhase,
   runtimeInventoryNeedsSync,

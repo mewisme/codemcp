@@ -7,7 +7,7 @@ import {
   switchRuntimeTarget,
   type RuntimeSwitchResult,
   type RuntimeTargetsSnapshot,
-} from "../native"
+} from "@/desktop/native/runtime"
 import type {
   LauncherOnboardingState,
   SetupExecutionResponse,

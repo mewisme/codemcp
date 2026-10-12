@@ -6,7 +6,7 @@ import {
   type RuntimeOperationTransport,
 } from "@/lib/runtime-client"
 
-import { invokeDesktopRuntimeOperation } from "./native"
+import { invokeDesktopRuntimeOperation } from "@/desktop/native/operator"
 
 export type DesktopRuntimeInvoke = <K extends RuntimeOperation>(
   operation: K,
@@ -45,9 +45,7 @@ export class DesktopRuntimeTransport implements RuntimeOperationTransport {
       this.binding.generation === undefined ||
       !this.binding.runId
     ) {
-      return Promise.reject(
-        new Error("Desktop runtime session is not bound")
-      )
+      return Promise.reject(new Error("Desktop runtime session is not bound"))
     }
     return this.invokeOperation(
       operation,

@@ -50,7 +50,7 @@ import {
   invokeDesktopRuntimeOperation,
   readDesktopOperationCatalog,
   type DesktopOperationDescriptor,
-} from "@/desktop/native"
+} from "@/desktop/native/operator"
 import {
   SCOPES,
   scopeForOperation,

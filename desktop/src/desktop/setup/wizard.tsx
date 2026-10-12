@@ -55,7 +55,7 @@ import {
 } from "@/components/ui/sidebar"
 
 import type { DesktopSetupClient } from "./client"
-import type { RuntimeTargetView } from "../native"
+import type { RuntimeTargetView } from "@/desktop/native/runtime"
 import { DesktopAppIcon } from "../app-icon"
 import { useStatusToast } from "../use-status-toast"
 import { ConfigScopeStep } from "./config-scope"

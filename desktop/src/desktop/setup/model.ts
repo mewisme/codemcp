@@ -1,4 +1,4 @@
-import type { RuntimeTargetView } from "../native"
+import type { RuntimeTargetView } from "@/desktop/native/runtime"
 import type { SettingResult } from "@/lib/api-types"
 import type {
   LauncherOnboardingState,
