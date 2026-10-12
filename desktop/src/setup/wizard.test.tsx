@@ -186,6 +186,13 @@ describe("DesktopSetupWizard", () => {
     await user.click(screen.getByRole("button", { name: "Stage change" }))
     expect(screen.getByText("Pending apply")).toBeInTheDocument()
     expect(client.setCalls).toHaveLength(0)
+    // Navigating away from the extracted runtime step must retain deferred
+    // changes inside the wizard's single setup controller.
+    await user.click(screen.getByRole("button", { name: "Back" }))
+    expect(await screen.findByText("System target")).toBeInTheDocument()
+    await clickContinue(user)
+    expect(await screen.findByText("Pending apply")).toBeInTheDocument()
+    expect(client.setCalls).toHaveLength(0)
     await clickContinue(user)
 
     expect(await screen.findByText("MCP config reads")).toBeInTheDocument()
