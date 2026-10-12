@@ -34,6 +34,105 @@ func TestManagerCoalescesChallengeAndRequest(t *testing.T) {
 	}
 }
 
+func TestApprovalTimeoutRetriesBoundToIntentAcrossChallenges(t *testing.T) {
+	m, now := testManager()
+	m.requestTTL = time.Second
+	for attempt := 1; attempt <= 4; attempt++ {
+		challenge, _, err := m.CreateChallenge(testChallenge("session-a", "ws_x", "cm update"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, created, err := m.CreateRequest(challenge.ID, "session-a", "ws_x")
+		if attempt == 4 {
+			if !errors.Is(err, ErrApprovalRetryExhausted) || created {
+				t.Fatalf("attempt %d: created=%v err=%v", attempt, created, err)
+			}
+			break
+		}
+		if err != nil || !created {
+			t.Fatalf("attempt %d: created=%v err=%v", attempt, created, err)
+		}
+		*now = now.Add(2 * time.Second)
+		m.PurgeExpired()
+	}
+}
+
+func TestApprovalDenialDoesNotAuthorizeTimeoutRetry(t *testing.T) {
+	m, _ := testManager()
+	challenge, _, _ := m.CreateChallenge(testChallenge("session-a", "ws_x", "cm update"))
+	request, _, err := m.CreateRequest(challenge.ID, "session-a", "ws_x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Deny(request.ID, "reviewer", "denied"); err != nil {
+		t.Fatal(err)
+	}
+	challenge, _, _ = m.CreateChallenge(testChallenge("session-a", "ws_x", "cm update"))
+	if _, _, err := m.CreateRequest(challenge.ID, "session-a", "ws_x"); !errors.Is(err, ErrApprovalRetryNotExpired) {
+		t.Fatalf("denial retry: %v", err)
+	}
+}
+
+func TestApprovalTimeoutBudgetDoesNotBlockIndependentSessions(t *testing.T) {
+	m, now := testManager()
+	m.requestTTL = time.Second
+	for attempt := 0; attempt < 3; attempt++ {
+		challenge, _, err := m.CreateChallenge(testChallenge("session-a", "ws_x", "cm update"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := m.CreateRequest(challenge.ID, "session-a", "ws_x"); err != nil {
+			t.Fatal(err)
+		}
+		*now = now.Add(2 * time.Second)
+		m.PurgeExpired()
+	}
+	challenge, _, err := m.CreateChallenge(testChallenge("session-b", "ws_x", "cm update"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, created, err := m.CreateRequest(challenge.ID, "session-b", "ws_x"); err != nil || !created {
+		t.Fatalf("another session must retain its first attempt: created=%v err=%v", created, err)
+	}
+}
+
+func TestApprovalTimeoutBudgetResetsAfterSuccessfulConsumption(t *testing.T) {
+	m, now := testManager()
+	m.requestTTL = time.Second
+	for attempt := 0; attempt < 2; attempt++ {
+		challenge, _, err := m.CreateChallenge(testChallenge("session-a", "ws_x", "cm update"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err = m.CreateRequest(challenge.ID, "session-a", "ws_x"); err != nil {
+			t.Fatal(err)
+		}
+		*now = now.Add(2 * time.Second)
+		m.PurgeExpired()
+	}
+	challenge, _, err := m.CreateChallenge(testChallenge("session-a", "ws_x", "cm update"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, _, err := m.CreateRequest(challenge.ID, "session-a", "ws_x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Approve(request.ID, "reviewer", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Consume(request.ID); err != nil {
+		t.Fatal(err)
+	}
+	challenge, _, err = m.CreateChallenge(testChallenge("session-a", "ws_x", "cm update"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, created, err := m.CreateRequest(challenge.ID, "session-a", "ws_x"); err != nil || !created {
+		t.Fatalf("independent later approval attempt should start anew: created=%v err=%v", created, err)
+	}
+}
+
 func TestCreateRequestRejectsOverlongTitle(t *testing.T) {
 	manager, _ := testManager()
 	challenge, _, err := manager.CreateChallenge(testChallenge("session-a", "ws_x", "cm update"))

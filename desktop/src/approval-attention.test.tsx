@@ -73,7 +73,14 @@ describe("DesktopApprovalAttention", () => {
     const user = userEvent.setup()
     let requests = [
       request,
-      { ...request, id: "req_next", title: "Approve next operation" },
+      {
+        ...request,
+        id: "req_next",
+        title: "Approve next operation",
+        created_at: new Date(
+          Date.parse(request.created_at) + 1000
+        ).toISOString(),
+      },
     ]
     vi.mocked(listOperatorRequests).mockImplementation(async () => requests)
     vi.mocked(resolveOperatorRequest).mockImplementation(async (_, id) => {
@@ -96,6 +103,13 @@ describe("DesktopApprovalAttention", () => {
     expect(toast.warning).not.toHaveBeenCalled()
     expect(screen.getByRole("timer")).toHaveTextContent(/\d{2}:\d{2} remaining/)
     expect(screen.getByRole("tab", { name: "Request" })).toBeInTheDocument()
+    expect(
+      screen.getByRole("tablist", { name: "Pending approval requests" })
+    ).toHaveAttribute("data-variant", "line")
+    expect(screen.getByRole("tab", { name: "1 · config_set" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
 
     await user.click(screen.getByRole("tab", { name: "Context" }))
     expect(screen.getAllByText("ws_test")).toHaveLength(2)
@@ -153,6 +167,134 @@ describe("DesktopApprovalAttention", () => {
     }
   })
 
+  it("sorts approval tabs oldest-first and preserves manual selection when more arrive", async () => {
+    const user = userEvent.setup()
+    const old = {
+      ...request,
+      id: "req_old",
+      title: "Old request",
+      created_at: "2026-01-01T00:00:00Z",
+    }
+    const middle = {
+      ...request,
+      id: "req_mid",
+      title: "Middle request",
+      created_at: "2026-01-01T00:00:01Z",
+    }
+    let requests = [middle, old]
+    vi.mocked(listOperatorRequests).mockImplementation(async () => requests)
+    const { unmount } = renderAttention()
+    expect(await screen.findByText("Old request")).toBeInTheDocument()
+    const tabs = screen.getByRole("tablist", {
+      name: "Pending approval requests",
+    })
+    expect(
+      Array.from(tabs.querySelectorAll('[role="tab"]')).map((item) =>
+        item.getAttribute("title")
+      )
+    ).toEqual(["Old request · ws_test", "Middle request · ws_test"])
+    await user.click(screen.getByRole("tab", { name: "2 · config_set" }))
+    expect(screen.getByText("Middle request")).toBeInTheDocument()
+
+    requests = [
+      {
+        ...request,
+        id: "req_new",
+        title: "Newest request",
+        created_at: "2026-01-01T00:00:02Z",
+      },
+      middle,
+      old,
+    ]
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 1600))
+    })
+    expect(screen.getByText("Middle request")).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "2 · config_set" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    expect(focusDesktopForApproval).toHaveBeenCalledTimes(1)
+    unmount()
+  })
+
+  it("removes an expired tab locally and focuses the oldest remaining request", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(listOperatorRequests).mockResolvedValue([
+        {
+          ...request,
+          id: "req_expires",
+          title: "Expiring first",
+          created_at: "2026-01-01T00:00:00Z",
+          expires_at: new Date(Date.now() + 1200).toISOString(),
+        },
+        {
+          ...request,
+          id: "req_remains",
+          title: "Still pending",
+          created_at: "2026-01-01T00:00:01Z",
+          expires_at: new Date(Date.now() + 20_000).toISOString(),
+        },
+      ])
+      const { unmount, onOpenChange } = renderAttention()
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(screen.getByText("Expiring first")).toBeInTheDocument()
+      expect(screen.getAllByRole("tab", { name: /config_set/ })).toHaveLength(2)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000)
+      })
+      expect(screen.queryByText("Expiring first")).not.toBeInTheDocument()
+      expect(screen.getByText("Still pending")).toBeInTheDocument()
+      expect(
+        screen.queryByRole("tablist", { name: "Pending approval requests" })
+      ).not.toBeInTheDocument()
+      expect(onOpenChange).toHaveBeenLastCalledWith(true)
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps pending decisions and errors scoped to each request tab", async () => {
+    const user = userEvent.setup()
+    let finishFirst!: () => void
+    const earlier = { ...request, id: "req_earlier", title: "Earlier decision", created_at: "2026-01-01T00:00:00Z" }
+    const later = { ...request, id: "req_later", title: "Later decision", created_at: "2026-01-01T00:00:01Z" }
+    vi.mocked(listOperatorRequests).mockResolvedValue([later, earlier])
+    vi.mocked(resolveOperatorRequest).mockImplementation(async (_target, id) => {
+      if (id === earlier.id) {
+        await new Promise<void>((resolve) => {
+          finishFirst = resolve
+        })
+      }
+    })
+    const { unmount } = renderAttention()
+    expect(await screen.findByText("Earlier decision")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Approve" }))
+    expect(screen.getByRole("button", { name: "Approving..." })).toBeDisabled()
+    await user.click(screen.getByRole("tab", { name: "2 · config_set" }))
+    expect(screen.getByText("Later decision")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled()
+    await user.click(screen.getByRole("button", { name: "Deny" }))
+    await waitFor(() =>
+      expect(resolveOperatorRequest).toHaveBeenCalledWith(
+        "target_a",
+        later.id,
+        "deny",
+        "",
+        { generation: 5, runId: "run_a" }
+      )
+    )
+    expect(screen.getByText("Earlier decision")).toBeInTheDocument()
+    await act(async () => finishFirst())
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+    unmount()
+  })
+
   it("focuses once per new approval instead of stealing focus on every poll", async () => {
     vi.useFakeTimers()
     try {
@@ -177,11 +319,8 @@ describe("DesktopApprovalAttention", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1500)
       })
-      expect(focusDesktopForApproval).toHaveBeenLastCalledWith(
-        "run_command",
-        "ws_test"
-      )
-      expect(focusDesktopForApproval).toHaveBeenCalledTimes(2)
+      // A new tab must not steal focus while an approval is already open.
+      expect(focusDesktopForApproval).toHaveBeenCalledTimes(1)
       unmount()
     } finally {
       vi.useRealTimers()
@@ -194,8 +333,12 @@ describe("DesktopApprovalAttention", () => {
     expect(
       await screen.findByText("Review configuration change")
     ).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument()
-    fireEvent.pointerDown(document.querySelector('[data-slot="dialog-overlay"]')!)
+    expect(
+      screen.queryByRole("button", { name: "Close" })
+    ).not.toBeInTheDocument()
+    fireEvent.pointerDown(
+      document.querySelector('[data-slot="dialog-overlay"]')!
+    )
     await user.keyboard("{Escape}")
     expect(screen.getByRole("dialog")).toBeInTheDocument()
     expect(screen.getByText("Review configuration change")).toBeInTheDocument()
@@ -205,7 +348,7 @@ describe("DesktopApprovalAttention", () => {
     expect(focusDesktopForApproval).toHaveBeenCalledTimes(1)
   })
 
-  it("counts down and blocks approval and denial after expiry", async () => {
+  it("removes an expired request immediately without waiting for the next poll", async () => {
     vi.useFakeTimers()
     try {
       vi.mocked(listOperatorRequests).mockResolvedValue([
@@ -224,10 +367,7 @@ describe("DesktopApprovalAttention", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000)
       })
-      expect(screen.getByRole("timer")).toHaveTextContent("Expired")
-      expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled()
-      expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled()
-      fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
       expect(resolveOperatorRequest).not.toHaveBeenCalled()
       unmount()
     } finally {
@@ -297,14 +437,16 @@ describe("DesktopApprovalAttention", () => {
         "Approval response timed out"
       )
       expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled()
-      expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: "Close" })
+      ).not.toBeInTheDocument()
       unmount()
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it("keeps expired requests visible until the runtime removes them", async () => {
+  it("removes expired requests even when a decision is unresolved", async () => {
     vi.useFakeTimers()
     try {
       vi.mocked(listOperatorRequests).mockResolvedValue([
@@ -322,14 +464,8 @@ describe("DesktopApprovalAttention", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000)
       })
-      expect(screen.getByRole("timer")).toHaveTextContent("Expired")
+      expect(screen.queryByRole("timer")).not.toBeInTheDocument()
       fireEvent.keyDown(document, { key: "Escape" })
-      expect(onOpenChange).toHaveBeenLastCalledWith(true)
-      expect(screen.getByRole("timer")).toHaveTextContent("Expired")
-      vi.mocked(listOperatorRequests).mockResolvedValue([])
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1500)
-      })
       expect(onOpenChange).toHaveBeenLastCalledWith(false)
       expect(screen.queryByRole("timer")).not.toBeInTheDocument()
       unmount()

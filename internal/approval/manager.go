@@ -47,6 +47,7 @@ type Manager struct {
 	challengeByTarget     map[string]string
 	requests              map[string]*requestRecord
 	activeByCaller        map[string]string
+	requestAttempts       map[string]int
 	cliCapabilities       map[string]*cliCapabilityRecord
 	runtimeGrants         []runtimeGrant
 	now                   func() time.Time
@@ -62,7 +63,7 @@ type Manager struct {
 
 func NewManager(instanceID string) *Manager {
 	return &Manager{
-		instanceID: strings.TrimSpace(instanceID), challenges: map[string]*challengeRecord{}, challengeByTarget: map[string]string{}, requests: map[string]*requestRecord{}, activeByCaller: map[string]string{},
+		instanceID: strings.TrimSpace(instanceID), challenges: map[string]*challengeRecord{}, challengeByTarget: map[string]string{}, requests: map[string]*requestRecord{}, activeByCaller: map[string]string{}, requestAttempts: map[string]int{},
 		cliCapabilities: map[string]*cliCapabilityRecord{}, runtimeGrants: []runtimeGrant{}, now: time.Now, newID: randomID, challengeTTL: DefaultChallengeTTL, requestTTL: DefaultRequestTTL, retryTTL: DefaultRetryTTL, runtimeGrantTTL: DefaultRuntimeGrantTTL, pendingLimit: DefaultPendingLimit, workspacePendingLimit: DefaultWorkspacePendingLimit,
 		events: newEventStream(),
 	}
@@ -247,6 +248,23 @@ func (m *Manager) createRequestLocked(challenge *challengeRecord, callerID, work
 		}
 		delete(m.activeByCaller, callerID)
 	}
+	// A new challenge ID must not reset the timeout budget for the same
+	// session and guarded intent. Only expired pending requests may be retried.
+	attemptKey := approvalAttemptKey(challenge.value.SessionHash, callerID, challenge.value.Digest)
+	if attempts := m.requestAttempts[attemptKey]; attempts >= 3 {
+		return Request{}, false, ErrApprovalRetryExhausted
+	}
+	if m.requestAttempts[attemptKey] > 0 {
+		var latest *requestRecord
+		for _, previous := range m.requests {
+			if previous.value.SessionHash == challenge.value.SessionHash && previous.value.callerID == callerID && previous.value.Digest == challenge.value.Digest && (latest == nil || previous.value.CreatedAt.After(latest.value.CreatedAt)) {
+				latest = previous
+			}
+		}
+		if latest != nil && (latest.value.Status != StatusExpired || latest.value.Reason != "approval request expired") {
+			return Request{}, false, ErrApprovalRetryNotExpired
+		}
+	}
 	if m.pendingLimit > 0 && m.pendingCountLocked("") >= m.pendingLimit {
 		return Request{}, false, ErrPendingLimit
 	}
@@ -263,6 +281,7 @@ func (m *Manager) createRequestLocked(challenge *challengeRecord, callerID, work
 		CreatedAt: now, ExpiresAt: now.Add(m.requestTTL), callerID: callerID, challengeID: challenge.value.ID, suppressNotifications: challenge.value.suppressNotifications,
 	}
 	m.requests[id] = &requestRecord{value: value, resolved: make(chan struct{})}
+	m.requestAttempts[attemptKey]++
 	m.activeByCaller[callerID] = id
 	challenge.value.requestID = id
 	m.emitLocked(EventPending, value)
@@ -502,6 +521,7 @@ func (m *Manager) ClaimApprovedCLI(input RetryInput, cli CLIInvocation) (Request
 		m.cliCapabilities[capability] = &cliCapabilityRecord{requestID: record.value.ID, args: append([]string(nil), cli.Args...), expiresAt: expiresAt}
 	}
 	record.value.Status, record.value.ConsumedAt = StatusConsumed, now
+	delete(m.requestAttempts, approvalAttemptKey(record.value.SessionHash, record.value.callerID, record.value.Digest))
 	m.clearActiveLocked(record.value)
 	m.emitLocked(EventClaimed, record.value)
 	return cloneRequest(record.value), capability, true, nil
@@ -572,6 +592,7 @@ func (m *Manager) Consume(id string) (Request, error) {
 		return Request{}, fmt.Errorf("%w: %s", ErrRequestNotApproved, record.value.Status)
 	}
 	record.value.Status, record.value.ConsumedAt = StatusConsumed, now
+	delete(m.requestAttempts, approvalAttemptKey(record.value.SessionHash, record.value.callerID, record.value.Digest))
 	m.clearActiveLocked(record.value)
 	m.emitLocked(EventClaimed, record.value)
 	return cloneRequest(record.value), nil
@@ -778,6 +799,10 @@ func (m *Manager) removeChallengeLocked(value Challenge) {
 }
 
 func challengeTargetKey(callerID, digest string) string { return callerID + "\x00" + digest }
+
+func approvalAttemptKey(sessionHash, callerID, digest string) string {
+	return sessionHash + "\x00" + callerID + "\x00" + digest
+}
 
 func normalizeRetryInput(input RetryInput) RetryInput {
 	input.CallerID = strings.TrimSpace(input.CallerID)

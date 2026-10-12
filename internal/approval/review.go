@@ -105,6 +105,7 @@ func (s *ReviewService) Resolve(input ReviewInput) (Request, error) {
 			requestID: record.value.ID, workspaceID: record.value.WorkspaceID, targetTool: record.value.TargetTool,
 			pattern: pattern, createdAt: now, expiresAt: expiresAt,
 		})
+		delete(m.requestAttempts, approvalAttemptKey(record.value.SessionHash, record.value.callerID, record.value.Digest))
 		m.clearActiveLocked(record.value)
 		m.closeResolvedLocked(record)
 		m.emitLocked(EventApproved, record.value)
