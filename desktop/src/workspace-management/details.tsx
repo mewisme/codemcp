@@ -25,7 +25,7 @@ import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import type { Workspace } from "@/lib/runtime-domain"
 import type { WorkspaceContainer } from "./client"
 import { panelHeight, type DangerAction, type EditorAction } from "./model"
-import { useStatusToast } from "../use-status-toast"
+import { useStatusToast } from "../shell/use-status-toast"
 
 export function WorkspaceDetail({
   workspace,

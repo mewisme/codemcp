@@ -14,8 +14,8 @@ import {
   SidebarRail,
   SidebarTrigger,
 } from "@/components/ui/sidebar"
-import { DesktopAppIcon } from "../app-icon"
-import type { DesktopRoutePath } from "../layout-state"
+import { DesktopAppIcon } from "./app-icon"
+import type { DesktopRoutePath } from "./layout-state"
 import type { DesktopShellPhase } from "../runtime-shell"
 import {
   primaryNavigation,

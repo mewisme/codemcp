@@ -52,8 +52,8 @@ import {
 } from "@/components/ui/empty"
 import { Textarea } from "@/components/ui/textarea"
 import type { ApprovalRequest } from "@/lib/api-types"
-import { DesktopPageHeaderActions } from "../../page-header-actions"
-import { useStatusToast } from "../../use-status-toast"
+import { DesktopPageHeaderActions } from "../../shell/page-header-actions"
+import { useStatusToast } from "../../shell/use-status-toast"
 
 import {
   listOperatorGrants,

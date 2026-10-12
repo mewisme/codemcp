@@ -33,7 +33,7 @@ import {
 } from "./model"
 import { SetupStepCard } from "./step-card"
 import { useSetupErrorToast } from "./use-setup-error-toast"
-import { useStatusToast } from "../use-status-toast"
+import { useStatusToast } from "../shell/use-status-toast"
 
 export function DesktopSetupDashboard({
   client,

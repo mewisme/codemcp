@@ -15,7 +15,7 @@ vi.mock("./controller", () => ({
 vi.mock("./use-setup-error-toast", () => ({
   useSetupErrorToast: vi.fn(),
 }))
-vi.mock("../use-status-toast", () => ({
+vi.mock("../shell/use-status-toast", () => ({
   useStatusToast: vi.fn(),
 }))
 vi.mock("./config-scope", () => ({

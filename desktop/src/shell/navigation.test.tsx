@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { desktopRoutePaths } from "../layout-state"
+import { desktopRoutePaths } from "./layout-state"
 import {
   activeDesktopNavigationPath,
   navigation,

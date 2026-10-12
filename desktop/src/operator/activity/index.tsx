@@ -5,8 +5,8 @@ import { useLocation, useNavigate } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ActivityEventExplorer } from "./event-explorer"
-import { DesktopPageHeaderActions } from "../../page-header-actions"
-import { useStatusToast } from "../../use-status-toast"
+import { DesktopPageHeaderActions } from "../../shell/page-header-actions"
+import { useStatusToast } from "../../shell/use-status-toast"
 
 import type { DesktopConnectionSnapshot } from "@/native/runtime"
 import type {

@@ -44,8 +44,8 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
-import { DesktopPageHeaderActions } from "../page-header-actions"
-import { useStatusToast } from "../use-status-toast"
+import { DesktopPageHeaderActions } from "../shell/page-header-actions"
+import { useStatusToast } from "../shell/use-status-toast"
 import {
   invokeDesktopRuntimeOperation,
   readDesktopOperationCatalog,

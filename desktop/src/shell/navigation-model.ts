@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react"
-import type { DesktopRoutePath } from "../layout-state"
+import type { DesktopRoutePath } from "./layout-state"
 import type { DesktopShellPhase } from "../runtime-shell"
 
 export type NavigationItem = {

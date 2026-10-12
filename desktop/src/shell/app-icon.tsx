@@ -1,4 +1,4 @@
-import iconUrl from "../src-tauri/icons/icon.png"
+import iconUrl from "../../src-tauri/icons/icon.png"
 
 export function DesktopAppIcon({
   className = "size-8",

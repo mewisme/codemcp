@@ -41,7 +41,7 @@ import type { DesktopShellPhase } from "./runtime-shell"
 import type { RuntimeTargetView } from "@/native/runtime"
 import { DesktopHomeDashboard } from "./home-dashboard"
 import { useHomeInsights } from "./home-insights"
-import { DesktopPageHeaderActions } from "./page-header-actions"
+import { DesktopPageHeaderActions } from "./shell/page-header-actions"
 
 export function DesktopHomePage({
   runtimeClient,

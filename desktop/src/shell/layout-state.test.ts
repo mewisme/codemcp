@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { readDesktopLayoutState, useDesktopLayoutState } from "./layout-state"
-import { DEFAULT_OPENAI_PANELS } from "./openai-panel-layout"
+import { DEFAULT_OPENAI_PANELS } from "../openai-panel-layout"
 
 describe("Desktop layout state", () => {
   beforeEach(() => {

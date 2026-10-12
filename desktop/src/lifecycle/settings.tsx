@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/card"
 import { Field, FieldContent, FieldDescription } from "@/components/ui/field"
 import { Separator } from "@/components/ui/separator"
-import { DesktopConfirmation } from "../desktop-confirmation"
+import { DesktopConfirmation } from "../shell/desktop-confirmation"
 
 import {
   desktopTrayAvailable,

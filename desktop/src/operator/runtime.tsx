@@ -17,7 +17,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { DesktopConfirmation } from "../desktop-confirmation"
+import { DesktopConfirmation } from "../shell/desktop-confirmation"
 import { Separator } from "@/components/ui/separator"
 import {
   Collapsible,
@@ -55,7 +55,7 @@ import {
   startRuntimeTarget,
 } from "@/native/runtime"
 import type { DesktopShellPhase } from "../runtime-shell"
-import { useStatusToast } from "../use-status-toast"
+import { useStatusToast } from "../shell/use-status-toast"
 
 type RuntimeAction = "restart" | "down" | "update"
 

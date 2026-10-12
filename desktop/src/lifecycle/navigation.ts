@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { listen } from "@tauri-apps/api/event"
 
-import { isDesktopRoute } from "../layout-state"
+import { isDesktopRoute } from "../shell/layout-state"
 import {
   takeDesktopNavigation,
   type DesktopNavigationIntent,

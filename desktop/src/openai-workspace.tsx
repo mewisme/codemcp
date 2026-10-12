@@ -86,10 +86,10 @@ import {
   type ChildTab,
 } from "./openai-projection"
 import type { DesktopShellPhase } from "./runtime-shell"
-import { DesktopPageHeaderActions } from "./page-header-actions"
+import { DesktopPageHeaderActions } from "./shell/page-header-actions"
 import { toast } from "sonner"
 import type { ScopedPrompt } from "@/lib/api-types"
-import { useStatusToast } from "./use-status-toast"
+import { useStatusToast } from "./shell/use-status-toast"
 
 // Closing a tab only dismisses presentation history. Transitional states
 // are not terminal and must not expose a misleading Close action.

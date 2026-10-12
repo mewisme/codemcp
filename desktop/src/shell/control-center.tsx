@@ -1,0 +1,356 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+} from "react"
+import { cn } from "@/lib/utils"
+import { toast } from "sonner"
+import { useLocation, useNavigate } from "react-router-dom"
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import type { RuntimeClient } from "@/lib/runtime-client"
+import { useRuntimeClient } from "@/lib/runtime-client-context"
+import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
+
+import {
+  DesktopRuntimeClient,
+  type DesktopRuntimeBinding,
+} from "../runtime-client"
+import { DesktopApprovalAttention } from "../approval-attention"
+import { useDesktopDeveloperMode } from "../lifecycle/developer-mode"
+import { DesktopRuntimeToast } from "../runtime-toast"
+import { useDesktopNativeNavigation } from "../lifecycle/navigation"
+import {
+  isDesktopRoute,
+  type DesktopRoutePath,
+  useDesktopLayoutState,
+} from "./layout-state"
+import {
+  DesktopCanvasPageEffect,
+  DesktopPageTitle,
+} from "../presentation/canvas-hero"
+import { useDesktopPresentation } from "../presentation/state"
+import { useDesktopRuntimeShell } from "../runtime-shell"
+import type { DesktopSetupClient } from "../setup/client"
+import { setDesktopSurfaceRouteActive } from "../native"
+import { DesktopShellFrame } from "./frame"
+import { DesktopShellRoutes } from "./routes"
+import { DesktopSidebar } from "./navigation"
+import {
+  activeDesktopNavigationPath,
+  navigation,
+  primaryNavigation,
+  pageDescriptions,
+} from "./navigation-model"
+import { DesktopHeader } from "./header"
+import { DesktopCommandPalette } from "./command-palette"
+import { useDesktopCommandPalette } from "./use-command-palette"
+import { DesktopSettingsPage } from "./settings-page"
+import { settingsSections, type SettingsSection } from "./settings-model"
+
+const sidebarStyle = {
+  "--sidebar-width": "15.5rem",
+  "--sidebar-width-icon": "3.25rem",
+} as CSSProperties
+
+const unavailableRuntimeSession: DesktopRuntimeBinding = { targetId: "" }
+
+export function DesktopControlCenter({
+  setupClient,
+}: {
+  setupClient: DesktopSetupClient
+}) {
+  const runtimeClient = useRuntimeClient()
+  return (
+    <DesktopShellFrame>
+      <DesktopControlCenterShell
+        setupClient={setupClient}
+        runtimeClient={runtimeClient}
+      />
+    </DesktopShellFrame>
+  )
+}
+
+function DesktopControlCenterShell({
+  setupClient,
+  runtimeClient,
+}: {
+  setupClient: DesktopSetupClient
+  runtimeClient: RuntimeClient
+}) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const { state: layout, update: updateLayout } = useDesktopLayoutState()
+  const { commandOpen, setCommandOpen } = useDesktopCommandPalette()
+  const [presentationOpen, setPresentationOpen] = useState(false)
+  const [settingsSection, setSettingsSection] =
+    useState<SettingsSection>("appearance")
+  const { enabled: developerModeEnabled, setEnabled: setDeveloperModeEnabled } =
+    useDesktopDeveloperMode()
+  const { preferences } = useDesktopPresentation()
+
+  const runtime = useDesktopRuntimeShell(setupClient)
+  const sessionTargetId = runtime.session?.targetId ?? ""
+  const sessionGeneration = runtime.session?.generation
+  const sessionRunId = runtime.session?.runId
+  const session = useMemo(
+    () =>
+      sessionTargetId && sessionGeneration !== undefined && sessionRunId
+        ? {
+            targetId: sessionTargetId,
+            generation: sessionGeneration,
+            runId: sessionRunId,
+          }
+        : null,
+    [sessionTargetId, sessionGeneration, sessionRunId]
+  )
+  const operatorTarget = session?.targetId ?? ""
+  const { selectTarget, targets, snapshot } = runtime
+  const activeTargetId = snapshot?.active_target_id
+  const operatorConnection = runtime.snapshot?.connection ?? {
+    phase: "disconnected" as const,
+    control_connected: false,
+    stream_connected: false,
+    reconnect_attempt: 0,
+    runtime_replacements: 0,
+  }
+  const [approvalOpen, setApprovalOpen] = useState(false)
+  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false)
+  const webviewObscured =
+    commandOpen || presentationOpen || approvalOpen || workspaceMenuOpen
+  const boundRuntimeClient = useMemo(
+    () =>
+      runtimeClient instanceof DesktopRuntimeClient
+        ? runtimeClient.withBinding(session ?? unavailableRuntimeSession)
+        : runtimeClient,
+    [runtimeClient, session]
+  )
+  const boundSetupClient = useMemo(
+    () =>
+      setupClient.withRuntimeSession?.(session ?? unavailableRuntimeSession) ??
+      setupClient,
+    [setupClient, session]
+  )
+
+  useEffect(() => {
+    if (
+      isDesktopRoute(location.pathname) &&
+      location.pathname !== layout.route
+    ) {
+      updateLayout({ route: location.pathname })
+    }
+  }, [layout.route, location.pathname, updateLayout])
+
+  const activePath = activeDesktopNavigationPath(location.pathname)
+  const [parkingReceipt, setParkingReceipt] = useState<{
+    path: string
+    ready: boolean
+  } | null>(null)
+  const overlayReady =
+    activePath !== "/openai" ||
+    (webviewObscured &&
+      parkingReceipt?.path === activePath &&
+      parkingReceipt.ready)
+  useLayoutEffect(() => {
+    // Native children sit above all React routes. The shell route is the
+    // authority even when a former presenter has a pending show/reconcile.
+    // Only show React portals after Tauri confirms the Win32 placement.
+    let cancelled = false
+    // Clear the previous receipt before the next paint without a synchronous
+    // state update in the layout effect. A rapid close/reopen must re-park.
+    queueMicrotask(() => {
+      if (!cancelled) setParkingReceipt(null)
+    })
+    void setDesktopSurfaceRouteActive(
+      activePath === "/openai" && !webviewObscured
+    )
+      .then(() => {
+        if (!cancelled && activePath === "/openai" && webviewObscured)
+          setParkingReceipt({ path: activePath, ready: true })
+      })
+      .catch(() => {
+        if (!cancelled && activePath === "/openai" && webviewObscured)
+          toast.error(
+            "Unable to move ChatGPT behind the Desktop dialog. Try again or open Approvals."
+          )
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activePath, webviewObscured])
+  const current = useMemo(
+    () =>
+      navigation.find((item) => item.path === activePath) ??
+      primaryNavigation[0],
+    [activePath]
+  )
+  const settingsContext =
+    location.pathname === "/settings" ? settingsSections[settingsSection] : null
+
+  const go = useCallback(
+    (path: DesktopRoutePath) => {
+      setCommandOpen(false)
+      navigate(path)
+    },
+    [navigate, setCommandOpen]
+  )
+
+  const reviewApproval = useCallback(
+    (workspaceId: string, requestId: string) => {
+      const query = new URLSearchParams({
+        workspace_id: workspaceId,
+        resource_id: requestId,
+      })
+      navigate(`/approvals?${query}`)
+    },
+    [navigate]
+  )
+
+  useDesktopNativeNavigation({
+    ready: Boolean(snapshot),
+    activeTargetId,
+    targets,
+    selectTarget,
+    navigate,
+  })
+
+  return (
+    <RuntimeClientProvider client={boundRuntimeClient}>
+      <TooltipProvider>
+        <SidebarProvider
+          open={layout.sidebarOpen}
+          onOpenChange={(sidebarOpen) => updateLayout({ sidebarOpen })}
+          style={sidebarStyle}
+          className={cn(
+            "desktop-shell-sidebar h-full min-h-0 overflow-hidden bg-background",
+            preferences.mode === "canvas" &&
+              "desktop-canvas-mode bg-transparent"
+          )}
+        >
+          <DesktopSidebar
+            activePath={activePath}
+            phase={runtime.phase}
+            activeTargetName={runtime.activeTarget?.name}
+            canvasMode={preferences.mode === "canvas"}
+            onNavigate={go}
+          />
+
+          <SidebarInset
+            className={cn(
+              "min-h-0 w-0 min-w-0 flex-1 overflow-hidden",
+              preferences.mode === "canvas" && "bg-background/50"
+            )}
+          >
+            <DesktopHeader
+              sidebarOpen={layout.sidebarOpen}
+              phase={runtime.phase}
+              onRefresh={() => void runtime.refresh()}
+              onOpenRuntime={() => go("/runtime")}
+              presentationOpen={presentationOpen && overlayReady}
+              onPresentationOpenChange={setPresentationOpen}
+              onOpenAppearance={() => {
+                setPresentationOpen(false)
+                setSettingsSection("appearance")
+                go("/settings")
+              }}
+            />
+
+            <DesktopCanvasPageEffect
+              nativeSurface={location.pathname === "/openai"}
+              className={cn(
+                "min-h-0 flex-1 bg-muted/25",
+                preferences.mode === "canvas" && "bg-transparent"
+              )}
+            >
+              <div
+                className={
+                  location.pathname === "/openai"
+                    ? "mx-auto flex h-full min-h-0 w-full flex-col p-3 sm:p-4"
+                    : "mx-auto w-full max-w-[92rem] p-4 sm:p-6 xl:px-8"
+                }
+              >
+                <DesktopRuntimeToast
+                  phase={runtime.phase}
+                  error={runtime.error}
+                  target={
+                    runtime.targets.find(
+                      (item) => item.target_id === runtime.selectedTargetId
+                    ) ?? null
+                  }
+                  connection={operatorConnection}
+                  attachment={runtime.attachment}
+                  onRefresh={() => void runtime.refresh()}
+                  onNavigate={go}
+                />
+                <DesktopPageTitle
+                  title={settingsContext?.label ?? current.label}
+                  subtitle={
+                    settingsContext?.description ??
+                    pageDescriptions[current.path]
+                  }
+                  target={runtime.activeTarget?.name}
+                />
+                <DesktopShellRoutes
+                  activePath={activePath}
+                  layout={layout}
+                  updateLayout={updateLayout}
+                  runtime={runtime}
+                  boundRuntimeClient={boundRuntimeClient}
+                  session={session}
+                  operatorConnection={operatorConnection}
+                  webviewObscured={webviewObscured}
+                  overlayReady={overlayReady}
+                  onWorkspaceMenuOpenChange={setWorkspaceMenuOpen}
+                  settingsPage={
+                    <DesktopSettingsPage
+                      setupClient={boundSetupClient}
+                      session={session}
+                      onSelectRuntimeTarget={selectTarget}
+                      section={settingsSection}
+                      onSectionChange={setSettingsSection}
+                      developerModeEnabled={developerModeEnabled}
+                      onDeveloperModeUnlock={() => {
+                        setDeveloperModeEnabled(true)
+                        toast.success("Developer mode unlocked")
+                      }}
+                      onDeveloperModeDisable={() =>
+                        setDeveloperModeEnabled(false)
+                      }
+                    />
+                  }
+                />
+              </div>
+            </DesktopCanvasPageEffect>
+          </SidebarInset>
+
+          <DesktopCommandPalette
+            open={commandOpen && overlayReady}
+            currentPath={location.pathname}
+            onOpenChange={setCommandOpen}
+            onNavigate={go}
+          />
+          <DesktopApprovalAttention
+            connected={runtime.phase === "connected"}
+            targetId={operatorTarget}
+            generation={session?.generation}
+            runId={session?.runId}
+            onOpenChange={setApprovalOpen}
+            presentationReady={overlayReady}
+            onReview={reviewApproval}
+          />
+          <span
+            className="sr-only"
+            data-desktop-presentation-mode={preferences.mode}
+          >
+            {preferences.mode === "canvas"
+              ? "Canvas presentation enabled"
+              : "Standard presentation enabled"}
+          </span>
+        </SidebarProvider>
+      </TooltipProvider>
+    </RuntimeClientProvider>
+  )
+}

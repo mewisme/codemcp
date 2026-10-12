@@ -13,7 +13,7 @@ vi.mock("sonner", () => ({
   },
 }))
 
-vi.mock("../app-icon", () => ({
+vi.mock("../shell/app-icon", () => ({
   DesktopAppIcon: () => null,
 }))
 

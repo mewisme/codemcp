@@ -25,7 +25,7 @@ independent Telegram client. There is **no** Browser Admin `src/App.tsx`,
 | Go Desktop transport | repository `internal/runtime/desktopprotocol/`, `internal/runtime/desktoptransport/` | Wire contracts, session binding, authorization, event streams, WebSurface leases and transport limits |
 | Tauri protocol | `../src-tauri/src/protocol/{contract,client,transport}.rs` | Secure native protocol session, control/stream channels, heartbeat and reconnect |
 | Tauri native host | `../src-tauri/src/native/` | Runtime discovery/switch, WebView registry/profile/geometry/parking, OS window/tray/notifications, setup bootstrap |
-| Desktop React shell | `main.tsx`, `app.tsx`, `control-center.tsx`, `shell/`, `runtime-shell.ts`, `runtime-client.ts`, `native/`, `native.ts` | Setup-or-shell entry, route/lazy boundaries, sidebar navigation, runtime read models, immutable target-bound operation client and typed native IPC facade |
+| Desktop React shell | `main.tsx`, `app.tsx`, `shell/`, `runtime-shell.ts`, `runtime-client.ts`, `native/`, `native.ts` | Setup-or-shell entry, route/lazy boundaries, sidebar navigation, runtime read models, immutable target-bound operation client and typed native IPC facade |
 | Desktop feature UI | `openai-workspace.tsx`, `operator/`, `workspace-management/`, `setup/`, `lifecycle/` | Page state, forms, inspector and presentation of Go-owned operations |
 | Desktop appearance | `presentation/`, `motion/` | **One** Standard/Canvas presentation state, surface variables, optional effects and reduced-motion policy |
 | Telegram client | `mini-app/` | Telegram session and API, independent live feed and mobile UI; no Tauri IPC dependency |
@@ -35,12 +35,17 @@ Use `@/` for shared imports across boundaries and relative paths within one
 feature. Keep tests colocated. Extend the existing module owner instead of adding
 parallel stores, protocol clients or renderers.
 
-`shell/frame.tsx` owns the single `HashRouter` and presentation
-provider. `shell/routes.tsx` owns lazy route boundaries and fallback
-rendering. `shell/navigation-model.ts` is the shared route metadata for
-the sidebar and command palette; `navigation.tsx` renders the sidebar. The
-`control-center.tsx` controller retains the one runtime shell, persisted layout,
-selected target binding and native WebView route-parking acknowledgment.
+`shell/frame.tsx` owns the single `HashRouter` and presentation provider;
+`shell/routes.tsx` owns lazy route boundaries and fallback rendering.
+`shell/navigation-model.ts` owns shared route metadata, while `shell/navigation.tsx`
+renders the sidebar. `shell/control-center.tsx` coordinates the single runtime
+shell, persisted layout, target/session binding and native WebView parking
+acknowledgment. `shell/header.tsx` owns connection status and appearance controls;
+`shell/command-palette.tsx` and `shell/use-command-palette.ts` own Command-K and
+titlebar events; `shell/settings-page.tsx` with `shell/settings-model.ts` owns
+Appearance, Desktop/Notifications/Developer and Setup tab presentation.
+The titlebar, shell-local confirmations, layout model and colocated tests live
+under `shell/`; runtime operation authority stays in its existing modules.
 
 The runtime-specific flow is:
 `DesktopApp` → `DesktopControlCenter` → `useDesktopRuntimeShell` →
@@ -115,7 +120,7 @@ The TypeScript static local import/export graph covers 447 files and 868 resolve
 local edges (excluding CSS, JSON and other non-TS assets). Notable incoming edge
 counts: `components/ui/button.tsx` 55, `native.ts` 48,
 `lib/api-types.ts` 24. The largest regular Desktop composition points are
-`control-center.tsx`, `openai-workspace.tsx`,
+`shell/control-center.tsx`, `openai-workspace.tsx`,
 `setup/wizard.tsx` and `operator/agents/index.tsx`.
 `presentation/model.ts` and `default-presets.ts` have a reciprocal
 import involving `import type`, **not evidence of a runtime execution cycle**.

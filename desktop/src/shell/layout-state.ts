@@ -2,7 +2,7 @@ import { useCallback, useState } from "react"
 import {
   constrainOpenAIExpandedPanels,
   DEFAULT_OPENAI_PANELS,
-} from "./openai-panel-layout"
+} from "../openai-panel-layout"
 
 export const desktopRoutePaths = [
   "/home",

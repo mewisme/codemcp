@@ -56,8 +56,8 @@ import {
 
 import type { DesktopSetupClient } from "./client"
 import type { RuntimeTargetView } from "@/native/runtime"
-import { DesktopAppIcon } from "../app-icon"
-import { useStatusToast } from "../use-status-toast"
+import { DesktopAppIcon } from "../shell/app-icon"
+import { useStatusToast } from "../shell/use-status-toast"
 import { ConfigScopeStep } from "./config-scope"
 import { useDesktopSetupController } from "./controller"
 import {

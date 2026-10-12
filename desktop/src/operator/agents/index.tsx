@@ -54,9 +54,9 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import type { DesktopAgentSnapshot } from "@/native/operator"
-import { DesktopPageHeaderActions } from "../../page-header-actions"
-import { useStatusToast } from "../../use-status-toast"
-import { DesktopConfirmation } from "../../desktop-confirmation"
+import { DesktopPageHeaderActions } from "../../shell/page-header-actions"
+import { useStatusToast } from "../../shell/use-status-toast"
+import { DesktopConfirmation } from "../../shell/desktop-confirmation"
 
 import {
   cancelOperatorAgent,

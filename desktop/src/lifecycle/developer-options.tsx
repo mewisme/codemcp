@@ -4,7 +4,7 @@ import { isTauri } from "@tauri-apps/api/core"
 import { Code2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import { DesktopAppIcon } from "../app-icon"
+import { DesktopAppIcon } from "../shell/app-icon"
 import {
   Card,
   CardContent,

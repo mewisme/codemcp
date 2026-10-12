@@ -50,8 +50,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { Workspace } from "@/lib/runtime-domain"
 import type { DesktopShellPhase } from "../runtime-shell"
-import { DesktopPageHeaderActions } from "../page-header-actions"
-import { useStatusToast } from "../use-status-toast"
+import { DesktopPageHeaderActions } from "../shell/page-header-actions"
+import { useStatusToast } from "../shell/use-status-toast"
 import {
   createWorkspaceManagementClient,
   workspaceMutationInput,
