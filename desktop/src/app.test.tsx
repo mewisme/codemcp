@@ -12,6 +12,10 @@ import * as desktopNative from "./native"
 import { DEFAULT_CANVAS_BACKGROUND } from "./presentation/model"
 import type { DesktopSetupClient } from "./setup/client"
 import type { LauncherOnboardingState, SetupInventory } from "./setup/types"
+import {
+  DesktopRuntimeClient,
+  type DesktopRuntimeInvoke,
+} from "./runtime-client"
 
 describe("DesktopApp setup gate", () => {
   beforeEach(() => {
@@ -76,7 +80,11 @@ describe("DesktopApp setup gate", () => {
 
   it("keeps one session-bound Setup client while navigating between Desktop pages", async () => {
     const client = setupClient(true)
-    const bindings: Array<{ targetId: string; generation?: number; runId?: string }> = []
+    const bindings: Array<{
+      targetId: string
+      generation?: number
+      runId?: string
+    }> = []
     client.withRuntimeSession = (binding) => {
       bindings.push(binding)
       return client
@@ -107,6 +115,71 @@ describe("DesktopApp setup gate", () => {
     expect(bindings.at(-1)).toEqual(active)
   })
 
+  it("loads and edits canonical Settings configuration through the active native session binding", async () => {
+    const client = setupClient(true)
+    let items = configSettingsFixture()
+    const calls: Array<{
+      operation: string
+      target?: string
+      generation?: number
+      run?: string
+    }> = []
+    const invoke: DesktopRuntimeInvoke = async (
+      operation,
+      input,
+      _confirmed,
+      target,
+      generation,
+      run
+    ) => {
+      calls.push({ operation, target, generation, run })
+      if (operation === "config.list") return structuredClone(items) as never
+      if (operation === "config.set") {
+        const update = input as { Key: string; Value: string }
+        items = items.map((item) =>
+          item.Spec.Key === update.Key ? { ...item, Value: update.Value } : item
+        )
+        return structuredClone(
+          items.find((item) => item.Spec.Key === update.Key)
+        ) as never
+      }
+      throw new Error("Unexpected operation " + operation)
+    }
+    const runtime = new DesktopRuntimeClient(invoke)
+    client.withRuntimeSession = (binding) => {
+      const bound = runtime.withBinding(binding)
+      return {
+        ...client,
+        settings: () => bound.settings({ includeCatalog: true }),
+        setSetting: (key, value, options) =>
+          bound.setSetting(key, value, options),
+      }
+    }
+    const user = userEvent.setup()
+    renderDesktop(client)
+
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
+    await screen.findByText("Native ChatGPT surface unavailable")
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    await user.click(screen.getByRole("tab", { name: "Setup" }))
+    await screen.findByText("MCP HTTP port")
+    await user.clear(screen.getByRole("textbox", { name: "Value" }))
+    await user.type(screen.getByRole("textbox", { name: "Value" }), "40130")
+    await user.click(screen.getByRole("button", { name: "Save" }))
+    await screen.findByDisplayValue("40130")
+
+    expect(calls.some((call) => call.operation === "config.set")).toBe(true)
+    expect(
+      calls.every(
+        (call) =>
+          call.target === "target_0123456789abcdef" &&
+          call.generation === 1 &&
+          call.run === "run_fixture"
+      )
+    ).toBe(true)
+  })
+
   it("does not invoke Setup configuration while a native session has no run ID", async () => {
     const client = setupClient(true)
     const targets = client.targets.bind(client)
@@ -122,7 +195,9 @@ describe("DesktopApp setup gate", () => {
     await screen.findByLabelText("CodeMCP Desktop navigation")
     await user.click(screen.getByRole("button", { name: "Settings" }))
     await user.click(screen.getByRole("tab", { name: "Setup" }))
-    expect(screen.getByRole("status")).toHaveTextContent("Runtime session is not ready")
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Runtime session is not ready"
+    )
     expect(settings).not.toHaveBeenCalled()
   })
 
@@ -315,7 +390,11 @@ describe("DesktopApp setup gate", () => {
       document.querySelector("[data-desktop-titlebar]")
     ).toBeInTheDocument()
     expect(
-      await screen.findByRole("button", { name: "Open active agents" }, { timeout: 5000 })
+      await screen.findByRole(
+        "button",
+        { name: "Open active agents" },
+        { timeout: 5000 }
+      )
     ).toBeInTheDocument()
     expect(document.querySelector("[data-desktop-home-columns]")).toHaveClass(
       "grid"
@@ -391,7 +470,11 @@ describe("DesktopApp setup gate", () => {
     const user = userEvent.setup()
 
     renderDesktop(client)
-    await screen.findByRole("button", { name: "Open active agents" }, { timeout: 5000 })
+    await screen.findByRole(
+      "button",
+      { name: "Open active agents" },
+      { timeout: 5000 }
+    )
 
     const jump = screen.getByRole("button", { name: /Jump to/i })
     expect(jump.closest("[data-desktop-titlebar]")).toBeInTheDocument()
@@ -414,7 +497,11 @@ describe("DesktopApp setup gate", () => {
     const user = userEvent.setup()
 
     renderDesktop(client)
-    await screen.findByRole("button", { name: "Open active agents" }, { timeout: 5000 })
+    await screen.findByRole(
+      "button",
+      { name: "Open active agents" },
+      { timeout: 5000 }
+    )
 
     await user.keyboard("{Control>}k{/Control}")
 
@@ -425,9 +512,12 @@ describe("DesktopApp setup gate", () => {
 
   it("waits for WebView parking confirmation before mounting the OpenAI command palette", async () => {
     let parked!: () => void
-    const parkPending = new Promise<void>((resolve) => { parked = resolve })
+    const parkPending = new Promise<void>((resolve) => {
+      parked = resolve
+    })
     let openAIRouteShown = false
-    const routeGate = vi.spyOn(desktopNative, "setDesktopSurfaceRouteActive")
+    const routeGate = vi
+      .spyOn(desktopNative, "setDesktopSurfaceRouteActive")
       .mockImplementation((active) => {
         if (active) {
           openAIRouteShown = true
@@ -443,9 +533,13 @@ describe("DesktopApp setup gate", () => {
       await screen.findByText("Native ChatGPT surface unavailable")
       expect(openAIRouteShown).toBe(true)
       await user.click(screen.getByRole("button", { name: /Jump to/i }))
-      expect(screen.queryByPlaceholderText("Search Desktop areas...")).toBeNull()
+      expect(
+        screen.queryByPlaceholderText("Search Desktop areas...")
+      ).toBeNull()
       parked()
-      expect(await screen.findByPlaceholderText("Search Desktop areas...")).toBeInTheDocument()
+      expect(
+        await screen.findByPlaceholderText("Search Desktop areas...")
+      ).toBeInTheDocument()
     } finally {
       parked()
       routeGate.mockRestore()
@@ -456,7 +550,11 @@ describe("DesktopApp setup gate", () => {
     const client = setupClient(true)
     const user = userEvent.setup()
     renderDesktop(client)
-    await screen.findByRole("button", { name: "Open active agents" }, { timeout: 5000 })
+    await screen.findByRole(
+      "button",
+      { name: "Open active agents" },
+      { timeout: 5000 }
+    )
 
     await user.click(
       screen.getByRole("button", { name: "Customize Desktop appearance" })
@@ -558,14 +656,20 @@ describe("DesktopApp setup gate", () => {
     await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
     await screen.findByText("Native ChatGPT surface unavailable")
     await user.click(
-      document.querySelector("[data-desktop-sidebar-trigger='header']") as HTMLElement
+      document.querySelector(
+        "[data-desktop-sidebar-trigger='header']"
+      ) as HTMLElement
     )
     const agents = screen.getByRole("button", { name: "Agents" })
     await user.hover(agents)
-    const header = document.querySelector("[data-desktop-canvas-header]") as HTMLElement
+    const header = document.querySelector(
+      "[data-desktop-canvas-header]"
+    ) as HTMLElement
     expect(within(header).queryByRole("status")).toBeNull()
     expect(await screen.findByRole("tooltip")).toHaveTextContent("Agents")
-    expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveAttribute("data-side", "right")
+    expect(
+      document.querySelector('[data-slot="tooltip-content"]')
+    ).toHaveAttribute("data-side", "right")
     await user.unhover(agents)
   })
 
@@ -584,9 +688,16 @@ describe("DesktopApp setup gate", () => {
       expect(
         document.querySelector("[data-desktop-canvas-shell]")
       ).toHaveAttribute("data-canvas-effect", "none")
-      expect(document.body).toHaveAttribute("data-desktop-presentation-mode", "canvas")
-      expect(document.body.style.getPropertyValue("--desktop-canvas-surface-opacity")).toBe("76%")
-      expect(document.body.style.getPropertyValue("--desktop-canvas-surface-blur")).toBe("16px")
+      expect(document.body).toHaveAttribute(
+        "data-desktop-presentation-mode",
+        "canvas"
+      )
+      expect(
+        document.body.style.getPropertyValue("--desktop-canvas-surface-opacity")
+      ).toBe("76%")
+      expect(
+        document.body.style.getPropertyValue("--desktop-canvas-surface-blur")
+      ).toBe("16px")
       expect(
         document.querySelector("[data-desktop-canvas-shell]")
       ).toContainElement(document.querySelector("[data-desktop-titlebar]"))
@@ -631,7 +742,11 @@ describe("DesktopApp setup gate", () => {
     const user = userEvent.setup()
 
     renderDesktop(client)
-    await screen.findByRole("button", { name: "Open active agents" }, { timeout: 5000 })
+    await screen.findByRole(
+      "button",
+      { name: "Open active agents" },
+      { timeout: 5000 }
+    )
 
     await user.click(
       document.querySelector(

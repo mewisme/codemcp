@@ -33,7 +33,10 @@ type SetupSessionOptions = {
   selectActiveTarget?: (targetId: string) => Promise<boolean>
 }
 
-function sessionKey(session: DesktopRuntimeBinding | undefined, targetId: string) {
+function sessionKey(
+  session: DesktopRuntimeBinding | undefined,
+  targetId: string
+) {
   return session
     ? `${session.targetId}:${session.generation ?? ""}:${session.runId ?? ""}`
     : `setup:${targetId}`
@@ -72,11 +75,14 @@ export function useDesktopSetupController(
   const [busy, setBusy] = useState("")
   const [error, setError] = useState("")
 
-  useEffect(() => () => {
-    settingsEpoch.current += 1
-    inventoryEpoch.current += 1
-    targetsEpoch.current += 1
-  }, [])
+  useEffect(
+    () => () => {
+      settingsEpoch.current += 1
+      inventoryEpoch.current += 1
+      targetsEpoch.current += 1
+    },
+    []
+  )
 
   useEffect(() => {
     if (deferred) return
@@ -93,7 +99,9 @@ export function useDesktopSetupController(
       setSettingBusy("")
       setPendingSettings({})
     })
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+    }
   }, [deferred, sessionIdentity])
 
   const persist = useCallback(
@@ -173,11 +181,18 @@ export function useDesktopSetupController(
           )
         return false
       }
-      if (sessionTargetId !== undefined && (sessionTargetId !== targetId || !sessionRunId || sessionGeneration === undefined)) {
+      if (
+        sessionTargetId !== undefined &&
+        (sessionTargetId !== targetId ||
+          !sessionRunId ||
+          sessionGeneration === undefined)
+      ) {
         if (isCurrent()) {
           setSettings([])
           setSettingsTargetId("")
-          setSettingsError("Select the active runtime before loading its configuration.")
+          setSettingsError(
+            "Select the active runtime before loading its configuration."
+          )
         }
         return false
       }
@@ -189,7 +204,9 @@ export function useDesktopSetupController(
         setSettings(next)
         setSettingsTargetId(targetId)
         if (next.length === 0) {
-          setSettingsError("The selected runtime returned an empty canonical configuration catalog.")
+          setSettingsError(
+            "The selected runtime returned an empty canonical configuration catalog."
+          )
           return false
         }
         const unsupported = unsupportedConfigSections(next)
@@ -211,7 +228,16 @@ export function useDesktopSetupController(
         if (isCurrent()) setSettingsLoading(false)
       }
     },
-    [client, deferred, inventory, onboarding.selected_target_id, sessionTargetId, sessionRunId, sessionGeneration, sessionIdentity]
+    [
+      client,
+      deferred,
+      inventory,
+      onboarding.selected_target_id,
+      sessionTargetId,
+      sessionRunId,
+      sessionGeneration,
+      sessionIdentity,
+    ]
   )
 
   useEffect(() => {
@@ -226,9 +252,14 @@ export function useDesktopSetupController(
         if (!active || epoch !== targetsEpoch.current) return
         setTargets(snapshot.targets)
         setDiscoveryIssues(snapshot.issues.map((item) => item.code))
-        const targetId = !deferred && sessionTargetId
-          ? sessionTargetId
-          : chooseInitialTarget(saved, snapshot.targets, snapshot.active_target_id)
+        const targetId =
+          !deferred && sessionTargetId
+            ? sessionTargetId
+            : chooseInitialTarget(
+                saved,
+                snapshot.targets,
+                snapshot.active_target_id
+              )
         let nextState = saved
         if (targetId !== saved.selected_target_id) {
           nextState = await client.saveOnboarding({
@@ -268,7 +299,9 @@ export function useDesktopSetupController(
       !needsCatalog ||
       settingsLoading ||
       Boolean(settingBusy) ||
-      catalogAttempts.current.has(sessionTargetId ? sessionIdentity : `setup:${targetId}`) ||
+      catalogAttempts.current.has(
+        sessionTargetId ? sessionIdentity : `setup:${targetId}`
+      ) ||
       settingsTargetId === targetId
     ) {
       return
@@ -292,7 +325,8 @@ export function useDesktopSetupController(
 
   const selectTarget = useCallback(
     async (targetId: string) => {
-      if (busy || !targetId || targetId === onboarding.selected_target_id) return
+      if (busy || !targetId || targetId === onboarding.selected_target_id)
+        return
       if (!deferred && selectActiveTarget) {
         setBusy("target")
         setError("")
@@ -404,10 +438,17 @@ export function useDesktopSetupController(
         return true
       }
       if (
-        busy || settingBusy || settingsLoading || settingsError ||
+        busy ||
+        settingBusy ||
+        settingsLoading ||
+        settingsError ||
         settingsTargetId !== targetId ||
-        (sessionTargetId !== undefined && (sessionTargetId !== targetId || !sessionRunId || sessionGeneration === undefined))
-      ) return false
+        (sessionTargetId !== undefined &&
+          (sessionTargetId !== targetId ||
+            !sessionRunId ||
+            sessionGeneration === undefined))
+      )
+        return false
       const epoch = ++settingsEpoch.current
       setSettingBusy(item.Spec.Key)
       setSettingsError("")
@@ -440,7 +481,19 @@ export function useDesktopSetupController(
         if (epoch === settingsEpoch.current) setSettingBusy("")
       }
     },
-    [busy, client, deferred, onboarding.selected_target_id, sessionTargetId, sessionRunId, sessionGeneration, settingBusy, settingsError, settingsLoading, settingsTargetId]
+    [
+      busy,
+      client,
+      deferred,
+      onboarding.selected_target_id,
+      sessionTargetId,
+      sessionRunId,
+      sessionGeneration,
+      settingBusy,
+      settingsError,
+      settingsLoading,
+      settingsTargetId,
+    ]
   )
 
   const queueStep = useCallback((stepId: string, include: boolean) => {
@@ -612,9 +665,10 @@ export function useDesktopSetupController(
           const session = attached
             ? await client.targets()
             : await client.activateTarget(targetId)
-          const activeId = "target" in session
-            ? session.target.target_id
-            : session.active_target_id
+          const activeId =
+            "target" in session
+              ? session.target.target_id
+              : session.active_target_id
           if (client.withRuntimeSession) {
             if (
               activeId !== targetId ||
@@ -623,7 +677,9 @@ export function useDesktopSetupController(
                 session.connection.phase !== "degraded") ||
               !session.connection.run_id
             ) {
-              throw new Error("Selected runtime session is not ready for configuration")
+              throw new Error(
+                "Selected runtime session is not ready for configuration"
+              )
             }
             settingsClient = client.withRuntimeSession({
               targetId,
@@ -634,16 +690,20 @@ export function useDesktopSetupController(
           attached = true
         }
         for (const pending of Object.values(pendingSettings)) {
-          await settingsClient.setSetting(pending.item.Spec.Key, pending.value, {
-            action: pending.action,
-            expectedValue:
-              pending.action === "set" && !pending.item.Spec.Secret
-                ? pending.item.Value
+          await settingsClient.setSetting(
+            pending.item.Spec.Key,
+            pending.value,
+            {
+              action: pending.action,
+              expectedValue:
+                pending.action === "set" && !pending.item.Spec.Secret
+                  ? pending.item.Value
+                  : undefined,
+              secretSource: pending.item.Spec.Secret
+                ? "desktop-protected-input"
                 : undefined,
-            secretSource: pending.item.Spec.Secret
-              ? "desktop-protected-input"
-              : undefined,
-          })
+            }
+          )
           setPendingSettings((previous) => {
             const next = { ...previous }
             delete next[pending.item.Spec.Key]

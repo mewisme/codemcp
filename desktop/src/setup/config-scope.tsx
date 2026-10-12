@@ -87,12 +87,17 @@ export function ConfigScopeStep({
       <Card size="sm" role="alert" className="min-w-0">
         <CardHeader>
           <CardTitle>
-            {noTarget ? "Select a runtime target" : offline ? "Runtime session unavailable" : "Configuration unavailable"}
+            {noTarget
+              ? "Select a runtime target"
+              : offline
+                ? "Runtime session unavailable"
+                : "Configuration unavailable"}
           </CardTitle>
           <CardDescription className="break-words">
-            {error || (noTarget
-              ? "Select a runtime target to load its configuration."
-              : "The selected runtime is reconnecting. Configuration will reload after the session is ready.")}
+            {error ||
+              (noTarget
+                ? "Select a runtime target to load its configuration."
+                : "The selected runtime is reconnecting. Configuration will reload after the session is ready.")}
           </CardDescription>
         </CardHeader>
         {onRetry && !offline && !noTarget ? (
@@ -220,7 +225,9 @@ function ConfigSettingEditor({
     const ok = await onSave(item, value, action)
     if (ok) {
       if (spec.Secret) setValue("")
-      toast.success(deferred ? "Configuration change staged" : "Configuration updated")
+      toast.success(
+        deferred ? "Configuration change staged" : "Configuration updated"
+      )
     }
   }
 

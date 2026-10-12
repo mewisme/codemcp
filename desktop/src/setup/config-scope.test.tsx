@@ -11,21 +11,39 @@ vi.mock("sonner", () => ({
 
 const port: SettingResult = {
   Spec: {
-    Key: "http.mcp.port", Label: "MCP HTTP port", Section: "runtime",
-    Description: "Port to accept MCP requests", Kind: "int",
-    Editable: true, Sensitive: false, Writable: true, Secret: false,
-    Clearable: true, Verifiable: true,
+    Key: "http.mcp.port",
+    Label: "MCP HTTP port",
+    Section: "runtime",
+    Description: "Port to accept MCP requests",
+    Kind: "int",
+    Editable: true,
+    Sensitive: false,
+    Writable: true,
+    Secret: false,
+    Clearable: true,
+    Verifiable: true,
   },
-  Value: "40125", RuntimeReloaded: false,
+  Value: "40125",
+  RuntimeReloaded: false,
 }
 const secret: SettingResult = {
   Spec: {
-    Key: "runtime.credential", Label: "Managed credential", Section: "runtime",
-    Description: "Sensitive runtime credential", Kind: "string",
-    Editable: true, Sensitive: true, Writable: true, Secret: true,
-    Clearable: true, Rotatable: true, Verifiable: true,
+    Key: "runtime.credential",
+    Label: "Managed credential",
+    Section: "runtime",
+    Description: "Sensitive runtime credential",
+    Kind: "string",
+    Editable: true,
+    Sensitive: true,
+    Writable: true,
+    Secret: true,
+    Clearable: true,
+    Rotatable: true,
+    Verifiable: true,
   },
-  Value: "", Configured: true, RuntimeReloaded: false,
+  Value: "",
+  Configured: true,
+  RuntimeReloaded: false,
 }
 
 describe("Setup canonical configuration states", () => {
@@ -36,28 +54,46 @@ describe("Setup canonical configuration states", () => {
     const user = userEvent.setup()
     render(
       <ConfigScopeStep
-        step="runtime" settings={[]} loading={false}
-        error="Configuration service unavailable" busyKey=""
-        onSave={vi.fn()} onRetry={retry}
+        step="runtime"
+        settings={[]}
+        loading={false}
+        error="Configuration service unavailable"
+        busyKey=""
+        onSave={vi.fn()}
+        onRetry={retry}
       />
     )
-    expect(screen.getByRole("alert")).toHaveTextContent("Configuration service unavailable")
-    await user.click(screen.getByRole("button", { name: "Retry configuration" }))
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Configuration service unavailable"
+    )
+    await user.click(
+      screen.getByRole("button", { name: "Retry configuration" })
+    )
     expect(retry).toHaveBeenCalledOnce()
     expect(toast.error).not.toHaveBeenCalled()
   })
 
   it("distinguishes offline, no target, loading and an empty scope", () => {
     const base = {
-      step: "runtime" as const, settings: [] as SettingResult[],
-      loading: false, error: "", busyKey: "", onSave: vi.fn(),
+      step: "runtime" as const,
+      settings: [] as SettingResult[],
+      loading: false,
+      error: "",
+      busyKey: "",
+      onSave: vi.fn(),
     }
     const view = render(<ConfigScopeStep {...base} availability="no-target" />)
-    expect(screen.getByRole("alert")).toHaveTextContent("Select a runtime target")
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Select a runtime target"
+    )
     view.rerender(<ConfigScopeStep {...base} availability="offline" />)
-    expect(screen.getByRole("alert")).toHaveTextContent("Runtime session unavailable")
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Runtime session unavailable"
+    )
     view.rerender(<ConfigScopeStep {...base} loading />)
-    expect(screen.getByText(/Loading the complete config inventory/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/Loading the complete config inventory/)
+    ).toBeInTheDocument()
     view.rerender(<ConfigScopeStep {...base} />)
     expect(screen.getByText(/no user-facing config keys/)).toBeInTheDocument()
   })
@@ -67,15 +103,22 @@ describe("Setup canonical configuration states", () => {
     const user = userEvent.setup()
     const base = {
       step: "runtime" as const,
-      settings: [port, secret], loading: false, error: "",
-      busyKey: "", onSave: save,
+      settings: [port, secret],
+      loading: false,
+      error: "",
+      busyKey: "",
+      onSave: save,
     }
     const view = render(<ConfigScopeStep {...base} editable={false} />)
-    const actions = screen.getAllByRole("button").filter((button) =>
-      /Clear|Save|Verify|Rotate/.test(button.textContent ?? "")
-    )
+    const actions = screen
+      .getAllByRole("button")
+      .filter((button) =>
+        /Clear|Save|Verify|Rotate/.test(button.textContent ?? "")
+      )
     expect(actions.length).toBeGreaterThanOrEqual(3)
-    expect(actions.every((button) => button.hasAttribute("disabled"))).toBe(true)
+    expect(actions.every((button) => button.hasAttribute("disabled"))).toBe(
+      true
+    )
     expect(screen.getByLabelText("Value")).toBeDisabled()
 
     view.rerender(<ConfigScopeStep {...base} editable />)
@@ -88,12 +131,19 @@ describe("Setup canonical configuration states", () => {
 
   it("keeps managed credentials masked and disables concurrent Rotate and Verify", () => {
     const base = {
-      step: "runtime" as const, settings: [secret], loading: false,
-      error: "", busyKey: secret.Spec.Key, onSave: vi.fn(),
+      step: "runtime" as const,
+      settings: [secret],
+      loading: false,
+      error: "",
+      busyKey: secret.Spec.Key,
+      onSave: vi.fn(),
     }
     render(<ConfigScopeStep {...base} />)
     expect(screen.getByText("Managed credential")).toBeInTheDocument()
-    expect(screen.getByLabelText("Replace credential")).toHaveAttribute("type", "password")
+    expect(screen.getByLabelText("Replace credential")).toHaveAttribute(
+      "type",
+      "password"
+    )
     expect(screen.getByRole("button", { name: "Rotate" })).toBeDisabled()
     expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled()
     expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled()

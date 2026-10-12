@@ -123,7 +123,9 @@ export function DesktopSetupDashboard({
               size="sm"
               variant="outline"
               onClick={() => {
-                void setup.refresh().then(() => setup.loadSettings(undefined, true))
+                void setup
+                  .refresh()
+                  .then(() => setup.loadSettings(undefined, true))
               }}
             >
               <RefreshCw className={setup.busy ? "animate-spin" : ""} />
@@ -246,8 +248,16 @@ export function DesktopSetupDashboard({
                 error={setup.settingsError}
                 busyKey={setup.settingBusy}
                 onSave={setup.saveSetting}
-                editable={Boolean(session) && setup.configCatalogReady && !setup.busy}
-                availability={!setup.onboarding.selected_target_id ? "no-target" : session || !onSelectRuntimeTarget ? "ready" : "offline"}
+                editable={
+                  Boolean(session) && setup.configCatalogReady && !setup.busy
+                }
+                availability={
+                  !setup.onboarding.selected_target_id
+                    ? "no-target"
+                    : session || !onSelectRuntimeTarget
+                      ? "ready"
+                      : "offline"
+                }
                 onRetry={() => void setup.loadSettings(undefined, true)}
               />
             </TabsContent>

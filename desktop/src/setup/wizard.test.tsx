@@ -19,6 +19,10 @@ vi.mock("../app-icon", () => ({
 
 import { ThemeProvider } from "@/components/layout/theme-provider"
 import type { SettingResult } from "@/lib/api-types"
+import {
+  DesktopRuntimeClient,
+  type DesktopRuntimeInvoke,
+} from "../runtime-client"
 
 import type {
   RuntimeSwitchResult,
@@ -117,10 +121,39 @@ describe("DesktopSetupWizard", () => {
       kind: "native_windows",
       platform: "windows",
     })
-    const boundSessions: Array<{ targetId: string; generation?: number; runId?: string }> = []
+    const boundSessions: Array<{
+      targetId: string
+      generation?: number
+      runId?: string
+    }> = []
+    const protectedCalls: Array<{
+      operation: string
+      target?: string
+      generation?: number
+      run?: string
+    }> = []
+    const invoke: DesktopRuntimeInvoke = async (
+      operation,
+      _input,
+      _confirmed,
+      target,
+      generation,
+      run
+    ) => {
+      protectedCalls.push({ operation, target, generation, run })
+      return structuredClone(client.settingItems[0]) as never
+    }
+    const originalWrite = client.setSetting.bind(client)
     client.withRuntimeSession = (binding) => {
       boundSessions.push(binding)
-      return { ...client }
+      const runtime = new DesktopRuntimeClient(invoke, binding)
+      return {
+        ...client,
+        setSetting: async (key, value, options) => {
+          await runtime.setSetting(key, value, options)
+          return originalWrite(key, value, options)
+        },
+      }
     }
     const user = userEvent.setup()
     const onComplete = vi.fn()
@@ -190,12 +223,22 @@ describe("DesktopSetupWizard", () => {
       stepId: "core.runtime",
     })
     expect(client.activateCalls).toEqual([client.target.target_id])
-    expect(boundSessions).toEqual([{
-      targetId: client.target.target_id,
-      generation: 1,
-      runId: "run_fixture",
-    }])
+    expect(boundSessions).toEqual([
+      {
+        targetId: client.target.target_id,
+        generation: 1,
+        runId: "run_fixture",
+      },
+    ])
     expect(client.setCalls).toEqual([{ key: "http.mcp.port", value: "40125" }])
+    expect(protectedCalls).toEqual([
+      {
+        operation: "config.set",
+        target: client.target.target_id,
+        generation: 1,
+        run: "run_fixture",
+      },
+    ])
     expect(client.onboarding.completed).toBe(true)
     expect(client.onboarding.completion_version).toBe(1)
   })
