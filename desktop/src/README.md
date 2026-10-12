@@ -68,6 +68,14 @@ authenticated and processing; never replace parking with a reload or implicit ca
 Standard and Canvas use the **same** component structure and surface configuration,
 with Canvas materials/effects applied by the existing presentation owner.
 
+Rust `../src-tauri/src/native/websurface.rs` remains the sole native WebSurface
+registry/callback owner. Its `websurface/adapter.rs` owns Tauri/WebView2 controller
+I/O, `websurface/bounds.rs` owns logical-to-physical DPI geometry and the usable
+offscreen viewport, and `websurface/placement.rs` owns the ordered route-gated
+presentation state and UI-thread placement callbacks. A parked child retains
+its browser session and native viewport; delayed placement must reread the
+latest `route_active` state rather than resurrect a hidden surface.
+
 `openai/workspace.tsx` composes the Go-owned primary/agent read model,
 authentication status, Prompts, agent tabs, native presentation and layout without
 introducing another runtime authority. Feature-owned modules include
