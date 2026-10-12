@@ -11,7 +11,6 @@ import { useCallback, useEffect, useState } from "react"
 
 import { StatusBadge } from "@/components/display/status-badge"
 import { StateCut } from "@/components/keyframery/state-cut"
-import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -42,6 +41,7 @@ import { DesktopHomeDashboard } from "./home-dashboard"
 import { useHomeInsights } from "./home-insights"
 import type { DesktopShellPhase } from "./runtime-shell"
 import {
+  DesktopPageActionButton,
   DesktopPageActionTooltip,
   DesktopPageHeaderActions,
 } from "./shell/page-header-actions"
@@ -71,7 +71,7 @@ export function DesktopHomePage({
     <>
       <DesktopPageHeaderActions>
         <DesktopPageActionTooltip label="Refresh overview">
-          <Button
+          <DesktopPageActionButton
             size="icon-sm"
             variant="outline"
             aria-label="Refresh overview"
@@ -89,7 +89,7 @@ export function DesktopHomePage({
                   : undefined
               }
             />
-          </Button>
+          </DesktopPageActionButton>
         </DesktopPageActionTooltip>
       </DesktopPageHeaderActions>
       <DesktopHomeDashboard

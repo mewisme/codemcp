@@ -54,6 +54,7 @@ import type { Workspace } from "@/lib/runtime-domain"
 
 import type { DesktopShellPhase } from "../runtime-shell"
 import {
+  DesktopPageActionButton,
   DesktopPageActionTooltip,
   DesktopPageHeaderActions,
 } from "../shell/page-header-actions"
@@ -320,7 +321,7 @@ export function DesktopWorkspaceManagement({
     <section data-workspace-management className="flex min-w-0 flex-col gap-4">
       <DesktopPageHeaderActions>
         <DesktopPageActionTooltip label="Refresh workspaces">
-          <Button
+          <DesktopPageActionButton
             size="icon-sm"
             variant="outline"
             aria-label="Refresh workspaces"
@@ -329,12 +330,12 @@ export function DesktopWorkspaceManagement({
             onClick={() => void refresh()}
           >
             <RefreshCw className={loading ? "animate-spin" : undefined} />
-          </Button>
+          </DesktopPageActionButton>
         </DesktopPageActionTooltip>
         <DesktopPageActionTooltip
           label={kind === "workspaces" ? "Register workspace" : "New container"}
         >
-          <Button
+          <DesktopPageActionButton
             size="sm"
             aria-label={
               pageActions
@@ -352,7 +353,7 @@ export function DesktopWorkspaceManagement({
             <span data-desktop-action-label>
               {kind === "workspaces" ? "Register" : "New container"}
             </span>
-          </Button>
+          </DesktopPageActionButton>
         </DesktopPageActionTooltip>
       </DesktopPageHeaderActions>
 

@@ -1,6 +1,7 @@
-import type { ReactNode } from "react"
+import type { ComponentProps, ReactNode } from "react"
 import { createPortal } from "react-dom"
 
+import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import {
   Tooltip,
@@ -35,7 +36,7 @@ export function DesktopPageHeaderActions({
       className={cn(
         "flex min-w-0 items-center justify-end gap-2",
         compact &&
-          "gap-1 [&_[data-desktop-action-label]]:hidden! [&_[data-slot=badge]]:hidden [&_[data-slot=button]]:size-7! [&_[data-slot=button]]:gap-0! [&_[data-slot=button]]:px-0! [&_[data-slot=button]_svg]:size-3.5! [&_[data-slot=button][data-variant=outline]]:border-transparent! [&_[data-slot=button][data-variant=outline]]:bg-transparent! [&_[data-slot=button][data-variant=outline]]:hover:bg-muted!"
+          "gap-1 [&_[data-desktop-action-label]]:hidden! [&_[data-slot=badge]]:hidden [&_[data-slot=button]_svg]:size-3.5!"
       )}
     >
       {children}
@@ -58,6 +59,27 @@ export function DesktopPageHeaderActions({
         slot
       )
     : content
+}
+
+/**
+ * Route actions keep their original button size in the page header. In the
+ * 36px titlebar they use a real icon-sized Button variant, not a CSS override
+ * of the button's visual dimensions.
+ */
+export function DesktopPageActionButton({
+  size,
+  variant,
+  ...props
+}: ComponentProps<typeof Button>) {
+  const { pageActions } = useDesktopTitlebarSlots()
+  const compact = Boolean(pageActions)
+  return (
+    <Button
+      {...props}
+      size={compact ? "icon-sm" : size}
+      variant={compact && variant === "outline" ? "ghost" : variant}
+    />
+  )
 }
 
 /** Keep icon-action tooltips scoped to the compact titlebar presentation. */

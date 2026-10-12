@@ -10,7 +10,6 @@ import {
 } from "lucide-react"
 import type { Dispatch, SetStateAction } from "react"
 
-import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,6 +23,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import type { DesktopAgentSurface } from "@/native"
 import {
+  DesktopPageActionButton,
   DesktopPageActionTooltip,
   DesktopPageHeaderActions,
 } from "@/shell/page-header-actions"
@@ -104,7 +104,7 @@ export function OpenAIWorkspaceToolbar({
                   : "Sign in to ChatGPT"
             }
           >
-            <Button
+            <DesktopPageActionButton
               size="sm"
               aria-label={
                 signingIn
@@ -129,7 +129,7 @@ export function OpenAIWorkspaceToolbar({
                     ? "Reopen ChatGPT"
                     : "Sign in to ChatGPT"}
               </span>
-            </Button>
+            </DesktopPageActionButton>
           </DesktopPageActionTooltip>
         )}
       {connected && (
@@ -139,7 +139,7 @@ export function OpenAIWorkspaceToolbar({
         >
           <DesktopPageActionTooltip label="Select Prompt workspace">
             <DropdownMenuTrigger asChild>
-              <Button
+              <DesktopPageActionButton
                 size="sm"
                 variant="outline"
                 aria-label="Select Prompt workspace"
@@ -156,7 +156,7 @@ export function OpenAIWorkspaceToolbar({
                         .at(-1) ?? "Workspace")
                     : "Global"}
                 </span>
-              </Button>
+              </DesktopPageActionButton>
             </DropdownMenuTrigger>
           </DesktopPageActionTooltip>
           <DropdownMenuContent
@@ -193,7 +193,7 @@ export function OpenAIWorkspaceToolbar({
         </DropdownMenu>
       )}
       <DesktopPageActionTooltip label="Refresh OpenAI workspace">
-        <Button
+        <DesktopPageActionButton
           variant="outline"
           size="icon-sm"
           aria-label="Refresh OpenAI workspace"
@@ -201,7 +201,7 @@ export function OpenAIWorkspaceToolbar({
           onClick={() => refresh()}
         >
           <RefreshCw />
-        </Button>
+        </DesktopPageActionButton>
       </DesktopPageActionTooltip>
       <DropdownMenu
         open={detailsOpen && menuPresentationReady}
@@ -209,13 +209,13 @@ export function OpenAIWorkspaceToolbar({
       >
         <DesktopPageActionTooltip label="OpenAI workspace details and actions">
           <DropdownMenuTrigger asChild>
-            <Button
+            <DesktopPageActionButton
               size="icon-sm"
               variant="outline"
               aria-label="OpenAI workspace details and actions"
             >
               <MoreHorizontal />
-            </Button>
+            </DesktopPageActionButton>
           </DropdownMenuTrigger>
         </DesktopPageActionTooltip>
         <DropdownMenuContent

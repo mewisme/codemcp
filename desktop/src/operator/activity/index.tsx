@@ -2,7 +2,6 @@ import { RefreshCw } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 
-import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type {
   DesktopOperatorState,
@@ -15,6 +14,7 @@ import {
 import type { DesktopConnectionSnapshot } from "@/native/runtime"
 
 import {
+  DesktopPageActionButton,
   DesktopPageActionTooltip,
   DesktopPageHeaderActions,
 } from "../../shell/page-header-actions"
@@ -462,7 +462,7 @@ export function DesktopActivityPage({
     <section aria-label="Desktop activity" className="flex flex-col gap-4">
       <DesktopPageHeaderActions>
         <DesktopPageActionTooltip label="Refresh activity">
-          <Button
+          <DesktopPageActionButton
             size="icon-sm"
             variant="outline"
             aria-label="Refresh activity"
@@ -471,7 +471,7 @@ export function DesktopActivityPage({
             onClick={() => setRevision((value) => value + 1)}
           >
             <RefreshCw />
-          </Button>
+          </DesktopPageActionButton>
         </DesktopPageActionTooltip>
       </DesktopPageHeaderActions>
       <Tabs

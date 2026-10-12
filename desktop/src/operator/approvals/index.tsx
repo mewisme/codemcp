@@ -55,6 +55,7 @@ import { Textarea } from "@/components/ui/textarea"
 import type { ApprovalRequest } from "@/lib/api-types"
 
 import {
+  DesktopPageActionButton,
   DesktopPageActionTooltip,
   DesktopPageHeaderActions,
 } from "../../shell/page-header-actions"
@@ -421,7 +422,7 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
               pending
             </Badge>
             <DesktopPageActionTooltip label="Refresh approvals">
-              <Button
+              <DesktopPageActionButton
                 size="icon-sm"
                 variant="outline"
                 aria-label="Refresh approvals"
@@ -430,7 +431,7 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
                 onClick={() => setRevision((value) => value + 1)}
               >
                 <RefreshCw />
-              </Button>
+              </DesktopPageActionButton>
             </DesktopPageActionTooltip>
           </DesktopPageHeaderActions>
           <div className="flex flex-wrap gap-2">

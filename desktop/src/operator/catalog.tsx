@@ -52,6 +52,7 @@ import {
 } from "@/native/operator"
 
 import {
+  DesktopPageActionButton,
   DesktopPageActionTooltip,
   DesktopPageHeaderActions,
 } from "../shell/page-header-actions"
@@ -259,7 +260,7 @@ export function DesktopOperationBrowser({
     >
       <DesktopPageHeaderActions>
         <DesktopPageActionTooltip label="Refresh operations">
-          <Button
+          <DesktopPageActionButton
             size="icon-sm"
             variant="outline"
             aria-label="Refresh operations"
@@ -268,7 +269,7 @@ export function DesktopOperationBrowser({
             onClick={() => setRevision((value) => value + 1)}
           >
             <RefreshCw />
-          </Button>
+          </DesktopPageActionButton>
         </DesktopPageActionTooltip>
       </DesktopPageHeaderActions>
       <Card size="sm">

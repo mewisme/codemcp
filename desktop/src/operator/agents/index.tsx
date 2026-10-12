@@ -57,6 +57,7 @@ import type { DesktopAgentSnapshot } from "@/native/operator"
 
 import { DesktopConfirmation } from "../../shell/desktop-confirmation"
 import {
+  DesktopPageActionButton,
   DesktopPageActionTooltip,
   DesktopPageHeaderActions,
 } from "../../shell/page-header-actions"
@@ -328,7 +329,7 @@ export function DesktopAgentsPage({
               <ValueCut value={running} /> active
             </Badge>
             <DesktopPageActionTooltip label="Refresh agents">
-              <Button
+              <DesktopPageActionButton
                 size="icon-sm"
                 variant="outline"
                 aria-label="Refresh agents"
@@ -337,7 +338,7 @@ export function DesktopAgentsPage({
                 onClick={() => setRefreshCount((value) => value + 1)}
               >
                 <RefreshCw />
-              </Button>
+              </DesktopPageActionButton>
             </DesktopPageActionTooltip>
           </DesktopPageHeaderActions>
           <div className="flex flex-wrap items-center gap-2">

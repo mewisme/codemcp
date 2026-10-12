@@ -700,6 +700,7 @@ describe("DesktopApp setup gate", () => {
       name: "Refresh agents",
     })
     expect(refreshAgents).toBeVisible()
+    expect(refreshAgents).toHaveAttribute("data-size", "icon-sm")
     expect(
       refreshAgents.closest("[data-desktop-page-actions]")
     ).toHaveAttribute("data-desktop-page-actions-layout", "titlebar")
@@ -780,10 +781,7 @@ describe("DesktopApp setup gate", () => {
       name: "Register workspace",
     })
     expect(workspaceAction).toBeVisible()
-    expect(workspaceAction).toHaveAttribute("data-size", "sm")
-    expect(
-      workspaceAction.querySelector("[data-desktop-action-label]")
-    ).toBeInTheDocument()
+    expect(workspaceAction).toHaveAttribute("data-size", "icon-sm")
     await user.hover(workspaceAction)
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Register workspace"
@@ -792,6 +790,11 @@ describe("DesktopApp setup gate", () => {
 
     await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
     expect(document.querySelector("[data-desktop-page-title]")).toBeNull()
+    const promptWorkspace = await within(titlebar).findByRole("button", {
+      name: "Select Prompt workspace",
+    })
+    expect(promptWorkspace).toHaveAttribute("data-size", "icon-sm")
+    expect(promptWorkspace).toHaveAttribute("data-variant", "ghost")
     expect(
       await within(titlebar).findByRole("button", {
         name: "Refresh OpenAI workspace",
@@ -800,11 +803,30 @@ describe("DesktopApp setup gate", () => {
     const details = await within(titlebar).findByRole("button", {
       name: "OpenAI workspace details and actions",
     })
+    expect(details).toHaveAttribute("data-size", "icon-sm")
     await user.hover(details)
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "OpenAI workspace details and actions"
     )
     await user.unhover(details)
+  })
+
+  it("keeps text-button sizes unchanged when page actions remain in Header mode", async () => {
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+
+    await user.click(screen.getByRole("button", { name: "Workspaces" }))
+    const register = await screen.findByRole("button", { name: "Register" })
+    expect(register).toHaveAttribute("data-size", "sm")
+    expect(register).toHaveAttribute("data-variant", "default")
+
+    await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
+    const prompt = await screen.findByRole("button", {
+      name: "Select Prompt workspace",
+    })
+    expect(prompt).toHaveAttribute("data-size", "sm")
+    expect(prompt).toHaveAttribute("data-variant", "outline")
   })
 
   it.each([
