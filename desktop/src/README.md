@@ -72,9 +72,15 @@ Rust `../src-tauri/src/native/websurface.rs` remains the sole native WebSurface
 registry/callback owner. Its `websurface/adapter.rs` owns Tauri/WebView2 controller
 I/O, `websurface/bounds.rs` owns logical-to-physical DPI geometry and the usable
 offscreen viewport, and `websurface/placement.rs` owns the ordered route-gated
-presentation state and UI-thread placement callbacks. A parked child retains
-its browser session and native viewport; delayed placement must reread the
-latest `route_active` state rather than resurrect a hidden surface.
+presentation state and UI-thread placement callbacks. `websurface/registry.rs`
+contains the sole `DesktopSurfaceHost` runtime-keyed registry and lease lifecycle;
+`websurface/contracts.rs` defines strict serde payload shapes,
+`websurface/callbacks.rs` dispatches only allowlisted operations, and
+`websurface/validation.rs` enforces runtime-scoped identity, owner, bounds and
+URL checks. Screenshot, profile and appearance implementations remain in the
+same host until their subsequent extraction. A parked child retains its browser
+session and native viewport; delayed placement must reread the latest
+`route_active` state rather than resurrect a hidden surface.
 
 `openai/workspace.tsx` composes the Go-owned primary/agent read model,
 authentication status, Prompts, agent tabs, native presentation and layout without
