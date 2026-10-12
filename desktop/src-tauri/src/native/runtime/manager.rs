@@ -26,14 +26,28 @@ use crate::protocol::{
 };
 
 mod attachment;
+mod binding;
+mod candidate;
 mod discovery;
+mod gateway;
 mod observer;
+mod recovery;
+mod switching;
 mod targets;
 
 use attachment::AttachmentProgress;
 pub use attachment::RuntimeAttachmentStatus;
+#[cfg(test)]
+use binding::validate_expected_target_id;
+use binding::{
+    matches_active_target, same_runtime_incarnation, validate_operation_name,
+    validate_operator_binding,
+};
+use candidate::ActiveRuntime;
 use discovery::RuntimeInventory;
 use observer::PublishableConnectionObserver;
+#[cfg(test)]
+use recovery::{needs_session_recovery, STUCK_CONNECTING_TIMEOUT, STUCK_RECONNECT_ATTEMPTS};
 
 use super::{
     launcher::{
@@ -48,35 +62,6 @@ use super::{
     },
     persistence::{LauncherOnboardingState, LauncherPreferencesStore},
 };
-
-const START_READY_TIMEOUT: Duration = Duration::from_secs(20);
-const TARGET_RETRY_INTERVAL: Duration = Duration::from_millis(250);
-const STUCK_RECONNECT_ATTEMPTS: u32 = 12;
-const SESSION_RECOVERY_COOLDOWN: Duration = Duration::from_secs(60);
-const STUCK_CONNECTING_TIMEOUT: Duration = Duration::from_secs(120);
-const FAILED_ATTACH_COOLDOWN: Duration = Duration::from_secs(15);
-
-struct ActiveRuntime {
-    openai: OpenaiReadModel,
-    openai_task: JoinHandle<()>,
-    operator: OperatorReadModel,
-    operator_task: JoinHandle<()>,
-    target: RuntimeTarget,
-    client: Arc<DesktopProtocolClient>,
-    observer: Arc<PublishableConnectionObserver>,
-    task: JoinHandle<()>,
-}
-
-struct CandidateRuntime {
-    openai: OpenaiReadModel,
-    openai_task: JoinHandle<()>,
-    operator: OperatorReadModel,
-    operator_task: JoinHandle<()>,
-    target: RuntimeTarget,
-    client: Arc<DesktopProtocolClient>,
-    observer: Arc<PublishableConnectionObserver>,
-    task: JoinHandle<()>,
-}
 
 pub struct RuntimeTargetManager {
     notification_app: Option<AppHandle>,
@@ -142,45 +127,6 @@ impl RuntimeTargetManager {
             None,
         ))
     }
-    pub async fn operation_catalog(
-        &self,
-        expected_target_id: &str,
-        expected_generation: Option<u64>,
-        expected_run_id: Option<&str>,
-        offset: usize,
-    ) -> Result<Value, String> {
-        let _guard = self.switch_lock.lock().await;
-        if offset > 1024 {
-            return Err("Desktop operation catalog offset is invalid".to_owned());
-        }
-        let client = {
-            let active = self.active.lock().await;
-            let current = active
-                .as_ref()
-                .ok_or_else(|| "Desktop runtime is not connected".to_owned())?;
-            validate_operator_binding(
-                Some(expected_target_id),
-                expected_generation,
-                expected_run_id,
-                &current.target.target_id,
-                self.switch_generation.load(Ordering::SeqCst),
-                current.observer.snapshot().run_id.as_deref(),
-            )?;
-            current.client.clone()
-        };
-        // The client is bound to the validated target/run. Keep neither the
-        // active lock nor the switch lock across network I/O.
-        drop(_guard);
-        client
-            .request(
-                "desktop.operations",
-                Some(json!({"offset": offset, "limit": 32})),
-            )
-            .await
-            .map_err(|error| error.to_string())
-            .map(|response| response.unwrap_or(Value::Null))
-    }
-
     pub async fn operator_state(&self) -> Result<Value, String> {
         let _guard = self.switch_lock.lock().await;
         let active = self.active.lock().await;
@@ -290,282 +236,6 @@ impl RuntimeTargetManager {
         })
     }
 
-    pub async fn attach_selected(&self) {
-        // Never queue another expensive WSL attach behind the UI's active
-        // switch. The next scheduled tick will retry without accumulating work.
-        let Ok(_guard) = self.attach_lock.try_lock() else {
-            return;
-        };
-        let Some(selected) = self.preferences.selected() else {
-            return;
-        };
-        let Some(target_id) = selected.target_id.clone() else {
-            return;
-        };
-        // Periodic recovery must be cheap for a healthy Desktop connection.
-        // In WSL development, target inspection can invoke the Go toolchain.
-        {
-            let active = self.active.lock().await;
-            if active.as_ref().is_some_and(|active| {
-                !active.task.is_finished()
-                    && active.target.target_id == target_id
-                    && active.observer.snapshot().phase == ConnectionPhase::Connected
-            }) {
-                return;
-            }
-        }
-        if self
-            .last_attach_failure
-            .lock()
-            .ok()
-            .and_then(|value| *value)
-            .is_some_and(|at| at.elapsed() < FAILED_ATTACH_COOLDOWN)
-        {
-            return;
-        }
-        self.set_attachment_stage("inspecting", Some(&target_id), None);
-        let target = match self.launcher.inspect(&selected.locator()).await {
-            Ok(target) => target,
-            Err(error) => {
-                self.attachment_failed(&target_id, "inspecting", &error.to_string());
-                return;
-            }
-        };
-        if target.target_id != target_id || target.state != RuntimeTargetState::Ready {
-            self.attachment_failed(&target_id, "inspecting", "runtime target is not ready");
-            return;
-        }
-        // The protocol client handles transient reconnects. After sustained
-        // failures, replace its session transactionally without discarding
-        // the existing client until a candidate successfully attaches.
-        let recycle_stuck_session = {
-            let active = self.active.lock().await;
-            active.as_ref().and_then(|active| {
-                (!active.task.is_finished() && same_runtime_incarnation(&active.target, &target))
-                    .then(|| {
-                        needs_session_recovery(
-                            &active.observer.snapshot(),
-                            active.observer.phase_elapsed(),
-                        )
-                    })
-            })
-        };
-        match recycle_stuck_session {
-            Some(false) => return,
-            Some(true) => {
-                let mut last_attempt = self.last_session_recovery.lock().await;
-                if last_attempt.is_some_and(|last| last.elapsed() < SESSION_RECOVERY_COOLDOWN) {
-                    return;
-                }
-                *last_attempt = Some(Instant::now());
-            }
-            None => {}
-        }
-        if self.connected_target_result(&target).await.is_some() {
-            self.set_attachment_stage("connected", Some(&target_id), None);
-            return;
-        }
-        if let Err(error) = self.switch_to_target(selected.locator(), target).await {
-            self.attachment_failed(&target_id, "connecting", &error);
-        }
-    }
-
-    pub async fn switch(&self, target_id: &str) -> Result<RuntimeSwitchResult, String> {
-        // UI requests must fail promptly instead of sitting behind a cold
-        // bootstrap for minutes. The in-flight attach has a single owner.
-        let _guard = self
-            .attach_lock
-            .try_lock()
-            .map_err(|_| "Desktop runtime attachment is already in progress".to_owned())?;
-        self.set_attachment_stage("inspecting", Some(target_id), None);
-        let (locator, target) = self.resolve_target(target_id).await?;
-        if target.state != RuntimeTargetState::Ready {
-            return Err(format!(
-                "runtime target is not ready; canonical state is {:?}",
-                target.state
-            ));
-        }
-        if let Some(result) = self.connected_target_result(&target).await {
-            self.set_attachment_stage("connected", Some(target_id), None);
-            return Ok(result);
-        }
-        let result = self.switch_to_target(locator, target).await;
-        if let Err(error) = &result {
-            self.attachment_failed(target_id, "connecting", error);
-        }
-        result
-    }
-
-    async fn connected_target_result(&self, target: &RuntimeTarget) -> Option<RuntimeSwitchResult> {
-        let active = self.active.lock().await;
-        let active = active.as_ref()?;
-        let connection = active.observer.snapshot();
-        if !matches_active_target(&active.target, &connection, target) {
-            return None;
-        }
-        Some(RuntimeSwitchResult {
-            target: RuntimeTargetView::from_target(
-                target,
-                Some(&target.target_id),
-                Some(&target.target_id),
-            ),
-            connection,
-            workspace_selection_cleared: false,
-            surface_rebind_required: false,
-            switch_generation: self.switch_generation.load(Ordering::SeqCst),
-        })
-    }
-
-    pub async fn retry(&self, target_id: &str) -> Result<RuntimeSwitchResult, String> {
-        let _guard = self
-            .attach_lock
-            .try_lock()
-            .map_err(|_| "Desktop runtime attachment is already in progress".to_owned())?;
-        self.set_attachment_stage("inspecting", Some(target_id), None);
-        let (locator, target) = self.resolve_target(target_id).await?;
-        let target = match target.state {
-            RuntimeTargetState::Ready => target,
-            RuntimeTargetState::Starting | RuntimeTargetState::Upgrading => {
-                self.wait_until_ready(&locator, target).await?
-            }
-            RuntimeTargetState::Unavailable
-                if target.diagnostics.iter().any(|issue| issue.retryable) =>
-            {
-                self.wait_until_ready(&locator, target).await?
-            }
-            _ => {
-                return Err(
-                    "runtime target is not retryable; use canonical setup or update".to_owned(),
-                )
-            }
-        };
-        let result = self.switch_to_target(locator, target).await;
-        if let Err(error) = &result {
-            self.attachment_failed(target_id, "connecting", error);
-        }
-        result
-    }
-
-    pub async fn start(&self, target_id: &str) -> Result<RuntimeSwitchResult, String> {
-        let _guard = self
-            .attach_lock
-            .try_lock()
-            .map_err(|_| "Desktop runtime attachment is already in progress".to_owned())?;
-        self.set_attachment_stage("inspecting", Some(target_id), None);
-        let (locator, target) = self.resolve_target(target_id).await?;
-        if target.state == RuntimeTargetState::Ready {
-            let result = self.switch_to_target(locator, target).await;
-            if let Err(error) = &result {
-                self.attachment_failed(target_id, "connecting", error);
-            }
-            return result;
-        }
-        if !target.lifecycle_allowed(RuntimeLifecycleAction::Up.capability()) {
-            return Err(
-                "runtime target cannot be started through its canonical lifecycle".to_owned(),
-            );
-        }
-        let started = self
-            .launcher
-            .lifecycle(&locator, &target, RuntimeLifecycleAction::Up)
-            .await
-            .map_err(|error| error.to_string())?;
-        let ready = self.wait_until_ready(&locator, started).await?;
-        let result = self.switch_to_target(locator, ready).await;
-        if let Err(error) = &result {
-            self.attachment_failed(target_id, "connecting", error);
-        }
-        result
-    }
-
-    pub async fn invoke_operation(
-        &self,
-        operation: &str,
-        input: Option<Value>,
-        confirmed: bool,
-        expected_target_id: Option<&str>,
-        expected_generation: Option<u64>,
-        expected_run_id: Option<&str>,
-    ) -> Result<Value, String> {
-        validate_operation_name(operation)?;
-        let _guard = self.switch_lock.lock().await;
-        let client = {
-            let active = self.active.lock().await;
-            let active = active
-                .as_ref()
-                .ok_or_else(|| "Desktop runtime is not connected".to_owned())?;
-            if active.observer.snapshot().phase != ConnectionPhase::Connected {
-                return Err("Desktop runtime is not connected".to_owned());
-            }
-            validate_operator_binding(
-                expected_target_id,
-                expected_generation,
-                expected_run_id,
-                &active.target.target_id,
-                self.switch_generation.load(Ordering::SeqCst),
-                active.observer.snapshot().run_id.as_deref(),
-            )?;
-            active.client.clone()
-        };
-        // A request on the old client cannot silently jump to a new
-        // target. Do not block target recovery while waiting for runtime I/O.
-        drop(_guard);
-
-        // logs.query is a first-class read request, not an application
-        // operation. Its protocol payload is the query itself, whereas
-        // canonical application dispatch receives {input, confirmed}.
-        let payload = if operation == "logs.query" {
-            input.unwrap_or_else(|| json!({}))
-        } else {
-            let mut fields = Map::new();
-            if let Some(input) = input {
-                fields.insert("input".to_owned(), input);
-            }
-            if confirmed {
-                fields.insert("confirmed".to_owned(), Value::Bool(true));
-            }
-            Value::Object(fields)
-        };
-        // Login creates a primary native child WebView and waits for human
-        // interaction. Release the target switch lock so the frontend can
-        // read native surfaces and position/focus the login WebView.
-        if operation == "integration.chatgpt-web.login" {
-            return client
-                .request_with_timeout(operation, Some(payload), Duration::from_secs(11 * 60))
-                .await
-                .map_err(|error| error.to_string())
-                .map(|value| value.unwrap_or(Value::Null));
-        }
-        // Reviewer decisions may wait on the control plane. They already have
-        // a validated target/run binding and a captured client; do not hold
-        // the switch lock while awaiting the response, or request.list/status
-        // cannot observe the resolution (or expiry) until IPC returns.
-        if matches!(operation, "request.approve" | "request.deny") {
-            return client
-                .request(operation, Some(payload))
-                .await
-                .map_err(|error| error.to_string())
-                .map(|value| value.unwrap_or(Value::Null));
-        }
-        client
-            .request(operation, Some(payload))
-            .await
-            .map_err(|error| error.to_string())
-            .map(|value| value.unwrap_or(Value::Null))
-    }
-
-    pub async fn active_runtime_id(&self) -> Result<String, String> {
-        let _guard = self.switch_lock.lock().await;
-        let active = self.active.lock().await;
-        let active = active
-            .as_ref()
-            .ok_or_else(|| "Desktop runtime is not connected".to_owned())?;
-        if active.observer.snapshot().phase != ConnectionPhase::Connected {
-            return Err("Desktop runtime is not connected".to_owned());
-        }
-        Ok(active.target.runtime_id.clone())
-    }
-
     pub async fn inspect_setup(&self, target_id: &str) -> Result<SetupInventoryResponse, String> {
         let _guard = self.switch_lock.lock().await;
         let (locator, target) = self.resolve_target(target_id).await?;
@@ -614,363 +284,6 @@ impl RuntimeTargetManager {
     ) -> Result<LauncherOnboardingState, String> {
         self.preferences.save_onboarding(state)
     }
-
-    async fn wait_until_ready(
-        &self,
-        locator: &RuntimeTargetLocator,
-        mut target: RuntimeTarget,
-    ) -> Result<RuntimeTarget, String> {
-        timeout(START_READY_TIMEOUT, async {
-            loop {
-                match target.state {
-                    RuntimeTargetState::Ready => return Ok(target),
-                    RuntimeTargetState::Incompatible => {
-                        return Err(
-                            "runtime target is incompatible with this Desktop protocol".to_owned()
-                        )
-                    }
-                    RuntimeTargetState::Missing => {
-                        return Err("runtime target requires setup before it can start".to_owned())
-                    }
-                    RuntimeTargetState::Unavailable
-                        if target.diagnostics.iter().all(|item| !item.retryable) =>
-                    {
-                        return Err("runtime target is unavailable".to_owned())
-                    }
-                    _ => {}
-                }
-                sleep(TARGET_RETRY_INTERVAL).await;
-                target = self
-                    .launcher
-                    .inspect(locator)
-                    .await
-                    .map_err(|error| error.to_string())?;
-            }
-        })
-        .await
-        .map_err(|_| "runtime target did not become ready in time".to_owned())?
-    }
-
-    async fn switch_to_target(
-        &self,
-        locator: RuntimeTargetLocator,
-        inspected: RuntimeTarget,
-    ) -> Result<RuntimeSwitchResult, String> {
-        self.set_attachment_stage("bootstrapping", Some(&inspected.target_id), None);
-        let old_client = self
-            .active
-            .lock()
-            .await
-            .as_ref()
-            .map(|active| active.client.clone());
-
-        let openai = OpenaiReadModel::default();
-        let operator = OperatorReadModel::default();
-        let candidate_observer = PublishableConnectionObserver::for_runtime(
-            self.connection_state.clone(),
-            self.surface_host.clone(),
-            inspected.runtime_id.clone(),
-            openai.clone(),
-        );
-        let surface_host = self.surface_host.clone();
-        let host_engine = self.host_engine.clone();
-        let host = Arc::new(move || surface_host.host_capabilities(&host_engine));
-        let provider = Arc::new(TargetBootstrapProvider::new(
-            self.launcher.clone(),
-            locator.clone(),
-            inspected.target_id.clone(),
-            host,
-        ));
-        let callbacks = self
-            .surface_host
-            .callback_handler(inspected.runtime_id.clone())?;
-        let callbacks: Arc<dyn crate::protocol::CallbackHandler> =
-            if let Some(app) = &self.notification_app {
-                Arc::new(NotificationCallbacks::new(
-                    app.clone(),
-                    callbacks,
-                    inspected.target_id.clone(),
-                    inspected.runtime_id.clone(),
-                    inspected.run_id.clone(),
-                ))
-            } else {
-                callbacks
-            };
-        let candidate_client =
-            DesktopProtocolClient::new(provider, callbacks, candidate_observer.clone());
-        for name in ["runtime.managed_agents", "runtime.agent_surfaces"] {
-            candidate_client
-                .subscribe(
-                    name,
-                    crate::protocol::SubscribePayload {
-                        cursor: 0,
-                        snapshot_limit: 256,
-                        workspace_id: String::new(),
-                    },
-                )
-                .await
-                .map_err(|error| error.to_string())?;
-        }
-        for name in OPERATOR_STREAMS {
-            candidate_client
-                .subscribe(
-                    *name,
-                    crate::protocol::SubscribePayload {
-                        cursor: 0,
-                        snapshot_limit: 160,
-                        workspace_id: String::new(),
-                    },
-                )
-                .await
-                .map_err(|error| error.to_string())?;
-        }
-        // Target cutover resets workspace selection and runtime cursors.
-        // All safe Desktop streams were installed above with cursor zero;
-        // copying old desired subscriptions would duplicate every stream
-        // on each switch and eventually exhaust the Go subscription limit.
-        let _ = old_client;
-        let openai_task = openai.follow(candidate_client.clone());
-        let operator_task = operator.follow(candidate_client.clone());
-        let task = tokio::spawn(candidate_client.clone().run());
-
-        let candidate_result = timeout(self.launcher.attachment_timeout(&locator), async {
-            let connection = wait_for_candidate(
-                &candidate_observer,
-                &inspected,
-                self.launcher.attachment_timeout(&locator),
-            )
-            .await?;
-            self.set_attachment_stage("preparing", Some(&inspected.target_id), None);
-            let response = candidate_client
-                .request(
-                    "desktop.target.prepare",
-                    Some(json!({
-                        "target_id": inspected.target_id,
-                        "run_id": connection.run_id,
-                    })),
-                )
-                .await
-                .map_err(|error| error.to_string())?
-                .ok_or_else(|| "runtime returned no target switch preparation".to_owned())?;
-            let preparation: SwitchPreparation = serde_json::from_value(response)
-                .map_err(|_| "runtime returned invalid target switch preparation".to_owned())?;
-            preparation.validate_policy()?;
-            if preparation.destination.target_id != inspected.target_id
-                || preparation.destination.runtime_id
-                    != connection.runtime_id.clone().unwrap_or_default()
-                || preparation.destination.run_id != connection.run_id.clone().unwrap_or_default()
-                || preparation.destination.state != RuntimeTargetState::Ready
-                || preparation.destination.protocol_version != VERSION
-            {
-                return Err("runtime target changed before Desktop cutover".to_owned());
-            }
-            Ok::<_, String>((connection, preparation.destination))
-        })
-        .await
-        .map_err(|_| "Desktop target attachment timed out".to_owned())
-        .and_then(|result| result);
-
-        let (connection, destination) = match candidate_result {
-            Ok(value) => value,
-            Err(error) => {
-                openai_task.abort();
-                operator_task.abort();
-                candidate_client.close().await;
-                task.abort();
-                return Err(error);
-            }
-        };
-
-        // The switch lock is held only for the atomic target cutover, never
-        // during candidate bootstrap, protocol handshakes or prepare IPC.
-        let _cutover_guard = self.switch_lock.lock().await;
-        let selected = SelectedRuntimeTarget::from_target(&destination);
-        if let Err(error) = self.preferences.save_selected(selected) {
-            openai_task.abort();
-            operator_task.abort();
-            candidate_client.close().await;
-            task.abort();
-            return Err(error);
-        }
-
-        let candidate = CandidateRuntime {
-            openai,
-            openai_task,
-            operator,
-            operator_task,
-            target: destination.clone(),
-            client: candidate_client,
-            observer: candidate_observer,
-            task,
-        };
-
-        let old = {
-            let mut active = self.active.lock().await;
-            let old = active.take();
-            if let Some(old) = &old {
-                old.observer.deactivate();
-            }
-            candidate.observer.activate();
-            *active = Some(ActiveRuntime {
-                openai: candidate.openai.clone(),
-                openai_task: candidate.openai_task,
-                operator: candidate.operator.clone(),
-                operator_task: candidate.operator_task,
-                target: candidate.target.clone(),
-                client: candidate.client.clone(),
-                observer: candidate.observer.clone(),
-                task: candidate.task,
-            });
-            old
-        };
-        *self.workspace_selection.write().await = None;
-        let generation = self.switch_generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let surface_rebind_required = old.is_some();
-        drop(_cutover_guard);
-        if let Some(old) = old {
-            self.surface_host.release_runtime(&old.target.runtime_id);
-            old.openai_task.abort();
-            old.operator_task.abort();
-            old.client.close().await;
-            old.task.abort();
-        }
-        *self.last_session_recovery.lock().await = None;
-        if let Ok(mut last) = self.last_attach_failure.lock() {
-            *last = None;
-        }
-        self.set_attachment_stage("connected", Some(&destination.target_id), None);
-
-        let target = RuntimeTargetView::from_target(
-            &destination,
-            Some(destination.target_id.as_str()),
-            Some(destination.target_id.as_str()),
-        );
-        Ok(RuntimeSwitchResult {
-            target,
-            connection,
-            workspace_selection_cleared: true,
-            surface_rebind_required,
-            switch_generation: generation,
-        })
-    }
-}
-
-fn same_runtime_incarnation(current: &RuntimeTarget, inspected: &RuntimeTarget) -> bool {
-    current.target_id == inspected.target_id
-        && current.runtime_id == inspected.runtime_id
-        && current.run_id == inspected.run_id
-}
-
-fn needs_session_recovery(connection: &ConnectionSnapshot, elapsed: Duration) -> bool {
-    match connection.phase {
-        ConnectionPhase::Disconnected | ConnectionPhase::Closed => true,
-        ConnectionPhase::Reconnecting | ConnectionPhase::Degraded => {
-            connection.reconnect_attempt >= STUCK_RECONNECT_ATTEMPTS
-        }
-        ConnectionPhase::Connecting => elapsed >= STUCK_CONNECTING_TIMEOUT,
-        ConnectionPhase::Connected => false,
-    }
-}
-
-fn matches_active_target(
-    current: &RuntimeTarget,
-    connection: &ConnectionSnapshot,
-    inspected: &RuntimeTarget,
-) -> bool {
-    connection.phase == ConnectionPhase::Connected
-        && same_runtime_incarnation(current, inspected)
-        && connection.target_id.as_deref() == Some(inspected.target_id.as_str())
-        && connection.runtime_id.as_deref() == Some(inspected.runtime_id.as_str())
-        && connection.run_id.as_deref() == Some(inspected.run_id.as_str())
-}
-
-// Fences a UI action to the target that rendered it. Without this check, an
-// action queued just before switching targets could mutate the new runtime.
-fn validate_expected_target_id(
-    expected_target_id: Option<&str>,
-    active_target_id: &str,
-) -> Result<(), String> {
-    if expected_target_id.is_some_and(|expected| expected != active_target_id) {
-        return Err("Desktop runtime target changed; refresh the view".to_owned());
-    }
-    Ok(())
-}
-
-fn validate_operator_binding(
-    expected_target_id: Option<&str>,
-    expected_generation: Option<u64>,
-    expected_run_id: Option<&str>,
-    active_target_id: &str,
-    active_generation: u64,
-    active_run_id: Option<&str>,
-) -> Result<(), String> {
-    // Operator reads/mutations must be anchored to the view that initiated
-    // them. Optional wire fields remain for older callers, but omitting them
-    // must not turn a stale UI action into an unscoped operation.
-    if expected_target_id.is_none_or(str::is_empty)
-        || expected_generation.is_none()
-        || expected_run_id.is_none_or(str::is_empty)
-        || active_run_id.is_none_or(str::is_empty)
-    {
-        return Err("Desktop runtime session binding is required; refresh the view".to_owned());
-    }
-    validate_expected_target_id(expected_target_id, active_target_id)?;
-    if expected_generation.is_some_and(|generation| generation != active_generation)
-        || expected_run_id.is_some_and(|run| Some(run) != active_run_id)
-    {
-        return Err("Desktop runtime session changed; refresh the view".to_owned());
-    }
-    Ok(())
-}
-
-fn validate_operation_name(operation: &str) -> Result<(), String> {
-    if operation != operation.trim()
-        || operation.is_empty()
-        || operation.len() > 128
-        || operation.starts_with("desktop.")
-        || !operation.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
-        })
-    {
-        return Err("canonical runtime operation is invalid".to_owned());
-    }
-    Ok(())
-}
-
-async fn wait_for_candidate(
-    observer: &PublishableConnectionObserver,
-    inspected: &RuntimeTarget,
-    attach_timeout: Duration,
-) -> Result<ConnectionSnapshot, String> {
-    timeout(attach_timeout, async {
-        loop {
-            let snapshot = observer.snapshot();
-            if snapshot.phase == ConnectionPhase::Connected {
-                if snapshot.target_id.as_deref() != Some(inspected.target_id.as_str())
-                    || snapshot.runtime_id.as_deref() != Some(inspected.runtime_id.as_str())
-                    || snapshot.run_id.as_deref() != Some(inspected.run_id.as_str())
-                {
-                    return Err(
-                        "Desktop session binding does not match inspected target".to_owned()
-                    );
-                }
-                return Ok(snapshot);
-            }
-            if matches!(
-                snapshot.reason,
-                Some(ConnectionReason::IncompatibleProtocol)
-                    | Some(ConnectionReason::AuthenticationRejected)
-            ) {
-                return Err("Desktop target attachment was rejected".to_owned());
-            }
-            if snapshot.phase == ConnectionPhase::Closed {
-                return Err("Desktop target attachment closed unexpectedly".to_owned());
-            }
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .map_err(|_| "Desktop target attachment timed out".to_owned())?
 }
 
 #[cfg(test)]
@@ -979,6 +292,7 @@ mod tests {
 
     use tauri::Url;
 
+    use super::candidate::{validate_prepared_destination, wait_for_candidate};
     use super::targets::validate_inspected_identity;
     use crate::protocol::ClientError;
 
@@ -1118,6 +432,108 @@ mod tests {
         disconnected.phase = ConnectionPhase::Disconnected;
         assert!(same_runtime_incarnation(&current, &current));
         assert!(!matches_active_target(&current, &disconnected, &current));
+    }
+
+    #[test]
+    fn prepared_destination_requires_exact_inspected_target_run_and_protocol() {
+        let inspected = target();
+        let connection = ConnectionSnapshot {
+            phase: ConnectionPhase::Connected,
+            target_id: Some(inspected.target_id.clone()),
+            runtime_id: Some(inspected.runtime_id.clone()),
+            run_id: Some(inspected.run_id.clone()),
+            ..ConnectionSnapshot::default()
+        };
+        assert!(validate_prepared_destination(&inspected, &connection, &inspected).is_ok());
+        let mut mismatched = inspected.clone();
+        mismatched.run_id = "run_fedcba9876543210".to_owned();
+        assert!(validate_prepared_destination(&inspected, &connection, &mismatched).is_err());
+        mismatched = inspected.clone();
+        mismatched.target_id = "target_fedcba9876543210".to_owned();
+        assert!(validate_prepared_destination(&inspected, &connection, &mismatched).is_err());
+        mismatched = inspected.clone();
+        mismatched.runtime_id = "inst_fedcba9876543210fedcba9876543210".to_owned();
+        assert!(validate_prepared_destination(&inspected, &connection, &mismatched).is_err());
+        mismatched = inspected.clone();
+        mismatched.protocol_version += 1;
+        assert!(validate_prepared_destination(&inspected, &connection, &mismatched).is_err());
+        mismatched = inspected.clone();
+        mismatched.state = RuntimeTargetState::Starting;
+        assert!(validate_prepared_destination(&inspected, &connection, &mismatched).is_err());
+    }
+
+    #[tokio::test]
+    async fn candidate_wait_rejects_stale_binding_denials_and_timeout_without_publishing() {
+        let inspected = target();
+        let global = ConnectionStateStore::default();
+        let observer = PublishableConnectionObserver::new(global.clone());
+        observer.update(ConnectionSnapshot {
+            phase: ConnectionPhase::Connected,
+            target_id: Some(inspected.target_id.clone()),
+            runtime_id: Some(inspected.runtime_id.clone()),
+            run_id: Some(inspected.run_id.clone()),
+            ..ConnectionSnapshot::default()
+        });
+        assert!(
+            wait_for_candidate(&observer, &inspected, Duration::from_millis(30))
+                .await
+                .is_ok()
+        );
+        assert_eq!(global.snapshot().phase, ConnectionPhase::Disconnected);
+
+        observer.update(ConnectionSnapshot {
+            phase: ConnectionPhase::Connected,
+            target_id: Some(inspected.target_id.clone()),
+            runtime_id: Some(inspected.runtime_id.clone()),
+            run_id: Some("run_fedcba9876543210".to_owned()),
+            ..ConnectionSnapshot::default()
+        });
+        assert!(
+            wait_for_candidate(&observer, &inspected, Duration::from_millis(30))
+                .await
+                .unwrap_err()
+                .contains("does not match")
+        );
+
+        observer.update(ConnectionSnapshot {
+            phase: ConnectionPhase::Reconnecting,
+            reason: Some(ConnectionReason::AuthenticationRejected),
+            ..ConnectionSnapshot::default()
+        });
+        assert_eq!(
+            wait_for_candidate(&observer, &inspected, Duration::from_millis(30))
+                .await
+                .unwrap_err(),
+            "Desktop target attachment was rejected"
+        );
+        observer.update(ConnectionSnapshot::default());
+        assert_eq!(
+            wait_for_candidate(&observer, &inspected, Duration::from_millis(12))
+                .await
+                .unwrap_err(),
+            "Desktop target attachment timed out"
+        );
+        assert_eq!(global.snapshot().phase, ConnectionPhase::Disconnected);
+    }
+
+    #[test]
+    fn wsl_and_native_incarnations_cannot_reuse_a_stale_target_binding() {
+        let wsl = target();
+        let mut native = wsl.clone();
+        native.kind = RuntimeTargetKind::NativeWindows;
+        native.target_id = "target_fedcba9876543210".to_owned();
+        native.runtime_id = "inst_fedcba9876543210fedcba9876543210".to_owned();
+        native.run_id = "run_fedcba9876543210".to_owned();
+        assert!(!same_runtime_incarnation(&wsl, &native));
+        let binding = ConnectionSnapshot {
+            phase: ConnectionPhase::Connected,
+            target_id: Some(wsl.target_id.clone()),
+            runtime_id: Some(wsl.runtime_id.clone()),
+            run_id: Some(wsl.run_id.clone()),
+            ..ConnectionSnapshot::default()
+        };
+        assert!(!matches_active_target(&native, &binding, &wsl));
+        assert!(!matches_active_target(&wsl, &binding, &native));
     }
 
     #[test]
