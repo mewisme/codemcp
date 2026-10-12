@@ -31,7 +31,7 @@ func (driver *Driver) recordOptionalControlDiagnostic(status, reason string) {
 	slog.Debug("ChatGPT Web optional control discovery", "status", status, "reason", reason)
 }
 
-func (driver *Driver) discoverOptionalControls(ctx context.Context) {
+func (driver *Driver) discoverOptionalControls(ctx context.Context) (controlCapabilities, bool) {
 	probeCtx, cancel := context.WithTimeout(ctx, optionalProbeTimeout(driver.controlTimeout))
 	defer cancel()
 	capabilities, err := inspectControlCapabilities(probeCtx, driver.tab)
@@ -41,29 +41,100 @@ func (driver *Driver) discoverOptionalControls(ctx context.Context) {
 			reason = "probe_timeout"
 		}
 		driver.recordOptionalControlDiagnostic("skipped", reason)
-		return
+		return controlCapabilities{}, false
 	}
 	if capabilities.Origin != "https://chatgpt.com" {
 		driver.recordOptionalControlDiagnostic("skipped", "unexpected_origin")
-		return
+		return controlCapabilities{}, false
 	}
 	if capabilities.ComposerCount != 1 || capabilities.ModelControlCount > 1 || capabilities.ThinkControlCount > 1 || capabilities.SliderCount > 1 || capabilities.ModelMenuCount > 1 {
 		driver.recordOptionalControlDiagnostic("skipped", "ambiguous_controls")
-		return
+		return controlCapabilities{}, false
 	}
 	if capabilities.ModelControlCount == 0 && capabilities.ThinkControlCount == 0 {
 		driver.recordOptionalControlDiagnostic("skipped", "controls_unavailable")
-		return
+		return controlCapabilities{}, false
 	}
 	driver.recordOptionalControlDiagnostic("available", "capabilities_detected")
+	return capabilities, true
+}
+
+func optionalAdjustmentTimeout(controlTimeout time.Duration) time.Duration {
+	budget := controlTimeout / 2
+	if budget > 2500*time.Millisecond {
+		return 2500 * time.Millisecond
+	}
+	return budget
+}
+
+// configurePaidControls uses a single bounded budget for all optional
+// interactions. A missing or drifting model/slider is a soft skip. Strict model
+// verification happens separately and always takes precedence.
+func (driver *Driver) configurePaidControls(ctx context.Context, request TurnRequest, capabilities controlCapabilities) {
+	if capabilities.ModelControlCount != 1 {
+		return
+	}
+	controlCtx, cancel := context.WithTimeout(ctx, optionalAdjustmentTimeout(driver.controlTimeout))
+	defer cancel()
+	if strings.TrimSpace(request.Model) == "" {
+		result, err := selectAutomaticModel(controlCtx, driver.tab)
+		if err != nil {
+			driver.recordOptionalControlDiagnostic("skipped", "auto_model_unavailable")
+			return
+		}
+		if !result.Selected {
+			driver.recordOptionalControlDiagnostic("skipped", "no_selectable_model")
+			return
+		}
+	}
+	inspected, err := inspectPaidSlider(controlCtx, driver.tab)
+	if err != nil {
+		driver.recordOptionalControlDiagnostic("skipped", "slider_inspection_unavailable")
+		return
+	}
+	if !inspected.Available {
+		driver.recordOptionalControlDiagnostic("skipped", "slider_unavailable")
+		return
+	}
+	ticks, ok := sliderTicks(inspected.Minimum, inspected.Maximum, inspected.Step)
+	if !ok {
+		driver.recordOptionalControlDiagnostic("skipped", "slider_bounds_unsupported")
+		return
+	}
+	driver.mu.Lock()
+	effort := driver.effortIntent
+	driver.mu.Unlock()
+	target, ok := effortSliderTarget(effort, ticks)
+	if !ok {
+		driver.recordOptionalControlDiagnostic("skipped", "slider_effort_unavailable")
+		return
+	}
+	if _, err := adjustPaidSlider(controlCtx, driver.tab, target, ticks); err != nil {
+		driver.recordOptionalControlDiagnostic("skipped", "slider_adjustment_unavailable")
+		return
+	}
+	driver.recordOptionalControlDiagnostic("adjusted", "paid_controls_verified")
 }
 
 // prepareControlsAndComposer never treats optional capability discovery as a
 // reason to fail a turn. Explicit model selection is a separate strict gate.
 // All paths attempt bounded popover recovery, including a cancelled selection.
 func (driver *Driver) prepareControlsAndComposer(ctx context.Context, request TurnRequest, initial bool) error {
+	var capabilities controlCapabilities
+	capabilityAvailable := false
 	if initial {
-		driver.discoverOptionalControls(ctx)
+		capabilities, capabilityAvailable = driver.discoverOptionalControls(ctx)
+	}
+	if initial && capabilityAvailable && capabilities.ModelControlCount == 1 &&
+		strings.TrimSpace(request.Model) != "" && ctx.Err() == nil {
+		// Chat mode is preferred even for explicit-model turns, but its
+		// availability must never weaken strict explicit model verification.
+		modeCtx, cancel := context.WithTimeout(ctx, optionalAdjustmentTimeout(driver.controlTimeout))
+		modeErr := preferChatMode(modeCtx, driver.tab)
+		cancel()
+		if modeErr != nil {
+			driver.recordOptionalControlDiagnostic("skipped", "chat_mode_unavailable")
+		}
 	}
 	var selectionErr error
 	if strings.TrimSpace(request.Model) != "" && ctx.Err() == nil {
@@ -75,6 +146,12 @@ func (driver *Driver) prepareControlsAndComposer(ctx context.Context, request Tu
 		} else if !controls.ModelVerified {
 			selectionErr = driverError(ErrorModelMismatch, "model controls", "requested model was not verified", nil)
 		}
+	}
+	// Always preserve explicit model as the strict authoritative selection.
+	// Automatic model/slider interaction is best-effort and only runs on the
+	// first turn, never on retained follow-up conversations.
+	if initial && selectionErr == nil && capabilityAvailable && ctx.Err() == nil {
+		driver.configurePaidControls(ctx, request, capabilities)
 	}
 
 	// Cleanup is local to this owned tab and cannot submit a prompt. A brief

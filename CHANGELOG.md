@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- ChatGPT Web managed-agent Temporary Chat now prefers Chat mode, selects the first enabled real model when no explicit model is requested, and applies task-derived paid thinking effort using bounded, ARIA-verified slider keyboard steps. Explicit model selection remains authoritative, follow-ups preserve the current controls, and unavailable or drifting optional UI is skipped without weakening composer, connector, or submission checks. Browser DOM fixtures cover nested and flat picker variants, disabled options, 3/6-level sliders, rerenders, ambiguous controls, and nonresponsive sliders.
+
 - ChatGPT Web managed-agent turns now resolve a deterministic, bounded thinking-effort intent (`low`, `medium`, `high`) from the original task rather than bootstrap or quoted examples. Typed internal overrides take precedence; Free Think and arbitrary discrete slider scales share validated monotone mappings. Existing managed-agent spawn/client schemas and explicit model selection are unchanged; automatic UI adjustment is introduced in subsequent phases.
 
 - Desktop Settings includes a hidden seven-tap Build number unlock for Desktop-only Developer options. The Developer options card appears beneath Desktop → General only after unlocking, persists locally across launches, and can be turned off to hide it again without changing Go runtime configuration. Unlocking shows one confirmation toast, with no tap-count hints.

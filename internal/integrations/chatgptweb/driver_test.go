@@ -33,6 +33,17 @@ type driverFakeTab struct {
 	probeErr               error
 	probeUntilTimeout      bool
 	probeCalls             int
+	autoModelCalls         int
+	chatModeCalls          int
+	chatModeErr            error
+	autoModelErr           error
+	autoModel              autoModelSelectionResult
+	paidSliderCalls        int
+	paidSliderErr          error
+	paidSlider             paidSliderSnapshot
+	sliderAdjustmentCalls  int
+	sliderAdjustmentErr    error
+	sliderAdjustment       sliderAdjustmentResult
 	recoveryCalls          int
 	recoveryErr            error
 	recoveryFailures       int
@@ -48,9 +59,11 @@ type driverFakeTab struct {
 
 func newDriverFakeTab() *driverFakeTab {
 	return &driverFakeTab{
-		done:     make(chan struct{}),
-		controls: controlResult{ModelVerified: true},
-		send:     sendResult{Activated: true},
+		done:             make(chan struct{}),
+		controls:         controlResult{ModelVerified: true},
+		send:             sendResult{Activated: true},
+		autoModel:        autoModelSelectionResult{Selected: true},
+		sliderAdjustment: sliderAdjustmentResult{Verified: true},
 	}
 }
 
@@ -120,6 +133,52 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 			return errors.New("control probe result type mismatch")
 		}
 		*value = tab.probe
+		return nil
+	case strings.Contains(expression, "/*codemcp:auto-model*/"):
+		tab.autoModelCalls++
+		if tab.autoModelErr != nil {
+			return tab.autoModelErr
+		}
+		value, ok := result.(*autoModelSelectionResult)
+		if !ok {
+			return errors.New("auto model result type mismatch")
+		}
+		*value = tab.autoModel
+		return nil
+	case strings.Contains(expression, "/*codemcp:prefer-chat-mode*/"):
+		tab.chatModeCalls++
+		if tab.chatModeErr != nil {
+			return tab.chatModeErr
+		}
+		value, ok := result.(*struct {
+			Verified bool `json:"verified"`
+		})
+		if !ok {
+			return errors.New("Chat mode result type mismatch")
+		}
+		value.Verified = true
+		return nil
+	case strings.Contains(expression, "/*codemcp:paid-slider-inspect*/"):
+		tab.paidSliderCalls++
+		if tab.paidSliderErr != nil {
+			return tab.paidSliderErr
+		}
+		value, ok := result.(*paidSliderSnapshot)
+		if !ok {
+			return errors.New("paid slider inspection result type mismatch")
+		}
+		*value = tab.paidSlider
+		return nil
+	case strings.Contains(expression, "/*codemcp:paid-slider-set*/"):
+		tab.sliderAdjustmentCalls++
+		if tab.sliderAdjustmentErr != nil {
+			return tab.sliderAdjustmentErr
+		}
+		value, ok := result.(*sliderAdjustmentResult)
+		if !ok {
+			return errors.New("paid slider adjustment result type mismatch")
+		}
+		*value = tab.sliderAdjustment
 		return nil
 	case strings.Contains(expression, "/*codemcp:popover-recovery*/"):
 		tab.recoveryCalls++

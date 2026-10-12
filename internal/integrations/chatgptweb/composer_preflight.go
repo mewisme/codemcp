@@ -21,7 +21,7 @@ const knownPopovers=()=>{
     Boolean(el.querySelector('[data-model-picker-view],[data-model-picker-view-toggle],[data-model-picker-power-slider]'))||
     (triggerOpen&&Boolean(el.querySelector('[role="menuitemradio"]')))
   );
-  return menus.filter(el=>!menus.some(other=>other!==el&&el.contains(other)));
+  return menus.filter(el=>!menus.some(other=>other!==el&&other.contains(el)));
 };`, jsString(ModelMenuSelector))
 }
 

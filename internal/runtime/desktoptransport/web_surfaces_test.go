@@ -493,6 +493,14 @@ func TestChatGPTDriverOperatesAgainstRemoteWebSurface(t *testing.T) {
 				value = json.RawMessage(`{"closed":true}`)
 			case strings.Contains(request.Expression, "/*codemcp:composer-focus*/"):
 				value = json.RawMessage(`{"focused":true}`)
+			case strings.Contains(request.Expression, "/*codemcp:auto-model*/"):
+				value = json.RawMessage(`{"selected":true}`)
+			case strings.Contains(request.Expression, "/*codemcp:prefer-chat-mode*/"):
+				value = json.RawMessage(`{"verified":true}`)
+			case strings.Contains(request.Expression, "/*codemcp:paid-slider-inspect*/"):
+				value = json.RawMessage(`{"available":false}`)
+			case strings.Contains(request.Expression, "/*codemcp:paid-slider-set*/"):
+				value = json.RawMessage(`{"verified":true}`)
 			case strings.Contains(request.Expression, "/*codemcp:attach*/"):
 				surfaceMu.Lock()
 				attached++

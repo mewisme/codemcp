@@ -61,7 +61,7 @@ func TestOptionalControlProbeSoftSkipsWhileSafePromptStillSends(t *testing.T) {
 			configure: func(tab *driverFakeTab) {
 				tab.probe = controlCapabilities{Origin: "https://chatgpt.com", ComposerCount: 1, ModelControlCount: 1}
 			},
-			wantStatus: "available", wantReason: "capabilities_detected",
+			wantStatus: "skipped", wantReason: "slider_unavailable",
 		},
 	}
 	for _, tc := range cases {
