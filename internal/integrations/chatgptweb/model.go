@@ -63,6 +63,7 @@ type TurnRequest struct {
 	Prompt           string
 	WorkspaceID      string
 	Model            string
+	Effort           EffortIntent
 	ConnectorName    string
 	RequireConnector bool
 }

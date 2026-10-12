@@ -65,6 +65,7 @@ type Driver struct {
 	turnCancel       context.CancelFunc
 	request          TurnRequest
 	state            TurnState
+	effortIntent     EffortIntent
 	optionalControls optionalControlDiagnostic
 	livenessObserver func(TurnLiveness)
 	titleObserver    func(string)
@@ -213,6 +214,12 @@ func (driver *Driver) Start(ctx context.Context, request TurnRequest) (TurnResul
 	if err != nil {
 		return TurnResult{}, err
 	}
+	// Resolve from the original task only. The composed prompt may contain
+	// bootstrap instructions and connector routing that are not task intent.
+	effort, err := resolveEffortIntent(request.Prompt, request.Effort)
+	if err != nil {
+		return TurnResult{}, err
+	}
 	turnCtx, cancel := context.WithCancel(nonNilContext(ctx))
 	driver.setTurnCancel(cancel)
 	defer driver.clearTurnCancel(cancel)
@@ -227,6 +234,7 @@ func (driver *Driver) Start(ctx context.Context, request TurnRequest) (TurnResul
 	request.Prompt = ""
 	driver.mu.Lock()
 	driver.request = request
+	driver.effortIntent = effort
 	driver.started = true
 	driver.mu.Unlock()
 	return driver.runTurn(turnCtx, request, prompt, true)
