@@ -233,6 +233,155 @@ async fn screenshot_selector_is_quoted_and_cannot_be_script_source() {
         .is_err());
 }
 
+#[tokio::test]
+async fn screenshot_transfer_capacity_ttl_and_runtime_release_stay_bounded() {
+    let host = DesktopSurfaceHost::new(
+        FakeAdapter::supported(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+    callbacks
+        .handle(
+            SURFACE_CREATE_CALLBACK,
+            Some(json!({"surface_id":SURFACE,"owner":"launcher_primary"})),
+        )
+        .await
+        .unwrap();
+
+    let mut ids = Vec::new();
+    for _ in 0..SCREENSHOT_MAX_TRANSFERS {
+        let opened = callbacks
+            .handle(SCREENSHOT_OPEN, Some(json!({"surface_id":SURFACE})))
+            .await
+            .unwrap()
+            .unwrap();
+        ids.push(opened["capture_id"].as_str().unwrap().to_owned());
+    }
+    let full = callbacks
+        .handle(SCREENSHOT_OPEN, Some(json!({"surface_id":SURFACE})))
+        .await
+        .unwrap_err();
+    assert_eq!(full.code, ErrorCode::Unavailable);
+
+    let invalid_offset = callbacks
+        .handle(
+            SCREENSHOT_CHUNK,
+            Some(json!({"surface_id":SURFACE,"capture_id":ids[0],"offset":1})),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(invalid_offset.code, ErrorCode::InvalidArgument);
+
+    // An expired transfer is dropped before capacity is checked, with no sleep.
+    host.screenshots
+        .lock()
+        .unwrap()
+        .get_mut(&ids[0])
+        .unwrap()
+        .expires = Instant::now() - Duration::from_secs(1);
+    let replacement = callbacks
+        .handle(SCREENSHOT_OPEN, Some(json!({"surface_id":SURFACE})))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(replacement["capture_id"].is_string());
+    assert!(callbacks
+        .handle(
+            SCREENSHOT_CHUNK,
+            Some(json!({"surface_id":SURFACE,"capture_id":ids[0],"offset":0})),
+        )
+        .await
+        .is_err());
+
+    host.release_runtime(RUNTIME_A);
+    assert!(host.screenshots.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn slash_prompt_service_is_primary_only_and_json_quotes_expansions() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+    callbacks
+        .handle(
+            SURFACE_CREATE_CALLBACK,
+            Some(json!({"surface_id":SURFACE,"owner":"launcher_primary"})),
+        )
+        .await
+        .unwrap();
+    let child_id = "surface_bbbbbbbbbbbbbbbb";
+    callbacks
+        .handle(
+            SURFACE_CREATE_CALLBACK,
+            Some(json!({
+                "surface_id":child_id,
+                "owner":"managed_agent",
+                "agent_id":"agent_aaaaaaaaaaaaaaaa",
+                "workspace_id":"ws_test"
+            })),
+        )
+        .await
+        .unwrap();
+
+    adapter.state.lock().unwrap().evaluation_result = "true".to_owned();
+    host.set_local_slash_prompt_names(RUNTIME_A, SURFACE, vec!["test.prompt".to_owned()])
+        .unwrap();
+    let setup = adapter
+        .state
+        .lock()
+        .unwrap()
+        .evaluated_scripts
+        .last()
+        .unwrap()
+        .clone();
+    assert!(setup.contains("location.origin !== 'https://chatgpt.com'"));
+    assert!(setup.contains("__codemcpSlashPromptBridge"));
+    assert!(host
+        .set_local_slash_prompt_names(RUNTIME_A, child_id, vec!["test.prompt".to_owned()])
+        .is_err());
+    assert!(host
+        .set_local_slash_prompt_names(RUNTIME_A, SURFACE, vec!["invalid name".to_owned()])
+        .is_err());
+
+    let expanded = "Line one\nQuote: \"value\"";
+    assert!(host
+        .apply_local_slash_prompt(RUNTIME_A, SURFACE, "test.prompt", expanded)
+        .unwrap());
+    let script = adapter
+        .state
+        .lock()
+        .unwrap()
+        .evaluated_scripts
+        .last()
+        .unwrap()
+        .clone();
+    assert!(script.contains(&serde_json::to_string(expanded).unwrap()));
+    assert!(script.contains("location.origin === 'https://chatgpt.com'"));
+    assert!(!script.contains(".submit("));
+    assert!(host
+        .apply_local_slash_prompt(RUNTIME_A, child_id, "test.prompt", expanded)
+        .is_err());
+    assert!(host
+        .apply_local_slash_prompt(RUNTIME_A, SURFACE, "test.prompt", &"A".repeat(65537))
+        .is_err());
+
+    adapter.state.lock().unwrap().evaluation_result = "\"test.prompt\"".to_owned();
+    assert_eq!(
+        host.take_local_slash_prompt(RUNTIME_A, SURFACE).unwrap(),
+        Some("test.prompt".to_owned())
+    );
+    assert!(host.take_local_slash_prompt(RUNTIME_A, child_id).is_err());
+}
+
 #[test]
 fn devtools_evaluation_decodes_awaited_json_and_rejects_unresolved_results() {
     let parameters: Value =
