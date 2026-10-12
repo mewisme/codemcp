@@ -65,6 +65,7 @@ type Driver struct {
 	turnCancel       context.CancelFunc
 	request          TurnRequest
 	state            TurnState
+	optionalControls optionalControlDiagnostic
 	livenessObserver func(TurnLiveness)
 	titleObserver    func(string)
 }
@@ -328,14 +329,8 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 	}
 
 	driver.setState(TurnPreparing)
-	controlCtx, controlCancel := context.WithTimeout(turnCtx, driver.controlTimeout)
-	controls, controlErr := configureControls(controlCtx, driver.tab, request.Model)
-	controlCancel()
-	if controlErr != nil {
-		return TurnResult{}, driverError(ErrorModelMismatch, "model controls", "explicit model selection could not be selected and verified: "+controlErr.Error(), controlErr)
-	}
-	if strings.TrimSpace(request.Model) != "" && !controls.ModelVerified {
-		return TurnResult{}, driverError(ErrorModelMismatch, "model controls", "requested model was not verified", nil)
+	if err := driver.prepareControlsAndComposer(turnCtx, request, initial); err != nil {
+		return TurnResult{}, err
 	}
 
 	connector := ""

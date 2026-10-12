@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- ChatGPT Web managed-agent turns now treat unavailable optional model and effort capability detection as a bounded, non-blocking preflight while preserving strict verification of explicitly requested models. The Desktop WebView and Chromium paths close recognized model pickers and verify a unique, focused, unobstructed composer before inserting prompts; unsafe popovers, dialogs, or lost focus prevent accidental submission.
+
 - ChatGPT Web managed-agent explicit model selection now recognizes the current model button and nested picker in addition to the legacy control, and validates the selected model before continuing. Added bounded read-only DOM capability detection for model rows, Think, effort sliders, and Temporary Chat onboarding without changing automatic effort or prompt submission behavior.
 
 - Fixed Desktop showing Connected in the header while the Runtime page still reported an unattached target until manual refresh. Desktop now reconciles the native connection identity with its target inventory after startup and reconnects, refreshes stale inventory automatically without creating another runtime session, and reports Connected only when both views agree.

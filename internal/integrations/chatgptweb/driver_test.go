@@ -28,6 +28,17 @@ type driverFakeTab struct {
 	surfaceErrorsRemaining int
 	controls               controlResult
 	controlsErr            error
+	controlsUntilTimeout   bool
+	probe                  controlCapabilities
+	probeErr               error
+	probeUntilTimeout      bool
+	probeCalls             int
+	recoveryCalls          int
+	recoveryErr            error
+	recoveryFailures       int
+	focusCalls             int
+	focusErr               error
+	focusFailures          int
 	attachText             string
 	attachConnectorCount   int
 	attachErr              error
@@ -52,7 +63,7 @@ func (tab *driverFakeTab) Navigate(_ context.Context, url string) error {
 	return nil
 }
 
-func (tab *driverFakeTab) Evaluate(_ context.Context, expression string, result any) error {
+func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, result any) error {
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
 	switch {
@@ -82,6 +93,10 @@ func (tab *driverFakeTab) Evaluate(_ context.Context, expression string, result 
 		*value = tab.surfaces[index]
 		return nil
 	case strings.Contains(expression, "/*codemcp:controls*/"):
+		if tab.controlsUntilTimeout {
+			<-ctx.Done()
+			return ctx.Err()
+		}
 		if tab.controlsErr != nil {
 			return tab.controlsErr
 		}
@@ -90,6 +105,51 @@ func (tab *driverFakeTab) Evaluate(_ context.Context, expression string, result 
 			return errors.New("controls result type mismatch")
 		}
 		*value = tab.controls
+		return nil
+	case strings.Contains(expression, "/*codemcp:control-probe*/"):
+		tab.probeCalls++
+		if tab.probeUntilTimeout {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		if tab.probeErr != nil {
+			return tab.probeErr
+		}
+		value, ok := result.(*controlCapabilities)
+		if !ok {
+			return errors.New("control probe result type mismatch")
+		}
+		*value = tab.probe
+		return nil
+	case strings.Contains(expression, "/*codemcp:popover-recovery*/"):
+		tab.recoveryCalls++
+		if tab.recoveryFailures > 0 {
+			tab.recoveryFailures--
+			return errors.New("page replaced the JavaScript evaluation context")
+		}
+		if tab.recoveryErr != nil {
+			return tab.recoveryErr
+		}
+		value, ok := result.(*popoverRecoveryResult)
+		if !ok {
+			return errors.New("popover recovery result type mismatch")
+		}
+		*value = popoverRecoveryResult{Closed: true}
+		return nil
+	case strings.Contains(expression, "/*codemcp:composer-focus*/"):
+		tab.focusCalls++
+		if tab.focusFailures > 0 {
+			tab.focusFailures--
+			return errors.New("composer changed during focus")
+		}
+		if tab.focusErr != nil {
+			return tab.focusErr
+		}
+		value, ok := result.(*composerFocusResult)
+		if !ok {
+			return errors.New("composer focus result type mismatch")
+		}
+		*value = composerFocusResult{Focused: true}
 		return nil
 	case strings.Contains(expression, "/*codemcp:attach*/"):
 		tab.attachCalls++

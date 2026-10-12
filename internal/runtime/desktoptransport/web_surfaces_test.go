@@ -487,6 +487,12 @@ func TestChatGPTDriverOperatesAgainstRemoteWebSurface(t *testing.T) {
 				}
 				value = append(json.RawMessage(nil), surfaces[index]...)
 				surfaceMu.Unlock()
+			case strings.Contains(request.Expression, "/*codemcp:control-probe*/"):
+				value = json.RawMessage(`{"origin":"https://chatgpt.com","composer_count":1,"model_control_count":0,"think_control_count":0}`)
+			case strings.Contains(request.Expression, "/*codemcp:popover-recovery*/"):
+				value = json.RawMessage(`{"closed":true}`)
+			case strings.Contains(request.Expression, "/*codemcp:composer-focus*/"):
+				value = json.RawMessage(`{"focused":true}`)
 			case strings.Contains(request.Expression, "/*codemcp:attach*/"):
 				surfaceMu.Lock()
 				attached++
