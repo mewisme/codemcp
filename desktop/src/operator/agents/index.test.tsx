@@ -1,4 +1,11 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -8,7 +15,12 @@ import { DesktopAgentsPage } from "./index"
 
 vi.mock("../client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../client")>()
-  return { ...actual, getOperatorAgent: vi.fn(), cancelOperatorAgent: vi.fn() }
+  return {
+    ...actual,
+    getOperatorAgent: vi.fn(),
+    cancelOperatorAgent: vi.fn(),
+    listOperatorAgents: vi.fn(),
+  }
 })
 
 const agent = {
@@ -25,6 +37,7 @@ describe("DesktopAgentsPage", () => {
   beforeEach(() => {
     vi.mocked(operatorClient.getOperatorAgent).mockReset()
     vi.mocked(operatorClient.cancelOperatorAgent).mockReset()
+    vi.mocked(operatorClient.listOperatorAgents).mockReset()
   })
 
   it("filters agent projections by workspace", () => {
@@ -253,6 +266,191 @@ describe("DesktopAgentsPage", () => {
     expect(await screen.findByText("second-model")).toBeInTheDocument()
     resolveFirst?.({ ...agent, model: "stale-model" })
     expect(screen.queryByText("stale-model")).not.toBeInTheDocument()
+  })
+
+  it("discards in-flight list responses after a runtime binding switch", async () => {
+    const completeAgent = {
+      ...agent,
+      title: undefined,
+      parent_id: undefined,
+      model: undefined,
+      created_at: undefined,
+      updated_at: undefined,
+      error: undefined,
+    }
+    let resolvePrevious!: (
+      rows: Awaited<ReturnType<typeof operatorClient.listOperatorAgents>>
+    ) => void
+    vi.mocked(operatorClient.listOperatorAgents)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePrevious = resolve
+          })
+      )
+      .mockResolvedValue([{ ...completeAgent, id: "agent_current" }])
+    const { rerender } = render(
+      <DesktopAgentsPage
+        targetId="target_previous"
+        generation={1}
+        runId="run_previous"
+        connected
+      />
+    )
+    await waitFor(() =>
+      expect(operatorClient.listOperatorAgents).toHaveBeenCalledTimes(1)
+    )
+    rerender(
+      <DesktopAgentsPage
+        targetId="target_current"
+        generation={2}
+        runId="run_current"
+        connected
+      />
+    )
+    expect(screen.queryByText("agent_one")).not.toBeInTheDocument()
+    expect(await screen.findByText("agent_current")).toBeInTheDocument()
+    await act(async () => {
+      resolvePrevious([completeAgent])
+    })
+    expect(screen.queryByText("agent_one")).not.toBeInTheDocument()
+    expect(operatorClient.listOperatorAgents).toHaveBeenLastCalledWith(
+      "target_current",
+      undefined,
+      { generation: 2, runId: "run_current" }
+    )
+  })
+
+  it("invalidates an in-flight inspector when the runtime run changes", async () => {
+    let resolvePrevious!: (detail: Record<string, unknown>) => void
+    vi.mocked(operatorClient.getOperatorAgent).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePrevious = resolve
+        })
+    )
+    const { rerender } = render(
+      <DesktopAgentsPage
+        agents={[agent]}
+        targetId="runtime_one"
+        generation={1}
+        runId="run_one"
+        connected
+      />
+    )
+    fireEvent.click(
+      screen.getByRole("button", { name: "Inspect agent agent_one" })
+    )
+    expect(
+      screen.getByRole("complementary", { name: "Agent inspect" })
+    ).toBeInTheDocument()
+    rerender(
+      <DesktopAgentsPage
+        agents={[agent]}
+        targetId="runtime_two"
+        generation={2}
+        runId="run_two"
+        connected
+      />
+    )
+    expect(
+      screen.queryByRole("complementary", { name: "Agent inspect" })
+    ).not.toBeInTheDocument()
+    await act(async () => {
+      resolvePrevious({ ...agent, model: "stale-model" })
+    })
+    expect(screen.queryByText("stale-model")).not.toBeInTheDocument()
+  })
+
+  it("submits a cancellation to the bound Go runtime only after confirmation", async () => {
+    vi.mocked(operatorClient.cancelOperatorAgent).mockResolvedValue(undefined)
+    render(
+      <DesktopAgentsPage
+        agents={[{ ...agent, state: "working" }]}
+        targetId="runtime_one"
+        generation={9}
+        runId="run_nine"
+        connected
+      />
+    )
+    fireEvent.click(
+      screen.getByRole("button", { name: "Cancel agent agent_one" })
+    )
+    expect(operatorClient.cancelOperatorAgent).not.toHaveBeenCalled()
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Cancel agent",
+      })
+    )
+    await waitFor(() =>
+      expect(operatorClient.cancelOperatorAgent).toHaveBeenCalledWith(
+        "runtime_one",
+        "agent_one",
+        { generation: 9, runId: "run_nine" }
+      )
+    )
+  })
+
+  it("closes a pending cancellation when the runtime binding is replaced", () => {
+    const running = { ...agent, state: "working" }
+    const { rerender } = render(
+      <DesktopAgentsPage
+        agents={[running]}
+        targetId="runtime_one"
+        generation={1}
+        runId="run_one"
+        connected
+      />
+    )
+    fireEvent.click(
+      screen.getByRole("button", { name: "Cancel agent agent_one" })
+    )
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument()
+    rerender(
+      <DesktopAgentsPage
+        agents={[running]}
+        targetId="runtime_two"
+        generation={2}
+        runId="run_two"
+        connected
+      />
+    )
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument()
+    expect(operatorClient.cancelOperatorAgent).not.toHaveBeenCalled()
+  })
+
+  it("rebinds a deep-linked inspector when the same target starts a new run", async () => {
+    vi.mocked(operatorClient.getOperatorAgent).mockResolvedValue(agent)
+    const { rerender } = render(
+      <DesktopAgentsPage
+        agents={[agent]}
+        focusId={agent.id}
+        targetId="runtime_one"
+        generation={1}
+        runId="run_one"
+        connected
+      />
+    )
+    await waitFor(() =>
+      expect(operatorClient.getOperatorAgent).toHaveBeenCalledTimes(1)
+    )
+    rerender(
+      <DesktopAgentsPage
+        agents={[agent]}
+        focusId={agent.id}
+        targetId="runtime_one"
+        generation={2}
+        runId="run_two"
+        connected
+      />
+    )
+    await waitFor(() =>
+      expect(operatorClient.getOperatorAgent).toHaveBeenCalledWith(
+        "runtime_one",
+        "agent_one",
+        { generation: 2, runId: "run_two" }
+      )
+    )
   })
 
   it.each(["working", "completed", "failed", "cancelled"])(
