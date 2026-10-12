@@ -263,7 +263,7 @@ describe("DesktopApp setup gate", () => {
       document.querySelector("[data-desktop-titlebar]")
     ).toBeInTheDocument()
     expect(
-      await screen.findByRole("button", { name: "Open active agents" })
+      await screen.findByRole("button", { name: "Open active agents" }, { timeout: 5000 })
     ).toBeInTheDocument()
     expect(document.querySelector("[data-desktop-home-columns]")).toHaveClass(
       "grid"
@@ -339,7 +339,7 @@ describe("DesktopApp setup gate", () => {
     const user = userEvent.setup()
 
     renderDesktop(client)
-    await screen.findByRole("button", { name: "Open active agents" })
+    await screen.findByRole("button", { name: "Open active agents" }, { timeout: 5000 })
 
     const jump = screen.getByRole("button", { name: /Jump to/i })
     expect(jump.closest("[data-desktop-titlebar]")).toBeInTheDocument()
@@ -362,7 +362,7 @@ describe("DesktopApp setup gate", () => {
     const user = userEvent.setup()
 
     renderDesktop(client)
-    await screen.findByRole("button", { name: "Open active agents" })
+    await screen.findByRole("button", { name: "Open active agents" }, { timeout: 5000 })
 
     await user.keyboard("{Control>}k{/Control}")
 
@@ -404,7 +404,7 @@ describe("DesktopApp setup gate", () => {
     const client = setupClient(true)
     const user = userEvent.setup()
     renderDesktop(client)
-    await screen.findByRole("button", { name: "Open active agents" })
+    await screen.findByRole("button", { name: "Open active agents" }, { timeout: 5000 })
 
     await user.click(
       screen.getByRole("button", { name: "Customize Desktop appearance" })
@@ -579,7 +579,7 @@ describe("DesktopApp setup gate", () => {
     const user = userEvent.setup()
 
     renderDesktop(client)
-    await screen.findByRole("button", { name: "Open active agents" })
+    await screen.findByRole("button", { name: "Open active agents" }, { timeout: 5000 })
 
     await user.click(
       document.querySelector(

@@ -1,0 +1,30 @@
+import { describe, expect, it } from "vitest"
+
+import { desktopRoutePaths } from "../layout-state"
+import {
+  activeDesktopNavigationPath,
+  navigation,
+  pageDescriptions,
+} from "./navigation-model"
+
+describe("Desktop shell navigation", () => {
+  it("keeps every persisted route in the shared sidebar/command registry", () => {
+    expect(navigation.map((item) => item.path).sort()).toEqual(
+      [...desktopRoutePaths].sort()
+    )
+    expect(new Set(navigation.map((item) => item.shortcut)).size).toBe(
+      navigation.length
+    )
+    expect(
+      navigation.every((item) => Boolean(pageDescriptions[item.path]))
+    ).toBe(true)
+  })
+
+  it("highlights nested workspace and activity routes without changing the URL", () => {
+    expect(activeDesktopNavigationPath("/workspaces/alpha")).toBe("/workspaces")
+    expect(activeDesktopNavigationPath("/activity/events/9")).toBe("/activity")
+    expect(activeDesktopNavigationPath("/openai")).toBe("/openai")
+    expect(activeDesktopNavigationPath("/settings")).toBe("/settings")
+    expect(activeDesktopNavigationPath("/unknown")).toBe("/unknown")
+  })
+})

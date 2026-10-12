@@ -24,7 +24,7 @@ production Browser Admin page tree. Do not reintroduce an Admin HTTP client.
 | Go Desktop transport | repository `internal/runtime/desktopprotocol/`, `internal/runtime/desktoptransport/` | Wire contracts, session binding, authorization, event streams, WebSurface leases and transport limits |
 | Tauri protocol | `../src-tauri/src/protocol/{contract,client,transport}.rs` | Secure native protocol session, control/stream channels, heartbeat and reconnect |
 | Tauri native host | `../src-tauri/src/native/` | Runtime discovery/switch, WebView registry/profile/geometry/parking, OS window/tray/notifications, setup bootstrap |
-| Desktop React shell | `desktop/main.tsx`, `desktop/app.tsx`, `desktop/control-center.tsx`, `desktop/runtime-shell.ts`, `desktop/runtime-client.ts`, `desktop/native/`, `desktop/native.ts` | Setup-or-shell entry, navigation, runtime read models, immutable target-bound operation client and typed native IPC facade |
+| Desktop React shell | `desktop/main.tsx`, `desktop/app.tsx`, `desktop/control-center.tsx`, `desktop/shell/`, `desktop/runtime-shell.ts`, `desktop/runtime-client.ts`, `desktop/native/`, `desktop/native.ts` | Setup-or-shell entry, route/lazy boundaries, sidebar navigation, runtime read models, immutable target-bound operation client and typed native IPC facade |
 | Desktop feature UI | `desktop/{openai-workspace,operator,workspace-management,setup,lifecycle}/` | Page state, forms, inspector and presentation of Go-owned operations |
 | Desktop appearance | `desktop/presentation/`, `desktop/motion/` | **One** Standard/Canvas presentation state, surface variables, optional effects and reduced-motion policy |
 | Telegram client | `mini-app/` | Telegram session and API, independent live feed and mobile UI; no Tauri IPC dependency |
@@ -33,6 +33,13 @@ production Browser Admin page tree. Do not reintroduce an Admin HTTP client.
 Use `@/` for shared imports across boundaries and relative paths within one
 feature. Keep tests colocated. Extend the existing module owner instead of adding
 parallel stores, protocol clients or renderers.
+
+`desktop/shell/frame.tsx` owns the single `HashRouter` and presentation
+provider. `desktop/shell/routes.tsx` owns lazy route boundaries and fallback
+rendering. `desktop/shell/navigation-model.ts` is the shared route metadata for
+the sidebar and command palette; `navigation.tsx` renders the sidebar. The
+`control-center.tsx` controller retains the one runtime shell, persisted layout,
+selected target binding and native WebView route-parking acknowledgment.
 
 The runtime-specific flow is:
 `DesktopApp` → `DesktopControlCenter` → `useDesktopRuntimeShell` →
