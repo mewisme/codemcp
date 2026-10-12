@@ -25,6 +25,16 @@ use crate::protocol::{
     ConnectionStateStore, DesktopProtocolClient, VERSION,
 };
 
+mod attachment;
+mod discovery;
+mod observer;
+mod targets;
+
+use attachment::AttachmentProgress;
+pub use attachment::RuntimeAttachmentStatus;
+use discovery::RuntimeInventory;
+use observer::PublishableConnectionObserver;
+
 use super::{
     launcher::{
         CommandRuntimeLauncher, HostPlatform, RuntimeLauncher, RuntimeLifecycleAction,
@@ -45,127 +55,6 @@ const STUCK_RECONNECT_ATTEMPTS: u32 = 12;
 const SESSION_RECOVERY_COOLDOWN: Duration = Duration::from_secs(60);
 const STUCK_CONNECTING_TIMEOUT: Duration = Duration::from_secs(120);
 const FAILED_ATTACH_COOLDOWN: Duration = Duration::from_secs(15);
-// Share recent inventory reads across shell initialization and tray refresh.
-// The selected target is still inspected directly before every attachment.
-const DISCOVERY_CACHE_TTL: Duration = Duration::from_secs(15);
-
-struct PublishableConnectionObserver {
-    local: ConnectionStateStore,
-    global: ConnectionStateStore,
-    published: AtomicBool,
-    was_connected: AtomicBool,
-    phase_started: StdMutex<(ConnectionPhase, Instant)>,
-    surface_host: Option<Arc<DesktopSurfaceHost>>,
-    runtime_id: Option<String>,
-    openai: Option<OpenaiReadModel>,
-}
-
-impl PublishableConnectionObserver {
-    #[cfg(test)]
-    fn new(global: ConnectionStateStore) -> Arc<Self> {
-        Arc::new(Self {
-            local: ConnectionStateStore::default(),
-            global,
-            published: AtomicBool::new(false),
-            was_connected: AtomicBool::new(false),
-            phase_started: StdMutex::new((ConnectionPhase::Disconnected, Instant::now())),
-            surface_host: None,
-            runtime_id: None,
-            openai: None,
-        })
-    }
-
-    fn for_runtime(
-        global: ConnectionStateStore,
-        surface_host: Arc<DesktopSurfaceHost>,
-        runtime_id: String,
-        openai: OpenaiReadModel,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            local: ConnectionStateStore::default(),
-            global,
-            published: AtomicBool::new(false),
-            was_connected: AtomicBool::new(false),
-            phase_started: StdMutex::new((ConnectionPhase::Disconnected, Instant::now())),
-            surface_host: Some(surface_host),
-            runtime_id: Some(runtime_id),
-            openai: Some(openai),
-        })
-    }
-
-    fn snapshot(&self) -> ConnectionSnapshot {
-        self.local.snapshot()
-    }
-
-    fn phase_elapsed(&self) -> Duration {
-        self.phase_started
-            .lock()
-            .map(|phase| phase.1.elapsed())
-            .unwrap_or_default()
-    }
-
-    fn activate(&self) {
-        self.published.store(true, Ordering::SeqCst);
-        self.global.replace(self.local.snapshot());
-    }
-
-    fn deactivate(&self) {
-        self.published.store(false, Ordering::SeqCst);
-    }
-}
-
-impl ConnectionObserver for PublishableConnectionObserver {
-    fn update(&self, snapshot: ConnectionSnapshot) {
-        if let Ok(mut phase) = self.phase_started.lock() {
-            if phase.0 != snapshot.phase {
-                *phase = (snapshot.phase, Instant::now());
-            }
-        }
-        let connected = snapshot.phase == ConnectionPhase::Connected;
-        let was_connected = self.was_connected.swap(connected, Ordering::SeqCst);
-        if was_connected && !connected {
-            if let Some(openai) = &self.openai {
-                openai.reset();
-            }
-            if let (Some(host), Some(runtime_id)) = (&self.surface_host, &self.runtime_id) {
-                host.release_runtime(runtime_id);
-            }
-        }
-        self.local.replace(snapshot.clone());
-        if self.published.load(Ordering::SeqCst) {
-            self.global.replace(snapshot);
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct RuntimeAttachmentStatus {
-    pub stage: &'static str,
-    pub target_id: Option<String>,
-    pub elapsed_ms: u64,
-    pub attempt: u32,
-    pub error: Option<String>,
-}
-
-struct AttachmentProgress {
-    stage: &'static str,
-    target_id: Option<String>,
-    started: Instant,
-    attempt: u32,
-    error: Option<String>,
-}
-
-impl Default for AttachmentProgress {
-    fn default() -> Self {
-        Self {
-            stage: "idle",
-            target_id: None,
-            started: Instant::now(),
-            attempt: 0,
-            error: None,
-        }
-    }
-}
 
 struct ActiveRuntime {
     openai: OpenaiReadModel,
@@ -196,8 +85,7 @@ pub struct RuntimeTargetManager {
     connection_state: ConnectionStateStore,
     host_engine: String,
     surface_host: Arc<DesktopSurfaceHost>,
-    catalog: RwLock<HashMap<String, (RuntimeTargetLocator, RuntimeTarget)>>,
-    discovery: Mutex<Option<(Instant, Result<RuntimeDiscovery, String>)>>,
+    inventory: RuntimeInventory,
     active: Mutex<Option<ActiveRuntime>>,
     // Full candidate attachment is single-flight, but does not own the
     // cutover lock while it waits on WSL compilation, TCP or Go IPC.
@@ -221,73 +109,6 @@ impl std::fmt::Debug for RuntimeTargetManager {
 }
 
 impl RuntimeTargetManager {
-    /// Read-only, credential-free progress for UI and diagnostics. This does
-    /// not project candidate session identity before transactional cutover.
-    pub fn attachment_status(&self) -> RuntimeAttachmentStatus {
-        match self.attachment.lock() {
-            Ok(progress) => RuntimeAttachmentStatus {
-                stage: progress.stage,
-                target_id: progress.target_id.clone(),
-                elapsed_ms: progress
-                    .started
-                    .elapsed()
-                    .as_millis()
-                    .min(u128::from(u64::MAX)) as u64,
-                attempt: progress.attempt,
-                error: progress.error.clone(),
-            },
-            Err(_) => RuntimeAttachmentStatus {
-                stage: "failed",
-                target_id: None,
-                elapsed_ms: 0,
-                attempt: 0,
-                error: Some("Desktop attachment state is unavailable".to_owned()),
-            },
-        }
-    }
-
-    fn set_attachment_stage(
-        &self,
-        stage: &'static str,
-        target: Option<&str>,
-        error: Option<String>,
-    ) {
-        if let Ok(mut progress) = self.attachment.lock() {
-            if stage == "inspecting" {
-                progress.attempt = progress.attempt.saturating_add(1);
-            }
-            progress.started = Instant::now();
-            progress.stage = stage;
-            progress.target_id = target.map(str::to_owned);
-            progress.error = error;
-            eprintln!(
-                "CodeMCP Desktop attachment stage={stage} attempt={} target={}",
-                progress.attempt,
-                target.unwrap_or("none"),
-            );
-        }
-    }
-
-    fn attachment_failed(&self, target: &str, stage: &'static str, error: &str) {
-        // Do not project arbitrary backend strings, paths or credentials.
-        // Full internal error diagnostics are deliberately kept off the IPC.
-        let message = if error.contains("timed out") || error.contains("time limit") {
-            format!("Desktop runtime attachment timed out during {stage}")
-        } else if error.contains("runtime command failed") {
-            format!("Desktop runtime WSL command failed during {stage}")
-        } else if error.contains("rejected") || error.contains("authentication") {
-            "Desktop runtime rejected the session".to_owned()
-        } else if error.contains("protocol") || error.contains("incompatible") {
-            "Desktop runtime protocol is incompatible".to_owned()
-        } else {
-            format!("Desktop runtime attachment failed during {stage}")
-        };
-        self.set_attachment_stage("failed", Some(target), Some(message));
-        if let Ok(mut last) = self.last_attach_failure.lock() {
-            *last = Some(Instant::now());
-        }
-    }
-
     pub async fn lifecycle_target(
         &self,
         expected_target_id: &str,
@@ -457,8 +278,7 @@ impl RuntimeTargetManager {
             connection_state,
             host_engine: platform.host_engine().to_owned(),
             surface_host,
-            catalog: RwLock::new(HashMap::new()),
-            discovery: Mutex::new(None),
+            inventory: RuntimeInventory::default(),
             active: Mutex::new(None),
             attach_lock: Mutex::new(()),
             switch_lock: Mutex::new(()),
@@ -467,66 +287,6 @@ impl RuntimeTargetManager {
             last_session_recovery: Mutex::new(None),
             workspace_selection: RwLock::new(None),
             switch_generation: AtomicU64::new(0),
-        })
-    }
-
-    pub async fn discover_targets(&self) -> Result<RuntimeTargetsSnapshot, String> {
-        // Keep the lock across inspection to coalesce concurrent WSL `go run`
-        // callers. Cache errors briefly too, rather than immediately starting
-        // the same expensive failed command for every waiting consumer.
-        let discovery = {
-            let mut cached = self.discovery.lock().await;
-            if let Some(result) = cached
-                .as_ref()
-                .filter(|(at, _)| at.elapsed() < DISCOVERY_CACHE_TTL)
-                .map(|(_, result)| result.clone())
-            {
-                result
-            } else {
-                let result = self.launcher.discover().await.map_err(|e| e.to_string());
-                if let Ok(value) = &result {
-                    self.update_catalog(value).await;
-                }
-                *cached = Some((Instant::now(), result.clone()));
-                result
-            }
-        }?;
-
-        let selected = self.preferences.selected();
-        let selected_target_id = selected
-            .as_ref()
-            .and_then(|value| value.target_id.as_deref());
-        let active_target_id = self
-            .active
-            .lock()
-            .await
-            .as_ref()
-            .map(|active| active.target.target_id.clone());
-        let mut targets = discovery
-            .targets
-            .iter()
-            .map(|target| {
-                RuntimeTargetView::from_target(
-                    target,
-                    selected_target_id,
-                    active_target_id.as_deref(),
-                )
-            })
-            .collect::<Vec<_>>();
-        targets.sort_by(|left, right| {
-            left.kind
-                .cmp(&right.kind)
-                .then_with(|| left.distribution.cmp(&right.distribution))
-                .then_with(|| left.target_id.cmp(&right.target_id))
-        });
-
-        Ok(RuntimeTargetsSnapshot {
-            targets,
-            issues: discovery.issues,
-            selected,
-            active_target_id,
-            connection: self.connection_state.snapshot(),
-            switch_generation: self.switch_generation.load(Ordering::SeqCst),
         })
     }
 
@@ -853,65 +613,6 @@ impl RuntimeTargetManager {
         state: LauncherOnboardingState,
     ) -> Result<LauncherOnboardingState, String> {
         self.preferences.save_onboarding(state)
-    }
-
-    async fn update_catalog(&self, discovery: &RuntimeDiscovery) {
-        let mut catalog = self.catalog.write().await;
-        catalog.clear();
-        for target in &discovery.targets {
-            catalog.insert(target.target_id.clone(), (target.locator(), target.clone()));
-        }
-    }
-
-    async fn refresh_catalog_target(
-        &self,
-        locator: &RuntimeTargetLocator,
-        expected_target_id: &str,
-    ) {
-        let Ok(target) = self.launcher.inspect(locator).await else {
-            return;
-        };
-        if target.target_id != expected_target_id {
-            return;
-        }
-        self.catalog
-            .write()
-            .await
-            .insert(target.target_id.clone(), (locator.clone(), target));
-    }
-
-    async fn resolve_target(
-        &self,
-        target_id: &str,
-    ) -> Result<(RuntimeTargetLocator, RuntimeTarget), String> {
-        let target_id = target_id.trim();
-        if target_id.is_empty() {
-            return Err("runtime target identity is required".to_owned());
-        }
-        if let Some((locator, _)) = self.catalog.read().await.get(target_id).cloned() {
-            let target = self
-                .launcher
-                .inspect(&locator)
-                .await
-                .map_err(|error| error.to_string())?;
-            if target.target_id != target_id {
-                return Err("runtime target identity changed during inspection".to_owned());
-            }
-            return Ok((locator, target));
-        }
-
-        let discovery = self
-            .launcher
-            .discover()
-            .await
-            .map_err(|error| error.to_string())?;
-        self.update_catalog(&discovery).await;
-        discovery
-            .targets
-            .into_iter()
-            .find(|target| target.target_id == target_id)
-            .map(|target| (target.locator(), target))
-            .ok_or_else(|| "runtime target is no longer discoverable".to_owned())
     }
 
     async fn wait_until_ready(
@@ -1278,6 +979,7 @@ mod tests {
 
     use tauri::Url;
 
+    use super::targets::validate_inspected_identity;
     use crate::protocol::ClientError;
 
     use super::*;
@@ -1419,6 +1121,33 @@ mod tests {
     }
 
     #[test]
+    fn inventory_keeps_selected_and_active_distinct_and_fences_inspection_identity() {
+        let selected = target();
+        let mut active = selected.clone();
+        active.target_id = "target_fedcba9876543210".to_owned();
+        active.run_id = "run_fedcba9876543210".to_owned();
+        let selected_view = RuntimeTargetView::from_target(
+            &selected,
+            Some(&selected.target_id),
+            Some(&active.target_id),
+        );
+        let active_view = RuntimeTargetView::from_target(
+            &active,
+            Some(&selected.target_id),
+            Some(&active.target_id),
+        );
+        assert!(selected_view.selected);
+        assert!(!selected_view.active);
+        assert!(!active_view.selected);
+        assert!(active_view.active);
+        assert!(validate_inspected_identity(&selected.target_id, &selected).is_ok());
+        assert_eq!(
+            validate_inspected_identity(&selected.target_id, &active).unwrap_err(),
+            "runtime target identity changed during inspection"
+        );
+    }
+
+    #[test]
     fn stalled_reconnects_are_recycled_only_after_a_bounded_retry_window() {
         let mut connection = ConnectionSnapshot::default();
         connection.phase = ConnectionPhase::Reconnecting;
@@ -1504,6 +1233,24 @@ mod tests {
         assert_eq!(
             connection.snapshot().target_id.as_deref(),
             Some("target_0123456789abcdef")
+        );
+        candidate.deactivate();
+        let next = PublishableConnectionObserver::new(connection.clone());
+        next.update(ConnectionSnapshot {
+            phase: ConnectionPhase::Connected,
+            target_id: Some("target_fedcba9876543210".to_owned()),
+            ..ConnectionSnapshot::default()
+        });
+        next.activate();
+        candidate.update(ConnectionSnapshot {
+            phase: ConnectionPhase::Reconnecting,
+            target_id: Some("target_0123456789abcdef".to_owned()),
+            ..ConnectionSnapshot::default()
+        });
+        assert_eq!(
+            connection.snapshot().target_id.as_deref(),
+            Some("target_fedcba9876543210"),
+            "inactive observer must never overwrite newly active session"
         );
     }
 
