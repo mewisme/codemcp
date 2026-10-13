@@ -79,6 +79,7 @@ type planAuthoringTarget struct {
 	scopeRel      string
 	targetRel     string
 	doneRel       string
+	abandonRel    string
 }
 
 func NewPlanAuthoringService(workspaces *workspace.Manager, streams ...*instructioncontext.ChangeStream) *PlanAuthoringService {
@@ -155,6 +156,7 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 	exists := false
 	archivedExists := false
 	archivedID := ""
+	abandonedExists := false
 	if scopeExists {
 		currentDocument, currentID, currentValid, exists, err = snapshotRootPlanForUpdate(root, target.targetRel)
 		if err != nil {
@@ -172,6 +174,18 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 				archivedID = archivedDocument.ContentID()
 			}
 		}
+		if abandonedDirExists, dirErr := stableSubdirectoryExists(root, filepath.Dir(target.abandonRel)); dirErr != nil {
+			return PlanAuthoringResult{}, dirErr
+		} else if abandonedDirExists {
+			if _, err := root.Lstat(target.abandonRel); err == nil {
+				abandonedExists = true
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return PlanAuthoringResult{}, err
+			}
+		}
+	}
+	if abandonedExists {
+		return PlanAuthoringResult{}, fmt.Errorf("%w: abandoned plan is archived and immutable", ErrPlanConflict)
 	}
 	if err := validatePlanMode(request.Mode, exists, archivedExists, strings.TrimSpace(request.ExpectedContentID), archivedID); err != nil {
 		return PlanAuthoringResult{}, fmt.Errorf("%s %q: %w", request.Mode, request.Name, err)
@@ -271,9 +285,13 @@ func (s *PlanAuthoringService) resolveTarget(workspaceID, name, worktreeID strin
 	if err != nil {
 		return planAuthoringTarget{}, fmt.Errorf("%w: %v", ErrPlanInvalid, err)
 	}
+	abandonDir, err := plandoc.ArchiveDirectory(worktreeID)
+	if err != nil {
+		return planAuthoringTarget{}, fmt.Errorf("%w: %v", ErrPlanInvalid, err)
+	}
 	return planAuthoringTarget{
 		workspaceID: item.ID, workspaceRoot: item.Path, basePath: store.Root(),
-		worktreeID: worktreeID, scopeRel: scopeRel, targetRel: filepath.Join(scopeRel, name+".md"), doneRel: filepath.Join(doneDir, name+".md"),
+		worktreeID: worktreeID, scopeRel: scopeRel, targetRel: filepath.Join(scopeRel, name+".md"), doneRel: filepath.Join(doneDir, name+".md"), abandonRel: filepath.Join(abandonDir, name+".md"),
 	}, nil
 }
 

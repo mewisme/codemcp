@@ -59,6 +59,31 @@ func (p *AgentPlanAuthoringProvider) AuthorPlan(ctx context.Context, args map[st
 	return result, classifyAgentPlanAuthoringError(operation, err)
 }
 
+func (p *AgentPlanAuthoringProvider) ArchivePlan(ctx context.Context, args map[string]any) (any, error) {
+	const operation = capability.PlanCreate
+	if p == nil || p.service == nil {
+		return nil, retryableOperationError(operation, ErrorUnavailable, errors.New("plan authoring is unavailable"))
+	}
+	workspaceID, err := authoringProviderString(args, "workspace_id")
+	if err != nil {
+		return nil, operationError(operation, ErrorInvalidArgument, err)
+	}
+	name, err := authoringProviderString(args, "name")
+	if err != nil {
+		return nil, operationError(operation, ErrorInvalidArgument, err)
+	}
+	expectedContentID, err := authoringProviderString(args, "expected_content_id")
+	if err != nil {
+		return nil, operationError(operation, ErrorInvalidArgument, err)
+	}
+	dryRun, err := authoringProviderBool(args, "dry_run", false)
+	if err != nil {
+		return nil, operationError(operation, ErrorInvalidArgument, err)
+	}
+	result, err := p.service.Archive(ctx, PlanArchiveRequest{WorkspaceID: workspaceID, Name: name, ExpectedContentID: expectedContentID, DryRun: dryRun})
+	return result, classifyAgentPlanAuthoringError(operation, err)
+}
+
 func classifyAgentPlanAuthoringError(operation capability.ID, err error) error {
 	if err == nil {
 		return nil

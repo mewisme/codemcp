@@ -59,6 +59,15 @@ func validateWorkspaceState(root string, mainWorktree, validateLinkedWorktrees b
 			}
 			continue
 		}
+		if name == ArchiveNamespace() {
+			if !entryInfo.IsDir() {
+				return fmt.Errorf("workspace abandoned-plan archive must be a real directory: %s", name)
+			}
+			if err := validateArchiveDirectory(path); err != nil {
+				return err
+			}
+			continue
+		}
 		if mainWorktree && name == WorktreeNamespace() {
 			if !entryInfo.IsDir() {
 				return fmt.Errorf("workspace plan worktree namespace must be a real directory: %s", name)
@@ -144,6 +153,37 @@ func validateDoneDirectory(root string) error {
 		}
 		if document.Status() != StatusCompleted {
 			return fmt.Errorf("completed-plan archive contains non-completed plan %q", planName)
+		}
+	}
+	return nil
+}
+
+func validateArchiveDirectory(root string) error {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || !entry.Type().IsRegular() || filepath.Ext(name) != ".md" {
+			return fmt.Errorf("abandoned-plan archive contains unsupported entry: %s", name)
+		}
+		if err := ValidateName(strings.TrimSuffix(name, ".md")); err != nil {
+			return fmt.Errorf("abandoned-plan archive contains invalid plan name %q: %w", name, err)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.Size() > int64(MaxDocumentBytes) {
+			return fmt.Errorf("abandoned-plan archive entry exceeds size limit: %s", name)
+		}
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			return err
+		}
+		if _, err := Parse(data); err != nil {
+			return fmt.Errorf("abandoned plan %q is invalid: %w", name, err)
 		}
 	}
 	return nil

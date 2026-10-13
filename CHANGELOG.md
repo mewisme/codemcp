@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added an approval-guarded `archive_plan` MCP tool to discontinue an unfinished implementation plan without marking its phases complete. The plan is preserved under the worktree-specific `.cm/plans/archive/` directory, removed from active project instructions, and protected against stale content identities, unsafe paths, and conflicting reuse of the archived name. Dry-run previews require no approval.
+
 - Desktop Command Center replaces the simple `Ctrl/Cmd+K` page picker with searchable pages, actions, native runtime targets, and appearance settings. Category prefixes (`>`, `/`, `@`, `#`), pinned commands, recent history, keyboard navigation, and a command details pane make the controls available without leaving the current page.
 - Managed ChatGPT WebViews now intercept `Ctrl/Cmd+K` before the embedded website handles it, preventing its own command/search interface from opening inside primary and agent surfaces.
 

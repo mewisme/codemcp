@@ -184,6 +184,7 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 	RegisterTempDirectoryTools(registry, runtime.TempDirectories)
 	RegisterInstructionAuthoringTools(registry, runtime)
 	RegisterPlanAuthoringTool(registry, runtime)
+	RegisterPlanArchiveTool(registry, runtime)
 	RegisterPromptTools(registry, runtime)
 	RegisterManagedAgentTools(registry, runtime)
 	RegisterAgentClaimTool(registry, runtime)

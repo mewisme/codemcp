@@ -58,6 +58,7 @@ const (
 	InstructionRuleCreate           ID = "instruction.rule.create"
 	InstructionSkillCreate          ID = "instruction.skill.create"
 	PlanCreate                      ID = "plan.create"
+	PlanArchive                     ID = "plan.archive"
 	AgentPromptList                 ID = "agent.prompt.list"
 	AgentPromptGet                  ID = "agent.prompt.get"
 	AgentPromptResolve              ID = "agent.prompt.resolve"
@@ -151,6 +152,7 @@ var mcpToolBindings = map[ID][]string{
 	InstructionRuleCreate:           {"create_rule"},
 	InstructionSkillCreate:          {"create_skill"},
 	PlanCreate:                      {"create_plan"},
+	PlanArchive:                     {"archive_plan"},
 	AgentPromptList:                 {"list_prompts"},
 	AgentPromptGet:                  {"get_prompt"},
 	AgentPromptResolve:              {"resolve_prompt_invocation"},
@@ -238,6 +240,7 @@ func agentOnlySpecs() []Spec {
 		agentMutationSpec(InstructionRuleCreate, RiskState, false),
 		agentMutationSpec(InstructionSkillCreate, RiskState, false),
 		agentMutationSpec(PlanCreate, RiskState, false),
+		agentPlanArchiveSpec(),
 		agentQuerySpec(AgentPromptList, false),
 		agentQuerySpec(AgentPromptGet, false),
 		agentQuerySpec(AgentPromptResolve, false),
@@ -287,6 +290,12 @@ func agentMutationSpec(id ID, risk MutationRisk, openWorld bool) Spec {
 
 func agentConfigMutationSpec(id ID) Spec {
 	spec := agentMutationSpec(id, RiskSensitive, false)
+	spec.Confirmation = ConfirmationPolicy{Mode: ConfirmationRequired, ControlApproval: true}
+	return spec
+}
+
+func agentPlanArchiveSpec() Spec {
+	spec := agentMutationSpec(PlanArchive, RiskDestructive, false)
 	spec.Confirmation = ConfirmationPolicy{Mode: ConfirmationRequired, ControlApproval: true}
 	return spec
 }

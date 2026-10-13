@@ -19,6 +19,7 @@ const (
 	worktreeHashBytes = 16
 	worktreeNamespace = "worktrees"
 	doneNamespace     = "done"
+	archiveNamespace  = "archive"
 )
 
 type Worktree struct {
@@ -120,8 +121,18 @@ func DoneDirectory(id string) (string, error) {
 	return filepath.Join(scope, doneNamespace), nil
 }
 
+// ArchiveDirectory holds explicitly abandoned plans, distinct from completed plans.
+func ArchiveDirectory(id string) (string, error) {
+	scope, err := ScopeDirectory(id)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(scope, archiveNamespace), nil
+}
+
 func WorktreeNamespace() string { return worktreeNamespace }
 func DoneNamespace() string     { return doneNamespace }
+func ArchiveNamespace() string  { return archiveNamespace }
 
 type WorktreeBinding struct {
 	WorkspaceID string

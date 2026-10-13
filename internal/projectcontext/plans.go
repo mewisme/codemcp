@@ -27,8 +27,9 @@ var ErrPlanNotFound = errors.New("project context plan not found")
 type PlanView string
 
 const (
-	PlanViewActive PlanView = "active"
-	PlanViewDone   PlanView = "done"
+	PlanViewActive  PlanView = "active"
+	PlanViewDone    PlanView = "done"
+	PlanViewArchive PlanView = "archive"
 )
 
 func NormalizePlanView(value string) (PlanView, error) {
@@ -37,8 +38,10 @@ func NormalizePlanView(value string) (PlanView, error) {
 		return PlanViewActive, nil
 	case PlanViewDone:
 		return PlanViewDone, nil
+	case PlanViewArchive:
+		return PlanViewArchive, nil
 	default:
-		return "", fmt.Errorf("plan_view must be %q or %q", PlanViewActive, PlanViewDone)
+		return "", fmt.Errorf("plan_view must be %q, %q or %q", PlanViewActive, PlanViewDone, PlanViewArchive)
 	}
 }
 
@@ -104,7 +107,9 @@ func loadWorkspacePlans(workspaceRoot, requestedName string, worktree plandoc.Wo
 		worktree.ID = plandoc.MainWorktreeID
 	}
 	var scopeDir string
-	if view == PlanViewDone {
+	if view == PlanViewArchive {
+		scopeDir, err = plandoc.ArchiveDirectory(worktree.ID)
+	} else if view == PlanViewDone {
 		scopeDir, err = plandoc.DoneDirectory(worktree.ID)
 	} else {
 		scopeDir, err = plandoc.ScopeDirectory(worktree.ID)
@@ -188,7 +193,7 @@ func loadWorkspacePlans(workspaceRoot, requestedName string, worktree plandoc.Wo
 	loaded := make(map[string]PlanSummary, len(names)+1)
 	var onlyNonCompleted *PlanSummary
 	for _, filename := range names {
-		summary, err := readPlanSummary(root, scopeDir, filename, worktree.ID, view == PlanViewDone)
+		summary, err := readPlanSummary(root, scopeDir, filename, worktree.ID, view != PlanViewActive)
 		if err != nil {
 			addPlanDiagnostic(&result, strings.TrimSuffix(filename, filepath.Ext(filename)), planRelativePath(scopeDir, filename), err)
 			continue
@@ -212,7 +217,7 @@ func loadWorkspacePlans(workspaceRoot, requestedName string, worktree plandoc.Wo
 	if requestedName != "" {
 		summary, ok := loaded[targetFilename]
 		if !ok {
-			summary, err = readPlanSummary(root, scopeDir, targetFilename, worktree.ID, view == PlanViewDone)
+			summary, err = readPlanSummary(root, scopeDir, targetFilename, worktree.ID, view != PlanViewActive)
 			if err != nil {
 				addPlanDiagnostic(&result, requestedName, planRelativePath(scopeDir, targetFilename), err)
 				return result, nil
@@ -239,7 +244,7 @@ func boundedPlanEntryNames(dir *os.File, mainWorktree, activeView bool) ([]strin
 			return nil, total, false, err
 		}
 		for _, entry := range entries {
-			if activeView && entry.Name() == plandoc.DoneNamespace() && entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+			if activeView && (entry.Name() == plandoc.DoneNamespace() || entry.Name() == plandoc.ArchiveNamespace()) && entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
 				continue
 			}
 			if mainWorktree && entry.Name() == plandoc.WorktreeNamespace() && entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {

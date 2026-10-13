@@ -202,6 +202,7 @@ func TestFirstPartyApprovableToolsAdvertiseInlineApproval(t *testing.T) {
 	defer runtime.CompletionHooks.Stop()
 
 	want := map[string]bool{
+		"archive_plan":  true,
 		"config_set":    true,
 		"git_push":      true,
 		"git_reset":     true,
