@@ -94,10 +94,18 @@ fn merge(items: &mut BTreeMap<String, Value>, key: &str, value: &Value) {
     }
 }
 
-fn pick(value: &Value, fields: &[&str]) -> Value {
+// Stream state is untrusted relative to Desktop UI.  The allowlist alone is
+// insufficient: nested JSON under a permitted key (for example title) would
+// otherwise carry arbitrary result text into the broad projection.
+fn pick_scalars(value: &Value, strings: &[&str], unsigned: &[&str]) -> Value {
     let mut out = serde_json::Map::new();
-    for field in fields {
-        if let Some(v) = value.get(*field) {
+    for field in strings {
+        if let Some(v) = value.get(*field).filter(|v| v.is_string()) {
+            out.insert((*field).to_owned(), v.clone());
+        }
+    }
+    for field in unsigned {
+        if let Some(v) = value.get(*field).filter(|v| v.is_u64()) {
             out.insert((*field).to_owned(), v.clone());
         }
     }
@@ -105,7 +113,7 @@ fn pick(value: &Value, fields: &[&str]) -> Value {
 }
 
 fn sanitize_agent(value: &Value) -> Value {
-    pick(
+    pick_scalars(
         value,
         &[
             "id",
@@ -113,19 +121,18 @@ fn sanitize_agent(value: &Value) -> Value {
             "backend",
             "title",
             "state",
-            "turn",
-            "revision",
             "parent_id",
-            "depth",
             "updated_at",
         ],
+        &["turn", "revision", "depth", "attempt_generation"],
     )
 }
 
 fn sanitize_surface(value: &Value) -> Value {
-    pick(
+    pick_scalars(
         value,
         &["surface_id", "owner", "agent_id", "workspace_id", "state"],
+        &[],
     )
 }
 
@@ -322,10 +329,80 @@ mod tests {
 
     #[test]
     fn sanitize_drops_agent_result() {
-        let agent = serde_json::json!({"id":"a", "result":"secret", "result_format":"markdown", "title":"Agent conversation", "state":"running"});
+        let agent = serde_json::json!({"id":"a", "result":"secret", "result_format":"markdown", "title":"Agent conversation", "state":"running", "attempt_generation":2});
         assert_eq!(
             sanitize_agent(&agent),
-            serde_json::json!({"id":"a", "title":"Agent conversation", "state":"running"})
+            serde_json::json!({"id":"a", "title":"Agent conversation", "state":"running", "attempt_generation":2})
         );
+    }
+
+    #[test]
+    fn sanitize_rejects_nested_agent_and_surface_payloads() {
+        let agent = serde_json::json!({
+            "id": "agent_safe", "workspace_id": "ws_test",
+            "title": {"result": "nested-secret"},
+            "backend": ["malicious", {"result_format": "markdown"}],
+            "state": "completed",
+            "revision": 8, "attempt_generation": 3,
+            "turn": {"result": "not-a-number"},
+            "result": "top-level-secret",
+            "result_format": "markdown",
+            "extra": {"result": "extra-secret"}
+        });
+        let sanitized = sanitize_agent(&agent);
+        assert_eq!(
+            sanitized,
+            serde_json::json!({
+                "id": "agent_safe", "workspace_id": "ws_test",
+                "state": "completed", "revision": 8, "attempt_generation": 3
+            })
+        );
+        let serialized = sanitized.to_string();
+        for forbidden in [
+            "nested-secret",
+            "top-level-secret",
+            "extra-secret",
+            "result_format",
+        ] {
+            assert!(!serialized.contains(forbidden), "stream leaked {forbidden}");
+        }
+        let surface = sanitize_surface(&serde_json::json!({
+            "surface_id": "surface_safe", "state": {"result": "surface-secret"},
+            "workspace_id": "ws_test", "owner": ["malicious"],
+            "result": "top-level-secret"
+        }));
+        assert_eq!(
+            surface,
+            serde_json::json!({"surface_id":"surface_safe","workspace_id":"ws_test"})
+        );
+
+        // The same privacy guarantee must hold at the actual stream read-model
+        // boundary, not only when invoking sanitize_agent in isolation.
+        let mut projection = Projection::default();
+        projection.apply(batch(
+            "runtime.managed_agents",
+            true,
+            Some(serde_json::json!({"agents":[agent]})),
+            vec![],
+        ));
+        projection.apply(batch(
+            "runtime.agent_surfaces",
+            true,
+            Some(serde_json::json!({"surfaces":[
+                {"surface_id":"surface_safe","workspace_id":"ws_test","state":{"result":"surface-secret"}}
+            ]})),
+            vec![],
+        ));
+        let visible = serde_json::to_string(&projection.snapshot()).unwrap();
+        for secret in [
+            "nested-secret",
+            "top-level-secret",
+            "extra-secret",
+            "surface-secret",
+            "result_format",
+        ] {
+            assert!(!visible.contains(secret), "broad stream leaked {secret}");
+        }
+        assert!(visible.contains("attempt_generation"));
     }
 }

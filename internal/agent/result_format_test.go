@@ -2,7 +2,9 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -168,5 +170,68 @@ func TestManagerFailureRetainsOnlyVerifiedResultFormat(t *testing.T) {
 			final.ResultFormat != format || final.Error != "provider failed" {
 			t.Fatalf("failed snapshot format=%q final=%#v err=%v", format, final, err)
 		}
+	}
+}
+
+func TestConcurrentAcceptedCompletionAndTypedResultPublication(t *testing.T) {
+	for _, state := range []State{StateCompleted, StatePartial} {
+		t.Run(string(state), func(t *testing.T) {
+			backend := newManagerTestBackend("typed-completion", 3)
+			manager := newTestManager(t, ManagerOptions{}, backend)
+			owner := OperatorController()
+			spawned := spawnTestAgent(t, manager, owner, "")
+			const payload = "# Final\n\n**original** | untouched"
+			backend.setSnapshot(spawned.ID, BackendSnapshot{
+				Phase: BackendPhaseIdle, Result: payload,
+				ResultFormat: ResultFormatMarkdown,
+			})
+			event := CompletionEvent{
+				AgentID: spawned.ID, WorkspaceID: "ws_test",
+				Status: state, AttemptGeneration: spawned.AttemptGeneration,
+			}
+			if err := manager.ObserveAcceptedCompletion(event); err != nil {
+				t.Fatal(err)
+			}
+			const readers = 12
+			var wg sync.WaitGroup
+			errCh := make(chan error, readers)
+			for i := 0; i < readers; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					current, err := manager.Get(t.Context(), owner, spawned.ID)
+					if err != nil {
+						errCh <- err
+						return
+					}
+					if current.State != state || current.ResultFormat != ResultFormatMarkdown ||
+						current.Result != payload {
+						errCh <- fmt.Errorf("inconsistent typed terminal snapshot: %#v", current)
+					}
+				}()
+			}
+			wg.Wait()
+			close(errCh)
+			for err := range errCh {
+				t.Error(err)
+			}
+			if err := manager.ObserveAcceptedCompletion(event); err != nil {
+				t.Fatalf("idempotent completion rejected: %v", err)
+			}
+			stale := event
+			stale.AttemptGeneration++
+			if err := manager.ObserveAcceptedCompletion(stale); err == nil {
+				t.Fatal("stale generation completion accepted")
+			}
+			_, _, _, closes := backend.counts()
+			if closes != 1 {
+				t.Fatalf("backend resource closed %d times, want exactly once", closes)
+			}
+			final, err := manager.Get(t.Context(), owner, spawned.ID)
+			if err != nil || final.State != state || final.ResultFormat != ResultFormatMarkdown ||
+				final.Result != payload {
+				t.Fatalf("terminal result altered by duplicate/stale completion: %#v err=%v", final, err)
+			}
+		})
 	}
 }

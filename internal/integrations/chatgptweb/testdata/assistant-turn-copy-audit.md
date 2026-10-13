@@ -31,6 +31,23 @@ Windows inventory found Windows 11 Pro with Hyper-V services available, but Wind
 
 After the feature is enabled, launch the supplied offline `.wsb` file with `ClipboardRedirection=Disable`, verify the configuration was honored, and run Windows guest-only synthetic fixtures with a guest-local sentinel. A real ChatGPT Copy experiment would additionally require a separately provisioned test account and carefully scoped guest network policy; do not enable networking merely to run the synthetic tests. **Never validate by reading or restoring the host clipboard.**
 
+## Phase 7 cross-layer acceptance recheck (2026-10-13)
+
+**Outcome: partial, Windows activation gate BLOCKED; canonical plan remains 6/7.** Nothing clicked the signed-in Windows ChatGPT Copy button, read/wrote/restored the Windows host clipboard, or changed Chrome clipboard permissions.
+
+- A disposable Chromium fixture in real `bubblewrap` **user/network/IPC/PID isolation**, with a read-only repository and browser cache and isolated writable scratch, passed **30/30** Node/CDP tests, including native Chromium/Linux clipboard sentinel and negative execCommand bypass. Network access was disabled; real ChatGPT was never opened. These are not Windows OS clipboard results.
+- Go tests passed for `internal/agent`, `internal/integrations/browser`, `internal/integrations/chatgptweb`, `internal/application`, `internal/cli` and `internal/interface/tui/page`, using an isolated temporary `CM_CONFIG_DIR`. Selected capture/lifecycle Go race tests passed. A new concurrent terminal-publication test verifies twelve readers, stable Markdown bytes/format, idempotent completion, rejection of stale generations, and exactly one backend close for completed/partial states; the race case passed **30 repeats**.
+- Desktop passed **522/522 Vitest**, lint (0 errors; one pre-existing appearance-hook warning), typecheck and production build. Native Tauri Rust library passed **102 tests** after strengthening projection privacy: only scalar allowlisted metadata may enter broad streams; nested JSON/result bodies are dropped; numeric `attempt_generation` is retained for execution identity checks.
+- The test-only Windows Window Station probe cross-compiled for `windows/amd64` but was **not launched**. Neither a signed-in Windows guest test nor a real Markdown clipboard payload test ran. The previous Windows inventory reported Sandbox not installed/enabled, no administrator token, and Hyper-V guest access denied. A fresh **read-only** Windows inventory script was blocked by existing unsigned-script execution policy; no policy bypass or host configuration changes were performed.
+
+**Remaining mandatory guest acceptance, in order:**
+
+1. Provision a disposable Windows Sandbox/Hyper-V guest under explicit administrator control; verify Windows guest identity and **disabled host clipboard redirection** before any clipboard operation. The supplied networking-disabled `.wsb` is a candidate configuration only, not proof of a running guest.
+2. Inside that guest alone, run synthetic Chromium/CDP scenarios with a guest-local sentinel and confirm guest **OS clipboard** invariance on writeText, ClipboardItem.write, legacy execCommand, prebound native methods, iframe/isolated-world, delayed callbacks, navigation, cancellation and failed interception. Never access or restore host clipboard.
+3. If a real-provider experiment is authorized, separately provision a disposable ChatGPT test account and guest-only network policy. Prove the exact original Markdown bytes from the final assistant-turn **bottom action Copy**, including prior-turn/nested code Copy exclusion, and that the guest OS clipboard stays unchanged. A Linux fixture or DOM-only evidence is insufficient.
+4. **Only after** the two distinct guest-native proofs above, enable production Copy under the verified per-target isolation guard, then repeat Go-to-Desktop typed-result, native WebView release, retained-tab, dual Inspect and recovery smoke tests. Any unverified platform or failure must stay **no-click plaintext**.
+5. Keep the canonical Phase 7 and Acceptance checkboxes open until guest-native safety and actual provider payload evidence exist.
+
 ## Running the tests
 
 Node-only (no OS clipboard/network):

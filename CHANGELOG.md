@@ -61,6 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop OpenAI's broad agent/surface stream projection now permits only correctly typed scalar metadata, preventing nested JSON in ostensibly allowed fields from carrying unexpected result content. The projection retains numeric `attempt_generation` for precise Agent Inspect execution checks, while canonical Markdown and plaintext result bodies remain available only through the bound detail API.
+
 - ChatGPT Web managed-agent final-response detection now requires action controls inside the newest assistant turn, excluding unrelated, older and code-block Copy buttons. The browser/backend preserve verified original Markdown from isolated CDP fixtures with bounded plaintext fallback; production Copy remains disabled until native Windows clipboard isolation is proven, so the user's clipboard is never accessed by this feature.
 
 - ChatGPT Web managed-agent plain-text connector fallback now inserts long, multiline prompts through bounded native browser input when available, closes any mention menu reopened by the literal `@` prefix, and verifies the full prompt before Send. Composer hit-testing samples reachable points in the visible editor instead of treating a tall editor's toolbar-covered midpoint as an obstruction; genuine full-overlay interception still blocks submission.
