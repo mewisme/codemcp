@@ -1,5 +1,7 @@
 "use client"
 
+import { disposeCanvasInstance } from "./lifecycle"
+
 import {
   useEffect,
   useRef,
@@ -1843,8 +1845,7 @@ export function AsciiSweep({
     if (native && !instanceRef.current) setFailed(true)
     if (instanceRef.current) setReady(true)
     return () => {
-      instanceRef.current?.destroy()
-      instanceRef.current = null
+      disposeCanvasInstance(instanceRef)
       setReady(false)
     }
   }, [initialOptions, native])

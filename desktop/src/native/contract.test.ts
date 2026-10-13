@@ -1,24 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import * as native from "./native"
-import { hideDesktop, setLauncherStartup } from "./native/lifecycle"
-import { takeDesktopNavigation } from "./native/navigation"
-import { setDesktopNotificationPreferences } from "./native/notifications"
+import * as native from "../native"
+import { hideDesktop, setLauncherStartup } from "./lifecycle"
+import { takeDesktopNavigation } from "./navigation"
+import { setDesktopNotificationPreferences } from "./notifications"
 import {
   invokeDesktopRuntimeOperation,
   readDesktopOperationCatalog,
-} from "./native/operator"
-import {
-  readDesktopConnectionState,
-  switchRuntimeTarget,
-} from "./native/runtime"
+} from "./operator"
+import { readDesktopConnectionState, switchRuntimeTarget } from "./runtime"
 import {
   applyDesktopSurfaceSlashPrompt,
   readDesktopSurfaceGeometry,
   setDesktopSurfaceBounds,
   setDesktopSurfaceCanvasWallpaper,
   setDesktopSurfaceRouteActive,
-} from "./native/surfaces"
+} from "./surfaces"
 
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))

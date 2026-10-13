@@ -1,5 +1,7 @@
 "use client"
 
+import { disposeCanvasInstance } from "./lifecycle"
+
 import { useEffect, useRef, useState } from "react"
 
 const canvasDimensionLimits = new WeakMap<
@@ -2440,8 +2442,7 @@ export function AsciiObject({
     if (!canvas) return
     instanceRef.current = createAsciiObject({ canvas }, initialOptions)
     return () => {
-      instanceRef.current?.destroy()
-      instanceRef.current = null
+      disposeCanvasInstance(instanceRef)
     }
   }, [initialOptions])
 

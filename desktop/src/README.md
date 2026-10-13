@@ -25,7 +25,7 @@ independent Telegram client. There is **no** Browser Admin `src/App.tsx`,
 | Go Desktop transport | repository `internal/runtime/desktopprotocol/`, `internal/runtime/desktoptransport/` | Wire contracts, session binding, authorization, event streams, WebSurface leases and transport limits |
 | Tauri protocol | `../src-tauri/src/protocol/{contract,client,transport}.rs` | Secure native protocol session, control/stream channels, heartbeat and reconnect |
 | Tauri native host | `../src-tauri/src/native/` | Runtime discovery/switch, WebView registry/profile/geometry/parking, OS window/tray/notifications, setup bootstrap |
-| Desktop React shell | `main.tsx`, `app.tsx`, `shell/`, `runtime-shell.ts`, `runtime-client.ts`, `native/`, `native.ts` | Setup-or-shell entry, route/lazy boundaries, sidebar navigation, runtime read models, immutable target-bound operation client and typed native IPC facade |
+| Desktop React shell | `main.tsx`, `app.tsx`, `shell/`, `runtime/`, `native/`, `native.ts` | Setup-or-shell entry, route/lazy boundaries, sidebar navigation, runtime read models, immutable target-bound operation client and typed native IPC facade |
 | Desktop feature UI | `openai/`, `operator/`, `workspace-management/`, `setup/`, `lifecycle/` | Page state, forms, inspector and presentation of Go-owned operations |
 | Desktop appearance | `presentation/`, `motion/` | **One** Standard/Canvas presentation state, surface variables, optional effects and reduced-motion policy |
 | Telegram client | `mini-app/` | Telegram session and API, independent live feed and mobile UI; no Tauri IPC dependency |
@@ -147,6 +147,63 @@ splitting a facade. Use `internal/runtime/desktoptransport/testdata/client-confo
 as a cross-language protocol regression fixture. A source-code import reorganization
 does not authorize a new runtime owner or different client transport.
 
+## Current module ownership and root exceptions (2026-10-13)
+
+The frontend source root is restricted to **entrypoints, global assets, a
+compatibility facade, their colocated entrypoint test, and this architecture
+guide**. Feature-specific tests and styles live under their owners.
+
+| Source root item | Reason it remains at root |
+| --- | --- |
+| `index.html`, `main.tsx`, `app.tsx`, `app.test.tsx` | Native Desktop HTML/React entrypoint and its setup/route regression suite |
+| `surface-probe.html`, `surface-probe.ts`, `surface-probe.css` | Native WebSurface keyboard/drag/IME probe entrypoint loaded directly by Vite/Tauri |
+| `index.css` | Global Tailwind/theme entry stylesheet shared by the native Desktop entrypoint |
+| `native.ts` | Compatibility re-export facade; typed implementations and tests live in `native/` |
+| `README.md` | This ownership document |
+
+The Desktop shell stylesheet lives in `shell/shell.css` (imported by
+`main.tsx`). Runtime transport, shell, notification toast, recovery and
+transfer adapters and their tests live in `runtime/`, **not** at source root.
+Native IPC compatibility and WebSurface route-gating tests live under `native/`;
+native Canvas bootstrap tests live under `presentation/`. Keep probe paths
+stable: `../vite.config.ts` explicitly includes `surface-probe.html`, while
+the standalone Mini App is built via `../vite.mini-app.config.ts`.
+
+`operator/` separates Go-owned Agents, Approvals, Activity, Runtime and
+Catalog into feature state/controllers and small views; `home/`,
+`workspace-management/` and `setup/` own their corresponding UI and tests.
+`presentation/appearance-{general,wallpaper,effects}.tsx` share a single
+provider; `effect-catalog.ts` defines the effect types, `effect-registry.ts`
+owns **literal** lazy imports and `canvas-effect-renderer.tsx` owns the
+suspense/error fallback. `mini-app/` owns its signed Telegram session,
+WebSocket feed lifecycle, selector/filter state, inspectors and views; it uses
+the dedicated `api.ts`, `stream.ts`, `telegram.ts` rather than Desktop
+native/Tauri IPC.
+
+### Canvas renderer ownership
+
+The live Canvas effect registry imports the upstream WebGL and WebGPU variants
+from `components/ui/canvas-ui/`; those source files are intentionally not
+split or rewritten as a shader cleanup. Three unreferenced and diverged
+`components/canvasui/{AsciiObject,AsciiSweep,Glass}.tsx` copies were removed
+after verifying there were no static, dynamic or cross-repository consumers.
+Do **not** treat same-named WebGL/WebGPU implementations as interchangeable;
+the renderer registry and capability fallbacks choose each variant explicitly.
+The three active WebGL/WebGPU effect pairs share only
+`components/ui/canvas-ui/lifecycle.ts`'s idempotent instance disposal;
+their observers, render loops, resource ownership and GPU state remain local.
+Canvas/graphics tests and the full Vite bundles must pass before introducing
+further renderer sharing.
+
+### Verification scope
+
+The baseline matrix below records the 2026-10-11 audit, **not** the current
+test result. Current validation includes `pnpm typecheck`, `pnpm lint`,
+`pnpm test`, `pnpm build` and `pnpm build:mini-app` from `desktop/`, plus
+Go Telegram transport/security tests and real Windows WebView+WSL smoke when
+native geometry/focus must be certified. Frontend unit tests and a Linux
+build cannot establish real WebView2 GPU/device correctness.
+
 ## Baseline source inventory (2026-10-11, main `7920ee86`)
 
 Includes `.ts`, `.tsx`, `.css`, `.rs` under `desktop/src` and
@@ -174,8 +231,9 @@ counts: `components/ui/button.tsx` 55, `native.ts` 48,
 `lib/api-types.ts` 24. The largest regular Desktop composition points are
 `shell/control-center.tsx`, `openai/workspace.tsx`,
 `setup/wizard.tsx` and `operator/agents/index.tsx`.
-`presentation/model.ts` and `default-presets.ts` have a reciprocal
-import involving `import type`, **not evidence of a runtime execution cycle**.
+`presentation/model.ts` and `default-presets.ts` had a reciprocal type
+import at this baseline. Both now consume independent `effect-catalog.ts` types,
+and the Canvas lazy module registry lives in `presentation/effect-registry.ts`.
 These are refactoring hot spots, not proofs of current runtime defects.
 
 Known existing extractions to reuse include `openai/openai-panel-layout.ts`,

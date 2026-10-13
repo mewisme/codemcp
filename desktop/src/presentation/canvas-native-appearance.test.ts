@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 
-import bootstrap from "../src-tauri/src/native/canvas_appearance.js?raw"
+import bootstrap from "../../src-tauri/src/native/canvas_appearance.js?raw"
 
 type PrimaryWindow = {
   __codemcpCanvas?: (canvas: boolean, transparency: number) => boolean

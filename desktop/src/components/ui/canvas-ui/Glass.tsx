@@ -1,5 +1,7 @@
 "use client"
 
+import { disposeCanvasInstance } from "./lifecycle"
+
 import {
   useEffect,
   useRef,
@@ -802,8 +804,7 @@ export function Glass({ children, className, style, ...options }: GlassProps) {
     )
     if (native && !instanceRef.current) setFailed(true)
     return () => {
-      instanceRef.current?.destroy()
-      instanceRef.current = null
+      disposeCanvasInstance(instanceRef)
     }
   }, [initialOptions, native])
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { setDesktopSurfaceRouteActive } from "./native"
+import { setDesktopSurfaceRouteActive } from "./surfaces"
 
 const invoke = vi.hoisted(() =>
   vi.fn(async (_command: string, _args?: unknown): Promise<void> => {
