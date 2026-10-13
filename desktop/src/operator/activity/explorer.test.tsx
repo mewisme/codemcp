@@ -12,7 +12,7 @@ import { describe, expect, it, vi } from "vitest"
 import type { DesktopOperatorState } from "@/native/operator"
 import type { DesktopConnectionSnapshot } from "@/native/runtime"
 
-import { DesktopActivityRoute } from "./index"
+import { DesktopActivityRoute } from "./route"
 
 const journal = [
   {

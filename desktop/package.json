@@ -24,6 +24,7 @@
     "native:package:windows": "tauri build --bundles nsis",
     "native:info": "tauri info",
     "lint": "eslint .",
+    "audit:architecture": "node scripts/audit-source-architecture.mjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",

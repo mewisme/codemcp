@@ -243,6 +243,13 @@ Known existing extractions to reuse include `openai/openai-panel-layout.ts`,
 `setup/{client,model}.ts` and
 `workspace-management/{client,model}.ts`.
 
+## Current verification evidence
+
+The [Desktop architecture and platform verification report](../ARCHITECTURE_ACCEPTANCE.md)
+records the current automated contract matrix, measured runtime import graph,
+and remaining Windows primary/child WebView2 acceptance requirements. The dated
+baseline below is historical and must not be used as a current test result.
+
 ## Baseline test matrix
 
 From `desktop/`:

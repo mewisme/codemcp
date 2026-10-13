@@ -19,8 +19,6 @@ import { ActivityEventExplorer } from "./event-explorer"
 import { queryHistory, useActivityJournal } from "./journal"
 import { StreamItems } from "./stream-items"
 
-export { DesktopActivityRoute } from "./route"
-
 export interface DesktopActivityPageProps {
   targetId?: string
   switchGeneration?: number

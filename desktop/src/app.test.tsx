@@ -465,7 +465,7 @@ describe("DesktopApp setup gate", () => {
     ).toMatchObject({ route: "/activity" })
   })
 
-  it("opens the Desktop command palette with the standard shortcut", async () => {
+  it("opens the Desktop Command Center from the titlebar", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()
 
@@ -488,11 +488,13 @@ describe("DesktopApp setup gate", () => {
     ).toHaveAttribute("aria-label", expect.stringMatching(/^Runtime status:/))
     await user.click(jump)
     expect(
-      await screen.findByPlaceholderText("Search Desktop areas...")
+      await screen.findByPlaceholderText(
+        "Search commands, pages, and settings..."
+      )
     ).toBeInTheDocument()
   })
 
-  it("opens the Desktop command palette from the keyboard shortcut", async () => {
+  it("opens the Desktop Command Center from Ctrl+K", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()
 
@@ -506,11 +508,13 @@ describe("DesktopApp setup gate", () => {
     await user.keyboard("{Control>}k{/Control}")
 
     expect(
-      await screen.findByPlaceholderText("Search Desktop areas...")
+      await screen.findByPlaceholderText(
+        "Search commands, pages, and settings..."
+      )
     ).toBeInTheDocument()
   })
 
-  it("waits for WebView parking confirmation before mounting the OpenAI command palette", async () => {
+  it("waits for WebView parking confirmation before mounting the OpenAI Command Center", async () => {
     let parked!: () => void
     const parkPending = new Promise<void>((resolve) => {
       parked = resolve
@@ -534,11 +538,13 @@ describe("DesktopApp setup gate", () => {
       expect(openAIRouteShown).toBe(true)
       await user.click(screen.getByRole("button", { name: /Jump to/i }))
       expect(
-        screen.queryByPlaceholderText("Search Desktop areas...")
+        screen.queryByPlaceholderText("Search commands, pages, and settings...")
       ).toBeNull()
       parked()
       expect(
-        await screen.findByPlaceholderText("Search Desktop areas...")
+        await screen.findByPlaceholderText(
+          "Search commands, pages, and settings..."
+        )
       ).toBeInTheDocument()
     } finally {
       parked()
@@ -731,7 +737,7 @@ describe("DesktopApp setup gate", () => {
     ).toBeVisible()
     await user.click(within(titlebar).getByRole("button", { name: "Jump to" }))
     expect(
-      await screen.findByRole("dialog", { name: "Navigate CodeMCP Desktop" })
+      await screen.findByRole("dialog", { name: "CodeMCP Command Center" })
     ).toBeVisible()
     await user.keyboard("{Escape}")
 

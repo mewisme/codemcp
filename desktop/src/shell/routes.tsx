@@ -13,7 +13,7 @@ import type { DesktopLayoutState } from "./layout-state"
 // Operator screens are substantial and are not required to paint Home. Keep
 // their own async bundles so startup only loads the active Desktop area.
 const DesktopActivityPage = lazy(() =>
-  import("../operator/activity").then((module) => ({
+  import("../operator/activity/route").then((module) => ({
     default: module.DesktopActivityRoute,
   }))
 )
