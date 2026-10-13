@@ -28,78 +28,90 @@ type driverFakeTab struct {
 	attachCalls int
 	sendCalls   int
 
-	surfaces                 []domSnapshot
-	surfaceAt                int
-	surfaceErrorsRemaining   int
-	controls                 controlResult
-	controlsErr              error
-	controlsUntilTimeout     bool
-	probe                    controlCapabilities
-	probeErr                 error
-	probeUntilTimeout        bool
-	probeCalls               int
-	thinkCalls               int
-	thinkErr                 error
-	thinkUntilTimeout        bool
-	thinkResult              freeThinkResult
-	thinkExpressions         []string
-	onboardingCalls          int
-	onboardingClickCalls     int
-	onboardingErr            error
-	onboardingPending        bool
-	onboardingNeverClears    bool
-	onboardingPendingPolls   int
-	onboardingClicked        bool
-	autoModelCalls           int
-	chatModeCalls            int
-	chatModeErr              error
-	autoModelErr             error
-	autoModel                autoModelSelectionResult
-	paidSliderCalls          int
-	paidSliderErr            error
-	paidSlider               paidSliderSnapshot
-	sliderAdjustmentCalls    int
-	sliderAdjustmentErr      error
-	sliderAdjustment         sliderAdjustmentResult
-	recoveryCalls            int
-	recoveryErr              error
-	recoveryFailures         int
-	modelPopoverOpen         bool
-	modelPopoverEscapes      int
-	focusCalls               int
-	focusErr                 error
-	focusFailures            int
-	composerFocused          bool
-	attachText               string
-	attachTextResponses      []string
-	attachConnectorCount     int
-	connectorProbeFailures   int
-	connectorMenuSelections  []string
-	connectorMenuUnavailable bool
-	connectorTypedVerified   bool
-	plainAttachText          string
-	plainAttachCalls         int
-	plainNativeEnabled       bool
-	plainNativeText          string
-	plainNativeChunks        []string
-	mentionPickerOpen        bool
-	mentionPickerEscapes     int
-	plainSendCalls           int
-	plainSendExpression      string
-	attachErr                error
-	keyboardKeys             []string
-	keyboardText             []string
-	keyboardErr              error
-	primeCalls               int
-	primeErr                 error
-	primeFailures            int
-	send                     sendResult
-	sendErr                  error
-	documentScripts          int
-	scriptBeforeNavigation   bool
-	documentScriptErr        error
-	offlineCopyText          string
-	offlineCopyEvaluations   int
+	surfaces                         []domSnapshot
+	surfaceAt                        int
+	surfaceErrorsRemaining           int
+	controls                         controlResult
+	controlsErr                      error
+	controlsUntilTimeout             bool
+	probe                            controlCapabilities
+	probeErr                         error
+	probeUntilTimeout                bool
+	probeCalls                       int
+	thinkCalls                       int
+	thinkErr                         error
+	thinkUntilTimeout                bool
+	thinkResult                      freeThinkResult
+	thinkExpressions                 []string
+	onboardingCalls                  int
+	onboardingClickCalls             int
+	onboardingErr                    error
+	onboardingPending                bool
+	onboardingNeverClears            bool
+	onboardingPendingPolls           int
+	onboardingClicked                bool
+	autoModelCalls                   int
+	chatModeCalls                    int
+	chatModeErr                      error
+	autoModelErr                     error
+	autoModel                        autoModelSelectionResult
+	paidSliderCalls                  int
+	paidSliderErr                    error
+	paidSlider                       paidSliderSnapshot
+	sliderAdjustmentCalls            int
+	sliderAdjustmentErr              error
+	sliderAdjustment                 sliderAdjustmentResult
+	recoveryCalls                    int
+	recoveryErr                      error
+	recoveryFailures                 int
+	modelPopoverOpen                 bool
+	modelPopoverEscapes              int
+	focusCalls                       int
+	focusErr                         error
+	focusFailures                    int
+	composerFocused                  bool
+	attachText                       string
+	attachTextResponses              []string
+	attachConnectorCount             int
+	connectorProbeFailures           int
+	connectorMenuSelections          []string
+	connectorMenuUnavailable         bool
+	connectorMenuStaysOpen           bool
+	connectorMenuLeavesOverlayOnMiss bool
+	connectorMenuLoadAfter           time.Duration
+	connectorMenuFirstSeen           time.Time
+	connectorTypedVerified           bool
+	plainAttachText                  string
+	plainAttachCalls                 int
+	plainNativeEnabled               bool
+	plainNativeText                  string
+	plainNativeChunks                []string
+	mentionPickerOpen                bool
+	mentionPickerEscapes             int
+	mentionPickerNativeEscapeDropped bool
+	mentionPickerDOMEscapes          int
+	plainSendCalls                   int
+	plainSendExpression              string
+	attachErr                        error
+	keyboardKeys                     []string
+	keyboardText                     []string
+	keyboardErr                      error
+	keyboardAtDropped                bool
+	keyboardAtReady                  bool
+	keyboardAtFallbacks              int
+	primeCalls                       int
+	primeErr                         error
+	primeFailures                    int
+	send                             sendResult
+	sendErr                          error
+	documentScripts                  int
+	scriptBeforeNavigation           bool
+	documentScriptErr                error
+	offlineCopyText                  string
+	offlineCopyEvaluations           int
+	liveCopyText                     string
+	liveCopyStatus                   string
+	liveCopyEvaluations              int
 }
 
 func newDriverFakeTab() *driverFakeTab {
@@ -141,8 +153,23 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
 	switch {
+	case strings.Contains(expression, "/*codemcp:page-copy*/"):
+		if !strings.Contains(expression, "buttons[0].click()") {
+			return errors.New("live Copy must click the scoped final action")
+		}
+		value, ok := result.(*pageCopyResult)
+		if !ok {
+			return errors.New("live Copy result type mismatch")
+		}
+		tab.liveCopyEvaluations++
+		value.Status = tab.liveCopyStatus
+		if value.Status == "" {
+			value.Status = "clicked_without_observer"
+		}
+		value.Text = tab.liveCopyText
+		return nil
 	case strings.Contains(expression, "/*codemcp:assistant-copy-fixture*/"):
-		// This branch is test-only. Production always leaves fixtureCopy nil.
+		// Test fixture capture retains its independent interception contract.
 		if tab.documentScripts != 1 || !strings.Contains(expression, "__codemcpOfflineTurnCopyFixture") ||
 			!strings.Contains(expression, "buttons[0].click()") {
 			return errors.New("offline fixture Copy invoked without document-start guard or scoped JS")
@@ -359,11 +386,19 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 		*value = composerFocusResult{Focused: tab.composerFocused}
 		return nil
 	case strings.Contains(expression, "/*codemcp:connector-reset*/"):
+		tab.keyboardAtReady = false
 		value, ok := result.(*composerResetResult)
 		if !ok {
 			return errors.New("connector reset result type mismatch")
 		}
 		*value = composerResetResult{Ready: true}
+		return nil
+	case strings.Contains(expression, "/*codemcp:connector-at-trigger*/"):
+		value, ok := result.(*connectorAtTriggerStatus)
+		if !ok {
+			return errors.New("native @ trigger result type mismatch")
+		}
+		*value = connectorAtTriggerStatus{Ready: tab.keyboardAtReady, Empty: !tab.keyboardAtReady}
 		return nil
 	case strings.Contains(expression, "/*codemcp:connector-probe*/"):
 		value, ok := result.(*connectorProbeResult)
@@ -384,6 +419,20 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 		}
 		tab.connectorMenuSelections = append(tab.connectorMenuSelections, expression)
 		clicked := tab.attachConnectorCount == 1 && !tab.connectorMenuUnavailable
+		if tab.connectorMenuLoadAfter > 0 {
+			if tab.connectorMenuFirstSeen.IsZero() {
+				tab.connectorMenuFirstSeen = time.Now()
+			}
+			if time.Since(tab.connectorMenuFirstSeen) < tab.connectorMenuLoadAfter {
+				clicked = false
+			}
+		}
+		if !clicked && tab.connectorMenuLeavesOverlayOnMiss {
+			tab.mentionPickerOpen = true
+		}
+		if clicked && tab.connectorMenuStaysOpen {
+			tab.mentionPickerOpen = true
+		}
 		count := 0
 		if clicked {
 			count = 1
@@ -396,6 +445,19 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 			return errors.New("mention picker status result type mismatch")
 		}
 		*value = connectorPickerStatus{Open: tab.mentionPickerOpen}
+		return nil
+	case strings.Contains(expression, "/*codemcp:mention-picker-dismiss*/"):
+		value, ok := result.(*struct {
+			Attempted bool `json:"attempted"`
+		})
+		if !ok {
+			return errors.New("mention picker DOM dismissal result type mismatch")
+		}
+		value.Attempted = tab.mentionPickerOpen
+		if tab.mentionPickerOpen {
+			tab.mentionPickerDOMEscapes++
+			tab.mentionPickerOpen = false
+		}
 		return nil
 	case strings.Contains(expression, "/*codemcp:attach-plain*/"):
 		tab.plainAttachCalls++
@@ -483,12 +545,15 @@ func (tab *driverFakeTab) PressKey(_ context.Context, key string) error {
 			tab.modelPopoverOpen = false
 		}
 	}
-	if key == "\x1b" && tab.mentionPickerOpen && tab.keyboardErr == nil {
+	if key == "\x1b" && tab.mentionPickerOpen && tab.keyboardErr == nil && !tab.mentionPickerNativeEscapeDropped {
 		tab.mentionPickerOpen = false
 		tab.mentionPickerEscapes++
 	}
 	if key == "@" {
 		tab.composerFocused = true
+		if !tab.keyboardAtDropped && tab.keyboardErr == nil {
+			tab.keyboardAtReady = true
+		}
 	}
 	return tab.keyboardErr
 }
@@ -496,6 +561,13 @@ func (tab *driverFakeTab) PressKey(_ context.Context, key string) error {
 func (tab *driverFakeTab) InsertText(_ context.Context, value string) error {
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
+	if value == "@" {
+		tab.keyboardAtFallbacks++
+		if tab.keyboardErr == nil {
+			tab.keyboardAtReady = true
+		}
+		return tab.keyboardErr
+	}
 	if strings.HasPrefix(value, "@") {
 		if !tab.plainNativeEnabled {
 			return errors.New("native plain insertion unavailable in this fake")
@@ -1043,6 +1115,97 @@ func TestNativeConnectorKeyboardActivationPrecedesPromptAndSend(t *testing.T) {
 	}
 }
 
+func TestConnectorMenuWaitsForPickerDismissalAndRetainsMention(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.connectorMenuStaysOpen = true
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	route, diag, err := activateConnectorWithDiagnostics(ctx, tab, testConnectorName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if route != ConnectorRouteMenu || tab.mentionPickerOpen || tab.mentionPickerEscapes != 1 || len(tab.keyboardText) != 0 {
+		t.Fatalf("floating plugin selection should dismiss stale menu but keep verified structured mention: route=%s diag=%+v open=%t escapes=%d typed=%v keys=%v selections=%d", route, diag, tab.mentionPickerOpen, tab.mentionPickerEscapes, tab.keyboardText, tab.keyboardKeys, len(tab.connectorMenuSelections))
+	}
+	// Also cover full submission. The fake driver otherwise has a 20 ms
+	// control budget, which intentionally cannot accommodate an 80 ms Escape
+	// stabilization delay used only when the portal remains visible.
+	tab = readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.connectorMenuStaysOpen = true
+	driver := testDriver(t, tab)
+	driver.controlTimeout = 2 * time.Second
+	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ConnectorRoute != ConnectorRouteMenu || tab.mentionPickerEscapes != 1 || tab.sendCalls != 1 || tab.plainSendCalls != 0 {
+		t.Fatalf("stale menu must not force a plain-text fallback: route=%s escapes=%d send=%d plainSend=%d", result.ConnectorRoute, tab.mentionPickerEscapes, tab.sendCalls, tab.plainSendCalls)
+	}
+}
+
+func TestConnectorMenuRetainsMentionWhenNativeEscapeIsDropped(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.connectorMenuStaysOpen = true
+	tab.mentionPickerNativeEscapeDropped = true
+	controlCtx, controlCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	routeBeforeSend, diagnostics, activationErr := activateConnectorWithDiagnostics(controlCtx, tab, testConnectorName)
+	controlCancel()
+	if activationErr != nil || routeBeforeSend != ConnectorRouteMenu {
+		t.Fatalf("DOM fallback dismissal did not retain connector token: route=%s diagnostics=%+v err=%v menuOpen=%t domEscapes=%d nativeEscapes=%d", routeBeforeSend, diagnostics, activationErr, tab.mentionPickerOpen, tab.mentionPickerDOMEscapes, tab.mentionPickerEscapes)
+	}
+	tab = readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.connectorMenuStaysOpen = true
+	tab.mentionPickerNativeEscapeDropped = true
+	driver := testDriver(t, tab)
+	driver.controlTimeout = 2 * time.Second
+	driver.turnTimeout = 4 * time.Second
+	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ConnectorRoute != ConnectorRouteMenu || tab.mentionPickerOpen || tab.mentionPickerDOMEscapes != 1 || tab.mentionPickerEscapes != 0 || tab.plainSendCalls != 0 || tab.sendCalls != 1 {
+		t.Fatalf("DOM Escape must recover an undelivered native key without discarding the plugin token: route=%s open=%t domEscapes=%d nativeEscapes=%d send=%d plainSend=%d", result.ConnectorRoute, tab.mentionPickerOpen, tab.mentionPickerDOMEscapes, tab.mentionPickerEscapes, tab.sendCalls, tab.plainSendCalls)
+	}
+}
+
+func TestConnectorMenuWaitsForAsynchronouslyLoadedPlugins(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	// Live ChatGPT showed only the Web-search row at 450ms and the plugins
+	// section after 2.3s. Regressions must exceed the old 800ms polling cap.
+	tab.connectorMenuLoadAfter = 1100 * time.Millisecond
+	driver := testDriver(t, tab)
+	driver.controlTimeout = 4 * time.Second
+	driver.turnTimeout = 6 * time.Second
+	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ConnectorRoute != ConnectorRouteMenu || strings.Join(tab.keyboardKeys, "|") != "@" || tab.sendCalls != 1 || tab.plainSendCalls != 0 || len(tab.connectorMenuSelections) < 10 {
+		t.Fatalf("deferred plugin list should resolve on first floating-menu attempt: route=%s keys=%v menuProbes=%d send=%d plainSend=%d", result.ConnectorRoute, tab.keyboardKeys, len(tab.connectorMenuSelections), tab.sendCalls, tab.plainSendCalls)
+	}
+}
+
+func TestConnectorMenuRecoversWhenNativeAtKeyEventIsDropped(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.keyboardAtDropped = true
+	driver := testDriver(t, tab)
+	driver.controlTimeout = 2 * time.Second
+	driver.turnTimeout = 4 * time.Second
+	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ConnectorRoute != ConnectorRouteMenu || tab.keyboardAtFallbacks != 1 || len(tab.keyboardText) != 0 || tab.plainSendCalls != 0 || tab.sendCalls != 1 {
+		t.Fatalf("missing native @ key event should recover through InsertText without plaintext route: route=%s insertAt=%d typed=%v send=%d plainSend=%d", result.ConnectorRoute, tab.keyboardAtFallbacks, tab.keyboardText, tab.sendCalls, tab.plainSendCalls)
+	}
+}
+
 func TestNativePlainPromptClosesMentionPickerBeforeIntegrityProof(t *testing.T) {
 	tab := newDriverFakeTab()
 	tab.plainNativeEnabled = true
@@ -1101,8 +1264,26 @@ func TestConnectorTypedSpaceFallbackAfterPickerMiss(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ConnectorRoute != ConnectorRouteTyped || strings.Join(tab.keyboardKeys, "|") != "@|@| " || len(tab.keyboardText) != 1 || tab.keyboardText[0] != testConnectorName || tab.plainAttachCalls != 0 || tab.plainSendCalls != 0 || tab.sendCalls != 1 {
+	if result.ConnectorRoute != ConnectorRouteTyped || strings.Join(tab.keyboardKeys, "|") != "@|@|@| " || len(tab.keyboardText) != 1 || tab.keyboardText[0] != testConnectorName || tab.plainAttachCalls != 0 || tab.plainSendCalls != 0 || tab.sendCalls != 1 {
 		t.Fatalf("typed connector fallback order incorrect: route=%s keys=%v text=%v plainAttach=%d plainSend=%d structuredSend=%d", result.ConnectorRoute, tab.keyboardKeys, tab.keyboardText, tab.plainAttachCalls, tab.plainSendCalls, tab.sendCalls)
+	}
+}
+
+func TestTypedFallbackDismissesStaleFloatingPluginMenu(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.connectorMenuUnavailable = true
+	tab.connectorMenuLeavesOverlayOnMiss = true
+	tab.connectorTypedVerified = true
+	driver := testDriver(t, tab)
+	driver.controlTimeout = 5 * time.Second
+	driver.turnTimeout = 8 * time.Second
+	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ConnectorRoute != ConnectorRouteTyped || tab.mentionPickerOpen || tab.mentionPickerEscapes < 1 || tab.plainSendCalls != 0 || tab.sendCalls != 1 {
+		t.Fatalf("stale floating plugin menu must be dismissed before typed fallback: route=%s open=%t escapes=%d send=%d plainSend=%d", result.ConnectorRoute, tab.mentionPickerOpen, tab.mentionPickerEscapes, tab.sendCalls, tab.plainSendCalls)
 	}
 }
 
@@ -1124,23 +1305,20 @@ func TestConnectorPlainTextLastResortKeepsExactPrefix(t *testing.T) {
 	}
 }
 
-func TestConnectorAttachmentCorruptionFallsBackFromMenuToTyped(t *testing.T) {
+func TestConnectorMenuAttachmentFailureDoesNotTryAnotherRoute(t *testing.T) {
 	tab := readyComposerTurnTab()
 	tab.attachConnectorCount = 1
 	tab.attachTextResponses = []string{"corrupted structured body", "task"}
 	driver := testDriver(t, tab)
 	driver.controlTimeout = 2 * time.Second
 	driver.turnTimeout = 3 * time.Second
-	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.ConnectorRoute != ConnectorRouteTyped || tab.attachCalls != 2 || tab.plainAttachCalls != 0 || tab.plainSendCalls != 0 || tab.sendCalls != 1 {
-		t.Fatalf("corrupted menu attachment did not retry typed route before submission: route=%s structuredAttach=%d plainAttach=%d structuredSend=%d plainSend=%d", result.ConnectorRoute, tab.attachCalls, tab.plainAttachCalls, tab.sendCalls, tab.plainSendCalls)
+	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if !IsDriverErrorCode(err, ErrorUIContract) || tab.attachCalls != 1 || tab.plainAttachCalls != 0 || tab.plainSendCalls != 0 || tab.sendCalls != 0 || len(tab.keyboardText) != 0 {
+		t.Fatalf("once the menu mention is selected, corrupt prompt must stop instead of trying typed/plain: err=%v structuredAttach=%d plainAttach=%d structuredSend=%d plainSend=%d typed=%v", err, tab.attachCalls, tab.plainAttachCalls, tab.sendCalls, tab.plainSendCalls, tab.keyboardText)
 	}
 }
 
-func TestConnectorAttachmentCorruptionFallsBackToPlainText(t *testing.T) {
+func TestConnectorMenuAttachmentFailureNeverRewritesComposerAsPlaintext(t *testing.T) {
 	tab := readyComposerTurnTab()
 	tab.attachConnectorCount = 1
 	tab.attachTextResponses = []string{"corrupted menu body", "corrupted typed body"}
@@ -1148,26 +1326,24 @@ func TestConnectorAttachmentCorruptionFallsBackToPlainText(t *testing.T) {
 	driver := testDriver(t, tab)
 	driver.controlTimeout = 2 * time.Second
 	driver.turnTimeout = 3 * time.Second
-	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.ConnectorRoute != ConnectorRoutePlainText || tab.attachCalls != 2 || tab.plainAttachCalls != 1 || tab.sendCalls != 0 || tab.plainSendCalls != 1 {
-		t.Fatalf("corrupted structured attachments bypassed the ordered plain fallback: route=%s structuredAttach=%d plainAttach=%d structuredSend=%d plainSend=%d", result.ConnectorRoute, tab.attachCalls, tab.plainAttachCalls, tab.sendCalls, tab.plainSendCalls)
+	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if !IsDriverErrorCode(err, ErrorUIContract) || tab.attachCalls != 1 || tab.plainAttachCalls != 0 || tab.sendCalls != 0 || tab.plainSendCalls != 0 {
+		t.Fatalf("selected plugin must never be replaced with a plain prompt following attach failure: err=%v structuredAttach=%d plainAttach=%d structuredSend=%d plainSend=%d", err, tab.attachCalls, tab.plainAttachCalls, tab.sendCalls, tab.plainSendCalls)
 	}
 }
 
-func TestConnectorAttachmentCorruptionNeverSubmitsInvalidPlainFallback(t *testing.T) {
+func TestConnectorTypedAttachmentFailureDoesNotTryPlainRoute(t *testing.T) {
 	tab := readyComposerTurnTab()
 	tab.attachConnectorCount = 1
-	tab.attachTextResponses = []string{"corrupted menu body", "corrupted typed body"}
+	tab.connectorMenuUnavailable = true
+	tab.attachTextResponses = []string{"corrupted typed body"}
 	tab.plainAttachText = "also corrupted"
 	driver := testDriver(t, tab)
 	driver.controlTimeout = 2 * time.Second
 	driver.turnTimeout = 3 * time.Second
 	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
-	if !IsDriverErrorCode(err, ErrorUIContract) || tab.sendCalls != 0 || tab.plainSendCalls != 0 || tab.plainAttachCalls != 1 {
-		t.Fatalf("invalid last resort sent a corrupt prompt: err=%v structuredSend=%d plainSend=%d plainAttach=%d", err, tab.sendCalls, tab.plainSendCalls, tab.plainAttachCalls)
+	if !IsDriverErrorCode(err, ErrorUIContract) || tab.attachCalls != 1 || tab.sendCalls != 0 || tab.plainSendCalls != 0 || tab.plainAttachCalls != 0 {
+		t.Fatalf("typed mention is a complete route; attachment failure must stop: err=%v structuredAttach=%d structuredSend=%d plainSend=%d plainAttach=%d", err, tab.attachCalls, tab.sendCalls, tab.plainSendCalls, tab.plainAttachCalls)
 	}
 }
 

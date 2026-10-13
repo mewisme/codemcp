@@ -53,6 +53,7 @@ func TestLiveConnectorSettingFollowsConfig(t *testing.T) {
 	}{
 		{"custom connector", `{"integrations":{"chatgpt_web":{"connector_name":"Studio Tools"}}}`, "Studio Tools"},
 		{"another connector", `{"integrations":{"chatgpt_web":{"connector_name":"Local App"}}}`, "Local App"},
+		{"multi-word connector", `{"integrations":{"chatgpt_web":{"connector_name":"MCP NAME WITH SPACE"}}}`, "MCP NAME WITH SPACE"},
 		{"missing connector", `{"integrations":{"chatgpt_web":{}}}`, ""},
 		{"invalid config", `{"integrations":`, ""},
 	} {
@@ -63,6 +64,16 @@ func TestLiveConnectorSettingFollowsConfig(t *testing.T) {
 			name, err := configuredLiveConnectorName()
 			if name != tc.want || (tc.want == "" && err == nil) || (tc.want != "" && err != nil) {
 				t.Fatalf("config-derived connector=%q err=%v want=%q", name, err, tc.want)
+			}
+			if name != "" {
+				if got := connectorRoutePrefix(name); got != "@"+name+" " {
+					t.Fatalf("plain text route does not use config connector name: %q", got)
+				}
+				for _, expression := range []string{selectConnectorMenuItemExpression(name), probeConnectorExpression(name), attachPromptExpression("task", name), attachPlainPromptExpression("task", name), activatePlainSendExpression(name, "task")} {
+					if !strings.Contains(expression, jsString(name)) {
+						t.Fatal("connector routing expression ignored configured connector name")
+					}
+				}
 			}
 		})
 	}
@@ -75,13 +86,9 @@ func TestNativeConnectorLiveChatGPT(t *testing.T) {
 	if os.Getenv("CM_NATIVE_CONNECTOR_LIVE") != "1" {
 		t.Skip("requires explicit opt-in to authenticated ChatGPT browser")
 	}
-	connector := ""
-	if os.Getenv("CM_TRACE_MENTION_PICKER") != "1" && os.Getenv("CM_TRACE_PLAIN_ATTACH") != "1" {
-		var err error
-		connector, err = configuredLiveConnectorName()
-		if err != nil {
-			t.Fatalf("resolve live connector from config: %v", err)
-		}
+	connector, err := configuredLiveConnectorName()
+	if err != nil {
+		t.Fatalf("resolve live connector from integrations.chatgpt_web.connector_name: %v", err)
 	}
 	timeout := 65 * time.Second
 	if os.Getenv("CM_NATIVE_CONNECTOR_LIVE_SEND") == "1" {
@@ -162,7 +169,7 @@ func TestNativeConnectorLiveChatGPT(t *testing.T) {
 		t.Fatalf("model picker recovery: %v", err)
 	}
 	if os.Getenv("CM_TRACE_PLAIN_ATTACH") == "1" {
-		name, prompt := "Example Internal Connector", "CodeMCP temporary composer diagnostic. No Send."
+		name, prompt := connector, "CodeMCP temporary composer diagnostic. No Send."
 		if os.Getenv("CM_TRACE_PLAIN_MULTILINE") == "1" {
 			prompt = "You are a managed child agent.\nAgent identifier: agent_example.\nWorkspace: ws_test.\n\n" + strings.Repeat("Before taking action, inspect the workspace and verify the selected task. This text contains no credentials.\n", 20) + "\n\nCodeMCP temporary multiline composer diagnostic. No Send."
 		}
@@ -303,6 +310,130 @@ return {inner_bytes:inner.length,text_bytes:text.length,expected_bytes:expected.
 	if err := focusComposer(ctx, tab); err != nil {
 		t.Fatalf("composer focus failed: %v", err)
 	}
+	if os.Getenv("CM_TRACE_AT_INSERT_TEXT") == "1" {
+		var reset composerResetResult
+		if err := tab.Evaluate(ctx, resetComposerForConnectorExpression(), &reset); err != nil || !reset.Ready {
+			t.Fatalf("reset composer before @ insertion diagnostic: %v ready=%t", err, reset.Ready)
+		}
+		if err := keyboard.InsertText(ctx, "@"); err != nil {
+			t.Fatalf("native InsertText @ diagnostic failed: %v", err)
+		}
+		time.Sleep(600 * time.Millisecond)
+		var state struct {
+			StartsAt   bool `json:"starts_at"`
+			MenuOpen   bool `json:"menu_open"`
+			PluginRows int  `json:"plugin_rows"`
+		}
+		expr := fmt.Sprintf(`(()=>{const c=document.querySelector(%s),text=c?.innerText||c?.textContent||'',menus=[...document.querySelectorAll('[data-mention-list-scroll-area]')].filter(e=>e.getBoundingClientRect().height>0),plugins=menus.flatMap(m=>[...m.querySelectorAll('[data-mention-section-id="plugins"] button[data-list-navigation-item]')]);return {starts_at:text.trimStart().startsWith('@'),menu_open:menus.length>0,plugin_rows:plugins.length}})()`, jsString(ComposerSelector))
+		if err := tab.Evaluate(ctx, expr, &state); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("native InsertText(@) on real ChatGPT: %+v", state)
+		if !state.StartsAt || !state.MenuOpen {
+			t.Fatal("native InsertText(@) failed to open the ChatGPT mention menu")
+		}
+		if os.Getenv("CM_TRACE_MENU_DISMISS") == "1" {
+			var dismissal struct {
+				Open   bool `json:"open"`
+				Prefix bool `json:"prefix"`
+			}
+			escapeExpr := fmt.Sprintf(`(()=>{const c=document.querySelector(%s);if(!c||location.origin!=='https://chatgpt.com')throw new Error('unexpected composer');c.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));return true;})()`, jsString(ComposerSelector))
+			var attempted bool
+			if err := tab.Evaluate(ctx, escapeExpr, &attempted); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(200 * time.Millisecond)
+			probeExpr := fmt.Sprintf(`(()=>{const c=document.querySelector(%s),text=(c?.innerText||c?.textContent||'').trim(),menus=[...document.querySelectorAll('[data-mention-list-scroll-area]')].filter(e=>e.getBoundingClientRect().height>0);return {open:menus.length>0,prefix:text.startsWith('@')}})()`, jsString(ComposerSelector))
+			if err := tab.Evaluate(ctx, probeExpr, &dismissal); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("synthetic Escape closes only mention picker? %+v", dismissal)
+			if dismissal.Open {
+				t.Fatal("synthetic Escape did not dismiss the mention menu")
+			}
+		}
+		return
+	}
+	if os.Getenv("CM_TRACE_MENTION_PRODUCTION_FIRST") == "1" {
+		// Exercise the production selection immediately after focus. Do not
+		// pre-wait for the asynchronous plugin section or click a fixture row.
+		target := connector
+		var instrumented bool
+		if err := tab.Evaluate(ctx, `(()=>{window.__cmRouteKeyProbe={downs:0,ats:0};window.addEventListener('keydown',e=>{window.__cmRouteKeyProbe.downs++;if(e.key==='@')window.__cmRouteKeyProbe.ats++;},true);return true})()`, &instrumented); err != nil {
+			t.Fatalf("install read-only keyboard trace: %v", err)
+		}
+		start := time.Now()
+		controlCtx, controlDone := context.WithTimeout(ctx, DefaultControlTimeout)
+		var route ConnectorRoute
+		var diagnostics ConnectorRouteDiagnostics
+		var err error
+		task := "CodeMCP harmless structured connector composer test. Do not send."
+		if os.Getenv("CM_TRACE_MENTION_LONG_PROMPT") == "1" {
+			task = "Read this benign multiline diagnostic text. Do not send.\n\n" + strings.Repeat("Check that all line labels, punctuation, slashes and Unicode characters remain intact: [sample] (test) \u00e2\u0302 > < &.\n", 15) + "\nThe final line must remain intact."
+		}
+		if os.Getenv("CM_TRACE_MENTION_ATOMIC_PREP") == "1" {
+			driver := &Driver{tab: tab, controlTimeout: DefaultControlTimeout}
+			route, diagnostics, err = driver.prepareConnectorPrompt(controlCtx, target, task)
+		} else {
+			route, diagnostics, err = activateConnectorWithDiagnostics(controlCtx, tab, target)
+		}
+		controlDone()
+		if err != nil || route != ConnectorRouteMenu {
+			if os.Getenv("CM_TRACE_MENTION_LONG_PROMPT") == "1" {
+				var integrity struct {
+					ActualBytes            int  `json:"actual_bytes"`
+					ExpectedBytes          int  `json:"expected_bytes"`
+					RangeBytes             int  `json:"range_bytes"`
+					InnerBytes             int  `json:"inner_bytes"`
+					TextBytes              int  `json:"text_bytes"`
+					RangeMatches           bool `json:"range_matches"`
+					InnerContains          bool `json:"inner_contains"`
+					TextContains           bool `json:"text_contains"`
+					RangePrefix            int  `json:"range_prefix"`
+					TokenCount             int  `json:"token_count"`
+					TokenDisplayBytes      int  `json:"token_display_bytes"`
+					WholeMatches           bool `json:"whole_matches"`
+					TokenPrefix            bool `json:"token_prefix"`
+					BodyAfterPrefixMatches bool `json:"body_after_prefix_matches"`
+				}
+				diagExpr := fmt.Sprintf(`(()=>{const c=document.querySelector(%s),expected=%s,norm=s=>(s||'').replace(/\s+/g,' ').trim(),token=c?.querySelector('[data-id^="plugin:"],[app-mention-display-name]');if(!c)return{};const tail=document.createRange();if(token){tail.setStartAfter(token);tail.setEnd(c,c.childNodes.length);}const text=token?tail.toString():'',a=norm(text),b=norm(expected),inner=norm(c.innerText),raw=norm(c.textContent),display=norm(token?.innerText||token?.textContent),tokenPrefix=inner.startsWith(display);let prefix=0;while(prefix<a.length&&prefix<b.length&&a[prefix]===b[prefix])prefix++;return{actual_bytes:a.length,expected_bytes:b.length,range_bytes:text.length,inner_bytes:inner.length,text_bytes:raw.length,range_matches:a===b,inner_contains:inner.includes(b),text_contains:raw.includes(b),range_prefix:prefix,token_count:c.querySelectorAll('[data-id^="plugin:"],[app-mention-display-name]').length,token_display_bytes:display.length,whole_matches:inner===norm(display+' '+expected),token_prefix:tokenPrefix,body_after_prefix_matches:tokenPrefix&&norm(inner.slice(display.length))===b}})()`, jsString(ComposerSelector), jsString(task))
+				if diagErr := tab.Evaluate(ctx, diagExpr, &integrity); diagErr == nil {
+					t.Logf("safe long structured-composer diagnosis %+v", integrity)
+				}
+			}
+			var state struct {
+				Downs            int  `json:"downs"`
+				Ats              int  `json:"ats"`
+				ActiveEditor     bool `json:"active_editor"`
+				DocumentFocus    bool `json:"document_focus"`
+				ComposerLength   int  `json:"composer_length"`
+				ComposerStartsAt bool `json:"composer_starts_at"`
+				MenuCount        int  `json:"menu_count"`
+				PluginSections   int  `json:"plugin_sections"`
+				PluginRows       int  `json:"plugin_rows"`
+			}
+			diagnosticExpr := fmt.Sprintf(`(()=>{const c=document.querySelector(%s),p=window.__cmRouteKeyProbe||{},visible=e=>e&&e.getBoundingClientRect().height>0,menus=[...document.querySelectorAll('[data-mention-list-scroll-area]')].filter(visible),sections=menus.flatMap(m=>[...m.querySelectorAll('[data-mention-section-id="plugins"]')]);return {downs:p.downs||0,ats:p.ats||0,active_editor:document.activeElement===c,document_focus:document.hasFocus(),composer_length:(c?.innerText||'').length,composer_starts_at:(c?.innerText||'').startsWith('@'),menu_count:menus.length,plugin_sections:sections.length,plugin_rows:sections.flatMap(s=>[...s.querySelectorAll('button[data-list-navigation-item]')]).length}})()`, jsString(ComposerSelector))
+			if diagErr := tab.Evaluate(ctx, diagnosticExpr, &state); diagErr == nil {
+				t.Logf("immediate connector fallback evidence (no prompt content): %+v", state)
+			}
+			t.Fatalf("real immediate plugin selection failed: route=%s diagnostic=%+v elapsed=%s err=%v", route, diagnostics, time.Since(start), err)
+		}
+		var proof connectorProbeResult
+		if err := tab.Evaluate(ctx, probeConnectorExpression(target), &proof); err != nil || !proof.Confirmed {
+			t.Fatalf("real immediate plugin token not verified: %+v err=%v", proof, err)
+		}
+		if os.Getenv("CM_TRACE_MENTION_ATOMIC_PREP") == "1" {
+			var appended promptAttachResult
+			if err := tab.Evaluate(ctx, `(()=>{const c=document.querySelector('[data-testid="prompt-textarea"]')||document.querySelector('[contenteditable="true"]');if(!c)return {};const t=c.innerText||c.textContent||'';return {text:t,connector_count:c.querySelectorAll('[data-id^="plugin:"],[app-mention-display-name]').length}})()`, &appended); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(normalizePromptForIntegrity(appended.Text), normalizePromptForIntegrity(task)) {
+				t.Fatalf("atomic menu route did not append task text (bytes=%d)", len(appended.Text))
+			}
+		}
+		t.Logf("immediate production floating plugin selection PASS: route=%s elapsed=%s tokens=%d menu_count=%d", route, time.Since(start), proof.TokenCount, proof.MenuCount)
+		return
+	}
 	if os.Getenv("CM_TRACE_MENTION_PICKER") == "1" {
 		var prepared bool
 		if err := tab.Evaluate(ctx, `(()=>{window.__cmMentionKeys=[];window.addEventListener('keydown',e=>window.__cmMentionKeys.push({key:e.key,code:e.code}),true);return true})()`, &prepared); err != nil {
@@ -311,7 +442,9 @@ return {inner_bytes:inner.length,text_bytes:text.length,expected_bytes:expected.
 		if err := keyboard.PressKey(ctx, "@"); err != nil {
 			t.Fatalf("open real @ picker: %v", err)
 		}
-		time.Sleep(450 * time.Millisecond)
+		// App/plugin entries can arrive after the initial @ menu shell.
+		// Trace the settled list, not only its first Web-search-only frame.
+		time.Sleep(2300 * time.Millisecond)
 		var menu struct {
 			ItemCount int `json:"item_count"`
 			Items     []struct {
@@ -352,14 +485,14 @@ return {inner_bytes:inner.length,text_bytes:text.length,expected_bytes:expected.
 			} `json:"panels"`
 			Composer string `json:"composer"`
 		}
-		const expr = `(()=>{const vis=e=>{const r=e.getBoundingClientRect();return(r.width>0||r.height>0)&&getComputedStyle(e).display!=='none'};
+		expr := fmt.Sprintf(`(()=>{const connectorName=%s;const vis=e=>{const r=e.getBoundingClientRect();return(r.width>0||r.height>0)&&getComputedStyle(e).display!=='none'};
 const panels=[...document.querySelectorAll('[cmdk-root],[cmdk-list],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper],[data-slot="command"],[data-slot="popover-content"]')].filter(vis);
 const itemRoots=[...document.querySelectorAll('[data-composer-overlay-floating-ui="true"] [data-mention-list-scroll-area] [data-mention-section-items] > button[data-list-navigation-item="true"]')];
 const items=itemRoots.map(b=>({name:(b.querySelector('[data-menu-row-content] span.min-w-0.truncate.shrink-0')?.textContent||'').trim(),section:b.closest('[data-mention-section-id]')?.getAttribute('data-mention-section-id')||'',content:(b.innerText||b.textContent||'').trim().slice(0,100),html:b.outerHTML.slice(0,450),visible:vis(b),selected:b.getAttribute('aria-current')==='true'}));
 const rows=e=>[...e.querySelectorAll('[cmdk-item],[role="option"],[role="menuitem"],[role="menuitemradio"],[data-slot="command-item"],[data-testid]')].filter(vis).filter(n=>n.textContent&&n.textContent.trim().length>0).slice(0,35).map(n=>({tag:n.tagName,role:n.getAttribute('role')||'',testid:n.getAttribute('data-testid')||'',value:n.getAttribute('data-value')||'',text:(n.textContent||'').trim().slice(0,90),html:n.outerHTML.slice(0,600)}));
 const c=document.querySelector('[data-testid="prompt-textarea"]'),a=document.activeElement;
-const matching=[...document.querySelectorAll('body *')].filter(vis).filter(e=>e.children.length<3&&/MCP NAME WITH SPACE|WSL|Add photos & files/i.test(e.textContent||'')).slice(0,12);
-return {panels:panels.slice(0,12).map(n=>({role:n.getAttribute('role')||'',testid:n.getAttribute('data-testid')||'',label:n.getAttribute('aria-label')||'',rows:rows(n)})),item_count:itemRoots.length,items,composer:(c?.innerText||'').slice(0,25),composer_html:c?.outerHTML.slice(0,380)||'',keys:window.__cmMentionKeys||[],has_focus:document.hasFocus(),active_tag:a?.tagName||'',active_test:a?.getAttribute('data-testid')||'',matching_items:matching.map(e=>({text:(e.textContent||'').trim().slice(0,80),tag:e.tagName,role:e.getAttribute('role')||'',state:e.getAttribute('data-state')||'',parent_html:e.parentElement?.outerHTML.slice(0,800)||''}))};})()`
+const matching=[...document.querySelectorAll('body *')].filter(vis).filter(e=>e.children.length<3&&(e.textContent||'').includes(connectorName)).slice(0,12);
+return {panels:panels.slice(0,12).map(n=>({role:n.getAttribute('role')||'',testid:n.getAttribute('data-testid')||'',label:n.getAttribute('aria-label')||'',rows:rows(n)})),item_count:itemRoots.length,items,composer:(c?.innerText||'').slice(0,25),composer_html:c?.outerHTML.slice(0,380)||'',keys:window.__cmMentionKeys||[],has_focus:document.hasFocus(),active_tag:a?.tagName||'',active_test:a?.getAttribute('data-testid')||'',matching_items:matching.map(e=>({text:(e.textContent||'').trim().slice(0,80),tag:e.tagName,role:e.getAttribute('role')||'',state:e.getAttribute('data-state')||'',parent_html:e.parentElement?.outerHTML.slice(0,800)||''}))};})()`, jsString(connector))
 		if err := tab.Evaluate(ctx, expr, &menu); err != nil {
 			t.Fatalf("read real mention picker: %v", err)
 		}
@@ -377,7 +510,7 @@ return {panels:panels.slice(0,12).map(n=>({role:n.getAttribute('role')||'',testi
 		for i, row := range menu.MatchingItems {
 			t.Logf("visible-match-%d %+v", i, row)
 		}
-		if target := strings.TrimSpace(os.Getenv("CM_TRACE_MENTION_NAME")); target != "" {
+		if target := connector; target != "" {
 			var selected struct {
 				Clicked bool   `json:"clicked"`
 				Section string `json:"section"`

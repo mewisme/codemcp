@@ -9,7 +9,6 @@ import (
 const (
 	TemporaryChatURL      = "https://chatgpt.com/?temporary-chat=true"
 	DesktopHomeURL        = "https://chatgpt.com/"
-	DefaultConnectorName  = "CodeMCP"
 	AuthMarkerVersion     = 1
 	DefaultMaxPromptBytes = 256 * 1024
 )
@@ -86,6 +85,14 @@ type TurnResult struct {
 	// ConnectorRoute reports whether the plugin mention was proven or only
 	// included as literal text in the submitted user prompt.
 	ConnectorRoute ConnectorRoute
+	// Only bounded diagnostic categories, never the configured connector name,
+	// browser HTML or prompt text, may be reported for a routing fallback.
+	ConnectorRouteDiagnostics ConnectorRouteDiagnostics
+}
+
+type ConnectorRouteDiagnostics struct {
+	Menu  string
+	Typed string
 }
 
 type ConnectorRoute string

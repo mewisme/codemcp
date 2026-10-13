@@ -26,8 +26,8 @@ const {JSDOM}=require(process.argv[1]),scenario=process.argv[2],target=process.a
 const dom=new JSDOM('<form><div data-testid="prompt-textarea" contenteditable="true" tabindex="0"></div></form>',{url:'https://chatgpt.com/?temporary-chat=true',runScripts:'outside-only'});
 const w=dom.window,d=w.document,c=d.querySelector('[data-testid="prompt-textarea"]');
 w.HTMLElement.prototype.getBoundingClientRect=function(){return{width:320,height:42,left:0,top:0}};
-d.elementFromPoint=()=>c;
-let clicks=0,selected='';
+d.elementFromPoint=()=>scenario==='floating-menu-overlaps-editor'?d.querySelector('[data-mention-list-scroll-area]')||c:c;
+let clicks=0,selected='',focusCalls=0;
 const makeMenu=()=>{const overlay=d.createElement('div');overlay.setAttribute('data-composer-overlay-floating-ui','true');
 const menu=d.createElement('div');menu.setAttribute('data-mention-list-scroll-area','true');overlay.append(menu);d.body.append(overlay);return menu};
 const makeSection=(menu,id)=>{const section=d.createElement('div');section.setAttribute('data-mention-section-id',id);
@@ -49,9 +49,19 @@ if(scenario!=='no-menu'){
  else add(plugins,target);
  if(scenario==='multiple-menus')makeMenu();
 }
+const originalFocus=w.HTMLElement.prototype.focus;
+w.HTMLElement.prototype.focus=function(){
+ if(this===c){
+   focusCalls++;
+   if(scenario==='menu-closes-on-editor-refocus'){
+     for(const menu of d.querySelectorAll('[data-mention-list-scroll-area]'))menu.hidden=true;
+   }
+ }
+ return originalFocus.call(this);
+};
 let response=null,error='';
 try{response=w.eval(process.argv[4])}catch(e){error=e.message}
-process.stdout.write(JSON.stringify({response,error,clicks,selected}));dom.window.close();`
+process.stdout.write(JSON.stringify({response,error,clicks,selected,focusCalls}));dom.window.close();`
 	const configured = "MCP NAME WITH SPACE"
 	for _, tc := range []struct {
 		name         string
@@ -60,6 +70,8 @@ process.stdout.write(JSON.stringify({response,error,clicks,selected}));dom.windo
 		wantMenuOpen bool
 	}{
 		{"exact-name", 1, false, true},
+		{"menu-closes-on-editor-refocus", 1, false, true},
+		{"floating-menu-overlaps-editor", 1, false, true},
 		{"action-collision", 1, false, true},
 		{"prefix-only", 0, false, true},
 		{"wrong-section", 0, false, true},
@@ -76,10 +88,11 @@ process.stdout.write(JSON.stringify({response,error,clicks,selected}));dom.windo
 				t.Fatalf("DOM selection runner failed: %v: %s", err, output)
 			}
 			var result struct {
-				Response connectorMenuSelectResult `json:"response"`
-				Error    string                    `json:"error"`
-				Clicks   int                       `json:"clicks"`
-				Selected string                    `json:"selected"`
+				Response   connectorMenuSelectResult `json:"response"`
+				Error      string                    `json:"error"`
+				Clicks     int                       `json:"clicks"`
+				Selected   string                    `json:"selected"`
+				FocusCalls int                       `json:"focusCalls"`
 			}
 			if err := json.Unmarshal(output, &result); err != nil {
 				t.Fatalf("malformed DOM selection result: %v: %s", err, output)
@@ -92,6 +105,9 @@ process.stdout.write(JSON.stringify({response,error,clicks,selected}));dom.windo
 			}
 			if result.Clicks == 1 && result.Selected != configured {
 				t.Fatalf("unexpected connector selected: %+v", result)
+			}
+			if result.FocusCalls != 0 {
+				t.Fatalf("reading a floating connector menu must not refocus the editor: %+v", result)
 			}
 		})
 	}

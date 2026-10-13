@@ -26,10 +26,16 @@ const {JSDOM}=require(process.argv[1]);
 const scenario=process.argv[2];
 const connectorName=process.argv[6];
 const connectorPrefix='@'+connectorName;
+const task=scenario==='rich multiline editor'?'first line\nsecond line\nthird line':'task';
 const dom=new JSDOM('<form><div data-testid="prompt-textarea" contenteditable="true" tabindex="0"></div><button type="submit">Send</button></form>',{url:'https://chatgpt.com/?temporary-chat=true',runScripts:'outside-only'});
 const w=dom.window,d=w.document,c=d.querySelector('[data-testid="prompt-textarea"]');
 w.HTMLElement.prototype.getBoundingClientRect=function(){return {width:200,height:40,left:0,top:0};};
 d.elementFromPoint=()=>c;
+if(scenario==='menu overlaps editor'){
+ const overlay=d.createElement('div');overlay.setAttribute('data-composer-overlay-floating-ui','true');
+ const list=d.createElement('div');list.setAttribute('data-mention-list-scroll-area','true');overlay.append(list);d.body.append(overlay);
+ d.elementFromPoint=()=>list;
+}
 let insertions=0,sends=0;
 d.querySelector('[type="submit"]').addEventListener('click',e=>{e.preventDefault();sends++;});
 const mention=(name)=>{const el=d.createElement('span');el.setAttribute('data-id','plugin:fixture');el.setAttribute('data-keyword',name);el.textContent='@'+name;return el;};
@@ -39,9 +45,20 @@ else if(scenario==='duplicate connector')c.append(mention(connectorName),' ',men
 else if(scenario==='mention after prefix')c.append(d.createTextNode(connectorPrefix+' '),mention(connectorName),' ');
 else if(scenario==='app mention attribute'){
   const token=d.createElement('span');token.setAttribute('app-mention-display-name',connectorName);token.textContent=connectorPrefix;c.append(token,' ');
+}else if(scenario==='short rendered connector label'){
+  const token=mention(connectorName);token.textContent='App';c.append(token,' ');
 }else c.append(mention(connectorName),' ');
+if(scenario==='rich multiline editor'){
+ Object.defineProperty(c,'innerText',{get(){return [...c.childNodes].map(n=>n.tagName==='P'?'\n'+n.textContent:n.textContent).join('')}});
+}
 d.execCommand=(command,unused,value)=>{
- if(command==='insertText'){insertions++;c.append(d.createTextNode(value));return true;}
+ if(command==='insertText'){
+   insertions++;
+   if(scenario==='rich multiline editor'){
+     for(const line of value.split('\n')){const p=d.createElement('p');p.textContent=line;c.append(p)}
+   }else c.append(d.createTextNode(value));
+   return true;
+ }
  throw new Error('connector attachment must not clear the existing mention');
 };
 (async()=>{
@@ -60,7 +77,10 @@ d.execCommand=(command,unused,value)=>{
 		valid bool
 	}{
 		{"resolved plugin mention", true},
+		{"menu overlaps editor", true},
 		{"app mention attribute", true},
+		{"short rendered connector label", true},
+		{"rich multiline editor", true},
 		{"mention removed before send", true},
 		{"plain prefix", false},
 		{"wrong connector", false},
@@ -68,7 +88,11 @@ d.execCommand=(command,unused,value)=>{
 		{"mention after prefix", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			command := exec.Command(node, "-e", runner, jsdom, tc.name, probeConnectorExpression(testConnectorName), attachPromptExpression("task", testConnectorName), activateSendExpression(testConnectorName), testConnectorName)
+			task := "task"
+			if tc.name == "rich multiline editor" {
+				task = "first line\nsecond line\nthird line"
+			}
+			command := exec.Command(node, "-e", runner, jsdom, tc.name, probeConnectorExpression(testConnectorName), attachPromptExpression(task, testConnectorName), activateSendExpression(testConnectorName), testConnectorName)
 			output, err := command.CombinedOutput()
 			if err != nil {
 				t.Fatalf("DOM fixture failed: %v: %s", err, output)
@@ -93,14 +117,14 @@ d.execCommand=(command,unused,value)=>{
 			if result.Probe.Confirmed != tc.valid {
 				t.Fatalf("invalid connector evidence or unexpected send: %+v", result)
 			}
-			if tc.valid {
-				if result.Attach.Text != "task" || result.Attach.ConnectorCount != 1 || result.Insertions != 1 || result.Attach.Error != "" {
+			if tc.valid && tc.name != "menu overlaps editor" {
+				if normalizePromptForIntegrity(result.Attach.Text) != normalizePromptForIntegrity(task) || result.Attach.ConnectorCount != 1 || result.Insertions != 1 || result.Attach.Error != "" {
 					t.Fatalf("structured mention failed: %+v", result)
 				}
 			} else if result.Insertions != 0 || strings.TrimSpace(result.Attach.Error) == "" {
 				t.Fatalf("unproven mention mutated composer: %+v", result)
 			}
-			if tc.valid && tc.name != "mention removed before send" {
+			if tc.valid && tc.name != "mention removed before send" && tc.name != "menu overlaps editor" {
 				if result.Sends != 1 || !result.Send.Activated || result.Send.Error != "" {
 					t.Fatalf("verified mention was not submitted exactly once: %+v", result)
 				}

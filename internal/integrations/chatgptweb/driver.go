@@ -360,43 +360,16 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 
 	connector := ""
 	route := ConnectorRouteNone
+	var routeDiagnostics ConnectorRouteDiagnostics
 	if request.RequireConnector {
 		connector = strings.TrimSpace(request.ConnectorName)
-		connectorCtx, connectorCancel := context.WithTimeout(turnCtx, driver.controlTimeout)
-		resolvedRoute, connectorErr := activateConnector(connectorCtx, driver.tab, connector)
-		connectorCancel()
-		if connectorErr != nil {
-			return TurnResult{}, driverError(ErrorConnectorMismatch, "connector", "ChatGPT connector routing could not be prepared; prompt was not sent", connectorErr)
+		preparedRoute, diagnostics, prepareErr := driver.prepareConnectorPrompt(turnCtx, connector, prompt)
+		if prepareErr != nil {
+			return TurnResult{}, prepareErr
 		}
-		route = resolvedRoute
-	}
-	attachErr := driver.attachAndVerifyPrompt(turnCtx, prompt, connector, route)
-	if attachErr != nil && request.RequireConnector && route != ConnectorRoutePlainText {
-		// A correctly selected connector does not guarantee a subsequent editor
-		// insertion survived ChatGPT's rerender. Before Send, try the next route
-		// and reconstruct the entire composer rather than relaxing integrity.
-		if route == ConnectorRouteMenu {
-			if keyboard, ok := driver.tab.(browser.KeyboardInputTab); ok {
-				typedCtx, stopTyping := context.WithTimeout(turnCtx, driver.controlTimeout)
-				typedErr := activateConnectorByTyping(typedCtx, driver.tab, connector, keyboard)
-				stopTyping()
-				if typedErr == nil {
-					if err := driver.attachAndVerifyPrompt(turnCtx, prompt, connector, ConnectorRouteTyped); err == nil {
-						route, attachErr = ConnectorRouteTyped, nil
-					}
-				}
-			}
-		}
-		if attachErr != nil && turnCtx.Err() == nil {
-			if err := driver.attachAndVerifyPrompt(turnCtx, prompt, connector, ConnectorRoutePlainText); err == nil {
-				route, attachErr = ConnectorRoutePlainText, nil
-			} else {
-				attachErr = err
-			}
-		}
-	}
-	if attachErr != nil {
-		return TurnResult{}, attachErr
+		route, routeDiagnostics = preparedRoute, diagnostics
+	} else if err := driver.attachAndVerifyPrompt(turnCtx, prompt, "", ConnectorRouteNone); err != nil {
+		return TurnResult{}, err
 	}
 
 	driver.setState(TurnSubmitting)
@@ -429,12 +402,67 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 	result.Model = strings.TrimSpace(request.Model)
 	result.Connector = connector
 	result.ConnectorRoute = route
+	result.ConnectorRouteDiagnostics = routeDiagnostics
 	return result, nil
 }
 
-// attachAndVerifyPrompt is the pre-Send boundary for each connector mode.
-// Re-evaluate it on every fallback attempt, including after a structured
-// mention was selected but prompt insertion failed. No invalid text is sent.
+// Each route is a complete, single composer preparation. Once a structured
+// mention is selected, its prompt is appended and verified immediately; an
+// attachment failure is terminal rather than rewriting that composer using
+// the next connector route. A fallback is attempted only when the preceding
+// *activation* failed before prompt insertion.
+func (driver *Driver) prepareConnectorPrompt(ctx context.Context, connector, prompt string) (ConnectorRoute, ConnectorRouteDiagnostics, error) {
+	var diagnostics ConnectorRouteDiagnostics
+	if connector == "" {
+		return ConnectorRouteNone, diagnostics, driverError(ErrorConnectorMismatch, "connector", "configured connector name is required", nil)
+	}
+	if keyboard, ok := driver.tab.(browser.KeyboardInputTab); ok {
+		menuBudget := driver.controlTimeout * 2 / 5
+		if menuBudget <= 0 {
+			menuBudget = driver.controlTimeout
+		}
+		menuCtx, stopMenu := context.WithTimeout(ctx, menuBudget)
+		menuErr := activateConnectorByMenu(menuCtx, driver.tab, connector, keyboard)
+		stopMenu()
+		if menuErr == nil {
+			if err := driver.attachAndVerifyPrompt(ctx, prompt, connector, ConnectorRouteMenu); err != nil {
+				return ConnectorRouteNone, diagnostics, err
+			}
+			return ConnectorRouteMenu, diagnostics, nil
+		}
+		diagnostics.Menu = connectorFailureCategory(menuErr)
+		if err := ctx.Err(); err != nil {
+			return ConnectorRouteNone, diagnostics, err
+		}
+
+		typedBudget := driver.controlTimeout * 2 / 3
+		if typedBudget <= 0 {
+			typedBudget = driver.controlTimeout
+		}
+		typedCtx, stopTyped := context.WithTimeout(ctx, typedBudget)
+		typedErr := activateConnectorByTyping(typedCtx, driver.tab, connector, keyboard)
+		stopTyped()
+		if typedErr == nil {
+			if err := driver.attachAndVerifyPrompt(ctx, prompt, connector, ConnectorRouteTyped); err != nil {
+				return ConnectorRouteNone, diagnostics, err
+			}
+			return ConnectorRouteTyped, diagnostics, nil
+		}
+		diagnostics.Typed = connectorFailureCategory(typedErr)
+		if err := ctx.Err(); err != nil {
+			return ConnectorRouteNone, diagnostics, err
+		}
+	} else {
+		diagnostics.Menu, diagnostics.Typed = "native_keyboard_unavailable", "native_keyboard_unavailable"
+	}
+	if err := driver.attachAndVerifyPrompt(ctx, prompt, connector, ConnectorRoutePlainText); err != nil {
+		return ConnectorRouteNone, diagnostics, err
+	}
+	return ConnectorRoutePlainText, diagnostics, nil
+}
+
+// attachAndVerifyPrompt is the pre-Send boundary for one prepared route.
+// Never switch routes after this function has attempted an insertion.
 func (driver *Driver) attachAndVerifyPrompt(ctx context.Context, prompt, connector string, route ConnectorRoute) error {
 	attachCtx, attachCancel := context.WithTimeout(ctx, driver.controlTimeout)
 	defer attachCancel()

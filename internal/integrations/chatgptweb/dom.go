@@ -3,6 +3,7 @@ package chatgptweb
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -58,7 +59,31 @@ type connectorMenuSelectResult struct {
 	AvailableItems int  `json:"available_items"`
 }
 
+// Reading a mention in a floating portal must not refocus the editor or
+// perform the composer's hit-test: either can dismiss the portal while React
+// is committing a selection. The strict safeComposer gate remains mandatory
+// for prompt insertion and Send.
+func connectorReadOnlyComposerPrelude() string {
+	return fmt.Sprintf(`%s
+const readComposer=()=>{
+  if(location.origin!=='https://chatgpt.com')throw new Error('connector composer origin changed');
+  const editors=[...document.querySelectorAll(%s)].filter(visible);
+  if(editors.length!==1)throw new Error('expected exactly one visible connector composer');
+  const editor=editors[0];
+  if(!editor.closest('form')||!editor.isContentEditable&&!editor.matches('textarea,input,[contenteditable="true"]'))
+    throw new Error('connector composer is not editable');
+  if([...document.querySelectorAll('[role="dialog"],[role="alertdialog"]')].some(visible))
+    throw new Error('unrelated dialog intercepts connector composer');
+  return editor;
+};`, visiblePrelude(), jsString(ComposerSelector))
+}
+
 type composerResetResult struct {
+	Ready bool `json:"ready"`
+}
+
+type connectorAtTriggerStatus struct {
+	Empty bool `json:"empty"`
 	Ready bool `json:"ready"`
 }
 
@@ -160,8 +185,17 @@ const connectorAtStart=(editor,token)=>{
   return before.toString().trim()==='';
 };
 const textAfterConnector=(editor,token)=>{
-  const tail=document.createRange();tail.setStartAfter(token);tail.setEnd(editor,editor.childNodes.length);
-  return tail.toString();
+  // Lexical often turns a multiline insertion into <p> blocks. A DOM Range
+  // spanning those blocks drops their *visual* paragraph separators, which
+  // corrupts integrity verification even when every word was retained.
+  // Read rendered editor text instead and strip only the leading, verified
+  // token's rendered label. The Go gate checks the entire remaining body.
+  if(!connectorAtStart(editor,token))throw new Error('connector is not at composer start');
+  const canonical=s=>(s||'').replace(/\s+/g,' ').trim();
+  const full=canonical(editor.innerText||editor.textContent||'');
+  const label=canonical(token.innerText||token.textContent||'');
+  if(!label||!full.startsWith(label))throw new Error('connector rendered label cannot be isolated');
+  return full.slice(label.length).trim();
 };`, jsString(ConnectorMentionSelector))
 }
 
@@ -172,17 +206,54 @@ if((c.innerText||c.textContent||'').trim()!=='')throw new Error('composer could 
 return {ready:true};})()`, composerSafetyPrelude())
 }
 
+func connectorAtTriggerExpression() string {
+	return fmt.Sprintf(`/*codemcp:connector-at-trigger*/(()=>{%s
+const c=readComposer(),text=(c.innerText||c.textContent||'').trim();
+return {empty:text==='',ready:text==='@'};})()`, connectorReadOnlyComposerPrelude())
+}
+
+// Native key dispatch can report success without inserting @ into ChatGPT's
+// controlled editor, especially when its webview is not the active OS target.
+// Input.insertText is an independent native input path. Check the editor
+// before and after this fallback to avoid duplicate '@' or stale content.
+func enterConnectorAtTrigger(ctx context.Context, tab browser.BrowserTab, keyboard browser.KeyboardInputTab) error {
+	keyErr := keyboard.PressKey(ctx, "@")
+	var status connectorAtTriggerStatus
+	if err := tab.Evaluate(ctx, connectorAtTriggerExpression(), &status); err != nil {
+		return err
+	}
+	if status.Ready {
+		return nil
+	}
+	if !status.Empty {
+		return fmt.Errorf("native @ trigger left unexpected composer content")
+	}
+	if err := keyboard.InsertText(ctx, "@"); err != nil {
+		if keyErr != nil {
+			return fmt.Errorf("native @ key and text insertion failed: %w", err)
+		}
+		return err
+	}
+	if err := tab.Evaluate(ctx, connectorAtTriggerExpression(), &status); err != nil {
+		return err
+	}
+	if !status.Ready {
+		return fmt.Errorf("native @ trigger did not persist in composer")
+	}
+	return nil
+}
+
 func probeConnectorExpression(connector string) string {
 	return fmt.Sprintf(`/*codemcp:connector-probe*/(()=>{%s
 %s
-const c=safeComposer(),name=%s,chosen=connectorTokens(c,name);
+const c=readComposer(),name=%s,chosen=connectorTokens(c,name);
 if(chosen.length>1)throw new Error('duplicate connector mentions');
 return {confirmed:chosen.length===1&&connectorAtStart(c,chosen[0]),
 plain_prefix:(c.innerText||c.textContent||'').trimStart().toLocaleLowerCase().startsWith(('@'+name).toLocaleLowerCase()),
 focused:document.activeElement===c||c.contains(document.activeElement),
 menu_count:[...document.querySelectorAll('[role="menu"],[role="listbox"],[data-mention-list-scroll-area]')].filter(visible).length,
 token_count:chosen.length};})()`,
-		composerSafetyPrelude(), connectorMentionPrelude(), jsString(connector))
+		connectorReadOnlyComposerPrelude(), connectorMentionPrelude(), jsString(connector))
 }
 
 // Resolve a full connector name against ChatGPT's real @ menu instead of
@@ -192,7 +263,7 @@ token_count:chosen.length};})()`,
 func selectConnectorMenuItemExpression(connector string) string {
 	return fmt.Sprintf(`/*codemcp:connector-menu-select*/(()=>{%s
 const name=%s,canon=s=>(s||'').trim().replace(/\s+/g,' ').toLocaleLowerCase();
-safeComposer();
+readComposer();
 const menus=[...document.querySelectorAll('[data-composer-overlay-floating-ui="true"] [data-mention-list-scroll-area]')].filter(visible);
 if(menus.length>1)throw new Error('multiple visible ChatGPT mention menus');
 if(menus.length===0)return {ready:false,clicked:false,matches:0,available_items:0};
@@ -209,54 +280,87 @@ if(chosen.disabled||chosen.getAttribute('aria-disabled')==='true')throw new Erro
 if(!chosen.isConnected)throw new Error('connector menu changed before selection');
 chosen.click();
 return {ready:true,clicked:true,matches:1,available_items:buttons.length};})()`,
-		composerSafetyPrelude(), jsString(connector))
+		connectorReadOnlyComposerPrelude(), jsString(connector))
 }
 
 // activateConnector attempts verified routing in order: exact @ picker item,
 // then native @name plus Space. An ordinary text prefix is handled by the
 // caller, not mistaken for a successful structured connector mention.
 func activateConnector(ctx context.Context, tab browser.BrowserTab, connector string) (ConnectorRoute, error) {
+	route, _, err := activateConnectorWithDiagnostics(ctx, tab, connector)
+	return route, err
+}
+
+// This classification is intentionally small: browser exceptions may contain
+// page text and must never be copied into agent results or diagnostics.
+func connectorFailureCategory(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	switch {
+	case strings.Contains(err.Error(), "token disappeared"):
+		return "token_lost_after_picker_close"
+	case strings.Contains(err.Error(), "did not resolve the configured plugin"):
+		return "plugin_item_or_token_not_resolved"
+	case strings.Contains(err.Error(), "did not resolve to a structured mention"):
+		return "typed_mention_not_resolved"
+	case strings.Contains(err.Error(), "mention menu remained open"):
+		return "picker_not_dismissed"
+	default:
+		return "browser_ui_error"
+	}
+}
+
+func activateConnectorWithDiagnostics(ctx context.Context, tab browser.BrowserTab, connector string) (ConnectorRoute, ConnectorRouteDiagnostics, error) {
+	var diagnostics ConnectorRouteDiagnostics
 	connector = strings.TrimSpace(connector)
 	if connector == "" {
-		return ConnectorRouteNone, fmt.Errorf("configured connector name is required")
+		return ConnectorRouteNone, diagnostics, fmt.Errorf("configured connector name is required")
 	}
 	keyboard, ok := tab.(browser.KeyboardInputTab)
 	if !ok {
-		return ConnectorRoutePlainText, nil
+		diagnostics.Menu, diagnostics.Typed = "native_keyboard_unavailable", "native_keyboard_unavailable"
+		return ConnectorRoutePlainText, diagnostics, nil
 	}
 	menuBudget := 5 * time.Second
 	if deadline, ok := ctx.Deadline(); ok {
 		menuBudget = time.Until(deadline) * 2 / 5
 		if menuBudget <= 0 {
-			return ConnectorRouteNone, ctx.Err()
+			return ConnectorRouteNone, diagnostics, ctx.Err()
 		}
 	}
 	menuCtx, stopMenu := context.WithTimeout(ctx, menuBudget)
 	menuErr := activateConnectorByMenu(menuCtx, tab, connector, keyboard)
 	stopMenu()
 	if menuErr == nil {
-		return ConnectorRouteMenu, nil
+		return ConnectorRouteMenu, diagnostics, nil
 	}
+	diagnostics.Menu = connectorFailureCategory(menuErr)
 	if err := ctx.Err(); err != nil {
-		return ConnectorRouteNone, err
+		return ConnectorRouteNone, diagnostics, err
 	}
 	typedBudget := 4 * time.Second
 	if deadline, ok := ctx.Deadline(); ok {
 		typedBudget = time.Until(deadline) * 2 / 3
 	}
 	if typedBudget <= 0 {
-		return ConnectorRoutePlainText, nil
+		diagnostics.Typed = "time_budget_exhausted"
+		return ConnectorRoutePlainText, diagnostics, nil
 	}
 	typedCtx, stopTyping := context.WithTimeout(ctx, typedBudget)
 	typedErr := activateConnectorByTyping(typedCtx, tab, connector, keyboard)
 	stopTyping()
 	if typedErr == nil {
-		return ConnectorRouteTyped, nil
+		return ConnectorRouteTyped, diagnostics, nil
 	}
+	diagnostics.Typed = connectorFailureCategory(typedErr)
 	if err := ctx.Err(); err != nil {
-		return ConnectorRouteNone, err
+		return ConnectorRouteNone, diagnostics, err
 	}
-	return ConnectorRoutePlainText, nil
+	return ConnectorRoutePlainText, diagnostics, nil
 }
 
 func activateConnectorByMenu(ctx context.Context, tab browser.BrowserTab, connector string, keyboard browser.KeyboardInputTab) error {
@@ -265,6 +369,12 @@ func activateConnectorByMenu(ctx context.Context, tab browser.BrowserTab, connec
 	// Rerenders can briefly hide the menu after @. Retry once, clearing only
 	// the local empty composer; neither attempt inserts the task or presses Send.
 	for attempt := 0; attempt < 2; attempt++ {
+		// If a prior selection never committed, its floating portal may still
+		// intercept the editor. Dismiss it *before* focusing/resetting the
+		// editor, including on the second attempt.
+		if err := dismissConnectorMentionPicker(ctx, tab); err != nil {
+			return err
+		}
 		var reset composerResetResult
 		if err := tab.Evaluate(ctx, resetComposerForConnectorExpression(), &reset); err != nil {
 			return err
@@ -272,11 +382,24 @@ func activateConnectorByMenu(ctx context.Context, tab browser.BrowserTab, connec
 		if !reset.Ready {
 			return fmt.Errorf("composer reset could not be verified")
 		}
-		if err := keyboard.PressKey(ctx, "@"); err != nil {
+		if err := enterConnectorAtTrigger(ctx, tab, keyboard); err != nil {
 			return err
 		}
 		clicked := false
-		for selectAttempt := 0; selectAttempt < 10; selectAttempt++ {
+		// The floating @ menu shell can appear immediately while the plugins
+		// section is still loading asynchronously. The previous 10x80ms loop
+		// reset the menu before this list appeared (observed >2s on live web).
+		// Give the first activation most of its allotted time; preserve a
+		// smaller window for the second activation when the first UI is stale.
+		pollUntil, hasDeadline := ctx.Deadline()
+		if !hasDeadline {
+			pollUntil = time.Now().Add(4 * time.Second)
+			hasDeadline = true
+		}
+		if hasDeadline && attempt == 0 {
+			pollUntil = time.Now().Add(time.Until(pollUntil) * 3 / 4)
+		}
+		for {
 			if err := tab.Evaluate(ctx, selectConnectorMenuItemExpression(connector), &lastMenu); err != nil {
 				return err
 			}
@@ -284,7 +407,17 @@ func activateConnectorByMenu(ctx context.Context, tab browser.BrowserTab, connec
 				clicked = true
 				break
 			}
-			if err := waitConnectorControl(ctx, 80*time.Millisecond); err != nil {
+			delay := 120 * time.Millisecond
+			if hasDeadline {
+				remaining := time.Until(pollUntil)
+				if remaining <= 0 {
+					break
+				}
+				if remaining < delay {
+					delay = remaining
+				}
+			}
+			if err := waitConnectorControl(ctx, delay); err != nil {
 				return err
 			}
 		}
@@ -296,6 +429,19 @@ func activateConnectorByMenu(ctx context.Context, tab browser.BrowserTab, connec
 				return err
 			}
 			if last.Confirmed {
+				// The selected mention may exist while a stale floating menu is
+				// still visible. Dismiss it without changing the structured token
+				// and prove the token again before any prompt insertion.
+				if err := dismissConnectorMentionPicker(ctx, tab); err != nil {
+					return err
+				}
+				var retained connectorProbeResult
+				if err := tab.Evaluate(ctx, probeConnectorExpression(connector), &retained); err != nil {
+					return err
+				}
+				if !retained.Confirmed {
+					return fmt.Errorf("connector token disappeared while closing the mention menu")
+				}
 				return nil
 			}
 			if err := waitConnectorControl(ctx, 80*time.Millisecond); err != nil {
@@ -307,6 +453,12 @@ func activateConnectorByMenu(ctx context.Context, tab browser.BrowserTab, connec
 }
 
 func activateConnectorByTyping(ctx context.Context, tab browser.BrowserTab, connector string, keyboard browser.KeyboardInputTab) error {
+	// A failed floating-list click can leave the menu in front of the editor.
+	// Without this cleanup the next route may fail at safeComposer() before
+	// the native @+name attempt even begins.
+	if err := dismissConnectorMentionPicker(ctx, tab); err != nil {
+		return err
+	}
 	var reset composerResetResult
 	if err := tab.Evaluate(ctx, resetComposerForConnectorExpression(), &reset); err != nil {
 		return err
@@ -314,7 +466,7 @@ func activateConnectorByTyping(ctx context.Context, tab browser.BrowserTab, conn
 	if !reset.Ready {
 		return fmt.Errorf("composer reset before keyboard connector fallback was not verified")
 	}
-	if err := keyboard.PressKey(ctx, "@"); err != nil {
+	if err := enterConnectorAtTrigger(ctx, tab, keyboard); err != nil {
 		return err
 	}
 	if err := keyboard.InsertText(ctx, connector); err != nil {
@@ -519,30 +671,59 @@ if(panels.length>1)throw new Error('multiple visible mention menus');
 return {open:panels.length===1};})()`, visiblePrelude())
 }
 
+// Escape only the verified, single ChatGPT @ picker. This is used solely for
+// dismissal, never to synthesize connector selection or Send. React can
+// receive this focused-editor keydown when native CDP dispatch is dropped.
+func dismissConnectorPickerDOMExpression() string {
+	return fmt.Sprintf(`/*codemcp:mention-picker-dismiss*/(()=>{%s
+const c=readComposer(),menus=[...document.querySelectorAll('[data-composer-overlay-floating-ui="true"] [data-mention-list-scroll-area]')].filter(visible);
+if(menus.length>1)throw new Error('multiple mention pickers before dismissal');
+if(menus.length===0)return {attempted:false};
+c.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));
+return {attempted:true};})()`, connectorReadOnlyComposerPrelude())
+}
+
 func dismissConnectorMentionPicker(ctx context.Context, tab browser.BrowserTab) error {
-	for attempt := 0; attempt < 3; attempt++ {
+	isOpen := func() (bool, error) {
 		var status connectorPickerStatus
 		if err := tab.Evaluate(ctx, connectorPickerStatusExpression(), &status); err != nil {
-			return err
+			return false, err
 		}
-		if !status.Open {
-			return nil
+		return status.Open, nil
+	}
+	open, err := isOpen()
+	if err != nil || !open {
+		return err
+	}
+	if keyboard, ok := tab.(browser.KeyboardInputTab); ok {
+		// CDP may report success yet never deliver the native key event.
+		// Check DOM state rather than trusting the callback response.
+		if keyboard.PressKey(ctx, "\x1b") == nil {
+			if err := waitConnectorControl(ctx, 80*time.Millisecond); err != nil {
+				return err
+			}
+			open, err = isOpen()
+			if err != nil || !open {
+				return err
+			}
 		}
-		if attempt == 2 {
-			break
-		}
-		keyboard, ok := tab.(browser.KeyboardInputTab)
-		if !ok {
-			return fmt.Errorf("mention menu remained open without native keyboard")
-		}
-		if err := keyboard.PressKey(ctx, "\x1b"); err != nil {
-			return err
-		}
+	}
+	var dismissal struct {
+		Attempted bool `json:"attempted"`
+	}
+	if err := tab.Evaluate(ctx, dismissConnectorPickerDOMExpression(), &dismissal); err != nil {
+		return err
+	}
+	if dismissal.Attempted {
 		if err := waitConnectorControl(ctx, 80*time.Millisecond); err != nil {
 			return err
 		}
 	}
-	return fmt.Errorf("ChatGPT mention menu remained open before plain-text fallback")
+	open, err = isOpen()
+	if err != nil || !open {
+		return err
+	}
+	return fmt.Errorf("ChatGPT mention menu remained open after bounded native and DOM dismissal")
 }
 
 // The plain-text Send path checks the full prefix+body and ensures that no

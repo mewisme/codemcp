@@ -394,7 +394,14 @@ func (backend *AgentBackend) runFollowUp(handle *agentBackendHandle, driver Agen
 
 func connectorRouteResultText(result TurnResult) string {
 	if result.ConnectorRoute == ConnectorRoutePlainText {
-		return "[Connector route: plain-text fallback. Plugin activation was not verified.]\n\n" + result.Text
+		menu, typed := result.ConnectorRouteDiagnostics.Menu, result.ConnectorRouteDiagnostics.Typed
+		if menu == "" {
+			menu = "not_recorded"
+		}
+		if typed == "" {
+			typed = "not_recorded"
+		}
+		return "[Connector route: plain-text fallback. Plugin activation was not verified. Structured routing failures: menu=" + menu + ", typed=" + typed + ".]\n\n" + result.Text
 	}
 	return result.Text
 }

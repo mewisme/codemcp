@@ -176,14 +176,22 @@ func runDesktopEffortProtocol(t *testing.T, scenario desktopEffortScenario) (cha
 				value = json.RawMessage(`{"open":false}`)
 			case strings.Contains(request.Expression, "/*codemcp:verify-plain*/"):
 				recorder.attached++
-				text := "@Fixture Connector " + scenario.prompt
+				prompt := scenario.prompt
+				if recorder.sendCount > 0 {
+					prompt = "follow up"
+				}
+				text := "@Fixture Connector " + prompt
 				if scenario.corruptPrompt {
 					text = "tampered native plain fallback prompt"
 				}
 				value, _ = json.Marshal(map[string]any{"text": text, "connector_count": 0})
 			case strings.Contains(request.Expression, "/*codemcp:attach-plain*/"):
 				recorder.attached++
-				text := "@Fixture Connector " + scenario.prompt
+				prompt := scenario.prompt
+				if recorder.sendCount > 0 {
+					prompt = "follow up"
+				}
+				text := "@Fixture Connector " + prompt
 				if scenario.corruptPrompt {
 					text = "tampered plain fallback prompt"
 				}
@@ -311,7 +319,7 @@ func TestManagedDesktopAdaptiveEffortNeverBypassesHardGates(t *testing.T) {
 		{"focus cannot be verified", desktopEffortScenario{prompt: "task", focusBlocked: true}, chatgptweb.ErrorUIContract, 0, 0},
 		{"composer ambiguous", desktopEffortScenario{prompt: "task", composerCount: 2}, chatgptweb.ErrorUIContract, 0, 0},
 		{"unauthorized redirect", desktopEffortScenario{prompt: "task", authExpired: true}, chatgptweb.ErrorAuthentication, 0, 0},
-		{"prompt corrupted across all routes", desktopEffortScenario{prompt: "task", corruptPrompt: true}, chatgptweb.ErrorUIContract, 2, 0},
+		{"prompt corruption stops active route", desktopEffortScenario{prompt: "task", corruptPrompt: true}, chatgptweb.ErrorUIContract, 1, 0},
 		{"submission not proven", desktopEffortScenario{prompt: "task", noSendProof: true}, chatgptweb.ErrorSubmissionAmbiguous, 1, 1},
 		{"cancellation during optional discovery", desktopEffortScenario{prompt: "task", cancelOnProbe: true}, chatgptweb.ErrorCancelled, 0, 0},
 	} {
