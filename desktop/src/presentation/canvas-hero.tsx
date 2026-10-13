@@ -6,15 +6,7 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react"
-import {
-  type ComponentType,
-  lazy,
-  type ReactNode,
-  Suspense,
-  useEffect,
-  useRef,
-  useState,
-} from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 
 import {
   StatusBadge,
@@ -31,351 +23,11 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 
 import { useCanvasBackgroundUrl } from "./background-storage"
+import { CanvasEffectRenderer } from "./canvas-effect-renderer"
 import { resolveDemoProps } from "./default-presets"
-import { CanvasEffectBoundary } from "./effect-boundary"
-import type { CanvasEffect } from "./model"
+import type { CanvasEffect } from "./effect-catalog"
+import { components } from "./effect-registry"
 import { useDesktopPresentation } from "./state"
-
-type EffectProps = {
-  children?: ReactNode
-  className?: string
-  style?: React.CSSProperties
-  [prop: string]: unknown
-}
-type EffectComponent = ComponentType<EffectProps>
-
-const components: Record<
-  CanvasEffect,
-  {
-    webgl: React.LazyExoticComponent<EffectComponent>
-    webgpu: React.LazyExoticComponent<EffectComponent>
-  }
-> = {
-  grid: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Grid").then((m) => ({
-        default: m.Grid as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/GridWebGPU").then((m) => ({
-        default: m.Grid as unknown as EffectComponent,
-      }))
-    ),
-  },
-  ripple: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Ripple").then((m) => ({
-        default: m.Ripple as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/RippleWebGPU").then((m) => ({
-        default: m.Ripple as unknown as EffectComponent,
-      }))
-    ),
-  },
-  clouds: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Clouds").then((m) => ({
-        default: m.Clouds as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/CloudsWebGPU").then((m) => ({
-        default: m.Clouds as unknown as EffectComponent,
-      }))
-    ),
-  },
-  displacement: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Displacement").then((m) => ({
-        default: m.Displacement as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/DisplacementWebGPU").then((m) => ({
-        default: m.Displacement as unknown as EffectComponent,
-      }))
-    ),
-  },
-  bend: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Bend").then((m) => ({
-        default: m.Bend as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/BendWebGPU").then((m) => ({
-        default: m.Bend as unknown as EffectComponent,
-      }))
-    ),
-  },
-  cloth: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Cloth").then((m) => ({
-        default: m.Cloth as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/ClothWebGPU").then((m) => ({
-        default: m.Cloth as unknown as EffectComponent,
-      }))
-    ),
-  },
-  droplets: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Droplets").then((m) => ({
-        default: m.Droplets as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/DropletsWebGPU").then((m) => ({
-        default: m.Droplets as unknown as EffectComponent,
-      }))
-    ),
-  },
-  bubble: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Bubble").then((m) => ({
-        default: m.Bubble as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/BubbleWebGPU").then((m) => ({
-        default: m.Bubble as unknown as EffectComponent,
-      }))
-    ),
-  },
-  "particle-scroll": {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/ParticleScroll").then((m) => ({
-        default: m.ParticleScroll as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/ParticleScrollWebGPU").then((m) => ({
-        default: m.ParticleScroll as unknown as EffectComponent,
-      }))
-    ),
-  },
-  peel: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Peel").then((m) => ({
-        default: m.Peel as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/PeelWebGPU").then((m) => ({
-        default: m.Peel as unknown as EffectComponent,
-      }))
-    ),
-  },
-  shatter: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Shatter").then((m) => ({
-        default: m.Shatter as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/ShatterWebGPU").then((m) => ({
-        default: m.Shatter as unknown as EffectComponent,
-      }))
-    ),
-  },
-  "force-field": {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/ForceField").then((m) => ({
-        default: m.ForceField as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/ForceFieldWebGPU").then((m) => ({
-        default: m.ForceField as unknown as EffectComponent,
-      }))
-    ),
-  },
-  magnify: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Magnify").then((m) => ({
-        default: m.Magnify as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/MagnifyWebGPU").then((m) => ({
-        default: m.Magnify as unknown as EffectComponent,
-      }))
-    ),
-  },
-  glitch: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Glitch").then((m) => ({
-        default: m.Glitch as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/GlitchWebGPU").then((m) => ({
-        default: m.Glitch as unknown as EffectComponent,
-      }))
-    ),
-  },
-  "retro-dither": {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/RetroDither").then((m) => ({
-        default: m.RetroDither as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/RetroDitherWebGPU").then((m) => ({
-        default: m.RetroDither as unknown as EffectComponent,
-      }))
-    ),
-  },
-  "ascii-sweep": {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/AsciiSweep").then((m) => ({
-        default: m.AsciiSweep as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/AsciiSweepWebGPU").then((m) => ({
-        default: m.AsciiSweep as unknown as EffectComponent,
-      }))
-    ),
-  },
-  "glyph-rain": {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/GlyphRain").then((m) => ({
-        default: m.GlyphRain as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/GlyphRainWebGPU").then((m) => ({
-        default: m.GlyphRain as unknown as EffectComponent,
-      }))
-    ),
-  },
-  "decrypt-reveal": {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/DecryptReveal").then((m) => ({
-        default: m.DecryptReveal as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/DecryptRevealWebGPU").then((m) => ({
-        default: m.DecryptReveal as unknown as EffectComponent,
-      }))
-    ),
-  },
-  vhs: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/VHS").then((m) => ({
-        default: m.VHS as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/VHSWebGPU").then((m) => ({
-        default: m.VHS as unknown as EffectComponent,
-      }))
-    ),
-  },
-  asciify: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Asciify").then((m) => ({
-        default: m.Asciify as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/AsciifyWebGPU").then((m) => ({
-        default: m.Asciify as unknown as EffectComponent,
-      }))
-    ),
-  },
-  blaze: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Blaze").then((m) => ({
-        default: m.Blaze as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/BlazeWebGPU").then((m) => ({
-        default: m.Blaze as unknown as EffectComponent,
-      }))
-    ),
-  },
-  "flame-wrap": {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/FlameWrap").then((m) => ({
-        default: m.FlameWrap as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/FlameWrapWebGPU").then((m) => ({
-        default: m.FlameWrap as unknown as EffectComponent,
-      }))
-    ),
-  },
-  canvas: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Canvas").then((m) => ({
-        default: m.Canvas as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/CanvasWebGPU").then((m) => ({
-        default: m.Canvas as unknown as EffectComponent,
-      }))
-    ),
-  },
-  glass: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Glass").then((m) => ({
-        default: m.Glass as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/GlassWebGPU").then((m) => ({
-        default: m.Glass as unknown as EffectComponent,
-      }))
-    ),
-  },
-  frost: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Frost").then((m) => ({
-        default: m.Frost as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/FrostWebGPU").then((m) => ({
-        default: m.Frost as unknown as EffectComponent,
-      }))
-    ),
-  },
-  liquid: {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/Liquid").then((m) => ({
-        default: m.Liquid as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/LiquidWebGPU").then((m) => ({
-        default: m.Liquid as unknown as EffectComponent,
-      }))
-    ),
-  },
-  "particle-reveal": {
-    webgl: lazy(() =>
-      import("@/components/ui/canvas-ui/ParticleReveal").then((m) => ({
-        default: m.ParticleReveal as unknown as EffectComponent,
-      }))
-    ),
-    webgpu: lazy(() =>
-      import("@/components/ui/canvas-ui/ParticleRevealWebGPU").then((m) => ({
-        default: m.ParticleReveal as unknown as EffectComponent,
-      }))
-    ),
-  },
-}
 
 /** Apply the selected effect to the complete Desktop DOM, not a decorative hero. */
 export function DesktopCanvasShell({ children }: { children: ReactNode }) {
@@ -459,30 +111,28 @@ export function DesktopCanvasShell({ children }: { children: ReactNode }) {
         {pageBound ? (
           content
         ) : running && Effect && effect && renderer ? (
-          <CanvasEffectBoundary
-            key={variantKey}
+          <CanvasEffectRenderer
+            variantKey={variantKey}
             fallback={content}
             onFailure={() => reportEffectFailure(effect, renderer)}
           >
-            <Suspense fallback={content}>
-              <Effect
-                {...demoProps}
-                {...(effect === "ascii-sweep" ? { alternate } : {})}
-                {...(effect === "particle-reveal" || effect === "decrypt-reveal"
-                  ? {
-                      background: document.documentElement.classList.contains(
-                        "dark"
-                      )
-                        ? "#0a0a0a"
-                        : "#ffffff",
-                    }
-                  : {})}
-                className="h-full min-h-0 w-full overflow-hidden"
-              >
-                {content}
-              </Effect>
-            </Suspense>
-          </CanvasEffectBoundary>
+            <Effect
+              {...demoProps}
+              {...(effect === "ascii-sweep" ? { alternate } : {})}
+              {...(effect === "particle-reveal" || effect === "decrypt-reveal"
+                ? {
+                    background: document.documentElement.classList.contains(
+                      "dark"
+                    )
+                      ? "#0a0a0a"
+                      : "#ffffff",
+                  }
+                : {})}
+              className="h-full min-h-0 w-full overflow-hidden"
+            >
+              {content}
+            </Effect>
+          </CanvasEffectRenderer>
         ) : (
           content
         )}
@@ -557,30 +207,28 @@ export function DesktopCanvasPageEffect({
     </div>
   )
   return (
-    <CanvasEffectBoundary
-      key={variant}
+    <CanvasEffectRenderer
+      variantKey={variant}
       fallback={fallback}
       onFailure={() => reportEffectFailure(effect, renderer)}
     >
-      <Suspense fallback={fallback}>
-        <CanvasPortalProvider>
-          <Effect
-            {...resolveDemoProps(effect, preferences.options)}
-            {...(effect === "peel" ? { under } : {})}
-            className={cn("relative min-h-0 flex-1", className)}
-          >
-            {effect === "peel" ? (
-              <div className="size-full overflow-y-auto overscroll-contain">
-                {children}
-              </div>
-            ) : (
-              children
-            )}
-            <CanvasPortalHost />
-          </Effect>
-        </CanvasPortalProvider>
-      </Suspense>
-    </CanvasEffectBoundary>
+      <CanvasPortalProvider>
+        <Effect
+          {...resolveDemoProps(effect, preferences.options)}
+          {...(effect === "peel" ? { under } : {})}
+          className={cn("relative min-h-0 flex-1", className)}
+        >
+          {effect === "peel" ? (
+            <div className="size-full overflow-y-auto overscroll-contain">
+              {children}
+            </div>
+          ) : (
+            children
+          )}
+          <CanvasPortalHost />
+        </Effect>
+      </CanvasPortalProvider>
+    </CanvasEffectRenderer>
   )
 }
 
@@ -934,8 +582,8 @@ export function DesktopCanvasHero({
         className={compact ? "h-36 w-full sm:h-40" : "h-52 w-full sm:h-56"}
       >
         {running && Effect ? (
-          <CanvasEffectBoundary
-            key={resetKey}
+          <CanvasEffectRenderer
+            variantKey={resetKey}
             fallback={visual}
             onFailure={() => {
               setFailedVariants(
@@ -943,12 +591,10 @@ export function DesktopCanvasHero({
               )
             }}
           >
-            <Suspense fallback={visual}>
-              <Effect key={resetKey} className="size-full">
-                {visual}
-              </Effect>
-            </Suspense>
-          </CanvasEffectBoundary>
+            <Effect key={resetKey} className="size-full">
+              {visual}
+            </Effect>
+          </CanvasEffectRenderer>
         ) : (
           visual
         )}

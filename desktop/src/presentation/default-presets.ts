@@ -1,7 +1,7 @@
 import { controlsA } from "./demo-controls-a"
 import { controlsB } from "./demo-controls-b"
 import { controlsC } from "./demo-controls-c"
-import type { CanvasEffect } from "./model"
+import type { CanvasEffect } from "./effect-catalog"
 
 export type DemoControl = {
   key: string
