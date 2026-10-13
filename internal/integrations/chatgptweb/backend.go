@@ -409,8 +409,10 @@ func (backend *AgentBackend) finishIdle(handle *agentBackendHandle, result TurnR
 	handle.phase = managedagent.BackendPhaseIdle
 	text := connectorRouteResultText(result)
 	format := result.ResultFormat
-	if result.ConnectorRoute == ConnectorRoutePlainText ||
-		format != managedagent.ResultFormatMarkdown {
+	// Connector routing and result serialization are independent. A verified
+	// assistant Copy payload remains Markdown even when mention routing fell
+	// back to literal @name text; the diagnostic banner is valid Markdown.
+	if format != managedagent.ResultFormatMarkdown {
 		format = managedagent.ResultFormatPlaintext
 	}
 	handle.result = managedagent.BoundResult(text)

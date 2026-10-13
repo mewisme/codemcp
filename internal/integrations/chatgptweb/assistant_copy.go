@@ -10,10 +10,9 @@ import (
 	"go.mewis.me/codemcp/internal/integrations/browser"
 )
 
-// finalCopyFixture exists for isolated test injection only. Production never
-// assigns Driver.fixtureCopy: original ChatGPT Copy is unsafe to click until
-// native Windows clipboard invariance has been proven in an isolated guest.
-// The fixture is responsible for document-start isolation and interception.
+// finalCopyFixture abstracts the page-local Copy interceptor. Production uses
+// the document-start guard; isolated tests replace it with a synthetic fixture.
+// Its name is retained for compatibility with existing test seams.
 type finalCopyFixture interface {
 	Prepare(context.Context, browser.BrowserTab) error
 	Capture(context.Context, browser.BrowserTab, string) (string, error)
@@ -21,9 +20,10 @@ type finalCopyFixture interface {
 
 const fixtureCopyTimeout = 1200 * time.Millisecond
 
-// captureFixtureFinal never probes or clicks Copy in a production driver.
-// Offline CDP fixtures must independently prove that their document-start
-// guard intercepted all browser clipboard paths before returning Markdown.
+// captureFixtureFinal accepts Markdown only from the latest proven assistant
+// action under a previously installed document-start interception. A guard
+// failure, stale response or invalid payload returns unchanged DOM plaintext.
+// Browser-native clipboard neutrality has not been established on Windows.
 func (driver *Driver) captureFixtureFinal(ctx context.Context, result TurnResult) TurnResult {
 	result.ResultFormat = managedagent.ResultFormatPlaintext
 	if driver == nil || driver.fixtureCopy == nil || result.State != TurnFinal ||
@@ -45,8 +45,8 @@ func (driver *Driver) captureFixtureFinal(ctx context.Context, result TurnResult
 	if err != nil || !validFinalCopyFixture(after, result) || before.LatestAssistantText != after.LatestAssistantText {
 		return result
 	}
-	// The complete original fixture payload is preserved, never rebuilt
-	// from HTML or truncated to masquerade as a valid Markdown capture.
+	// Preserve the original intercepted Copy payload: never reconstruct
+	// from HTML or truncate into a falsely verified Markdown result.
 	result.Text = markdown
 	result.ResultFormat = managedagent.ResultFormatMarkdown
 	return result

@@ -69,9 +69,8 @@ type Driver struct {
 	optionalControls optionalControlDiagnostic
 	livenessObserver func(TurnLiveness)
 	titleObserver    func(string)
-	// Offline fixtures can provide capture after binding a final assistant
-	// turn. No production constructor assigns this field: until isolated
-	// Windows clipboard tests pass, real ChatGPT Copy is never clicked.
+	// Document-start Copy interception belongs only to this managed tab.
+	// Test fixtures may replace it to exercise failure and recovery paths.
 	fixtureCopy finalCopyFixture
 }
 
@@ -196,7 +195,7 @@ func NewDriver(tab browser.BrowserTab, options DriverOptions) (*Driver, error) {
 			return nil, fmt.Errorf("ChatGPT Web %s must be positive", name)
 		}
 	}
-	return &Driver{tab: tab, auth: options.AuthProbe, maxPromptBytes: options.MaxPromptBytes, surfaceTimeout: options.SurfaceTimeout, controlTimeout: options.ControlTimeout, submitTimeout: options.SubmitTimeout, turnTimeout: options.TurnTimeout, completionProofTimeout: options.CompletionProofTimeout, stableFinalFor: options.StableFinalFor, titleStableFor: options.TitleStableFor, pollInterval: options.PollInterval, closeTimeout: options.CloseTimeout, state: TurnPreparing}, nil
+	return &Driver{tab: tab, auth: options.AuthProbe, maxPromptBytes: options.MaxPromptBytes, surfaceTimeout: options.SurfaceTimeout, controlTimeout: options.ControlTimeout, submitTimeout: options.SubmitTimeout, turnTimeout: options.TurnTimeout, completionProofTimeout: options.CompletionProofTimeout, stableFinalFor: options.StableFinalFor, titleStableFor: options.TitleStableFor, pollInterval: options.PollInterval, closeTimeout: options.CloseTimeout, state: TurnPreparing, fixtureCopy: guardedPageCopy{}}, nil
 }
 
 func (driver *Driver) Start(ctx context.Context, request TurnRequest) (TurnResult, error) {
@@ -236,9 +235,8 @@ func (driver *Driver) Start(ctx context.Context, request TurnRequest) (TurnResul
 		primeCancel()
 	}
 	if driver.fixtureCopy != nil {
-		// Test-only fixture installs document-start guards before any provider
-		// script can retain a native clipboard method. If installation fails,
-		// discard capture entirely; normal plaintext turns still proceed.
+		// Interception must be installed before navigation. If the target
+		// refuses the guard, never click Copy; keep the plaintext path.
 		if err := driver.fixtureCopy.Prepare(turnCtx, driver.tab); err != nil {
 			driver.fixtureCopy = nil
 		}
@@ -425,11 +423,9 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 	if err != nil {
 		return TurnResult{}, err
 	}
-	// The canonical final-turn proof runs first. Production does not install
-	// an interceptor or click Copy; only isolated test fixtures may capture.
-	if route != ConnectorRoutePlainText {
-		result = driver.captureFixtureFinal(turnCtx, result)
-	}
+	// Canonical final-turn proof runs before this optional capture. Failed or
+	// unverified interception always returns the existing plaintext result.
+	result = driver.captureFixtureFinal(turnCtx, result)
 	result.Model = strings.TrimSpace(request.Model)
 	result.Connector = connector
 	result.ConnectorRoute = route

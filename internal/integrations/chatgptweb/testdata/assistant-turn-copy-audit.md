@@ -1,6 +1,6 @@
 # Assistant-turn action-bar Copy — security evidence
 
-**Status: Partial. Production Copy clicking remains disabled.**
+**Status: Partial. Production Copy capture has been enabled at the operator's explicit request without Windows guest acceptance.** It installs a best-effort document-start interception before ChatGPT loads and falls back without clicking if the guard is unavailable. **The Windows host clipboard is not proven safe and could be modified by a bypass.** No signed-in production Copy button was clicked during implementation.
 
 The intended source is the **Copy action beneath the final completed assistant response**. There is **no WritingBlock requirement** and no special response-format prompt. All JS under this directory is **offline fixture instrumentation**, not production code and not proof of safety in the Windows user's signed-in browser.
 

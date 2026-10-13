@@ -762,17 +762,23 @@ func TestAgentBackendRetainsTypedCaptureUntilNativeTabRelease(t *testing.T) {
 	}
 }
 
-func TestAgentBackendPlainConnectorRouteNeverClaimsVerifiedMarkdown(t *testing.T) {
+func TestAgentBackendPlainConnectorRouteKeepsIndependentResultFormat(t *testing.T) {
 	result := TurnResult{
-		State: TurnFinal, Text: "plain text", ResultFormat: managedagent.ResultFormatMarkdown,
+		State: TurnFinal, Text: "# Captured Markdown", ResultFormat: managedagent.ResultFormatMarkdown,
 		ConnectorRoute: ConnectorRoutePlainText,
 	}
 	backend := &AgentBackend{}
 	handle := &agentBackendHandle{phase: managedagent.BackendPhaseWorking}
 	backend.finishIdle(handle, result)
-	if handle.resultFormat != managedagent.ResultFormatPlaintext ||
+	if handle.resultFormat != managedagent.ResultFormatMarkdown ||
 		!strings.Contains(handle.result, "Plugin activation was not verified") {
-		t.Fatalf("unverified connector route reported Markdown: result=%q format=%q", handle.result, handle.resultFormat)
+		t.Fatalf("connector fallback discarded captured Markdown: result=%q format=%q", handle.result, handle.resultFormat)
+	}
+	result.ResultFormat = managedagent.ResultFormatPlaintext
+	handle = &agentBackendHandle{phase: managedagent.BackendPhaseWorking}
+	backend.finishIdle(handle, result)
+	if handle.resultFormat != managedagent.ResultFormatPlaintext {
+		t.Fatalf("uncaptured result must remain plaintext: result=%q format=%q", handle.result, handle.resultFormat)
 	}
 }
 

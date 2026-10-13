@@ -79,10 +79,9 @@ type BrowserTab interface {
 	Close(context.Context) error
 }
 
-// DocumentScriptTab is an optional target-scoped CDP capability used by
-// isolated browser fixtures. Register before navigation so page code cannot
-// cache the original functions first. It does not isolate the OS clipboard
-// and must never be treated as permission to click Copy in a host browser.
+// DocumentScriptTab installs a target-scoped document-start CDP script before
+// navigation. The script does not isolate the OS clipboard; callers must
+// provide their own interception and fallback guards.
 type DocumentScriptTab interface {
 	InstallDocumentScript(context.Context, string) error
 }

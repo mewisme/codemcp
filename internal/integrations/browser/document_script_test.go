@@ -5,12 +5,12 @@ import (
 	"testing"
 )
 
-func TestDocumentStartScriptRejectsSharedBootstrapContext(t *testing.T) {
+func TestDocumentStartScriptRejectsEmptyOrNilTargets(t *testing.T) {
 	shared := newChromedpBrowserTab(context.Background(), "shared-target", true)
-	if err := shared.InstallDocumentScript(context.Background(), "window.fixture=true"); err == nil {
-		t.Fatal("shared CDP target accepted a document-start injection")
+	if err := (*chromedpBrowserTab)(nil).InstallDocumentScript(context.Background(), "window.fixture=true"); err == nil {
+		t.Fatal("nil CDP target accepted a document-start injection")
 	}
 	if err := shared.InstallDocumentScript(context.Background(), ""); err == nil {
-		t.Fatal("shared CDP target accepted an empty interception script")
+		t.Fatal("CDP target accepted an empty interception script")
 	}
 }

@@ -288,8 +288,8 @@ func (tab *chromedpBrowserTab) Evaluate(ctx context.Context, expression string, 
 }
 
 func (tab *chromedpBrowserTab) InstallDocumentScript(ctx context.Context, script string) error {
-	if tab == nil || tab.sharedContext || strings.TrimSpace(script) == "" {
-		return errors.New("document-start script requires an exclusive CDP target and source")
+	if tab == nil || strings.TrimSpace(script) == "" {
+		return errors.New("document-start script requires a CDP target and source")
 	}
 	return tab.run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
 		if err := cdppage.Enable().Do(ctx); err != nil {

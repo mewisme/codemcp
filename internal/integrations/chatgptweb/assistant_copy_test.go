@@ -18,8 +18,7 @@ type offlineCopyResult struct {
 	Text   string `json:"text"`
 }
 
-// Only this test package can set Driver.fixtureCopy. Production creation
-// leaves it nil, even when the host browser offers document-start CDP.
+// Tests override the normal page-local interceptor with an isolated fixture.
 type offlineCopyFixture struct {
 	mu           sync.Mutex
 	content      string
@@ -231,7 +230,7 @@ func TestDriverMissingFixtureGuardNeverClicksAndFallsBack(t *testing.T) {
 	}
 }
 
-func TestProductionDriverNeverInstallsGuardOrClicksEvenWhenCopyIsReady(t *testing.T) {
+func TestProductionDriverNeverClicksWhenDocumentGuardIsRejected(t *testing.T) {
 	tab := newDriverFakeTab()
 	driver := testDriver(t, tab)
 	fresh := readySurface()
@@ -246,7 +245,7 @@ func TestProductionDriverNeverInstallsGuardOrClicksEvenWhenCopyIsReady(t *testin
 	}
 	if result.Text != "visible plaintext" || result.ResultFormat != managedagent.ResultFormatPlaintext ||
 		tab.documentScripts != 0 || tab.offlineCopyEvaluations != 0 {
-		t.Fatalf("production attempted a Copy despite missing native Windows safety proof: result=%#v scripts=%d copies=%d",
+		t.Fatalf("production attempted Copy without a verified document guard: result=%#v scripts=%d copies=%d",
 			result, tab.documentScripts, tab.offlineCopyEvaluations)
 	}
 }
