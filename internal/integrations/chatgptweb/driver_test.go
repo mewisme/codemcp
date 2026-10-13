@@ -95,6 +95,11 @@ type driverFakeTab struct {
 	primeFailures            int
 	send                     sendResult
 	sendErr                  error
+	documentScripts          int
+	scriptBeforeNavigation   bool
+	documentScriptErr        error
+	offlineCopyText          string
+	offlineCopyEvaluations   int
 }
 
 func newDriverFakeTab() *driverFakeTab {
@@ -115,6 +120,20 @@ func (tab *driverFakeTab) Navigate(_ context.Context, url string) error {
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
 	tab.navigations = append(tab.navigations, url)
+	tab.scriptBeforeNavigation = tab.documentScripts > 0
+	return nil
+}
+
+func (tab *driverFakeTab) InstallDocumentScript(_ context.Context, source string) error {
+	tab.mu.Lock()
+	defer tab.mu.Unlock()
+	if tab.documentScriptErr != nil {
+		return tab.documentScriptErr
+	}
+	if !strings.Contains(source, "offline-fixture-only") {
+		return errors.New("non-fixture document script")
+	}
+	tab.documentScripts++
 	return nil
 }
 
@@ -122,6 +141,19 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
 	switch {
+	case strings.Contains(expression, "/*codemcp:assistant-copy-fixture*/"):
+		// This branch is test-only. Production always leaves fixtureCopy nil.
+		if tab.documentScripts != 1 || !strings.Contains(expression, "__codemcpOfflineTurnCopyFixture") ||
+			!strings.Contains(expression, "buttons[0].click()") {
+			return errors.New("offline fixture Copy invoked without document-start guard or scoped JS")
+		}
+		value, ok := result.(*offlineCopyResult)
+		if !ok {
+			return errors.New("offline fixture Copy result type mismatch")
+		}
+		tab.offlineCopyEvaluations++
+		*value = offlineCopyResult{Status: "captured_fixture_only", Format: "markdown", Text: tab.offlineCopyText}
+		return nil
 	case strings.Contains(expression, "/*codemcp:onboarding*/"):
 		tab.onboardingCalls++
 		if tab.onboardingErr != nil {

@@ -69,6 +69,10 @@ type Driver struct {
 	optionalControls optionalControlDiagnostic
 	livenessObserver func(TurnLiveness)
 	titleObserver    func(string)
+	// Offline fixtures can provide capture after binding a final assistant
+	// turn. No production constructor assigns this field: until isolated
+	// Windows clipboard tests pass, real ChatGPT Copy is never clicked.
+	fixtureCopy finalCopyFixture
 }
 
 // Title observations are made only after the initial prompt was accepted.
@@ -230,6 +234,14 @@ func (driver *Driver) Start(ctx context.Context, request TurnRequest) (TurnResul
 		// an unavailable keyboard must not prevent the explicit plain-text route.
 		_ = primeBrowserKeyboard(primeCtx, driver.tab)
 		primeCancel()
+	}
+	if driver.fixtureCopy != nil {
+		// Test-only fixture installs document-start guards before any provider
+		// script can retain a native clipboard method. If installation fails,
+		// discard capture entirely; normal plaintext turns still proceed.
+		if err := driver.fixtureCopy.Prepare(turnCtx, driver.tab); err != nil {
+			driver.fixtureCopy = nil
+		}
 	}
 	if err := driver.tab.Navigate(turnCtx, TemporaryChatURL); err != nil {
 		return TurnResult{}, driverError(ErrorUIContract, "open Temporary Chat", "could not open the exact Temporary Chat surface", err)
@@ -413,6 +425,11 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 	if err != nil {
 		return TurnResult{}, err
 	}
+	// The canonical final-turn proof runs first. Production does not install
+	// an interceptor or click Copy; only isolated test fixtures may capture.
+	if route != ConnectorRoutePlainText {
+		result = driver.captureFixtureFinal(turnCtx, result)
+	}
 	result.Model = strings.TrimSpace(request.Model)
 	result.Connector = connector
 	result.ConnectorRoute = route
@@ -484,6 +501,7 @@ func (driver *Driver) waitFinal(ctx context.Context, baseline domSnapshot, title
 	ticker := time.NewTicker(driver.pollInterval)
 	defer ticker.Stop()
 	stableText := ""
+	stableKey := ""
 	var stableSince time.Time
 	var unprovenSince time.Time
 	var emptySince time.Time
@@ -537,16 +555,21 @@ func (driver *Driver) waitFinal(ctx context.Context, baseline domSnapshot, title
 			}
 			if candidate && snapshot.CompletionActionVisible {
 				unprovenSince = time.Time{}
-				if text != stableText {
+				if text != stableText || snapshot.LatestAssistantTurnKey != stableKey {
 					stableText = text
+					stableKey = snapshot.LatestAssistantTurnKey
 					stableSince = time.Now()
 				} else if !stableSince.IsZero() && time.Since(stableSince) >= driver.stableFinalFor {
 					driver.setState(TurnFinal)
-					return TurnResult{State: TurnFinal, Text: text, ToolObserved: toolObserved}, nil
+					return TurnResult{
+						State: TurnFinal, Text: text, ToolObserved: toolObserved,
+						finalTurnKey: stableKey, finalTurnCount: snapshot.AssistantTurns,
+					}, nil
 				}
 				continue
 			}
 			stableText = ""
+			stableKey = ""
 			stableSince = time.Time{}
 			if candidate && !snapshot.CompletionActionVisible {
 				if unprovenSince.IsZero() {

@@ -61,13 +61,14 @@ type agentBackendHandle struct {
 	runtime     AgentBackendRuntime
 	driver      AgentTurnDriver
 
-	phase    managedagent.BackendPhase
-	result   string
-	failure  string
-	running  bool
-	acquired bool
-	released bool
-	closed   bool
+	phase        managedagent.BackendPhase
+	result       string
+	resultFormat managedagent.ResultFormat
+	failure      string
+	running      bool
+	acquired     bool
+	released     bool
+	closed       bool
 }
 
 func NewAgentBackend(options AgentBackendOptions) (*AgentBackend, error) {
@@ -228,7 +229,7 @@ func (backend *AgentBackend) Snapshot(_ context.Context, raw managedagent.Handle
 	handle.mu.Lock()
 	defer handle.mu.Unlock()
 	return managedagent.NormalizeBackendSnapshot(managedagent.BackendSnapshot{
-		Phase: handle.phase, Result: handle.result, Error: handle.failure,
+		Phase: handle.phase, Result: handle.result, ResultFormat: handle.resultFormat, Error: handle.failure,
 	})
 }
 
@@ -363,11 +364,15 @@ func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request mana
 		backend.finishFailure(handle, err)
 		return
 	}
+	if result.State != TurnFinal {
+		backend.finishFailure(handle, errors.New("ChatGPT Web initial turn returned without final completion proof"))
+		return
+	}
 	if err := handle.runtime.Touch(handle.resourceKey); err != nil {
 		backend.finishFailure(handle, fmt.Errorf("touch ChatGPT Web tab lease: %w", err))
 		return
 	}
-	backend.finishIdle(handle, connectorRouteResultText(result))
+	backend.finishIdle(handle, result)
 }
 
 func (backend *AgentBackend) runFollowUp(handle *agentBackendHandle, driver AgentTurnDriver, message string) {
@@ -376,11 +381,15 @@ func (backend *AgentBackend) runFollowUp(handle *agentBackendHandle, driver Agen
 		backend.finishFailure(handle, err)
 		return
 	}
+	if result.State != TurnFinal {
+		backend.finishFailure(handle, errors.New("ChatGPT Web follow-up returned without final completion proof"))
+		return
+	}
 	if err := handle.runtime.Touch(handle.resourceKey); err != nil {
 		backend.finishFailure(handle, fmt.Errorf("touch ChatGPT Web tab lease: %w", err))
 		return
 	}
-	backend.finishIdle(handle, connectorRouteResultText(result))
+	backend.finishIdle(handle, result)
 }
 
 func connectorRouteResultText(result TurnResult) string {
@@ -390,7 +399,7 @@ func connectorRouteResultText(result TurnResult) string {
 	return result.Text
 }
 
-func (backend *AgentBackend) finishIdle(handle *agentBackendHandle, result string) {
+func (backend *AgentBackend) finishIdle(handle *agentBackendHandle, result TurnResult) {
 	handle.mu.Lock()
 	defer handle.mu.Unlock()
 	if handle.closed || handle.phase == managedagent.BackendPhaseFailed {
@@ -398,7 +407,18 @@ func (backend *AgentBackend) finishIdle(handle *agentBackendHandle, result strin
 	}
 	handle.running = false
 	handle.phase = managedagent.BackendPhaseIdle
-	handle.result = managedagent.BoundResult(result)
+	text := connectorRouteResultText(result)
+	format := result.ResultFormat
+	if result.ConnectorRoute == ConnectorRoutePlainText ||
+		format != managedagent.ResultFormatMarkdown {
+		format = managedagent.ResultFormatPlaintext
+	}
+	handle.result = managedagent.BoundResult(text)
+	handle.resultFormat = managedagent.BoundResultFormat(text, format)
+	// An oversized fixture result must not claim to be complete Markdown.
+	if format == managedagent.ResultFormatMarkdown && handle.resultFormat == "" {
+		handle.resultFormat = managedagent.ResultFormatPlaintext
+	}
 	handle.failure = ""
 }
 

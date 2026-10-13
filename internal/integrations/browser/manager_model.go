@@ -79,6 +79,14 @@ type BrowserTab interface {
 	Close(context.Context) error
 }
 
+// DocumentScriptTab is an optional target-scoped CDP capability used by
+// isolated browser fixtures. Register before navigation so page code cannot
+// cache the original functions first. It does not isolate the OS clipboard
+// and must never be treated as permission to click Copy in a host browser.
+type DocumentScriptTab interface {
+	InstallDocumentScript(context.Context, string) error
+}
+
 // KeyboardInputTab is an optional native input capability. Unlike JavaScript
 // KeyboardEvent/InputEvent dispatch, these operations are delivered through
 // the browser's input pipeline and can activate editor keyboard handlers.

@@ -17,6 +17,7 @@ import (
 	"github.com/chromedp/cdproto/cdp"
 	cdpinput "github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/inspector"
+	cdppage "github.com/chromedp/cdproto/page"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
@@ -285,6 +286,21 @@ func (tab *chromedpBrowserTab) Evaluate(ctx context.Context, expression string, 
 		return params.WithAwaitPromise(true)
 	}))
 }
+
+func (tab *chromedpBrowserTab) InstallDocumentScript(ctx context.Context, script string) error {
+	if tab == nil || tab.sharedContext || strings.TrimSpace(script) == "" {
+		return errors.New("document-start script requires an exclusive CDP target and source")
+	}
+	return tab.run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		if err := cdppage.Enable().Do(ctx); err != nil {
+			return err
+		}
+		_, err := cdppage.AddScriptToEvaluateOnNewDocument(script).Do(ctx)
+		return err
+	}))
+}
+
+var _ DocumentScriptTab = (*chromedpBrowserTab)(nil)
 
 func (tab *chromedpBrowserTab) PressKey(ctx context.Context, key string) error {
 	if key == "" {

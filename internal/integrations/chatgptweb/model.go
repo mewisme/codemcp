@@ -1,6 +1,10 @@
 package chatgptweb
 
-import "time"
+import (
+	"time"
+
+	managedagent "go.mewis.me/codemcp/internal/agent"
+)
 
 const (
 	TemporaryChatURL      = "https://chatgpt.com/?temporary-chat=true"
@@ -71,9 +75,14 @@ type TurnRequest struct {
 type TurnResult struct {
 	State        TurnState
 	Text         string
-	ToolObserved bool
-	Model        string
-	Connector    string
+	ResultFormat managedagent.ResultFormat
+	// The key is only final-turn identity proof; it is never exposed in
+	// user-facing result JSON or diagnostic logs.
+	finalTurnKey   string
+	finalTurnCount int
+	ToolObserved   bool
+	Model          string
+	Connector      string
 	// ConnectorRoute reports whether the plugin mention was proven or only
 	// included as literal text in the submitted user prompt.
 	ConnectorRoute ConnectorRoute

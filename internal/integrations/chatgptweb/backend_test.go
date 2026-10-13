@@ -718,6 +718,77 @@ func TestAgentBackendIdleFollowUpReusesTabAndCapacity(t *testing.T) {
 	}
 }
 
+func TestAgentBackendRetainsTypedCaptureUntilNativeTabRelease(t *testing.T) {
+	manager := newBackendTestManager(t, 2)
+	runtime := newBackendTestRuntime()
+	const markdown = "# Source Markdown\n\n**verified**"
+	driver := &backendTestDriver{
+		startResult:    TurnResult{State: TurnFinal, Text: markdown, ResultFormat: managedagent.ResultFormatMarkdown},
+		followUpResult: TurnResult{State: TurnFinal, Text: "fallback answer", ResultFormat: managedagent.ResultFormatPlaintext},
+	}
+	registerBackendTestAdapter(t, manager, runtime, 2, func(browser.BrowserTab) (AgentTurnDriver, error) { return driver, nil })
+	owner := managedagent.OperatorController()
+	spawned, err := manager.Spawn(t.Context(), owner, managedagent.ManagedSpawnRequest{
+		Input: managedagent.SpawnInput{WorkspaceID: "ws_test", Prompt: "original task", Backend: AgentBackendID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := waitBackendTestState(t, manager, owner, spawned.ID, managedagent.StateIdle)
+	if first.Result != markdown || first.ResultFormat != managedagent.ResultFormatMarkdown {
+		t.Fatalf("capture not persisted in backend snapshot: %#v", first)
+	}
+	acquired, released := runtime.counts()
+	if acquired != 1 || released != 0 {
+		t.Fatalf("native tab released before user follow-up: acquired=%d released=%d", acquired, released)
+	}
+	if _, err := manager.Send(t.Context(), owner, spawned.ID, managedagent.Message{Content: "follow up"}); err != nil {
+		t.Fatal(err)
+	}
+	second := waitBackendTestState(t, manager, owner, spawned.ID, managedagent.StateIdle)
+	if second.Result != "fallback answer" || second.ResultFormat != managedagent.ResultFormatPlaintext || second.Turn != 2 {
+		t.Fatalf("follow-up did not replace the typed result: %#v", second)
+	}
+	if _, err := manager.Cancel(t.Context(), owner, spawned.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, released = runtime.counts()
+	if released != 1 {
+		t.Fatalf("native tab was not released once: %d", released)
+	}
+	final, err := manager.Get(t.Context(), owner, spawned.ID)
+	if err != nil || final.Result != second.Result || final.ResultFormat != second.ResultFormat {
+		t.Fatalf("typed result not retained after native tab release: %#v err=%v", final, err)
+	}
+}
+
+func TestAgentBackendPlainConnectorRouteNeverClaimsVerifiedMarkdown(t *testing.T) {
+	result := TurnResult{
+		State: TurnFinal, Text: "plain text", ResultFormat: managedagent.ResultFormatMarkdown,
+		ConnectorRoute: ConnectorRoutePlainText,
+	}
+	backend := &AgentBackend{}
+	handle := &agentBackendHandle{phase: managedagent.BackendPhaseWorking}
+	backend.finishIdle(handle, result)
+	if handle.resultFormat != managedagent.ResultFormatPlaintext ||
+		!strings.Contains(handle.result, "Plugin activation was not verified") {
+		t.Fatalf("unverified connector route reported Markdown: result=%q format=%q", handle.result, handle.resultFormat)
+	}
+}
+
+func TestManagedChildBootstrapDoesNotMandateWritingBlock(t *testing.T) {
+	bootstrap := buildAgentBootstrap(managedagent.BackendSpawnRequest{
+		AgentID: "agent_0123456789abcdef", WorkspaceID: "ws_test",
+		AttemptGeneration: 2, Continuation: "last attempt was interrupted",
+	}, "fixture-claim-token")
+	if strings.Contains(strings.ToLower(bootstrap), "writingblock") ||
+		!strings.Contains(bootstrap, "agent_claim") ||
+		!strings.Contains(bootstrap, "project_context") ||
+		!strings.Contains(bootstrap, "agent_complete") {
+		t.Fatal("managed child bootstrap replaced canonical claim/context/completion instructions")
+	}
+}
+
 func TestAgentBackendReadinessFailsClosed(t *testing.T) {
 	manager := newBackendTestManager(t, 5)
 	backend, err := NewAgentBackend(AgentBackendOptions{
@@ -835,7 +906,8 @@ func TestAgentBackendBrowserLeaseFailureBecomesStickyManagedFailure(t *testing.T
 		return &backendTestDriver{
 			startCalled: startCalled,
 			startGate:   startGate,
-			startResult: TurnResult{State: TurnFinal, Text: "late final must not revive crash"},
+			startResult: TurnResult{State: TurnFinal, Text: "# late final must not revive crash",
+				ResultFormat: managedagent.ResultFormatMarkdown},
 		}, nil
 	})
 	owner, _ := managedagent.NewMCPController("owner-browser-crash")
@@ -858,7 +930,8 @@ func TestAgentBackendBrowserLeaseFailureBecomesStickyManagedFailure(t *testing.T
 	close(startGate)
 	time.Sleep(10 * time.Millisecond)
 	again, err := manager.Get(context.Background(), owner, spawned.ID)
-	if err != nil || again.State != managedagent.StateFailed {
+	if err != nil || again.State != managedagent.StateFailed ||
+		again.ResultFormat == managedagent.ResultFormatMarkdown {
 		t.Fatalf("late final revived failed browser agent: %#v err=%v", again, err)
 	}
 	acquired, released := runtime.counts()
