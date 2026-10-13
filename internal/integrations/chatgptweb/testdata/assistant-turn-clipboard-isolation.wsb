@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Windows Sandbox guest-only clipboard verification.
+  Launch manually AFTER an administrator enables Windows Sandbox.
+  No networking, clipboard redirection or host folder mappings.
+  This file does not run tests and does not prove isolation on its own.
+-->
+<Configuration>
+  <VGpu>Disable</VGpu>
+  <Networking>Disable</Networking>
+  <ClipboardRedirection>Disable</ClipboardRedirection>
+  <AudioInput>Disable</AudioInput>
+  <VideoInput>Disable</VideoInput>
+  <PrinterRedirection>Disable</PrinterRedirection>
+  <MemoryInMB>4096</MemoryInMB>
+</Configuration>
