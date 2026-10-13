@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -8,13 +9,49 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	managedagent "go.mewis.me/codemcp/internal/agent"
 	"go.mewis.me/codemcp/internal/application"
+	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/instructioncontext"
 	"go.mewis.me/codemcp/internal/tools"
 )
+
+func TestManagedAgentPresentationConvertsOnlyTypedMarkdown(t *testing.T) {
+	const source = "# Heading\n\n**bold** and [link](https://example.com)\n\n- [x] done"
+	for _, test := range []struct {
+		name   string
+		format managedagent.ResultFormat
+		want   string
+		absent string
+	}{
+		{"markdown", managedagent.ResultFormatMarkdown, "bold and link", "**bold**"},
+		{"legacy_plaintext", "", "**bold**", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var output bytes.Buffer
+			snapshot := managedagent.Snapshot{
+				ID: "agent_0123456789abcdef", WorkspaceID: "ws_test",
+				State: managedagent.StateCompleted, UpdatedAt: time.Now(),
+				Result: source, ResultFormat: test.format,
+			}
+			renderManagedAgentSnapshot(presentation.New(&output, presentation.ModePlain, presentation.Capabilities{Width: 120}), snapshot, "Managed agent")
+			if !strings.Contains(output.String(), test.want) ||
+				(test.absent != "" && strings.Contains(output.String(), test.absent)) {
+				t.Fatalf("format %q presentation=%q", test.format, output.String())
+			}
+			bytes, err := json.Marshal(snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(bytes), "**bold**") {
+				t.Fatalf("canonical result rewritten by presentation: %s", bytes)
+			}
+		})
+	}
+}
 
 type cliManagedAgentHandle struct {
 	mu    sync.Mutex

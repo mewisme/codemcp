@@ -112,6 +112,28 @@ type SpawnInput struct {
 	Model       string    `json:"model,omitempty"`
 }
 
+// ResultFormat identifies the canonical agent result representation.
+// An omitted value retains the legacy plaintext interpretation.
+type ResultFormat string
+
+const (
+	ResultFormatPlaintext ResultFormat = "plaintext"
+	ResultFormatMarkdown  ResultFormat = "markdown"
+)
+
+func (format ResultFormat) Valid() bool {
+	return format == "" || format == ResultFormatPlaintext || format == ResultFormatMarkdown
+}
+
+// BoundResultFormat prevents truncated or malformed Markdown from being
+// advertised as a complete source-format result.
+func BoundResultFormat(result string, format ResultFormat) ResultFormat {
+	if !format.Valid() || result == "" || len(result) > MaxResultBytes || !utf8.ValidString(result) {
+		return ""
+	}
+	return format
+}
+
 func NormalizeSpawnInput(input SpawnInput) (SpawnInput, error) {
 	input.WorkspaceID = strings.TrimSpace(input.WorkspaceID)
 	if err := workspacestate.ValidateIdentityID(input.WorkspaceID); err != nil {
@@ -158,6 +180,7 @@ type Record struct {
 	RecoveryState      RecoveryState `json:"-"`
 	RecoveryReason     string        `json:"-"`
 	Result             string        `json:"result,omitempty"`
+	ResultFormat       ResultFormat  `json:"result_format,omitempty"`
 	Error              string        `json:"error,omitempty"`
 	Owner              Controller    `json:"-"`
 }
@@ -186,6 +209,7 @@ type Snapshot struct {
 	RecoveryState      RecoveryState `json:"recovery_state,omitempty"`
 	RecoveryReason     string        `json:"recovery_reason,omitempty"`
 	Result             string        `json:"result,omitempty"`
+	ResultFormat       ResultFormat  `json:"result_format,omitempty"`
 	Error              string        `json:"error,omitempty"`
 }
 
@@ -198,7 +222,8 @@ func (record Record) Snapshot() Snapshot {
 		AttemptGeneration: record.AttemptGeneration, InflightToolCalls: record.InflightToolCalls,
 		ProviderActive: record.ProviderActive,
 		RecoveryState:  record.RecoveryState, RecoveryReason: BoundErrorText(record.RecoveryReason),
-		Result: BoundResult(record.Result), Error: BoundErrorText(record.Error),
+		Result: BoundResult(record.Result), ResultFormat: BoundResultFormat(record.Result, record.ResultFormat),
+		Error: BoundErrorText(record.Error),
 	}
 	if !record.AttemptStartedAt.IsZero() {
 		started := record.AttemptStartedAt.UTC()

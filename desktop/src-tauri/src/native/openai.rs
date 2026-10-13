@@ -322,7 +322,7 @@ mod tests {
 
     #[test]
     fn sanitize_drops_agent_result() {
-        let agent = serde_json::json!({"id":"a", "result":"secret", "title":"Agent conversation", "state":"running"});
+        let agent = serde_json::json!({"id":"a", "result":"secret", "result_format":"markdown", "title":"Agent conversation", "state":"running"});
         assert_eq!(
             sanitize_agent(&agent),
             serde_json::json!({"id":"a", "title":"Agent conversation", "state":"running"})

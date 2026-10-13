@@ -668,14 +668,15 @@ func (manager *Manager) applyBackendSnapshot(id ID, expected *entry, generation 
 				manager.mu.Unlock()
 				return errors.New("completion-pending agent has no pending terminal status")
 			}
-			if err := manager.markTerminalLocked(item, item.pendingTerminal, snapshot.Result, snapshot.Error, now); err != nil {
+			if err := manager.markTerminalResultLocked(item, item.pendingTerminal, snapshot.Result, snapshot.ResultFormat, snapshot.Error, now); err != nil {
 				manager.mu.Unlock()
 				return err
 			}
 			closeHandle = true
 		} else {
-			changed := item.record.Result != snapshot.Result || item.record.Error != snapshot.Error
+			changed := item.record.Result != snapshot.Result || item.record.ResultFormat != snapshot.ResultFormat || item.record.Error != snapshot.Error
 			item.record.Result = BoundResult(snapshot.Result)
+			item.record.ResultFormat = BoundResultFormat(snapshot.Result, snapshot.ResultFormat)
 			item.record.Error = BoundErrorText(snapshot.Error)
 			if item.record.State == StateWorking {
 				if err := item.transitionLocked(StateIdle, now); err != nil {
@@ -687,7 +688,7 @@ func (manager *Manager) applyBackendSnapshot(id ID, expected *entry, generation 
 			}
 		}
 	case BackendPhaseFailed:
-		if err := manager.markTerminalLocked(item, StateFailed, snapshot.Result, snapshot.Error, now); err != nil {
+		if err := manager.markTerminalResultLocked(item, StateFailed, snapshot.Result, snapshot.ResultFormat, snapshot.Error, now); err != nil {
 			manager.mu.Unlock()
 			return err
 		}

@@ -238,7 +238,11 @@ func renderManagedAgentSnapshot(presenter *presentation.Presenter, snapshot mana
 	presenter.NestedFields(fields...)
 	if strings.TrimSpace(snapshot.Result) != "" {
 		presenter.Section("Result")
-		presenter.List(snapshot.Result)
+		result := snapshot.Result
+		if snapshot.ResultFormat == managedagent.ResultFormatMarkdown {
+			result = managedagent.MarkdownToPlaintext(result)
+		}
+		presenter.List(result)
 	}
 	if strings.TrimSpace(snapshot.Error) != "" {
 		presenter.Section("Error")

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Managed-agent results now support an optional `result_format` (`markdown` or `plaintext`) alongside the existing bounded `result` string. Legacy results remain plaintext by default; Go preserves the format through idle, follow-up, completion, and terminal snapshots, while human-readable CLI output converts typed Markdown to text using a GFM-aware parser. JSON output retains the original result and format for future Desktop inspection.
+
 - Added an approval-guarded `archive_plan` MCP tool to discontinue an unfinished implementation plan without marking its phases complete. The plan is preserved under the worktree-specific `.cm/plans/archive/` directory, removed from active project instructions, and protected against stale content identities, unsafe paths, and conflicting reuse of the archived name. Dry-run previews require no approval.
 
 - Desktop Command Center replaces the simple `Ctrl/Cmd+K` page picker with searchable pages, actions, native runtime targets, and appearance settings. Category prefixes (`>`, `/`, `@`, `#`), pinned commands, recent history, keyboard navigation, and a command details pane make the controls available without leaving the current page.

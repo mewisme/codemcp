@@ -91,6 +91,14 @@ func (manager *Manager) backendActiveCountLocked(id BackendID) int {
 }
 
 func (manager *Manager) markTerminalLocked(item *entry, state State, result, errorText string, now time.Time) error {
+	format := ResultFormat("")
+	if BoundResult(result) == item.record.Result {
+		format = item.record.ResultFormat
+	}
+	return manager.markTerminalResultLocked(item, state, result, format, errorText, now)
+}
+
+func (manager *Manager) markTerminalResultLocked(item *entry, state State, result string, format ResultFormat, errorText string, now time.Time) error {
 	wasTerminal := item.record.State.Terminal()
 	if !wasTerminal {
 		if err := ValidateTransition(item.record.State, state); err != nil {
@@ -100,6 +108,7 @@ func (manager *Manager) markTerminalLocked(item *entry, state State, result, err
 		return ValidateTransition(item.record.State, state)
 	}
 	item.record.Result = BoundResult(result)
+	item.record.ResultFormat = BoundResultFormat(result, format)
 	item.record.Error = BoundErrorText(errorText)
 	if !wasTerminal {
 		item.record.State = state

@@ -81,15 +81,20 @@ func (phase BackendPhase) Valid() bool {
 }
 
 type BackendSnapshot struct {
-	Phase  BackendPhase `json:"phase"`
-	Result string       `json:"result,omitempty"`
-	Error  string       `json:"error,omitempty"`
+	Phase        BackendPhase `json:"phase"`
+	Result       string       `json:"result,omitempty"`
+	ResultFormat ResultFormat `json:"result_format,omitempty"`
+	Error        string       `json:"error,omitempty"`
 }
 
 func NormalizeBackendSnapshot(snapshot BackendSnapshot) (BackendSnapshot, error) {
 	if !snapshot.Phase.Valid() {
 		return BackendSnapshot{}, fmt.Errorf("invalid backend phase %q", snapshot.Phase)
 	}
+	if !snapshot.ResultFormat.Valid() {
+		return BackendSnapshot{}, fmt.Errorf("invalid backend result_format %q", snapshot.ResultFormat)
+	}
+	snapshot.ResultFormat = BoundResultFormat(snapshot.Result, snapshot.ResultFormat)
 	snapshot.Result = BoundResult(snapshot.Result)
 	snapshot.Error = BoundErrorText(snapshot.Error)
 	if snapshot.Phase == BackendPhaseFailed && snapshot.Error == "" {
