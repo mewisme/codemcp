@@ -622,7 +622,7 @@ func TestAgentBackendClaimCompletionFinalAndRelease(t *testing.T) {
 	if request.Prompt != "inspect the delegated issue" || request.WorkspaceID != "ws_test" || request.Model != "GPT-5.6 Sol" || request.ConnectorName != "CodeMCP" || !request.RequireConnector {
 		t.Fatalf("driver request=%#v", request)
 	}
-	for _, required := range []string{string(spawned.ID), "Workspace ID: ws_test", "agent_claim", "project_context", "memory enabled", "no parent transcript", "agent_complete"} {
+	for _, required := range []string{string(spawned.ID), "Workspace ID: ws_test", "agent_claim", "project_context", "memory enabled", "no parent transcript", "agent_complete", "result_markdown", "canonical result", "final CodeMCP tool call"} {
 		if !strings.Contains(request.Bootstrap, required) {
 			t.Fatalf("bootstrap missing %q: %q", required, request.Bootstrap)
 		}

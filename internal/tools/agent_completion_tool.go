@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	managedagent "go.mewis.me/codemcp/internal/agent"
 	agentcompletion "go.mewis.me/codemcp/internal/history/completion"
@@ -27,8 +28,8 @@ func RegisterAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 	registry.MustRegister(AgentCompleteToolName, Schema{
 		Name:         AgentCompleteToolName,
 		Title:        "Complete Agent Work",
-		Description:  "Signal that Agent work for one workspace reached a terminal state. Call this only after verification and, when available in the current tool profile, make it the final CodeMCP tool call immediately before the final user response. For an active persisted-plan implementation binding, completed is accepted only after create_plan mode=update has persisted the bound phase checklist and matching embedded ordered phase; otherwise completed is rejected. Use partial, blocked, or cancelled when work remains incomplete; those outcomes release the ephemeral plan binding without marking progress. This records completion state but does not close the MCP transport or model process.",
-		InputSchema:  json.RawMessage(`{"type":"object","properties":{"workspace_id":{"type":"string","minLength":1},"status":{"type":"string","enum":["completed","partial","blocked","cancelled"]},"title":{"type":"string","minLength":1,"maxLength":120},"summary":{"type":"string","maxLength":2000}},"required":["workspace_id","status","title"],"additionalProperties":false}`),
+		Description:  "Signal that Agent work for one workspace reached a terminal state. Call this only after verification and, when available in the current tool profile, make it the final CodeMCP tool call immediately before the final user response. Claimed managed child agents should supply result_markdown with their complete intended final answer as verbatim Markdown; it is the canonical result, preferred over ChatGPT Copy and DOM plaintext, with no application-level size limit. The final assistant message may briefly confirm completion instead of repeating the entire result. This field is only accepted from a trusted claimed managed child. Keep summary short: it is metadata, not the Markdown result. For an active persisted-plan implementation binding, completed is accepted only after create_plan mode=update has persisted the bound phase checklist and matching embedded ordered phase; otherwise completed is rejected. Use partial, blocked, or cancelled when work remains incomplete; those outcomes release the ephemeral plan binding without marking progress. This records completion state but does not close the MCP transport or model process.",
+		InputSchema:  json.RawMessage(`{"type":"object","properties":{"workspace_id":{"type":"string","minLength":1},"status":{"type":"string","enum":["completed","partial","blocked","cancelled"]},"title":{"type":"string","minLength":1,"maxLength":120},"summary":{"type":"string","maxLength":2000},"result_markdown":{"type":"string","description":"Full intended final Markdown for a claimed managed child. Preserved verbatim, without an application-level size cap."}},"required":["workspace_id","status","title"],"additionalProperties":false}`),
 		OutputSchema: json.RawMessage(`{"type":"object","properties":{"record":{"type":"object","properties":{"id":{"type":"string"},"sequence":{"type":"integer","minimum":1},"agent_id":{"type":"string","pattern":"^[0-9a-f]{16}$"},"workspace_id":{"type":"string"},"status":{"type":"string","enum":["completed","partial","blocked","cancelled"]},"title":{"type":"string"},"summary":{"type":"string"},"source":{"type":"string"},"supersedes_id":{"type":"string"},"created_at":{"type":"string","format":"date-time"}},"required":["id","sequence","agent_id","workspace_id","status","title","created_at"],"additionalProperties":false},"created":{"type":"boolean"}},"required":["record","created"],"additionalProperties":false}`),
 		Annotations:  annotations,
 		Capability:   toolCapability(CapabilityDomainAgents),
@@ -38,7 +39,7 @@ func RegisterAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 		}
 		for key := range args {
 			switch key {
-			case "workspace_id", "status", "title", "summary":
+			case "workspace_id", "status", "title", "summary", "result_markdown":
 			default:
 				return Result{}, errors.New("unsupported agent completion argument")
 			}
@@ -58,6 +59,14 @@ func RegisterAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 		summary, err := optionalString(args, "summary")
 		if err != nil {
 			return Result{}, err
+		}
+		resultMarkdown, err := optionalString(args, "result_markdown")
+		if err != nil {
+			return Result{}, err
+		}
+		_, markdownSupplied := args["result_markdown"]
+		if markdownSupplied && strings.TrimSpace(resultMarkdown) == "" {
+			return Result{}, errors.New("result_markdown must contain nonempty Markdown")
 		}
 		correlation := AgentCompletionCorrelationFromContext(ctx)
 		if correlation.AgentID == "" || correlation.Source == "" {
@@ -84,8 +93,11 @@ func RegisterAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 			if stateErr != nil {
 				return Result{}, stateErr
 			}
-			event := managedagent.CompletionEvent{AgentID: managedBinding.AgentID, WorkspaceID: workspaceID, Status: terminal, AttemptGeneration: managedBinding.AttemptGeneration}
+			event := managedagent.CompletionEvent{AgentID: managedBinding.AgentID, WorkspaceID: workspaceID, Status: terminal, AttemptGeneration: managedBinding.AttemptGeneration, ResultMarkdown: resultMarkdown}
 			managedEvent = &event
+		}
+		if markdownSupplied && managedEvent == nil {
+			return Result{}, errors.New("result_markdown requires a trusted claimed managed agent")
 		}
 		sessionKey := planExecutionSessionKey(ctx)
 		var planWorktrees *plandoc.WorktreeManager

@@ -32,12 +32,13 @@ func TestMarkdownToPlaintextGFM(t *testing.T) {
 	}
 }
 
-func TestMarkdownToPlaintextBoundedUnicodeAndLegacyEmpty(t *testing.T) {
+func TestMarkdownToPlaintextUnboundedUnicodeAndLegacyEmpty(t *testing.T) {
 	if got := MarkdownToPlaintext(""); got != "" {
 		t.Fatalf("empty Markdown became %q", got)
 	}
-	got := MarkdownToPlaintext(strings.Repeat("界", MaxResultBytes))
-	if !utf8.ValidString(got) || len(got) > MaxResultBytes {
-		t.Fatalf("conversion is not bounded UTF-8: %d bytes", len(got))
+	input := strings.Repeat("界", MaxResultBytes)
+	got := MarkdownToPlaintext(input)
+	if !utf8.ValidString(got) || got != input {
+		t.Fatalf("conversion lost UTF-8 Markdown content: %d bytes, want %d", len(got), len(input))
 	}
 }

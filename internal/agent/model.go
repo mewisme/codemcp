@@ -181,8 +181,11 @@ type Record struct {
 	RecoveryReason     string        `json:"-"`
 	Result             string        `json:"result,omitempty"`
 	ResultFormat       ResultFormat  `json:"result_format,omitempty"`
-	Error              string        `json:"error,omitempty"`
-	Owner              Controller    `json:"-"`
+	// ResultFromCompletion identifies trusted, unbounded result_markdown from
+	// agent_complete. Browser/other backend results remain size bounded.
+	ResultFromCompletion bool       `json:"-"`
+	Error                string     `json:"error,omitempty"`
+	Owner                Controller `json:"-"`
 }
 
 type Snapshot struct {
@@ -214,6 +217,13 @@ type Snapshot struct {
 }
 
 func (record Record) Snapshot() Snapshot {
+	result := BoundResult(record.Result)
+	format := BoundResultFormat(record.Result, record.ResultFormat)
+	if record.ResultFromCompletion {
+		// A claimed agent_complete payload is canonical, verbatim Markdown.
+		// No application-level byte limit applies to this source.
+		result, format = record.Result, ResultFormatMarkdown
+	}
 	snapshot := Snapshot{
 		ID: record.ID, Backend: record.Backend, WorkspaceID: record.WorkspaceID,
 		ParentID: record.ParentID, Depth: record.Depth, Model: record.Model, Title: record.Title,
@@ -222,7 +232,7 @@ func (record Record) Snapshot() Snapshot {
 		AttemptGeneration: record.AttemptGeneration, InflightToolCalls: record.InflightToolCalls,
 		ProviderActive: record.ProviderActive,
 		RecoveryState:  record.RecoveryState, RecoveryReason: BoundErrorText(record.RecoveryReason),
-		Result: BoundResult(record.Result), ResultFormat: BoundResultFormat(record.Result, record.ResultFormat),
+		Result: result, ResultFormat: format,
 		Error: BoundErrorText(record.Error),
 	}
 	if !record.AttemptStartedAt.IsZero() {

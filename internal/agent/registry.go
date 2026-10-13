@@ -107,8 +107,12 @@ func (manager *Manager) markTerminalResultLocked(item *entry, state State, resul
 	} else if item.record.State != state {
 		return ValidateTransition(item.record.State, state)
 	}
-	item.record.Result = BoundResult(result)
-	item.record.ResultFormat = BoundResultFormat(result, format)
+	// A trusted agent_complete Markdown result has precedence over browser
+	// Copy and DOM snapshots, including during terminal release/failure.
+	if !item.record.ResultFromCompletion {
+		item.record.Result = BoundResult(result)
+		item.record.ResultFormat = BoundResultFormat(result, format)
+	}
 	item.record.Error = BoundErrorText(errorText)
 	if !wasTerminal {
 		item.record.State = state

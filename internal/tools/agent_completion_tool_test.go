@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -104,8 +105,13 @@ func TestAgentCompleteToolSchemaExcludesCallerControlledIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	properties, _ := input["properties"].(map[string]any)
-	if len(properties) != 4 {
+	if len(properties) != 5 {
 		t.Fatalf("properties=%#v", properties)
+	}
+	if markdown, ok := properties["result_markdown"].(map[string]any); !ok || markdown["type"] != "string" {
+		t.Fatalf("result_markdown not a string property: %#v", markdown)
+	} else if _, capped := markdown["maxLength"]; capped {
+		t.Fatal("result_markdown has an application-level size cap")
 	}
 	for _, forbidden := range []string{
 		"agent_id", "caller_id", "generation_id", "session_id", "session_hash",
@@ -325,6 +331,129 @@ func TestAgentCompleteCorrelatesClaimedManagedAgentAfterDurableAccept(t *testing
 	persisted, found, err := runtime.Completions.Current(value.Record.AgentID, workspaceID)
 	if err != nil || !found || persisted.ID != value.Record.ID || persisted.Status != agentcompletion.StatusCompleted {
 		t.Fatalf("durable completion after managed restart=%#v found=%t err=%v", persisted, found, err)
+	}
+}
+
+func TestAgentCompleteCanonicalUnlimitedMarkdownPrecedesBrowserResult(t *testing.T) {
+	runtime, workspaceID := newCompletionToolRuntime(t)
+	backend := &completionManagedBackend{}
+	if err := runtime.Agents.RegisterBackend(backend); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.Agents.Configure("completion-test", managedagent.Capacity{MaxParallel: 5}); err != nil {
+		t.Fatal(err)
+	}
+	spawned, err := runtime.Agents.Spawn(context.Background(), managedagent.OperatorController(), managedagent.ManagedSpawnRequest{Input: managedagent.SpawnInput{
+		WorkspaceID: workspaceID, Prompt: "large Markdown without truncation",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential, err := runtime.Agents.IssueClaim(spawned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithTrustedControllerID(context.Background(), "openai:unlimited-markdown-child")
+	if _, err := runtime.Agents.ConsumeClaim(spawned.ID, credential.Token(), RuntimeStateIdentity(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	ctx = WithCallSource(ctx, "tunnel")
+	invalid, err := runtime.Call(ctx, AgentCompleteToolName, map[string]any{
+		"workspace_id": workspaceID, "status": "completed",
+		"title": "Invalid Markdown", "result_markdown": "# broken\xff",
+	})
+	if err == nil && !invalid.IsError {
+		t.Fatal("malformed UTF-8 Markdown was accepted")
+	}
+	if history, err := runtime.Completions.Recent(10); err != nil || len(history) != 0 {
+		t.Fatalf("invalid Markdown wrote completion history: %#v err=%v", history, err)
+	}
+	// Larger than the pre-existing 256 KiB DOM/browser result bound. Both
+	// the original line breaks and Unicode must survive unchanged.
+	markdown := "# Final\n\n**original**\n\n| Item | Status |\n|---|---|\n| 🐈 | ✅ |\n\n" +
+		strings.Repeat("- [x] agent_complete is source of truth\n", 20000) +
+		"\n```go\nfmt.Println(\"done\")\n```\n"
+	if len(markdown) <= managedagent.MaxResultBytes {
+		t.Fatal("test Markdown unexpectedly fits legacy 256 KiB limit")
+	}
+	args := map[string]any{
+		"workspace_id": workspaceID, "status": "completed",
+		"title": "Large Markdown report", "summary": "Done",
+		"result_markdown": markdown,
+	}
+	result, err := runtime.Call(ctx, AgentCompleteToolName, args)
+	if err != nil || result.IsError {
+		t.Fatalf("full Markdown completion rejected: result=%#v err=%v", result, err)
+	}
+	accepted := result.StructuredContent.(AgentCompleteResult)
+	if !accepted.Created {
+		t.Fatal("initial full Markdown completion was not created")
+	}
+	if len(accepted.Record.Summary) != len("Done") || strings.Contains(fmt.Sprint(result.StructuredContent), markdown) {
+		t.Fatal("completion metadata response leaked full result_markdown")
+	}
+	// Accepted completion is already canonical while the browser is still
+	// rendering the final message, before native surface release.
+	pending, err := runtime.Agents.Get(context.Background(), managedagent.OperatorController(), spawned.ID)
+	if err != nil || pending.State != managedagent.StateCompletionPending ||
+		pending.ResultFormat != managedagent.ResultFormatMarkdown || pending.Result != markdown {
+		t.Fatalf("canonical pending Markdown not preserved: state=%s format=%s bytes=%d err=%v", pending.State, pending.ResultFormat, len(pending.Result), err)
+	}
+	if backend.closeCount() != 0 {
+		t.Fatal("canonical completion prematurely closed browser")
+	}
+	duplicate, err := runtime.Call(ctx, AgentCompleteToolName, args)
+	if err != nil || duplicate.IsError || duplicate.StructuredContent.(AgentCompleteResult).Created {
+		t.Fatalf("identical completion not idempotent: %#v err=%v", duplicate, err)
+	}
+	conflict := map[string]any{
+		"workspace_id": workspaceID, "status": "completed", "title": "Large Markdown report",
+		"summary": "Done", "result_markdown": markdown + "injected",
+	}
+	conflicting, err := runtime.Call(ctx, AgentCompleteToolName, conflict)
+	if err == nil && !conflicting.IsError {
+		t.Fatal("conflicting duplicate result_markdown replaced accepted answer")
+	}
+	persistInvoked := false
+	stale := managedagent.CompletionEvent{
+		AgentID: spawned.ID, WorkspaceID: workspaceID,
+		Status: managedagent.StateCompleted, AttemptGeneration: spawned.AttemptGeneration + 1,
+		ResultMarkdown: "## stale generation",
+	}
+	if err := runtime.Agents.CommitAcceptedCompletion(stale, func() error {
+		persistInvoked = true
+		return nil
+	}); err == nil || persistInvoked {
+		t.Fatal("stale generation accepted Markdown or invoked durable persistence")
+	}
+	backend.finish("last browser response without formatting")
+	terminal, err := runtime.Agents.Get(context.Background(), managedagent.OperatorController(), spawned.ID)
+	if err != nil || terminal.State != managedagent.StateCompleted ||
+		terminal.Result != markdown || terminal.ResultFormat != managedagent.ResultFormatMarkdown {
+		t.Fatalf("browser result displaced canonical Markdown: state=%s format=%s bytes=%d err=%v", terminal.State, terminal.ResultFormat, len(terminal.Result), err)
+	}
+	if backend.closeCount() != 1 {
+		t.Fatalf("backend closed %d times, expected 1", backend.closeCount())
+	}
+	stored, found, err := runtime.Completions.Current(accepted.Record.AgentID, workspaceID)
+	if err != nil || !found || stored.Summary != "Done" || strings.Contains(fmt.Sprint(stored), markdown) {
+		t.Fatal("completion history leaked large result or lost short summary")
+	}
+}
+
+func TestAgentCompleteRejectsUnclaimedResultMarkdown(t *testing.T) {
+	runtime, workspaceID := newCompletionToolRuntime(t)
+	ctx := WithMCPSessionID(context.Background(), "not-claimed-markdown-session")
+	ctx = WithCallSource(ctx, "stdio")
+	result, err := runtime.Call(ctx, AgentCompleteToolName, map[string]any{
+		"workspace_id": workspaceID, "status": "completed",
+		"title": "unclaimed", "result_markdown": "# should not be accepted",
+	})
+	if err == nil && !result.IsError {
+		t.Fatal("unclaimed session submitted canonical managed Markdown")
+	}
+	if history, err := runtime.Completions.Recent(10); err != nil || len(history) != 0 {
+		t.Fatalf("unclaimed result caused durable write: history=%#v err=%v", history, err)
 	}
 }
 

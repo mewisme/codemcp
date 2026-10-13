@@ -15,15 +15,16 @@ import (
 
 var agentMarkdownParser = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
-// MarkdownToPlaintext renders bounded Markdown as readable text for consumers
-// that cannot present Markdown. Canonical agent results are never rewritten.
+// MarkdownToPlaintext renders Markdown as readable text for consumers that
+// cannot present Markdown. Canonical agent results are never rewritten. Keep
+// all text, including unbounded canonical result_markdown from agent_complete.
 // The Goldmark AST, not HTML or regex replacements, determines which parts
 // are visible text; raw HTML blocks and tags are deliberately not executed.
 func MarkdownToPlaintext(markdown string) string {
 	if markdown == "" {
 		return ""
 	}
-	source := []byte(BoundResult(markdown))
+	source := []byte(markdown)
 	doc := agentMarkdownParser.Parser().Parse(text.NewReader(source))
 	blocks := make([]string, 0, 8)
 	for child := doc.FirstChild(); child != nil; child = child.NextSibling() {
@@ -31,7 +32,7 @@ func MarkdownToPlaintext(markdown string) string {
 			blocks = append(blocks, content)
 		}
 	}
-	return BoundResult(strings.TrimSpace(strings.Join(blocks, "\n\n")))
+	return strings.TrimSpace(strings.Join(blocks, "\n\n"))
 }
 
 func markdownBlockText(node ast.Node, source []byte, depth int) string {

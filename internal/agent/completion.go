@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 type CompletionEvent struct {
@@ -14,6 +15,10 @@ type CompletionEvent struct {
 	// completion comes from MCP. Zero retains compatibility for server-owned
 	// observers that are not bound to an individual backend generation.
 	AttemptGeneration uint64
+	// ResultMarkdown is the full intended final Markdown answer supplied by a
+	// trusted claimed managed child. Its size is not capped by MaxResultBytes.
+	// Absent means preserve the existing backend Copy/DOM result path.
+	ResultMarkdown string
 }
 
 type CompletionObserver interface {
@@ -26,6 +31,14 @@ func (event CompletionEvent) Validate() error {
 	}
 	if strings.TrimSpace(event.WorkspaceID) == "" {
 		return errors.New("completion workspace_id is required")
+	}
+	if event.ResultMarkdown != "" {
+		if !utf8.ValidString(event.ResultMarkdown) || strings.TrimSpace(event.ResultMarkdown) == "" {
+			return errors.New("result_markdown must be nonempty valid UTF-8")
+		}
+		if event.AttemptGeneration == 0 {
+			return errors.New("result_markdown requires a claimed attempt generation")
+		}
 	}
 	switch event.Status {
 	case StateCompleted, StatePartial, StateBlocked, StateCancelled:
@@ -53,12 +66,21 @@ func (manager *Manager) ObserveAcceptedCompletion(event CompletionEvent) error {
 		return err
 	}
 	if item.record.State == StateCompletionPending || item.record.State.Terminal() {
+		if event.ResultMarkdown != "" && (!item.record.ResultFromCompletion || item.record.Result != event.ResultMarkdown) {
+			return errors.New("managed agent already accepted a different result_markdown")
+		}
 		return nil
 	}
 	if err := item.transitionLocked(StateCompletionPending, now); err != nil {
 		return err
 	}
 	item.pendingTerminal = event.Status
+	if event.ResultMarkdown != "" {
+		item.record.Result = event.ResultMarkdown
+		item.record.ResultFormat = ResultFormatMarkdown
+		item.record.ResultFromCompletion = true
+		item.changedLocked(now)
+	}
 	return nil
 }
 
@@ -84,6 +106,10 @@ func (manager *Manager) CommitAcceptedCompletion(event CompletionEvent, persist 
 		return err
 	}
 	alreadyCorrelated := item.record.State == StateCompletionPending || item.record.State.Terminal()
+	if alreadyCorrelated && event.ResultMarkdown != "" &&
+		(!item.record.ResultFromCompletion || item.record.Result != event.ResultMarkdown) {
+		return errors.New("managed agent already accepted a different result_markdown")
+	}
 	if err := persist(); err != nil {
 		return err
 	}
@@ -94,6 +120,12 @@ func (manager *Manager) CommitAcceptedCompletion(event CompletionEvent, persist 
 		return fmt.Errorf("durable completion accepted but managed-agent transition failed: %w", err)
 	}
 	item.pendingTerminal = event.Status
+	if event.ResultMarkdown != "" {
+		item.record.Result = event.ResultMarkdown
+		item.record.ResultFormat = ResultFormatMarkdown
+		item.record.ResultFromCompletion = true
+		item.changedLocked(now)
+	}
 	return nil
 }
 
