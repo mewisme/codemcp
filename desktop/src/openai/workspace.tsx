@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from "react"
 
-import type { DesktopShellPhase } from "@/runtime-shell"
+import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 import { useStatusToast } from "@/shell/use-status-toast"
 
 import { useNativeSurfaceResize } from "./use-native-resize"

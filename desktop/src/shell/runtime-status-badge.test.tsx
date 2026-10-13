@@ -9,8 +9,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
-import type { DesktopShellPhase } from "../runtime-shell"
 import { DesktopRuntimeStatusBadge } from "./runtime-status-badge"
 
 const phases: Array<[DesktopShellPhase, StatusBadgeTone]> = [

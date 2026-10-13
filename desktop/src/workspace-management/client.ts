@@ -1,8 +1,8 @@
 import type { Workspace } from "@/lib/runtime-domain"
 import { invokeDesktopRuntimeOperation } from "@/native"
-import { readDesktopTransfer, type TransferProgress } from "@/transfer"
+import { readDesktopTransfer, type TransferProgress } from "@/runtime/transfer"
 
-export { readDesktopTransfer } from "@/transfer"
+export { readDesktopTransfer } from "@/runtime/transfer"
 
 export type WorkspaceContainer = {
   id: string

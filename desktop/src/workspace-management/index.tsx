@@ -5,8 +5,8 @@ import { useLocation, useNavigate } from "react-router-dom"
 
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
-import type { DesktopShellPhase } from "../runtime-shell"
 import {
   DesktopPageActionTooltip,
   DesktopPageHeaderActions,

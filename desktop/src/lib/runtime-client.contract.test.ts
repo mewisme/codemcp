@@ -11,7 +11,7 @@ import type { StatusOverview, Tool, Workspace } from "@/lib/runtime-domain"
 import {
   DesktopRuntimeClient,
   type DesktopRuntimeInvoke,
-} from "@/runtime-client"
+} from "@/runtime/runtime-client"
 
 const status: StatusOverview = {
   runtime_running: true,

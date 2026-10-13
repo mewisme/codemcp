@@ -25,11 +25,11 @@ import type {
   RuntimeTargetsSnapshot,
   RuntimeTargetView,
 } from "@/native/runtime"
-
 import {
   DesktopRuntimeClient,
   type DesktopRuntimeInvoke,
-} from "../runtime-client"
+} from "@/runtime/runtime-client"
+
 import type { DesktopSetupClient } from "./client"
 import { defaultOnboardingState } from "./model"
 import { configGroup } from "./model"

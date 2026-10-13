@@ -5,8 +5,8 @@ import { toast } from "sonner"
 
 import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
 import type { RuntimeTargetView } from "@/native/runtime"
+import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
-import type { DesktopShellPhase } from "../runtime-shell"
 import { ActivityCard } from "./activity"
 import { AttentionCard } from "./attention"
 import { MetricLink, ServiceFootnote } from "./components"

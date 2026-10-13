@@ -2,8 +2,7 @@ import { useCallback, useEffect, useState } from "react"
 
 import type { RuntimeClient } from "@/lib/runtime-client"
 import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
-
-import type { DesktopShellPhase } from "../runtime-shell"
+import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
 // One overview source for Home and Connections. Go remains the status authority.
 export function useDesktopOverview(

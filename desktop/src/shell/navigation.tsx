@@ -14,8 +14,8 @@ import {
   SidebarRail,
 } from "@/components/ui/sidebar"
 import { cn } from "@/lib/utils"
+import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
-import type { DesktopShellPhase } from "../runtime-shell"
 import { DesktopAppIcon } from "./app-icon"
 import type { DesktopRoutePath } from "./layout-state"
 import {

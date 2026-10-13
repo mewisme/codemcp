@@ -6,14 +6,14 @@ import { ThemeProvider } from "@/components/layout/theme-provider"
 import type { SettingResult } from "@/lib/api-types"
 import type { RuntimeClient } from "@/lib/runtime-client"
 import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
+import {
+  DesktopRuntimeClient,
+  type DesktopRuntimeInvoke,
+} from "@/runtime/runtime-client"
 
 import { DesktopApp } from "./app"
 import * as desktopNative from "./native"
 import { DEFAULT_CANVAS_BACKGROUND } from "./presentation/model"
-import {
-  DesktopRuntimeClient,
-  type DesktopRuntimeInvoke,
-} from "./runtime-client"
 import type { DesktopSetupClient } from "./setup/client"
 import type { LauncherOnboardingState, SetupInventory } from "./setup/types"
 

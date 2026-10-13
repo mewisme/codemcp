@@ -4,8 +4,8 @@ import type { ComponentProps } from "react"
 import { StatusBadge } from "@/components/display/status-badge"
 import type { StatusBadgeTone } from "@/components/display/status-badge-tone"
 import { cn } from "@/lib/utils"
+import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
-import type { DesktopShellPhase } from "../runtime-shell"
 import { phaseLabel } from "./navigation-model"
 
 const runtimeStatusTones: Record<DesktopShellPhase, StatusBadgeTone> = {

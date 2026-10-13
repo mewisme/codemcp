@@ -3,11 +3,11 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import type { RuntimeClient } from "@/lib/runtime-client"
+import type { DesktopRuntimeBinding } from "@/runtime/runtime-client"
+import type { useDesktopRuntimeShell } from "@/runtime/runtime-shell"
 
 import { DesktopConnectionsPage, DesktopHomePage } from "../home"
 import type { DesktopConnectionSnapshot } from "../native/runtime"
-import type { DesktopRuntimeBinding } from "../runtime-client"
-import type { useDesktopRuntimeShell } from "../runtime-shell"
 import type { DesktopLayoutState } from "./layout-state"
 
 // Operator screens are substantial and are not required to paint Home. Keep

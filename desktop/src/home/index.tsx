@@ -36,8 +36,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import type { RuntimeClient } from "@/lib/runtime-client"
 import type { StatusOverview } from "@/lib/runtime-domain"
 import type { RuntimeTargetView } from "@/native/runtime"
+import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
-import type { DesktopShellPhase } from "../runtime-shell"
 import {
   DesktopPageActionTooltip,
   DesktopPageHeaderActions,

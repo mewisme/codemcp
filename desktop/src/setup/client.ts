@@ -7,12 +7,12 @@ import {
   type RuntimeTargetsSnapshot,
   switchRuntimeTarget,
 } from "@/native/runtime"
-
 import {
   type DesktopRuntimeBinding,
   type DesktopRuntimeClient,
   desktopRuntimeClient,
-} from "../runtime-client"
+} from "@/runtime/runtime-client"
+
 import type {
   LauncherOnboardingState,
   SetupExecutionResponse,

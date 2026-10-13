@@ -1,6 +1,7 @@
 import { lazy, useState } from "react"
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import type { DesktopRuntimeBinding } from "@/runtime/runtime-client"
 
 import {
   DesktopAboutSection,
@@ -9,7 +10,6 @@ import {
 import { DesktopNotificationSettings } from "../lifecycle/notification-settings"
 import { DesktopLauncherSettings } from "../lifecycle/settings"
 import { DesktopPresentationSettings } from "../presentation/controls"
-import type { DesktopRuntimeBinding } from "../runtime-client"
 import type { DesktopSetupClient } from "../setup/client"
 import type { SettingsSection } from "./settings-model"
 

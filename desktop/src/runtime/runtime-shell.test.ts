@@ -7,13 +7,13 @@ import type {
   RuntimeTargetView,
 } from "@/native/runtime"
 
+import type { DesktopSetupClient } from "../setup/client"
 import {
   resolveDesktopActiveRuntimeSession,
   resolveDesktopShellPhase,
   runtimeInventoryNeedsSync,
   useDesktopRuntimeShell,
 } from "./runtime-shell"
-import type { DesktopSetupClient } from "./setup/client"
 
 describe("Desktop runtime shell", () => {
   beforeEach(() => {

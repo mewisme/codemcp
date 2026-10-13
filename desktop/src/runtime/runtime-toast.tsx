@@ -7,9 +7,9 @@ import type {
   RuntimeTargetView,
 } from "@/native/runtime"
 
+import type { DesktopRoutePath } from "../shell/layout-state"
 import { desktopRecovery } from "./recovery"
 import type { DesktopShellPhase } from "./runtime-shell"
-import type { DesktopRoutePath } from "./shell/layout-state"
 
 const runtimeToastId = "desktop-runtime-recovery"
 

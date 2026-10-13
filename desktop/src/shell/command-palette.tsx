@@ -26,10 +26,10 @@ import {
 import { Kbd } from "@/components/ui/kbd"
 import { Separator } from "@/components/ui/separator"
 import { cn } from "@/lib/utils"
+import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
 import type { RuntimeTargetView } from "../native/runtime"
 import { useDesktopPresentation } from "../presentation/state"
-import type { DesktopShellPhase } from "../runtime-shell"
 import { createDesktopCommands } from "./command-center-catalog"
 import {
   commandCategoryLabels,

@@ -6,9 +6,9 @@ import { createRoot } from "react-dom/client"
 
 import { ThemeProvider } from "@/components/layout/theme-provider"
 import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
+import { desktopRuntimeClient } from "@/runtime/runtime-client"
 
 import { DesktopApp } from "./app"
-import { desktopRuntimeClient } from "./runtime-client"
 
 createRoot(document.getElementById("desktop-root")!).render(
   <StrictMode>

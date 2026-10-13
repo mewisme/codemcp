@@ -6,8 +6,8 @@ import type {
   RuntimeTargetsSnapshot,
   RuntimeTargetView,
 } from "@/native/runtime"
+import type { DesktopRuntimeBinding } from "@/runtime/runtime-client"
 
-import type { DesktopRuntimeBinding } from "../runtime-client"
 import type { DesktopSetupClient } from "./client"
 import { useDesktopSetupController } from "./controller"
 import { defaultOnboardingState } from "./model"

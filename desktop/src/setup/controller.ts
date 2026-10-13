@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react"
 
-import type { DesktopRuntimeBinding } from "../runtime-client"
+import type { DesktopRuntimeBinding } from "@/runtime/runtime-client"
+
 import type { DesktopSetupClient } from "./client"
 import { useSetupApply } from "./controller/apply"
 import { errorText } from "./controller/errors"

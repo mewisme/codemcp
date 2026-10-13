@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest"
 
 import type { SettingResult } from "@/lib/api-types"
-
 import {
   DesktopRuntimeClient,
   type DesktopRuntimeInvoke,
-} from "../runtime-client"
+} from "@/runtime/runtime-client"
+
 import { createDesktopSetupClient } from "./client"
 
 const setting: SettingResult = {

@@ -24,10 +24,10 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
+import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
 import { DesktopPresentationControls } from "../presentation/controls"
 import { useDesktopPresentation } from "../presentation/state"
-import type { DesktopShellPhase } from "../runtime-shell"
 import { phaseLabel } from "./navigation-model"
 import { DesktopRuntimeStatusBadge } from "./runtime-status-badge"
 

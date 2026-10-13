@@ -8,8 +8,8 @@ import {
   type RuntimeTargetsSnapshot,
 } from "@/native/runtime"
 
+import type { DesktopSetupClient } from "../setup/client"
 import type { DesktopRuntimeBinding } from "./runtime-client"
-import type { DesktopSetupClient } from "./setup/client"
 
 export type DesktopShellPhase =
   | "discovering"

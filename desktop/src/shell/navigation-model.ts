@@ -11,7 +11,8 @@ import {
   Sparkles,
 } from "lucide-react"
 
-import type { DesktopShellPhase } from "../runtime-shell"
+import type { DesktopShellPhase } from "@/runtime/runtime-shell"
+
 import type { DesktopRoutePath } from "./layout-state"
 
 export type NavigationItem = {

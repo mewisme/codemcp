@@ -1,6 +1,5 @@
 import {
   ArrowUpCircle,
-  ChevronDown,
   CircleAlert,
   CircleCheck,
   MoreHorizontal,
@@ -10,18 +9,10 @@ import {
   Square,
   Wrench,
 } from "lucide-react"
-import { useState } from "react"
-import { toast } from "sonner"
 
 import { JsonViewer } from "@/components/display/json-viewer"
-import { StatusBadge } from "@/components/display/status-badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,35 +20,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "@/components/ui/empty"
 import { Separator } from "@/components/ui/separator"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import { invokeDesktopRuntimeOperation } from "@/native/operator"
 import type { RuntimeTargetView } from "@/native/runtime"
-import {
-  manageRuntimeTarget,
-  readRuntimeTargets,
-  retryRuntimeTarget,
-  startRuntimeTarget,
-} from "@/native/runtime"
+import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
-import type { DesktopShellPhase } from "../runtime-shell"
 import { DesktopConfirmation } from "../shell/desktop-confirmation"
-import { useStatusToast } from "../shell/use-status-toast"
-
-type RuntimeAction = "restart" | "down" | "update"
+import { useRuntimeActions } from "./runtime-actions"
+import { RuntimeReadiness } from "./runtime-readiness"
 
 export function DesktopRuntimeOperatorPage({
   target,
@@ -72,147 +41,8 @@ export function DesktopRuntimeOperatorPage({
   runId?: string
   onRefresh: () => Promise<unknown> | void
 }) {
-  const [busy, setBusy] = useState(false)
-  const [action, setAction] = useState<RuntimeAction | null>(null)
-  const [update, setUpdate] = useState<unknown>(null)
-  const [detailsOpen, setDetailsOpen] = useState(false)
-
-  const connected = phase === "connected" && target?.active === true
-  const managed = Boolean(target?.managed && !target.ownership_conflict)
-  const canRestart =
-    managed && target?.lifecycle_operations.includes("runtime.restart")
-  const canStop =
-    managed && target?.lifecycle_operations.includes("runtime.down")
-  const canStart = Boolean(
-    target &&
-    !target.running &&
-    target.lifecycle_operations.includes("runtime.up") &&
-    !target.ownership_conflict
-  )
-  const canRetry = target?.recovery === "retry" || target?.recovery === "wait"
-  const readiness = target?.readiness ?? []
-  const readyCount = connected
-    ? readiness.filter((part) => part.ready && part.configured).length
-    : 0
-  const allReady =
-    connected && readiness.length > 0 && readyCount === readiness.length
-
-  useStatusToast({
-    id: "desktop-runtime-ownership-conflict",
-    message: target?.ownership_conflict
-      ? "Runtime ownership conflict: managed actions are disabled for this target."
-      : null,
-  })
-  useStatusToast({
-    id: "desktop-runtime-diagnostics",
-    message: target?.diagnostics.length
-      ? `Runtime diagnostics: ${target.diagnostics.map((item) => item.code).join(", ")}`
-      : null,
-  })
-
-  async function targetStillSelected(id: string) {
-    const latest = await readRuntimeTargets()
-    if (latest.active_target_id !== id && latest.selected?.target_id !== id) {
-      throw new Error(
-        "Selected runtime target changed. Refresh the page before applying an action."
-      )
-    }
-  }
-
-  async function launch() {
-    if (!target || !canStart || busy) return
-    setBusy(true)
-    try {
-      await startRuntimeTarget(target.target_id)
-      toast.success("Runtime started. The connection is being refreshed.")
-      await onRefresh()
-    } catch (value) {
-      toast.error("Runtime start failed", { description: errorText(value) })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function retry() {
-    if (!target || busy) return
-    setBusy(true)
-    try {
-      await retryRuntimeTarget(target.target_id)
-      toast.success("Target discovery and attachment were retried.")
-      await onRefresh()
-    } catch (value) {
-      toast.error("Runtime retry failed", { description: errorText(value) })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function checkUpdate() {
-    if (!target || !connected || busy) return
-    setBusy(true)
-    setUpdate(null)
-    try {
-      await targetStillSelected(target.target_id)
-      const response = await invokeDesktopRuntimeOperation<unknown>(
-        "update.check",
-        {},
-        false,
-        target.target_id,
-        generation,
-        runId
-      )
-      setUpdate(response)
-    } catch (value) {
-      toast.error("Update check failed", { description: errorText(value) })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function confirmAction() {
-    const selected = action
-    setAction(null)
-    if (!target || !selected || busy || (selected === "update" && !connected))
-      return
-    setBusy(true)
-    try {
-      await targetStillSelected(target.target_id)
-      const operation =
-        selected === "restart"
-          ? "runtime.restart"
-          : selected === "down"
-            ? "runtime.down"
-            : "update.apply"
-      // The active runtime still owns service lifecycle, install and update policy.
-      // The confirmation is rendered here, then passed as a canonical reviewer flag.
-      if (!connected && selected !== "update") {
-        await manageRuntimeTarget(target.target_id, selected)
-      } else {
-        await invokeDesktopRuntimeOperation(
-          operation,
-          selected === "update"
-            ? {}
-            : { Scope: target.preferred_scope ?? "user" },
-          true,
-          target.target_id,
-          generation,
-          runId
-        )
-      }
-      toast.success(
-        selected === "down"
-          ? "Runtime stop requested."
-          : selected === "restart"
-            ? "Runtime restart requested."
-            : "Runtime update requested."
-      )
-      await onRefresh()
-    } catch (value) {
-      toast.error("Runtime action failed", { description: errorText(value) })
-    } finally {
-      setBusy(false)
-    }
-  }
+  const { busy, action, setAction, update, connected, managed, canRestart, canStop, canStart, canRetry, readiness, readyCount, allReady, launch, retry, checkUpdate, confirmAction } =
+    useRuntimeActions({ target, phase, generation, runId, onRefresh })
 
   return (
     <div className="flex flex-col gap-3">
@@ -315,138 +145,12 @@ export function DesktopRuntimeOperatorPage({
             </div>
           </div>
           <Separator className="my-3" />
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 space-y-0.5">
-              <h3 className="text-sm font-medium">Component readiness</h3>
-              <p className="text-xs text-muted-foreground">
-                {readiness.length
-                  ? `${readyCount} of ${readiness.length} components ready`
-                  : "No readiness inventory available"}
-              </p>
-            </div>
-            {readiness.length > 0 && (
-              <StatusBadge tone={allReady ? "success" : "warn"}>
-                {readyCount} / {readiness.length} ready
-              </StatusBadge>
-            )}
-          </div>
-          {readiness.length ? (
-            <>
-              <div
-                className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted"
-                role="progressbar"
-                aria-label="Component readiness"
-                aria-valuemin={0}
-                aria-valuemax={readiness.length}
-                aria-valuenow={readyCount}
-              >
-                <div
-                  className={`h-full rounded-full transition-[width] ${allReady ? "bg-emerald-500" : "bg-amber-500"}`}
-                  style={{ width: `${(readyCount / readiness.length) * 100}%` }}
-                />
-              </div>
-              <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {[...readiness]
-                  .sort(
-                    (a, b) =>
-                      Number(b.ready && b.configured && connected) -
-                      Number(a.ready && a.configured && connected)
-                  )
-                  .map((part) => (
-                    <div
-                      key={part.id}
-                      className="flex min-w-0 items-center gap-2 rounded-md border bg-muted/30 px-2.5 py-2"
-                      title={`${part.label || part.id}: ${!connected ? "Unavailable" : !part.configured ? "Not configured" : part.ready ? "Ready" : "Pending"}`}
-                    >
-                      {connected && part.ready && part.configured ? (
-                        <CircleCheck className="size-3.5 shrink-0 text-emerald-500" />
-                      ) : (
-                        <CircleAlert className="size-3.5 shrink-0 text-amber-500" />
-                      )}
-                      <span className="min-w-0 truncate text-xs font-medium">
-                        {part.label || part.id}
-                      </span>
-                      {(!connected || !part.ready || !part.configured) && (
-                        <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
-                          {!connected
-                            ? "Unavailable"
-                            : !part.configured
-                              ? "Not configured"
-                              : "Pending"}
-                        </span>
-                      )}
-                    </div>
-                  ))}
-              </div>
-              <Collapsible
-                open={detailsOpen}
-                onOpenChange={setDetailsOpen}
-                className="mt-2"
-              >
-                <CollapsibleTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-muted-foreground"
-                  >
-                    {detailsOpen ? "Hide details" : "View details"}
-                    <ChevronDown
-                      className={`size-3.5 transition-transform ${detailsOpen ? "rotate-180" : ""}`}
-                    />
-                  </Button>
-                </CollapsibleTrigger>
-                <CollapsibleContent className="pt-2">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Component</TableHead>
-                        <TableHead>Configuration</TableHead>
-                        <TableHead className="text-right">Readiness</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {readiness.map((part) => (
-                        <TableRow key={part.id}>
-                          <TableCell className="font-medium break-all whitespace-normal">
-                            {part.label || part.id}
-                          </TableCell>
-                          <TableCell className="text-muted-foreground">
-                            {part.configured ? "Configured" : "Not configured"}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <StatusBadge
-                              tone={
-                                !connected
-                                  ? "error"
-                                  : part.ready && part.configured
-                                    ? "success"
-                                    : "warn"
-                              }
-                            >
-                              {!connected
-                                ? "Unavailable"
-                                : part.ready && part.configured
-                                  ? "Ready"
-                                  : "Pending"}
-                            </StatusBadge>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </CollapsibleContent>
-              </Collapsible>
-            </>
-          ) : (
-            <Empty className="py-5">
-              <EmptyHeader>
-                <EmptyTitle>No readiness inventory</EmptyTitle>
-                <EmptyDescription>
-                  Connect a target to inspect runtime components.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          )}
+          <RuntimeReadiness
+            readiness={readiness}
+            readyCount={readyCount}
+            allReady={allReady}
+            connected={connected}
+          />
           <Separator className="my-3" />
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 space-y-0.5">
@@ -500,8 +204,4 @@ export function DesktopRuntimeOperatorPage({
       />
     </div>
   )
-}
-
-function errorText(value: unknown) {
-  return value instanceof Error ? value.message : String(value)
 }

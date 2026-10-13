@@ -25,6 +25,12 @@ import type { RuntimeClient } from "@/lib/runtime-client"
 import { useRuntimeClient } from "@/lib/runtime-client-context"
 import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
 import { cn } from "@/lib/utils"
+import {
+  type DesktopRuntimeBinding,
+  DesktopRuntimeClient,
+} from "@/runtime/runtime-client"
+import { useDesktopRuntimeShell } from "@/runtime/runtime-shell"
+import { DesktopRuntimeToast } from "@/runtime/runtime-toast"
 
 import { useDesktopDeveloperMode } from "../lifecycle/developer-mode"
 import { useDesktopNativeNavigation } from "../lifecycle/navigation"
@@ -35,12 +41,6 @@ import {
   DesktopPageTitle,
 } from "../presentation/canvas-hero"
 import { useDesktopPresentation } from "../presentation/state"
-import {
-  type DesktopRuntimeBinding,
-  DesktopRuntimeClient,
-} from "../runtime-client"
-import { useDesktopRuntimeShell } from "../runtime-shell"
-import { DesktopRuntimeToast } from "../runtime-toast"
 import type { DesktopSetupClient } from "../setup/client"
 import { DesktopCommandPalette } from "./command-palette"
 import { DesktopShellFrame } from "./frame"
