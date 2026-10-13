@@ -17,8 +17,8 @@ export function RuntimeReviewStep({ setup }: { setup: WizardSetup }) {
         <MissingInventory />
       )}
       <p className="text-sm text-muted-foreground">
-        Runtime installation and configuration changes are applied
-        only after you review the setup and select Apply setup.
+        Runtime installation and configuration changes are applied only after
+        you review the setup and select Apply setup.
       </p>
       <ConfigReviewStep step="runtime" setup={setup} />
     </div>

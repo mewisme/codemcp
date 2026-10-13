@@ -40,7 +40,9 @@ export function WizardStepContent({
       return (
         <SystemStep
           target={target}
-          components={setupStep(setup.inventory, "core.runtime")?.components ?? []}
+          components={
+            setupStep(setup.inventory, "core.runtime")?.components ?? []
+          }
         />
       )
     case "runtime":
@@ -77,7 +79,9 @@ export function WizardStepContent({
           targetName={target?.name ?? "Selected runtime"}
           ready={requiredSetupReady(setup.inventory)}
           requiredSteps={
-            setup.inventory?.steps.filter((step) => step.importance === "required") ?? []
+            setup.inventory?.steps.filter(
+              (step) => step.importance === "required"
+            ) ?? []
           }
         />
       )

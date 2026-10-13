@@ -6,7 +6,10 @@ import type { DesktopSetupClient } from "./client"
 import { useSetupApply } from "./controller/apply"
 import { errorText } from "./controller/errors"
 import { useSetupInventory } from "./controller/inventory"
-import { useSetupNavigation, useSetupPersistence } from "./controller/persistence"
+import {
+  useSetupNavigation,
+  useSetupPersistence,
+} from "./controller/persistence"
 import { useSetupSettings } from "./controller/settings"
 import { useSetupStepExecution } from "./controller/steps"
 
@@ -38,21 +41,71 @@ export function useDesktopSetupController(
   const [error, setError] = useState("")
   const { onboarding, setOnboarding, persist } = useSetupPersistence(client)
   const inventoryFlow = useSetupInventory({
-    client, deferred, sessionTargetId, onboarding, setOnboarding, setError, setLoading,
+    client,
+    deferred,
+    sessionTargetId,
+    onboarding,
+    setOnboarding,
+    setError,
+    setLoading,
   })
-  const { invalidateInventory, invalidateTargetSnapshots, targets, setTargets, discoveryIssues, inventory, inspect, refresh } = inventoryFlow
+  const {
+    invalidateInventory,
+    invalidateTargetSnapshots,
+    targets,
+    setTargets,
+    discoveryIssues,
+    inventory,
+    inspect,
+    refresh,
+  } = inventoryFlow
   const settingsFlow = useSetupSettings({
-    client, deferred, inventory, onboarding, busy,
-    sessionTargetId, sessionRunId, sessionGeneration, sessionIdentity, invalidateInventory,
+    client,
+    deferred,
+    inventory,
+    onboarding,
+    busy,
+    sessionTargetId,
+    sessionRunId,
+    sessionGeneration,
+    sessionIdentity,
+    invalidateInventory,
   })
-  const { settings, settingsLoading, settingsError, settingBusy, pendingSettings, unsupportedSections, configCatalogReady, loadSettings, saveSetting, resetForTarget } = settingsFlow
+  const {
+    settings,
+    settingsLoading,
+    settingsError,
+    settingBusy,
+    pendingSettings,
+    unsupportedSections,
+    configCatalogReady,
+    loadSettings,
+    saveSetting,
+    resetForTarget,
+  } = settingsFlow
 
   const stepsFlow = useSetupStepExecution({
-    client, onboarding, inspect, setTargets, setBusy, setError,
+    client,
+    onboarding,
+    inspect,
+    setTargets,
+    setBusy,
+    setError,
   })
-  const { progress, setProgress, queuedSteps, setQueuedSteps, executeStep, verifyStep, queueStep } = stepsFlow
+  const {
+    progress,
+    setProgress,
+    queuedSteps,
+    setQueuedSteps,
+    executeStep,
+    verifyStep,
+    queueStep,
+  } = stepsFlow
   const { moveTo, navigateTo, skip } = useSetupNavigation({
-    onboarding, persist, targets, setError,
+    onboarding,
+    persist,
+    targets,
+    setError,
   })
 
   const selectTarget = useCallback(
@@ -93,13 +146,31 @@ export function useDesktopSetupController(
         setBusy("")
       }
     },
-    [busy, deferred, inspect, onboarding, persist, selectActiveTarget, resetForTarget, invalidateTargetSnapshots, setProgress, setQueuedSteps]
+    [
+      busy,
+      deferred,
+      inspect,
+      onboarding,
+      persist,
+      selectActiveTarget,
+      resetForTarget,
+      invalidateTargetSnapshots,
+      setProgress,
+      setQueuedSteps,
+    ]
   )
 
   const complete = useSetupApply({
-    client, deferred, onboarding, persist,
-    inventoryFlow, settingsFlow, stepsFlow,
-    setBusy, setError, selectActiveTarget,
+    client,
+    deferred,
+    onboarding,
+    persist,
+    inventoryFlow,
+    settingsFlow,
+    stepsFlow,
+    setBusy,
+    setError,
+    selectActiveTarget,
   })
 
   return {

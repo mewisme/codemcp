@@ -11,13 +11,12 @@ const activeAgentStates = new Set([
 ])
 const pendingStatuses = new Set(["pending"])
 
-
 export function selectHomeDashboard(
   workspaces: Workspace[],
   status: StatusOverview | null,
   insights: HomeInsights,
   connected: boolean,
-  overviewError: string,
+  overviewError: string
 ) {
   const available = workspaces.filter((item) => item.available !== false)
   const unavailable = workspaces.filter((item) => item.available === false)
@@ -43,7 +42,15 @@ export function selectHomeDashboard(
   const loadError = overviewError || insights.error
   const runtimeStopped = connected && status !== null && !status.runtime_running
 
-
-  return { available, unavailable, activeAgents, pendingRequests, serviceIssues,
-    hasIssues, importantWorkspaces, loadError, runtimeStopped }
+  return {
+    available,
+    unavailable,
+    activeAgents,
+    pendingRequests,
+    serviceIssues,
+    hasIssues,
+    importantWorkspaces,
+    loadError,
+    runtimeStopped,
+  }
 }

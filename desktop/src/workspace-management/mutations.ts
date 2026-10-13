@@ -9,7 +9,12 @@ import type { Action, DangerAction, EditorAction, ResourceKind } from "./model"
 import { resourcePath } from "./route"
 
 export function useWorkspaceMutations({
-  client, connected, kind, id, navigate, refresh,
+  client,
+  connected,
+  kind,
+  id,
+  navigate,
+  refresh,
 }: {
   client: WorkspaceManagementClient
   connected: boolean
@@ -58,7 +63,6 @@ export function useWorkspaceMutations({
       setBusy(false)
     }
   }
-
 
   return { busy, editor, setEditor, danger, setDanger, apply }
 }

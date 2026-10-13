@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 
 import type { ApprovalRequest } from "@/lib/api-types"
 
-import { listOperatorGrants,listOperatorRequests } from "../client"
+import { listOperatorGrants, listOperatorRequests } from "../client"
 import type { DesktopApprovalsPageProps } from "./index"
 
 function errorText(cause: unknown) {

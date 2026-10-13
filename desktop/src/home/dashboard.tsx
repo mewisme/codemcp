@@ -34,9 +34,22 @@ export function DesktopHomeDashboard({
   const navigate = useNavigate()
   const connected = phase === "connected" || phase === "degraded"
   const {
-    available, unavailable, activeAgents, pendingRequests, serviceIssues,
-    hasIssues, importantWorkspaces, loadError, runtimeStopped,
-  } = selectHomeDashboard(workspaces, status, insights, connected, overviewError)
+    available,
+    unavailable,
+    activeAgents,
+    pendingRequests,
+    serviceIssues,
+    hasIssues,
+    importantWorkspaces,
+    loadError,
+    runtimeStopped,
+  } = selectHomeDashboard(
+    workspaces,
+    status,
+    insights,
+    connected,
+    overviewError
+  )
 
   useEffect(() => {
     if (loadError) toast.error(loadError, { id: "desktop-home-load-error" })
@@ -113,13 +126,28 @@ export function DesktopHomeDashboard({
         className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(19rem,1fr)]"
       >
         <div className="flex min-w-0 flex-col gap-4">
-          <AttentionCard hasIssues={hasIssues} unavailable={unavailable} serviceIssues={serviceIssues} pendingRequests={pendingRequests} />
+          <AttentionCard
+            hasIssues={hasIssues}
+            unavailable={unavailable}
+            serviceIssues={serviceIssues}
+            pendingRequests={pendingRequests}
+          />
 
-          <CurrentWorkCard insights={insights} connected={connected} activeAgents={activeAgents} />
+          <CurrentWorkCard
+            insights={insights}
+            connected={connected}
+            activeAgents={activeAgents}
+          />
         </div>
 
         <div className="flex min-w-0 flex-col gap-4">
-          <ProjectAccessCard importantWorkspaces={importantWorkspaces} workspaces={workspaces} overviewLoading={overviewLoading} connected={connected} status={status} />
+          <ProjectAccessCard
+            importantWorkspaces={importantWorkspaces}
+            workspaces={workspaces}
+            overviewLoading={overviewLoading}
+            connected={connected}
+            status={status}
+          />
 
           <ServiceFootnote
             status={status}

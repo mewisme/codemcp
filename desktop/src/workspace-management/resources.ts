@@ -5,7 +5,10 @@ import type { Workspace } from "@/lib/runtime-domain"
 import type { WorkspaceContainer, WorkspaceManagementClient } from "./client"
 import { displayError } from "./errors"
 
-export function useWorkspaceResources(client: WorkspaceManagementClient, connected: boolean) {
+export function useWorkspaceResources(
+  client: WorkspaceManagementClient,
+  connected: boolean
+) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
   const [containers, setContainers] = useState<WorkspaceContainer[]>([])
   const [loading, setLoading] = useState(true)
@@ -53,7 +56,6 @@ export function useWorkspaceResources(client: WorkspaceManagementClient, connect
       epochRef.current++
     }
   }, [refresh])
-
 
   return { workspaces, containers, loading, error, refresh, setError }
 }

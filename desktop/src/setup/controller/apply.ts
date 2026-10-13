@@ -2,7 +2,12 @@ import type { Dispatch, SetStateAction } from "react"
 import { useCallback } from "react"
 
 import type { DesktopSetupClient } from "../client"
-import { canReviewRuntimeSetup, requiredConfigReviewSteps, requiredSetupReady, unsupportedConfigSections } from "../model"
+import {
+  canReviewRuntimeSetup,
+  requiredConfigReviewSteps,
+  requiredSetupReady,
+  unsupportedConfigSections,
+} from "../model"
 import type { LauncherOnboardingState } from "../types"
 import { errorText } from "./errors"
 import type { useSetupInventory } from "./inventory"
@@ -36,8 +41,14 @@ export function useSetupApply({
 }) {
   const { inventory, setInventory, targets } = inventoryFlow
   const {
-    settings, setSettings, settingsTargetId, setSettingsTargetId,
-    pendingSettings, setPendingSettings, configCatalogReady, loadSettings,
+    settings,
+    setSettings,
+    settingsTargetId,
+    setSettingsTargetId,
+    pendingSettings,
+    setPendingSettings,
+    configCatalogReady,
+    loadSettings,
   } = settingsFlow
   const { queuedSteps, setQueuedSteps, setProgress } = stepsFlow
 
@@ -233,10 +244,15 @@ export function useSetupApply({
     targets,
     queuedSteps,
     selectActiveTarget,
-    setBusy, setError, setInventory, setPendingSettings, setProgress,
-    setQueuedSteps, setSettings, setSettingsTargetId,
+    setBusy,
+    setError,
+    setInventory,
+    setPendingSettings,
+    setProgress,
+    setQueuedSteps,
+    setSettings,
+    setSettingsTargetId,
   ])
-
 
   return complete
 }

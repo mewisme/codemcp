@@ -41,8 +41,25 @@ export function DesktopRuntimeOperatorPage({
   runId?: string
   onRefresh: () => Promise<unknown> | void
 }) {
-  const { busy, action, setAction, update, connected, managed, canRestart, canStop, canStart, canRetry, readiness, readyCount, allReady, launch, retry, checkUpdate, confirmAction } =
-    useRuntimeActions({ target, phase, generation, runId, onRefresh })
+  const {
+    busy,
+    action,
+    setAction,
+    update,
+    connected,
+    managed,
+    canRestart,
+    canStop,
+    canStart,
+    canRetry,
+    readiness,
+    readyCount,
+    allReady,
+    launch,
+    retry,
+    checkUpdate,
+    confirmAction,
+  } = useRuntimeActions({ target, phase, generation, runId, onRefresh })
 
   return (
     <div className="flex flex-col gap-3">

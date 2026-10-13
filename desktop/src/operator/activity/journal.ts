@@ -5,7 +5,12 @@ import { invokeDesktopRuntimeOperation } from "@/native/operator"
 import type { DesktopConnectionSnapshot } from "@/native/runtime"
 
 import type { DesktopActivityPageProps } from "./index"
-import { type ActivityEvent, parseActivityHistory, shouldReconcileStream, streamRecoveryNotice } from "./model"
+import {
+  type ActivityEvent,
+  parseActivityHistory,
+  shouldReconcileStream,
+  streamRecoveryNotice,
+} from "./model"
 
 const LIMIT = 100
 const MAX_EVENTS = 500
@@ -45,9 +50,13 @@ function formatError(value: unknown) {
   return value instanceof Error ? value.message : String(value)
 }
 
-
 export function useActivityJournal({
-  targetId, switchGeneration, connection, workspaceId, query, readOperator,
+  targetId,
+  switchGeneration,
+  connection,
+  workspaceId,
+  query,
+  readOperator,
 }: {
   targetId?: string
   switchGeneration?: number
@@ -244,6 +253,15 @@ export function useActivityJournal({
     }
   }
 
-
-  return { events, visibleLimit, loading, error, operator, gapNotice, more, loadMore, setRevision }
+  return {
+    events,
+    visibleLimit,
+    loading,
+    error,
+    operator,
+    gapNotice,
+    more,
+    loadMore,
+    setRevision,
+  }
 }

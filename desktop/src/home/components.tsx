@@ -1,4 +1,4 @@
-import { ArrowRight, Bot, CircleAlert,CircleCheck } from "lucide-react"
+import { ArrowRight, Bot, CircleAlert, CircleCheck } from "lucide-react"
 
 import { StateCut } from "@/components/keyframery/state-cut"
 import { ValueCut } from "@/components/keyframery/value-cut"
@@ -40,7 +40,13 @@ export function MetricLink({
   )
 }
 
-export function CardLink({ label, onClick }: { label: string; onClick: () => void }) {
+export function CardLink({
+  label,
+  onClick,
+}: {
+  label: string
+  onClick: () => void
+}) {
   return (
     <Button variant="ghost" size="sm" onClick={onClick}>
       {label}

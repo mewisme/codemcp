@@ -3,14 +3,45 @@ import { AlignLeft, Play, Search } from "lucide-react"
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { JsonViewer } from "@/components/display/json-viewer"
 import { StatusBadge } from "@/components/display/status-badge"
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 
@@ -21,14 +52,36 @@ function errorText(value: unknown) {
   return value instanceof Error ? value.message : String(value)
 }
 
-export function CatalogBrowsePanel({ controller }: {
+export function CatalogBrowsePanel({
+  controller,
+}: {
   controller: ReturnType<typeof useCatalogBrowser>
 }) {
   const {
-    scope, setScope, inspectorTab, setInspectorTab, rowLimit, setRowLimit,
-    search, setSearch, loading, setError, selected, input, setInput,
-    result, busy, confirmation, setConfirmation, pick, run,
-    matching, visible, counts, category, executable,
+    scope,
+    setScope,
+    inspectorTab,
+    setInspectorTab,
+    rowLimit,
+    setRowLimit,
+    search,
+    setSearch,
+    loading,
+    setError,
+    selected,
+    input,
+    setInput,
+    result,
+    busy,
+    confirmation,
+    setConfirmation,
+    pick,
+    run,
+    matching,
+    visible,
+    counts,
+    category,
+    executable,
   } = controller
   return (
     <>

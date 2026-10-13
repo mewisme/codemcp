@@ -3,7 +3,12 @@ import { toast } from "sonner"
 
 import { invokeDesktopRuntimeOperation } from "@/native/operator"
 import type { RuntimeTargetView } from "@/native/runtime"
-import { manageRuntimeTarget, readRuntimeTargets, retryRuntimeTarget, startRuntimeTarget } from "@/native/runtime"
+import {
+  manageRuntimeTarget,
+  readRuntimeTargets,
+  retryRuntimeTarget,
+  startRuntimeTarget,
+} from "@/native/runtime"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
 import { useStatusToast } from "../shell/use-status-toast"
@@ -11,7 +16,11 @@ import { useStatusToast } from "../shell/use-status-toast"
 export type RuntimeAction = "restart" | "down" | "update"
 
 export function useRuntimeActions({
-  target, phase, generation, runId, onRefresh,
+  target,
+  phase,
+  generation,
+  runId,
+  onRefresh,
 }: {
   target: RuntimeTargetView | null
   phase: DesktopShellPhase
@@ -160,8 +169,25 @@ export function useRuntimeActions({
     }
   }
 
-
-  return { busy, action, setAction, update, connected, managed, canRestart, canStop, canStart, canRetry, readiness, readyCount, allReady, launch, retry, checkUpdate, confirmAction }
+  return {
+    busy,
+    action,
+    setAction,
+    update,
+    connected,
+    managed,
+    canRestart,
+    canStop,
+    canStart,
+    canRetry,
+    readiness,
+    readyCount,
+    allReady,
+    launch,
+    retry,
+    checkUpdate,
+    confirmAction,
+  }
 }
 
 function errorText(value: unknown) {

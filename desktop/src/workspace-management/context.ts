@@ -7,7 +7,11 @@ import { displayError } from "./errors"
 import type { ResourceKind } from "./model"
 
 export function useWorkspaceContext({
-  client, selectedWorkspace, id, kind, runId,
+  client,
+  selectedWorkspace,
+  id,
+  kind,
+  runId,
 }: {
   client: WorkspaceManagementClient
   selectedWorkspace: Workspace | null
@@ -75,9 +79,12 @@ export function useWorkspaceContext({
     setContextError("")
   }
 
-
   return {
-    context, contextLoading, contextError, contextProgress,
-    readContext, cancelContext,
+    context,
+    contextLoading,
+    contextError,
+    contextProgress,
+    readContext,
+    cancelContext,
   }
 }

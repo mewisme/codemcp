@@ -1,6 +1,6 @@
 import { useLocation, useNavigate } from "react-router-dom"
 
-import type { ActivityTab,DesktopActivityPageProps } from "./index"
+import type { ActivityTab, DesktopActivityPageProps } from "./index"
 import { DesktopActivityPage } from "./index"
 /** Routes detail selections without restarting the journal polling lifecycle. */
 export function DesktopActivityRoute(props: DesktopActivityPageProps) {

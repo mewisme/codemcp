@@ -3,11 +3,11 @@ import { Plus, RefreshCw } from "lucide-react"
 import { useMemo, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 
-import { Button } from "@/components/ui/button"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
 import {
+  DesktopPageActionButton,
   DesktopPageActionTooltip,
   DesktopPageHeaderActions,
 } from "../shell/page-header-actions"
@@ -56,10 +56,19 @@ export function DesktopWorkspaceManagement({
   const { selectedWorkspace, selectedContainer, chosen, choices, filtered } =
     selectWorkspaceResources(kind, id, workspaces, containers, search)
   const contextFlow = useWorkspaceContext({
-    client, selectedWorkspace, id, kind, runId,
+    client,
+    selectedWorkspace,
+    id,
+    kind,
+    runId,
   })
   const mutationFlow = useWorkspaceMutations({
-    client, connected, kind, id, navigate, refresh,
+    client,
+    connected,
+    kind,
+    id,
+    navigate,
+    refresh,
   })
   const { busy, editor, setEditor, danger, setDanger, apply } = mutationFlow
   const selectedMissing = Boolean(id && !loading && !chosen)
@@ -67,7 +76,7 @@ export function DesktopWorkspaceManagement({
     <section data-workspace-management className="flex min-w-0 flex-col gap-4">
       <DesktopPageHeaderActions>
         <DesktopPageActionTooltip label="Refresh workspaces">
-          <Button
+          <DesktopPageActionButton
             size="icon-sm"
             variant="outline"
             aria-label="Refresh workspaces"
@@ -75,12 +84,12 @@ export function DesktopWorkspaceManagement({
             onClick={() => void refresh()}
           >
             <RefreshCw className={loading ? "animate-spin" : undefined} />
-          </Button>
+          </DesktopPageActionButton>
         </DesktopPageActionTooltip>
         <DesktopPageActionTooltip
           label={kind === "workspaces" ? "Register workspace" : "New container"}
         >
-          <Button
+          <DesktopPageActionButton
             size="sm"
             aria-label={
               pageActions
@@ -98,7 +107,7 @@ export function DesktopWorkspaceManagement({
             <span data-desktop-action-label>
               {kind === "workspaces" ? "Register" : "New container"}
             </span>
-          </Button>
+          </DesktopPageActionButton>
         </DesktopPageActionTooltip>
       </DesktopPageHeaderActions>
 
@@ -136,7 +145,9 @@ export function DesktopWorkspaceManagement({
           search={search}
           setSearch={setSearch}
           onSelect={(resourceId) => navigate(resourcePath(kind, resourceId))}
-          onCreate={() => setEditor(kind === "workspaces" ? "register" : "container-create")}
+          onCreate={() =>
+            setEditor(kind === "workspaces" ? "register" : "container-create")
+          }
         />
 
         <WorkspaceResourceDetails

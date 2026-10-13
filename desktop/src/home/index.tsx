@@ -9,7 +9,6 @@ import {
 } from "lucide-react"
 
 import { StatusBadge } from "@/components/display/status-badge"
-import { Button } from "@/components/ui/button"
 import { StateCut } from "@/components/keyframery/state-cut"
 import {
   Card,
@@ -39,6 +38,7 @@ import type { RuntimeTargetView } from "@/native/runtime"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
 import {
+  DesktopPageActionButton,
   DesktopPageActionTooltip,
   DesktopPageHeaderActions,
 } from "../shell/page-header-actions"
@@ -71,11 +71,10 @@ export function DesktopHomePage({
     <>
       <DesktopPageHeaderActions>
         <DesktopPageActionTooltip label="Refresh overview">
-          <Button
+          <DesktopPageActionButton
             size="icon-sm"
             variant="outline"
             aria-label="Refresh overview"
-            title="Refresh overview"
             disabled={overview.loading || insights.loading}
             onClick={() => {
               void overview.refresh()
@@ -89,7 +88,7 @@ export function DesktopHomePage({
                   : undefined
               }
             />
-          </Button>
+          </DesktopPageActionButton>
         </DesktopPageActionTooltip>
       </DesktopPageHeaderActions>
       <DesktopHomeDashboard

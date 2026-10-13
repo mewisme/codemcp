@@ -1,6 +1,10 @@
 import { RefreshCw } from "lucide-react"
 
-import { DesktopPageActionButton, DesktopPageActionTooltip, DesktopPageHeaderActions } from "../shell/page-header-actions"
+import {
+  DesktopPageActionButton,
+  DesktopPageActionTooltip,
+  DesktopPageHeaderActions,
+} from "../shell/page-header-actions"
 import { useStatusToast } from "../shell/use-status-toast"
 import { CatalogBrowsePanel } from "./catalog-browse-panel"
 import type { DesktopCatalogScope } from "./catalog-model"
@@ -19,7 +23,13 @@ export function DesktopOperationBrowser({
   runId?: string
   initialScope?: DesktopCatalogScope
 }) {
-  const controller = useCatalogBrowser({ targetId, connected, generation, runId, initialScope })
+  const controller = useCatalogBrowser({
+    targetId,
+    connected,
+    generation,
+    runId,
+    initialScope,
+  })
   const { loading, error, setRevision } = controller
   useStatusToast({ id: "desktop-advanced-catalog-error", message: error })
   return (
@@ -33,7 +43,6 @@ export function DesktopOperationBrowser({
             size="icon-sm"
             variant="outline"
             aria-label="Refresh operations"
-            title="Refresh operations"
             disabled={!connected || loading}
             onClick={() => setRevision((value) => value + 1)}
           >

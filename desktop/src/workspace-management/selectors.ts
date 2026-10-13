@@ -8,7 +8,7 @@ export function selectWorkspaceResources(
   id: string | null,
   workspaces: Workspace[],
   containers: WorkspaceContainer[],
-  search: string,
+  search: string
 ) {
   const selectedWorkspace =
     kind === "workspaces"

@@ -1,16 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import type { DesktopOperationDescriptor } from "@/native/operator"
-import { invokeDesktopRuntimeOperation, readDesktopOperationCatalog } from "@/native/operator"
+import {
+  invokeDesktopRuntimeOperation,
+  readDesktopOperationCatalog,
+} from "@/native/operator"
 
-import { type DesktopCatalogScope, scopeForOperation, SCOPES } from "./catalog-model"
+import {
+  type DesktopCatalogScope,
+  scopeForOperation,
+  SCOPES,
+} from "./catalog-model"
 
 function errorText(value: unknown) {
   return value instanceof Error ? value.message : String(value)
 }
 
 export function useCatalogBrowser({
-  targetId, connected, generation, runId, initialScope,
+  targetId,
+  connected,
+  generation,
+  runId,
+  initialScope,
 }: {
   targetId: string
   connected: boolean
@@ -37,9 +48,12 @@ export function useCatalogBrowser({
   const [busyBinding, setBusyBinding] = useState<string | null>(null)
   const busy = busyBinding === binding
   const inFlight = useRef<string | null>(null)
-  const [confirmationBinding, setConfirmationBinding] = useState<string | null>(null)
+  const [confirmationBinding, setConfirmationBinding] = useState<string | null>(
+    null
+  )
   const confirmation = confirmationBinding === binding
-  const setConfirmation = (open: boolean) => setConfirmationBinding(open ? binding : null)
+  const setConfirmation = (open: boolean) =>
+    setConfirmationBinding(open ? binding : null)
   const [revision, setRevision] = useState(0)
   const epoch = useRef(0)
 
@@ -210,9 +224,32 @@ export function useCatalogBrowser({
   )
 
   return {
-    scope, setScope, inspectorTab, setInspectorTab, rowLimit, setRowLimit,
-    search, setSearch, operations: currentOperations, loading, error, setError,
-    selected, input, setInput, result, busy, confirmation, setConfirmation,
-    setRevision, pick, run, matching, visible, counts, category, executable,
+    scope,
+    setScope,
+    inspectorTab,
+    setInspectorTab,
+    rowLimit,
+    setRowLimit,
+    search,
+    setSearch,
+    operations: currentOperations,
+    loading,
+    error,
+    setError,
+    selected,
+    input,
+    setInput,
+    result,
+    busy,
+    confirmation,
+    setConfirmation,
+    setRevision,
+    pick,
+    run,
+    matching,
+    visible,
+    counts,
+    category,
+    executable,
   }
 }

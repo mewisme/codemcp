@@ -92,8 +92,23 @@ export function DesktopActivityPage({
     connection.control_connected &&
     connection.target_id === targetId
   )
-  const { events, visibleLimit, loading, error, operator, gapNotice, more, loadMore, setRevision } = useActivityJournal({
-    targetId, switchGeneration, connection, workspaceId, query, readOperator,
+  const {
+    events,
+    visibleLimit,
+    loading,
+    error,
+    operator,
+    gapNotice,
+    more,
+    loadMore,
+    setRevision,
+  } = useActivityJournal({
+    targetId,
+    switchGeneration,
+    connection,
+    workspaceId,
+    query,
+    readOperator,
   })
   const streams = operator?.streams ?? {}
   const resyncStreams = Object.entries(streamTabs)

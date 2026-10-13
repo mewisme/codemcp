@@ -30,16 +30,21 @@ export function useSetupInventory({
   const [discoveryIssues, setDiscoveryIssues] = useState<string[]>([])
   const [inventory, setInventory] = useState<SetupInventory | null>(null)
 
-  const invalidateInventory = useCallback(() => { inventoryEpoch.current += 1 }, [])
+  const invalidateInventory = useCallback(() => {
+    inventoryEpoch.current += 1
+  }, [])
   const invalidateTargetSnapshots = useCallback(() => {
     inventoryEpoch.current += 1
     targetsEpoch.current += 1
   }, [])
 
-  useEffect(() => () => {
-    inventoryEpoch.current += 1
-    targetsEpoch.current += 1
-  }, [])
+  useEffect(
+    () => () => {
+      inventoryEpoch.current += 1
+      targetsEpoch.current += 1
+    },
+    []
+  )
 
   const inspect = useCallback(
     async (targetId: string) => {
@@ -113,8 +118,15 @@ export function useSetupInventory({
       targetsEpoch.current += 1
       inventoryEpoch.current += 1
     }
-  }, [client, deferred, sessionTargetId, inspect, setOnboarding, setError, setLoading])
-
+  }, [
+    client,
+    deferred,
+    sessionTargetId,
+    inspect,
+    setOnboarding,
+    setError,
+    setLoading,
+  ])
 
   return {
     invalidateInventory,

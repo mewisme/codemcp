@@ -11,7 +11,9 @@ import type { LauncherOnboardingState } from "../types"
 import { errorText } from "./errors"
 
 export function useSetupPersistence(client: DesktopSetupClient) {
-  const [onboarding, setOnboarding] = useState<LauncherOnboardingState>(defaultOnboardingState)
+  const [onboarding, setOnboarding] = useState<LauncherOnboardingState>(
+    defaultOnboardingState
+  )
   const persist = useCallback(
     async (next: LauncherOnboardingState) => {
       const saved = await client.saveOnboarding(next)
@@ -20,7 +22,6 @@ export function useSetupPersistence(client: DesktopSetupClient) {
     },
     [client]
   )
-
 
   return { onboarding, setOnboarding, persist }
 }
@@ -129,7 +130,6 @@ export function useSetupNavigation({
     },
     [onboarding, persist, targets, setError]
   )
-
 
   return { moveTo, navigateTo, skip }
 }

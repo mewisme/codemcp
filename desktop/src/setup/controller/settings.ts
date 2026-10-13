@@ -3,7 +3,11 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { SettingResult } from "@/lib/api-types"
 
 import type { DesktopSetupClient } from "../client"
-import { isConfigReviewStep, setupStep, unsupportedConfigSections } from "../model"
+import {
+  isConfigReviewStep,
+  setupStep,
+  unsupportedConfigSections,
+} from "../model"
 import type { LauncherOnboardingState, SetupInventory } from "../types"
 import { errorText } from "./errors"
 
@@ -43,8 +47,15 @@ export function useSetupSettings({
   const [settingsLoading, setSettingsLoading] = useState(false)
   const [settingsError, setSettingsError] = useState("")
   const [settingBusy, setSettingBusy] = useState("")
-  const [pendingSettings, setPendingSettings] = useState<Record<string, PendingSetting>>({})
-  useEffect(() => () => { settingsEpoch.current += 1 }, [])
+  const [pendingSettings, setPendingSettings] = useState<
+    Record<string, PendingSetting>
+  >({})
+  useEffect(
+    () => () => {
+      settingsEpoch.current += 1
+    },
+    []
+  )
 
   useEffect(() => {
     if (deferred) return
@@ -295,7 +306,6 @@ export function useSetupSettings({
     setSettingsError("")
     setPendingSettings({})
   }, [])
-
 
   return {
     settings,

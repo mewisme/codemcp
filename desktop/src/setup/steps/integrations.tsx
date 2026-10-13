@@ -14,7 +14,9 @@ export function IntegrationsReviewStep({ setup }: { setup: WizardSetup }) {
           <div key={step.id} className="space-y-2">
             <SetupStepCard
               busy={setup.busy}
-              progress={setup.progress.filter((item) => item.step_id === step.id)}
+              progress={setup.progress.filter(
+                (item) => item.step_id === step.id
+              )}
               skipped={isPresentationSkipped(setup.onboarding, step.id)}
               step={step}
               onSkip={(id) => void setup.skip(id)}

@@ -4,7 +4,11 @@ import { useCallback, useState } from "react"
 import type { RuntimeTargetView } from "@/native/runtime"
 
 import type { DesktopSetupClient } from "../client"
-import type { LauncherOnboardingState, SetupInventory, SetupProgress } from "../types"
+import type {
+  LauncherOnboardingState,
+  SetupInventory,
+  SetupProgress,
+} from "../types"
 import { errorText } from "./errors"
 
 export function useSetupStepExecution({
@@ -52,7 +56,14 @@ export function useSetupStepExecution({
         setBusy("")
       }
     },
-    [client, inspect, onboarding.selected_target_id, setBusy, setError, setTargets]
+    [
+      client,
+      inspect,
+      onboarding.selected_target_id,
+      setBusy,
+      setError,
+      setTargets,
+    ]
   )
 
   const verifyStep = useCallback(
@@ -83,9 +94,13 @@ export function useSetupStepExecution({
     )
   }, [])
 
-
   return {
-    progress, setProgress, queuedSteps, setQueuedSteps,
-    executeStep, verifyStep, queueStep,
+    progress,
+    setProgress,
+    queuedSteps,
+    setQueuedSteps,
+    executeStep,
+    verifyStep,
+    queueStep,
   }
 }
