@@ -35,10 +35,15 @@ import {
   MIN_OPENAI_PRIMARY_PERCENT,
 } from "./openai-panel-layout"
 import { isExecutingOpenAIAgent } from "./openai-projection"
+import { ReleasedAgentInspect } from "./released-agent-inspect"
 import type { useOpenAIAgents } from "./use-openai-agents"
+import { isClosableAgent } from "./use-openai-agents"
 
 type Props = {
   targetId: string
+  connectionGeneration?: number
+  runId?: string
+  synchronized: boolean
   panels: Record<string, number>
   collapsed: boolean
   obscured: boolean
@@ -62,6 +67,9 @@ type Props = {
 
 export function OpenAIWorkspacePanels({
   targetId,
+  connectionGeneration,
+  runId,
+  synchronized,
   panels,
   collapsed,
   obscured,
@@ -247,6 +255,7 @@ export function OpenAIWorkspacePanels({
               </div>
             )}
             {fanoutVisible &&
+            synchronized &&
             current?.live &&
             isExecutingOpenAIAgent(current.agent.state) ? (
               <NativeSurfaceRegion
@@ -258,6 +267,19 @@ export function OpenAIWorkspacePanels({
                 }
                 resizePreview={resizePhase !== "idle"}
                 onNativeReady={nativeSurfaceReady}
+              />
+            ) : fanoutVisible &&
+              current &&
+              isClosableAgent(current.agent.state) &&
+              runId &&
+              synchronized ? (
+              <ReleasedAgentInspect
+                key={`${targetId}/${connectionGeneration}/${runId}/${current.agent.id}`}
+                agent={current.agent}
+                targetId={targetId}
+                generation={connectionGeneration}
+                runId={runId}
+                connected={connected}
               />
             ) : (
               <Empty className="min-h-0 flex-1 border">

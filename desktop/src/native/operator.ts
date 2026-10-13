@@ -10,6 +10,7 @@ export interface DesktopAgentSnapshot {
   state: string
   turn: number
   revision: number
+  attempt_generation?: number
   updated_at?: string
 }
 

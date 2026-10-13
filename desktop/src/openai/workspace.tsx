@@ -98,7 +98,9 @@ function TargetOpenAIWorkspace({
 
   const fanoutVisible = connected && !collapsed
   const activeChildId =
-    fanoutVisible && current?.live ? current.surfaceId : undefined
+    fanoutVisible && data?.synchronized && current?.live
+      ? current.surfaceId
+      : undefined
   const { resizePhase, beginResize, endResize, nativeSurfaceReady } =
     useNativeSurfaceResize({ primaryId, activeChildId, connected, obscured })
 
@@ -127,6 +129,9 @@ function TargetOpenAIWorkspace({
       />
       <OpenAIWorkspacePanels
         targetId={targetId}
+        connectionGeneration={data?.connection_generation}
+        runId={data?.run_id}
+        synchronized={data?.synchronized === true}
         panels={panels}
         collapsed={collapsed}
         obscured={obscured}

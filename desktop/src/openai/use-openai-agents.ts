@@ -14,6 +14,7 @@ import {
 // Closing a tab only dismisses presentation history. Transitional states
 // are not terminal and must not expose a misleading Close action.
 const closableAgentStates = new Set([
+  "idle",
   "completed",
   "failed",
   "cancelled",
@@ -41,6 +42,7 @@ export function useOpenAIAgents({
   const [selected, setSelected] = useState("")
   const [hidden, setHidden] = useState<string[]>([])
   const [retainedTabs, setRetainedTabs] = useState<ChildTab[]>([])
+  const [retainedIncarnation, setRetainedIncarnation] = useState("")
   const [dismissedTabs, setDismissedTabs] = useState<string[]>([])
   const [cancelling, setCancelling] = useState("")
   const [actionError, setActionError] = useState("")
@@ -50,11 +52,18 @@ export function useOpenAIAgents({
     [data]
   )
   useEffect(() => {
-    if (!data) return
+    if (
+      !data ||
+      !data.run_id ||
+      !data.synchronized ||
+      data.target_id !== targetId
+    )
+      return
     const incarnation = `${data.target_id}/${data.connection_generation}/${data.run_id}`
     const changedRun = tabIncarnationRef.current !== incarnation
     if (changedRun) {
       tabIncarnationRef.current = incarnation
+      setRetainedIncarnation(incarnation)
       setHidden([])
       setDismissedTabs([])
     }
@@ -74,36 +83,40 @@ export function useOpenAIAgents({
       for (const agent of data.agents) {
         if (!known.has(agent.id)) continue
         const surface = activeSurfaces.get(agent.id)
-        if (
-          !surface ||
-          (!isExecutingOpenAIAgent(agent.state) &&
-            !isClosableAgent(agent.state))
-        ) {
-          known.delete(agent.id)
-          continue
-        }
+        // Native WebView ownership is independent of this tab's history.
+        // Never retain a stale surface ID after the native host releases it.
+        const live = Boolean(surface && isExecutingOpenAIAgent(agent.state))
         known.set(agent.id, {
           agent,
-          surfaceId: surface.surface_id,
-          live: isExecutingOpenAIAgent(agent.state),
+          surfaceId: live ? surface!.surface_id : "",
+          live,
         })
       }
-      // Preserve a terminal tab only while the runtime still owns its native
-      // surface. Once the surface is released (or the agent disappears), its
-      // presentation history belongs in Agents, not the live WebView fanout.
+      // Completed/failed/partial tabs survive both WebView release and a later
+      // omission from the stream. Unknown *running* agents cannot own tabs.
+      // The authoritative run/connection identity above resets this history.
       const present = new Set(data.agents.map((agent) => agent.id))
       const next = Array.from(known.values()).filter(
-        (tab) => present.has(tab.agent.id) && activeSurfaces.has(tab.agent.id)
+        (tab) => present.has(tab.agent.id) || isClosableAgent(tab.agent.state)
       )
       return JSON.stringify(previous) === JSON.stringify(next) ? previous : next
     })
-  }, [data, runningChildren])
-  const children = retainedTabs.filter(
+  }, [data, runningChildren, targetId])
+  const currentIncarnation = data?.run_id
+    ? `${data.target_id}/${data.connection_generation}/${data.run_id}`
+    : ""
+  const tabsForRun =
+    connected && retainedIncarnation === currentIncarnation
+      ? retainedTabs
+      : []
+  const children = tabsForRun.filter(
     (tab) =>
       !hidden.includes(tab.agent.id) && !dismissedTabs.includes(tab.agent.id)
   )
-  const terminalTabs = children.filter((tab) =>
-    isClosableAgent(tab.agent.state)
+  const terminalTabs = children.filter(
+    (tab) =>
+      isClosableAgent(tab.agent.state) &&
+      tab.agent.state.toLowerCase() !== "idle"
   )
   const current =
     children.find((child) => child.agent.id === selected) ?? children[0]

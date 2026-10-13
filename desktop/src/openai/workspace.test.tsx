@@ -1848,9 +1848,25 @@ describe("Desktop native OpenAI child binding", () => {
     ).toBe(false)
   })
 
-  it.each(["completed", "failed", "partial"])(
-    "removes a %s agent tab when its WebView is released, preserving running agents",
+  it.each(["completed", "failed", "partial", "cancelled", "blocked", "expired"])(
+    "retains a %s agent tab after WebView release, preserving running agents",
     async (terminalState) => {
+      vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(
+        async (operation) => {
+          if (operation === "managed-agent.get") {
+            return {
+              id: second.id,
+              backend: second.backend,
+              workspace_id: second.workspace_id,
+              revision: 5,
+              result: "# Saved response\n\n**verified**",
+              result_format: "markdown",
+              state: terminalState,
+            } as never
+          }
+          return undefined as never
+        }
+      )
       const other = {
         ...firstSurface,
         surface_id: "surface_other_active",
@@ -1889,6 +1905,11 @@ describe("Desktop native OpenAI child binding", () => {
       )
       await expectAgentCount(2)
       expect(screen.queryByRole("button", { name: /focus agent/i })).toBeNull()
+      await user.click(screen.getByRole("tab", { name: /543210/ }))
+      expect(screen.getByRole("tab", { name: /543210/ })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      )
 
       state.agents = [first, { ...second, state: terminalState }]
       await user.click(
@@ -1899,6 +1920,10 @@ describe("Desktop native OpenAI child binding", () => {
           screen.getByRole("button", { name: `Close agent ${second.id}` })
         ).toBeInTheDocument()
       )
+      expect(screen.getByRole("tab", { name: /543210/ })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      )
       await expectAgentCount(2)
 
       // The terminal notification can arrive before native host cleanup.
@@ -1907,23 +1932,54 @@ describe("Desktop native OpenAI child binding", () => {
         screen.getByRole("button", { name: "Refresh OpenAI workspace" })
       )
       await waitFor(() =>
-        expect(screen.queryByRole("tab", { name: /543210/ })).toBeNull()
+        expect(screen.getByRole("tab", { name: /543210/ })).toBeInTheDocument()
       )
-      await expectAgentCount(1)
+      await expectAgentCount(2)
       expect(
-        screen.getByLabelText(`Managed agent ${first.id} surface`)
+        screen.queryByLabelText(`Managed agent ${second.id} surface`)
+      ).toBeNull()
+      expect(screen.getByRole("tab", { name: /543210/ })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      )
+      expect(
+        screen.getByLabelText(`Managed agent ${second.id} inspect`)
+      ).toBeInTheDocument()
+      expect(
+        await screen.findByRole("heading", { name: "Saved response" })
+      ).toBeInTheDocument()
+      expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
+        "managed-agent.get",
+        { agent_id: second.id },
+        false,
+        "target_release",
+        1,
+        "run_release"
+      )
+      await user.click(screen.getByRole("tab", { name: /abcdef/ }))
+      expect(
+        await screen.findByLabelText(`Managed agent ${first.id} surface`)
       ).toHaveAttribute("data-native-surface", firstSurface.surface_id)
+      await user.click(screen.getByRole("tab", { name: /543210/ }))
+      expect(
+        await screen.findByLabelText(`Managed agent ${second.id} inspect`)
+      ).toBeInTheDocument()
 
-      // An agent absent from the authoritative snapshot cannot own a tab,
-      // even if its last acquired surface has not been cleaned up yet.
+      // Previously observed terminal history outlives the stream row;
+      // vanished running agents are still removed.
       state.agents = []
       state.surfaces = [primary, firstSurface]
       await user.click(
         screen.getByRole("button", { name: "Refresh OpenAI workspace" })
       )
       await waitFor(() =>
-        expect(screen.getByText("0 sessions")).toBeInTheDocument()
+        expect(screen.getByText("1 sessions")).toBeInTheDocument()
       )
+      expect(screen.queryByRole("tab", { name: /abcdef/ })).toBeNull()
+      await user.click(
+        screen.getByRole("button", { name: `Close agent ${second.id}` })
+      )
+      await expectAgentCount(0)
       expect(screen.getByText("MANAGED AGENTS")).toBeInTheDocument()
       expect(screen.getByLabelText("Primary ChatGPT surface")).toHaveAttribute(
         "data-native-surface",

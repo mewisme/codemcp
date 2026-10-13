@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Desktop OpenAI Workspace now retains previously observed completed, failed, partial, cancelled, blocked, and expired agent tabs after their native WebViews are released. Selecting a retained tab opens a read-only result inspector with a run-bound Go detail fetch, loading, errors, and retry; closing a tab never cancels the agent. Live WebViews and the primary session remain independent, and tab history resets only when its runtime binding changes or the user dismisses it.
+
 - Desktop responses and message content now use a shared GitHub-flavored Markdown renderer for tables, task lists, nested lists, strikethrough, links, and fenced code in Standard and Canvas modes. The renderer preserves streaming and code-language labels, supports narrow panes and reduced-motion preferences, rejects raw HTML and unsafe URL schemes, and displays remote image descriptions without automatic network requests.
 
 - Desktop Command Center is centered onscreen and honors the Canvas surface transparency and blur preferences. Category prefixes also work when the search field is unfocused, and legacy single-letter page shortcuts have been removed.
