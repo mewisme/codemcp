@@ -367,7 +367,7 @@ func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request mana
 		backend.finishFailure(handle, fmt.Errorf("touch ChatGPT Web tab lease: %w", err))
 		return
 	}
-	backend.finishIdle(handle, result.Text)
+	backend.finishIdle(handle, connectorRouteResultText(result))
 }
 
 func (backend *AgentBackend) runFollowUp(handle *agentBackendHandle, driver AgentTurnDriver, message string) {
@@ -380,7 +380,14 @@ func (backend *AgentBackend) runFollowUp(handle *agentBackendHandle, driver Agen
 		backend.finishFailure(handle, fmt.Errorf("touch ChatGPT Web tab lease: %w", err))
 		return
 	}
-	backend.finishIdle(handle, result.Text)
+	backend.finishIdle(handle, connectorRouteResultText(result))
+}
+
+func connectorRouteResultText(result TurnResult) string {
+	if result.ConnectorRoute == ConnectorRoutePlainText {
+		return "[Connector route: plain-text fallback. Plugin activation was not verified.]\n\n" + result.Text
+	}
+	return result.Text
 }
 
 func (backend *AgentBackend) finishIdle(handle *agentBackendHandle, result string) {

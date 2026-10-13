@@ -430,6 +430,8 @@ pub struct SurfaceCapabilities {
     #[serde(default)]
     pub focus: bool,
     #[serde(default)]
+    pub keyboard: bool,
+    #[serde(default)]
     pub visibility: bool,
     #[serde(default)]
     pub liveness: bool,

@@ -79,6 +79,14 @@ type BrowserTab interface {
 	Close(context.Context) error
 }
 
+// KeyboardInputTab is an optional native input capability. Unlike JavaScript
+// KeyboardEvent/InputEvent dispatch, these operations are delivered through
+// the browser's input pipeline and can activate editor keyboard handlers.
+type KeyboardInputTab interface {
+	PressKey(context.Context, string) error
+	InsertText(context.Context, string) error
+}
+
 type BrowserClient interface {
 	NewTab(context.Context, string) (BrowserTab, error)
 	Minimize(context.Context) error

@@ -321,6 +321,7 @@ type SurfaceCapabilities struct {
 	Evaluate   bool `json:"evaluate"`
 	Close      bool `json:"close"`
 	Focus      bool `json:"focus,omitempty"`
+	Keyboard   bool `json:"keyboard,omitempty"`
 	Visibility bool `json:"visibility,omitempty"`
 	Liveness   bool `json:"liveness,omitempty"`
 }

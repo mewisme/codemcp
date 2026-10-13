@@ -459,6 +459,7 @@ struct FakeAdapterState {
     created_surfaces: Vec<(String, bool)>,
     appearance_events: Vec<&'static str>,
     evaluated_scripts: Vec<String>,
+    input_events: Vec<(String, String, Value)>,
 }
 
 struct FakeAdapter {
@@ -563,8 +564,17 @@ impl NativeWebSurfaceAdapter for FakeAdapter {
         Ok(state.evaluation_result.clone())
     }
 
-    fn devtools(&self, _label: &str, method: &str, _params: &str) -> SurfaceResult<String> {
+    fn devtools(&self, label: &str, method: &str, params: &str) -> SurfaceResult<String> {
         match method {
+            "Input.dispatchKeyEvent" | "Input.insertText" => {
+                let parsed: Value = serde_json::from_str(params)?;
+                self.state.lock().unwrap().input_events.push((
+                    label.to_owned(),
+                    method.to_owned(),
+                    parsed,
+                ));
+                Ok("{}".to_owned())
+            }
             "Page.captureScreenshot" => Ok(json!({"data":"QUFBQQ=="}).to_string()),
             "Page.getLayoutMetrics" => Ok(json!({
                 "cssContentSize": {"width": 20, "height": 10}
@@ -1115,6 +1125,99 @@ async fn wallpaper_is_applied_to_primary_and_agents_and_validates_geometry() {
         .is_err());
 }
 
+#[tokio::test]
+async fn native_keyboard_callbacks_are_scoped_and_cdp_methods_are_fixed() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    let callback = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+    callback
+        .handle(
+            SURFACE_CREATE_CALLBACK,
+            Some(json!({
+                "surface_id": SURFACE, "owner": "managed_agent",
+                "agent_id": "agent_0123456789abcdef", "workspace_id": "ws_test",
+            })),
+        )
+        .await
+        .unwrap();
+
+    for key in ["@", " ", "\u{1b}"] {
+        callback
+            .handle(
+                SURFACE_KEY_CALLBACK,
+                Some(json!({"surface_id":SURFACE,"key":key})),
+            )
+            .await
+            .unwrap();
+    }
+    callback
+        .handle(
+            SURFACE_INSERT_TEXT_CALLBACK,
+            Some(json!({"surface_id":SURFACE,"text":"WSL"})),
+        )
+        .await
+        .unwrap();
+
+    let events = adapter.state.lock().unwrap().input_events.clone();
+    assert_eq!(events.len(), 9); // three events each for @ and Space, two for Escape, one insertText
+    let native_label = host.surface_label(RUNTIME_A, SURFACE).unwrap();
+    assert!(events.iter().all(|(label, _, _)| label == &native_label));
+    assert_eq!(events[0].1, "Input.dispatchKeyEvent");
+    assert_eq!(events[0].2["type"], "keyDown");
+    assert_eq!(events[0].2["key"], "@");
+    assert_eq!(events[1].2["type"], "char");
+    assert_eq!(events[1].2["text"], "@");
+    assert_eq!(events[1].2["unmodifiedText"], "2");
+    assert_eq!(events[1].2["windowsVirtualKeyCode"], 64);
+    assert_eq!(events[1].2["nativeVirtualKeyCode"], 64);
+    assert_eq!(events[0].2["windowsVirtualKeyCode"], 50);
+    assert_eq!(events[0].2["nativeVirtualKeyCode"], 50);
+    assert_eq!(events[2].2["type"], "keyUp");
+    assert_eq!(events[4].2["type"], "char");
+    assert_eq!(events[4].2["text"], " ");
+    assert_eq!(events[4].2["unmodifiedText"], " ");
+    assert_eq!(events[4].2["windowsVirtualKeyCode"], 32);
+    assert_eq!(events[6].2["type"], "keyDown");
+    assert_eq!(events[6].2["key"], "Escape");
+    assert_eq!(events[7].2["type"], "keyUp");
+    assert_eq!(events[8].1, "Input.insertText");
+    assert_eq!(events[8].2["text"], "WSL");
+
+    let previous = events.len();
+    for invalid in [
+        json!({"surface_id":SURFACE,"key":"Enter"}),
+        json!({"surface_id":SURFACE,"key":"@","method":"Runtime.evaluate"}),
+        json!({"surface_id":"surface_bbbbbbbbbbbbbbbb","key":"@"}),
+    ] {
+        assert!(callback
+            .handle(SURFACE_KEY_CALLBACK, Some(invalid))
+            .await
+            .is_err());
+    }
+    let wrong_runtime = host.callback_handler(RUNTIME_B.to_owned()).unwrap();
+    assert!(wrong_runtime
+        .handle(
+            SURFACE_INSERT_TEXT_CALLBACK,
+            Some(json!({"surface_id":SURFACE,"text":"WSL"}))
+        )
+        .await
+        .is_err());
+    assert!(callback
+        .handle(
+            SURFACE_INSERT_TEXT_CALLBACK,
+            Some(json!({"surface_id":SURFACE,"text":"X".repeat(4097)}))
+        )
+        .await
+        .is_err());
+    assert_eq!(adapter.state.lock().unwrap().input_events.len(), previous);
+}
+
 #[test]
 fn advertises_only_proven_native_surface_capabilities() {
     let supported = DesktopSurfaceHost::new(
@@ -1131,6 +1234,7 @@ fn advertises_only_proven_native_surface_capabilities() {
     assert!(capabilities.surface.evaluate);
     assert!(capabilities.surface.close);
     assert!(capabilities.surface.focus);
+    assert!(capabilities.surface.keyboard);
     assert!(capabilities.surface.visibility);
     assert!(!capabilities.surface.liveness);
 
@@ -1148,6 +1252,7 @@ fn advertises_only_proven_native_surface_capabilities() {
     assert!(!capabilities.surface.evaluate);
     assert!(!capabilities.surface.close);
     assert!(!capabilities.surface.focus);
+    assert!(!capabilities.surface.keyboard);
     assert!(!capabilities.surface.visibility);
 }
 

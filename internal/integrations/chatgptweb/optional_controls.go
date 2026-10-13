@@ -201,7 +201,7 @@ func (driver *Driver) prepareControlsAndComposer(ctx context.Context, request Tu
 	if ctx.Err() != nil {
 		recoveryCtx = context.WithoutCancel(ctx)
 	}
-	recoveryErr := driver.recoverComposer(recoveryCtx)
+	recoveryErr := driver.recoverComposer(recoveryCtx, request.RequireConnector)
 	if err := ctx.Err(); err != nil {
 		return driver.contextTurnError("preflight", err)
 	}

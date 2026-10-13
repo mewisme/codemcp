@@ -126,6 +126,7 @@ impl DesktopSurfaceHost {
                 evaluate: supported,
                 close: supported,
                 focus: supported,
+                keyboard: supported,
                 visibility: supported,
                 liveness: false,
             },
@@ -443,6 +444,101 @@ impl DesktopSurfaceHost {
             )
         })?;
         Ok(SurfaceEvaluateResponse { value })
+    }
+
+    // Only the three composer-control keys used by ChatGPT can cross this
+    // callback. CDP method names and parameters never come from the caller.
+    pub(super) fn press_key_surface(
+        &self,
+        runtime_id: &str,
+        request: SurfaceKeyRequest,
+    ) -> Result<(), ProtocolError> {
+        let label = self.surface_label(runtime_id, &request.surface_id)?;
+        // Match chromedp/kb.Encode byte-for-byte where it matters: the
+        // printable char event uses the rune's virtual key codes, not the
+        // physical key codes from keyDown, and shifted @ has unmodifiedText=2.
+        // WebView2 otherwise sees a different input sequence from Chrome.
+        let (key, code, virtual_key, modifiers, char_text, unmodified_text, char_code) =
+            match request.key.as_str() {
+                "@" => ("@", "Digit2", 50, 8, Some("@"), "2", 64),
+                " " => (" ", "Space", 32, 0, Some(" "), " ", 32),
+                "\u{1b}" => ("Escape", "Escape", 27, 0, None, "", 27),
+                _ => {
+                    return Err(callback_error(
+                        ErrorCode::InvalidArgument,
+                        "Desktop native keyboard key is not allowlisted",
+                        false,
+                    ))
+                }
+            };
+        let base = json!({"key": key, "code": code, "windowsVirtualKeyCode": virtual_key, "nativeVirtualKeyCode": virtual_key, "modifiers": modifiers});
+        let mut down = base.clone();
+        down["type"] = json!("keyDown");
+        self.dispatch_native_input(&label, "Input.dispatchKeyEvent", down)?;
+        if let Some(char_text) = char_text {
+            let mut char_event = base.clone();
+            char_event["type"] = json!("char");
+            char_event["text"] = json!(char_text);
+            char_event["unmodifiedText"] = json!(unmodified_text);
+            char_event["windowsVirtualKeyCode"] = json!(char_code);
+            char_event["nativeVirtualKeyCode"] = json!(char_code);
+            self.dispatch_native_input(&label, "Input.dispatchKeyEvent", char_event)?;
+        }
+        let mut up = base;
+        up["type"] = json!("keyUp");
+        self.dispatch_native_input(&label, "Input.dispatchKeyEvent", up)
+    }
+
+    pub(super) fn insert_text_surface(
+        &self,
+        runtime_id: &str,
+        request: SurfaceInsertTextRequest,
+    ) -> Result<(), ProtocolError> {
+        let label = self.surface_label(runtime_id, &request.surface_id)?;
+        if request.text.is_empty() || request.text.len() > 4096 {
+            return Err(callback_error(
+                ErrorCode::InvalidArgument,
+                "Desktop native keyboard text length is invalid",
+                false,
+            ));
+        }
+        self.dispatch_native_input(&label, "Input.insertText", json!({"text": request.text}))
+    }
+
+    fn dispatch_native_input(
+        &self,
+        label: &str,
+        method: &str,
+        parameters: Value,
+    ) -> Result<(), ProtocolError> {
+        let params = serde_json::to_string(&parameters).map_err(|_| {
+            callback_error(
+                ErrorCode::Internal,
+                "Desktop keyboard parameters could not be encoded",
+                false,
+            )
+        })?;
+        let response = self
+            .adapter
+            .devtools(label, method, &params)
+            .map_err(|error| {
+                native_callback_error("dispatch Desktop native keyboard input", error, true)
+            })?;
+        let parsed: Value = serde_json::from_str(&response).map_err(|_| {
+            callback_error(
+                ErrorCode::Unavailable,
+                "Desktop native keyboard returned invalid CDP response",
+                true,
+            )
+        })?;
+        if parsed.get("error").is_some() {
+            return Err(callback_error(
+                ErrorCode::Unavailable,
+                "Desktop native keyboard CDP dispatch failed",
+                true,
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn close_surface(

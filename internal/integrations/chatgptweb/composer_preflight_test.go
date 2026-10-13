@@ -21,6 +21,27 @@ func readyComposerTurnTab() *driverFakeTab {
 	return tab
 }
 
+func TestNativeEscapeClosesExpandedModelPickerBeforeDOMFallback(t *testing.T) {
+	tab := newDriverFakeTab()
+	tab.modelPopoverOpen = true
+	if err := dismissModelPopover(context.Background(), tab); err != nil {
+		t.Fatal(err)
+	}
+	if tab.modelPopoverEscapes != 1 || tab.modelPopoverOpen || tab.recoveryCalls != 1 {
+		t.Fatalf("native model picker Escape did not close the view safely: keys=%v escapes=%d open=%t fallback=%d", tab.keyboardKeys, tab.modelPopoverEscapes, tab.modelPopoverOpen, tab.recoveryCalls)
+	}
+}
+
+func TestNativeEscapeSkipsClosedModelPicker(t *testing.T) {
+	tab := newDriverFakeTab()
+	if err := dismissModelPopover(context.Background(), tab); err != nil {
+		t.Fatal(err)
+	}
+	if tab.modelPopoverEscapes != 0 || len(tab.keyboardKeys) != 0 || tab.recoveryCalls != 1 {
+		t.Fatalf("closed model picker received unexpected keyboard actions: keys=%v fallback=%d", tab.keyboardKeys, tab.recoveryCalls)
+	}
+}
+
 func TestOptionalControlProbeSoftSkipsWhileSafePromptStillSends(t *testing.T) {
 	cases := []struct {
 		name       string

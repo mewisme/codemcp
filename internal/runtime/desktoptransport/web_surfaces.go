@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	managedagent "go.mewis.me/codemcp/internal/agent"
 	"go.mewis.me/codemcp/internal/idgen"
@@ -21,6 +22,8 @@ const (
 	SurfaceCreateCallback       = "surface.create"
 	SurfaceNavigateCallback     = "surface.navigate"
 	SurfaceEvaluateCallback     = "surface.evaluate"
+	SurfaceKeyCallback          = "surface.keyboard.key"
+	SurfaceInsertTextCallback   = "surface.keyboard.text"
 	SurfaceCloseCallback        = "surface.close"
 	SurfaceFocusCallback        = "surface.focus"
 	SurfaceVisibilityCallback   = "surface.visibility"
@@ -61,6 +64,18 @@ type SurfaceEvaluateRequest struct {
 
 type SurfaceEvaluateResponse struct {
 	Value json.RawMessage `json:"value"`
+}
+
+// Desktop keyboard commands are structured and allowlisted; the Go caller
+// cannot choose an arbitrary DevTools method or supply raw CDP parameters.
+type SurfaceKeyRequest struct {
+	SurfaceID desktopprotocol.SurfaceID `json:"surface_id"`
+	Key       string                    `json:"key"`
+}
+
+type SurfaceInsertTextRequest struct {
+	SurfaceID desktopprotocol.SurfaceID `json:"surface_id"`
+	Text      string                    `json:"text"`
 }
 
 type SurfaceCloseRequest struct {
@@ -942,6 +957,56 @@ func (tab *RemoteWebSurfaceTab) Evaluate(ctx context.Context, expression string,
 	}
 	return nil
 }
+
+// PressKey forwards only ChatGPT composer control keys through the native
+// WebView2 CDP input path; synthetic JavaScript KeyboardEvents do not activate
+// ChatGPT's mention state machine.
+func (tab *RemoteWebSurfaceTab) PressKey(ctx context.Context, key string) error {
+	if tab == nil {
+		return ErrWebSurfaceClosed
+	}
+	if !tab.caps.Keyboard {
+		return errors.New("desktop WebSurface host does not support native keyboard")
+	}
+	if key != "@" && key != " " && key != "\x1b" {
+		return errors.New("desktop WebSurface keyboard key is not allowlisted")
+	}
+	if err := tab.ensureOpen(); err != nil {
+		return err
+	}
+	payload, err := marshalWebSurfacePayload(SurfaceKeyRequest{SurfaceID: tab.id, Key: key})
+	if err != nil {
+		return err
+	}
+	_, err = tab.caller.call(ctx, tab.sessionID, SurfaceKeyCallback, payload)
+	return err
+}
+
+func (tab *RemoteWebSurfaceTab) InsertText(ctx context.Context, value string) error {
+	if tab == nil {
+		return ErrWebSurfaceClosed
+	}
+	if !tab.caps.Keyboard {
+		return errors.New("desktop WebSurface host does not support native keyboard")
+	}
+	if value == "" {
+		return nil
+	}
+	if !utf8.ValidString(value) || len(value) > 4096 {
+		return errors.New("desktop WebSurface native text must be valid UTF-8 within 4096 bytes")
+	}
+	if err := tab.ensureOpen(); err != nil {
+		return err
+	}
+	payload, err := marshalWebSurfacePayload(SurfaceInsertTextRequest{SurfaceID: tab.id, Text: value})
+	if err != nil {
+		return err
+	}
+	_, err = tab.caller.call(ctx, tab.sessionID, SurfaceInsertTextCallback, payload)
+	return err
+}
+
+var _ browser.KeyboardInputTab = (*RemoteWebSurfaceTab)(nil)
 
 func (tab *RemoteWebSurfaceTab) Focus(ctx context.Context) error {
 	if tab == nil {

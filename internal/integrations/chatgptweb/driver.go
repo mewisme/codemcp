@@ -224,6 +224,13 @@ func (driver *Driver) Start(ctx context.Context, request TurnRequest) (TurnResul
 	driver.setTurnCancel(cancel)
 	defer driver.clearTurnCancel(cancel)
 	defer cancel()
+	if request.RequireConnector {
+		primeCtx, primeCancel := context.WithTimeout(turnCtx, driver.controlTimeout)
+		// Native keyboard is preferred for the two structured-mention routes;
+		// an unavailable keyboard must not prevent the explicit plain-text route.
+		_ = primeBrowserKeyboard(primeCtx, driver.tab)
+		primeCancel()
+	}
 	if err := driver.tab.Navigate(turnCtx, TemporaryChatURL); err != nil {
 		return TurnResult{}, driverError(ErrorUIContract, "open Temporary Chat", "could not open the exact Temporary Chat surface", err)
 	}
@@ -342,29 +349,55 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 	}
 
 	connector := ""
+	route := ConnectorRouteNone
 	if request.RequireConnector {
 		connector = strings.TrimSpace(request.ConnectorName)
-		if connector == "" {
-			connector = DefaultConnectorName
+		connectorCtx, connectorCancel := context.WithTimeout(turnCtx, driver.controlTimeout)
+		resolvedRoute, connectorErr := activateConnector(connectorCtx, driver.tab, connector)
+		connectorCancel()
+		if connectorErr != nil {
+			return TurnResult{}, driverError(ErrorConnectorMismatch, "connector", "ChatGPT connector routing could not be prepared; prompt was not sent", connectorErr)
+		}
+		route = resolvedRoute
+	}
+	attachErr := driver.attachAndVerifyPrompt(turnCtx, prompt, connector, route)
+	if attachErr != nil && request.RequireConnector && route != ConnectorRoutePlainText {
+		// A correctly selected connector does not guarantee a subsequent editor
+		// insertion survived ChatGPT's rerender. Before Send, try the next route
+		// and reconstruct the entire composer rather than relaxing integrity.
+		if route == ConnectorRouteMenu {
+			if keyboard, ok := driver.tab.(browser.KeyboardInputTab); ok {
+				typedCtx, stopTyping := context.WithTimeout(turnCtx, driver.controlTimeout)
+				typedErr := activateConnectorByTyping(typedCtx, driver.tab, connector, keyboard)
+				stopTyping()
+				if typedErr == nil {
+					if err := driver.attachAndVerifyPrompt(turnCtx, prompt, connector, ConnectorRouteTyped); err == nil {
+						route, attachErr = ConnectorRouteTyped, nil
+					}
+				}
+			}
+		}
+		if attachErr != nil && turnCtx.Err() == nil {
+			if err := driver.attachAndVerifyPrompt(turnCtx, prompt, connector, ConnectorRoutePlainText); err == nil {
+				route, attachErr = ConnectorRoutePlainText, nil
+			} else {
+				attachErr = err
+			}
 		}
 	}
-
-	attachCtx, attachCancel := context.WithTimeout(turnCtx, driver.controlTimeout)
-	attached, attachErr := attachPrompt(attachCtx, driver.tab, prompt, connector)
-	attachCancel()
 	if attachErr != nil {
-		return TurnResult{}, driverError(ErrorUIContract, "composer", "prompt could not be attached without altering connector state", attachErr)
-	}
-	if request.RequireConnector && attached.ConnectorCount != 1 {
-		return TurnResult{}, driverError(ErrorConnectorMismatch, "connector", fmt.Sprintf("connector route @%s was not retained before submission", connector), nil)
-	}
-	if normalizePromptForIntegrity(attached.Text) != normalizePromptForIntegrity(prompt) {
-		return TurnResult{}, uiContractError("composer", "prompt body changed before submission")
+		return TurnResult{}, attachErr
 	}
 
 	driver.setState(TurnSubmitting)
 	sendCtx, sendCancel := context.WithTimeout(turnCtx, driver.submitTimeout)
-	activation, sendErr := activateSend(sendCtx, driver.tab)
+	var activation sendResult
+	var sendErr error
+	if route == ConnectorRoutePlainText {
+		activation, sendErr = activatePlainSend(sendCtx, driver.tab, connector, prompt)
+	} else {
+		activation, sendErr = activateSend(sendCtx, driver.tab, connector)
+	}
 	sendCancel()
 	if sendErr != nil {
 		return TurnResult{}, driverError(ErrorSubmissionAmbiguous, "submit", "Send could not be activated safely; the prompt will not be resent", sendErr)
@@ -382,7 +415,41 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 	}
 	result.Model = strings.TrimSpace(request.Model)
 	result.Connector = connector
+	result.ConnectorRoute = route
 	return result, nil
+}
+
+// attachAndVerifyPrompt is the pre-Send boundary for each connector mode.
+// Re-evaluate it on every fallback attempt, including after a structured
+// mention was selected but prompt insertion failed. No invalid text is sent.
+func (driver *Driver) attachAndVerifyPrompt(ctx context.Context, prompt, connector string, route ConnectorRoute) error {
+	attachCtx, attachCancel := context.WithTimeout(ctx, driver.controlTimeout)
+	defer attachCancel()
+	var attached promptAttachResult
+	var err error
+	if route == ConnectorRoutePlainText {
+		attached, err = attachPlainPrompt(attachCtx, driver.tab, prompt, connector)
+	} else {
+		attached, err = attachPrompt(attachCtx, driver.tab, prompt, connector)
+	}
+	if err != nil {
+		return driverError(ErrorUIContract, "composer", "prompt could not be attached without altering connector state", err)
+	}
+	if connector != "" && route != ConnectorRoutePlainText && attached.ConnectorCount != 1 {
+		return driverError(ErrorConnectorMismatch, "connector", "structured connector mention was not retained before submission", nil)
+	}
+	if route == ConnectorRoutePlainText && attached.ConnectorCount != 0 {
+		return driverError(ErrorConnectorMismatch, "connector", "plain-text fallback unexpectedly contained a structured connector token", nil)
+	}
+	expected := prompt
+	if route == ConnectorRoutePlainText {
+		expected = connectorRoutePrefix(connector) + prompt
+	}
+	actualNormalized, expectedNormalized := normalizePromptForIntegrity(attached.Text), normalizePromptForIntegrity(expected)
+	if actualNormalized != expectedNormalized {
+		return uiContractError("composer", "prompt body changed before submission (route=%s, actual_bytes=%d, expected_bytes=%d, prefix_match=%t, suffix_match=%t, connector_tokens=%d)", route, len(actualNormalized), len(expectedNormalized), strings.HasPrefix(actualNormalized, expectedNormalized), strings.HasSuffix(actualNormalized, expectedNormalized), attached.ConnectorCount)
+	}
+	return nil
 }
 
 func (driver *Driver) waitSubmissionAccepted(ctx context.Context, baseline domSnapshot, titles *titleTracker) error {
@@ -614,7 +681,7 @@ func (driver *Driver) normalizeInitialRequest(request TurnRequest) (TurnRequest,
 	request.WorkspaceID = strings.TrimSpace(request.WorkspaceID)
 	if request.RequireConnector {
 		if request.ConnectorName == "" {
-			request.ConnectorName = DefaultConnectorName
+			return TurnRequest{}, "", driverError(ErrorConnectorMismatch, "connector", "configured connector name is required for managed connector context", nil)
 		}
 		if request.WorkspaceID == "" {
 			return TurnRequest{}, "", driverError(ErrorConnectorMismatch, "connector", "workspace ID is required for managed connector context", nil)

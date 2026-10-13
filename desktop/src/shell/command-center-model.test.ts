@@ -67,9 +67,9 @@ describe("Desktop command center model", () => {
       scope: "pages",
       query: "home",
     })
-    expect(parseCommandPrefix("@wsl")).toEqual({
+    expect(parseCommandPrefix("@runtime")).toEqual({
       scope: "runtimes",
-      query: "wsl",
+      query: "runtime",
     })
     expect(parseCommandPrefix("#theme")).toEqual({
       scope: "preferences",

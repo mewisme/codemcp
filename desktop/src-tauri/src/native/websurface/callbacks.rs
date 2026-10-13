@@ -40,6 +40,20 @@ impl CallbackHandler for RuntimeSurfaceCallbacks {
                         .await?;
                 serde_json::to_value(response)
             }
+            SURFACE_KEY_CALLBACK => {
+                let request = decode_callback_payload(payload)?;
+                let host = self.host.clone();
+                let runtime_id = self.runtime_id.clone();
+                run_native_callback(move || host.press_key_surface(&runtime_id, request)).await?;
+                Ok(json!({}))
+            }
+            SURFACE_INSERT_TEXT_CALLBACK => {
+                let request = decode_callback_payload(payload)?;
+                let host = self.host.clone();
+                let runtime_id = self.runtime_id.clone();
+                run_native_callback(move || host.insert_text_surface(&runtime_id, request)).await?;
+                Ok(json!({}))
+            }
             SCREENSHOT_OPEN => {
                 let request = decode_callback_payload(payload)?;
                 let host = self.host.clone();

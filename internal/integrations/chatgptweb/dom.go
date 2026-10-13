@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"go.mewis.me/codemcp/internal/integrations/browser"
 )
@@ -37,6 +38,25 @@ type controlResult struct {
 type promptAttachResult struct {
 	Text           string `json:"text"`
 	ConnectorCount int    `json:"connector_count"`
+}
+
+type connectorProbeResult struct {
+	Confirmed   bool `json:"confirmed"`
+	PlainPrefix bool `json:"plain_prefix"`
+	Focused     bool `json:"focused"`
+	MenuCount   int  `json:"menu_count"`
+	TokenCount  int  `json:"token_count"`
+}
+
+type connectorMenuSelectResult struct {
+	Ready          bool `json:"ready"`
+	Clicked        bool `json:"clicked"`
+	Matches        int  `json:"matches"`
+	AvailableItems int  `json:"available_items"`
+}
+
+type composerResetResult struct {
+	Ready bool `json:"ready"`
 }
 
 type sendResult struct {
@@ -117,13 +137,233 @@ func configureControls(ctx context.Context, tab browser.BrowserTab, model string
 	return result, nil
 }
 
+// A connector is proven only by a structured mention in the composer.
+// Merely displaying a literal @connector prefix is not evidence of activation.
+func connectorMentionPrelude() string {
+	return fmt.Sprintf(`const norm=s=>(s||'').replace(/\r\n/g,'\n').trim();
+const canon=s=>(s||'').replace(/\s+/g,' ').trim().replace(/^@/,'').toLocaleLowerCase();
+const connectorTokens=(editor,name)=>[...editor.querySelectorAll(%s)].filter(el=>
+  [el.getAttribute('app-mention-display-name'),el.getAttribute('data-keyword'),el.getAttribute('aria-label')]
+    .some(v=>v!==null&&canon(v)===canon(name)));
+const connectorAtStart=(editor,token)=>{
+  if(!token||!editor.contains(token))return false;
+  const before=document.createRange();before.setStart(editor,0);before.setEndBefore(token);
+  return before.toString().trim()==='';
+};
+const textAfterConnector=(editor,token)=>{
+  const tail=document.createRange();tail.setStartAfter(token);tail.setEnd(editor,editor.childNodes.length);
+  return tail.toString();
+};`, jsString(ConnectorMentionSelector))
+}
+
+func resetComposerForConnectorExpression() string {
+	return fmt.Sprintf(`/*codemcp:connector-reset*/(()=>{%s
+const c=safeComposer();document.execCommand('selectAll',false);document.execCommand('delete',false);
+if((c.innerText||c.textContent||'').trim()!=='')throw new Error('composer could not be cleared');
+return {ready:true};})()`, composerSafetyPrelude())
+}
+
+func probeConnectorExpression(connector string) string {
+	return fmt.Sprintf(`/*codemcp:connector-probe*/(()=>{%s
+%s
+const c=safeComposer(),name=%s,chosen=connectorTokens(c,name);
+if(chosen.length>1)throw new Error('duplicate connector mentions');
+return {confirmed:chosen.length===1&&connectorAtStart(c,chosen[0]),
+plain_prefix:(c.innerText||c.textContent||'').trimStart().toLocaleLowerCase().startsWith(('@'+name).toLocaleLowerCase()),
+focused:document.activeElement===c||c.contains(document.activeElement),
+menu_count:[...document.querySelectorAll('[role="menu"],[role="listbox"],[data-mention-list-scroll-area]')].filter(visible).length,
+token_count:chosen.length};})()`,
+		composerSafetyPrelude(), connectorMentionPrelude(), jsString(connector))
+}
+
+// Resolve a full connector name against ChatGPT's real @ menu instead of
+// typing it into the editor. Names containing spaces cannot safely be
+// completed by a trailing Space key (the editor treats it as a delimiter).
+// Only items in the plugin section are eligible, never ordinary @ actions.
+func selectConnectorMenuItemExpression(connector string) string {
+	return fmt.Sprintf(`/*codemcp:connector-menu-select*/(()=>{%s
+const name=%s,canon=s=>(s||'').trim().replace(/\s+/g,' ').toLocaleLowerCase();
+safeComposer();
+const menus=[...document.querySelectorAll('[data-composer-overlay-floating-ui="true"] [data-mention-list-scroll-area]')].filter(visible);
+if(menus.length>1)throw new Error('multiple visible ChatGPT mention menus');
+if(menus.length===0)return {ready:false,clicked:false,matches:0,available_items:0};
+const sections=[...menus[0].querySelectorAll('[data-mention-section-id="plugins"]')].filter(visible);
+if(sections.length>1)throw new Error('multiple ChatGPT plugin sections');
+if(sections.length===0)return {ready:true,clicked:false,matches:0,available_items:0};
+const buttons=[...sections[0].querySelectorAll(':scope > [data-mention-section-items] > button[data-list-navigation-item="true"]')].filter(visible);
+const label=button=>button.querySelector('[data-menu-row-content] span.min-w-0.truncate.shrink-0')?.textContent||'';
+const matches=buttons.filter(button=>canon(label(button))===canon(name));
+if(matches.length>1)throw new Error('duplicate ChatGPT connector menu items');
+if(matches.length===0)return {ready:true,clicked:false,matches:0,available_items:buttons.length};
+const chosen=matches[0];
+if(chosen.disabled||chosen.getAttribute('aria-disabled')==='true')throw new Error('connector menu item is disabled');
+if(!chosen.isConnected)throw new Error('connector menu changed before selection');
+chosen.click();
+return {ready:true,clicked:true,matches:1,available_items:buttons.length};})()`,
+		composerSafetyPrelude(), jsString(connector))
+}
+
+// activateConnector attempts verified routing in order: exact @ picker item,
+// then native @name plus Space. An ordinary text prefix is handled by the
+// caller, not mistaken for a successful structured connector mention.
+func activateConnector(ctx context.Context, tab browser.BrowserTab, connector string) (ConnectorRoute, error) {
+	connector = strings.TrimSpace(connector)
+	if connector == "" {
+		return ConnectorRouteNone, fmt.Errorf("configured connector name is required")
+	}
+	keyboard, ok := tab.(browser.KeyboardInputTab)
+	if !ok {
+		return ConnectorRoutePlainText, nil
+	}
+	menuBudget := 5 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		menuBudget = time.Until(deadline) * 2 / 5
+		if menuBudget <= 0 {
+			return ConnectorRouteNone, ctx.Err()
+		}
+	}
+	menuCtx, stopMenu := context.WithTimeout(ctx, menuBudget)
+	menuErr := activateConnectorByMenu(menuCtx, tab, connector, keyboard)
+	stopMenu()
+	if menuErr == nil {
+		return ConnectorRouteMenu, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return ConnectorRouteNone, err
+	}
+	typedBudget := 4 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		typedBudget = time.Until(deadline) * 2 / 3
+	}
+	if typedBudget <= 0 {
+		return ConnectorRoutePlainText, nil
+	}
+	typedCtx, stopTyping := context.WithTimeout(ctx, typedBudget)
+	typedErr := activateConnectorByTyping(typedCtx, tab, connector, keyboard)
+	stopTyping()
+	if typedErr == nil {
+		return ConnectorRouteTyped, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return ConnectorRouteNone, err
+	}
+	return ConnectorRoutePlainText, nil
+}
+
+func activateConnectorByMenu(ctx context.Context, tab browser.BrowserTab, connector string, keyboard browser.KeyboardInputTab) error {
+	var last connectorProbeResult
+	var lastMenu connectorMenuSelectResult
+	// Rerenders can briefly hide the menu after @. Retry once, clearing only
+	// the local empty composer; neither attempt inserts the task or presses Send.
+	for attempt := 0; attempt < 2; attempt++ {
+		var reset composerResetResult
+		if err := tab.Evaluate(ctx, resetComposerForConnectorExpression(), &reset); err != nil {
+			return err
+		}
+		if !reset.Ready {
+			return fmt.Errorf("composer reset could not be verified")
+		}
+		if err := keyboard.PressKey(ctx, "@"); err != nil {
+			return err
+		}
+		clicked := false
+		for selectAttempt := 0; selectAttempt < 10; selectAttempt++ {
+			if err := tab.Evaluate(ctx, selectConnectorMenuItemExpression(connector), &lastMenu); err != nil {
+				return err
+			}
+			if lastMenu.Clicked {
+				clicked = true
+				break
+			}
+			if err := waitConnectorControl(ctx, 80*time.Millisecond); err != nil {
+				return err
+			}
+		}
+		if !clicked {
+			continue
+		}
+		for probeAttempt := 0; probeAttempt < 8; probeAttempt++ {
+			if err := tab.Evaluate(ctx, probeConnectorExpression(connector), &last); err != nil {
+				return err
+			}
+			if last.Confirmed {
+				return nil
+			}
+			if err := waitConnectorControl(ctx, 80*time.Millisecond); err != nil {
+				return err
+			}
+		}
+	}
+	return fmt.Errorf("ChatGPT connector menu did not resolve the configured plugin after two bounded attempts (menu_ready=%t available_plugins=%d clicked=%t token_count=%d)", lastMenu.Ready, lastMenu.AvailableItems, lastMenu.Clicked, last.TokenCount)
+}
+
+func activateConnectorByTyping(ctx context.Context, tab browser.BrowserTab, connector string, keyboard browser.KeyboardInputTab) error {
+	var reset composerResetResult
+	if err := tab.Evaluate(ctx, resetComposerForConnectorExpression(), &reset); err != nil {
+		return err
+	}
+	if !reset.Ready {
+		return fmt.Errorf("composer reset before keyboard connector fallback was not verified")
+	}
+	if err := keyboard.PressKey(ctx, "@"); err != nil {
+		return err
+	}
+	if err := keyboard.InsertText(ctx, connector); err != nil {
+		return err
+	}
+	if err := waitConnectorControl(ctx, 240*time.Millisecond); err != nil {
+		return err
+	}
+	if err := keyboard.PressKey(ctx, " "); err != nil {
+		return err
+	}
+	for attempt := 0; attempt < 8; attempt++ {
+		var proof connectorProbeResult
+		if err := tab.Evaluate(ctx, probeConnectorExpression(connector), &proof); err != nil {
+			return err
+		}
+		if proof.Confirmed {
+			return nil
+		}
+		if err := waitConnectorControl(ctx, 80*time.Millisecond); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("native typed connector did not resolve to a structured mention")
+}
+
+func waitConnectorControl(ctx context.Context, duration time.Duration) error {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 func attachPromptExpression(prompt, connector string) string {
-	route := connectorRoutePrefix(connector)
 	return fmt.Sprintf(`/*codemcp:attach*/(()=>{%s
-const norm=s=>(s||'').replace(/\r\n/g,'\n').trim();const canon=s=>(s||'').replace(/\s+/g,' ').trim().replace(/^@/,'').toLocaleLowerCase();const connector=%s;const target=canon(connector);const route=%s;const c=safeComposer();
-document.execCommand('selectAll',false);document.execCommand('delete',false);const value=route+%s;if(!document.execCommand('insertText',false,value)){c.append(document.createTextNode(value));c.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:value}));}
-const chosen=[...c.querySelectorAll(%s)].filter(el=>[el.getAttribute('app-mention-display-name'),el.getAttribute('data-keyword'),el.getAttribute('aria-label')].some(v=>canon(v)===target));if(chosen.length>1)throw new Error('duplicate connector mentions');const raw=c.innerText||c.textContent||'';let text=raw,count=0;if(connector!==''){let prefixes=[];if(chosen.length===1){const display=norm(chosen[0].innerText||chosen[0].textContent||chosen[0].getAttribute('app-mention-display-name')||connector).replace(/^@/,'');prefixes=[route,'@'+display+' ',display+' '];}else{prefixes=[route];}const prefix=prefixes.find(value=>raw.startsWith(value));if(prefix){text=raw.slice(prefix.length);count=1;}}return {text:norm(text),connector_count:count};})()`,
-		composerSafetyPrelude(), jsString(connector), jsString(route), jsString(prompt), jsString(ConnectorMentionSelector))
+%s
+const c=safeComposer(),name=%s,chosen=name?connectorTokens(c,name):[];
+if(name&&chosen.length!==1)throw new Error('connector mention is not resolved');
+if(!name){document.execCommand('selectAll',false);document.execCommand('delete',false);}
+else{
+  if(!connectorAtStart(c,chosen[0]))throw new Error('connector mention is not at composer start');
+  const selection=window.getSelection(),range=document.createRange();range.selectNodeContents(c);range.collapse(false);
+  selection.removeAllRanges();selection.addRange(range);
+}
+const value=%s;
+if(!document.execCommand('insertText',false,value)){
+  if(name)throw new Error('native composer insertion failed with connector mention');
+  c.append(document.createTextNode(value));c.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:value}));
+}
+const after=name?connectorTokens(c,name):[];
+if(name&&after.length!==1)throw new Error('connector mention disappeared during insertion');
+if(name&&!connectorAtStart(c,after[0]))throw new Error('connector mention is no longer at composer start');
+return {text:norm(name?textAfterConnector(c,after[0]):c.innerText||c.textContent),connector_count:after.length};})()`,
+		composerSafetyPrelude(), connectorMentionPrelude(), jsString(connector), jsString(prompt))
 }
 
 func connectorRoutePrefix(connector string) string {
@@ -142,13 +382,223 @@ func attachPrompt(ctx context.Context, tab browser.BrowserTab, prompt, connector
 	return result, nil
 }
 
-func activateSendExpression() string {
-	return fmt.Sprintf(`/*codemcp:send*/(async()=>{%sconst sleep=ms=>new Promise(r=>setTimeout(r,ms));const composers=[...document.querySelectorAll(%s)].filter(visible);if(composers.length!==1)throw new Error('expected one visible composer');const form=composers[0].closest('form');if(!form)throw new Error('composer form missing');for(let attempt=0;attempt<40;attempt++){const sends=[...form.querySelectorAll(%s)].filter(visible);if(sends.length>1)throw new Error('send control is ambiguous');if(sends.length===1){const send=sends[0];if(!send.disabled&&send.getAttribute('aria-disabled')!=='true'){send.click();return {activated:true};}}await sleep(100);}throw new Error('send control did not become ready');})()`, visiblePrelude(), jsString(ComposerSelector), jsString(SendButtonSelector))
+// attachPlainPrompt is an explicitly unverified last resort. It replaces the
+// composer with the exact literal @name prefix plus prompt and rejects any
+// unexpected structured mention so the submitted route cannot be misreported.
+func attachPlainPromptExpression(prompt, connector string) string {
+	return fmt.Sprintf(`/*codemcp:attach-plain*/(()=>{%s
+%s
+const c=safeComposer(),name=%s,prefix=%s,task=%s,full=prefix+task;
+document.execCommand('selectAll',false);document.execCommand('delete',false);
+if((c.innerText||c.textContent||'').trim()!=='')throw new Error('plain connector composer reset failed');
+if(!document.execCommand('insertText',false,full)){
+  c.append(document.createTextNode(full));c.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:full}));
+}
+const text=c.innerText||c.textContent||'';
+// ChatGPT's rich editor turns pasted newlines into paragraph/block separators.
+// The Go integrity gate already canonicalizes whitespace in exactly this way.
+// Only presentation whitespace may differ; token content must still match.
+const integrity=s=>(s||'').replace(/\s+/g,' ').trim();
+if(integrity(text)!==integrity(full))throw new Error('plain connector prompt changed during insertion');
+if(connectorTokens(c,name).length!==0)throw new Error('plain fallback unexpectedly created a structured connector mention');
+return {text,connector_count:0};})()`,
+		composerSafetyPrelude(), connectorMentionPrelude(), jsString(connector), jsString(connectorRoutePrefix(connector)), jsString(prompt))
 }
 
-func activateSend(ctx context.Context, tab browser.BrowserTab) (sendResult, error) {
+func attachPlainPrompt(ctx context.Context, tab browser.BrowserTab, prompt, connector string) (promptAttachResult, error) {
+	if err := dismissConnectorMentionPicker(ctx, tab); err != nil {
+		return promptAttachResult{}, err
+	}
+	if keyboard, ok := tab.(browser.KeyboardInputTab); ok {
+		// Native Input.insertText creates editor input events that Lexical/React
+		// can observe. A long managed-agent bootstrap must not be inserted via
+		// DOM mutation alone: WebView2 can discard that untracked mutation.
+		// If the native transport is unavailable, reset and use the DOM fallback.
+		var reset composerResetResult
+		if err := tab.Evaluate(ctx, resetComposerForConnectorExpression(), &reset); err != nil {
+			return promptAttachResult{}, err
+		}
+		if !reset.Ready {
+			return promptAttachResult{}, fmt.Errorf("plain-text composer could not be reset for native input")
+		}
+		full := connectorRoutePrefix(connector) + prompt
+		if err := insertPlainTextChunks(ctx, keyboard, full); err == nil {
+			// Permit the rich editor to commit the native input on real surfaces.
+			// Tiny test/control budgets must not be consumed by a fixed delay.
+			settle := 100 * time.Millisecond
+			if deadline, hasDeadline := ctx.Deadline(); hasDeadline {
+				remaining := time.Until(deadline)
+				if remaining <= 0 {
+					return promptAttachResult{}, ctx.Err()
+				}
+				if remaining < 200*time.Millisecond {
+					settle = 0
+				}
+			}
+			if settle > 0 {
+				if err := waitConnectorControl(ctx, settle); err != nil {
+					return promptAttachResult{}, err
+				}
+			}
+			// Inserting a literal @prefix through native CDP can reopen the
+			// mention picker even though no plugin item was selected. Close that
+			// overlay before inspecting the editor or attempting Send.
+			if err := dismissConnectorMentionPicker(ctx, tab); err != nil {
+				return promptAttachResult{}, err
+			}
+			var result promptAttachResult
+			if err := tab.Evaluate(ctx, verifyPlainPromptExpression(prompt, connector), &result); err != nil {
+				return promptAttachResult{}, err
+			}
+			return result, nil
+		} else if ctx.Err() != nil {
+			return promptAttachResult{}, ctx.Err()
+		}
+		// Native input can fail on older Desktop hosts lacking keyboard CDP.
+		// The legacy DOM route below rebuilds the editor from a blank state.
+	}
+	var result promptAttachResult
+	if err := tab.Evaluate(ctx, attachPlainPromptExpression(prompt, connector), &result); err != nil {
+		return promptAttachResult{}, err
+	}
+	return result, nil
+}
+
+func insertPlainTextChunks(ctx context.Context, keyboard browser.KeyboardInputTab, value string) error {
+	// WebSurface native text input is bounded to 4096 UTF-8 bytes/call. Split
+	// only between runes and preserve the complete prompt without truncation.
+	const maxChunkBytes = 3072
+	for len(value) > 0 {
+		end := len(value)
+		if end > maxChunkBytes {
+			end = maxChunkBytes
+			for end > 0 && end < len(value) && (value[end]&0xc0) == 0x80 {
+				end--
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := keyboard.InsertText(ctx, value[:end]); err != nil {
+			return err
+		}
+		value = value[end:]
+	}
+	return nil
+}
+
+func verifyPlainPromptExpression(prompt, connector string) string {
+	return fmt.Sprintf(`/*codemcp:verify-plain*/(()=>{%s
+%s
+const c=safeComposer(),name=%s,expected=%s;
+const text=c.innerText||c.textContent||'',integrity=s=>(s||'').replace(/\s+/g,' ').trim();
+if(integrity(text)!==integrity(expected))throw new Error('native plain prompt did not persist intact');
+if(connectorTokens(c,name).length!==0)throw new Error('native plain prompt unexpectedly created a connector mention');
+return {text,connector_count:0};})()`,
+		composerSafetyPrelude(), connectorMentionPrelude(), jsString(connector), jsString(connectorRoutePrefix(connector)+prompt))
+}
+
+type connectorPickerStatus struct {
+	Open bool `json:"open"`
+}
+
+func connectorPickerStatusExpression() string {
+	return fmt.Sprintf(`/*codemcp:mention-picker-status*/(()=>{%s
+if(location.origin!=='https://chatgpt.com')throw new Error('mention picker origin changed');
+const panels=[...document.querySelectorAll('[data-composer-overlay-floating-ui="true"] [data-mention-list-scroll-area]')].filter(visible);
+if(panels.length>1)throw new Error('multiple visible mention menus');
+return {open:panels.length===1};})()`, visiblePrelude())
+}
+
+func dismissConnectorMentionPicker(ctx context.Context, tab browser.BrowserTab) error {
+	for attempt := 0; attempt < 3; attempt++ {
+		var status connectorPickerStatus
+		if err := tab.Evaluate(ctx, connectorPickerStatusExpression(), &status); err != nil {
+			return err
+		}
+		if !status.Open {
+			return nil
+		}
+		if attempt == 2 {
+			break
+		}
+		keyboard, ok := tab.(browser.KeyboardInputTab)
+		if !ok {
+			return fmt.Errorf("mention menu remained open without native keyboard")
+		}
+		if err := keyboard.PressKey(ctx, "\x1b"); err != nil {
+			return err
+		}
+		if err := waitConnectorControl(ctx, 80*time.Millisecond); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("ChatGPT mention menu remained open before plain-text fallback")
+}
+
+// The plain-text Send path checks the full prefix+body and ensures that no
+// structured token was silently added between attachment and submission.
+func activatePlainSendExpression(connector, prompt string) string {
+	return fmt.Sprintf(`/*codemcp:send-plain*/(async()=>{%s
+%s
+const c=safeComposer(),name=%s,expected=%s;
+const form=c.closest('form'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const integrity=s=>(s||'').replace(/\s+/g,' ').trim();
+for(let attempt=0;attempt<40;attempt++){
+  const sends=[...form.querySelectorAll(%s)].filter(visible);
+  if(sends.length>1)throw new Error('send control is ambiguous');
+  if(sends.length===1&&sends[0].disabled!==true&&sends[0].getAttribute('aria-disabled')!=='true'){
+    if(safeComposer()!==c)throw new Error('composer replaced before plain fallback Send');
+    if(integrity(c.innerText||c.textContent||'')!==integrity(expected))throw new Error('plain connector prompt changed before Send');
+    if(connectorTokens(c,name).length!==0)throw new Error('unexpected structured mention in plain fallback');
+    if([...document.querySelectorAll('[data-mention-list-scroll-area]')].some(visible))throw new Error('mention picker still open before plain fallback Send');
+    sends[0].click();return {activated:true};
+  }
+  await sleep(100);
+}
+throw new Error('send control did not become ready');})()`,
+		composerSafetyPrelude(), connectorMentionPrelude(), jsString(connector), jsString(connectorRoutePrefix(connector)+prompt), jsString(SendButtonSelector))
+}
+
+func activatePlainSend(ctx context.Context, tab browser.BrowserTab, connector, prompt string) (sendResult, error) {
 	var result sendResult
-	if err := tab.Evaluate(ctx, activateSendExpression(), &result); err != nil {
+	if err := tab.Evaluate(ctx, activatePlainSendExpression(connector, prompt), &result); err != nil {
+		return sendResult{}, err
+	}
+	return result, nil
+}
+
+func activateSendExpression(connector ...string) string {
+	name := ""
+	if len(connector) != 0 {
+		name = connector[0]
+	}
+	return fmt.Sprintf(`/*codemcp:send*/(async()=>{%s
+%s
+const name=%s, sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const composer=safeComposer(),form=composer.closest('form');
+for(let attempt=0;attempt<40;attempt++){
+  const sends=[...form.querySelectorAll(%s)].filter(visible);
+  if(sends.length>1)throw new Error('send control is ambiguous');
+  if(sends.length===1){
+    const send=sends[0];
+    if(!send.disabled&&send.getAttribute('aria-disabled')!=='true'){
+      const current=safeComposer();
+      if(current!==composer)throw new Error('composer changed before submission');
+      if(name){const chosen=connectorTokens(current,name);
+        if(chosen.length!==1||!connectorAtStart(current,chosen[0]))throw new Error('connector mention lost before submission');}
+      send.click();return {activated:true};
+    }
+  }
+  await sleep(100);
+}
+throw new Error('send control did not become ready');})()`,
+		composerSafetyPrelude(), connectorMentionPrelude(), jsString(name), jsString(SendButtonSelector))
+}
+
+func activateSend(ctx context.Context, tab browser.BrowserTab, connector string) (sendResult, error) {
+	var result sendResult
+	if err := tab.Evaluate(ctx, activateSendExpression(connector), &result); err != nil {
 		return sendResult{}, err
 	}
 	return result, nil

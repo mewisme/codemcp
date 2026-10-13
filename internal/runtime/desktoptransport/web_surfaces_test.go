@@ -21,6 +21,82 @@ type webSurfaceTestBackend struct{}
 
 var _ chatgptweb.DesktopRuntime = (*WebSurfaceBridge)(nil)
 var _ browser.BrowserTab = (*RemoteWebSurfaceTab)(nil)
+var _ browser.KeyboardInputTab = (*RemoteWebSurfaceTab)(nil)
+
+func TestRemoteWebSurfaceNativeKeyboardAllowlistAndLeaseBinding(t *testing.T) {
+	var calls []string
+	caller := &fakeWebSurfaceCaller{handler: func(_ context.Context, session desktopprotocol.SessionID, name string, payload json.RawMessage) (json.RawMessage, error) {
+		if session != "dsk_keyboard" {
+			return nil, errors.New("wrong desktop session")
+		}
+		var envelope struct {
+			SurfaceID desktopprotocol.SurfaceID `json:"surface_id"`
+		}
+		if err := json.Unmarshal(payload, &envelope); err != nil {
+			return nil, err
+		}
+		if envelope.SurfaceID != "surface_keyboard" {
+			return nil, errors.New("wrong surface")
+		}
+		switch name {
+		case SurfaceKeyCallback:
+			var request SurfaceKeyRequest
+			if err := json.Unmarshal(payload, &request); err != nil {
+				return nil, err
+			}
+			calls = append(calls, "key:"+request.Key)
+		case SurfaceInsertTextCallback:
+			var request SurfaceInsertTextRequest
+			if err := json.Unmarshal(payload, &request); err != nil {
+				return nil, err
+			}
+			calls = append(calls, "text:"+request.Text)
+		default:
+			return nil, errors.New("unexpected callback")
+		}
+		return json.RawMessage("{}"), nil
+	}}
+	tab := newRemoteWebSurfaceTab("surface_keyboard", "dsk_keyboard", desktopprotocol.SurfaceCapabilities{Keyboard: true}, caller)
+	for _, key := range []string{"@", " ", "\x1b"} {
+		if err := tab.PressKey(t.Context(), key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tab.InsertText(t.Context(), "WSL"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(calls, "|") != "key:@|key: |key:\x1b|text:WSL" {
+		t.Fatalf("keyboard callback sequence=%q", calls)
+	}
+	for _, key := range []string{"Enter", "Tab", "x", ""} {
+		if err := tab.PressKey(t.Context(), key); err == nil {
+			t.Fatalf("accepted unauthorized key %q", key)
+		}
+	}
+	if err := tab.InsertText(t.Context(), strings.Repeat("x", 4097)); err == nil {
+		t.Fatal("accepted oversized input")
+	}
+	if err := tab.InsertText(t.Context(), string([]byte{0xff})); err == nil {
+		t.Fatal("accepted invalid UTF-8")
+	}
+	if len(calls) != 4 {
+		t.Fatalf("rejected keyboard input reached host: %v", calls)
+	}
+	oldHost := newRemoteWebSurfaceTab("surface_keyboard", "dsk_keyboard", desktopprotocol.SurfaceCapabilities{}, caller)
+	if err := oldHost.PressKey(t.Context(), "@"); err == nil {
+		t.Fatal("legacy host did not fail closed")
+	}
+	if err := oldHost.InsertText(t.Context(), "WSL"); err == nil {
+		t.Fatal("legacy host did not fail closed on text")
+	}
+	tab.fail(errors.New("surface host disconnected"))
+	if err := tab.PressKey(t.Context(), "@"); err == nil {
+		t.Fatal("closed tab received keyboard input")
+	}
+	if len(calls) != 4 {
+		t.Fatalf("closed tab sent callback: %v", calls)
+	}
+}
 
 func (webSurfaceTestBackend) ID() managedagent.BackendID { return "surface-test" }
 func (webSurfaceTestBackend) Ready(context.Context) (managedagent.Readiness, error) {
@@ -209,7 +285,7 @@ func testWebSurfaceSession(maxSurfaces int) desktopprotocol.SessionInfo {
 			Engine: "webview2", ProfileID: desktopprotocol.ProfileID(idgen.Must("profile", 8)), ProfileReady: true,
 			MaxSurfaces: maxSurfaces,
 			Surface: desktopprotocol.SurfaceCapabilities{
-				Navigate: true, Evaluate: true, Close: true, Focus: true, Visibility: true,
+				Navigate: true, Evaluate: true, Close: true, Focus: true, Keyboard: true, Visibility: true,
 			},
 		},
 		ControlAttached: true,
@@ -493,6 +569,8 @@ func TestChatGPTDriverOperatesAgainstRemoteWebSurface(t *testing.T) {
 				value = json.RawMessage(`{"origin":"https://chatgpt.com","composer_count":1,"model_control_count":0,"think_control_count":0}`)
 			case strings.Contains(request.Expression, "/*codemcp:popover-recovery*/"):
 				value = json.RawMessage(`{"closed":true}`)
+			case strings.Contains(request.Expression, "/*codemcp:popover-status*/"):
+				value = json.RawMessage(`{"open":false}`)
 			case strings.Contains(request.Expression, "/*codemcp:composer-focus*/"):
 				value = json.RawMessage(`{"focused":true}`)
 			case strings.Contains(request.Expression, "/*codemcp:auto-model*/"):

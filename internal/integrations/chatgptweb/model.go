@@ -74,4 +74,16 @@ type TurnResult struct {
 	ToolObserved bool
 	Model        string
 	Connector    string
+	// ConnectorRoute reports whether the plugin mention was proven or only
+	// included as literal text in the submitted user prompt.
+	ConnectorRoute ConnectorRoute
 }
+
+type ConnectorRoute string
+
+const (
+	ConnectorRouteNone      ConnectorRoute = ""
+	ConnectorRouteMenu      ConnectorRoute = "menu"
+	ConnectorRouteTyped     ConnectorRoute = "typed_space"
+	ConnectorRoutePlainText ConnectorRoute = "plain_text"
+)

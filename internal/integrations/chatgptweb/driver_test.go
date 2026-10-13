@@ -7,9 +7,14 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"go.mewis.me/codemcp/internal/integrations/browser"
 )
+
+// Connector names in tests are injected like AgentBackendSettings. They must
+// use a mock connector name instead of relying on the local user's config.
+const testConnectorName = "Fixture Connector"
 
 type driverFakeTab struct {
 	mu sync.Mutex
@@ -23,50 +28,73 @@ type driverFakeTab struct {
 	attachCalls int
 	sendCalls   int
 
-	surfaces               []domSnapshot
-	surfaceAt              int
-	surfaceErrorsRemaining int
-	controls               controlResult
-	controlsErr            error
-	controlsUntilTimeout   bool
-	probe                  controlCapabilities
-	probeErr               error
-	probeUntilTimeout      bool
-	probeCalls             int
-	thinkCalls             int
-	thinkErr               error
-	thinkUntilTimeout      bool
-	thinkResult            freeThinkResult
-	thinkExpressions       []string
-	onboardingCalls        int
-	onboardingClickCalls   int
-	onboardingErr          error
-	onboardingPending      bool
-	onboardingNeverClears  bool
-	onboardingPendingPolls int
-	onboardingClicked      bool
-	autoModelCalls         int
-	chatModeCalls          int
-	chatModeErr            error
-	autoModelErr           error
-	autoModel              autoModelSelectionResult
-	paidSliderCalls        int
-	paidSliderErr          error
-	paidSlider             paidSliderSnapshot
-	sliderAdjustmentCalls  int
-	sliderAdjustmentErr    error
-	sliderAdjustment       sliderAdjustmentResult
-	recoveryCalls          int
-	recoveryErr            error
-	recoveryFailures       int
-	focusCalls             int
-	focusErr               error
-	focusFailures          int
-	attachText             string
-	attachConnectorCount   int
-	attachErr              error
-	send                   sendResult
-	sendErr                error
+	surfaces                 []domSnapshot
+	surfaceAt                int
+	surfaceErrorsRemaining   int
+	controls                 controlResult
+	controlsErr              error
+	controlsUntilTimeout     bool
+	probe                    controlCapabilities
+	probeErr                 error
+	probeUntilTimeout        bool
+	probeCalls               int
+	thinkCalls               int
+	thinkErr                 error
+	thinkUntilTimeout        bool
+	thinkResult              freeThinkResult
+	thinkExpressions         []string
+	onboardingCalls          int
+	onboardingClickCalls     int
+	onboardingErr            error
+	onboardingPending        bool
+	onboardingNeverClears    bool
+	onboardingPendingPolls   int
+	onboardingClicked        bool
+	autoModelCalls           int
+	chatModeCalls            int
+	chatModeErr              error
+	autoModelErr             error
+	autoModel                autoModelSelectionResult
+	paidSliderCalls          int
+	paidSliderErr            error
+	paidSlider               paidSliderSnapshot
+	sliderAdjustmentCalls    int
+	sliderAdjustmentErr      error
+	sliderAdjustment         sliderAdjustmentResult
+	recoveryCalls            int
+	recoveryErr              error
+	recoveryFailures         int
+	modelPopoverOpen         bool
+	modelPopoverEscapes      int
+	focusCalls               int
+	focusErr                 error
+	focusFailures            int
+	composerFocused          bool
+	attachText               string
+	attachTextResponses      []string
+	attachConnectorCount     int
+	connectorProbeFailures   int
+	connectorMenuSelections  []string
+	connectorMenuUnavailable bool
+	connectorTypedVerified   bool
+	plainAttachText          string
+	plainAttachCalls         int
+	plainNativeEnabled       bool
+	plainNativeText          string
+	plainNativeChunks        []string
+	mentionPickerOpen        bool
+	mentionPickerEscapes     int
+	plainSendCalls           int
+	plainSendExpression      string
+	attachErr                error
+	keyboardKeys             []string
+	keyboardText             []string
+	keyboardErr              error
+	primeCalls               int
+	primeErr                 error
+	primeFailures            int
+	send                     sendResult
+	sendErr                  error
 }
 
 func newDriverFakeTab() *driverFakeTab {
@@ -77,6 +105,7 @@ func newDriverFakeTab() *driverFakeTab {
 		autoModel:        autoModelSelectionResult{Selected: true},
 		sliderAdjustment: sliderAdjustmentResult{Verified: true},
 		thinkResult:      freeThinkResult{Verified: true, Reason: "verified"},
+		composerFocused:  true,
 	}
 }
 
@@ -253,6 +282,28 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 		}
 		*value = popoverRecoveryResult{Closed: true}
 		return nil
+	case strings.Contains(expression, "/*codemcp:popover-status*/"):
+		value, ok := result.(*modelPopoverStatusResult)
+		if !ok {
+			return errors.New("model popover status result type mismatch")
+		}
+		*value = modelPopoverStatusResult{Open: tab.modelPopoverOpen}
+		return nil
+	case strings.Contains(expression, "/*codemcp:keyboard-prime*/"):
+		tab.primeCalls++
+		if tab.primeFailures > 0 {
+			tab.primeFailures--
+			return errors.New("transient blank-tab bootstrap")
+		}
+		if tab.primeErr != nil {
+			return tab.primeErr
+		}
+		value, ok := result.(*keyboardPrimeResult)
+		if !ok {
+			return errors.New("keyboard prime result type mismatch")
+		}
+		*value = keyboardPrimeResult{Ready: true}
+		return nil
 	case strings.Contains(expression, "/*codemcp:composer-focus*/"):
 		tab.focusCalls++
 		if tab.focusFailures > 0 {
@@ -268,6 +319,90 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 		}
 		*value = composerFocusResult{Focused: true}
 		return nil
+	case strings.Contains(expression, "/*codemcp:focus-status*/"):
+		value, ok := result.(*composerFocusResult)
+		if !ok {
+			return errors.New("focus status result type mismatch")
+		}
+		*value = composerFocusResult{Focused: tab.composerFocused}
+		return nil
+	case strings.Contains(expression, "/*codemcp:connector-reset*/"):
+		value, ok := result.(*composerResetResult)
+		if !ok {
+			return errors.New("connector reset result type mismatch")
+		}
+		*value = composerResetResult{Ready: true}
+		return nil
+	case strings.Contains(expression, "/*codemcp:connector-probe*/"):
+		value, ok := result.(*connectorProbeResult)
+		if !ok {
+			return errors.New("connector probe result type mismatch")
+		}
+		confirmed := tab.attachConnectorCount == 1 || (tab.connectorTypedVerified && len(tab.keyboardText) > 0)
+		if tab.connectorProbeFailures > 0 {
+			tab.connectorProbeFailures--
+			confirmed = false
+		}
+		*value = connectorProbeResult{Confirmed: confirmed, PlainPrefix: !confirmed, Focused: true}
+		return nil
+	case strings.Contains(expression, "/*codemcp:connector-menu-select*/"):
+		value, ok := result.(*connectorMenuSelectResult)
+		if !ok {
+			return errors.New("connector menu selection result type mismatch")
+		}
+		tab.connectorMenuSelections = append(tab.connectorMenuSelections, expression)
+		clicked := tab.attachConnectorCount == 1 && !tab.connectorMenuUnavailable
+		count := 0
+		if clicked {
+			count = 1
+		}
+		*value = connectorMenuSelectResult{Ready: true, Clicked: clicked, Matches: count, AvailableItems: 1}
+		return nil
+	case strings.Contains(expression, "/*codemcp:mention-picker-status*/"):
+		value, ok := result.(*connectorPickerStatus)
+		if !ok {
+			return errors.New("mention picker status result type mismatch")
+		}
+		*value = connectorPickerStatus{Open: tab.mentionPickerOpen}
+		return nil
+	case strings.Contains(expression, "/*codemcp:attach-plain*/"):
+		tab.plainAttachCalls++
+		if tab.attachErr != nil {
+			return tab.attachErr
+		}
+		value, ok := result.(*promptAttachResult)
+		if !ok {
+			return errors.New("plain attach result type mismatch")
+		}
+		*value = promptAttachResult{Text: tab.plainAttachText, ConnectorCount: 0}
+		return nil
+	case strings.Contains(expression, "/*codemcp:verify-plain*/"):
+		tab.plainAttachCalls++
+		if tab.attachErr != nil {
+			return tab.attachErr
+		}
+		value, ok := result.(*promptAttachResult)
+		if !ok {
+			return errors.New("native plain prompt proof result type mismatch")
+		}
+		text := tab.plainNativeText
+		if tab.plainAttachText != "" {
+			text = tab.plainAttachText
+		}
+		*value = promptAttachResult{Text: text, ConnectorCount: 0}
+		return nil
+	case strings.Contains(expression, "/*codemcp:send-plain*/"):
+		tab.plainSendCalls++
+		tab.plainSendExpression = expression
+		if tab.sendErr != nil {
+			return tab.sendErr
+		}
+		value, ok := result.(*sendResult)
+		if !ok {
+			return errors.New("plain send result type mismatch")
+		}
+		*value = tab.send
+		return nil
 	case strings.Contains(expression, "/*codemcp:attach*/"):
 		tab.attachCalls++
 		if tab.attachErr != nil {
@@ -277,7 +412,12 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 		if !ok {
 			return errors.New("attach result type mismatch")
 		}
-		*value = promptAttachResult{Text: tab.attachText, ConnectorCount: tab.attachConnectorCount}
+		body := tab.attachText
+		if len(tab.attachTextResponses) > 0 {
+			body = tab.attachTextResponses[0]
+			tab.attachTextResponses = tab.attachTextResponses[1:]
+		}
+		*value = promptAttachResult{Text: body, ConnectorCount: tab.attachConnectorCount}
 		return nil
 	case strings.Contains(expression, "/*codemcp:send*/"):
 		tab.sendCalls++
@@ -299,6 +439,47 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 	default:
 		return errors.New("unexpected browser expression")
 	}
+}
+
+func (tab *driverFakeTab) PressKey(_ context.Context, key string) error {
+	tab.mu.Lock()
+	defer tab.mu.Unlock()
+	tab.keyboardKeys = append(tab.keyboardKeys, key)
+	if key == "\x1b" && tab.modelPopoverOpen {
+		tab.modelPopoverEscapes++
+		if tab.keyboardErr == nil {
+			tab.modelPopoverOpen = false
+		}
+	}
+	if key == "\x1b" && tab.mentionPickerOpen && tab.keyboardErr == nil {
+		tab.mentionPickerOpen = false
+		tab.mentionPickerEscapes++
+	}
+	if key == "@" {
+		tab.composerFocused = true
+	}
+	return tab.keyboardErr
+}
+
+func (tab *driverFakeTab) InsertText(_ context.Context, value string) error {
+	tab.mu.Lock()
+	defer tab.mu.Unlock()
+	if strings.HasPrefix(value, "@") {
+		if !tab.plainNativeEnabled {
+			return errors.New("native plain insertion unavailable in this fake")
+		}
+		tab.mentionPickerOpen = true
+		tab.plainNativeChunks = append(tab.plainNativeChunks, value)
+		tab.plainNativeText += value
+		return tab.keyboardErr
+	}
+	if tab.plainNativeEnabled && len(tab.plainNativeChunks) > 0 {
+		tab.plainNativeChunks = append(tab.plainNativeChunks, value)
+		tab.plainNativeText += value
+		return tab.keyboardErr
+	}
+	tab.keyboardText = append(tab.keyboardText, value)
+	return tab.keyboardErr
 }
 
 func (tab *driverFakeTab) Done() <-chan struct{} { return tab.done }
@@ -525,14 +706,14 @@ func TestDriverFailsClosedOnExplicitModelMismatch(t *testing.T) {
 	}
 }
 
-func TestDriverFailsClosedOnConnectorMismatch(t *testing.T) {
+func TestDriverRejectsCorruptPlainFallbackAfterConnectorMismatch(t *testing.T) {
 	tab := newDriverFakeTab()
 	tab.setSurfaces(readySurface(), readySurface())
 	tab.attachText = "task"
 	tab.attachConnectorCount = 0
 	driver := testDriver(t, tab)
 	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: "CodeMCP", RequireConnector: true})
-	if !IsDriverErrorCode(err, ErrorConnectorMismatch) {
+	if !IsDriverErrorCode(err, ErrorUIContract) {
 		t.Fatalf("error=%v", err)
 	}
 }
@@ -541,7 +722,7 @@ func TestDriverRequiresWorkspaceIDForManagedConnectorContext(t *testing.T) {
 	tab := newDriverFakeTab()
 	tab.setSurfaces(readySurface(), readySurface())
 	driver := testDriver(t, tab)
-	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", ConnectorName: "WSL", RequireConnector: true})
+	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", ConnectorName: testConnectorName, RequireConnector: true})
 	if !IsDriverErrorCode(err, ErrorConnectorMismatch) || !strings.Contains(err.Error(), "workspace ID") {
 		t.Fatalf("error=%v", err)
 	}
@@ -564,7 +745,7 @@ func TestDriverDoesNotFailOnChatGPTComposerReformatting(t *testing.T) {
 	driver := testDriver(t, tab)
 	result, err := driver.Start(context.Background(), TurnRequest{
 		Bootstrap: "bootstrap\nwith\nlayout", Prompt: "task with different formatting",
-		WorkspaceID: "ws_test", ConnectorName: "WSL", RequireConnector: true,
+		WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true,
 	})
 	if err != nil {
 		t.Fatalf("composer formatting difference must not fail the turn: %v", err)
@@ -581,7 +762,7 @@ func TestDriverRejectsComposerContentMutation(t *testing.T) {
 	tab.attachConnectorCount = 1
 	driver := testDriver(t, tab)
 	_, err := driver.Start(context.Background(), TurnRequest{
-		Prompt: "task with original content", WorkspaceID: "ws_test", ConnectorName: "WSL", RequireConnector: true,
+		Prompt: "task with original content", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true,
 	})
 	if !IsDriverErrorCode(err, ErrorUIContract) || !strings.Contains(err.Error(), "prompt body changed") {
 		t.Fatalf("error=%v", err)
@@ -594,7 +775,7 @@ func TestDriverStillRejectsMissingPromptBody(t *testing.T) {
 	tab.attachText = "   "
 	tab.attachConnectorCount = 1
 	driver := testDriver(t, tab)
-	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: "WSL", RequireConnector: true})
+	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
 	if !IsDriverErrorCode(err, ErrorUIContract) || !strings.Contains(err.Error(), "prompt body") {
 		t.Fatalf("error=%v", err)
 	}
@@ -729,7 +910,7 @@ func TestDriverFollowUpPromptBoundIncludesConnectorRoute(t *testing.T) {
 	}
 	driver.started = true
 	driver.state = TurnFinal
-	driver.request = TurnRequest{WorkspaceID: "ws_test", ConnectorName: "WSL", RequireConnector: true}
+	driver.request = TurnRequest{WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true}
 	prompt := strings.Repeat("x", 30)
 	if len([]byte(prompt)) > driver.maxPromptBytes {
 		t.Fatal("fixture raw prompt already exceeds bound")
@@ -741,7 +922,7 @@ func TestDriverFollowUpPromptBoundIncludesConnectorRoute(t *testing.T) {
 
 func TestSendActivationWaitsForReadyControlBeforeSingleClick(t *testing.T) {
 	expression := activateSendExpression()
-	for _, required := range []string{"attempt<40", "await sleep(100)", "send.click();return {activated:true}", "send control did not become ready"} {
+	for _, required := range []string{"attempt<40", "await sleep(100)", "send.click();return {activated:true}", "send control did not become ready", "connectorAtStart(current,chosen[0])"} {
 		if !strings.Contains(expression, required) {
 			t.Fatalf("send activation expression missing %q", required)
 		}
@@ -778,34 +959,288 @@ func TestConfigureControlsExpressionOnlySelectsModel(t *testing.T) {
 	}
 }
 
-func TestAttachPromptExpressionUsesDirectConnectorMentionWithoutCMDKSelection(t *testing.T) {
-	if got, want := connectorRoutePrefix("WSL"), "@WSL "; got != want {
+func TestAttachPromptRequiresResolvedConnectorMention(t *testing.T) {
+	if got, want := connectorRoutePrefix(testConnectorName), "@"+testConnectorName+" "; got != want {
 		t.Fatalf("connector route prefix=%q want=%q", got, want)
 	}
-	expression := attachPromptExpression("Workspace ID: ws_5ad2e1f68cd35a46\n\ntask", "WSL")
+	expression := attachPromptExpression("Workspace ID: ws_5ad2e1f68cd35a46\n\ntask", testConnectorName)
 	for _, required := range []string{
-		`"@WSL "`,
 		`"Workspace ID: ws_5ad2e1f68cd35a46\n\ntask"`,
-		"c.innerText||c.textContent",
+		"connectorTokens(c,name)",
+		"if(name&&chosen.length!==1)",
+		"if(name&&after.length!==1)",
+		"connectorAtStart(c,after[0])",
 		"app-mention-display-name",
 		"data-keyword",
 		"aria-label",
-		"raw.startsWith(value)",
 	} {
 		if !strings.Contains(expression, required) {
 			t.Fatalf("connector mention expression missing %q", required)
 		}
 	}
-	if strings.Contains(expression, `"@WSL ws_5ad2e1f68cd35a46`) {
-		t.Fatal("connector route must not duplicate workspace ID outside the prompt body")
-	}
-	for _, forbidden := range []string{"cmdk", "data-list-navigation-item", ".click()", "Personalized", "Unpersonalized"} {
+	for _, forbidden := range []string{"cmdk", "data-list-navigation-item", ".click()", "Personalized", "Unpersonalized", "const value=route+", "else{prefixes=[route]"} {
 		if strings.Contains(expression, forbidden) {
-			t.Fatalf("direct connector mention unexpectedly depends on picker behavior %q", forbidden)
+			t.Fatalf("connector verification contains unsafe fallback %q", forbidden)
 		}
 	}
 	if strings.Contains(expression, "clone.textContent") {
 		t.Fatal("connector prompt integrity must not use detached textContent because it drops rendered newlines")
+	}
+	probe := probeConnectorExpression(testConnectorName)
+	if !strings.Contains(probe, "chosen.length===1") || !strings.Contains(probe, "connectorAtStart(c,chosen[0])") {
+		t.Fatal("connector probe must require one structured mention at the composer start")
+	}
+}
+
+func TestNativeConnectorKeyboardActivationPrecedesPromptAndSend(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	driver := testDriver(t, tab)
+	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ConnectorRoute != ConnectorRouteMenu {
+		t.Fatalf("floating menu did not win first priority: %q", result.ConnectorRoute)
+	}
+	if got := strings.Join(tab.keyboardKeys, "|"); got != "@" {
+		t.Fatalf("native keys=%q want @ only", got)
+	}
+	if len(tab.keyboardText) != 0 || len(tab.connectorMenuSelections) != 1 || !strings.Contains(tab.connectorMenuSelections[0], jsString(testConnectorName)) || tab.attachCalls != 1 || tab.sendCalls != 1 {
+		t.Fatalf("menu activation or submission changed: text=%v selections=%v attach=%d send=%d", tab.keyboardText, len(tab.connectorMenuSelections), tab.attachCalls, tab.sendCalls)
+	}
+}
+
+func TestNativePlainPromptClosesMentionPickerBeforeIntegrityProof(t *testing.T) {
+	tab := newDriverFakeTab()
+	tab.plainNativeEnabled = true
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	const connector = "MCP NAME WITH SPACE"
+	const prompt = "Line one\nLine two\nLine three"
+	got, err := attachPlainPrompt(ctx, tab, prompt, connector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := connectorRoutePrefix(connector) + prompt
+	if got.Text != want || got.ConnectorCount != 0 || tab.mentionPickerOpen || tab.mentionPickerEscapes != 1 || tab.plainAttachCalls != 1 {
+		t.Fatalf("native plain prefix menu safety: got=%+v open=%t escapes=%d attach=%d", got, tab.mentionPickerOpen, tab.mentionPickerEscapes, tab.plainAttachCalls)
+	}
+}
+
+func TestNativePlainPromptChunksPreserveLongUnicodeText(t *testing.T) {
+	tab := newDriverFakeTab()
+	tab.plainNativeEnabled = true
+	full := "@" + strings.Repeat("học", 1200)
+	if err := insertPlainTextChunks(context.Background(), tab, full); err != nil {
+		t.Fatal(err)
+	}
+	if len(tab.plainNativeChunks) < 2 || tab.plainNativeText != full {
+		t.Fatalf("unicode prompt was not preserved across bounded native chunks: chunks=%d got_bytes=%d want_bytes=%d", len(tab.plainNativeChunks), len(tab.plainNativeText), len(full))
+	}
+	for _, chunk := range tab.plainNativeChunks {
+		if len(chunk) > 3072 || !utf8.ValidString(chunk) {
+			t.Fatalf("native input chunk splits a rune or exceeds transport limit: bytes=%d", len(chunk))
+		}
+	}
+}
+
+func TestNativeConnectorUsesRequestedConfigNameNotFallback(t *testing.T) {
+	const configured = "Another Internal App"
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	driver := testDriver(t, tab)
+	if _, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: configured, RequireConnector: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(tab.keyboardText) != 0 || len(tab.connectorMenuSelections) != 1 || !strings.Contains(tab.connectorMenuSelections[0], jsString(configured)) || tab.attachCalls != 1 || tab.sendCalls != 1 {
+		t.Fatalf("driver ignored configured connector: selections=%v attach=%d send=%d", len(tab.connectorMenuSelections), tab.attachCalls, tab.sendCalls)
+	}
+}
+
+func TestConnectorTypedSpaceFallbackAfterPickerMiss(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.connectorMenuUnavailable = true
+	driver := testDriver(t, tab)
+	driver.controlTimeout = 2 * time.Second
+	driver.turnTimeout = 3 * time.Second
+	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ConnectorRoute != ConnectorRouteTyped || strings.Join(tab.keyboardKeys, "|") != "@|@| " || len(tab.keyboardText) != 1 || tab.keyboardText[0] != testConnectorName || tab.plainAttachCalls != 0 || tab.plainSendCalls != 0 || tab.sendCalls != 1 {
+		t.Fatalf("typed connector fallback order incorrect: route=%s keys=%v text=%v plainAttach=%d plainSend=%d structuredSend=%d", result.ConnectorRoute, tab.keyboardKeys, tab.keyboardText, tab.plainAttachCalls, tab.plainSendCalls, tab.sendCalls)
+	}
+}
+
+func TestConnectorPlainTextLastResortKeepsExactPrefix(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 0
+	tab.connectorMenuUnavailable = true
+	tab.plainAttachText = connectorRoutePrefix(testConnectorName) + "task"
+	driver := testDriver(t, tab)
+	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ConnectorRoute != ConnectorRoutePlainText || result.Connector != testConnectorName || tab.plainAttachCalls != 1 || tab.plainSendCalls != 1 || tab.attachCalls != 0 || tab.sendCalls != 0 {
+		t.Fatalf("plain route did not use isolated attachment and Send: route=%s attach=%d plainAttach=%d send=%d plainSend=%d", result.ConnectorRoute, tab.attachCalls, tab.plainAttachCalls, tab.sendCalls, tab.plainSendCalls)
+	}
+	if !strings.Contains(tab.plainSendExpression, jsString(tab.plainAttachText)) || connectorRouteResultText(result) == result.Text {
+		t.Fatalf("plain route did not verify prompt or announce unverified activation")
+	}
+}
+
+func TestConnectorAttachmentCorruptionFallsBackFromMenuToTyped(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.attachTextResponses = []string{"corrupted structured body", "task"}
+	driver := testDriver(t, tab)
+	driver.controlTimeout = 2 * time.Second
+	driver.turnTimeout = 3 * time.Second
+	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ConnectorRoute != ConnectorRouteTyped || tab.attachCalls != 2 || tab.plainAttachCalls != 0 || tab.plainSendCalls != 0 || tab.sendCalls != 1 {
+		t.Fatalf("corrupted menu attachment did not retry typed route before submission: route=%s structuredAttach=%d plainAttach=%d structuredSend=%d plainSend=%d", result.ConnectorRoute, tab.attachCalls, tab.plainAttachCalls, tab.sendCalls, tab.plainSendCalls)
+	}
+}
+
+func TestConnectorAttachmentCorruptionFallsBackToPlainText(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.attachTextResponses = []string{"corrupted menu body", "corrupted typed body"}
+	tab.plainAttachText = connectorRoutePrefix(testConnectorName) + "task"
+	driver := testDriver(t, tab)
+	driver.controlTimeout = 2 * time.Second
+	driver.turnTimeout = 3 * time.Second
+	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ConnectorRoute != ConnectorRoutePlainText || tab.attachCalls != 2 || tab.plainAttachCalls != 1 || tab.sendCalls != 0 || tab.plainSendCalls != 1 {
+		t.Fatalf("corrupted structured attachments bypassed the ordered plain fallback: route=%s structuredAttach=%d plainAttach=%d structuredSend=%d plainSend=%d", result.ConnectorRoute, tab.attachCalls, tab.plainAttachCalls, tab.sendCalls, tab.plainSendCalls)
+	}
+}
+
+func TestConnectorAttachmentCorruptionNeverSubmitsInvalidPlainFallback(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.attachTextResponses = []string{"corrupted menu body", "corrupted typed body"}
+	tab.plainAttachText = "also corrupted"
+	driver := testDriver(t, tab)
+	driver.controlTimeout = 2 * time.Second
+	driver.turnTimeout = 3 * time.Second
+	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if !IsDriverErrorCode(err, ErrorUIContract) || tab.sendCalls != 0 || tab.plainSendCalls != 0 || tab.plainAttachCalls != 1 {
+		t.Fatalf("invalid last resort sent a corrupt prompt: err=%v structuredSend=%d plainSend=%d plainAttach=%d", err, tab.sendCalls, tab.plainSendCalls, tab.plainAttachCalls)
+	}
+}
+
+func TestPlainTextConnectorFallbackRejectsPromptMutation(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 0
+	tab.plainAttachText = "other text"
+	driver := testDriver(t, tab)
+	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if !IsDriverErrorCode(err, ErrorUIContract) || tab.plainSendCalls != 0 || tab.sendCalls != 0 {
+		t.Fatalf("modified plain fallback must not send: err=%v plainSend=%d structuredSend=%d", err, tab.plainSendCalls, tab.sendCalls)
+	}
+}
+
+func TestManagedTurnMissingConnectorNameFailsBeforeNavigation(t *testing.T) {
+	tab := readyComposerTurnTab()
+	driver := testDriver(t, tab)
+	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", RequireConnector: true})
+	if !IsDriverErrorCode(err, ErrorConnectorMismatch) || len(tab.navigations) != 0 || tab.attachCalls != 0 || tab.sendCalls != 0 {
+		t.Fatalf("missing configured connector must fail closed: err=%v nav=%v attach=%d send=%d", err, tab.navigations, tab.attachCalls, tab.sendCalls)
+	}
+}
+
+func TestConnectorRetriesOnceBeforeAllowingSubmission(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.connectorProbeFailures = 8
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	if _, err := activateConnector(ctx, tab, "Internal Connector"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(tab.keyboardKeys, "|"); got != "@|@" {
+		t.Fatalf("connector retry did not perform exactly two native attempts: %q", got)
+	}
+	if len(tab.keyboardText) != 0 || len(tab.connectorMenuSelections) != 2 || !strings.Contains(tab.connectorMenuSelections[0], jsString("Internal Connector")) || !strings.Contains(tab.connectorMenuSelections[1], jsString("Internal Connector")) {
+		t.Fatalf("connector retry changed requested name: selections=%d", len(tab.connectorMenuSelections))
+	}
+}
+
+func TestManagedKeyboardIsPrimedBeforeChatGPTNavigation(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	driver := testDriver(t, tab)
+	if _, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true}); err != nil {
+		t.Fatal(err)
+	}
+	if tab.primeCalls != 1 || len(tab.navigations) != 1 || tab.attachCalls != 1 || tab.sendCalls != 1 {
+		t.Fatalf("unexpected native keyboard readiness sequence: prime=%d navigations=%v attach=%d send=%d", tab.primeCalls, tab.navigations, tab.attachCalls, tab.sendCalls)
+	}
+	prime := primeBrowserKeyboardExpression()
+	for _, required := range []string{"location.href!=='about:blank'", "editor.focus()", "document.activeElement===editor"} {
+		if !strings.Contains(prime, required) {
+			t.Fatalf("blank-tab keyboard prime missing %q", required)
+		}
+	}
+}
+
+func TestUnprimedKeyboardAllowsPlainFallbackButNotInvalidPrompt(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.primeErr = errors.New("blank tab input could not be focused")
+	driver := testDriver(t, tab)
+	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if !IsDriverErrorCode(err, ErrorUIContract) || tab.primeCalls != 2 || len(tab.navigations) != 2 || tab.navigations[0] != "about:blank" || tab.navigations[1] != TemporaryChatURL || tab.plainAttachCalls != 1 || tab.plainSendCalls != 0 || tab.sendCalls != 0 {
+		t.Fatalf("native prime failure must allow fallback but reject invalid plain composer: err=%v prime=%d nav=%v plainAttach=%d plainSend=%d send=%d", err, tab.primeCalls, tab.navigations, tab.plainAttachCalls, tab.plainSendCalls, tab.sendCalls)
+	}
+}
+
+func TestTransientManagedKeyboardPrimeRecoversBeforeSending(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.primeFailures = 1
+	tab.attachConnectorCount = 1
+	driver := testDriver(t, tab)
+	if _, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true}); err != nil {
+		t.Fatal(err)
+	}
+	if tab.primeCalls != 2 || len(tab.navigations) != 2 || tab.navigations[0] != "about:blank" || tab.navigations[1] != TemporaryChatURL || tab.attachCalls != 1 || tab.sendCalls != 1 {
+		t.Fatalf("keyboard prime reset did not precede actual ChatGPT route: prime=%d nav=%v attach=%d send=%d", tab.primeCalls, tab.navigations, tab.attachCalls, tab.sendCalls)
+	}
+}
+
+func TestUnfocusedComposerReceivesNativeKeyboardActivationBeforeConnector(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.composerFocused = false
+	tab.attachConnectorCount = 1
+	driver := testDriver(t, tab)
+	if _, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(tab.keyboardKeys, "|"); got != "@|@" {
+		t.Fatalf("unfocused composer did not receive initial trigger before configured connector mention: %q", got)
+	}
+	if tab.attachCalls != 1 || tab.sendCalls != 1 {
+		t.Fatalf("keyboard focus activation duplicated or lost prompt: attach=%d send=%d", tab.attachCalls, tab.sendCalls)
+	}
+}
+
+func TestNativeConnectorFailurePreventsPromptAndSend(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.keyboardErr = errors.New("browser native input failed")
+	driver := testDriver(t, tab)
+	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true})
+	if !IsDriverErrorCode(err, ErrorUIContract) || tab.attachCalls != 0 || tab.sendCalls != 0 || tab.plainSendCalls != 0 {
+		t.Fatalf("native failure must fall back but reject corrupt plain prompt: err=%v attach=%d send=%d plainSend=%d", err, tab.attachCalls, tab.sendCalls, tab.plainSendCalls)
 	}
 }
 

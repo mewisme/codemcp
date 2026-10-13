@@ -75,7 +75,7 @@ func runDesktopEffortProtocol(t *testing.T, scenario desktopEffortScenario) (cha
 		switch name {
 		case SurfaceCreateCallback:
 			return json.Marshal(SurfaceCreateResponse{Created: true})
-		case SurfaceNavigateCallback, SurfaceCloseCallback:
+		case SurfaceNavigateCallback, SurfaceCloseCallback, SurfaceKeyCallback, SurfaceInsertTextCallback:
 			return json.RawMessage("{}"), nil
 		case SurfaceEvaluateCallback:
 			var request SurfaceEvaluateRequest
@@ -93,6 +93,16 @@ func runDesktopEffortProtocol(t *testing.T, scenario desktopEffortScenario) (cha
 				value = json.RawMessage(`{"origin_ok":true,"temporary_chat":true,"authenticated":true,"composer":true}`)
 			case strings.Contains(request.Expression, "/*codemcp:onboarding*/"):
 				value = json.RawMessage(`{"pending":false,"clicked":false}`)
+			case strings.Contains(request.Expression, "/*codemcp:keyboard-prime*/"):
+				value = json.RawMessage(`{"ready":true}`)
+			case strings.Contains(request.Expression, "/*codemcp:focus-status*/"):
+				value = json.RawMessage(`{"focused":true}`)
+			case strings.Contains(request.Expression, "/*codemcp:connector-reset*/"):
+				value = json.RawMessage(`{"ready":true}`)
+			case strings.Contains(request.Expression, "/*codemcp:connector-probe*/"):
+				value, _ = json.Marshal(map[string]bool{"confirmed": !scenario.badConnector})
+			case strings.Contains(request.Expression, "/*codemcp:popover-status*/"):
+				value = json.RawMessage(`{"open":false}`)
 			case strings.Contains(request.Expression, "/*codemcp:surface*/"):
 				origin := "https://chatgpt.com"
 				if scenario.authExpired {
@@ -160,6 +170,28 @@ func runDesktopEffortProtocol(t *testing.T, scenario desktopEffortScenario) (cha
 			case strings.Contains(request.Expression, "/*codemcp:composer-focus*/"):
 				recorder.focusChecks++
 				value, _ = json.Marshal(map[string]any{"focused": !scenario.focusBlocked})
+			case strings.Contains(request.Expression, "/*codemcp:connector-menu-select*/"):
+				value, _ = json.Marshal(map[string]any{"ready": true, "clicked": !scenario.badConnector, "matches": 1, "available_items": 1})
+			case strings.Contains(request.Expression, "/*codemcp:mention-picker-status*/"):
+				value = json.RawMessage(`{"open":false}`)
+			case strings.Contains(request.Expression, "/*codemcp:verify-plain*/"):
+				recorder.attached++
+				text := "@Fixture Connector " + scenario.prompt
+				if scenario.corruptPrompt {
+					text = "tampered native plain fallback prompt"
+				}
+				value, _ = json.Marshal(map[string]any{"text": text, "connector_count": 0})
+			case strings.Contains(request.Expression, "/*codemcp:attach-plain*/"):
+				recorder.attached++
+				text := "@Fixture Connector " + scenario.prompt
+				if scenario.corruptPrompt {
+					text = "tampered plain fallback prompt"
+				}
+				value, _ = json.Marshal(map[string]any{"text": text, "connector_count": 0})
+			case strings.Contains(request.Expression, "/*codemcp:send-plain*/"):
+				recorder.sendCount++
+				recorder.observations = 0
+				value = json.RawMessage(`{"activated":true}`)
 			case strings.Contains(request.Expression, "/*codemcp:attach*/"):
 				recorder.attached++
 				prompt := scenario.prompt
@@ -210,7 +242,7 @@ func runDesktopEffortProtocol(t *testing.T, scenario desktopEffortScenario) (cha
 	}
 	request := chatgptweb.TurnRequest{
 		Prompt: scenario.prompt, Model: scenario.requestModel,
-		WorkspaceID: "ws_surface", ConnectorName: "WSL", RequireConnector: true,
+		WorkspaceID: "ws_surface", ConnectorName: "Fixture Connector", RequireConnector: true,
 	}
 	turnCtx, cancel := context.WithCancel(t.Context())
 	cancelTurn = cancel
@@ -279,8 +311,7 @@ func TestManagedDesktopAdaptiveEffortNeverBypassesHardGates(t *testing.T) {
 		{"focus cannot be verified", desktopEffortScenario{prompt: "task", focusBlocked: true}, chatgptweb.ErrorUIContract, 0, 0},
 		{"composer ambiguous", desktopEffortScenario{prompt: "task", composerCount: 2}, chatgptweb.ErrorUIContract, 0, 0},
 		{"unauthorized redirect", desktopEffortScenario{prompt: "task", authExpired: true}, chatgptweb.ErrorAuthentication, 0, 0},
-		{"connector disappeared", desktopEffortScenario{prompt: "task", badConnector: true}, chatgptweb.ErrorConnectorMismatch, 1, 0},
-		{"prompt corrupted", desktopEffortScenario{prompt: "task", corruptPrompt: true}, chatgptweb.ErrorUIContract, 1, 0},
+		{"prompt corrupted across all routes", desktopEffortScenario{prompt: "task", corruptPrompt: true}, chatgptweb.ErrorUIContract, 2, 0},
 		{"submission not proven", desktopEffortScenario{prompt: "task", noSendProof: true}, chatgptweb.ErrorSubmissionAmbiguous, 1, 1},
 		{"cancellation during optional discovery", desktopEffortScenario{prompt: "task", cancelOnProbe: true}, chatgptweb.ErrorCancelled, 0, 0},
 	} {
@@ -290,5 +321,15 @@ func TestManagedDesktopAdaptiveEffortNeverBypassesHardGates(t *testing.T) {
 				t.Fatalf("strict safety boundary failed: error=%v attach=%d send=%d", err, rec.attached, rec.sendCount)
 			}
 		})
+	}
+}
+
+func TestManagedDesktopConnectorPlainTextLastResort(t *testing.T) {
+	result, recorder, err := runDesktopEffortProtocol(t, desktopEffortScenario{prompt: "task", badConnector: true})
+	if err != nil {
+		t.Fatalf("configured connector must fall back to plain-text route when structured mention is unavailable: %v", err)
+	}
+	if result.ConnectorRoute != chatgptweb.ConnectorRoutePlainText || result.Connector != "Fixture Connector" || recorder.attached != 1 || recorder.sendCount != 1 || result.Text == "" {
+		t.Fatalf("Desktop plain fallback was not sent and accounted for: route=%s name=%q attach=%d send=%d text-empty=%t", result.ConnectorRoute, result.Connector, recorder.attached, recorder.sendCount, result.Text == "")
 	}
 }

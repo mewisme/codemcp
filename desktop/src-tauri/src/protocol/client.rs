@@ -269,6 +269,7 @@ mod tests {
                         evaluate: true,
                         close: true,
                         focus: true,
+                        keyboard: true,
                         visibility: true,
                         liveness: true,
                     },

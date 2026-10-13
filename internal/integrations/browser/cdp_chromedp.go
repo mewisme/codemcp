@@ -15,6 +15,7 @@ import (
 	cdproto "github.com/chromedp/cdproto"
 	"github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
+	cdpinput "github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/inspector"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
@@ -284,6 +285,24 @@ func (tab *chromedpBrowserTab) Evaluate(ctx context.Context, expression string, 
 		return params.WithAwaitPromise(true)
 	}))
 }
+
+func (tab *chromedpBrowserTab) PressKey(ctx context.Context, key string) error {
+	if key == "" {
+		return errors.New("keyboard key is required")
+	}
+	return tab.run(ctx, chromedp.KeyEvent(key))
+}
+
+func (tab *chromedpBrowserTab) InsertText(ctx context.Context, value string) error {
+	if value == "" {
+		return nil
+	}
+	return tab.run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		return cdpinput.InsertText(value).Do(ctx)
+	}))
+}
+
+var _ KeyboardInputTab = (*chromedpBrowserTab)(nil)
 
 func (tab *chromedpBrowserTab) Done() <-chan struct{} { return tab.done }
 

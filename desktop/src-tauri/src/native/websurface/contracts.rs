@@ -61,6 +61,20 @@ pub(super) struct SurfaceEvaluateResponse {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct SurfaceKeyRequest {
+    pub(super) surface_id: String,
+    pub(super) key: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SurfaceInsertTextRequest {
+    pub(super) surface_id: String,
+    pub(super) text: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct SurfaceCloseRequest {
     pub(super) surface_id: String,
 }
@@ -117,6 +131,8 @@ pub(super) struct ProfileLogoutResponse {
 pub(super) const SURFACE_CREATE_CALLBACK: &str = "surface.create";
 pub(super) const SURFACE_NAVIGATE_CALLBACK: &str = "surface.navigate";
 pub(super) const SURFACE_EVALUATE_CALLBACK: &str = "surface.evaluate";
+pub(super) const SURFACE_KEY_CALLBACK: &str = "surface.keyboard.key";
+pub(super) const SURFACE_INSERT_TEXT_CALLBACK: &str = "surface.keyboard.text";
 pub(super) const SCREENSHOT_OPEN: &str = "surface.screenshot.open";
 pub(super) const SCREENSHOT_CHUNK: &str = "surface.screenshot.chunk";
 pub(super) const SCREENSHOT_CLOSE: &str = "surface.screenshot.close";
