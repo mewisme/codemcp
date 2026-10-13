@@ -7,10 +7,10 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import type { ApprovalRequest } from "@/lib/api-types"
 import { focusDesktopForApproval } from "@/lib/desktop-approval-notification"
 
-import { DesktopApprovalAttention } from "./approval-attention"
-import { listOperatorRequests, resolveOperatorRequest } from "./operator/client"
+import { listOperatorRequests, resolveOperatorRequest } from "../client"
+import { DesktopApprovalAttention } from "./attention"
 
-vi.mock("./operator/client", () => ({
+vi.mock("../client", () => ({
   listOperatorRequests: vi.fn(),
   resolveOperatorRequest: vi.fn(),
 }))
@@ -262,16 +262,28 @@ describe("DesktopApprovalAttention", () => {
   it("keeps pending decisions and errors scoped to each request tab", async () => {
     const user = userEvent.setup()
     let finishFirst!: () => void
-    const earlier = { ...request, id: "req_earlier", title: "Earlier decision", created_at: "2026-01-01T00:00:00Z" }
-    const later = { ...request, id: "req_later", title: "Later decision", created_at: "2026-01-01T00:00:01Z" }
+    const earlier = {
+      ...request,
+      id: "req_earlier",
+      title: "Earlier decision",
+      created_at: "2026-01-01T00:00:00Z",
+    }
+    const later = {
+      ...request,
+      id: "req_later",
+      title: "Later decision",
+      created_at: "2026-01-01T00:00:01Z",
+    }
     vi.mocked(listOperatorRequests).mockResolvedValue([later, earlier])
-    vi.mocked(resolveOperatorRequest).mockImplementation(async (_target, id) => {
-      if (id === earlier.id) {
-        await new Promise<void>((resolve) => {
-          finishFirst = resolve
-        })
+    vi.mocked(resolveOperatorRequest).mockImplementation(
+      async (_target, id) => {
+        if (id === earlier.id) {
+          await new Promise<void>((resolve) => {
+            finishFirst = resolve
+          })
+        }
       }
-    })
+    )
     const { unmount } = renderAttention()
     expect(await screen.findByText("Earlier decision")).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Approve" }))
@@ -291,7 +303,9 @@ describe("DesktopApprovalAttention", () => {
     )
     expect(screen.getByText("Earlier decision")).toBeInTheDocument()
     await act(async () => finishFirst())
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    )
     unmount()
   })
 

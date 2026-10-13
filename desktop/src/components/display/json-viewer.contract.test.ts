@@ -34,7 +34,7 @@ describe("Desktop JSON rendering contract", () => {
     expect(source).not.toContain("showModes")
     for (const path of [
       "operator/activity/event-detail.tsx",
-      "operator/approvals/index.tsx",
+      "operator/approvals/inspector.tsx",
       "operator/runtime.tsx",
       "workspace-management/details.tsx",
     ]) {

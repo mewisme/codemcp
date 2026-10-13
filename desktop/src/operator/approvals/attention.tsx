@@ -12,8 +12,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { ApprovalRequest } from "@/lib/api-types"
 import { focusDesktopForApproval } from "@/lib/desktop-approval-notification"
 
-import { ApprovalRequestSummary } from "./approval-request-summary"
-import { listOperatorRequests, resolveOperatorRequest } from "./operator/client"
+import { listOperatorRequests, resolveOperatorRequest } from "../client"
+import { ApprovalRequestSummary } from "./request-summary"
 
 const APPROVAL_RESPONSE_TIMEOUT_MS = 15_000
 

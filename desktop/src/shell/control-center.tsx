@@ -26,10 +26,10 @@ import { useRuntimeClient } from "@/lib/runtime-client-context"
 import { RuntimeClientProvider } from "@/lib/runtime-client-provider"
 import { cn } from "@/lib/utils"
 
-import { DesktopApprovalAttention } from "../approval-attention"
 import { useDesktopDeveloperMode } from "../lifecycle/developer-mode"
 import { useDesktopNativeNavigation } from "../lifecycle/navigation"
 import { setDesktopSurfaceRouteActive } from "../native"
+import { DesktopApprovalAttention } from "../operator/approvals/attention"
 import {
   DesktopCanvasPageEffect,
   DesktopPageTitle,

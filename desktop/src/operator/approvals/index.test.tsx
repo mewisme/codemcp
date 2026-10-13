@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
@@ -9,7 +9,12 @@ import { DesktopApprovalsPage } from "./index"
 
 vi.mock("../client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../client")>()
-  return { ...actual, viewOperatorRequest: vi.fn() }
+  return {
+    ...actual,
+    viewOperatorRequest: vi.fn(),
+    listOperatorRequests: vi.fn(),
+    listOperatorGrants: vi.fn(),
+  }
 })
 
 const request = {
@@ -166,5 +171,111 @@ describe("DesktopApprovalsPage", () => {
       true
     )
     expect(onResolve).not.toHaveBeenCalled()
+  })
+
+  it("rejects a pending confirmation when the run changes on the same target", () => {
+    const onResolve = vi.fn()
+    const { rerender } = render(
+      <DesktopApprovalsPage
+        requests={[request]}
+        switchGeneration={1}
+        targetId="runtime_one"
+        generation={4}
+        runId="run_previous"
+        onResolve={onResolve}
+      />
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+    rerender(
+      <DesktopApprovalsPage
+        requests={[request]}
+        switchGeneration={1}
+        targetId="runtime_one"
+        generation={5}
+        runId="run_current"
+        onResolve={onResolve}
+      />
+    )
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled()
+    expect(onResolve).not.toHaveBeenCalled()
+  })
+
+  it("submits one decision while an approval response is in flight", async () => {
+    let finish!: () => void
+    const onResolve = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        })
+    )
+    render(
+      <DesktopApprovalsPage
+        requests={[request]}
+        switchGeneration={1}
+        targetId="runtime_one"
+        onResolve={onResolve}
+      />
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
+    expect(onResolve).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled()
+    await act(async () => {
+      finish()
+    })
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument()
+    )
+  })
+
+  it("does not expose queued requests or grants from a previous runtime", async () => {
+    type ListedRequest = Awaited<
+      ReturnType<typeof operatorClient.listOperatorRequests>
+    >[number]
+    const previous = request as ListedRequest
+    let resolveOld!: (rows: ListedRequest[]) => void
+    vi.mocked(operatorClient.listOperatorRequests)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOld = resolve
+          })
+      )
+      .mockResolvedValueOnce([{ ...previous, id: "approval_current" }])
+    vi.mocked(operatorClient.listOperatorGrants).mockResolvedValue([])
+    const { rerender } = render(
+      <DesktopApprovalsPage
+        switchGeneration={1}
+        targetId="runtime_previous"
+        generation={1}
+        runId="run_previous"
+        connected
+      />
+    )
+    await waitFor(() =>
+      expect(operatorClient.listOperatorRequests).toHaveBeenCalledTimes(1)
+    )
+    rerender(
+      <DesktopApprovalsPage
+        switchGeneration={2}
+        targetId="runtime_current"
+        generation={2}
+        runId="run_current"
+        connected
+      />
+    )
+    expect(screen.queryByText("approval_one")).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByText(/approval_current/)).toBeInTheDocument()
+    )
+    await act(async () => {
+      resolveOld([previous])
+    })
+    expect(screen.queryByText("approval_one")).not.toBeInTheDocument()
+    expect(operatorClient.listOperatorRequests).toHaveBeenLastCalledWith(
+      "runtime_current",
+      { generation: 2, runId: "run_current" }
+    )
   })
 })

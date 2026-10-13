@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { ApprovalRequest } from "@/lib/api-types"
 
-import { DesktopApprovalAttention } from "./approval-attention"
+import { DesktopApprovalAttention } from "./attention"
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   focus: vi.fn(async () => true),
 }))
 
-vi.mock("./operator/client", () => ({
+vi.mock("../client", () => ({
   listOperatorRequests: mocks.list,
   resolveOperatorRequest: mocks.resolve,
 }))
@@ -109,8 +109,12 @@ describe("single trusted React approval dialog", () => {
     await screen.findByText("Confirm settings update")
     expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled()
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled()
-    expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: /Review full details/ })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Close" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /Review full details/ })
+    ).not.toBeInTheDocument()
     expect(mocks.resolve).not.toHaveBeenCalled()
   })
 
@@ -125,7 +129,9 @@ describe("single trusted React approval dialog", () => {
     })
     expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled()
     expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled()
-    fireEvent.pointerDown(document.querySelector('[data-slot="dialog-overlay"]')!)
+    fireEvent.pointerDown(
+      document.querySelector('[data-slot="dialog-overlay"]')!
+    )
     await user.keyboard("{Escape}")
     expect(screen.getByRole("dialog")).toBeInTheDocument()
     expect(onOpenChange).toHaveBeenLastCalledWith(true)
