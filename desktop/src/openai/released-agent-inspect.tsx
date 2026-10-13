@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 
 import { AgentResultInspect } from "@/components/display/agent-result-inspect"
 import type { DesktopAgentSnapshot } from "@/native/operator"
-import { getOperatorAgent } from "@/operator/client"
+import { assertMatchingAgentDetail, getOperatorAgent } from "@/operator/client"
 
 type ResultState = {
   key: string
@@ -30,7 +30,14 @@ export function ReleasedAgentInspect({
   connected: boolean
 }) {
   const epoch = useRef(0)
-  const bindingKey = `${targetId}/${generation}/${runId}/${agent.id}/${agent.revision}/${agent.attempt_generation ?? ""}`
+  const {
+    id: agentId,
+    workspace_id: workspaceId,
+    backend,
+    revision,
+    attempt_generation: attemptGeneration,
+  } = agent
+  const bindingKey = `${targetId}/${generation}/${runId}/${agentId}/${revision}/${attemptGeneration ?? ""}`
   const [result, setResult] = useState<ResultState>({
     key: "",
     busy: false,
@@ -41,21 +48,15 @@ export function ReleasedAgentInspect({
     const request = ++epoch.current
     if (!connected || !targetId || !runId || generation == null) return
     setResult({ key: bindingKey, busy: true, details: null, error: "" })
-    void getOperatorAgent(targetId, agent.id, { generation, runId })
+    void getOperatorAgent(targetId, agentId, { generation, runId })
       .then((details) => {
-        if (
-          details.id !== agent.id ||
-          details.workspace_id !== agent.workspace_id ||
-          details.backend !== agent.backend ||
-          typeof details.revision !== "number" ||
-          details.revision < agent.revision ||
-          (agent.attempt_generation != null &&
-            details.attempt_generation !== agent.attempt_generation)
-        ) {
-          throw new Error(
-            "Agent result no longer matches the selected execution."
-          )
-        }
+        assertMatchingAgentDetail(details, {
+          id: agentId,
+          workspace_id: workspaceId,
+          backend,
+          revision,
+          attempt_generation: attemptGeneration,
+        })
         if (epoch.current === request) {
           setResult({ key: bindingKey, busy: false, details, error: "" })
         }
@@ -71,11 +72,11 @@ export function ReleasedAgentInspect({
         }
       })
   }, [
-    agent.id,
-    agent.workspace_id,
-    agent.backend,
-    agent.revision,
-    agent.attempt_generation,
+    agentId,
+    workspaceId,
+    backend,
+    revision,
+    attemptGeneration,
     targetId,
     generation,
     runId,

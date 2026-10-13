@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react"
 
-import { getOperatorAgent, type OperatorAgent } from "../client"
+import {
+  assertMatchingAgentDetail,
+  getOperatorAgent,
+  type OperatorAgent,
+} from "../client"
 
 function errorText(value: unknown) {
   return value instanceof Error ? value.message : String(value)
@@ -28,26 +32,40 @@ export function useAgentDetails({
   const [detailsBusy, setDetailsBusy] = useState(false)
   const [detailsError, setDetailsError] = useState("")
   const detailRequest = useRef(0)
-  async function showDetails(agent: OperatorAgent) {
+  async function requestDetails(agent: OperatorAgent, select: boolean) {
     if (!targetId || !connected) return
     const current = ++detailRequest.current
-    setSelectedBinding(binding)
-    setSelected(agent)
+    if (select) {
+      setSelectedBinding(binding)
+      setSelected(agent)
+      onResetMessage()
+    }
     setDetails(null)
     setDetailsBusy(true)
     setDetailsError("")
-    onResetMessage()
     try {
-      const result = await getOperatorAgent(targetId, agent.id, {
+      const response = await getOperatorAgent(targetId, agent.id, {
         generation,
         runId,
       })
+      const result = assertMatchingAgentDetail(response, agent)
       if (detailRequest.current === current) setDetails(result)
     } catch (cause) {
       if (detailRequest.current === current) setDetailsError(errorText(cause))
     } finally {
       if (detailRequest.current === current) setDetailsBusy(false)
     }
+  }
+
+  function showDetails(agent: OperatorAgent) {
+    return requestDetails(agent, true)
+  }
+
+  function retryDetails() {
+    // Use the existing canonical read; never create a second result store.
+    // A replacement runtime invalidates selected before this can be invoked.
+    if (!selected || detailsBusy) return
+    return requestDetails(selected, false)
   }
 
   function closeDetails() {
@@ -80,6 +98,7 @@ export function useAgentDetails({
     detailsBusy,
     detailsError,
     showDetails,
+    retryDetails,
     closeDetails,
   }
 }

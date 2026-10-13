@@ -120,6 +120,171 @@ describe("DesktopAgentsPage", () => {
     ).not.toHaveClass("hidden")
   })
 
+  it.each([
+    { format: "markdown", isMarkdown: true },
+    { format: "plaintext", isMarkdown: false },
+    { format: undefined, isMarkdown: false },
+  ])(
+    "renders Agent result with canonical format $format in the same shared Inspector",
+    async ({ format, isMarkdown }) => {
+      const user = userEvent.setup()
+      vi.mocked(operatorClient.getOperatorAgent).mockResolvedValue({
+        ...agent,
+        state: "completed",
+        result: "# Canonical result\n\n**unchanged text**",
+        ...(format === undefined ? {} : { result_format: format }),
+      })
+      render(
+        <DesktopAgentsPage
+          agents={[{ ...agent, state: "completed" }]}
+          targetId="runtime_one"
+          generation={3}
+          runId="run_three"
+          connected
+        />
+      )
+      await user.click(
+        screen.getByRole("button", { name: "Inspect agent agent_one" })
+      )
+      await waitFor(() =>
+        expect(operatorClient.getOperatorAgent).toHaveBeenCalledWith(
+          "runtime_one",
+          "agent_one",
+          { generation: 3, runId: "run_three" }
+        )
+      )
+      await user.click(screen.getByRole("tab", { name: "Result" }))
+      const result = await screen.findByLabelText("Agent result")
+      expect(screen.getByLabelText("Agent result inspect")).toContainElement(
+        result
+      )
+      expect(result).toHaveTextContent("Canonical result")
+      if (isMarkdown) {
+        expect(
+          screen.getByRole("heading", { name: "Canonical result" })
+        ).toBeInTheDocument()
+        expect(screen.getByText("unchanged text").tagName).toBe("STRONG")
+      } else {
+        expect(
+          screen.queryByRole("heading", { name: "Canonical result" })
+        ).toBeNull()
+        expect(result).toHaveTextContent("**unchanged text**")
+      }
+      await user.click(screen.getByRole("tab", { name: "Raw JSON" }))
+      expect(screen.getByRole("tab", { name: "Tree" })).toBeInTheDocument()
+      expect(operatorClient.getOperatorAgent).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it("shows canonical result fetch errors and retries using the existing Go detail read", async () => {
+    const user = userEvent.setup()
+    vi.mocked(operatorClient.getOperatorAgent)
+      .mockRejectedValueOnce(new Error("Runtime detail unavailable"))
+      .mockResolvedValueOnce({
+        ...agent,
+        state: "partial",
+        result_format: "markdown",
+        result: "# Recovered result",
+      })
+    render(
+      <DesktopAgentsPage agents={[agent]} targetId="runtime_one" connected />
+    )
+    await user.click(
+      screen.getByRole("button", { name: "Inspect agent agent_one" })
+    )
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Runtime detail unavailable"
+    )
+    await user.click(screen.getByRole("tab", { name: "Result" }))
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Runtime detail unavailable"
+    )
+    await user.click(screen.getByRole("button", { name: "Retry result" }))
+    expect(
+      await screen.findByRole("heading", { name: "Recovered result" })
+    ).toBeInTheDocument()
+    expect(operatorClient.getOperatorAgent).toHaveBeenCalledTimes(2)
+    expect(operatorClient.cancelOperatorAgent).not.toHaveBeenCalled()
+    expect(
+      screen.queryByRole("textbox", { name: "Agent follow-up message" })
+    ).toBeNull()
+  })
+
+  it.each([
+    { id: "agent_other" },
+    { workspace_id: "ws_other" },
+    { backend: "unbound" },
+    { revision: 0 },
+    { attempt_generation: 2 },
+  ])("rejects mismatched canonical Go agent details: %j", async (mismatch) => {
+    const selected = { ...agent, attempt_generation: 3 }
+    vi.mocked(operatorClient.getOperatorAgent).mockResolvedValue({
+      ...selected,
+      result_format: "markdown",
+      result: "# Wrong execution",
+      ...mismatch,
+    })
+    const user = userEvent.setup()
+    render(
+      <DesktopAgentsPage
+        agents={[selected]}
+        targetId="runtime_one"
+        generation={2}
+        runId="run_current"
+        connected
+      />
+    )
+    await user.click(
+      screen.getByRole("button", { name: "Inspect agent agent_one" })
+    )
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Agent result no longer matches the selected execution."
+    )
+    await user.click(screen.getByRole("tab", { name: "Result" }))
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Agent result no longer matches the selected execution."
+    )
+    expect(
+      screen.queryByRole("heading", { name: "Wrong execution" })
+    ).toBeNull()
+    expect(operatorClient.getOperatorAgent).toHaveBeenCalledTimes(1)
+  })
+
+  it("refreshes the selected Result without losing an idle follow-up draft", async () => {
+    const user = userEvent.setup()
+    vi.mocked(operatorClient.getOperatorAgent)
+      .mockResolvedValueOnce({
+        ...agent,
+        result_format: "markdown",
+        result: "# First result",
+      })
+      .mockResolvedValueOnce({
+        ...agent,
+        result_format: "markdown",
+        result: "# Updated result",
+      })
+    render(
+      <DesktopAgentsPage agents={[agent]} targetId="runtime_one" connected />
+    )
+    await user.click(
+      screen.getByRole("button", { name: "Inspect agent agent_one" })
+    )
+    const draft = await screen.findByRole("textbox", {
+      name: "Agent follow-up message",
+    })
+    await user.type(draft, "Follow up on the output")
+    await user.click(screen.getByRole("tab", { name: "Result" }))
+    expect(
+      screen.getByRole("heading", { name: "First result" })
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Refresh result" }))
+    expect(
+      await screen.findByRole("heading", { name: "Updated result" })
+    ).toBeInTheDocument()
+    expect(draft).toHaveValue("Follow up on the output")
+    expect(operatorClient.getOperatorAgent).toHaveBeenCalledTimes(2)
+  })
+
   it("renders compact, keyboard-accessible rows with model and workspace context", () => {
     const agentRows: OperatorAgent[] = [
       { ...agent, model: "gpt-6", parent_id: "agent_parent" },

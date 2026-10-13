@@ -6,7 +6,10 @@ import { getOperatorAgent } from "@/operator/client"
 
 import { ReleasedAgentInspect } from "./released-agent-inspect"
 
-vi.mock("@/operator/client", () => ({ getOperatorAgent: vi.fn() }))
+vi.mock("@/operator/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/operator/client")>()),
+  getOperatorAgent: vi.fn(),
+}))
 
 const first: DesktopAgentSnapshot = {
   id: "agent_0123456789abcdef",

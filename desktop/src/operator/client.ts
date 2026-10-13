@@ -65,10 +65,11 @@ export async function listOperatorAgents(
       model,
       turn,
       revision,
+      attempt_generation,
       updated_at,
       created_at,
       error,
-    }) => ({
+    }): OperatorAgent => ({
       id,
       backend,
       title: typeof title === "string" ? title : undefined,
@@ -79,6 +80,7 @@ export async function listOperatorAgents(
       model,
       turn,
       revision,
+      attempt_generation,
       updated_at,
       created_at,
       error,
@@ -101,6 +103,30 @@ export async function getOperatorAgent(
       binding?.runId
     )
   )
+}
+
+/** Reject details from a different agent, execution attempt or stale revision.
+ * Runtime target/run/generation are independently bound by the native invoke. */
+export function assertMatchingAgentDetail(
+  details: Record<string, unknown>,
+  agent: Pick<
+    DesktopAgentSnapshot,
+    "id" | "workspace_id" | "backend" | "revision" | "attempt_generation"
+  >
+) {
+  if (
+    details.id !== agent.id ||
+    details.workspace_id !== agent.workspace_id ||
+    details.backend !== agent.backend ||
+    typeof details.revision !== "number" ||
+    !Number.isFinite(details.revision) ||
+    details.revision < agent.revision ||
+    (agent.attempt_generation != null &&
+      details.attempt_generation !== agent.attempt_generation)
+  ) {
+    throw new Error("Agent result no longer matches the selected execution.")
+  }
+  return details
 }
 
 export async function sendOperatorAgent(

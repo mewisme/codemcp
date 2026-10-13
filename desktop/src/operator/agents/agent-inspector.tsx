@@ -1,6 +1,7 @@
 import { ArrowLeft, Send, X } from "lucide-react"
 import type { Dispatch, SetStateAction } from "react"
 
+import { AgentResultInspect } from "@/components/display/agent-result-inspect"
 import { DetailSummary } from "@/components/display/detail-row"
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { JsonViewer } from "@/components/display/json-viewer"
@@ -15,7 +16,6 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { CopyButton } from "@/components/ui/localmode/copy-button"
-import { Response } from "@/components/ui/localmode/response"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
@@ -34,6 +34,7 @@ export function AgentInspector({
   sending,
   active,
   onClose,
+  onRetry,
   onSend,
 }: {
   selected: OperatorAgent
@@ -46,6 +47,7 @@ export function AgentInspector({
   sending: boolean
   active: boolean
   onClose: () => void
+  onRetry: () => void
   onSend: () => void
 }) {
   return (
@@ -111,6 +113,17 @@ export function AgentInspector({
                 aria-label="Loading agent detail"
                 className="h-24 w-full"
               />
+            ) : null}
+            {!detailsBusy && detailsError ? (
+              <div
+                role="alert"
+                className="flex min-w-0 flex-col items-start gap-2"
+              >
+                <p className="break-words text-destructive">{detailsError}</p>
+                <Button variant="outline" size="sm" onClick={onRetry}>
+                  Retry details
+                </Button>
+              </div>
             ) : null}
             <DetailSummary
               items={[
@@ -181,23 +194,14 @@ export function AgentInspector({
               </div>
             ) : null}
           </TabsContent>
-          <TabsContent
-            value="result"
-            className="m-0 flex min-w-0 flex-col gap-3 p-4"
-          >
-            {detailsBusy ? <Skeleton className="h-24 w-full" /> : null}
-            {details?.result != null ? (
-              <div
-                aria-label="Agent result"
-                className="min-w-0 text-sm break-words"
-              >
-                <Response>{String(details.result)}</Response>
-              </div>
-            ) : !detailsBusy ? (
-              <p className="text-sm text-muted-foreground">
-                No agent result available.
-              </p>
-            ) : null}
+          <TabsContent value="result" className="m-0 flex min-w-0 flex-col">
+            <AgentResultInspect
+              details={details}
+              loading={detailsBusy}
+              error={detailsError}
+              onRetry={onRetry}
+              className="overflow-visible p-4"
+            />
           </TabsContent>
           <TabsContent value="raw" className="m-0 min-w-0 p-4">
             {detailsBusy ? (

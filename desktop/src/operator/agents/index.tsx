@@ -50,6 +50,7 @@ export function DesktopAgentsPage({
     detailsBusy,
     detailsError,
     showDetails,
+    retryDetails,
     closeDetails,
   } = detailFlow
   const lastFocusedAgent = useRef("")
@@ -157,6 +158,7 @@ export function DesktopAgentsPage({
             sending={sending}
             active={active}
             onClose={closeDetails}
+            onRetry={() => void retryDetails()}
             onSend={() => void send()}
           />
         ) : null}

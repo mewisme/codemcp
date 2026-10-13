@@ -1,3 +1,4 @@
+import { cn } from "cn"
 import { RefreshCw } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -10,11 +11,13 @@ export function AgentResultInspect({
   loading,
   error,
   onRetry,
+  className,
 }: {
   details: Record<string, unknown> | null
   loading: boolean
   error: string
   onRetry?: () => void
+  className?: string
 }) {
   const result = typeof details?.result === "string" ? details.result : ""
   const markdown = details?.result_format === "markdown"
@@ -22,7 +25,10 @@ export function AgentResultInspect({
   return (
     <section
       aria-label="Agent result inspect"
-      className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-auto p-3 text-sm"
+      className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-auto p-3 text-sm",
+        className
+      )}
     >
       {loading ? (
         <Skeleton aria-label="Loading agent result" className="h-24 w-full" />
