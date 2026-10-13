@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Desktop responses and message content now use a shared GitHub-flavored Markdown renderer for tables, task lists, nested lists, strikethrough, links, and fenced code in Standard and Canvas modes. The renderer preserves streaming and code-language labels, supports narrow panes and reduced-motion preferences, rejects raw HTML and unsafe URL schemes, and displays remote image descriptions without automatic network requests.
+
 - Desktop Command Center is centered onscreen and honors the Canvas surface transparency and blur preferences. Category prefixes also work when the search field is unfocused, and legacy single-letter page shortcuts have been removed.
 - Desktop Titlebar page actions now use true 28px icon buttons instead of visually squeezing text-sized buttons. Neutral actions use ghost styling, while primary actions retain their emphasis; standard Header mode preserves its original button sizes and labels.
 - Desktop Appearance now offers a persisted Header/Titlebar layout choice. Titlebar mode preserves the 36px native window bar, moves shared runtime and sidebar controls plus page-specific actions into compact, tooltip-labeled titlebar buttons, and hides both the standalone app header and page title card. The centered `Ctrl+K` page title automatically condenses when space is limited; classic Header mode retains its existing layout.

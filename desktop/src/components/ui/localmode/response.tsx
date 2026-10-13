@@ -107,7 +107,11 @@ export function Response({
   )
 
   React.useEffect(() => {
-    if (streaming || !typewriter) {
+    if (
+      streaming ||
+      !typewriter ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ) {
       setRevealed(children)
       return
     }
@@ -152,7 +156,7 @@ export function Response({
         <span
           aria-hidden="true"
           data-slot="response-cursor"
-          className="ml-0.5 inline-block h-4 w-[2px] translate-y-0.5 animate-pulse bg-foreground align-middle"
+          className="ml-0.5 inline-block h-4 w-[2px] translate-y-0.5 animate-pulse bg-foreground align-middle motion-reduce:animate-none"
         />
       )}
     </div>
