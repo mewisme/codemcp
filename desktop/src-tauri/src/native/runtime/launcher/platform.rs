@@ -13,11 +13,11 @@ impl HostPlatform {
     pub fn current() -> Self {
         #[cfg(target_os = "windows")]
         {
-            return Self::Windows;
+            Self::Windows
         }
         #[cfg(target_os = "macos")]
         {
-            return Self::Macos;
+            Self::Macos
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {

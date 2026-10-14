@@ -370,7 +370,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                     return Err(io::Error::other("native WebSurface placement unavailable").into());
                 }
             }
-            return Ok(());
+            Ok(())
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -486,7 +486,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                 // checks the latest route gate on the native UI thread.
                 self.schedule_placement(label, !native_visible)?;
             }
-            return Ok(changed || !native_visible);
+            Ok(changed || !native_visible)
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -529,7 +529,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
             };
             // Parking never needs show(): a native show may activate an
             // offscreen child and steal keyboard focus from the React modal.
-            return self.schedule_placement(label, presented);
+            self.schedule_placement(label, presented)
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -587,7 +587,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                 "Runtime.evaluate",
                 &devtools_evaluation_parameters(script)?,
             )?;
-            return parse_devtools_evaluation(&response);
+            parse_devtools_evaluation(&response)
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -617,7 +617,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                     io::Error::other("native WebView color scheme emulation failed").into(),
                 );
             }
-            return Ok(());
+            Ok(())
         }
         #[cfg(not(target_os = "windows"))]
         {
