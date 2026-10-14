@@ -27,6 +27,13 @@ func TestApplyStandardHunk(t *testing.T) {
 	}
 }
 
+func TestApplyStandardHunkRejectsContextMismatch(t *testing.T) {
+	_, err := ApplyUnifiedPatchToText("alpha\nbeta\ngamma\n", "@@ -2,2 +2,2 @@\n wrong-context\n-gamma\n+delta\n")
+	if err == nil || !strings.Contains(err.Error(), "does not match original content") {
+		t.Fatalf("numeric hunk with wrong context was accepted: %v", err)
+	}
+}
+
 func TestParseCodexMultiFilePatch(t *testing.T) {
 	ops, err := ParseMultiFilePatch("*** Begin Patch\n*** Add File: a.txt\n+hello\n*** Update File: b.txt\n@@\n-old\n+new\n*** Delete File: c.txt\n*** End Patch", "/tmp/base")
 	if err != nil {

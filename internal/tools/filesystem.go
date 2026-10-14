@@ -910,35 +910,5 @@ func copyRootedFileContents(source, destination *rootedPath) error {
 	if source == nil || destination == nil {
 		return errors.New("rooted copy path is unavailable")
 	}
-	if filepath.Clean(source.absolute) == filepath.Clean(destination.absolute) {
-		return nil
-	}
-	input, err := source.Open()
-	if err != nil {
-		return err
-	}
-	defer input.Close()
-	info, err := input.Stat()
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return errors.New("source is not a file")
-	}
-	parent := filepath.Dir(destination.relative)
-	if parent != "." {
-		if err := destination.root.MkdirAll(parent, 0755); err != nil {
-			return err
-		}
-	}
-	output, err := destination.root.OpenFile(destination.relative, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0644)
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(output, input)
-	closeErr := output.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	return closeErr
+	return copyRootedFileTransactional(source, destination, transactionHooks{})
 }

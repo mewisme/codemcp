@@ -56,6 +56,9 @@ func ApplyUnifiedPatchToText(original, patchText string) (string, error) {
 			if index+removeCount > len(output) {
 				return "", fmt.Errorf("patch hunk at line %d exceeds file", hunk.OldStart)
 			}
+			if !equalPatchLines(output[index:index+removeCount], hunkSearchPattern(hunk)) {
+				return "", fmt.Errorf("patch hunk at line %d does not match original content", hunk.OldStart)
+			}
 			replacement := hunkReplacement(hunk)
 			output = append(output[:index], append(replacement, output[index+removeCount:]...)...)
 			delta += len(replacement) - removeCount
@@ -80,6 +83,18 @@ func ApplyUnifiedPatchToText(original, patchText string) (string, error) {
 		result = strings.ReplaceAll(result, "\n", "\r\n")
 	}
 	return result, nil
+}
+
+func equalPatchLines(actual, expected []string) bool {
+	if len(actual) != len(expected) {
+		return false
+	}
+	for i := range actual {
+		if actual[i] != expected[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func IsMultiFilePatch(patchText string) bool {

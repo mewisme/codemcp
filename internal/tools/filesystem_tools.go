@@ -406,92 +406,28 @@ func handleApplyPatch(workspaces *workspace.Manager, checkpoints *checkpoint.Sto
 				resolvedOps[index] = op
 				paths = append(paths, resolved)
 			}
+			// Every target and hunk is checked, and every replacement staged,
+			// before a single original path is changed. A failure while publishing
+			// rolls the changed paths back in reverse order.
+			tx, err := preflightMultiPatch(workspaces, item.ID, resolvedOps, dryRun)
+			if err != nil {
+				return Result{}, err
+			}
+			defer tx.close()
 			checkpointID, err := checkpointBefore(checkpoints, workspaces, item, "apply_patch", paths, dryRun)
 			if err != nil {
 				return Result{}, err
 			}
-			results := make([]patcher.MultiPatchResult, 0, len(resolvedOps))
-			for _, op := range resolvedOps {
-				result := func() patcher.MultiPatchResult {
-					result := patcher.MultiPatchResult{Path: op.Path, Operation: op.Operation}
-					rooted, err := openRootedPath(workspaces, item.ID, op.Path)
-					if err != nil {
-						result.Error = err.Error()
-						return result
-					}
-					defer rooted.Close()
-					switch op.Operation {
-					case "delete":
-						if !dryRun {
-							if err := rooted.Remove(); err != nil {
-								result.Error = err.Error()
-								return result
-							}
-						}
-						result.OK = true
-						result.Diff = "[deleted]"
-					case "create":
-						if err := validateMutationPayload(len(op.Content)); err != nil {
-							result.Error = err.Error()
-							return result
-						}
-						if !dryRun {
-							if err := rooted.WriteFile([]byte(op.Content), 0644); err != nil {
-								result.Error = err.Error()
-								return result
-							}
-						}
-						result.OK = true
-						result.Diff = patcher.BuildSimpleDiff("", op.Content)
-					case "update":
-						original, err := readRootedRegularFileLimited(rooted, maxMutationFileBytes, "patch update")
-						if err != nil {
-							result.Error = err.Error()
-							return result
-						}
-						next, err := patcher.ApplyUnifiedPatchToText(string(original), op.Patch)
-						if err != nil {
-							result.Error = err.Error()
-							return result
-						}
-						if err := validateMutationPayload(len(next)); err != nil {
-							result.Error = err.Error()
-							return result
-						}
-						result.Diff = patcher.BuildSimpleDiff(string(original), next)
-						if !dryRun {
-							if err := rooted.WriteFile([]byte(next), 0644); err != nil {
-								result.Error = err.Error()
-								return result
-							}
-						}
-						result.OK = true
-					default:
-						result.Error = "unknown patch operation"
-					}
-					return result
-				}()
-				results = append(results, result)
-			}
-			files := make([]map[string]any, len(results))
-			for i, result := range results {
-				files[i] = map[string]any{"path": result.Path, "operation": result.Operation, "ok": result.OK}
-				if result.Diff != "" {
-					files[i]["diff"] = result.Diff
-				}
-				if result.Error != "" {
-					files[i]["error"] = result.Error
+			if !dryRun {
+				if err := tx.commit(transactionHooks{}); err != nil {
+					return Result{}, err
 				}
 			}
-			value := ApplyPatchResult{Files: files, DryRun: dryRun, MultiFile: true, CheckpointID: checkpointPointer(checkpointID)}
-			result := JSONResult(value)
-			for _, file := range results {
-				if !file.OK {
-					result.IsError = true
-					break
-				}
+			files := make([]map[string]any, len(tx.results))
+			for i, result := range tx.results {
+				files[i] = map[string]any{"path": result.Path, "operation": result.Operation, "ok": result.OK, "diff": result.Diff}
 			}
-			return result, nil
+			return JSONResult(ApplyPatchResult{Files: files, DryRun: dryRun, MultiFile: true, CheckpointID: checkpointPointer(checkpointID)}), nil
 		}
 
 		if strings.TrimSpace(pathValue) == "" {
@@ -912,11 +848,7 @@ func handleMoveFile(workspaces *workspace.Manager, checkpoints *checkpoint.Store
 		if !info.Mode().IsRegular() {
 			return Result{}, errors.New("moving directories across workspace access roots is not supported safely; copy contents explicitly, then delete the source")
 		}
-		if err := copyRootedFileContents(sourceRooted, destinationRooted); err != nil {
-			return Result{}, err
-		}
-		if err := sourceRooted.Remove(); err != nil {
-			_ = destinationRooted.Remove()
+		if err := moveRootedFileCrossRoots(sourceRooted, destinationRooted, transactionHooks{}); err != nil {
 			return Result{}, err
 		}
 		return JSONResult(CopyMoveResult{Source: source, Destination: destination, CheckpointID: checkpointPointer(checkpointID)}), nil
