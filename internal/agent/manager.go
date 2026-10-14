@@ -18,7 +18,11 @@ const (
 )
 
 var (
-	DefaultTerminalTTL          = time.Hour
+	// Terminal results must remain readable after native WebView release
+	// for as long as the owning Go runtime is alive. The maxTerminal count
+	// still bounds retained records; callers can set a positive TerminalTTL
+	// when they need time-based eviction.
+	DefaultTerminalTTL          = time.Duration(0)
 	DefaultIdleTTL              = 15 * time.Minute
 	DefaultPollInterval         = 100 * time.Millisecond
 	DefaultStallTimeout         = 10 * time.Minute

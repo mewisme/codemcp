@@ -104,6 +104,20 @@ describe("released agent result inspect", () => {
     expect(getOperatorAgent).toHaveBeenCalledTimes(2)
   })
 
+  it("reports an agent already pruned by the backend without offering an ineffective Retry", async () => {
+    vi.mocked(getOperatorAgent)
+      .mockRejectedValueOnce(
+        new Error("Agent result is no longer available in this runtime. Close this tab.")
+      )
+      .mockResolvedValueOnce(details(first, "# Stale recovered"))
+    render(inspector())
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Agent result is no longer available"
+    )
+    expect(screen.queryByRole("button", { name: "Retry result" })).toBeNull()
+    expect(getOperatorAgent).toHaveBeenCalledTimes(1)
+  })
+
   it("rejects mismatched agent, workspace, attempts or stale revision", async () => {
     const cases = [
       { id: "agent_other" },

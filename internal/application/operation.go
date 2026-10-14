@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	managedagent "go.mewis.me/codemcp/internal/agent"
 	"go.mewis.me/codemcp/internal/capability"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 )
@@ -254,6 +255,12 @@ func normalizeOperationError(id capability.ID, err error) error {
 	}
 	code := ErrorInternal
 	switch {
+	case errors.Is(err, managedagent.ErrAgentNotFound):
+		code = ErrorNotFound
+	case errors.Is(err, managedagent.ErrAgentBusy), errors.Is(err, managedagent.ErrAgentNotIdle):
+		code = ErrorConflict
+	case errors.Is(err, managedagent.ErrManagerClosed):
+		code = ErrorUnavailable
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		code = ErrorUnavailable
 	}

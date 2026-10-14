@@ -65,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop managed-agent result inspection now retains completed agent records for the lifetime of the connected Go runtime instead of silently expiring them after one hour. Retention remains bounded to the latest 256 terminal agents, and native WebView release does not delete the result. Missing managed agents return a structured `not_found` Desktop protocol error rather than a misleading `Internal: operation failed`; previously pruned tabs show an actionable unavailable-result message without an ineffective Retry.
+
 - Desktop OpenAI's broad agent/surface stream projection now permits only correctly typed scalar metadata, preventing nested JSON in ostensibly allowed fields from carrying unexpected result content. The projection retains numeric `attempt_generation` for precise Agent Inspect execution checks, while canonical Markdown and plaintext result bodies remain available only through the bound detail API.
 
 - ChatGPT Web managed-agent final-response detection now requires action controls inside the newest assistant turn, excluding unrelated, older and code-block Copy buttons. The browser/backend preserve intercepted original Markdown with bounded plaintext fallback; the production path now uses a document-start guard, but its Windows-native clipboard isolation has not been established.

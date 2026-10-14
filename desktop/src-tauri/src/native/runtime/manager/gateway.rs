@@ -1,5 +1,20 @@
 //! Bound operator / native operation requests; session fencing precedes all IPC.
 use super::*;
+use crate::protocol::{ClientError, ErrorCode};
+
+// Terminal agent results live for the connected Go runtime. A result that
+// was already pruned by an older backend cannot be recovered by Retry.
+fn operation_error_message(operation: &str, error: ClientError) -> String {
+    if operation == "managed-agent.get"
+        && matches!(
+            &error,
+            ClientError::Remote(remote) if remote.code == ErrorCode::NotFound
+        )
+    {
+        return "Agent result is no longer available in this runtime. Close this tab.".to_owned();
+    }
+    error.to_string()
+}
 
 impl RuntimeTargetManager {
     pub async fn operation_catalog(
@@ -113,7 +128,7 @@ impl RuntimeTargetManager {
         client
             .request(operation, Some(payload))
             .await
-            .map_err(|error| error.to_string())
+            .map_err(|error| operation_error_message(operation, error))
             .map(|value| value.unwrap_or(Value::Null))
     }
 
@@ -127,5 +142,32 @@ impl RuntimeTargetManager {
             return Err("Desktop runtime is not connected".to_owned());
         }
         Ok(active.target.runtime_id.clone())
+    }
+}
+
+#[cfg(test)]
+mod terminal_result_error_tests {
+    use super::*;
+    use crate::protocol::ProtocolError;
+
+    #[test]
+    fn expired_agent_result_has_actionable_message() {
+        let missing = ClientError::Remote(ProtocolError {
+            code: ErrorCode::NotFound,
+            message: "requested resource was not found".to_owned(),
+            retryable: false,
+            stale: false,
+        });
+        assert_eq!(
+            operation_error_message("managed-agent.get", missing),
+            "Agent result is no longer available in this runtime. Close this tab."
+        );
+        let other = ClientError::Remote(ProtocolError {
+            code: ErrorCode::NotFound,
+            message: "requested resource was not found".to_owned(),
+            retryable: false,
+            stale: false,
+        });
+        assert!(operation_error_message("workspace.show", other).contains("NotFound"));
     }
 }

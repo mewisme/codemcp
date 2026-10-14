@@ -622,6 +622,53 @@ func TestIdleExpiryAndTerminalRetentionAreBounded(t *testing.T) {
 	}
 }
 
+func TestDefaultTerminalResultSurvivesWebViewReleaseBeyondOneHour(t *testing.T) {
+	now := time.Date(2026, 10, 14, 1, 0, 0, 0, time.UTC)
+	backend := newManagerTestBackend("test", 5)
+	manager := newTestManager(t, ManagerOptions{
+		GlobalCapacity: Capacity{MaxParallel: 5},
+		Now:            func() time.Time { return now },
+	}, backend)
+	owner, err := NewMCPController("desktop-result-owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawned := spawnTestAgent(t, manager, owner, "")
+	const markdown = "# Final report\n\n**Result saved after native release**"
+	event := CompletionEvent{
+		AgentID: spawned.ID, WorkspaceID: spawned.WorkspaceID,
+		AttemptGeneration: spawned.AttemptGeneration,
+		Status:            StateCompleted, ResultMarkdown: markdown,
+	}
+	if err := manager.ObserveAcceptedCompletion(event); err != nil {
+		t.Fatal(err)
+	}
+	backend.setSnapshot(spawned.ID, BackendSnapshot{Phase: BackendPhaseIdle, Result: "rendered DOM text"})
+	first, err := manager.Get(t.Context(), OperatorController(), spawned.ID)
+	if err != nil || first.State != StateCompleted || first.Result != markdown || first.ResultFormat != ResultFormatMarkdown {
+		t.Fatalf("terminal Markdown=%#v err=%v", first, err)
+	}
+	// Desktop keeps a terminal tab while its native WebView is already
+	// released. A backend age limit must not invalidate that tab.
+	now = now.Add(25 * time.Hour)
+	got, err := manager.Get(t.Context(), OperatorController(), spawned.ID)
+	if err != nil || got.State != StateCompleted || got.Result != markdown ||
+		got.ResultFormat != ResultFormatMarkdown {
+		t.Fatalf("terminal result was lost by default TTL: state=%s format=%s result=%q err=%v", got.State, got.ResultFormat, got.Result, err)
+	}
+	all, err := manager.List(t.Context(), OperatorController())
+	if err != nil || len(all) != 1 || all[0].ID != spawned.ID {
+		t.Fatalf("terminal agent disappeared from list after age: agents=%#v err=%v", all, err)
+	}
+	other, err := NewMCPController("unrelated-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Get(t.Context(), other, spawned.ID); !errors.Is(err, ErrAgentNotFound) {
+		t.Fatalf("unrelated controller read retained result: %v", err)
+	}
+}
+
 func TestConcurrentSpawnWaitSendCancelIsRaceSafe(t *testing.T) {
 	backend := newManagerTestBackend("test", 32)
 	manager := newTestManager(t, ManagerOptions{

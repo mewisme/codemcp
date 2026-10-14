@@ -109,7 +109,12 @@ export function ReleasedAgentInspect({
         details={current ? result.details : null}
         loading={!current || result.busy}
         error={current ? result.error : ""}
-        onRetry={refresh}
+        onRetry={
+          current &&
+          result.error.startsWith("Agent result is no longer available in this runtime.")
+            ? undefined
+            : refresh
+        }
       />
     </div>
   )
