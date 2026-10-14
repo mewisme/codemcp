@@ -236,6 +236,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - MCP HTTP OAuth authorization now ties each browser consent to the exact validated client, redirect, state, scope and PKCE challenge shown on the approval page. Allow/Deny accepts only a one-time browser-session-bound decision, rejects altered form fields and foreign origins/hosts, limits pending consents and request sizes, and displays the actual redirect destination. RFC 7636 PKCE verifier/challenge syntax and browser response protections are enforced while preserving valid S256 exchanges and registered-client redirects.
+- Protected outbound HTTP requests (including upstream MCP, OAuth metadata/token flows and managed skill review) now validate both the initial URL and redirects, recheck resolved IP addresses at socket-creation time, and connect to that exact checked address instead of resolving again. Implicit environment proxies cannot bypass destination checks through CONNECT. Explicitly configured private MCP/OAuth origins still work; an advertised OAuth issuer cannot inherit the configured server's private-network trust. OAuth's default client now uses this hardened transport while injected test clients retain their explicit fixtures.
 
 ## [0.3.3] - 2026-10-05
 

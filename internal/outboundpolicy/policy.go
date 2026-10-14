@@ -15,6 +15,8 @@ type Options struct {
 	AllowPrivate   bool
 	TrustedOrigins []string
 	LookupIPAddr   func(ctx context.Context, host string) ([]net.IPAddr, error)
+	// Short-lived OAuth clients should not leave isolated transport pools idle.
+	DisableKeepAlives bool
 }
 
 func IsPublicIP(ip net.IP) bool {
@@ -150,37 +152,95 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func validateDialAddr(network, address string, opts Options) error {
-	if opts.AllowPrivate {
-		return nil
+// trustedDialTarget identifies only the explicitly configured server origin.
+// OAuth metadata may redirect to other hosts, but cannot make those hosts trusted.
+func trustedDialTarget(host, port string, opts Options) bool {
+	for _, raw := range opts.TrustedOrigins {
+		value, err := ParseHTTPURL(raw)
+		if err == nil && strings.EqualFold(value.Hostname(), host) && EffectivePort(value) == port {
+			return true
+		}
 	}
-	host, _, err := net.SplitHostPort(address)
+	return false
+}
+
+// resolveDialIPs resolves and checks the *same* addresses later used for the
+// connection. Preflight URL validation alone is susceptible to DNS changes.
+func resolveDialIPs(ctx context.Context, address string, opts Options) ([]net.IP, string, error) {
+	host, port, err := net.SplitHostPort(address)
 	if err != nil {
-		host = address
+		return nil, "", fmt.Errorf("invalid outbound dial address: %w", err)
 	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return fmt.Errorf("dial address is not an IP: %s", address)
+	allowPrivate := opts.AllowPrivate || trustedDialTarget(host, port, opts)
+	var addresses []net.IPAddr
+	if ip := net.ParseIP(host); ip != nil {
+		addresses = []net.IPAddr{{IP: ip}}
+	} else {
+		addresses, err = lookupIPAddr(ctx, opts, host)
+		if err != nil {
+			return nil, "", fmt.Errorf("resolve outbound host %s: %w", host, err)
+		}
 	}
-	if !IsPublicIP(ip) {
-		return fmt.Errorf("refusing dial to non-public address %s", ip)
+	if len(addresses) == 0 {
+		return nil, "", fmt.Errorf("outbound host %s resolved to no addresses", host)
 	}
-	_ = network
-	return nil
+	ips := make([]net.IP, 0, len(addresses))
+	for _, candidate := range addresses {
+		if candidate.IP == nil || (!allowPrivate && !IsPublicIP(candidate.IP)) {
+			return nil, "", fmt.Errorf("refusing dial to non-public address for host %s", host)
+		}
+		ips = append(ips, candidate.IP)
+	}
+	return ips, port, nil
+}
+
+func dialValidated(ctx context.Context, network, address string, opts Options, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	ips, port, err := resolveDialIPs(ctx, address, opts)
+	if err != nil {
+		return nil, err
+	}
+	var lastErr error
+	for _, ip := range ips {
+		// Keep DNS validation and connection destination bound to the same IP.
+		conn, dialErr := dial(ctx, network, net.JoinHostPort(ip.String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		lastErr = dialErr
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	return nil, lastErr
+}
+
+type validatingTransport struct {
+	base http.RoundTripper
+	opts Options
+}
+
+func (t validatingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if err := ValidateURL(request.Context(), request.URL.String(), t.opts); err != nil {
+		return nil, fmt.Errorf("outbound URL denied: %w", err)
+	}
+	return t.base.RoundTrip(request)
 }
 
 // NewHTTPClient builds a client with redirect/dial SSRF checks. Timeout stays 0 for long-lived MCP streams.
 func NewHTTPClient(opts Options) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// ProxyFromEnvironment makes DialContext see the proxy's address instead
+	// of the requested URL host, bypassing destination validation via CONNECT.
+	// Protected requests require direct connections unless an independently
+	// audited proxy configuration is explicitly introduced.
+	transport.Proxy = nil
+	transport.DisableKeepAlives = opts.DisableKeepAlives
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		if err := validateDialAddr(network, address, opts); err != nil {
-			return nil, err
-		}
-		return dialer.DialContext(ctx, network, address)
+		return dialValidated(ctx, network, address, opts, dialer.DialContext)
 	}
 	return &http.Client{
-		Transport: transport,
+		Transport: validatingTransport{base: transport, opts: opts},
 		CheckRedirect: func(request *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")

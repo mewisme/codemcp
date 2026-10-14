@@ -81,6 +81,10 @@ type Store struct {
 	client  *http.Client
 	secrets *secretstore.Store
 	trace   tracepkg.Observer
+	// Custom clients are explicitly provided by callers, primarily for
+	// isolated OAuth fixtures. The production client enforces outbound dial
+	// and redirect policy for each discovery/token target.
+	customClient bool
 }
 
 func Path() string {
@@ -88,7 +92,7 @@ func Path() string {
 }
 
 func NewStore(path string) *Store {
-	return NewStoreWithClient(path, &http.Client{Timeout: 30 * time.Second})
+	return NewStoreWithClient(path, nil)
 }
 
 func (s *Store) Migrate() error {
@@ -103,11 +107,12 @@ func NewStoreWithClient(path string, client *http.Client) *Store {
 		path = Path()
 	}
 	path = filepath.Clean(path)
+	customClient := client != nil
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	root := filepath.Dir(path)
-	return &Store{path: path, root: root, name: filepath.Base(path), client: client, secrets: secretstore.New(root)}
+	return &Store{path: path, root: root, name: filepath.Base(path), client: client, customClient: customClient, secrets: secretstore.New(root)}
 }
 
 func (s *Store) SetTraceObserver(observer tracepkg.Observer) *Store {

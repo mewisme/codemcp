@@ -210,17 +210,18 @@ func TestAccessTokenRefreshIncludesResource(t *testing.T) {
 	}))
 	defer server.Close()
 	store := NewStoreWithClient(filepath.Join(t.TempDir(), "oauth.json"), server.Client())
+	resourceURL := server.URL + "/mcp"
 	if err := store.Put(Credential{
-		ServerID: "alpha", ServerURL: "https://resource.example/mcp", Resource: "https://resource.example/mcp",
+		ServerID: "alpha", ServerURL: resourceURL, Resource: resourceURL,
 		Issuer: server.URL, ClientID: "client", TokenEndpoint: server.URL, TokenAuthMethod: "none", AccessToken: "old", RefreshToken: "refresh", ExpiresAt: time.Now().Add(-time.Minute),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	token, err := store.AccessToken(context.Background(), RuntimeConfig{ServerID: "alpha", ServerURL: "https://resource.example/mcp"})
+	token, err := store.AccessToken(context.Background(), RuntimeConfig{ServerID: "alpha", ServerURL: resourceURL})
 	if err != nil || token != "new-access" {
 		t.Fatalf("token=%q err=%v", token, err)
 	}
-	if resource != "https://resource.example/mcp" {
+	if resource != resourceURL {
 		t.Fatalf("resource=%q", resource)
 	}
 	updated, _ := store.Get("alpha")
@@ -268,6 +269,61 @@ func TestOAuthClientRejectsRedirectToUntrustedPrivateOrigin(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "OAuth redirect denied") {
 		t.Fatalf("private redirect was not denied: %v", err)
+	}
+}
+
+func TestDefaultOAuthClientPinsTargetPolicyAndPreservesTrustedLocalOrigin(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	// OAuth discovery is allowed to contact the configured server origin,
+	// including a user-configured loopback MCP endpoint, but not an unrelated
+	// loopback host or port.
+	store := NewStore(filepath.Join(t.TempDir(), "oauth.json"))
+	client := store.clientForTargets(server.URL)
+	request, err := http.NewRequest(http.MethodGet, server.URL+"/metadata", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("configured loopback OAuth target was denied: %v", err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("unexpected configured target response: %d", response.StatusCode)
+	}
+	other := store.clientForTargets()
+	response, err = other.Do(request)
+	if response != nil {
+		_ = response.Body.Close()
+	}
+	if err == nil {
+		t.Fatal("default OAuth client permitted an untrusted loopback destination")
+	}
+}
+
+func TestOAuthAdvertisedIssuerCannotBecomeImplicitTrustedPrivateOrigin(t *testing.T) {
+	configuredServer := "http://127.0.0.1:37421/mcp"
+	advertisedIssuer := "https://127.0.0.1:9443"
+	for _, raw := range []string{advertisedIssuer, advertisedIssuer + "/token", advertisedIssuer + "/.well-known/oauth-authorization-server"} {
+		if err := validateOutboundURL(context.Background(), raw, configuredServer, advertisedIssuer); err == nil {
+			t.Fatalf("server-advertised issuer was promoted to private network authority: %s", raw)
+		}
+	}
+	store := NewStore(filepath.Join(t.TempDir(), "oauth.json"))
+	client := store.clientForTargets(configuredServer, advertisedIssuer)
+	request, err := http.NewRequest(http.MethodGet, advertisedIssuer+"/token", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Do(request)
+	if response != nil {
+		_ = response.Body.Close()
+	}
+	if err == nil {
+		t.Fatal("OAuth client allowed server-advertised private issuer URL")
 	}
 }
 
