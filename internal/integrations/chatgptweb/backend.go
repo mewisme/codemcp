@@ -56,10 +56,11 @@ type agentBackendHandle struct {
 	acquisitionDone chan struct{}
 	acquisitionOnce sync.Once
 
-	agentID     managedagent.ID
-	resourceKey string
-	runtime     AgentBackendRuntime
-	driver      AgentTurnDriver
+	agentID           managedagent.ID
+	attemptGeneration uint64
+	resourceKey       string
+	runtime           AgentBackendRuntime
+	driver            AgentTurnDriver
 
 	phase        managedagent.BackendPhase
 	result       string
@@ -155,7 +156,7 @@ func (backend *AgentBackend) Spawn(ctx context.Context, request managedagent.Bac
 	}
 	bootstrap := buildAgentBootstrap(request, credential.Token())
 	handle := &agentBackendHandle{
-		agentID: request.AgentID, runtime: runtime,
+		agentID: request.AgentID, attemptGeneration: request.AttemptGeneration, runtime: runtime,
 		resourceKey:     managedagent.AttemptResourceKey(request.AgentID, request.AttemptGeneration),
 		acquisitionDone: make(chan struct{}),
 		phase:           managedagent.BackendPhaseWorking, running: true,
@@ -408,8 +409,8 @@ func connectorRouteResultText(result TurnResult) string {
 
 func (backend *AgentBackend) finishIdle(handle *agentBackendHandle, result TurnResult) {
 	handle.mu.Lock()
-	defer handle.mu.Unlock()
 	if handle.closed || handle.phase == managedagent.BackendPhaseFailed {
+		handle.mu.Unlock()
 		return
 	}
 	handle.running = false
@@ -429,6 +430,13 @@ func (backend *AgentBackend) finishIdle(handle *agentBackendHandle, result TurnR
 		handle.resultFormat = managedagent.ResultFormatPlaintext
 	}
 	handle.failure = ""
+	handle.mu.Unlock()
+	// The current ChatGPT assistant turn is now proven final. Notify the
+	// manager immediately, rather than waiting for an external status poll.
+	// The manager still requires a matching accepted agent_complete event.
+	if backend.manager != nil && handle.attemptGeneration != 0 {
+		_ = backend.manager.ObserveBackendFinal(handle.agentID, handle.attemptGeneration)
+	}
 }
 
 func (backend *AgentBackend) finishFailure(handle *agentBackendHandle, failure error) {

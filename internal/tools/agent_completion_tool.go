@@ -75,20 +75,29 @@ func RegisterAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 		completionStatus := agentcompletion.Status(status)
 		var managedBinding managedagent.ClaimBinding
 		managedBound := false
+		canonicalRetry := false
 		var managedEvent *managedagent.CompletionEvent
 		if managedAgents != nil {
 			identity := RuntimeStateIdentity(ctx)
 			if identity != "" {
 				managedBinding, managedBound = managedAgents.SessionBinding(identity)
 				if managedBound && !managedBinding.Active {
-					return Result{}, managedagent.ErrClaimRejected
+					terminal, stateErr := managedCompletionState(completionStatus)
+					if stateErr != nil || resultMarkdown == "" || managedBinding.WorkspaceID != workspaceID {
+						return Result{}, managedagent.ErrClaimRejected
+					}
+					candidate := managedagent.CompletionEvent{AgentID: managedBinding.AgentID, WorkspaceID: workspaceID, Status: terminal, AttemptGeneration: managedBinding.AttemptGeneration, ResultMarkdown: resultMarkdown}
+					if !managedAgents.IsIdempotentCanonicalCompletion(candidate) {
+						return Result{}, managedagent.ErrClaimRejected
+					}
+					canonicalRetry = true
 				}
 				if managedBound && managedBinding.Active && managedBinding.WorkspaceID != workspaceID {
 					return Result{}, errors.New("claimed managed agent completion workspace mismatch")
 				}
 			}
 		}
-		if managedBound && managedBinding.Active {
+		if managedBound && (managedBinding.Active || canonicalRetry) {
 			terminal, stateErr := managedCompletionState(completionStatus)
 			if stateErr != nil {
 				return Result{}, stateErr

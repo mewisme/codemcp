@@ -389,9 +389,29 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 	sessionWorkspaceCount := 0
 	businessArgs, inlineApproval, preflightErr := splitInlineApprovalArguments(args)
 	args = businessArgs
+	canonicalCompletionRetry := false
 	if r.Agents != nil && stateIdentity != "" {
 		if binding, claimed := r.Agents.SessionBinding(stateIdentity); claimed && !binding.Active {
-			preflightErr = managedagent.NewClaimFailure(managedagent.ClaimFailureSessionReused, binding.AttemptGeneration)
+			// A successfully completed claimed session cannot issue new tools.
+			// The sole exception is an exact retry of its already-accepted
+			// canonical agent_complete response; no new work or result is allowed.
+			idempotent := false
+			if name == AgentCompleteToolName {
+				workspace, _ := args["workspace_id"].(string)
+				markdown, _ := args["result_markdown"].(string)
+				statusText, _ := args["status"].(string)
+				if terminal, stateErr := managedCompletionState(agentcompletion.Status(statusText)); stateErr == nil {
+					idempotent = r.Agents.IsIdempotentCanonicalCompletion(managedagent.CompletionEvent{
+						AgentID: binding.AgentID, WorkspaceID: workspace, Status: terminal,
+						AttemptGeneration: binding.AttemptGeneration, ResultMarkdown: markdown,
+					})
+				}
+			}
+			if !idempotent {
+				preflightErr = managedagent.NewClaimFailure(managedagent.ClaimFailureSessionReused, binding.AttemptGeneration)
+			} else {
+				canonicalCompletionRetry = true
+			}
 		}
 	}
 	if preflightErr == nil && inlineApproval != nil && r.Registry != nil {
@@ -415,7 +435,14 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 			workspaceID, preflightErr = requiredString(args, "workspace_id")
 			if preflightErr == nil {
 				var resolution WorkspaceAccessResolution
-				resolution, preflightErr = r.ResolveWorkspaceAccess(ctx, workspaceID)
+				if canonicalCompletionRetry {
+					// An identical persisted terminal result already proves the
+					// workspace and generation. Do not reinstate the revoked
+					// session merely to re-send its original completion receipt.
+					resolution = WorkspaceAccessResolution{WorkspaceID: workspaceID, SessionAccess: SessionWorkspaceAccessClaimed, SessionWorkspaceCount: 1}
+				} else {
+					resolution, preflightErr = r.ResolveWorkspaceAccess(ctx, workspaceID)
+				}
 				if preflightErr == nil {
 					if resolution.WorkspaceID != workspaceID {
 						args = cloneMap(args)

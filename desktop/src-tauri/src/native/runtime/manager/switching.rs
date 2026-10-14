@@ -12,7 +12,6 @@ impl RuntimeTargetManager {
             .attach_lock
             .try_lock()
             .map_err(|_| "Desktop runtime attachment is already in progress".to_owned())?;
-        self.set_attachment_stage("inspecting", Some(target_id), None);
         let (locator, target) = self.resolve_target(target_id).await?;
         if target.state != RuntimeTargetState::Ready {
             return Err(format!(
@@ -21,7 +20,6 @@ impl RuntimeTargetManager {
             ));
         }
         if let Some(result) = self.connected_target_result(&target).await {
-            self.set_attachment_stage("connected", Some(target_id), None);
             return Ok(result);
         }
         let result = self.switch_to_target(locator, target).await;
@@ -59,7 +57,6 @@ impl RuntimeTargetManager {
             .attach_lock
             .try_lock()
             .map_err(|_| "Desktop runtime attachment is already in progress".to_owned())?;
-        self.set_attachment_stage("inspecting", Some(target_id), None);
         let (locator, target) = self.resolve_target(target_id).await?;
         let target = match target.state {
             RuntimeTargetState::Ready => target,
@@ -89,7 +86,6 @@ impl RuntimeTargetManager {
             .attach_lock
             .try_lock()
             .map_err(|_| "Desktop runtime attachment is already in progress".to_owned())?;
-        self.set_attachment_stage("inspecting", Some(target_id), None);
         let (locator, target) = self.resolve_target(target_id).await?;
         if target.state == RuntimeTargetState::Ready {
             let result = self.switch_to_target(locator, target).await;

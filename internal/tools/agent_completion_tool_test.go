@@ -79,6 +79,22 @@ func (backend *completionManagedBackend) closeCount() int {
 	return backend.closes
 }
 
+func awaitManagedBackendClose(t *testing.T, backend *completionManagedBackend) {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	for {
+		count := backend.closeCount()
+		if count == 1 {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("managed backend cleanup count=%d want=1", count)
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
 func TestNewRuntimeRegistersAgentComplete(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	runtime := NewRuntime()
@@ -315,9 +331,7 @@ func TestAgentCompleteCorrelatesClaimedManagedAgentAfterDurableAccept(t *testing
 	if err != nil || terminal.State != managedagent.StateCompleted || terminal.Result != "browser final response" {
 		t.Fatalf("managed terminal=%#v err=%v", terminal, err)
 	}
-	if backend.closeCount() != 1 {
-		t.Fatalf("managed backend close count=%d want=1", backend.closeCount())
-	}
+	awaitManagedBackendClose(t, backend)
 	if err := runtime.Agents.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -392,15 +406,18 @@ func TestAgentCompleteCanonicalUnlimitedMarkdownPrecedesBrowserResult(t *testing
 	if len(accepted.Record.Summary) != len("Done") || strings.Contains(fmt.Sprint(result.StructuredContent), markdown) {
 		t.Fatal("completion metadata response leaked full result_markdown")
 	}
-	// Accepted completion is already canonical while the browser is still
-	// rendering the final message, before native surface release.
-	pending, err := runtime.Agents.Get(context.Background(), managedagent.OperatorController(), spawned.ID)
-	if err != nil || pending.State != managedagent.StateCompletionPending ||
-		pending.ResultFormat != managedagent.ResultFormatMarkdown || pending.Result != markdown {
-		t.Fatalf("canonical pending Markdown not preserved: state=%s format=%s bytes=%d err=%v", pending.State, pending.ResultFormat, len(pending.Result), err)
+	// Trusted Markdown is terminal immediately after durable acceptance;
+	// browser UI completion is no longer a prerequisite.
+	terminal, err := runtime.Agents.Get(context.Background(), managedagent.OperatorController(), spawned.ID)
+	if err != nil || terminal.State != managedagent.StateCompleted ||
+		terminal.ResultFormat != managedagent.ResultFormatMarkdown || terminal.Result != markdown {
+		t.Fatalf("canonical immediate Markdown not preserved: state=%s format=%s bytes=%d err=%v", terminal.State, terminal.ResultFormat, len(terminal.Result), err)
 	}
 	if backend.closeCount() != 0 {
 		t.Fatal("canonical completion prematurely closed browser")
+	}
+	if binding, ok := runtime.Agents.SessionBinding(RuntimeStateIdentity(ctx)); !ok || !runtime.Agents.IsIdempotentCanonicalCompletion(managedagent.CompletionEvent{AgentID: binding.AgentID, WorkspaceID: workspaceID, Status: managedagent.StateCompleted, AttemptGeneration: binding.AttemptGeneration, ResultMarkdown: markdown}) {
+		t.Fatalf("terminal canonical replay identity unavailable: binding=%+v ok=%v", binding, ok)
 	}
 	duplicate, err := runtime.Call(ctx, AgentCompleteToolName, args)
 	if err != nil || duplicate.IsError || duplicate.StructuredContent.(AgentCompleteResult).Created {
@@ -427,14 +444,12 @@ func TestAgentCompleteCanonicalUnlimitedMarkdownPrecedesBrowserResult(t *testing
 		t.Fatal("stale generation accepted Markdown or invoked durable persistence")
 	}
 	backend.finish("last browser response without formatting")
-	terminal, err := runtime.Agents.Get(context.Background(), managedagent.OperatorController(), spawned.ID)
+	terminal, err = runtime.Agents.Get(context.Background(), managedagent.OperatorController(), spawned.ID)
 	if err != nil || terminal.State != managedagent.StateCompleted ||
 		terminal.Result != markdown || terminal.ResultFormat != managedagent.ResultFormatMarkdown {
 		t.Fatalf("browser result displaced canonical Markdown: state=%s format=%s bytes=%d err=%v", terminal.State, terminal.ResultFormat, len(terminal.Result), err)
 	}
-	if backend.closeCount() != 1 {
-		t.Fatalf("backend closed %d times, expected 1", backend.closeCount())
-	}
+	awaitManagedBackendClose(t, backend)
 	stored, found, err := runtime.Completions.Current(accepted.Record.AgentID, workspaceID)
 	if err != nil || !found || stored.Summary != "Done" || strings.Contains(fmt.Sprint(stored), markdown) {
 		t.Fatal("completion history leaked large result or lost short summary")

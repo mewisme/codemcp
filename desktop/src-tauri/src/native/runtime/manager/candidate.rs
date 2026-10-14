@@ -29,7 +29,6 @@ impl RuntimeTargetManager {
         locator: RuntimeTargetLocator,
         inspected: RuntimeTarget,
     ) -> Result<RuntimeSwitchResult, String> {
-        self.set_attachment_stage("bootstrapping", Some(&inspected.target_id), None);
         let old_client = self
             .active
             .lock()
@@ -113,7 +112,6 @@ impl RuntimeTargetManager {
                 self.launcher.attachment_timeout(&locator),
             )
             .await?;
-            self.set_attachment_stage("preparing", Some(&inspected.target_id), None);
             let response = candidate_client
                 .request(
                     "desktop.target.prepare",
@@ -203,7 +201,9 @@ impl RuntimeTargetManager {
         if let Ok(mut last) = self.last_attach_failure.lock() {
             *last = None;
         }
-        self.set_attachment_stage("connected", Some(&destination.target_id), None);
+        if let Ok(mut progress) = self.attachment.lock() {
+            *progress = AttachmentProgress::default();
+        }
 
         let target = RuntimeTargetView::from_target(
             &destination,

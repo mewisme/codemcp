@@ -651,20 +651,90 @@ func TestAgentBackendClaimCompletionFinalAndRelease(t *testing.T) {
 	if _, released := runtime.counts(); released != 0 {
 		t.Fatal("tab released before same browser turn produced final answer")
 	}
+	sub, _ := manager.SubscribeEventsSnapshot("ws_test", 16)
+	defer sub.Close()
 	close(startGate)
+	// The browser backend itself must publish the terminal event; this path
+	// must not rely on agent_wait/Get polling to notice the final turn.
+	terminalEventObserved := false
+	eventDeadline := time.After(time.Second)
+	for !terminalEventObserved {
+		select {
+		case event := <-sub.Events:
+			if event.Agent.ID == spawned.ID && event.Agent.State == managedagent.StateCompleted {
+				terminalEventObserved = true
+			}
+		case <-eventDeadline:
+			t.Fatal("browser final was not pushed to Agent Manager without an agent_wait poll")
+		}
+	}
 	terminal := waitBackendTestState(t, manager, owner, spawned.ID, managedagent.StateCompleted)
 	if terminal.Result != "final child answer" {
 		t.Fatalf("terminal result=%#v", terminal)
 	}
 	acquired, released := runtime.counts()
-	if acquired != 1 || released != 1 {
-		t.Fatalf("browser leases acquired=%d released=%d", acquired, released)
+	if acquired != 1 {
+		t.Fatalf("browser leases acquired=%d want=1", acquired)
+	}
+	deadline := time.After(time.Second)
+	for released != 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("terminal cleanup did not release browser lease: %d", released)
+		case <-time.After(time.Millisecond):
+			_, released = runtime.counts()
+		}
 	}
 	if _, err := manager.Send(context.Background(), owner, spawned.ID, managedagent.Message{Content: "must reject"}); err == nil {
 		t.Fatal("terminal managed agent accepted follow-up")
 	}
 	if active, ok := manager.SessionBinding("child-session"); !ok || active.Active {
 		t.Fatalf("terminal claim binding=%#v ok=%t", active, ok)
+	}
+}
+
+func TestAgentBackendCanonicalCompletionReleasesWithoutAssistantTurnFinal(t *testing.T) {
+	manager := newBackendTestManager(t, 1)
+	runtime := newBackendTestRuntime()
+	started := make(chan struct{}, 1)
+	gate := make(chan struct{})
+	defer close(gate)
+	registerBackendTestAdapter(t, manager, runtime, 1, func(browser.BrowserTab) (AgentTurnDriver, error) {
+		return &backendTestDriver{startCalled: started, startGate: gate, startResult: TurnResult{State: TurnFinal, Text: "late browser final"}}, nil
+	})
+	owner := managedagent.OperatorController()
+	agent, err := manager.Spawn(t.Context(), owner, managedagent.ManagedSpawnRequest{Input: managedagent.SpawnInput{WorkspaceID: "ws_test", Prompt: "delegated work", Backend: AgentBackendID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("browser did not enter its assistant turn")
+	}
+	const canonical = "# Accepted canonical Markdown\n\n**final result**"
+	event := managedagent.CompletionEvent{AgentID: agent.ID, WorkspaceID: "ws_test", Status: managedagent.StateCompleted, AttemptGeneration: agent.AttemptGeneration, ResultMarkdown: canonical}
+	if err := manager.CommitAcceptedCompletion(event, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	terminal, err := manager.Get(t.Context(), owner, agent.ID)
+	if err != nil || terminal.State != managedagent.StateCompleted || terminal.Result != canonical || terminal.ResultFormat != managedagent.ResultFormatMarkdown {
+		t.Fatalf("canonical completion waited for browser turn: terminal=%#v err=%v", terminal, err)
+	}
+	if _, released := runtime.counts(); released != 0 {
+		t.Fatal("native WebView closed before tool-response safety grace")
+	}
+	deadline := time.After(3 * time.Second)
+	for {
+		_, released := runtime.counts()
+		if released == 1 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("canonical completion did not release WebView without browser final")
+		case <-time.After(time.Millisecond):
+		}
 	}
 }
 

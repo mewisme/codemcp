@@ -56,35 +56,18 @@ impl RuntimeTargetManager {
         }
     }
 
-    pub(super) fn set_attachment_stage(
-        &self,
-        stage: &'static str,
-        target: Option<&str>,
-        error: Option<String>,
-    ) {
-        if let Ok(mut progress) = self.attachment.lock() {
-            if stage == "inspecting" {
-                progress.attempt = progress.attempt.saturating_add(1);
-            }
-            progress.started = Instant::now();
-            progress.stage = stage;
-            progress.target_id = target.map(str::to_owned);
-            progress.error = error;
-            eprintln!(
-                "CodeMCP Desktop attachment stage={stage} attempt={} target={}",
-                progress.attempt,
-                target.unwrap_or("none"),
-            );
-        }
-    }
-
     pub(super) fn attachment_failed(&self, target: &str, stage: &'static str, error: &str) {
-        // Do not project arbitrary backend strings, paths or credentials.
-        // Full internal error diagnostics are deliberately kept off the IPC.
-        let message = sanitized_attachment_error(stage, error);
-        self.set_attachment_stage("failed", Some(target), Some(message));
         if let Ok(mut last) = self.last_attach_failure.lock() {
             *last = Some(Instant::now());
+        }
+        // Present only classified, credential-free failure details. The
+        // original error may contain private paths, tokens or endpoint data.
+        if let Ok(mut progress) = self.attachment.lock() {
+            progress.stage = "failed";
+            progress.target_id = Some(target.to_owned());
+            progress.started = Instant::now();
+            progress.attempt = progress.attempt.saturating_add(1);
+            progress.error = Some(sanitized_attachment_error(stage, error));
         }
     }
 }

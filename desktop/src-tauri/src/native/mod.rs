@@ -261,7 +261,20 @@ pub async fn desktop_surface_set_route_active(
     tokio::time::timeout(std::time::Duration::from_secs(3), receiver)
         .await
         .map_err(|_| "native WebView placement confirmation timed out".to_owned())?
-        .map_err(|_| "native WebView placement confirmation was cancelled".to_owned())
+        .map_err(|_| "native WebView placement confirmation was cancelled".to_owned())?;
+    if !active {
+        // Do not show a React approval portal under a child WebView2 that
+        // failed to park. The adapter hides only such unsafe children, while
+        // successfully parked browsers stay live without throttling.
+        state
+            .surface_host()
+            .ensure_local_route_parked()
+            .map_err(|error| error.message)?;
+        // An offscreen child can still own Win32 keyboard focus. Return it to
+        // the trusted shell before exposing the modal's decision controls.
+        webview.set_focus().map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]

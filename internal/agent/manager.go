@@ -15,6 +15,9 @@ const (
 	DefaultMaxTerminal = 256
 	DefaultMaxAttempts = 3
 	DefaultMaxOrphans  = 8
+	// The claimed tool caller must have time to receive the successful
+	// agent_complete response before the browser hosting it is closed.
+	canonicalCompletionCloseGrace = time.Second
 )
 
 var (
@@ -91,16 +94,19 @@ type Manager struct {
 	watchdogStop         chan struct{}
 	watchdogDone         chan struct{}
 	recoveryWorkers      sync.WaitGroup
-	orphanWorkers        sync.WaitGroup
-	orphans              map[string]*orphanAttempt
-	maxOrphans           int
-	orphanCleanupTimeout time.Duration
-	orphanRetryInterval  time.Duration
-	maxAttempts          int
-	retryBackoff         time.Duration
-	maxRetryBackoff      time.Duration
-	now                  func() time.Time
-	claimedSessions      map[[32]byte]sessionClaimBinding
+	// Terminal state is published before browser/backend handle cleanup.
+	// Shutdown waits for bounded cleanup, including a timeout for stuck hosts.
+	terminalCleanupWorkers sync.WaitGroup
+	orphanWorkers          sync.WaitGroup
+	orphans                map[string]*orphanAttempt
+	maxOrphans             int
+	orphanCleanupTimeout   time.Duration
+	orphanRetryInterval    time.Duration
+	maxAttempts            int
+	retryBackoff           time.Duration
+	maxRetryBackoff        time.Duration
+	now                    func() time.Time
+	claimedSessions        map[[32]byte]sessionClaimBinding
 }
 
 func NewManager(options ManagerOptions) (*Manager, error) {
@@ -647,17 +653,50 @@ func (manager *Manager) refresh(ctx context.Context, controller Controller, id I
 	return manager.applyBackendSnapshot(id, item, generation, snapshot)
 }
 
+// ObserveBackendFinal is a trusted backend notification that its current
+// assistant turn has finished. It cannot make a working agent terminal: only
+// an already accepted, generation-matched completion_pending can transition.
+// This avoids waiting for another agent_wait/agent_status poll to discover
+// the final backend snapshot and release the terminal state.
+func (manager *Manager) ObserveBackendFinal(id ID, generation uint64) error {
+	if manager == nil || generation == 0 {
+		return nil
+	}
+	manager.mu.RLock()
+	item := manager.entries[id]
+	if manager.closed || item == nil || item.record.AttemptGeneration != generation ||
+		item.record.State != StateCompletionPending || item.record.RecoveryState != RecoveryNone || item.handle == nil {
+		manager.mu.RUnlock()
+		return nil
+	}
+	backend, handle := item.backend, item.handle
+	manager.mu.RUnlock()
+	snapshot, err := backend.Snapshot(context.Background(), handle)
+	if err != nil {
+		return err
+	}
+	snapshot, err = NormalizeBackendSnapshot(snapshot)
+	if err != nil {
+		return err
+	}
+	if snapshot.Phase != BackendPhaseIdle {
+		return nil
+	}
+	return manager.applyBackendSnapshot(id, item, generation, snapshot)
+}
+
 func (manager *Manager) applyBackendSnapshot(id ID, expected *entry, generation uint64, snapshot BackendSnapshot) error {
 	now := manager.now()
 	manager.mu.Lock()
 	item := manager.entries[id]
-	if item == nil || item != expected || item.record.AttemptGeneration != generation ||
+	if manager.closed || item == nil || item != expected || item.record.AttemptGeneration != generation ||
 		item.record.State.Terminal() || item.record.RecoveryState != RecoveryNone {
 		manager.mu.Unlock()
 		return nil
 	}
 	backend, handle := item.backend, item.handle
 	closeHandle := false
+	asyncTerminalClose := false
 	switch snapshot.Phase {
 	case BackendPhaseWorking:
 		if item.record.State == StateIdle {
@@ -677,6 +716,7 @@ func (manager *Manager) applyBackendSnapshot(id ID, expected *entry, generation 
 				return err
 			}
 			closeHandle = true
+			asyncTerminalClose = true
 		} else {
 			changed := item.record.Result != snapshot.Result || item.record.ResultFormat != snapshot.ResultFormat || item.record.Error != snapshot.Error
 			item.record.Result = BoundResult(snapshot.Result)
@@ -698,11 +738,33 @@ func (manager *Manager) applyBackendSnapshot(id ID, expected *entry, generation 
 		}
 		closeHandle = true
 	}
+	if closeHandle && handle != nil && asyncTerminalClose {
+		manager.terminalCleanupWorkers.Add(1)
+	}
 	manager.mu.Unlock()
 	if closeHandle && handle != nil {
-		_ = backend.Close(context.Background(), handle)
+		if asyncTerminalClose {
+			manager.launchTerminalCleanup(backend, handle, 0)
+		} else {
+			_ = backend.Close(context.Background(), handle)
+		}
 	}
 	return nil
+}
+
+// launchTerminalCleanup is called after its worker has been registered with
+// terminalCleanupWorkers under manager.mu. The optional grace is only for
+// canonical tool completions; it does not delay state publication or polling.
+func (manager *Manager) launchTerminalCleanup(backend Backend, handle Handle, grace time.Duration) {
+	go func() {
+		defer manager.terminalCleanupWorkers.Done()
+		if grace > 0 {
+			time.Sleep(grace)
+		}
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), manager.orphanCleanupTimeout)
+		defer cancel()
+		_ = backend.Close(cleanupCtx, handle)
+	}()
 }
 
 func (manager *Manager) failBackend(id ID, expected *entry, generation uint64, failure error) {
@@ -813,6 +875,9 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 	recoveryDone := make(chan struct{})
 	go func() { manager.recoveryWorkers.Wait(); close(recoveryDone) }()
 	shutdownErr = errors.Join(shutdownErr, waitShutdownChannel(ctx, recoveryDone, manager.orphanCleanupTimeout))
+	terminalCleanupDone := make(chan struct{})
+	go func() { manager.terminalCleanupWorkers.Wait(); close(terminalCleanupDone) }()
+	shutdownErr = errors.Join(shutdownErr, waitShutdownChannel(ctx, terminalCleanupDone, manager.orphanCleanupTimeout))
 	manager.mu.Lock()
 	now := manager.now()
 	for _, item := range manager.entries {

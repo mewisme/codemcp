@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -58,8 +59,15 @@ func (manager *Manager) ObserveAcceptedCompletion(event CompletionEvent) error {
 		return err
 	}
 	now := manager.now()
+	var closeBackend Backend
+	var closeHandle Handle
 	manager.mu.Lock()
-	defer manager.mu.Unlock()
+	defer func() {
+		manager.mu.Unlock()
+		if closeHandle != nil {
+			manager.launchTerminalCleanup(closeBackend, closeHandle, canonicalCompletionCloseGrace)
+		}
+	}()
 	manager.pruneTerminalLocked(now)
 	item := manager.entries[event.AgentID]
 	if err := validateAcceptedCompletionLocked(item, event); err != nil {
@@ -71,17 +79,8 @@ func (manager *Manager) ObserveAcceptedCompletion(event CompletionEvent) error {
 		}
 		return nil
 	}
-	if err := item.transitionLocked(StateCompletionPending, now); err != nil {
-		return err
-	}
-	item.pendingTerminal = event.Status
-	if event.ResultMarkdown != "" {
-		item.record.Result = event.ResultMarkdown
-		item.record.ResultFormat = ResultFormatMarkdown
-		item.record.ResultFromCompletion = true
-		item.changedLocked(now)
-	}
-	return nil
+	closeBackend, closeHandle, err := manager.applyAcceptedCompletionLocked(item, event, now)
+	return err
 }
 
 // CommitAcceptedCompletion serializes durable completion acceptance with the
@@ -98,8 +97,15 @@ func (manager *Manager) CommitAcceptedCompletion(event CompletionEvent, persist 
 		return err
 	}
 	now := manager.now()
+	var closeBackend Backend
+	var closeHandle Handle
 	manager.mu.Lock()
-	defer manager.mu.Unlock()
+	defer func() {
+		manager.mu.Unlock()
+		if closeHandle != nil {
+			manager.launchTerminalCleanup(closeBackend, closeHandle, canonicalCompletionCloseGrace)
+		}
+	}()
 	manager.pruneTerminalLocked(now)
 	item := manager.entries[event.AgentID]
 	if err := validateAcceptedCompletionLocked(item, event); err != nil {
@@ -116,17 +122,40 @@ func (manager *Manager) CommitAcceptedCompletion(event CompletionEvent, persist 
 	if alreadyCorrelated {
 		return nil
 	}
-	if err := item.transitionLocked(StateCompletionPending, now); err != nil {
+	var err error
+	closeBackend, closeHandle, err = manager.applyAcceptedCompletionLocked(item, event, now)
+	if err != nil {
 		return fmt.Errorf("durable completion accepted but managed-agent transition failed: %w", err)
 	}
-	item.pendingTerminal = event.Status
-	if event.ResultMarkdown != "" {
-		item.record.Result = event.ResultMarkdown
-		item.record.ResultFormat = ResultFormatMarkdown
-		item.record.ResultFromCompletion = true
-		item.changedLocked(now)
-	}
 	return nil
+}
+
+// applyAcceptedCompletionLocked runs only after durable acceptance. A trusted,
+// nonempty Markdown result is the final answer, so the provider turn does
+// not need DOM final evidence. No result keeps the existing pending workflow.
+// Terminal cleanup is registered under the lock and launched after unlock.
+func (manager *Manager) applyAcceptedCompletionLocked(item *entry, event CompletionEvent, now time.Time) (Backend, Handle, error) {
+	if err := item.transitionLocked(StateCompletionPending, now); err != nil {
+		return nil, nil, err
+	}
+	item.pendingTerminal = event.Status
+	if event.ResultMarkdown == "" {
+		return nil, nil, nil
+	}
+	item.record.Result = event.ResultMarkdown
+	item.record.ResultFormat = ResultFormatMarkdown
+	item.record.ResultFromCompletion = true
+	// The completion tool call is about to return; do not retain an
+	// in-flight counter after revoking the session binding.
+	item.record.InflightToolCalls = 0
+	backend, handle := item.backend, item.handle
+	if err := manager.markTerminalResultLocked(item, event.Status, event.ResultMarkdown, ResultFormatMarkdown, "", now); err != nil {
+		return nil, nil, err
+	}
+	if handle != nil {
+		manager.terminalCleanupWorkers.Add(1)
+	}
+	return backend, handle, nil
 }
 
 func validateAcceptedCompletionLocked(item *entry, event CompletionEvent) error {
@@ -156,6 +185,38 @@ func validateAcceptedCompletionLocked(item *entry, event CompletionEvent) error 
 		return fmt.Errorf("managed agent completion requires working state, got %q", item.record.State)
 	}
 	return nil
+}
+
+// HasAcceptedCanonicalResult is a read-only, generation-fenced signal that
+// the agent_complete tool already supplied a trusted result_markdown. It may
+// skip optional browser Copy extraction, even if canonical completion has
+// already terminalized the agent without waiting for provider DOM final.
+func (manager *Manager) HasAcceptedCanonicalResult(id ID, attemptGeneration uint64) bool {
+	if manager == nil || attemptGeneration == 0 {
+		return false
+	}
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	item := manager.entries[id]
+	return item != nil && item.record.AttemptGeneration == attemptGeneration &&
+		(item.record.State == StateCompletionPending || item.record.State.Terminal()) &&
+		item.record.ResultFromCompletion && item.record.ResultFormat == ResultFormatMarkdown
+}
+
+// IsIdempotentCanonicalCompletion permits only the identical terminal result
+// from the same claimed agent generation to be retried after its binding was
+// deactivated. It grants no new agent authority and never reopens a session.
+func (manager *Manager) IsIdempotentCanonicalCompletion(event CompletionEvent) bool {
+	if manager == nil || event.ResultMarkdown == "" || event.AttemptGeneration == 0 {
+		return false
+	}
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	item := manager.entries[event.AgentID]
+	return item != nil && item.record.AttemptGeneration == event.AttemptGeneration &&
+		item.record.WorkspaceID == strings.TrimSpace(event.WorkspaceID) &&
+		item.record.State == event.Status && item.record.ResultFromCompletion &&
+		item.record.ResultFormat == ResultFormatMarkdown && item.record.Result == event.ResultMarkdown
 }
 
 var _ CompletionObserver = (*Manager)(nil)

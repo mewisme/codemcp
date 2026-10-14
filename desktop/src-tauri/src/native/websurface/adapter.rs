@@ -27,6 +27,11 @@ pub trait NativeWebSurfaceAdapter: Send + Sync {
     fn set_route_active(&self, _active: bool) -> SurfaceResult<()> {
         Ok(())
     }
+    /// Verify that an occluding shell dialog cannot leave a native child
+    /// WebView onscreen and intercepting mouse input.
+    fn ensure_route_parked(&self) -> SurfaceResult<()> {
+        Ok(())
+    }
     fn focus(&self, label: &str) -> SurfaceResult<()>;
     fn navigate(&self, label: &str, url: Url) -> SurfaceResult<()>;
     fn current_url(&self, _label: &str) -> SurfaceResult<Url> {
@@ -562,7 +567,66 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
         Ok(())
     }
 
+    fn ensure_route_parked(&self) -> SurfaceResult<()> {
+        #[cfg(target_os = "windows")]
+        {
+            let parked = {
+                let state = self
+                    .presentations
+                    .lock()
+                    .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
+                state
+                    .surfaces
+                    .iter()
+                    .filter(|(_, surface)| !surface.presented)
+                    .map(|(label, _)| label.clone())
+                    .collect::<Vec<_>>()
+            };
+            let expected = parked_surface_bounds();
+            // Every WebView2 child is above the React shell in native z-order.
+            // A successful UI-thread barrier alone does not prove that the
+            // browser moved: set_bounds may have failed asynchronously.
+            for label in parked {
+                let Some(webview) = self.app.get_webview(&label) else {
+                    continue;
+                };
+                let escaped = match (webview.bounds(), self.window.scale_factor()) {
+                    (Ok(actual), Ok(scale)) => native_bounds_differ(expected, actual, scale),
+                    _ => true,
+                };
+                if escaped {
+                    // Preserve an offscreen, live browser on the normal path.
+                    // Only a failed/unverifiable park needs the stronger hide
+                    // to stop native hit-testing over Approve and Deny.
+                    webview.hide()?;
+                    if self.native_visibility(&label)? {
+                        return Err(io::Error::other(
+                            "native WebSurface still intercepts the Desktop dialog",
+                        )
+                        .into());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn focus(&self, label: &str) -> SurfaceResult<()> {
+        #[cfg(target_os = "windows")]
+        {
+            let state = self
+                .presentations
+                .lock()
+                .map_err(|_| io::Error::other("native WebSurface placement unavailable"))?;
+            // A late agent focus command must not steal input while an
+            // approval or another trusted shell dialog covers the browser.
+            if state
+                .placement(label)
+                .is_some_and(|(_, presented)| !presented)
+            {
+                return Ok(());
+            }
+        }
         self.webview(label)?.set_focus()?;
         Ok(())
     }

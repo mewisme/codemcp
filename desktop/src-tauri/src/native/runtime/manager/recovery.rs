@@ -40,7 +40,6 @@ impl RuntimeTargetManager {
         {
             return;
         }
-        self.set_attachment_stage("inspecting", Some(&target_id), None);
         let target = match self.launcher.inspect(&selected.locator()).await {
             Ok(target) => target,
             Err(error) => {
@@ -81,7 +80,6 @@ impl RuntimeTargetManager {
             None => {}
         }
         if self.connected_target_result(&target).await.is_some() {
-            self.set_attachment_stage("connected", Some(&target_id), None);
             return;
         }
         if let Err(error) = self.switch_to_target(selected.locator(), target).await {

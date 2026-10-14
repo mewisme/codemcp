@@ -75,6 +75,22 @@ fn parked_agent_surface_has_usable_layout_viewport_outside_client() {
 }
 
 #[test]
+fn shell_parking_confirmation_fails_closed_when_native_host_cannot_confirm() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    assert!(host.ensure_local_route_parked().is_ok());
+    adapter.state.lock().unwrap().fail_parking_confirmation = true;
+    let error = host.ensure_local_route_parked().unwrap_err();
+    assert!(error.message.contains("verify Desktop WebSurface parking"));
+}
+
+#[test]
 fn cached_presentation_bounds_never_expose_a_parked_background_browser() {
     let mut presentation = SurfacePresentation::default();
     let bounds = SurfaceBounds {
@@ -462,6 +478,7 @@ struct FakeAdapterState {
     appearance_events: Vec<&'static str>,
     evaluated_scripts: Vec<String>,
     input_events: Vec<(String, String, Value)>,
+    fail_parking_confirmation: bool,
 }
 
 struct FakeAdapter {
@@ -494,6 +511,12 @@ impl NativeWebSurfaceAdapter for FakeAdapter {
     }
     fn is_attached(&self, label: &str) -> bool {
         self.state.lock().unwrap().labels.contains(label)
+    }
+    fn ensure_route_parked(&self) -> SurfaceResult<()> {
+        if self.state.lock().unwrap().fail_parking_confirmation {
+            return Err(std::io::Error::other("native child placement is unconfirmed").into());
+        }
+        Ok(())
     }
 
     fn create(&self, label: &str, primary: bool) -> SurfaceResult<()> {

@@ -23,11 +23,13 @@ type managerTestBackend struct {
 	sendErr      error
 	snapshotErr  error
 
-	snapshots map[string]BackendSnapshot
-	spawns    int
-	sends     int
-	cancels   int
-	closes    int
+	snapshots    map[string]BackendSnapshot
+	spawns       int
+	sends        int
+	cancels      int
+	closes       int
+	closeGate    <-chan struct{}
+	closeStarted chan<- struct{}
 }
 
 func newManagerTestBackend(id BackendID, capacity int) *managerTestBackend {
@@ -123,10 +125,24 @@ func (backend *managerTestBackend) Cancel(context.Context, Handle) error {
 	return nil
 }
 
-func (backend *managerTestBackend) Close(context.Context, Handle) error {
+func (backend *managerTestBackend) Close(ctx context.Context, _ Handle) error {
 	backend.mu.Lock()
 	backend.closes++
+	started, gate := backend.closeStarted, backend.closeGate
 	backend.mu.Unlock()
+	if started != nil {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+	}
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	return nil
 }
 
@@ -418,12 +434,222 @@ func TestAcceptedCompletionStaysPendingUntilFinalBackendSnapshot(t *testing.T) {
 	if final.State != StateCompleted || final.Result != "final answer" {
 		t.Fatalf("final=%#v", final)
 	}
-	_, _, _, closes := backend.counts()
-	if closes != 1 {
-		t.Fatalf("backend close calls=%d want=1", closes)
+	deadline := time.After(time.Second)
+	for {
+		_, _, _, closes := backend.counts()
+		if closes == 1 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("backend close was not scheduled once after terminal: %d", closes)
+		case <-time.After(time.Millisecond):
+		}
 	}
 	if err := manager.ObserveAcceptedCompletion(event); err != nil {
 		t.Fatalf("terminal duplicate completion should be idempotent: %v", err)
+	}
+}
+
+func TestCompletionPendingPublishesTerminalBeforeBlockingHandleClose(t *testing.T) {
+	gate := make(chan struct{})
+	started := make(chan struct{}, 1)
+	backend := newManagerTestBackend("test", 1)
+	backend.closeGate, backend.closeStarted = gate, started
+	manager := newTestManager(t, ManagerOptions{GlobalCapacity: Capacity{MaxParallel: 1}, PollInterval: time.Millisecond}, backend)
+	t.Cleanup(func() { close(gate) })
+	owner := OperatorController()
+	spawned := spawnTestAgent(t, manager, owner, "")
+	if err := manager.ObserveAcceptedCompletion(CompletionEvent{AgentID: spawned.ID, WorkspaceID: "ws_test", Status: StateCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := manager.Get(t.Context(), owner, spawned.ID)
+	if err != nil || pending.State != StateCompletionPending {
+		t.Fatalf("completion accepted before browser turn: snapshot=%#v err=%v", pending, err)
+	}
+	backend.setSnapshot(spawned.ID, BackendSnapshot{Phase: BackendPhaseIdle, Result: "provider final response"})
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	final, err := manager.Wait(ctx, owner, spawned.ID, pending.Revision, 200*time.Millisecond)
+	if err != nil || final.State != StateCompleted || final.Result != "provider final response" {
+		t.Fatalf("terminal state was blocked by backend Close: snapshot=%#v err=%v", final, err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("terminal cleanup was not started")
+	}
+	// The old browser can still be releasing its physical lease. Logical
+	// capacity and authoritative state must already be available.
+	next, err := manager.Spawn(t.Context(), owner, ManagedSpawnRequest{Input: SpawnInput{WorkspaceID: "ws_test", Prompt: "new task"}})
+	if err != nil || next.State != StateWorking {
+		t.Fatalf("slow WebView cleanup retained terminal capacity: snapshot=%#v err=%v", next, err)
+	}
+}
+
+func TestCanonicalCompletionResultIsGenerationFencedAndCompletesWithoutTurnFinal(t *testing.T) {
+	backend := newManagerTestBackend("test", 2)
+	manager := newTestManager(t, ManagerOptions{GlobalCapacity: Capacity{MaxParallel: 2}}, backend)
+	owner := OperatorController()
+	agent := spawnTestAgent(t, manager, owner, "")
+	if manager.HasAcceptedCanonicalResult(agent.ID, agent.AttemptGeneration) {
+		t.Fatal("unaccepted Markdown was exposed as canonical")
+	}
+	const canonical = "# Exact final Markdown\n\n**from agent_complete**"
+	event := CompletionEvent{AgentID: agent.ID, WorkspaceID: "ws_test", Status: StateCompleted, AttemptGeneration: agent.AttemptGeneration, ResultMarkdown: canonical}
+	if err := manager.ObserveAcceptedCompletion(event); err != nil {
+		t.Fatal(err)
+	}
+	if !manager.HasAcceptedCanonicalResult(agent.ID, agent.AttemptGeneration) ||
+		manager.HasAcceptedCanonicalResult(agent.ID, agent.AttemptGeneration+1) ||
+		manager.HasAcceptedCanonicalResult(agent.ID, 0) {
+		t.Fatal("canonical completion was not correctly generation-fenced")
+	}
+	final, err := manager.Get(t.Context(), owner, agent.ID)
+	if err != nil || final.State != StateCompleted || final.Result != canonical || final.ResultFormat != ResultFormatMarkdown {
+		t.Fatalf("canonical payload did not terminalize without provider final: snapshot=%#v err=%v", final, err)
+	}
+	backend.setSnapshot(agent.ID, BackendSnapshot{Phase: BackendPhaseIdle, Result: "provider text"})
+	final, err = manager.Get(t.Context(), owner, agent.ID)
+	if err != nil || final.State != StateCompleted || final.Result != canonical || final.ResultFormat != ResultFormatMarkdown {
+		t.Fatalf("late browser final replaced canonical Markdown: snapshot=%#v err=%v", final, err)
+	}
+	if !manager.HasAcceptedCanonicalResult(agent.ID, agent.AttemptGeneration) ||
+		!manager.IsIdempotentCanonicalCompletion(event) {
+		t.Fatal("accepted terminal Markdown lost its generation fence or idempotency")
+	}
+	if manager.IsIdempotentCanonicalCompletion(CompletionEvent{AgentID: agent.ID, WorkspaceID: "ws_test", Status: StateCompleted, AttemptGeneration: agent.AttemptGeneration, ResultMarkdown: canonical + "changed"}) {
+		t.Fatal("conflicting canonical completion was accepted as idempotent")
+	}
+}
+
+func TestCanonicalCompletionPublishesBeforeDeferredBrowserClose(t *testing.T) {
+	backend := newManagerTestBackend("test", 1)
+	started := make(chan struct{}, 1)
+	backend.closeStarted = started
+	manager := newTestManager(t, ManagerOptions{GlobalCapacity: Capacity{MaxParallel: 1}}, backend)
+	owner := OperatorController()
+	agent := spawnTestAgent(t, manager, owner, "")
+	var persisted int
+	const markdown = "# Verified result\n\n**canonical**"
+	event := CompletionEvent{AgentID: agent.ID, WorkspaceID: "ws_test", Status: StateCompleted, AttemptGeneration: agent.AttemptGeneration, ResultMarkdown: markdown}
+	if err := manager.CommitAcceptedCompletion(event, func() error { persisted++; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	final, err := manager.Get(t.Context(), owner, agent.ID)
+	if err != nil || final.State != StateCompleted || final.Result != markdown || final.ResultFormat != ResultFormatMarkdown || persisted != 1 {
+		t.Fatalf("canonical persisted completion did not terminalize immediately: snapshot=%#v persisted=%d err=%v", final, persisted, err)
+	}
+	select {
+	case <-started:
+		t.Fatal("WebView closed before tool completion response grace")
+	case <-time.After(150 * time.Millisecond):
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("deferred terminal cleanup never closed the browser")
+	}
+	if err := manager.CommitAcceptedCompletion(event, func() error { persisted++; return nil }); err != nil {
+		t.Fatalf("identical terminal completion retry rejected: %v", err)
+	}
+	if persisted != 2 {
+		t.Fatalf("retry receipt was not idempotently passed to persistence: %d", persisted)
+	}
+	if _, _, _, closes := backend.counts(); closes != 1 {
+		t.Fatalf("duplicate canonical completion reclosed WebView: %d", closes)
+	}
+}
+
+func TestCanonicalCompletionTerminalStatusVariants(t *testing.T) {
+	for _, status := range []State{StateCompleted, StatePartial, StateBlocked, StateCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			backend := newManagerTestBackend("test", 1)
+			manager := newTestManager(t, ManagerOptions{}, backend)
+			agent := spawnTestAgent(t, manager, OperatorController(), "")
+			if err := manager.ObserveAcceptedCompletion(CompletionEvent{AgentID: agent.ID, WorkspaceID: "ws_test", Status: status, AttemptGeneration: agent.AttemptGeneration, ResultMarkdown: "## Final"}); err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := manager.Get(t.Context(), OperatorController(), agent.ID)
+			if err != nil || snapshot.State != status || snapshot.Result != "## Final" {
+				t.Fatalf("canonical status did not terminalize: snapshot=%#v err=%v", snapshot, err)
+			}
+		})
+	}
+}
+
+func TestBackendFinalNotificationRequiresAcceptedMatchingCompletion(t *testing.T) {
+	backend := newManagerTestBackend("test", 2)
+	manager := newTestManager(t, ManagerOptions{}, backend)
+	owner := OperatorController()
+	agent := spawnTestAgent(t, manager, owner, "")
+	backend.setSnapshot(agent.ID, BackendSnapshot{Phase: BackendPhaseIdle, Result: "provider final"})
+	if err := manager.ObserveBackendFinal(agent.ID, agent.AttemptGeneration); err != nil {
+		t.Fatal(err)
+	}
+	manager.mu.RLock()
+	state := manager.entries[agent.ID].record.State
+	manager.mu.RUnlock()
+	if state != StateWorking {
+		t.Fatalf("provider final without accepted completion terminalized agent: %s", state)
+	}
+	if err := manager.ObserveAcceptedCompletion(CompletionEvent{AgentID: agent.ID, WorkspaceID: "ws_test", Status: StateCompleted, AttemptGeneration: agent.AttemptGeneration}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.ObserveBackendFinal(agent.ID, agent.AttemptGeneration+1); err != nil {
+		t.Fatal(err)
+	}
+	manager.mu.RLock()
+	state = manager.entries[agent.ID].record.State
+	manager.mu.RUnlock()
+	if state != StateCompletionPending {
+		t.Fatalf("stale generation completed pending agent: %s", state)
+	}
+	if err := manager.ObserveBackendFinal(agent.ID, agent.AttemptGeneration); err != nil {
+		t.Fatal(err)
+	}
+	manager.mu.RLock()
+	state = manager.entries[agent.ID].record.State
+	manager.mu.RUnlock()
+	if state != StateCompleted {
+		t.Fatalf("provider final notification needed an external poll to complete: %s", state)
+	}
+}
+
+func TestShutdownJoinsPendingTerminalCleanupWorkers(t *testing.T) {
+	gate := make(chan struct{})
+	started := make(chan struct{}, 1)
+	backend := newManagerTestBackend("test", 1)
+	backend.closeGate, backend.closeStarted = gate, started
+	manager := newTestManager(t, ManagerOptions{OrphanCleanupTimeout: time.Second}, backend)
+	agent := spawnTestAgent(t, manager, OperatorController(), "")
+	if err := manager.ObserveAcceptedCompletion(CompletionEvent{AgentID: agent.ID, WorkspaceID: "ws_test", Status: StateCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	backend.setSnapshot(agent.ID, BackendSnapshot{Phase: BackendPhaseIdle, Result: "final"})
+	if snapshot, err := manager.Get(t.Context(), OperatorController(), agent.ID); err != nil || snapshot.State != StateCompleted {
+		t.Fatalf("assistant turn never became terminal: snapshot=%#v err=%v", snapshot, err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("backend cleanup did not start")
+	}
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- manager.Shutdown(context.Background()) }()
+	select {
+	case err := <-shutdownDone:
+		t.Fatalf("shutdown returned before terminal handle closed: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(gate)
+	select {
+	case err := <-shutdownDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("shutdown did not join terminal cleanup after release")
 	}
 }
 
