@@ -232,6 +232,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - Removed managed-agent reasoning-effort overrides from the public agent contract, CLI/TUI controls, tool schemas, observability, and ChatGPT Web browser automation; ChatGPT Web now leaves reasoning mode entirely to the account/UI default while retaining explicit model selection.
+
+### Security
+
+- MCP HTTP OAuth authorization now ties each browser consent to the exact validated client, redirect, state, scope and PKCE challenge shown on the approval page. Allow/Deny accepts only a one-time browser-session-bound decision, rejects altered form fields and foreign origins/hosts, limits pending consents and request sizes, and displays the actual redirect destination. RFC 7636 PKCE verifier/challenge syntax and browser response protections are enforced while preserving valid S256 exchanges and registered-client redirects.
+
 ## [0.3.3] - 2026-10-05
 
 ### Added

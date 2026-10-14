@@ -30,6 +30,8 @@ const (
 	accessTokenTTL  = time.Hour
 	refreshTokenTTL = 30 * 24 * time.Hour
 	maxClients      = 256
+	consentCookie   = "codemcp_oauth_consent"
+	maxConsents     = 1024
 )
 
 type Config struct {
@@ -48,7 +50,7 @@ type Authority struct {
 	provider       ConfigProvider
 	legacyVerify   LegacyVerifier
 	clients        map[string]client
-	consents       map[string]time.Time
+	consents       map[string]pendingConsent
 	codes          map[string]authorizationCode
 	access         map[string]tokenGrant
 	refresh        map[string]tokenGrant
@@ -74,6 +76,19 @@ type authorizationCode struct {
 	Resource    string
 	Scope       string
 	Generation  string
+	ExpiresAt   time.Time
+}
+
+// pendingConsent retains the exact request shown to the operator. The browser
+// must prove possession of the session cookie before its decision is accepted.
+type pendingConsent struct {
+	ClientID    string
+	RedirectURI string
+	Challenge   string
+	Resource    string
+	Scope       string
+	State       string
+	Session     string
 	ExpiresAt   time.Time
 }
 
@@ -118,7 +133,7 @@ func New(issuer, resource string, provider ConfigProvider, legacyVerify LegacyVe
 		provider:       provider,
 		legacyVerify:   legacyVerify,
 		clients:        map[string]client{},
-		consents:       map[string]time.Time{},
+		consents:       map[string]pendingConsent{},
 		codes:          map[string]authorizationCode{},
 		access:         map[string]tokenGrant{},
 		refresh:        map[string]tokenGrant{},
@@ -230,6 +245,13 @@ func (a *Authority) serveRegister(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Authority) serveAuthorize(w http.ResponseWriter, r *http.Request) {
+	// Consent must use the advertised issuer host, not a DNS-rebinding or
+	// otherwise unrelated host that reaches the same listener.
+	issuer, _ := url.Parse(a.issuer)
+	if !strings.EqualFold(r.Host, issuer.Host) {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "authorization host mismatch")
+		return
+	}
 	if r.Method == http.MethodGet {
 		a.serveAuthorizeForm(w, r)
 		return
@@ -252,54 +274,109 @@ func (a *Authority) serveAuthorizeForm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "authorization unavailable", http.StatusInternalServerError)
 		return
 	}
+	session := ""
+	if cookie, cookieErr := r.Cookie(consentCookie); cookieErr == nil {
+		session = cookie.Value
+	}
+	// Only previously issued sessions may be reused. Fresh sessions are
+	// otherwise created on GET, never supplied by the authorization client.
 	a.mu.Lock()
 	a.cleanupLocked(time.Now())
-	a.consents[csrf] = time.Now().Add(consentTTL)
-	a.mu.Unlock()
-	data := struct {
-		ClientName string
-		ClientID   string
-		Resource   string
-		Scope      string
-		CSRF       string
-		Fields     map[string]string
-	}{ClientName: registered.Name, ClientID: registered.ID, Resource: request.Get("resource"), Scope: normalizeScope(request.Get("scope")), CSRF: csrf, Fields: map[string]string{}}
-	for _, key := range []string{"response_type", "client_id", "redirect_uri", "state", "code_challenge", "code_challenge_method", "resource", "scope"} {
-		data.Fields[key] = request.Get(key)
+	knownSession := false
+	for _, pending := range a.consents {
+		if session != "" && pending.Session == session {
+			knownSession = true
+			break
+		}
 	}
+	a.mu.Unlock()
+	if !knownSession {
+		session, err = randomToken("", 24)
+		if err != nil {
+			http.Error(w, "authorization unavailable", http.StatusInternalServerError)
+			return
+		}
+	}
+	requestConsent := pendingConsent{
+		ClientID: request.Get("client_id"), RedirectURI: request.Get("redirect_uri"),
+		Challenge: request.Get("code_challenge"), Resource: a.resource,
+		Scope: normalizeScope(request.Get("scope")), State: request.Get("state"),
+		Session: session, ExpiresAt: time.Now().Add(consentTTL),
+	}
+	a.mu.Lock()
+	a.cleanupLocked(time.Now())
+	if len(a.consents) >= maxConsents {
+		a.mu.Unlock()
+		writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many pending authorization requests")
+		return
+	}
+	a.consents[csrf] = requestConsent
+	a.mu.Unlock()
+	issuer, _ := url.Parse(a.issuer)
+	http.SetCookie(w, &http.Cookie{Name: consentCookie, Value: session, Path: "/oauth/authorize", MaxAge: int(consentTTL.Seconds()), HttpOnly: true, Secure: issuer.Scheme == "https", SameSite: http.SameSiteLaxMode})
+	data := struct {
+		ClientName  string
+		ClientID    string
+		Resource    string
+		Scope       string
+		RedirectURI string
+		CSRF        string
+	}{ClientName: registered.Name, ClientID: registered.ID, Resource: requestConsent.Resource, Scope: requestConsent.Scope, RedirectURI: requestConsent.RedirectURI, CSRF: csrf}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "same-origin")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_ = consentTemplate.Execute(w, data)
 }
 
 func (a *Authority) completeAuthorization(w http.ResponseWriter, r *http.Request) {
+	if !a.trustedConsentOrigin(r) {
+		writeOAuthError(w, http.StatusForbidden, "invalid_request", "authorization origin mismatch")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if err := r.ParseForm(); err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "invalid authorization form")
 		return
 	}
-	csrf := strings.TrimSpace(r.Form.Get("csrf"))
+	for key, values := range r.PostForm {
+		if (key != "csrf" && key != "decision") || len(values) != 1 {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "authorization form contains unexpected fields")
+			return
+		}
+	}
+	csrf := strings.TrimSpace(r.PostForm.Get("csrf"))
+	decision := r.PostForm.Get("decision")
+	if csrf == "" || (decision != "allow" && decision != "deny") {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "invalid authorization decision")
+		return
+	}
+	cookie, err := r.Cookie(consentCookie)
+	if err != nil || cookie.Value == "" {
+		writeOAuthError(w, http.StatusForbidden, "invalid_request", "authorization browser session missing")
+		return
+	}
 	a.mu.Lock()
 	a.cleanupLocked(time.Now())
-	expiresAt, ok := a.consents[csrf]
-	if ok {
+	pending, ok := a.consents[csrf]
+	if ok && subtle.ConstantTimeCompare([]byte(pending.Session), []byte(cookie.Value)) == 1 {
 		delete(a.consents, csrf)
+	} else {
+		ok = false
 	}
 	a.mu.Unlock()
-	if csrf == "" || !ok || !time.Now().Before(expiresAt) {
+	if !ok || !time.Now().Before(pending.ExpiresAt) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "authorization form expired or invalid")
 		return
 	}
-	request, _, err := a.validateAuthorizationRequest(r.Form)
-	if err != nil {
-		writeOAuthError(w, http.StatusBadRequest, "invalid_request", err.Error())
-		return
-	}
-	redirect, _ := url.Parse(request.Get("redirect_uri"))
+	redirect, _ := url.Parse(pending.RedirectURI)
 	query := redirect.Query()
-	if request.Get("state") != "" {
-		query.Set("state", request.Get("state"))
+	if pending.State != "" {
+		query.Set("state", pending.State)
 	}
 	query.Set("iss", a.issuer)
-	if r.Form.Get("decision") != "allow" {
+	if decision != "allow" {
 		query.Set("error", "access_denied")
 		redirect.RawQuery = query.Encode()
 		http.Redirect(w, r, redirect.String(), http.StatusFound)
@@ -317,18 +394,33 @@ func (a *Authority) completeAuthorization(w http.ResponseWriter, r *http.Request
 	}
 	a.mu.Lock()
 	a.cleanupLocked(time.Now())
-	a.codes[code] = authorizationCode{ClientID: request.Get("client_id"), RedirectURI: request.Get("redirect_uri"), Challenge: request.Get("code_challenge"), Resource: a.resource, Scope: normalizeScope(request.Get("scope")), Generation: cfg.TokenHash, ExpiresAt: time.Now().Add(codeTTL)}
+	a.codes[code] = authorizationCode{ClientID: pending.ClientID, RedirectURI: pending.RedirectURI, Challenge: pending.Challenge, Resource: pending.Resource, Scope: pending.Scope, Generation: cfg.TokenHash, ExpiresAt: time.Now().Add(codeTTL)}
 	a.mu.Unlock()
 	query.Set("code", code)
 	redirect.RawQuery = query.Encode()
 	http.Redirect(w, r, redirect.String(), http.StatusFound)
 }
 
+func (a *Authority) trustedConsentOrigin(r *http.Request) bool {
+	issuer, _ := url.Parse(a.issuer)
+	expected := issuer.Scheme + "://" + issuer.Host
+	if origin := r.Header.Get("Origin"); origin != "" {
+		return origin == expected
+	}
+	if referer := r.Header.Get("Referer"); referer != "" {
+		parsed, err := url.Parse(referer)
+		return err == nil && parsed.Scheme == issuer.Scheme && strings.EqualFold(parsed.Host, issuer.Host) && parsed.User == nil
+	}
+	return false
+}
+
 func (a *Authority) validateAuthorizationRequest(values url.Values) (url.Values, client, error) {
 	if values.Get("response_type") != "code" {
 		return nil, client{}, errors.New("response_type must be code")
 	}
-	if values.Get("code_challenge_method") != "S256" || strings.TrimSpace(values.Get("code_challenge")) == "" {
+	challenge := values.Get("code_challenge")
+	decodedChallenge, challengeErr := base64.RawURLEncoding.DecodeString(challenge)
+	if values.Get("code_challenge_method") != "S256" || challengeErr != nil || len(decodedChallenge) != sha256.Size || base64.RawURLEncoding.EncodeToString(decodedChallenge) != challenge {
 		return nil, client{}, errors.New("PKCE S256 is required")
 	}
 	if resource := strings.TrimRight(values.Get("resource"), "/"); resource != a.resource {
@@ -456,7 +548,7 @@ func (a *Authority) exchangeCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	challenge := pkceChallenge(r.Form.Get("code_verifier"))
-	if subtle.ConstantTimeCompare([]byte(challenge), []byte(code.Challenge)) != 1 {
+	if !validPKCEVerifier(r.Form.Get("code_verifier")) || subtle.ConstantTimeCompare([]byte(challenge), []byte(code.Challenge)) != 1 {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "PKCE verifier mismatch")
 		return
 	}
@@ -523,8 +615,8 @@ func (a *Authority) verifyToken(_ context.Context, token string, _ *http.Request
 }
 
 func (a *Authority) cleanupLocked(now time.Time) {
-	for nonce, expiresAt := range a.consents {
-		if !now.Before(expiresAt) {
+	for nonce, pending := range a.consents {
+		if !now.Before(pending.ExpiresAt) {
 			delete(a.consents, nonce)
 		}
 	}
@@ -586,6 +678,19 @@ func pkceChallenge(verifier string) string {
 	return base64.RawURLEncoding.EncodeToString(digest[:])
 }
 
+func validPKCEVerifier(value string) bool {
+	if len(value) < 43 || len(value) > 128 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~') {
+			return false
+		}
+	}
+	return true
+}
+
 func randomToken(prefix string, size int) (string, error) {
 	data := make([]byte, size)
 	if _, err := rand.Read(data); err != nil {
@@ -614,4 +719,4 @@ func writeOAuthError(w http.ResponseWriter, status int, code, description string
 	writeJSON(w, status, map[string]any{"error": code, "error_description": description})
 }
 
-var consentTemplate = template.Must(template.New("consent").Parse(`<!doctype html><html><head><meta charset="utf-8"><title>Authorize CodeMCP</title><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><main><h1>Authorize CodeMCP</h1><p><strong>{{if .ClientName}}{{.ClientName}}{{else}}{{.ClientID}}{{end}}</strong> wants access to <code>{{.Resource}}</code>.</p><p>Scope: <code>{{.Scope}}</code></p><form method="post">{{range $key,$value := .Fields}}<input type="hidden" name="{{$key}}" value="{{$value}}">{{end}}<input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" name="decision" value="allow">Allow</button><button type="submit" name="decision" value="deny">Deny</button></form></main></body></html>`))
+var consentTemplate = template.Must(template.New("consent").Parse(`<!doctype html><html><head><meta charset="utf-8"><title>Authorize CodeMCP</title><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><main><h1>Authorize CodeMCP</h1><p><strong>{{if .ClientName}}{{.ClientName}}{{else}}{{.ClientID}}{{end}}</strong> wants access to <code>{{.Resource}}</code>.</p><p>Scope: <code>{{.Scope}}</code></p><p>Return authorization to <code>{{.RedirectURI}}</code>.</p><form method="post"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" name="decision" value="allow">Allow</button><button type="submit" name="decision" value="deny">Deny</button></form></main></body></html>`))
