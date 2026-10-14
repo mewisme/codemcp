@@ -143,6 +143,14 @@ func runStatus(cmd *cobra.Command, _ []string) (runErr error) {
 		listenerSpan.EndMessage("Status listener plan resolved", tracepkg.Int("host_count", len(plan.Hosts)), tracepkg.Int("address_count", len(plan.Addresses)))
 	}
 	tunnelStatus := fetchTunnelStatus(ctx, cfg.Tunnel)
+	if running {
+		tunnelStatus.Running = runtimeStatus.TunnelRunning
+		tunnelStatus.Ready = runtimeStatus.TunnelReady
+		tunnelStatus.Restarting = runtimeStatus.TunnelRestarting
+		tunnelStatus.LastError = runtimeStatus.TunnelLastError
+		tunnelStatus.PollFailures = runtimeStatus.TunnelPollFailures
+		tunnelStatus.PollFailureSince = runtimeStatus.TunnelPollFailureSince
+	}
 	if tunnelStatus.MetadataError != "" {
 		logCommandDebug(cmd, "STATUS", "status.tunnel.metadata-unavailable", "Cached tunnel metadata unavailable", logger.WithDebug("error", tunnelStatus.MetadataError))
 	}
@@ -176,6 +184,8 @@ func runStatus(cmd *cobra.Command, _ []string) (runErr error) {
 		snapshot.Tunnel.Ready = snapshot.Runtime.TunnelReady
 		snapshot.Tunnel.Restarting = snapshot.Runtime.TunnelRestarting
 		snapshot.Tunnel.LastError = snapshot.Runtime.TunnelLastError
+		snapshot.Tunnel.PollFailures = snapshot.Runtime.TunnelPollFailures
+		snapshot.Tunnel.PollFailureSince = snapshot.Runtime.TunnelPollFailureSince
 		renderStatusTunnelSection(presenter)
 		renderStatusTunnelBody(presenter, snapshot, verbose)
 		return nil
@@ -403,6 +413,10 @@ func renderStatusTunnelBody(presenter *presentation.Presenter, snapshot statusSn
 	if verbose && status.TunnelLastError != "" {
 		fields = append(fields, presentation.Field{Label: "error", Value: status.TunnelLastError})
 	}
+	if verbose && status.TunnelPollFailures > 0 {
+		fields = append(fields, presentation.Field{Label: "consecutive poll failures", Value: status.TunnelPollFailures})
+		fields = append(fields, presentation.Field{Label: "poll failures since", Value: status.TunnelPollFailureSince.Local().Format(time.RFC3339)})
+	}
 	presenter.NestedFields(fields...)
 }
 
@@ -614,6 +628,8 @@ func statusTunnelState(status runtimeStatusResult, runtimeRunning bool) string {
 		return "connected"
 	case status.TunnelRestarting:
 		return "reconnecting"
+	case status.TunnelPollFailures > 0:
+		return "degraded"
 	case status.TunnelRunning:
 		return "connecting"
 	case status.TunnelLastError != "":

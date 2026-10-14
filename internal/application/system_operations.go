@@ -56,6 +56,10 @@ func BindSystemOperations(dispatcher *Dispatcher, services SystemOperationServic
 		{capability.RuntimeRestart, typedOperation[RuntimeActionInput](capability.RuntimeRestart, func(ctx context.Context, input RuntimeActionInput) (any, error) {
 			return ManagedRuntimeAction(ctx, "restart", input.Scope)
 		})},
+		{capability.RuntimeServiceList, func(ctx context.Context, _ any) (any, error) { return ListRuntimeServices(ctx) }},
+		{capability.RuntimeServiceRestart, typedOperation[RuntimeServiceRestartInput](capability.RuntimeServiceRestart, func(ctx context.Context, input RuntimeServiceRestartInput) (any, error) {
+			return RestartRuntimeService(ctx, input)
+		})},
 		{capability.UpdateCheck, func(ctx context.Context, _ any) (any, error) { return CheckForUpdate(ctx) }},
 		{capability.UpdateApply, typedOperation[UpdateApplyOptions](capability.UpdateApply, func(ctx context.Context, input UpdateApplyOptions) (any, error) {
 			return ApplyUpdate(ctx, input)

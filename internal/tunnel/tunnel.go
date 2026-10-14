@@ -109,6 +109,8 @@ type Status struct {
 	OrganizationID      string     `json:"organization_id,omitempty"`
 	StartedAt           time.Time  `json:"started_at,omitempty"`
 	LastError           string     `json:"last_error,omitempty"`
+	PollFailures        uint64     `json:"poll_failures,omitempty"`
+	PollFailureSince    time.Time  `json:"poll_failure_since,omitempty"`
 	Metadata            *Metadata  `json:"metadata,omitempty"`
 	MetadataError       string     `json:"metadata_error,omitempty"`
 	Admin               AdminState `json:"admin"`
@@ -176,40 +178,47 @@ type serverRun struct {
 }
 
 type Client struct {
-	reconfigureMu  sync.Mutex
-	lifecycleMu    sync.RWMutex
-	metadataMu     sync.Mutex
-	mu             sync.RWMutex
-	config         Config
-	runtime        *tools.Runtime
-	factory        backendFactory
-	backend        backend
-	cancel         context.CancelFunc
-	serverRun      *serverRun
-	readyCh        chan struct{}
-	doneCh         chan struct{}
-	sessionCtx     context.Context
-	sessionCancel  context.CancelFunc
-	sessionReady   chan struct{}
-	running        bool
-	ready          bool
-	stopping       bool
-	recovering     bool
-	restarting     bool
-	session        uint64
-	generation     uint64
-	restartAttempt int
-	restartDelay   func(int) time.Duration
-	idleInterval   time.Duration
-	lastActivity   time.Time
-	idleWake       chan struct{}
-	metadataFetch  metadataFetcher
-	metadata       *Metadata
-	metadataError  string
-	metadataCheck  time.Time
-	startedAt      time.Time
-	lastError      string
-	lifecycle      LifecycleObserver
+	reconfigureMu     sync.Mutex
+	lifecycleMu       sync.RWMutex
+	metadataMu        sync.Mutex
+	mu                sync.RWMutex
+	config            Config
+	runtime           *tools.Runtime
+	factory           backendFactory
+	backend           backend
+	cancel            context.CancelFunc
+	serverRun         *serverRun
+	readyCh           chan struct{}
+	doneCh            chan struct{}
+	sessionCtx        context.Context
+	sessionCancel     context.CancelFunc
+	sessionReady      chan struct{}
+	running           bool
+	ready             bool
+	stopping          bool
+	recovering        bool
+	restarting        bool
+	session           uint64
+	generation        uint64
+	restartAttempt    int
+	restartDelay      func(int) time.Duration
+	idleInterval      time.Duration
+	lastActivity      time.Time
+	idleWake          chan struct{}
+	pollWake          chan struct{}
+	pollFailureSince  time.Time
+	pollFailures      uint64
+	pollFailureCode   string
+	pollFailureStatus int
+	pollStaleAfter    time.Duration
+	pollWatchInterval time.Duration
+	metadataFetch     metadataFetcher
+	metadata          *Metadata
+	metadataError     string
+	metadataCheck     time.Time
+	startedAt         time.Time
+	lastError         string
+	lifecycle         LifecycleObserver
 }
 
 func New(id, key string, runtime *tools.Runtime) *Client {
@@ -221,14 +230,18 @@ func NewConfigured(cfg Config, runtime *tools.Runtime) *Client {
 }
 
 func NewConfiguredWithLogger(cfg Config, runtime *tools.Runtime, log *logger.Logger) *Client {
-	return newConfigured(cfg, runtime, newOpenAIBackendFactory(log))
+	c := newConfigured(cfg, runtime, newOpenAIBackendFactory(log))
+	if log != nil {
+		log.AddSink(&tunnelPollHealthSink{client: c})
+	}
+	return c
 }
 
 func newConfigured(cfg Config, runtime *tools.Runtime, factory backendFactory) *Client {
 	if factory == nil {
 		factory = newOpenAIBackendFactory(nil)
 	}
-	return &Client{config: cfg, runtime: runtime, factory: factory, restartDelay: defaultRestartDelay, idleInterval: idleReconnectDelay, metadataFetch: FetchMetadata}
+	return &Client{config: cfg, runtime: runtime, factory: factory, restartDelay: defaultRestartDelay, idleInterval: idleReconnectDelay, pollStaleAfter: 120 * time.Second, pollWatchInterval: 10 * time.Second, metadataFetch: FetchMetadata}
 }
 
 func FetchMetadata(ctx context.Context, cfg Config) (Metadata, error) {
@@ -739,6 +752,37 @@ func (c *Client) Config() Config {
 
 func (c *Client) Start() error { return c.StartContext(context.Background()) }
 
+// RestartContext replaces only the embedded tunnel generation. The caller must
+// supply the long-lived runtime context, not an HTTP request context, so the
+// new session survives the control request that initiated the restart.
+func (c *Client) RestartContext(parent context.Context) error {
+	if c == nil {
+		return errors.New("tunnel client is unavailable")
+	}
+	if parent == nil || parent.Err() != nil {
+		return errors.New("runtime context is unavailable")
+	}
+	c.reconfigureMu.Lock()
+	defer c.reconfigureMu.Unlock()
+	cfg := c.Config()
+	if !cfg.Enabled {
+		return errors.New("OpenAI tunnel is disabled")
+	}
+	if err := ValidateActivationConfig(cfg); err != nil {
+		return err
+	}
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), defaultStopTimeout)
+	err := c.StopContext(stopCtx)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("stop previous tunnel generation: %w", err)
+	}
+	if err := parent.Err(); err != nil {
+		return err
+	}
+	return c.StartContext(parent)
+}
+
 func (c *Client) StartContext(parent context.Context) error {
 	if parent == nil {
 		parent = context.Background()
@@ -770,7 +814,10 @@ func (c *Client) StartContext(parent context.Context) error {
 	c.restarting = false
 	c.lastActivity = time.Now()
 	c.idleWake = make(chan struct{}, 1)
+	c.pollWake = make(chan struct{}, 1)
+	c.resetPollHealthLocked()
 	idleWake := c.idleWake
+	pollWake := c.pollWake
 	c.mu.Unlock()
 
 	if err := c.startGeneration(session, sessionCtx, true); err != nil {
@@ -788,6 +835,7 @@ func (c *Client) StartContext(parent context.Context) error {
 	}
 	go c.watchSession(session, sessionCtx)
 	go c.watchIdleReconnect(session, sessionCtx, idleWake)
+	go c.watchPollHealth(session, sessionCtx, pollWake)
 	return nil
 }
 
@@ -1081,6 +1129,7 @@ func (c *Client) restartGeneration(session, generation uint64, parent context.Co
 		c.mu.Unlock()
 		return
 	}
+	c.resetPollHealthLocked()
 	c.recovering = false
 	c.mu.Unlock()
 	go c.restartSession(session, parent)
@@ -1192,6 +1241,8 @@ func (c *Client) stopSession(ctx context.Context, expectedSession uint64, emitSt
 	c.restartAttempt = 0
 	c.lastActivity = time.Time{}
 	c.idleWake = nil
+	c.pollWake = nil
+	c.resetPollHealthLocked()
 	c.mu.Unlock()
 
 	if cancel != nil {
@@ -1303,8 +1354,8 @@ func (c *Client) statusLocked() Status {
 	}
 	admin := AdminStateFromConfig(c.config)
 	return Status{
-		Provider: ProviderOpenAI, Enabled: c.config.Enabled, Running: c.running, Ready: c.ready, Restarting: c.restarting, ID: c.config.ID,
+		Provider: ProviderOpenAI, Enabled: c.config.Enabled, Running: c.running, Ready: c.ready && c.pollFailureSince.IsZero(), Restarting: c.restarting, ID: c.config.ID,
 		ControlPlaneBaseURL: c.config.ControlPlaneBaseURL, OrganizationID: c.config.OrganizationID,
-		StartedAt: c.startedAt, LastError: c.lastError, Metadata: metadata, MetadataError: c.metadataError, Admin: admin,
+		StartedAt: c.startedAt, LastError: c.lastError, PollFailures: c.pollFailures, PollFailureSince: c.pollFailureSince, Metadata: metadata, MetadataError: c.metadataError, Admin: admin,
 	}
 }

@@ -57,6 +57,52 @@ type RuntimeActionResult struct {
 	External *ExternalCommand
 }
 
+type RuntimeServiceListResult struct {
+	PID      int      `json:"pid"`
+	Services []string `json:"services"`
+}
+
+type RuntimeServiceRestartInput struct {
+	Name string `json:"name"`
+}
+
+type RuntimeServiceRestartResult struct {
+	OK   bool   `json:"ok"`
+	Name string `json:"name"`
+	PID  int    `json:"pid"`
+}
+
+func ListRuntimeServices(ctx context.Context) (RuntimeServiceListResult, error) {
+	var result RuntimeServiceListResult
+	state, err := runtimecontrol.Request(ctx, http.MethodGet, "/services", nil, &result)
+	if err != nil {
+		return RuntimeServiceListResult{}, err
+	}
+	if err := runtimecontrol.ValidatePID(ctx, state.PID, result.PID, "service-list"); err != nil {
+		return RuntimeServiceListResult{}, err
+	}
+	return result, nil
+}
+
+func RestartRuntimeService(ctx context.Context, input RuntimeServiceRestartInput) (RuntimeServiceRestartResult, error) {
+	input.Name = strings.TrimSpace(input.Name)
+	if input.Name == "" {
+		return RuntimeServiceRestartResult{}, errors.New("service name is required")
+	}
+	var result RuntimeServiceRestartResult
+	state, err := runtimecontrol.Request(ctx, http.MethodPost, "/services/restart", input, &result)
+	if err != nil {
+		return RuntimeServiceRestartResult{}, err
+	}
+	if err := runtimecontrol.ValidatePID(ctx, state.PID, result.PID, "service-restart"); err != nil {
+		return RuntimeServiceRestartResult{}, err
+	}
+	if !result.OK || result.Name != input.Name {
+		return RuntimeServiceRestartResult{}, fmt.Errorf("service restart not acknowledged for %q", input.Name)
+	}
+	return result, nil
+}
+
 var newServiceManager = managed.NewManager
 var detectServiceScope = managed.DetectScope
 

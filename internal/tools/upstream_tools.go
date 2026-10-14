@@ -159,6 +159,23 @@ func RefreshUpstreamProxies(ctx context.Context, registry *Registry, manager *up
 	return registry.ReplaceOwnedPrefix("upstream:", replacements)
 }
 
+// RestartUpstreamProxy replaces only one upstream connection and its published
+// tool schemas. Other upstream entries and live client sessions are untouched.
+func RestartUpstreamProxy(ctx context.Context, registry *Registry, manager *upstream.Manager, id string) error {
+	if registry == nil || manager == nil {
+		return errors.New("upstream registry or manager is unavailable")
+	}
+	server, ok := manager.Get(id)
+	if !ok || !server.Enabled {
+		return fmt.Errorf("enabled upstream server %q not found", id)
+	}
+	values, err := manager.Tools(ctx, id, true)
+	if err != nil {
+		return err
+	}
+	return refreshServerProxy(registry, manager, server, values)
+}
+
 func refreshServerProxy(registry *Registry, manager *upstream.Manager, server upstream.Server, values []upstream.Tool) error {
 	entries, err := buildServerProxyEntries(manager, server, values)
 	if err != nil {

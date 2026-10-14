@@ -21,6 +21,8 @@ var remoteBootstrapOperationIDs = idSet(
 
 var remoteHostLocalOperationIDs = idSet(
 	ServerForeground,
+	RuntimeServiceList,
+	RuntimeServiceRestart,
 	MCPStdio,
 	MCPHTTP,
 	TunnelForeground,

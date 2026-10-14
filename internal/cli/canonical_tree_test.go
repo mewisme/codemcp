@@ -235,6 +235,9 @@ request view | operation:request.view
 request | namespace
 restart | operation:runtime.restart
 serve | operation:server.foreground
+service list | operation:runtime.service.list
+service restart | operation:runtime.service.restart
+service | namespace
 shell path | operation:config.set:accepted-path
 shell | namespace
 skills add | operation:skill.install

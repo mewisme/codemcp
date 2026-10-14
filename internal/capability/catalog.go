@@ -14,6 +14,8 @@ const (
 	RuntimeUp                  ID = "runtime.up"
 	RuntimeDown                ID = "runtime.down"
 	RuntimeRestart             ID = "runtime.restart"
+	RuntimeServiceList         ID = "runtime.service.list"
+	RuntimeServiceRestart      ID = "runtime.service.restart"
 	LogsRead                   ID = "logs.read"
 	LogsFollow                 ID = "logs.follow"
 	LogsPath                   ID = "logs.path"
@@ -194,6 +196,8 @@ func buildSpecs() []Spec {
 		operatorRuntime(RuntimeUp, "up", false),
 		operatorRuntime(RuntimeDown, "down", false),
 		operatorRuntime(RuntimeRestart, "restart", false),
+		operatorQuery(RuntimeServiceList, "service list"),
+		operatorRuntime(RuntimeServiceRestart, "service restart", false),
 		operatorQuery(LogsRead, "logs"),
 		operatorStream(LogsFollow, "logs follow", false),
 		operatorQuery(LogsPath, "logs path"),

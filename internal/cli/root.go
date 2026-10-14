@@ -52,6 +52,7 @@ func newRootCommand() *cobra.Command {
 		upCommand(),
 		downCommand(),
 		restartCommand(),
+		serviceCommand(),
 		logsCommand(),
 		requestCommand(),
 		llmCommand(),

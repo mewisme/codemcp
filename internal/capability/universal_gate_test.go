@@ -15,9 +15,9 @@ import (
 	"testing"
 )
 
-// Reconciled after retiring the Admin HTTP auth and project-context API.
-const applicationExportFingerprint = "f96ad13b346bdac68d8e8116257d86db" +
-	"56e382fdfd96d8ce2a66be0fcc189b25"
+// Reconciled after binding targeted runtime service list/restart operations.
+const applicationExportFingerprint = "6c963734a59b0faa74939a3e445dec5" +
+	"154c231c92137b82af529869ebd55a129"
 
 func TestUniversalOperationAndSurfaceGate(t *testing.T) {
 	operations := All()

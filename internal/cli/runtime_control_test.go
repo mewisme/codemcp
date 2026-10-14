@@ -61,6 +61,64 @@ func TestRuntimeControlRestartRequestsManagedReplacement(t *testing.T) {
 	}
 }
 
+func TestRuntimeControlRestartsOnlySelectedService(t *testing.T) {
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	called := ""
+	control, err := startRuntimeControl(runtimeControlOptions{
+		RunID: "run_service_test",
+		Reload: func(context.Context) (runtimeReloadResult, error) {
+			return runtimeReloadResult{PID: os.Getpid()}, nil
+		},
+		Status:              func() runtimeStatusResult { return runtimeStatusResult{PID: os.Getpid()} },
+		Shutdown:            func() {},
+		ClearLogs:           func() error { return nil },
+		RestartableServices: func() []string { return []string{"tunnel", "telegram"} },
+		RestartService: func(_ context.Context, name string) error {
+			if name != "tunnel" && name != "telegram" {
+				return errors.New("unknown service")
+			}
+			called = name
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.Close()
+	var catalog struct {
+		PID      int      `json:"pid"`
+		Services []string `json:"services"`
+	}
+	if _, err := runtimecontrol.Request(t.Context(), http.MethodGet, "/services", nil, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if catalog.PID != os.Getpid() || len(catalog.Services) != 2 || catalog.Services[0] != "tunnel" {
+		t.Fatalf("service catalog: %+v", catalog)
+	}
+	canonical, err := application.ListRuntimeServices(t.Context())
+	if err != nil || canonical.PID != os.Getpid() || len(canonical.Services) != 2 {
+		t.Fatalf("canonical service list=%+v err=%v", canonical, err)
+	}
+	var result struct {
+		OK   bool   `json:"ok"`
+		Name string `json:"name"`
+		PID  int    `json:"pid"`
+	}
+	if _, err := runtimecontrol.Request(t.Context(), http.MethodPost, "/services/restart", map[string]string{"name": "tunnel"}, &result); err != nil {
+		t.Fatal(err)
+	}
+	if !result.OK || result.Name != "tunnel" || result.PID != os.Getpid() || called != "tunnel" {
+		t.Fatalf("restart result=%+v called=%q", result, called)
+	}
+	confirmed, err := application.RestartRuntimeService(t.Context(), application.RuntimeServiceRestartInput{Name: "telegram"})
+	if err != nil || !confirmed.OK || confirmed.Name != "telegram" || called != "telegram" {
+		t.Fatalf("canonical restart=%+v called=%q err=%v", confirmed, called, err)
+	}
+	if _, err := runtimecontrol.Request(t.Context(), http.MethodPost, "/services/restart", map[string]string{"name": "invalid"}, &result); err == nil {
+		t.Fatal("unknown service was accepted")
+	}
+}
+
 func TestRuntimeControlPreparesChatGPTWebInteractiveLogin(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv(configformat.EnvConfigDir, root)

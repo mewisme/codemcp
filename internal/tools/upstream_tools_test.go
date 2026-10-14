@@ -85,6 +85,38 @@ func TestUpstreamBridgeAndProxyRegistration(t *testing.T) {
 	}
 }
 
+func TestRestartUpstreamProxyReplacesOnlyTargetPublishedTools(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	client := &bridgeClient{tools: []upstream.Tool{{Name: "old"}}}
+	manager := upstream.NewManagerWithClient(nil, client)
+	for _, id := range []string{"alpha", "beta"} {
+		if err := manager.Add(upstream.Server{ID: id, Name: id, Enabled: true, Transport: "http", URL: "https://example.test", Expose: "all"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	registry := NewRegistry()
+	RegisterUpstreamTools(registry, manager)
+	for _, id := range []string{"alpha", "beta"} {
+		if err := RestartUpstreamProxy(context.Background(), registry, manager, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client.tools = []upstream.Tool{{Name: "new"}}
+	if err := RestartUpstreamProxy(context.Background(), registry, manager, "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	available := map[string]bool{}
+	for _, schema := range registry.ListSchemas() {
+		available[schema.Name] = true
+	}
+	if available["alpha__old"] || !available["alpha__new"] || !available["beta__old"] || available["beta__new"] {
+		t.Fatalf("restart polluted published proxy registry: %v", available)
+	}
+	if err := RestartUpstreamProxy(context.Background(), registry, manager, "missing"); err == nil {
+		t.Fatal("unknown upstream restart accepted")
+	}
+}
+
 func TestUpstreamToolsAcceptsShadcnDraft07SchemaWithoutRewriting(t *testing.T) {
 	// ShadCN's MCP server publishes draft-07 input schemas.
 	input := map[string]any{

@@ -26,6 +26,7 @@ func runtimeControlDoctorComponent(status runtimecontrol.RuntimeStatus, running 
 			{ID: "pid", Value: int64(status.PID)},
 			{ID: "server_port", Value: int64(status.ServerPort)},
 			{ID: "tool_count", Value: int64(status.ToolCount)},
+			{ID: "tunnel_poll_failures", Value: int64(status.TunnelPollFailures)},
 		},
 		Flags: []doctor.Flag{
 			{ID: "managed", Value: status.Managed},

@@ -55,6 +55,8 @@ type Options struct {
 	StatusUpdateWait       func(context.Context, string) runtimeStatusResult
 	Shutdown               func()
 	Restart                func()
+	RestartService         func(context.Context, string) error
+	RestartableServices    func() []string
 	ClearLogs              func() error
 	Approvals              *approval.Manager
 	Operations             application.OperationDispatcher
@@ -186,6 +188,36 @@ func StartContext(ctx context.Context, options Options) (*Server, error) {
 		}
 		writeControlJSON(w, map[string]bool{"ok": true}, nil)
 		options.Restart()
+	}))
+	mux.HandleFunc("/services", authenticatedControl(controlState.Token, http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
+		if options.RestartableServices == nil {
+			writeControlJSON(w, nil, errors.New("service catalog is unavailable"))
+			return
+		}
+		writeControlJSON(w, map[string]any{"pid": os.Getpid(), "services": options.RestartableServices()}, nil)
+	}))
+	mux.HandleFunc("/services/restart", authenticatedControl(controlState.Token, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
+		if options.RestartService == nil {
+			writeControlJSON(w, nil, errors.New("independent service restart is unavailable"))
+			return
+		}
+		var input struct {
+			Name string `json:"name"`
+		}
+		if err := decodeControlJSON(r, &input); err != nil {
+			writeControlJSON(w, nil, err)
+			return
+		}
+		name := strings.TrimSpace(input.Name)
+		if name == "" {
+			writeControlJSON(w, nil, errors.New("service name is required"))
+			return
+		}
+		if err := options.RestartService(r.Context(), name); err != nil {
+			writeControlJSON(w, nil, err)
+			return
+		}
+		writeControlJSON(w, map[string]any{"ok": true, "name": name, "pid": os.Getpid()}, nil)
 	}))
 	mux.HandleFunc("/logs/clear", authenticatedControl(controlState.Token, http.MethodPost, func(w http.ResponseWriter, _ *http.Request) {
 		writeControlJSON(w, map[string]bool{"ok": true}, options.ClearLogs())

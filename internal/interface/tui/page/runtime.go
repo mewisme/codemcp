@@ -24,26 +24,32 @@ const systemOperationTimeout = 2 * time.Minute
 type SystemCommand string
 
 const (
-	SystemRefresh        SystemCommand = "system.refresh"
-	RuntimeUpUser        SystemCommand = "runtime.up.user"
-	RuntimeUpSystem      SystemCommand = "runtime.up.system"
-	RuntimeDownUser      SystemCommand = "runtime.down.user"
-	RuntimeDownSystem    SystemCommand = "runtime.down.system"
-	RuntimeRestartUser   SystemCommand = "runtime.restart.user"
-	RuntimeRestartSystem SystemCommand = "runtime.restart.system"
-	RuntimeForeground    SystemCommand = "runtime.foreground"
-	MCPStdioForeground   SystemCommand = "mcp.stdio.foreground"
-	MCPHTTPForeground    SystemCommand = "mcp.http.foreground"
-	MCPHTTPEnable        SystemCommand = "transport.mcp-http.enable"
-	MCPHTTPDisable       SystemCommand = "transport.mcp-http.disable"
-	ConfigInitialize     SystemCommand = "config.initialize.external"
-	ConfigUninitialize   SystemCommand = "config.uninitialize.external"
-	AuthMCPEnable        SystemCommand = "auth.mcp.enable"
-	AuthMCPDisable       SystemCommand = "auth.mcp.disable"
-	AuthMCPRotate        SystemCommand = "auth.mcp.rotate"
-	InstallRun           SystemCommand = "install.run"
-	UpdateCheck          SystemCommand = "update.check"
-	UpdateApply          SystemCommand = "update.apply"
+	SystemRefresh                         SystemCommand = "system.refresh"
+	RuntimeUpUser                         SystemCommand = "runtime.up.user"
+	RuntimeUpSystem                       SystemCommand = "runtime.up.system"
+	RuntimeDownUser                       SystemCommand = "runtime.down.user"
+	RuntimeDownSystem                     SystemCommand = "runtime.down.system"
+	RuntimeRestartUser                    SystemCommand = "runtime.restart.user"
+	RuntimeRestartSystem                  SystemCommand = "runtime.restart.system"
+	RuntimeServiceList                    SystemCommand = "runtime.service.list"
+	RuntimeServiceTunnel                  SystemCommand = "runtime.service.restart.tunnel"
+	RuntimeServiceTelegram                SystemCommand = "runtime.service.restart.telegram"
+	RuntimeServiceApprovalExplain         SystemCommand = "runtime.service.restart.approval-explain"
+	RuntimeServiceApprovalNotifications   SystemCommand = "runtime.service.restart.approval-notifications"
+	RuntimeServiceBackgroundNotifications SystemCommand = "runtime.service.restart.background-notifications"
+	RuntimeForeground                     SystemCommand = "runtime.foreground"
+	MCPStdioForeground                    SystemCommand = "mcp.stdio.foreground"
+	MCPHTTPForeground                     SystemCommand = "mcp.http.foreground"
+	MCPHTTPEnable                         SystemCommand = "transport.mcp-http.enable"
+	MCPHTTPDisable                        SystemCommand = "transport.mcp-http.disable"
+	ConfigInitialize                      SystemCommand = "config.initialize.external"
+	ConfigUninitialize                    SystemCommand = "config.uninitialize.external"
+	AuthMCPEnable                         SystemCommand = "auth.mcp.enable"
+	AuthMCPDisable                        SystemCommand = "auth.mcp.disable"
+	AuthMCPRotate                         SystemCommand = "auth.mcp.rotate"
+	InstallRun                            SystemCommand = "install.run"
+	UpdateCheck                           SystemCommand = "update.check"
+	UpdateApply                           SystemCommand = "update.apply"
 )
 
 type SystemCommandMsg struct{ Command SystemCommand }
@@ -439,12 +445,12 @@ func (page *RuntimePage) openCommand(command SystemCommand) (tea.Cmd, error) {
 		page.confirm = component.NewConfirmButtons("Uninitialize", "Cancel", false)
 		page.overlay = systemOverlayConfirm
 		return nil, nil
-	case AuthMCPRotate, RuntimeDownUser, RuntimeDownSystem, RuntimeRestartUser, RuntimeRestartSystem:
+	case AuthMCPRotate, RuntimeDownUser, RuntimeDownSystem, RuntimeRestartUser, RuntimeRestartSystem, RuntimeServiceTunnel, RuntimeServiceTelegram, RuntimeServiceApprovalExplain, RuntimeServiceApprovalNotifications, RuntimeServiceBackgroundNotifications:
 		page.pending = command
 		page.confirm = component.NewConfirmButtons(page.confirmActionLabel(), "Cancel", false)
 		page.overlay = systemOverlayConfirm
 		return nil, nil
-	case RuntimeUpUser, RuntimeUpSystem, MCPHTTPEnable, MCPHTTPDisable, AuthMCPEnable, AuthMCPDisable, UpdateCheck:
+	case RuntimeUpUser, RuntimeUpSystem, RuntimeServiceList, MCPHTTPEnable, MCPHTTPDisable, AuthMCPEnable, AuthMCPDisable, UpdateCheck:
 		return page.startOperation(command), nil
 	default:
 		return nil, fmt.Errorf("unsupported system action: %s", command)
@@ -506,6 +512,22 @@ func (page *RuntimePage) startOperation(command SystemCommand) tea.Cmd {
 		case RuntimeRestartSystem:
 			result, err := application.ManagedRuntimeAction(ctx, "restart", managed.ScopeSystem)
 			msg.err, msg.external = err, result.External
+		case RuntimeServiceList:
+			result, err := application.ListRuntimeServices(ctx)
+			msg.err = err
+			if err == nil {
+				msg.notice = strings.Join(result.Services, ", ")
+			}
+		case RuntimeServiceTunnel, RuntimeServiceTelegram, RuntimeServiceApprovalExplain, RuntimeServiceApprovalNotifications, RuntimeServiceBackgroundNotifications:
+			names := map[SystemCommand]string{
+				RuntimeServiceTunnel: "tunnel", RuntimeServiceTelegram: "telegram", RuntimeServiceApprovalExplain: "approval-explain",
+				RuntimeServiceApprovalNotifications: "approval-notifications", RuntimeServiceBackgroundNotifications: "background-notifications",
+			}
+			name := names[command]
+			_, msg.err = application.RestartRuntimeService(ctx, application.RuntimeServiceRestartInput{Name: name})
+			if msg.err == nil {
+				msg.notice = "Restarted " + name
+			}
 		case MCPHTTPEnable, MCPHTTPDisable:
 			enabled := command == MCPHTTPEnable
 			result, err := application.SetConfigField(ctx, "http.mcp.enabled", fmt.Sprint(enabled))

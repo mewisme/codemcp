@@ -421,7 +421,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		tunnelStatus := runtime.Tunnel.Status()
 		overview, _ := runtime.StatusOverview(runtimeCtx)
 		fingerprint, _ := config.RuntimeFingerprint(cfgSnapshot)
-		return runtimeStatusResult{PID: os.Getpid(), RunID: metadata.RunID, Lifecycle: lifecycleSnapshot, Starting: runtimeLifecycleStarting(lifecycleSnapshot), Managed: metadata.Managed, ServiceID: metadata.ServiceID, ServiceScope: metadata.ServiceScope, StartedAt: startedAt, ConfigRoot: config.RootPath(), ConfigFingerprint: fingerprint, ServerEnabled: cfgSnapshot.HTTP.MCP.Enabled, ServerPort: cfgSnapshot.HTTP.MCP.Port, Exposure: cfgSnapshot.HTTP.Exposure.Mode, TunnelEnabled: cfgSnapshot.Tunnel.Enabled, TunnelConfigured: tunnel.Configured(cfgSnapshot.Tunnel), TunnelRunning: tunnelStatus.Running, TunnelReady: tunnelStatus.Ready, TunnelRestarting: tunnelStatus.Restarting, TunnelID: strings.TrimSpace(cfgSnapshot.Tunnel.ID), TunnelLastError: tunnelStatus.LastError, ToolProfile: "full", ToolCount: len(runtime.Tools.List()), Readiness: runtimeReadinessComponents(cfgSnapshot, overview, lifecycleSnapshot)}
+		return runtimeStatusResult{PID: os.Getpid(), RunID: metadata.RunID, Lifecycle: lifecycleSnapshot, Starting: runtimeLifecycleStarting(lifecycleSnapshot), Managed: metadata.Managed, ServiceID: metadata.ServiceID, ServiceScope: metadata.ServiceScope, StartedAt: startedAt, ConfigRoot: config.RootPath(), ConfigFingerprint: fingerprint, ServerEnabled: cfgSnapshot.HTTP.MCP.Enabled, ServerPort: cfgSnapshot.HTTP.MCP.Port, Exposure: cfgSnapshot.HTTP.Exposure.Mode, TunnelEnabled: cfgSnapshot.Tunnel.Enabled, TunnelConfigured: tunnel.Configured(cfgSnapshot.Tunnel), TunnelRunning: tunnelStatus.Running, TunnelReady: tunnelStatus.Ready, TunnelRestarting: tunnelStatus.Restarting, TunnelID: strings.TrimSpace(cfgSnapshot.Tunnel.ID), TunnelLastError: tunnelStatus.LastError, TunnelPollFailures: tunnelStatus.PollFailures, TunnelPollFailureSince: tunnelStatus.PollFailureSince, ToolProfile: "full", ToolCount: len(runtime.Tools.List()), Readiness: runtimeReadinessComponents(cfgSnapshot, overview, lifecycleSnapshot)}
 	}
 	statusWait := func(ctx context.Context, previous string) runtimeStatusResult {
 		for {
@@ -517,6 +517,22 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		case restartRequest <- struct{}{}:
 		default:
 		}
+	}, RestartableServices: runtime.RestartableServices, RestartService: func(ctx context.Context, name string) error {
+		operationMu.Lock()
+		defer operationMu.Unlock()
+		stateMu.RLock()
+		ready := lifecycle == "ready"
+		stateMu.RUnlock()
+		if !ready {
+			return errors.New("runtime is not ready for service restart")
+		}
+		span := tracepkg.Start(runtimeCtx, "SERVICE", "service.component.restart", "Restarting individual runtime service", tracepkg.String("service", name))
+		if err := runtime.RestartService(ctx, name); err != nil {
+			span.FailMessage("Individual service restart failed", err)
+			return err
+		}
+		span.EndMessage("Individual service restarted")
+		return nil
 	}, ClearLogs: journal.Clear})
 	if err != nil {
 		return err

@@ -13,7 +13,7 @@ import (
 func TestPublicCLIInventoryBaseline(t *testing.T) {
 	root := newRootCommand()
 	lines := canonicalCommandTreeInventory(root)
-	if got, want := len(lines), 325; got != want {
+	if got, want := len(lines), 328; got != want {
 		t.Fatalf("public CLI paths = %d, want %d; review changes to the canonical tree and its consumer contracts", got, want)
 	}
 	var namespaces, operations, presentations int
@@ -41,8 +41,8 @@ func TestPublicCLIInventoryBaseline(t *testing.T) {
 			t.Fatalf("hidden internal command leaked into public inventory: %q", path)
 		}
 	}
-	if namespaces != 73 || operations != 249 || presentations != 3 {
-		t.Fatalf("public classification: namespace=%d operation=%d presentation=%d, want 73/249/3",
+	if namespaces != 74 || operations != 251 || presentations != 3 {
+		t.Fatalf("public classification: namespace=%d operation=%d presentation=%d, want 74/251/3",
 			namespaces, operations, presentations)
 	}
 	var topLevel int
@@ -51,8 +51,8 @@ func TestPublicCLIInventoryBaseline(t *testing.T) {
 			topLevel++
 		}
 	}
-	if topLevel != 38 {
-		t.Fatalf("public top-level commands = %d, want 38", topLevel)
+	if topLevel != 39 {
+		t.Fatalf("public top-level commands = %d, want 39", topLevel)
 	}
 	for _, hidden := range []string{"_desktop", "_service"} {
 		command := findCanonicalCommand(root, hidden)

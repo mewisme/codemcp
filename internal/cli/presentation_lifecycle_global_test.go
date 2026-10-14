@@ -45,6 +45,7 @@ func TestPresentationFamilyRepresentativesCoverTopLevelCommands(t *testing.T) {
 		"request":      "request list",
 		"restart":      "restart",
 		"serve":        "serve",
+		"service":      "service list",
 		"shell":        "shell path",
 		"skills":       "skills list",
 		"status":       "status",

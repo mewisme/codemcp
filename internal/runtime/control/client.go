@@ -53,29 +53,31 @@ type UpstreamReloadResult struct {
 }
 
 type RuntimeStatus struct {
-	PID               int                  `json:"pid"`
-	RunID             string               `json:"run_id,omitempty"`
-	Lifecycle         string               `json:"lifecycle,omitempty"`
-	Starting          bool                 `json:"starting,omitempty"`
-	Managed           bool                 `json:"managed"`
-	ServiceID         string               `json:"service_id,omitempty"`
-	ServiceScope      string               `json:"service_scope,omitempty"`
-	StartedAt         time.Time            `json:"started_at"`
-	ConfigRoot        string               `json:"config_root"`
-	ConfigFingerprint string               `json:"config_fingerprint,omitempty"`
-	ServerEnabled     bool                 `json:"server_enabled"`
-	ServerPort        int                  `json:"server_port"`
-	Exposure          config.ExposureMode  `json:"exposure"`
-	TunnelEnabled     bool                 `json:"tunnel_enabled"`
-	TunnelConfigured  bool                 `json:"tunnel_configured"`
-	TunnelRunning     bool                 `json:"tunnel_running"`
-	TunnelReady       bool                 `json:"tunnel_ready"`
-	TunnelRestarting  bool                 `json:"tunnel_restarting"`
-	TunnelID          string               `json:"tunnel_id,omitempty"`
-	TunnelLastError   string               `json:"tunnel_last_error,omitempty"`
-	ToolProfile       string               `json:"tool_profile,omitempty"`
-	ToolCount         int                  `json:"tool_count,omitempty"`
-	Readiness         []ReadinessComponent `json:"readiness,omitempty"`
+	PID                    int                  `json:"pid"`
+	RunID                  string               `json:"run_id,omitempty"`
+	Lifecycle              string               `json:"lifecycle,omitempty"`
+	Starting               bool                 `json:"starting,omitempty"`
+	Managed                bool                 `json:"managed"`
+	ServiceID              string               `json:"service_id,omitempty"`
+	ServiceScope           string               `json:"service_scope,omitempty"`
+	StartedAt              time.Time            `json:"started_at"`
+	ConfigRoot             string               `json:"config_root"`
+	ConfigFingerprint      string               `json:"config_fingerprint,omitempty"`
+	ServerEnabled          bool                 `json:"server_enabled"`
+	ServerPort             int                  `json:"server_port"`
+	Exposure               config.ExposureMode  `json:"exposure"`
+	TunnelEnabled          bool                 `json:"tunnel_enabled"`
+	TunnelConfigured       bool                 `json:"tunnel_configured"`
+	TunnelRunning          bool                 `json:"tunnel_running"`
+	TunnelReady            bool                 `json:"tunnel_ready"`
+	TunnelRestarting       bool                 `json:"tunnel_restarting"`
+	TunnelID               string               `json:"tunnel_id,omitempty"`
+	TunnelLastError        string               `json:"tunnel_last_error,omitempty"`
+	TunnelPollFailures     uint64               `json:"tunnel_poll_failures,omitempty"`
+	TunnelPollFailureSince time.Time            `json:"tunnel_poll_failure_since,omitempty"`
+	ToolProfile            string               `json:"tool_profile,omitempty"`
+	ToolCount              int                  `json:"tool_count,omitempty"`
+	Readiness              []ReadinessComponent `json:"readiness,omitempty"`
 }
 
 type ReadinessComponent struct {
@@ -274,6 +276,7 @@ func WaitStatusChangeAt(ctx context.Context, root, lifecycle string) (RuntimeSta
 func StatusFingerprint(status RuntimeStatus) string {
 	var value strings.Builder
 	fmt.Fprintf(&value, "%d|%s|%s|%t|%t|%t|%t|%t", status.PID, status.RunID, status.Lifecycle, status.TunnelEnabled, status.TunnelConfigured, status.TunnelRunning, status.TunnelReady, status.TunnelRestarting)
+	fmt.Fprintf(&value, "|%d|%d", status.TunnelPollFailures, status.TunnelPollFailureSince.UnixNano())
 	for _, component := range status.Readiness {
 		fmt.Fprintf(&value, "|%s:%t:%t", component.ID, component.Configured, component.Ready)
 	}

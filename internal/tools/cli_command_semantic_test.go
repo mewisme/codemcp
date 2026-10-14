@@ -28,8 +28,8 @@ func TestCLICommandSemanticSearchCoversEveryPublicTopLevelDomain(t *testing.T) {
 			t.Fatalf("domain %q not searchable by canonical path: %+v", c.Path, result)
 		}
 	}
-	if domains != 38 {
-		t.Fatalf("public top level domains=%d expected 38", domains)
+	if domains != 39 {
+		t.Fatalf("public top level domains=%d expected 39", domains)
 	}
 }
 

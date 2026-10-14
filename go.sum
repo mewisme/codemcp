@@ -350,8 +350,8 @@ github.com/natefinch/atomic v1.0.1 h1:ZPYKxkqQOx3KZ+RsbnP/YsgvxWQPGxjC0oBt2AhwV0
 github.com/natefinch/atomic v1.0.1/go.mod h1:N/D/ELrljoqDyT3rZrsUmtsuzvHkeB/wWjHV22AZRbM=
 github.com/oklog/ulid/v2 v2.1.1 h1:suPZ4ARWLOJLegGFiZZ1dFAkqzhMjL3J1TzI+5wHz8s=
 github.com/oklog/ulid/v2 v2.1.1/go.mod h1:rcEKHmBBKfef9DhnvX7y1HZBYxjXb0cP5ExxNsTT1QQ=
-github.com/openai/tunnel-client v0.0.15 h1:iUs79HYY0CVlyjmH9Q/eGdSAH30Qi+br1b8crpX87dQ=
-github.com/openai/tunnel-client v0.0.15/go.mod h1:ogZCoa2BrCNdg/Nt5HdcdJdixOApAr4/pd8Iq5sjEfQ=
+github.com/openai/tunnel-client v0.0.16 h1:XA+51iufikXdhrsMAe1y/lGgWcLwkO3AYVcHjKtmfUg=
+github.com/openai/tunnel-client v0.0.16/go.mod h1:LL6IDyFZNIJ2BATxbDmHdI633DCq/86pUfGb1Vp8p2E=
 github.com/opencontainers/go-digest v1.0.0 h1:apOUWs51W5PlhuyGyz9FCeeBIOUDA/6nW8Oi/yOhh5U=
 github.com/opencontainers/go-digest v1.0.0/go.mod h1:0JzlMkj0TRzQZfJkVvzbP0HBR3IKzErnv2BNG4W4MAM=
 github.com/orisano/pixelmatch v0.0.0-20220722002657-fb0b55479cde h1:x0TT0RDC7UhAVbbWWBzr41ElhJx5tXPWkIHA2HWPRuw=

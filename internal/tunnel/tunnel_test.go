@@ -219,6 +219,61 @@ func TestTunnelLifecycleObserverReportsConnectingReadyAndStopped(t *testing.T) {
 	waitLifecycleState(t, events, LifecycleStopped)
 }
 
+func TestTunnelRestartContextReplacesBackendWithoutRestartingRuntime(t *testing.T) {
+	runtime := &tools.Runtime{Registry: tools.NewRegistry()}
+	created := make(chan *fakeBackend, 3)
+	client := newConfigured(Config{Enabled: true, ID: "tunnel_test", APIKey: "secret"}, runtime, func(Config, sdkmcp.Transport) (backend, error) {
+		fake := newFakeBackend()
+		created <- fake
+		return fake, nil
+	})
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := client.StartContext(parent); err != nil {
+		t.Fatal(err)
+	}
+	first := <-created
+	readyCtx, readyCancel := context.WithTimeout(parent, time.Second)
+	defer readyCancel()
+	if err := client.WaitUntilReady(readyCtx); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.RestartContext(parent); err != nil {
+		t.Fatal(err)
+	}
+	second := <-created
+	if first == second {
+		t.Fatal("restart reused closed backend")
+	}
+	first.mu.Lock()
+	stopped := first.stopped
+	first.mu.Unlock()
+	if !stopped {
+		t.Fatal("old backend was not stopped")
+	}
+	if err := client.WaitUntilReady(readyCtx); err != nil {
+		t.Fatal(err)
+	}
+	if status := client.Status(); !status.Running || !status.Ready {
+		t.Fatalf("restarted tunnel state: %+v", status)
+	}
+	if err := client.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTunnelRestartContextRequiresActiveConfiguredTunnel(t *testing.T) {
+	client := newConfigured(Config{Enabled: false}, &tools.Runtime{Registry: tools.NewRegistry()}, nil)
+	if err := client.RestartContext(context.Background()); err == nil {
+		t.Fatal("disabled tunnel unexpectedly restarted")
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := client.RestartContext(cancelled); err == nil {
+		t.Fatal("cancelled runtime context unexpectedly restarted tunnel")
+	}
+}
+
 func TestTunnelBackendShutdownReconnects(t *testing.T) {
 	runtime := &tools.Runtime{Registry: tools.NewRegistry()}
 	created := make(chan *fakeBackend, 4)

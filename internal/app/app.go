@@ -51,6 +51,7 @@ type App struct {
 	Telegram                     *telegram.Runtime
 	TelegramPairing              *telegram.PairingStore
 	TelegramUI                   *telegram.Interface
+	serviceRestartMu             sync.Mutex
 	typeSafeMu                   sync.Mutex
 	typeSafeFingerprint          string
 	typeSafeHTTPClient           *http.Client

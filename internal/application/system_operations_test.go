@@ -17,7 +17,7 @@ func TestSystemOperationsBindCanonicalOwners(t *testing.T) {
 	}
 	for _, operation := range []capability.ID{
 		capability.VersionAbout,
-		capability.RuntimeUp, capability.RuntimeDown, capability.RuntimeRestart,
+		capability.RuntimeUp, capability.RuntimeDown, capability.RuntimeRestart, capability.RuntimeServiceList, capability.RuntimeServiceRestart,
 		capability.UpdateCheck, capability.UpdateApply, capability.InstallRun,
 		capability.ProjectContextRead, capability.ToolInventoryRead,
 		capability.PromptList, capability.PromptGet, capability.PromptCreate, capability.PromptUpdate, capability.PromptDelete,

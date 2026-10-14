@@ -90,6 +90,8 @@ func runTunnelStatus(cmd *cobra.Command, _ []string) error {
 		status.Ready = runtimeStatus.TunnelReady
 		status.Restarting = runtimeStatus.TunnelRestarting
 		status.LastError = runtimeStatus.TunnelLastError
+		status.PollFailures = runtimeStatus.TunnelPollFailures
+		status.PollFailureSince = runtimeStatus.TunnelPollFailureSince
 		if status.ID == "" {
 			status.ID = runtimeStatus.TunnelID
 		}
@@ -104,6 +106,8 @@ func runTunnelStatus(cmd *cobra.Command, _ []string) error {
 		status.Ready = runtimeStatus.TunnelReady
 		status.Restarting = runtimeStatus.TunnelRestarting
 		status.LastError = runtimeStatus.TunnelLastError
+		status.PollFailures = runtimeStatus.TunnelPollFailures
+		status.PollFailureSince = runtimeStatus.TunnelPollFailureSince
 	}
 	verbose, _ := commandLogMode(cmd)
 	renderTunnelStatusText(commandPresenter(cmd), cfg.Tunnel, status, runtimeRunning, verbose)
@@ -156,6 +160,10 @@ func renderTunnelStatusText(presenter *presentation.Presenter, cfg tunnel.Config
 		fields = append(fields, presentation.Field{Label: "admin", Value: "not configured"})
 	}
 	if verbose {
+		if status.PollFailures != 0 {
+			fields = append(fields, presentation.Field{Label: "consecutive poll failures", Value: status.PollFailures})
+			fields = append(fields, presentation.Field{Label: "poll failures since", Value: status.PollFailureSince.Local().Format(time.RFC3339)})
+		}
 		controlPlane := status.ControlPlaneBaseURL
 		if strings.TrimSpace(controlPlane) == "" {
 			controlPlane = "default"
@@ -189,6 +197,8 @@ func tunnelCLIState(cfg tunnel.Config, status tunnel.Status, runtimeRunning bool
 		return "connected"
 	case status.Restarting:
 		return "reconnecting"
+	case status.PollFailures > 0:
+		return "degraded"
 	case status.Running:
 		return "connecting"
 	case status.LastError != "":

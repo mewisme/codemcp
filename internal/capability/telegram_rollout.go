@@ -185,6 +185,8 @@ var telegramCompletedRollout = []TelegramRolloutItem{
 
 var telegramLocalOnlyOperations = idSet(
 	ServerForeground,
+	RuntimeServiceList,
+	RuntimeServiceRestart,
 	ConfigInit,
 	ConfigUninit,
 	ConfigImport,
