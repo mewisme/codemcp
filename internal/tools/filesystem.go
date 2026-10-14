@@ -2,13 +2,16 @@ package tools
 
 import (
 	"bufio"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"go.mewis.me/codemcp/internal/instructionsource"
@@ -255,8 +258,28 @@ func (p *rootedPath) Stat() (os.FileInfo, error) {
 }
 
 func (p *rootedPath) WriteFile(data []byte, perm os.FileMode) error {
+	return p.writeFileAtomic(data, perm, rootedWriteHooks{})
+}
+
+// rootedWriteHooks are an unexported fault-injection seam for short writes,
+// sync failures, and races immediately before publication.
+type rootedWriteHooks struct {
+	write         func(*os.File, []byte) (int, error)
+	sync          func(*os.File) error
+	syncParent    func(*os.File) error
+	beforePublish func(*os.Root, string, string) error
+}
+
+// writeFileAtomic stages a complete replacement in the target's rooted
+// directory. Errors before rename leave the previous file untouched, unlike
+// Root.WriteFile's O_TRUNC behavior. Files are published atomically one at a
+// time; transactional multi-file writes are handled separately.
+func (p *rootedPath) writeFileAtomic(data []byte, perm os.FileMode, hooks rootedWriteHooks) error {
 	if p == nil || p.root == nil {
 		return errors.New("rooted path is unavailable")
+	}
+	if perm & ^os.ModePerm != 0 {
+		return errors.New("file permissions must be limited to 0777")
 	}
 	parent := filepath.Dir(p.relative)
 	if parent != "." {
@@ -264,7 +287,123 @@ func (p *rootedPath) WriteFile(data []byte, perm os.FileMode) error {
 			return err
 		}
 	}
-	return p.root.WriteFile(p.relative, data, perm)
+	directory, err := p.root.OpenRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	name := filepath.Base(p.relative)
+	if name == "." || name == ".." || name == string(filepath.Separator) {
+		return errors.New("file name is required")
+	}
+	// Root.Rename replaces the directory entry itself, never its symlink
+	// target. For clarity, reject symlink and special-file destinations rather
+	// than silently changing their meaning during an atomic replacement.
+	existing, err := directory.Lstat(name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil && !existing.Mode().IsRegular() {
+		return errors.New("cannot atomically replace a non-regular file")
+	}
+	// Replacing an inode cannot safely transfer its original owner, extended
+	// ACLs, or file capabilities. In particular, never copy privileged mode
+	// bits to a newly created inode containing untrusted replacement content.
+	if err == nil && existing.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+		return errors.New("cannot atomically replace a file with privileged mode bits")
+	}
+	if err == nil && existing.Mode().Perm()&0222 == 0 {
+		return fmt.Errorf("destination is read-only: %w", os.ErrPermission)
+	}
+	createPerm := perm
+	if err == nil {
+		createPerm = 0600
+	}
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return fmt.Errorf("create atomic write name: %w", err)
+	}
+	tempName := ".codemcp-write-" + hex.EncodeToString(nonce[:])
+	temp, err := directory.OpenFile(tempName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, createPerm)
+	if err != nil {
+		return fmt.Errorf("stage atomic file write: %w", err)
+	}
+	// Cleanup always resolves the staged name through the opened Root; a
+	// concurrent replacement of the parent path cannot redirect a cleanup.
+	defer directory.Remove(tempName)
+	// For new files, retain the permissions chosen by OpenFile after applying
+	// umask. Never write contents while the staged name is publicly readable.
+	finalPerm := perm
+	if existing == nil {
+		stagedInfo, err := temp.Stat()
+		if err != nil {
+			_ = temp.Close()
+			return fmt.Errorf("inspect staged file permissions: %w", err)
+		}
+		finalPerm = stagedInfo.Mode().Perm()
+		if err := temp.Chmod(0600); err != nil {
+			_ = temp.Close()
+			return fmt.Errorf("protect staged file: %w", err)
+		}
+	} else {
+		finalPerm = existing.Mode().Perm()
+	}
+	write := hooks.write
+	if write == nil {
+		write = (*os.File).Write
+	}
+	written, writeErr := write(temp, data)
+	if writeErr == nil && written != len(data) {
+		writeErr = io.ErrShortWrite
+	}
+	if writeErr != nil {
+		_ = temp.Close()
+		return fmt.Errorf("stage atomic file write: %w", writeErr)
+	}
+	if err := temp.Chmod(finalPerm); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("set published file permissions: %w", err)
+	}
+	syncFile := hooks.sync
+	if syncFile == nil {
+		syncFile = (*os.File).Sync
+	}
+	if err := syncFile(temp); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("sync staged file: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("close staged file: %w", err)
+	}
+	if hooks.beforePublish != nil {
+		if err := hooks.beforePublish(directory, tempName, name); err != nil {
+			return err
+		}
+	}
+	if err := directory.Rename(tempName, name); err != nil {
+		return fmt.Errorf("publish atomic file write: %w", err)
+	}
+	// The rename is committed. Syncing the directory makes the new name
+	// durable on Unix; some Windows directory handles cannot be synced.
+	if runtime.GOOS != "windows" {
+		parentFile, err := directory.Open(".")
+		if err != nil {
+			return fmt.Errorf("file published but directory could not be opened for sync: %w", err)
+		}
+		syncDir := hooks.syncParent
+		if syncDir == nil {
+			syncDir = (*os.File).Sync
+		}
+		syncErr := syncDir(parentFile)
+		closeErr := parentFile.Close()
+		if syncErr != nil {
+			return fmt.Errorf("file published but directory sync failed: %w", syncErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("file published but directory close failed: %w", closeErr)
+		}
+	}
+	return nil
 }
 
 func (p *rootedPath) MkdirAll(perm os.FileMode) error {
