@@ -199,8 +199,10 @@ mod tests {
             std::thread::current().id()
         ));
         let file = root.join("notification-preferences.json");
-        let mut preferences = NotificationPreferences::default();
-        preferences.completion = false;
+        let preferences = NotificationPreferences {
+            completion: false,
+            ..NotificationPreferences::default()
+        };
         write_preferences(&file, &preferences).unwrap();
         assert_eq!(read_preferences(&file).unwrap(), preferences);
         fs::write(&file, r#"{"enabled":false}"#).unwrap();

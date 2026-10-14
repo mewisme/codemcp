@@ -23,10 +23,13 @@ type driverFakeTab struct {
 	err  error
 
 	navigations []string
-	closed      bool
-	stopCalls   int
-	attachCalls int
-	sendCalls   int
+	// Simulates a WebView2 Navigate callback that acknowledges navigation
+	// without leaving about:blank until the next identical navigate.
+	recoverOnSecondNavigate []domSnapshot
+	closed                  bool
+	stopCalls               int
+	attachCalls             int
+	sendCalls               int
 
 	surfaces                         []domSnapshot
 	surfaceAt                        int
@@ -132,6 +135,10 @@ func (tab *driverFakeTab) Navigate(_ context.Context, url string) error {
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
 	tab.navigations = append(tab.navigations, url)
+	if len(tab.navigations) == 2 && len(tab.recoverOnSecondNavigate) != 0 {
+		tab.surfaces = append([]domSnapshot(nil), tab.recoverOnSecondNavigate...)
+		tab.surfaceAt = 0
+	}
 	tab.scriptBeforeNavigation = tab.documentScripts > 0
 	return nil
 }
@@ -738,15 +745,39 @@ func TestDriverWaitsForTransientDesktopEvaluationFailure(t *testing.T) {
 	}
 }
 
+func TestDriverRecoversWhenNativeNavigateAcknowledgedButWebViewStaysBlank(t *testing.T) {
+	tab := newDriverFakeTab()
+	blank := domSnapshot{Origin: "null", Path: "blank"}
+	fresh := readySurface()
+	submitted := fresh
+	submitted.UserTurns, submitted.AssistantTurns, submitted.Generating = 1, 1, true
+	final := fresh
+	final.UserTurns, final.AssistantTurns = 1, 1
+	final.LatestAssistantText, final.CompletionActionVisible = "recovered", true
+	tab.setSurfaces(blank)
+	tab.recoverOnSecondNavigate = []domSnapshot{fresh, fresh, submitted, final, final}
+	tab.attachText = "task"
+	driver := testDriver(t, tab)
+	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Text != "recovered" || tab.attachCalls != 1 || tab.sendCalls != 1 ||
+		len(tab.navigations) != 2 || tab.navigations[0] != TemporaryChatURL || tab.navigations[1] != TemporaryChatURL {
+		t.Fatalf("native recovery result=%#v, nav=%#v attach=%d send=%d", result, tab.navigations, tab.attachCalls, tab.sendCalls)
+	}
+}
+
 func TestDriverDoesNotSubmitWhileDesktopRemainsOnAboutBlank(t *testing.T) {
 	tab := newDriverFakeTab()
 	tab.setSurfaces(domSnapshot{Origin: "null", Path: "blank"})
 	driver := testDriver(t, tab)
 	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "do not send"})
-	if !IsDriverErrorCode(err, ErrorUIContract) || !strings.Contains(err.Error(), "navigation never reached") {
+	if !IsDriverErrorCode(err, ErrorUIContract) || !strings.Contains(err.Error(), "navigation remained blank after retry") {
 		t.Fatalf("stalled navigation error=%v", err)
 	}
-	if tab.attachCalls != 0 || tab.sendCalls != 0 {
+	if len(tab.navigations) != 2 || tab.navigations[0] != TemporaryChatURL ||
+		tab.navigations[1] != TemporaryChatURL || tab.attachCalls != 0 || tab.sendCalls != 0 {
 		t.Fatalf("prompt sent outside ChatGPT: attach=%d send=%d", tab.attachCalls, tab.sendCalls)
 	}
 }

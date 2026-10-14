@@ -71,6 +71,13 @@ impl DesktopSurfaceHost {
             .set_route_active(active)
             .map_err(|error| native_callback_error("set Desktop WebSurface route", error, true))
     }
+
+    pub fn ensure_local_route_parked(&self) -> Result<(), ProtocolError> {
+        self.adapter.ensure_route_parked().map_err(|error| {
+            native_callback_error("verify Desktop WebSurface parking", error, true)
+        })
+    }
+    #[cfg(test)]
     pub fn new(
         adapter: Arc<dyn NativeWebSurfaceAdapter>,
         profile_id: String,

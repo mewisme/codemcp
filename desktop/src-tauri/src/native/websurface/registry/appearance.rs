@@ -114,6 +114,13 @@ impl DesktopSurfaceHost {
         Ok(())
     }
 
+    // Arguments mirror the trusted native wallpaper command schema. Keeping
+    // the scalar fields explicit avoids an extra unvalidated deserialization
+    // layer between the command and runtime-scoped surface identity checks.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "native command fields and runtime-scoped surface identity"
+    )]
     pub fn set_local_canvas_wallpaper(
         &self,
         runtime_id: &str,

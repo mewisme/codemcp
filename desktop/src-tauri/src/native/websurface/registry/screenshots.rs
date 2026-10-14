@@ -191,7 +191,7 @@ impl DesktopSurfaceHost {
         })?;
         if item.key != key
             || request.offset >= item.data.len()
-            || request.offset % SCREENSHOT_CHUNK_SIZE != 0
+            || !request.offset.is_multiple_of(SCREENSHOT_CHUNK_SIZE)
         {
             return Err(callback_error(
                 ErrorCode::InvalidArgument,

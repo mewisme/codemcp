@@ -565,9 +565,11 @@ mod tests {
 
     #[test]
     fn stalled_reconnects_are_recycled_only_after_a_bounded_retry_window() {
-        let mut connection = ConnectionSnapshot::default();
-        connection.phase = ConnectionPhase::Reconnecting;
-        connection.reconnect_attempt = STUCK_RECONNECT_ATTEMPTS - 1;
+        let mut connection = ConnectionSnapshot {
+            phase: ConnectionPhase::Reconnecting,
+            reconnect_attempt: STUCK_RECONNECT_ATTEMPTS - 1,
+            ..ConnectionSnapshot::default()
+        };
         assert!(!needs_session_recovery(&connection, Duration::ZERO));
         connection.reconnect_attempt = STUCK_RECONNECT_ATTEMPTS;
         assert!(needs_session_recovery(&connection, Duration::ZERO));

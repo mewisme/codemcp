@@ -4,7 +4,9 @@
 #[cfg(target_os = "windows")]
 use super::adapter::TauriChildWebviewAdapter;
 #[cfg(any(test, target_os = "windows"))]
-use super::bounds::{parked_surface_bounds, surface_rect};
+use super::bounds::parked_surface_bounds;
+#[cfg(target_os = "windows")]
+use super::bounds::surface_rect;
 #[cfg(any(test, target_os = "windows"))]
 use super::*;
 

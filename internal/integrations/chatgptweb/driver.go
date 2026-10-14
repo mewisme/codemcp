@@ -617,6 +617,13 @@ func (driver *Driver) waitFreshSurface(ctx context.Context) error {
 	var lastAuthErr, lastDOMErr error
 	seenChatGPT := false
 	onboardingClicked := false
+	// WebView2 may acknowledge Navigate while its newly created child still
+	// remains at about:blank. Reissue the same exact URL once if the blank
+	// document persists; never navigate again after observing ChatGPT (or a
+	// foreign origin), and never attach or submit anything on the blank page.
+	blankRecoveryDelay := min(5*time.Second, driver.surfaceTimeout/3)
+	var blankSince time.Time
+	blankRecoveryAttempted := false
 	for {
 		// Desktop WebView2 navigation is asynchronous. A newly created surface
 		// still evaluates against about:blank (origin "null") until the
@@ -624,6 +631,20 @@ func (driver *Driver) waitFreshSurface(ctx context.Context) error {
 		// redirect, or attempt to attach a prompt before the page is ready.
 		snapshot, domErr := inspectDOM(probeCtx, driver.tab)
 		if domErr == nil {
+			if !seenChatGPT && (snapshot.Origin == "null" || snapshot.Origin == "") {
+				if blankSince.IsZero() {
+					blankSince = time.Now()
+				} else if !blankRecoveryAttempted && time.Since(blankSince) >= blankRecoveryDelay {
+					// Mark before dispatch so callback errors never cause repeated
+					// navigation or a loop of reset attempts.
+					blankRecoveryAttempted = true
+					if err := driver.tab.Navigate(probeCtx, TemporaryChatURL); err != nil {
+						lastDOMErr = fmt.Errorf("retry Temporary Chat navigation: %w", err)
+					}
+				}
+			} else {
+				blankSince = time.Time{}
+			}
 			if snapshot.Origin != "" && snapshot.Origin != "null" && snapshot.Origin != "https://chatgpt.com" {
 				return driverError(ErrorAuthentication, "Temporary Chat", "ChatGPT redirected away from the authenticated application", nil)
 			}
@@ -671,7 +692,7 @@ func (driver *Driver) waitFreshSurface(ctx context.Context) error {
 				return driverError(ErrorAuthentication, "Temporary Chat", "server-authenticated composer could not be verified", lastAuthErr)
 			}
 			if !seenChatGPT && lastDOMErr == nil {
-				return uiContractError("Temporary Chat", "navigation never reached the ChatGPT page before the readiness deadline")
+				return uiContractError("Temporary Chat", "WebView navigation remained blank after retry; verify ChatGPT connectivity and try again")
 			}
 			return driverError(ErrorUIContract, "Temporary Chat", "exact Temporary Chat state and one visible composer could not be proven", lastDOMErr)
 		case <-driver.tab.Done():

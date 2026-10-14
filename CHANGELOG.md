@@ -65,6 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- ChatGPT Web managed-agent Temporary Chat navigation now performs one bounded retry of the exact ChatGPT URL when a newly created native WebView2 remains on `about:blank` despite a successful navigation callback. It never inserts or submits a prompt until an authenticated fresh Temporary Chat is verified, rejects foreign redirects, and reports an actionable blank-navigation failure if recovery does not succeed.
+- Desktop Rust backend now passes warning-free `cargo check --all-targets` and strict `cargo clippy --all-targets -- -D warnings`. Native attachment failures publish credential-redacted diagnostics, a successful attachment clears the failure state, and native placement, screenshot chunks and regression fixtures have been updated without loosening runtime/session guards.
+
 - Desktop managed-agent result inspection now retains completed agent records for the lifetime of the connected Go runtime instead of silently expiring them after one hour. Retention remains bounded to the latest 256 terminal agents, and native WebView release does not delete the result. Missing managed agents return a structured `not_found` Desktop protocol error rather than a misleading `Internal: operation failed`; previously pruned tabs show an actionable unavailable-result message without an ineffective Retry.
 
 - Desktop OpenAI's broad agent/surface stream projection now permits only correctly typed scalar metadata, preventing nested JSON in ostensibly allowed fields from carrying unexpected result content. The projection retains numeric `attempt_generation` for precise Agent Inspect execution checks, while canonical Markdown and plaintext result bodies remain available only through the bound detail API.

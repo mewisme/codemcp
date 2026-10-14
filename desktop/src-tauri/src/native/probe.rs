@@ -382,37 +382,6 @@ fn browser_file_drop_received(snapshot: &Value) -> bool {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn file_drop_requires_browser_drag_sequence_and_file_payload() {
-        assert!(browser_file_drop_received(&serde_json::json!({
-            "dragEnterEvents": 1,
-            "dragOverEvents": 3,
-            "dropEvents": 1,
-            "droppedFiles": 2
-        })));
-        for missing in [
-            "dragEnterEvents",
-            "dragOverEvents",
-            "dropEvents",
-            "droppedFiles",
-        ] {
-            let mut snapshot = serde_json::json!({
-                "dragEnterEvents": 1,
-                "dragOverEvents": 1,
-                "dropEvents": 1,
-                "droppedFiles": 1
-            });
-            snapshot[missing] = serde_json::json!(0);
-            assert!(!browser_file_drop_received(&snapshot), "missing {missing}");
-        }
-        assert!(!browser_file_drop_received(&serde_json::Value::Null));
-    }
-}
-
 fn exercise_keyboard_and_clipboard(adapter: &TauriChildWebviewAdapter) -> SurfaceResult<()> {
     adapter.focus(PRIMARY_SURFACE)?;
     let _ = adapter.evaluate(
@@ -486,4 +455,35 @@ fn parse_eval(raw: &str) -> SurfaceResult<Value> {
 
 fn json_bool(raw: &str) -> Option<bool> {
     serde_json::from_str(raw).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_drop_requires_browser_drag_sequence_and_file_payload() {
+        assert!(browser_file_drop_received(&serde_json::json!({
+            "dragEnterEvents": 1,
+            "dragOverEvents": 3,
+            "dropEvents": 1,
+            "droppedFiles": 2
+        })));
+        for missing in [
+            "dragEnterEvents",
+            "dragOverEvents",
+            "dropEvents",
+            "droppedFiles",
+        ] {
+            let mut snapshot = serde_json::json!({
+                "dragEnterEvents": 1,
+                "dragOverEvents": 1,
+                "dropEvents": 1,
+                "droppedFiles": 1
+            });
+            snapshot[missing] = serde_json::json!(0);
+            assert!(!browser_file_drop_received(&snapshot), "missing {missing}");
+        }
+        assert!(!browser_file_drop_received(&serde_json::Value::Null));
+    }
 }

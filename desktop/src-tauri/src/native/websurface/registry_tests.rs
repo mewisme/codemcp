@@ -63,9 +63,11 @@ fn reapplying_native_bounds_never_changes_parked_presentation_state() {
 fn parked_agent_surface_has_usable_layout_viewport_outside_client() {
     // Background tabs must not rely on an open React panel to render
     // their composer at a usable CSS viewport size.
-    assert!(BACKGROUND_SURFACE_WIDTH >= 640.0);
-    assert!(BACKGROUND_SURFACE_HEIGHT >= 480.0);
+    // Runtime-valued bounds, not constant assertions, prove the parked child
+    // has an actual usable layout viewport outside the app client area.
     let parked = parked_surface_bounds();
+    assert!(parked.width >= 640.0);
+    assert!(parked.height >= 480.0);
     assert!(parked.x + parked.width < 0.0);
     assert!(parked.y + parked.height < 0.0);
     assert_eq!(parked.width, BACKGROUND_SURFACE_WIDTH);
