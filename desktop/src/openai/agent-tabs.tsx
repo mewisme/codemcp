@@ -39,13 +39,16 @@ export function OpenAIAgentTabs({
       onOpenChange={setTabMenuOpen}
     >
       <ContextMenuTrigger asChild>
-        <div className="shrink-0">
+        <div className="min-w-0 shrink-0">
           <Tabs
             value={current?.agent.id ?? ""}
             onValueChange={setSelected}
-            className="gap-0"
+            className="max-w-full min-w-0 gap-0"
           >
-            <ScrollArea className="w-full">
+            <ScrollArea
+              className="w-full min-w-0"
+              scrollbarOrientation="horizontal"
+            >
               <TabsList
                 variant="line"
                 className="w-max min-w-full justify-start"

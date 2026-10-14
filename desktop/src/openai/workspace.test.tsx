@@ -1593,6 +1593,58 @@ describe("Desktop native OpenAI child binding", () => {
     )
   })
 
+  it("keeps overflowing managed agent tabs inside a horizontally scrollable strip", async () => {
+    const manyAgents = Array.from({ length: 9 }, (_, index) => ({
+      ...first,
+      id: `agent_${index.toString(16).padStart(16, "0")}`,
+      title: `Audit scope ${index + 1}`,
+    }))
+    const manySurfaces = manyAgents.map((agent) => ({
+      ...firstSurface,
+      agent_id: agent.id,
+      surface_id: `surface_${agent.id.slice(6)}`,
+    }))
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue({
+      target_id: "target_many_agents",
+      run_id: "run_many_agents",
+      connection_generation: 1,
+      synchronized: true,
+      agents: manyAgents,
+      surfaces: manySurfaces,
+    })
+
+    const user = userEvent.setup()
+    render(
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_many_agents"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed={false}
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+
+    await expectAgentCount(9)
+    const tablist = screen.getByRole("tablist")
+    const scrollArea = tablist.closest('[data-slot="scroll-area"]')
+    expect(scrollArea).toHaveClass("min-w-0")
+    expect(scrollArea?.parentElement).toHaveClass("min-w-0")
+    expect(screen.getAllByRole("tab")).toHaveLength(9)
+
+    await user.click(screen.getByRole("tab", { name: /Audit scope 9/ }))
+    expect(screen.getByRole("tab", { name: /Audit scope 9/ })).toHaveAttribute(
+      "data-state",
+      "active"
+    )
+    expect(
+      screen.getByLabelText(`Managed agent ${manyAgents[8].id} surface`)
+    ).toBeInTheDocument()
+  })
+
   it("renders a real child in the resizable fanout and routes Cancel to Go", async () => {
     vi.mocked(readDesktopOpenAIState).mockResolvedValue({
       target_id: "target_a",
@@ -1848,7 +1900,14 @@ describe("Desktop native OpenAI child binding", () => {
     ).toBe(false)
   })
 
-  it.each(["completed", "failed", "partial", "cancelled", "blocked", "expired"])(
+  it.each([
+    "completed",
+    "failed",
+    "partial",
+    "cancelled",
+    "blocked",
+    "expired",
+  ])(
     "retains a %s agent tab after WebView release, preserving running agents",
     async (terminalState) => {
       vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(

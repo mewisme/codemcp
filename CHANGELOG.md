@@ -67,6 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop Managed Agents now keeps long session tab lists within their pane and makes offscreen tabs reachable through horizontal scrolling. Agent Result content now uses a consistent ScrollArea, while the Agents inspector reuses its existing scroll container to avoid nested scrolling.
+
 - ChatGPT Web managed-agent Temporary Chat navigation now retries the exact ChatGPT URL once when a new native WebView2 remains on `about:blank` **or** its JavaScript evaluation repeatedly fails or stalls after navigation acknowledgement. Every DOM observation has a bounded per-call timeout, leaving budget to retry and verify the authenticated composer. Foreign redirects remain rejected, prompts are never submitted on an unverified page, and the deadline reports whether navigation stayed blank or DOM evaluation failed.
 - Desktop Rust backend now passes warning-free `cargo check --all-targets` and strict `cargo clippy --all-targets -- -D warnings`. Native attachment failures publish credential-redacted diagnostics, a successful attachment clears the failure state, and native placement, screenshot chunks and regression fixtures have been updated without loosening runtime/session guards.
 

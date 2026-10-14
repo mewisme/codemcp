@@ -201,7 +201,7 @@ export function OpenAIWorkspacePanels({
           collapsedSize="0%"
           collapsedThreshold="8%"
         >
-          <div className="flex h-full min-h-0 flex-col gap-2 pl-2">
+          <div className="flex h-full min-h-0 min-w-0 flex-col gap-2 pl-2">
             <div className="flex h-7 shrink-0 items-center justify-between gap-2">
               <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
                 MANAGED AGENTS

@@ -203,6 +203,7 @@ export function AgentInspector({
               loading={detailsBusy}
               error={detailsError}
               onRetry={onRetry}
+              scrollable={false}
               className="overflow-visible p-4"
             />
           </TabsContent>

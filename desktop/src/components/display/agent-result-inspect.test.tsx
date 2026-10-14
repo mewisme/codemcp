@@ -162,13 +162,18 @@ describe("shared AgentResultInspect", () => {
       </div>
     )
     const region = screen.getByLabelText("Agent result inspect")
-    expect(region).toHaveClass("overflow-auto", "min-w-0")
+    expect(region).toHaveClass("min-h-0", "min-w-0")
+    expect(region.querySelector('[data-slot="scroll-area"]')).not.toBeNull()
+    expect(
+      region.querySelector('[data-slot="scroll-area-viewport"]')
+    ).not.toBeNull()
     expect(screen.getByLabelText("Agent result")).toHaveTextContent("Hà Nội")
     expect(container.querySelector(".wrap-anywhere")).toBeInTheDocument()
     rerender(
       <div data-surface="canvas" className="dark w-64 text-primary-foreground">
         <AgentResultInspect
           className="overflow-visible p-4"
+          scrollable={false}
           details={{
             result_format: "markdown",
             result: "| Wide | Value |\n| --- | --- |\n| a | b |",
@@ -182,6 +187,11 @@ describe("shared AgentResultInspect", () => {
       "overflow-visible",
       "p-4"
     )
+    expect(
+      screen
+        .getByLabelText("Agent result inspect")
+        .querySelector('[data-slot="scroll-area"]')
+    ).toBeNull()
     expect(screen.getByRole("region", { name: "Markdown table" })).toHaveClass(
       "overflow-x-auto"
     )
