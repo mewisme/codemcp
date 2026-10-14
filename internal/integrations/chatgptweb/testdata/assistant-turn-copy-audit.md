@@ -1,8 +1,12 @@
-# Assistant-turn action-bar Copy — security evidence
+# Retired assistant-turn Copy experiments — historical security evidence
 
-**Status: Partial. Production Copy capture has been enabled at the operator's explicit request without Windows guest acceptance.** It installs a best-effort document-start interception before ChatGPT loads and falls back without clicking if the guard is unavailable. **The Windows host clipboard is not proven safe and could be modified by a bypass.** No signed-in production Copy button was clicked during implementation.
+**Status: retired (2026-10-14).** The operator superseded the temporary permission to activate the assistant Copy button. Production managed-agent result capture now **never clicks Copy**, installs no clipboard observer and accesses no system clipboard. Trusted `agent_complete(result_markdown)` is the only Markdown source; the sole fallback is DOM plaintext (`result_format=plaintext`). The final assistant action bar is still used as non-interactive completion evidence.
 
-The intended source is the **Copy action beneath the final completed assistant response**. There is **no WritingBlock requirement** and no special response-format prompt. All JS under this directory is **offline fixture instrumentation**, not production code and not proof of safety in the Windows user's signed-in browser.
+The original sandbox and clipboard tests below are retained solely as **historical, offline research fixtures**. They are not imported into the production driver, do not authorize Copy activation and are not acceptance criteria for the current result path. Previous Windows Sandbox constraints apply only to the retired experiment.
+
+## Historical Copy experiments (no longer used by production)
+
+The former Copy interception/capture was tested in synthetic Linux Chromium and DOM fixtures. It is not part of the running backend. Neither success of those fixture tests nor old Windows guest constraints affect the present tool-authoritative Markdown implementation.
 
 ## Current test assets
 

@@ -22,8 +22,6 @@ type domSnapshot struct {
 	AssistantTurns          int    `json:"assistant_turns"`
 	LatestAssistantText     string `json:"latest_assistant_text"`
 	LatestAssistantTurnKey  string `json:"latest_assistant_turn_key"`
-	LatestCopyCount         int    `json:"latest_copy_count"`
-	LatestCopyReady         bool   `json:"latest_copy_ready"`
 	CompletionActionVisible bool   `json:"completion_action_visible"`
 	Generating              bool   `json:"generating"`
 	ToolActive              bool   `json:"tool_active"`
@@ -124,13 +122,11 @@ const ownedBars=latest?[...latest.querySelectorAll(%s)].filter(visible).filter(e
 const completion=ownedBars.length===1&&[...ownedBars[0].querySelectorAll('button')].some(visible);
 const turnKey=latest?.getAttribute('data-turn-key')||'';
 const uniqueKey=turnKey!==''&&assistants.filter(el=>el.getAttribute('data-turn-key')===turnKey).length===1;
-const bottomCopy=ownedBars.length===1?[...ownedBars[0].querySelectorAll('button[aria-label="Copy"]')].filter(visible).filter(el=>el.closest('.turn-action-controls')===ownedBars[0]):[];
-const copyReady=uniqueKey&&bottomCopy.length===1&&!bottomCopy[0].disabled&&bottomCopy[0].getAttribute('aria-disabled')!=='true';
 const stop=form?[...form.querySelectorAll(%s)].filter(visible):[];
 const send=form?[...form.querySelectorAll(%s)].filter(visible):[];
 const tool=latest?[...latest.querySelectorAll('[data-testid*="tool"], [data-tool-call-id], [data-mcp-tool], [data-state="running"], [data-testid*="connector"]')].some(visible):false;
 const alerts=[...document.querySelectorAll('[role="alert"],[role="dialog"]')].filter(visible).map(el=>(el.textContent||'').replace(/\s+/g,' ').trim());
-return {origin:location.origin,title:document.title,path:location.pathname,temporary_chat:location.origin==='https://chatgpt.com'&&location.pathname==='/'&&new URL(location.href).searchParams.get('temporary-chat')==='true',composer_count:composers.length,composer_text:(composer?.textContent||'').trim(),user_turns:users.length,assistant_turns:assistants.length,latest_assistant_text:answerText,latest_assistant_turn_key:uniqueKey?turnKey:'',latest_copy_count:bottomCopy.length,latest_copy_ready:copyReady,completion_action_visible:completion,generating:stop.length===1,tool_active:tool,rate_limited:alerts.some(t=>/too many requests|making requests too quickly/i.test(t)),session_expired:alerts.some(t=>/session has expired/i.test(t)),upstream_error:Boolean(document.querySelector('[data-testid="regenerate-thread-error-button"]'))||alerts.some(t=>/something went wrong[\s\S]*help\.openai\.com/i.test(t)),send_visible:send.length===1,send_enabled:send.length===1&&!send[0].disabled&&send[0].getAttribute('aria-disabled')!=='true'};})()`,
+return {origin:location.origin,title:document.title,path:location.pathname,temporary_chat:location.origin==='https://chatgpt.com'&&location.pathname==='/'&&new URL(location.href).searchParams.get('temporary-chat')==='true',composer_count:composers.length,composer_text:(composer?.textContent||'').trim(),user_turns:users.length,assistant_turns:assistants.length,latest_assistant_text:answerText,latest_assistant_turn_key:uniqueKey?turnKey:'',completion_action_visible:completion,generating:stop.length===1,tool_active:tool,rate_limited:alerts.some(t=>/too many requests|making requests too quickly/i.test(t)),session_expired:alerts.some(t=>/session has expired/i.test(t)),upstream_error:Boolean(document.querySelector('[data-testid="regenerate-thread-error-button"]'))||alerts.some(t=>/something went wrong[\s\S]*help\.openai\.com/i.test(t)),send_visible:send.length===1,send_enabled:send.length===1&&!send[0].disabled&&send[0].getAttribute('aria-disabled')!=='true'};})()`,
 		visiblePrelude(), jsString(ComposerSelector), jsString(UserTurnSelector), jsString(AssistantTurnSelector), jsString(CompletionActionSelector), jsString(StopButtonSelector), jsString(SendButtonSelector))
 }
 

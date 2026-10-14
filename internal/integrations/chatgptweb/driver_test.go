@@ -25,15 +25,17 @@ type driverFakeTab struct {
 	navigations []string
 	// Simulates a WebView2 Navigate callback that acknowledges navigation
 	// without leaving about:blank until the next identical navigate.
-	recoverOnSecondNavigate []domSnapshot
-	closed                  bool
-	stopCalls               int
-	attachCalls             int
-	sendCalls               int
+	recoverOnSecondNavigate     []domSnapshot
+	recoverEvalOnSecondNavigate bool
+	closed                      bool
+	stopCalls                   int
+	attachCalls                 int
+	sendCalls                   int
 
 	surfaces                         []domSnapshot
 	surfaceAt                        int
 	surfaceErrorsRemaining           int
+	surfaceHangRemaining             int
 	controls                         controlResult
 	controlsErr                      error
 	controlsUntilTimeout             bool
@@ -110,11 +112,7 @@ type driverFakeTab struct {
 	documentScripts                  int
 	scriptBeforeNavigation           bool
 	documentScriptErr                error
-	offlineCopyText                  string
-	offlineCopyEvaluations           int
-	liveCopyText                     string
-	liveCopyStatus                   string
-	liveCopyEvaluations              int
+	copyEvaluations                  int
 }
 
 func newDriverFakeTab() *driverFakeTab {
@@ -138,6 +136,10 @@ func (tab *driverFakeTab) Navigate(_ context.Context, url string) error {
 	if len(tab.navigations) == 2 && len(tab.recoverOnSecondNavigate) != 0 {
 		tab.surfaces = append([]domSnapshot(nil), tab.recoverOnSecondNavigate...)
 		tab.surfaceAt = 0
+		if tab.recoverEvalOnSecondNavigate {
+			tab.surfaceErrorsRemaining = 0
+			tab.surfaceHangRemaining = 0
+		}
 	}
 	tab.scriptBeforeNavigation = tab.documentScripts > 0
 	return nil
@@ -160,34 +162,10 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
 	switch {
-	case strings.Contains(expression, "/*codemcp:page-copy*/"):
-		if !strings.Contains(expression, "buttons[0].click()") {
-			return errors.New("live Copy must click the scoped final action")
-		}
-		value, ok := result.(*pageCopyResult)
-		if !ok {
-			return errors.New("live Copy result type mismatch")
-		}
-		tab.liveCopyEvaluations++
-		value.Status = tab.liveCopyStatus
-		if value.Status == "" {
-			value.Status = "clicked_without_observer"
-		}
-		value.Text = tab.liveCopyText
-		return nil
-	case strings.Contains(expression, "/*codemcp:assistant-copy-fixture*/"):
-		// Test fixture capture retains its independent interception contract.
-		if tab.documentScripts != 1 || !strings.Contains(expression, "__codemcpOfflineTurnCopyFixture") ||
-			!strings.Contains(expression, "buttons[0].click()") {
-			return errors.New("offline fixture Copy invoked without document-start guard or scoped JS")
-		}
-		value, ok := result.(*offlineCopyResult)
-		if !ok {
-			return errors.New("offline fixture Copy result type mismatch")
-		}
-		tab.offlineCopyEvaluations++
-		*value = offlineCopyResult{Status: "captured_fixture_only", Format: "markdown", Text: tab.offlineCopyText}
-		return nil
+	case strings.Contains(expression, "/*codemcp:page-copy*/") ||
+		strings.Contains(expression, "/*codemcp:assistant-copy-fixture*/"):
+		tab.copyEvaluations++
+		return errors.New("managed agent result must never activate Copy")
 	case strings.Contains(expression, "/*codemcp:onboarding*/"):
 		tab.onboardingCalls++
 		if tab.onboardingErr != nil {
@@ -239,6 +217,11 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 		*value = tab.thinkResult
 		return nil
 	case strings.Contains(expression, "/*codemcp:surface*/"):
+		if tab.surfaceHangRemaining > 0 {
+			tab.surfaceHangRemaining--
+			<-ctx.Done()
+			return ctx.Err()
+		}
 		if tab.surfaceErrorsRemaining > 0 {
 			tab.surfaceErrorsRemaining--
 			return errors.New("navigation replaced the JavaScript execution context")
@@ -765,6 +748,96 @@ func TestDriverRecoversWhenNativeNavigateAcknowledgedButWebViewStaysBlank(t *tes
 	if result.Text != "recovered" || tab.attachCalls != 1 || tab.sendCalls != 1 ||
 		len(tab.navigations) != 2 || tab.navigations[0] != TemporaryChatURL || tab.navigations[1] != TemporaryChatURL {
 		t.Fatalf("native recovery result=%#v, nav=%#v attach=%d send=%d", result, tab.navigations, tab.attachCalls, tab.sendCalls)
+	}
+}
+
+func TestDriverFinalResultIsLiteralDOMPlaintextWithoutAutomaticCopy(t *testing.T) {
+	tab := newDriverFakeTab()
+	fresh := readySurface()
+	submitted := fresh
+	submitted.UserTurns, submitted.AssistantTurns, submitted.Generating = 1, 1, true
+	final := fresh
+	final.UserTurns, final.AssistantTurns = 1, 1
+	final.LatestAssistantText = "Readable answer with two lines\nand no Markdown capture"
+	final.CompletionActionVisible = true
+	final.LatestAssistantTurnKey = "verified-final-key"
+	tab.setSurfaces(fresh, fresh, submitted, final, final)
+	tab.attachText = "task"
+	driver := testDriver(t, tab)
+	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.State != TurnFinal || result.Text != final.LatestAssistantText ||
+		result.ResultFormat != "" && result.ResultFormat != "plaintext" ||
+		tab.documentScripts != 0 || tab.copyEvaluations != 0 ||
+		tab.attachCalls != 1 || tab.sendCalls != 1 {
+		t.Fatalf("DOM fallback must not invoke Copy or interception: result=%#v scripts=%d copy=%d attach=%d send=%d",
+			result, tab.documentScripts, tab.copyEvaluations, tab.attachCalls, tab.sendCalls)
+	}
+}
+
+func TestDriverRecoversWhenNativeNavigationMakesDOMEvaluationFailUntilRetry(t *testing.T) {
+	tab := newDriverFakeTab()
+	blank := domSnapshot{Origin: "null", Path: "blank"}
+	fresh := readySurface()
+	submitted := fresh
+	submitted.UserTurns, submitted.AssistantTurns, submitted.Generating = 1, 1, true
+	final := fresh
+	final.UserTurns, final.AssistantTurns = 1, 1
+	final.LatestAssistantText, final.CompletionActionVisible = "recovered after evaluation failure", true
+	tab.setSurfaces(blank)
+	tab.surfaceErrorsRemaining = 10000 // No successful DOM sample before retry.
+	tab.recoverOnSecondNavigate = []domSnapshot{fresh, fresh, submitted, final, final}
+	tab.recoverEvalOnSecondNavigate = true
+	tab.attachText = "task"
+	driver := testDriver(t, tab)
+	got, err := driver.Start(context.Background(), TurnRequest{Prompt: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Text != "recovered after evaluation failure" || len(tab.navigations) != 2 ||
+		tab.attachCalls != 1 || tab.sendCalls != 1 {
+		t.Fatalf("missing bounded recovery or exactly-once prompt: result=%#v navigation=%v attach=%d send=%d",
+			got, tab.navigations, tab.attachCalls, tab.sendCalls)
+	}
+}
+
+func TestDriverRecoversWhenNativeDOMEvaluationHangsUntilContextDeadline(t *testing.T) {
+	tab := newDriverFakeTab()
+	fresh := readySurface()
+	submitted := fresh
+	submitted.UserTurns, submitted.AssistantTurns, submitted.Generating = 1, 1, true
+	final := fresh
+	final.UserTurns, final.AssistantTurns = 1, 1
+	final.LatestAssistantText, final.CompletionActionVisible = "recovered from hung native evaluation", true
+	tab.setSurfaces(domSnapshot{Origin: "null", Path: "blank"})
+	tab.surfaceHangRemaining = 10000
+	tab.recoverOnSecondNavigate = []domSnapshot{fresh, fresh, submitted, final, final}
+	tab.recoverEvalOnSecondNavigate = true
+	tab.attachText = "task"
+	driver := testDriver(t, tab)
+	got, err := driver.Start(context.Background(), TurnRequest{Prompt: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Text != final.LatestAssistantText || len(tab.navigations) != 2 ||
+		tab.attachCalls != 1 || tab.sendCalls != 1 {
+		t.Fatalf("hung browser evaluation was not recovered without duplicate prompt: result=%#v nav=%v attach=%d send=%d",
+			got, tab.navigations, tab.attachCalls, tab.sendCalls)
+	}
+}
+
+func TestDriverFailsClosedWhenNavigationEvaluationNeverSucceeds(t *testing.T) {
+	tab := newDriverFakeTab()
+	tab.surfaceErrorsRemaining = 10000
+	driver := testDriver(t, tab)
+	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "must not send"})
+	if !IsDriverErrorCode(err, ErrorUIContract) ||
+		!strings.Contains(err.Error(), "never reached the ChatGPT page") ||
+		len(tab.navigations) != 2 || tab.attachCalls != 0 || tab.sendCalls != 0 {
+		t.Fatalf("unverified navigation must never send: err=%v navigations=%v attach=%d send=%d",
+			err, tab.navigations, tab.attachCalls, tab.sendCalls)
 	}
 }
 

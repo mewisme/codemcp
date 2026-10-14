@@ -69,9 +69,6 @@ type Driver struct {
 	optionalControls optionalControlDiagnostic
 	livenessObserver func(TurnLiveness)
 	titleObserver    func(string)
-	// Document-start Copy interception belongs only to this managed tab.
-	// Test fixtures may replace it to exercise failure and recovery paths.
-	fixtureCopy finalCopyFixture
 }
 
 // Title observations are made only after the initial prompt was accepted.
@@ -195,7 +192,7 @@ func NewDriver(tab browser.BrowserTab, options DriverOptions) (*Driver, error) {
 			return nil, fmt.Errorf("ChatGPT Web %s must be positive", name)
 		}
 	}
-	return &Driver{tab: tab, auth: options.AuthProbe, maxPromptBytes: options.MaxPromptBytes, surfaceTimeout: options.SurfaceTimeout, controlTimeout: options.ControlTimeout, submitTimeout: options.SubmitTimeout, turnTimeout: options.TurnTimeout, completionProofTimeout: options.CompletionProofTimeout, stableFinalFor: options.StableFinalFor, titleStableFor: options.TitleStableFor, pollInterval: options.PollInterval, closeTimeout: options.CloseTimeout, state: TurnPreparing, fixtureCopy: guardedPageCopy{}}, nil
+	return &Driver{tab: tab, auth: options.AuthProbe, maxPromptBytes: options.MaxPromptBytes, surfaceTimeout: options.SurfaceTimeout, controlTimeout: options.ControlTimeout, submitTimeout: options.SubmitTimeout, turnTimeout: options.TurnTimeout, completionProofTimeout: options.CompletionProofTimeout, stableFinalFor: options.StableFinalFor, titleStableFor: options.TitleStableFor, pollInterval: options.PollInterval, closeTimeout: options.CloseTimeout, state: TurnPreparing}, nil
 }
 
 func (driver *Driver) Start(ctx context.Context, request TurnRequest) (TurnResult, error) {
@@ -233,13 +230,6 @@ func (driver *Driver) Start(ctx context.Context, request TurnRequest) (TurnResul
 		// an unavailable keyboard must not prevent the explicit plain-text route.
 		_ = primeBrowserKeyboard(primeCtx, driver.tab)
 		primeCancel()
-	}
-	if driver.fixtureCopy != nil {
-		// Interception must be installed before navigation. If the target
-		// refuses the guard, never click Copy; keep the plaintext path.
-		if err := driver.fixtureCopy.Prepare(turnCtx, driver.tab); err != nil {
-			driver.fixtureCopy = nil
-		}
 	}
 	if err := driver.tab.Navigate(turnCtx, TemporaryChatURL); err != nil {
 		return TurnResult{}, driverError(ErrorUIContract, "open Temporary Chat", "could not open the exact Temporary Chat surface", err)
@@ -398,7 +388,9 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 	}
 	// Canonical final-turn proof runs before this optional capture. Failed or
 	// unverified interception always returns the existing plaintext result.
-	result = driver.captureFixtureFinal(turnCtx, result)
+	// agent_complete(result_markdown) is the only authoritative Markdown
+	// source. The final assistant DOM is the literal plaintext fallback;
+	// never activate the site's Copy button or access clipboard here.
 	result.Model = strings.TrimSpace(request.Model)
 	result.Connector = connector
 	result.ConnectorRoute = route
@@ -587,7 +579,6 @@ func (driver *Driver) waitFinal(ctx context.Context, baseline domSnapshot, title
 					driver.setState(TurnFinal)
 					return TurnResult{
 						State: TurnFinal, Text: text, ToolObserved: toolObserved,
-						finalTurnKey: stableKey, finalTurnCount: snapshot.AssistantTurns,
 					}, nil
 				}
 				continue
@@ -619,9 +610,14 @@ func (driver *Driver) waitFreshSurface(ctx context.Context) error {
 	onboardingClicked := false
 	// WebView2 may acknowledge Navigate while its newly created child still
 	// remains at about:blank. Reissue the same exact URL once if the blank
-	// document persists; never navigate again after observing ChatGPT (or a
-	// foreign origin), and never attach or submit anything on the blank page.
+	// document persists OR if its JavaScript execution context never becomes
+	// evaluable. WebView2 can reject every evaluation while navigating.
+	// Never navigate again after observing ChatGPT (or a foreign origin),
+	// and never attach or submit anything on an unverified page.
 	blankRecoveryDelay := min(5*time.Second, driver.surfaceTimeout/3)
+	// A stalled native Evaluate must not consume the entire readiness window:
+	// leave time for the single bounded navigation retry and verification.
+	observationTimeout := max(driver.pollInterval, min(3*time.Second, driver.surfaceTimeout/4))
 	var blankSince time.Time
 	blankRecoveryAttempted := false
 	for {
@@ -629,18 +625,13 @@ func (driver *Driver) waitFreshSurface(ctx context.Context) error {
 		// still evaluates against about:blank (origin "null") until the
 		// navigation commits. Never treat that transient origin as a login
 		// redirect, or attempt to attach a prompt before the page is ready.
-		snapshot, domErr := inspectDOM(probeCtx, driver.tab)
+		observeCtx, stopObservation := context.WithTimeout(probeCtx, observationTimeout)
+		snapshot, domErr := inspectDOM(observeCtx, driver.tab)
+		stopObservation()
 		if domErr == nil {
 			if !seenChatGPT && (snapshot.Origin == "null" || snapshot.Origin == "") {
 				if blankSince.IsZero() {
 					blankSince = time.Now()
-				} else if !blankRecoveryAttempted && time.Since(blankSince) >= blankRecoveryDelay {
-					// Mark before dispatch so callback errors never cause repeated
-					// navigation or a loop of reset attempts.
-					blankRecoveryAttempted = true
-					if err := driver.tab.Navigate(probeCtx, TemporaryChatURL); err != nil {
-						lastDOMErr = fmt.Errorf("retry Temporary Chat navigation: %w", err)
-					}
 				}
 			} else {
 				blankSince = time.Time{}
@@ -685,13 +676,29 @@ func (driver *Driver) waitFreshSurface(ctx context.Context) error {
 			}
 		} else {
 			lastDOMErr = domErr
+			if !seenChatGPT && blankSince.IsZero() {
+				blankSince = time.Now()
+			}
+		}
+		if !seenChatGPT && !blankSince.IsZero() && !blankRecoveryAttempted &&
+			time.Since(blankSince) >= blankRecoveryDelay {
+			// Bounded native retry is safe even if JS evaluation never returned:
+			// no prompt can be submitted until the exact page is verified.
+			// Mark before dispatch so callback errors cannot cause a loop.
+			blankRecoveryAttempted = true
+			if err := driver.tab.Navigate(probeCtx, TemporaryChatURL); err != nil {
+				lastDOMErr = fmt.Errorf("retry Temporary Chat navigation: %w", err)
+			}
 		}
 		select {
 		case <-probeCtx.Done():
 			if lastAuthErr != nil {
 				return driverError(ErrorAuthentication, "Temporary Chat", "server-authenticated composer could not be verified", lastAuthErr)
 			}
-			if !seenChatGPT && lastDOMErr == nil {
+			if !seenChatGPT {
+				if lastDOMErr != nil {
+					return driverError(ErrorUIContract, "Temporary Chat", "WebView never reached the ChatGPT page after a bounded navigation retry", lastDOMErr)
+				}
 				return uiContractError("Temporary Chat", "WebView navigation remained blank after retry; verify ChatGPT connectivity and try again")
 			}
 			return driverError(ErrorUIContract, "Temporary Chat", "exact Temporary Chat state and one visible composer could not be proven", lastDOMErr)
