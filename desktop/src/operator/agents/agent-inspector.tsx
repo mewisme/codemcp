@@ -20,6 +20,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { formatUserTime } from "@/lib/user-time"
 
 import type { OperatorAgent } from "../client"
 
@@ -173,14 +174,16 @@ export function AgentInspector({
                 },
                 {
                   label: "Created",
-                  value: String(
-                    details?.created_at ?? selected.created_at ?? "-"
+                  value: formatUserTime(
+                    String(details?.created_at ?? selected.created_at ?? ""),
+                    { variant: "full", fallback: "-" }
                   ),
                 },
                 {
                   label: "Updated",
-                  value: String(
-                    details?.updated_at ?? selected.updated_at ?? "-"
+                  value: formatUserTime(
+                    String(details?.updated_at ?? selected.updated_at ?? ""),
+                    { variant: "full", fallback: "-" }
                   ),
                 },
               ]}

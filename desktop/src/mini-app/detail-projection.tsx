@@ -10,9 +10,10 @@ import type {
   LogEvent,
   ToolCallDetail,
 } from "@/lib/api-types"
+import { formatUserTime } from "@/lib/user-time"
 
 import { DetailSection } from "./detail-section"
-import { formatTime, resolveSelected } from "./selectors"
+import { resolveSelected } from "./selectors"
 import type { ToolRecord } from "./stream"
 
 export function buildDetailSections(
@@ -47,7 +48,10 @@ export function buildDetailSections(
             },
             {
               label: "Time",
-              value: formatTime(event.timestamp || String(event.time || "")),
+              value: formatUserTime(
+                event.timestamp || String(event.time || ""),
+                { variant: "dateTimeWithSeconds" }
+              ),
             },
           ]}
         />

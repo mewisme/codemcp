@@ -11,6 +11,7 @@
 import * as React from "react"
 import { ChevronUp, ChevronDown, ChevronsUpDown } from "lucide-react"
 import { cn } from "cn"
+import { formatUserTime } from "@/lib/user-time"
 import {
   Table,
   TableHeader,
@@ -301,7 +302,7 @@ export function DataTableArtifact<Row extends Record<string, unknown>>({
 function formatCell(value: unknown): React.ReactNode {
   if (value == null) return ""
   if (typeof value === "number") return value.toLocaleString()
-  if (value instanceof Date) return value.toLocaleString()
+  if (value instanceof Date) return formatUserTime(value)
   if (typeof value === "object") return JSON.stringify(value)
   return String(value)
 }

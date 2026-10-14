@@ -2,6 +2,7 @@
 
 import { Package, Trash2 } from "lucide-react"
 
+import { formatUserTime } from "@/lib/user-time"
 import { cn } from "cn"
 
 /**
@@ -45,23 +46,6 @@ function formatBytes(bytes: number): string {
     return `${(bytes / 1_048_576).toFixed(1).replace(/\.0$/, "")} MB`
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
   return `${bytes} B`
-}
-
-/** Relative time from an ISO timestamp ("3m ago"); null for unparseable input. */
-function formatRelative(iso: string): string | null {
-  const then = new Date(iso).getTime()
-  if (Number.isNaN(then)) return null
-  const seconds = Math.max(0, Math.round((Date.now() - then) / 1000))
-  if (seconds < 60) return "just now"
-  const minutes = Math.round(seconds / 60)
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  const days = Math.round(hours / 24)
-  if (days < 30) return `${days}d ago`
-  const months = Math.round(days / 30)
-  if (months < 12) return `${months}mo ago`
-  return `${Math.round(months / 12)}y ago`
 }
 
 /** Badge tones per model status. */
@@ -160,7 +144,10 @@ export function ModelCacheTable({
         </thead>
         <tbody>
           {models.map((m) => {
-            const relative = formatRelative(m.lastUsed)
+            const relative = formatUserTime(m.lastUsed, {
+              variant: "relative",
+              fallback: "-",
+            })
             return (
               <tr
                 key={m.modelId}
@@ -197,11 +184,9 @@ export function ModelCacheTable({
                 </td>
                 <td
                   className="px-4 py-2.5 whitespace-nowrap text-muted-foreground"
-                  title={
-                    relative ? new Date(m.lastUsed).toLocaleString() : undefined
-                  }
+                  title={formatUserTime(m.lastUsed, { variant: "full" })}
                 >
-                  {relative ?? "-"}
+                  {relative}
                 </td>
                 {showSize && (
                   <td className="px-4 py-2.5 whitespace-nowrap text-muted-foreground tabular-nums">

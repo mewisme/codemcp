@@ -48,6 +48,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
+import { formatUserTime } from "@/lib/user-time"
 
 import { ActivityEventDetail, type ActivitySurface } from "./event-detail"
 import type { ActivityEvent } from "./model"
@@ -160,7 +161,9 @@ function EntryRow({
                   <Badge variant="secondary">{event.phase}</Badge>
                 ) : null}
                 <span className="min-w-0 truncate text-xs text-muted-foreground">
-                  {event.time}
+                  {formatUserTime(event.time, {
+                    variant: "dateTimeWithSeconds",
+                  })}
                 </span>
               </div>
               <ItemTitle className="w-full min-w-0">
@@ -191,7 +194,11 @@ function EntryRow({
               </ItemDescription>
               <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <Clock3 className="size-3 shrink-0" />
-                <span className="truncate">{event.time}</span>
+                <span className="truncate">
+                  {formatUserTime(event.time, {
+                    variant: "dateTimeWithSeconds",
+                  })}
+                </span>
                 {surface !== "tools" ? (
                   <StateBadge value={filterValue(event, surface)} />
                 ) : null}

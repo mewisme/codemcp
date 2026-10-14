@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Desktop now displays activity, agent, approval, Mini App, and local-data timestamps using the viewer's system locale and timezone, including daylight-saving changes. Shared formatting covers calendar dates, clock times, and relative timestamps without changing stored or transmitted timestamps.
+
 - Desktop Agents Result and released OpenAI agent tabs now share one safe `AgentResultInspect` view: only explicitly typed Markdown is rendered as GFM, while legacy and unknown formats remain literal plaintext. Agents keeps Overview, Raw JSON, follow-up drafts, and scrolling while providing inline detail-read errors and Retry. Both entrypoints reject stale or mismatched agent ID, workspace, backend, revision, and attempt generation before displaying results, using the existing runtime-bound `managed-agent.get` request rather than a second result stream.
 
 - Desktop OpenAI Workspace now retains previously observed completed, failed, partial, cancelled, blocked, and expired agent tabs after their native WebViews are released. Selecting a retained tab opens a read-only result inspector with a run-bound Go detail fetch, loading, errors, and retry; closing a tab never cancels the agent. Live WebViews and the primary session remain independent, and tab history resets only when its runtime binding changes or the user dismisses it.

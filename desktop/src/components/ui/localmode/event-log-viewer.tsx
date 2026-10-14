@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { Inbox, Search, SearchX, Trash2 } from "lucide-react"
 
 import { cn } from "cn"
+import { formatUserTime } from "@/lib/user-time"
 
 /**
  * A single captured devtools event. Mirrors the `DevToolsEvent` shape from
@@ -66,26 +67,6 @@ const NAMESPACE_BADGES: Record<string, string> = {
 
 /** Fallback badge accent for unrecognized namespaces. */
 const DEFAULT_BADGE = "border-border bg-muted text-muted-foreground"
-
-/** Compact "time ago" for an ISO 8601 timestamp, computed at render time. */
-function formatRelativeTime(timestamp: string, now: number): string {
-  const elapsedMs = now - new Date(timestamp).getTime()
-  if (Number.isNaN(elapsedMs)) return timestamp
-  const seconds = Math.floor(elapsedMs / 1000)
-  if (seconds < 1) return "now"
-  if (seconds < 60) return `${seconds}s ago`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  return `${Math.floor(hours / 24)}d ago`
-}
-
-/** Absolute locale time for tooltips; falls back to the raw string when unparsable. */
-function formatAbsoluteTime(timestamp: string): string {
-  const ms = new Date(timestamp).getTime()
-  return Number.isNaN(ms) ? timestamp : new Date(ms).toLocaleString()
-}
 
 /** Serialize an event payload defensively (circular payloads fall back to String). */
 function serializePayload(data: Record<string, unknown>): string {
@@ -230,10 +211,15 @@ export function EventLogViewer({
                   >
                     <time
                       dateTime={event.timestamp}
-                      title={formatAbsoluteTime(event.timestamp)}
+                      title={formatUserTime(event.timestamp, {
+                        variant: "full",
+                      })}
                       className="w-14 shrink-0 text-muted-foreground tabular-nums"
                     >
-                      {formatRelativeTime(event.timestamp, now)}
+                      {formatUserTime(event.timestamp, {
+                        variant: "relative",
+                        now,
+                      })}
                     </time>
                     <span
                       className={cn(

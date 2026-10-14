@@ -24,6 +24,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
+import { formatUserTime } from "@/lib/user-time"
 
 import {
   type CanonicalCallDetail,
@@ -221,7 +222,10 @@ export function ActivityEventDetail({
               <div className="grid gap-3 text-xs sm:grid-cols-2">
                 {(
                   [
-                    ["Timestamp", event.time],
+                    [
+                      "Timestamp",
+                      formatUserTime(event.time, { variant: "full" }),
+                    ],
                     ["Sequence", event.sequence],
                     ["Run", event.run_id],
                     ["Workspace", event.workspace_id],
@@ -290,7 +294,9 @@ export function ActivityEventDetail({
                               status={activityStatus(step)}
                             />
                             <span className="text-xs text-muted-foreground">
-                              {step.time}
+                              {formatUserTime(step.time, {
+                                variant: "dateTimeWithSeconds",
+                              })}
                             </span>
                           </div>
                           <p className="font-mono text-xs break-all">

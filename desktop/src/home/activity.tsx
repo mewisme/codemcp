@@ -17,6 +17,7 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item"
+import { formatUserTime } from "@/lib/user-time"
 
 import { CardLink } from "./components"
 import type { HomeInsights } from "./insights"
@@ -70,8 +71,15 @@ export function ActivityCard({
                     <ItemContent className="min-w-0">
                       <ItemTitle className="truncate">{tool || kind}</ItemTitle>
                       <ItemDescription className="truncate">
-                        {[phase, stamp].filter(Boolean).join(" · ") ||
-                          "Runtime event"}
+                        {[
+                          phase,
+                          stamp &&
+                            formatUserTime(stamp, {
+                              variant: "dateTimeWithSeconds",
+                            }),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || "Runtime event"}
                       </ItemDescription>
                     </ItemContent>
                   </Item>

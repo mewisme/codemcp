@@ -2,6 +2,7 @@
 
 import { ChevronRight, Workflow } from "lucide-react"
 
+import { formatUserTime } from "@/lib/user-time"
 import { cn } from "cn"
 
 /** Status of a pipeline run or an individual step. */
@@ -106,7 +107,7 @@ function PipelineRunCard({
       <div className="flex items-center justify-between gap-2">
         <span
           className="truncate text-sm font-medium"
-          title={`Started ${run.startedAt}`}
+          title={`Started ${formatUserTime(run.startedAt, { variant: "full" })}`}
         >
           {name}
         </span>

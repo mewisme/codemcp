@@ -1,20 +1,9 @@
 "use client"
 
 import { useObjectUrl } from "@/lib/browser-utils"
+import { formatUserTime } from "@/lib/user-time"
 import { cn } from "cn"
 import { WaveformActivityBars } from "@/components/ui/localmode/waveform-activity-bars"
-
-/** Format a Date as a coarse relative time string (e.g. "3m ago"). */
-function relativeTime(date: Date): string {
-  const seconds = Math.round((Date.now() - date.getTime()) / 1000)
-  if (seconds < 5) return "just now"
-  if (seconds < 60) return `${seconds}s ago`
-  const minutes = Math.round(seconds / 60)
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  return `${Math.round(hours / 24)}d ago`
-}
 
 /** Resolve a Blob | string | null audio source to a stable playable URL. */
 function useAudioSrc(audio: Blob | string | null | undefined) {
@@ -95,10 +84,10 @@ export function TranscribedNoteCard({
         {timestamp && (
           <time
             dateTime={timestamp.toISOString()}
-            title={timestamp.toLocaleString()}
+            title={formatUserTime(timestamp, { variant: "full" })}
             className="text-xs text-muted-foreground"
           >
-            {relativeTime(timestamp)}
+            {formatUserTime(timestamp, { variant: "relative" })}
           </time>
         )}
         {onDelete && (

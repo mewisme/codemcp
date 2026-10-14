@@ -14,6 +14,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import type { ApprovalRequest } from "@/lib/api-types"
+import { formatUserTime } from "@/lib/user-time"
 
 export function ApprovalGrants({
   grants,
@@ -48,7 +49,11 @@ export function ApprovalGrants({
                     </ItemTitle>
                     <ItemDescription>
                       {grant.workspace_id} ·{" "}
-                      {grant.grant_expires_at || "Runtime scoped"}
+                      {grant.grant_expires_at
+                        ? formatUserTime(grant.grant_expires_at, {
+                            variant: "dateTimeWithSeconds",
+                          })
+                        : "Runtime scoped"}
                     </ItemDescription>
                   </ItemContent>
                   <Button

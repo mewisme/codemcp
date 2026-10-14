@@ -4,9 +4,9 @@ import { semanticStatusTone } from "@/components/display/semantic-status"
 import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
 import { StatusBadge } from "@/components/display/status-badge"
 import type { ExecutionInfo, LogEvent } from "@/lib/api-types"
+import { formatUserTime } from "@/lib/user-time"
 import { cn } from "@/lib/utils"
 
-import { formatTime } from "./selectors"
 import type { StreamState, ToolRecord } from "./stream"
 
 export function ConnectionBadge({
@@ -88,7 +88,9 @@ export function RuntimeRow({
       <div className="flex min-w-0 items-center gap-2 md:block">
         <StatusDot status={String(event.level || "")} />
         <span className="text-xs text-muted-foreground tabular-nums">
-          {formatTime(event.timestamp || String(event.time || ""))}
+          {formatUserTime(event.timestamp || String(event.time || ""), {
+            variant: "timeWithSeconds",
+          })}
         </span>
       </div>
       <div className="text-xs font-medium break-words text-muted-foreground uppercase">
@@ -133,7 +135,7 @@ export function ExecutionRow({
       <div className="flex items-center gap-2">
         <StatusDot status={execution.status} />
         <span className="text-xs text-muted-foreground tabular-nums">
-          {formatTime(execution.started_at)}
+          {formatUserTime(execution.started_at, { variant: "timeWithSeconds" })}
         </span>
       </div>
       <SemanticStatusBadge status={execution.status} className="max-w-full" />
@@ -178,7 +180,7 @@ export function ToolRow({
       <div className="flex items-center gap-2">
         <StatusDot status={status} />
         <span className="text-xs text-muted-foreground tabular-nums">
-          {formatTime(event.timestamp)}
+          {formatUserTime(event.timestamp, { variant: "timeWithSeconds" })}
         </span>
       </div>
       <SemanticStatusBadge status={status} />

@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { ApprovalRequest } from "@/lib/api-types"
 import { focusDesktopForApproval } from "@/lib/desktop-approval-notification"
+import { formatUserTime } from "@/lib/user-time"
 
 import { listOperatorRequests, resolveOperatorRequest } from "../client"
 import { ApprovalRequestSummary } from "./request-summary"
@@ -357,7 +358,11 @@ export function DesktopApprovalAttention({
               ) : null}
               <DetailRow
                 label="Expires"
-                value={noDeadline ? "No deadline" : current.expires_at}
+                value={
+                  noDeadline
+                    ? "No deadline"
+                    : formatUserTime(current.expires_at, { variant: "full" })
+                }
               />
             </TabsContent>
           </Tabs>

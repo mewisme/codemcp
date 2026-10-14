@@ -9,6 +9,7 @@ import { CopyButton } from "@/components/ui/localmode/copy-button"
 import { ToolApproval } from "@/components/ui/localmode/tool-approval"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import type { ApprovalRequest } from "@/lib/api-types"
+import { formatUserTime } from "@/lib/user-time"
 
 export function ApprovalInspectContent({
   request: detail,
@@ -73,9 +74,29 @@ export function ApprovalInspectContent({
               mono: true,
             },
             { label: "Source", value: detail.source || "-", mono: true },
-            { label: "Created", value: detail.created_at || "-" },
-            { label: "Expires", value: detail.expires_at || "-" },
-            { label: "Resolved", value: detail.resolved_at || "-" },
+            {
+              label: "Created",
+              value: formatUserTime(detail.created_at, {
+                variant: "full",
+                fallback: "-",
+              }),
+            },
+            {
+              label: "Expires",
+              value: detail.expires_at?.startsWith("0001-01-01")
+                ? "No deadline"
+                : formatUserTime(detail.expires_at, {
+                    variant: "full",
+                    fallback: "-",
+                  }),
+            },
+            {
+              label: "Resolved",
+              value: formatUserTime(detail.resolved_at, {
+                variant: "full",
+                fallback: "-",
+              }),
+            },
           ]}
         />
       </TabsContent>
