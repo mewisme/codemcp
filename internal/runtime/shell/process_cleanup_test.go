@@ -27,6 +27,50 @@ func TestProcessManagerCloseSubscriptionsClosesTerminalSubscribers(t *testing.T)
 	}
 }
 
+func TestTerminalSourceOverflowSupportsAtomicSnapshotResubscription(t *testing.T) {
+	manager := NewProcessManager(nil, nil)
+	defer manager.CloseSubscriptions()
+	old, _ := manager.SubscribeTerminalSnapshot()
+	defer old.Close()
+	const total = terminalEventBuffer + 24
+	for i := 0; i < total; i++ {
+		manager.publishTerminal(&managedProcess{
+			id:        fmt.Sprintf("proc_overflow_%03d", i),
+			workspace: "ws_overflow",
+		}, ExecutionStatusSuccess, BackgroundTerminalExit, nil, nil, false)
+	}
+	select {
+	case overflow := <-old.Overflow:
+		if !overflow.RequiresResync() {
+			t.Fatalf("producer dropped events without resync marker: %#v", overflow)
+		}
+	default:
+		t.Fatal("terminal source failed to signal overflow")
+	}
+	newSub, recent := manager.SubscribeTerminalSnapshot()
+	defer newSub.Close()
+	if len(recent) != total {
+		t.Fatalf("atomic source replay contains %d events, expected %d", len(recent), total)
+	}
+	for index, event := range recent {
+		if want := fmt.Sprintf("proc_overflow_%03d", index); event.ProcessID != want {
+			t.Fatalf("terminal FIFO reordered at index %d: got %q want %q", index, event.ProcessID, want)
+		}
+	}
+	manager.UnsubscribeTerminal(old)
+	manager.publishTerminal(&managedProcess{
+		id: "proc_future", workspace: "ws_overflow",
+	}, ExecutionStatusSuccess, BackgroundTerminalExit, nil, nil, false)
+	select {
+	case event := <-newSub.Events:
+		if event.ProcessID != "proc_future" {
+			t.Fatalf("replacement subscription missed future terminal: %#v", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("replacement terminal subscription remained disconnected after overflow")
+	}
+}
+
 func TestProcessDiagnosticsExposeRunningAgeAndTerminalOverflow(t *testing.T) {
 	manager := NewProcessManager(nil, nil)
 	process := &managedProcess{id: "proc_diag", startedAt: time.Now().Add(-25 * time.Millisecond).UTC().Format(time.RFC3339Nano)}

@@ -2,16 +2,42 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"go.mewis.me/codemcp/internal/backgrounddelivery"
 	"go.mewis.me/codemcp/internal/checkpoint"
 	shellruntime "go.mewis.me/codemcp/internal/runtime/shell"
 	"go.mewis.me/codemcp/internal/workspace"
 )
+
+func TestOwnedProcessRegistrationFailureCannotBeReportedAsTrackedSuccess(t *testing.T) {
+	broker := backgrounddelivery.New(nil)
+	defer broker.Close()
+	owner := backgrounddelivery.Owner{ID: "owner-lifecycle", Generation: "generation-1"}
+	for i := 0; i < 512; i++ {
+		if !broker.RegisterStart(backgrounddelivery.Registration{
+			WorkspaceID: "ws_one", ProcessID: fmt.Sprintf("proc_%04d", i), Owner: owner,
+		}) {
+			t.Fatalf("failed to fill registration ceiling at %d", i)
+		}
+	}
+	started := shellruntime.StartResult{ID: "proc_untracked", ExecutionID: "exec_untracked"}
+	ctx := backgrounddelivery.WithOwner(context.Background(), owner)
+	if err := persistStartedBackgroundDelivery(ctx, broker, nil, "ws_one", started); err == nil ||
+		!strings.Contains(err.Error(), started.ID) || !strings.Contains(err.Error(), "could not be persisted") {
+		t.Fatalf("untracked background process was reported as success: %v", err)
+	}
+	// Ordinary shell clients without a stable owner intentionally do not
+	// receive model-continuation delivery registration.
+	if err := persistStartedBackgroundDelivery(context.Background(), broker, nil, "ws_one", started); err != nil {
+		t.Fatalf("unowned standalone process should not require model continuation: %v", err)
+	}
+}
 
 func newShellToolTestRuntime(t *testing.T) (*Runtime, string, string) {
 	t.Helper()

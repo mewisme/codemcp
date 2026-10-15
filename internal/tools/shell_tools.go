@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"go.mewis.me/codemcp/internal/backgrounddelivery"
 
@@ -104,14 +105,9 @@ func RegisterShellTools(registry *Registry, workspaces *workspace.Manager, shell
 			return Result{}, err
 		}
 		if broker != nil {
-			metadata := shellruntime.ExecutionMetadataFromContext(ctx)
-			broker.RegisterStart(backgrounddelivery.Registration{
-				WorkspaceID: workspaceID,
-				ProcessID:   value.ID,
-				ExecutionID: value.ExecutionID,
-				CallID:      metadata.CallID,
-				Owner:       backgrounddelivery.OwnerFromContext(ctx),
-			})
+			if err := persistStartedBackgroundDelivery(ctx, broker, processes, workspaceID, value); err != nil {
+				return Result{}, err
+			}
 		}
 		return startProcessResult(ctx, value), nil
 	})
@@ -183,6 +179,40 @@ func RegisterShellTools(registry *Registry, workspaces *workspace.Manager, shell
 		}
 		return JSONResult(ClearProcessesResult{Cleared: cleared}), nil
 	})
+}
+
+// The process may already be running when durable ownership registration
+// fails. Never return an ordinary tracked-start success for an unowned job:
+// stop it best-effort and report its real ID for diagnosis/recovery.
+func persistStartedBackgroundDelivery(
+	ctx context.Context,
+	broker *backgrounddelivery.Broker,
+	processes *shellruntime.ProcessManager,
+	workspaceID string,
+	started shellruntime.StartResult,
+) error {
+	owner := backgrounddelivery.OwnerFromContext(ctx)
+	if broker == nil || !owner.Valid() {
+		// Unclaimed ordinary shell clients have no conversational owner for
+		// model continuation. Their process still belongs to ProcessManager.
+		return nil
+	}
+	metadata := shellruntime.ExecutionMetadataFromContext(ctx)
+	if broker.RegisterStart(backgrounddelivery.Registration{
+		WorkspaceID: workspaceID,
+		ProcessID:   started.ID,
+		ExecutionID: started.ExecutionID,
+		CallID:      metadata.CallID,
+		Owner:       owner,
+	}) {
+		return nil
+	}
+	if processes != nil {
+		if _, err := processes.Stop(workspaceID, started.ID, true); err != nil {
+			return fmt.Errorf("background process %s started but delivery ownership could not be persisted; automatic stop failed: %w", started.ID, err)
+		}
+	}
+	return fmt.Errorf("background process %s started but delivery ownership could not be persisted; automatic continuation is unavailable", started.ID)
 }
 
 func startProcessResult(ctx context.Context, value shellruntime.StartResult) Result {

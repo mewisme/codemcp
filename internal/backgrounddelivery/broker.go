@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -18,13 +19,17 @@ import (
 )
 
 const (
-	defaultRetention       = time.Hour
-	defaultMaxDeliveries   = 512
-	defaultMaxPerOwner     = 64
-	defaultRecentTerminals = 256
-	defaultRecentTTL       = 10 * time.Minute
-	defaultObserverBuffer  = 64
-	storeVersion           = 1
+	defaultRetention               = time.Hour
+	defaultMaxDeliveries           = 512
+	defaultMaxPerOwner             = 64
+	defaultRecentTerminals         = 256
+	defaultRecentTTL               = 10 * time.Minute
+	defaultMaxRegistrations        = 512
+	defaultRegistrationTTL         = 7 * 24 * time.Hour
+	defaultTerminalRetryInterval   = 100 * time.Millisecond
+	defaultMaxTerminalRetryBackoff = 5 * time.Second
+	defaultObserverBuffer          = 64
+	storeVersion                   = 1
 )
 
 var ErrUnauthorized = errors.New("background delivery scope is unauthorized")
@@ -96,12 +101,12 @@ func OwnerFromContext(ctx context.Context) Owner {
 }
 
 type Registration struct {
-	WorkspaceID string
-	ProcessID   string
-	ExecutionID string
-	TaskID      string
-	CallID      string
-	Owner       Owner
+	WorkspaceID string `json:"workspace_id"`
+	ProcessID   string `json:"process_id"`
+	ExecutionID string `json:"execution_id,omitempty"`
+	TaskID      string `json:"task_id,omitempty"`
+	CallID      string `json:"call_id,omitempty"`
+	Owner       Owner  `json:"owner"`
 }
 
 type Delivery struct {
@@ -156,8 +161,20 @@ type terminalRecord struct {
 }
 
 type storeFile struct {
-	Version    int        `json:"version"`
-	Deliveries []Delivery `json:"deliveries"`
+	Version       int                  `json:"version"`
+	Deliveries    []Delivery           `json:"deliveries"`
+	Registrations []storedRegistration `json:"registrations,omitempty"`
+}
+
+type storedRegistration struct {
+	Registration Registration `json:"registration"`
+	RegisteredAt time.Time    `json:"registered_at"`
+}
+
+type terminalRetry struct {
+	event    shellruntime.BackgroundWorkTerminalEvent
+	next     time.Time
+	attempts int
 }
 
 type continuationRegistration struct {
@@ -184,29 +201,39 @@ type Diagnostics struct {
 	ContinuationOwners      int    `json:"continuation_owners"`
 	OldestContinuationAgeMS int64  `json:"oldest_continuation_age_ms,omitempty"`
 	PersistenceFailures     int64  `json:"persistence_failures,omitempty"`
+	TerminalRetryPending    int    `json:"terminal_retry_pending,omitempty"`
+	TerminalRetryAttempts   int64  `json:"terminal_retry_attempts,omitempty"`
+	TerminalRetryOverflow   int64  `json:"terminal_retry_overflow,omitempty"`
+	TerminalSourceOverflows int64  `json:"terminal_source_overflows,omitempty"`
+	Registrations           int    `json:"registrations,omitempty"`
 }
 
 type Broker struct {
-	processes       *shellruntime.ProcessManager
-	sub             *shellruntime.BackgroundWorkTerminalSubscription
-	mu              sync.Mutex
-	registrations   map[string]Registration
-	deliveries      map[string]Delivery
-	order           []string
-	byOwner         map[string][]string
-	recent          map[string]terminalRecord
-	recentOrder     []string
-	retention       time.Duration
-	maxDeliveries   int
-	maxPerOwner     int
-	closed          chan struct{}
-	closeOnce       sync.Once
-	wg              sync.WaitGroup
-	events          *sequence.Stream[Delivery]
-	storePath       string
-	persistFailures int64
-	persistWrite    func(string, []byte, os.FileMode) error
-	continuations   map[string]continuationRegistration
+	processes               *shellruntime.ProcessManager
+	sub                     *shellruntime.BackgroundWorkTerminalSubscription
+	mu                      sync.Mutex
+	registrations           map[string]Registration
+	registeredAt            map[string]time.Time
+	deliveries              map[string]Delivery
+	order                   []string
+	byOwner                 map[string][]string
+	recent                  map[string]terminalRecord
+	recentOrder             []string
+	retention               time.Duration
+	maxDeliveries           int
+	maxPerOwner             int
+	closed                  chan struct{}
+	closeOnce               sync.Once
+	wg                      sync.WaitGroup
+	events                  *sequence.Stream[Delivery]
+	storePath               string
+	persistFailures         int64
+	persistWrite            func(string, []byte, os.FileMode) error
+	continuations           map[string]continuationRegistration
+	terminalRetries         map[string]terminalRetry
+	terminalRetryAttempts   int64
+	terminalRetryOverflow   int64
+	terminalSourceOverflows int64
 }
 
 func New(processes *shellruntime.ProcessManager) *Broker {
@@ -226,19 +253,21 @@ func NewPersistent(processes *shellruntime.ProcessManager, path string) (*Broker
 
 func newBroker(processes *shellruntime.ProcessManager, storePath string) *Broker {
 	return &Broker{
-		processes:     processes,
-		registrations: map[string]Registration{},
-		deliveries:    map[string]Delivery{},
-		byOwner:       map[string][]string{},
-		recent:        map[string]terminalRecord{},
-		retention:     defaultRetention,
-		maxDeliveries: defaultMaxDeliveries,
-		maxPerOwner:   defaultMaxPerOwner,
-		closed:        make(chan struct{}),
-		events:        sequence.New[Delivery](defaultMaxDeliveries, defaultObserverBuffer, nil),
-		storePath:     storePath,
-		persistWrite:  statepkg.WriteFileAtomic,
-		continuations: map[string]continuationRegistration{},
+		processes:       processes,
+		registrations:   map[string]Registration{},
+		registeredAt:    map[string]time.Time{},
+		deliveries:      map[string]Delivery{},
+		byOwner:         map[string][]string{},
+		recent:          map[string]terminalRecord{},
+		retention:       defaultRetention,
+		maxDeliveries:   defaultMaxDeliveries,
+		maxPerOwner:     defaultMaxPerOwner,
+		closed:          make(chan struct{}),
+		events:          sequence.New[Delivery](defaultMaxDeliveries, defaultObserverBuffer, nil),
+		storePath:       storePath,
+		persistWrite:    statepkg.WriteFileAtomic,
+		continuations:   map[string]continuationRegistration{},
+		terminalRetries: map[string]terminalRetry{},
 	}
 }
 
@@ -246,11 +275,14 @@ func (b *Broker) start() {
 	if b == nil || b.processes == nil {
 		return
 	}
-	b.sub = b.processes.SubscribeTerminal()
+	sub, recent := b.processes.SubscribeTerminalSnapshot()
+	b.mu.Lock()
+	b.sub = sub
+	b.mu.Unlock()
 	b.wg.Add(1)
 	go func() {
 		defer b.wg.Done()
-		b.consume()
+		b.consume(sub, recent)
 	}()
 }
 
@@ -260,8 +292,11 @@ func (b *Broker) Close() {
 	}
 	b.closeOnce.Do(func() {
 		close(b.closed)
-		if b.processes != nil && b.sub != nil {
-			b.processes.UnsubscribeTerminal(b.sub)
+		b.mu.Lock()
+		sub := b.sub
+		b.mu.Unlock()
+		if b.processes != nil && sub != nil {
+			b.processes.UnsubscribeTerminal(sub)
 		}
 		b.wg.Wait()
 		if b.events != nil {
@@ -300,17 +335,51 @@ func (b *Broker) UnsubscribeDetailed(sub *DeliverySubscription) {
 	}
 }
 
-func (b *Broker) consume() {
-	if b == nil || b.sub == nil {
+func (b *Broker) consume(sub *shellruntime.BackgroundWorkTerminalSubscription, recent []shellruntime.BackgroundWorkTerminalEvent) {
+	if b == nil || sub == nil {
 		return
+	}
+	ticker := time.NewTicker(defaultTerminalRetryInterval)
+	defer ticker.Stop()
+	for _, event := range recent {
+		b.acceptTerminalEvent(event)
 	}
 	for {
 		select {
-		case event, ok := <-b.sub.Events:
+		case event, ok := <-sub.Events:
 			if !ok {
 				return
 			}
-			_ = b.ApplyTerminal(event)
+			b.acceptTerminalEvent(event)
+		case _, ok := <-sub.Overflow:
+			if !ok {
+				return
+			}
+			b.mu.Lock()
+			b.terminalSourceOverflows++
+			b.mu.Unlock()
+			// Resubscribe before dropping the previous stream. Atomic replay
+			// provides the events that raced the transition; reconciliation
+			// checks durable in-flight registrations older than replay bounds.
+			next, snapshot := b.processes.SubscribeTerminalSnapshot()
+			b.mu.Lock()
+			select {
+			case <-b.closed:
+				b.mu.Unlock()
+				b.processes.UnsubscribeTerminal(next)
+				return
+			default:
+			}
+			b.sub = next
+			b.mu.Unlock()
+			b.processes.UnsubscribeTerminal(sub)
+			sub = next
+			for _, event := range snapshot {
+				b.acceptTerminalEvent(event)
+			}
+			b.reconcileUnobservedTerminals()
+		case now := <-ticker.C:
+			b.retryTerminalEvents(now)
 		case <-b.closed:
 			return
 		}
@@ -333,19 +402,46 @@ func (b *Broker) RegisterStart(value Registration) bool {
 	}
 	now := time.Now().UTC()
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.pruneLocked(now)
+	if prior, ok := b.registrations[value.ProcessID]; ok {
+		// A process ID cannot be transferred to a different owner, workspace,
+		// or execution by a replayed registration.
+		return prior.WorkspaceID == value.WorkspaceID && prior.Owner == value.Owner &&
+			prior.ExecutionID == value.ExecutionID &&
+			(value.CallID == "" || prior.CallID == value.CallID)
+	}
+	for _, delivery := range b.deliveries {
+		if delivery.ProcessID == value.ProcessID {
+			return delivery.WorkspaceID == value.WorkspaceID &&
+				delivery.OwnerID == value.Owner.ID &&
+				delivery.OwnerGeneration == value.Owner.Generation &&
+				(value.ExecutionID == "" || delivery.ExecutionID == value.ExecutionID)
+		}
+	}
+	if len(b.registrations) >= defaultMaxRegistrations {
+		return false
+	}
 	b.registrations[value.ProcessID] = value
+	b.registeredAt[value.ProcessID] = now
 	if recent, ok := b.recent[value.ProcessID]; ok {
+		if !terminalMatchesRegistration(recent.event, value) {
+			delete(b.registrations, value.ProcessID)
+			delete(b.registeredAt, value.ProcessID)
+			return false
+		}
 		delivery, created := b.materializeLocked(value, recent.event, now)
 		delete(b.recent, value.ProcessID)
+		b.removeRecentOrderLocked(value.ProcessID)
 		delete(b.registrations, value.ProcessID)
+		delete(b.registeredAt, value.ProcessID)
 		if created {
 			if err := b.persistLocked(); err != nil {
 				b.removeDeliveryLocked(delivery)
 				b.removeFromOrderLocked(delivery.ID)
-				b.recent[value.ProcessID] = recent
-				b.registrations[value.ProcessID] = value
-				b.mu.Unlock()
+				// Failed publication must not replace an old durable state.
+				// Keep the terminal event for the caller to retry registration.
+				b.rememberRecentLocked(recent.event, recent.receivedAt)
 				return false
 			}
 			if b.events != nil {
@@ -353,8 +449,13 @@ func (b *Broker) RegisterStart(value Registration) bool {
 			}
 			b.pruneLocked(now)
 		}
+		return true
 	}
-	b.mu.Unlock()
+	if err := b.persistLocked(); err != nil {
+		delete(b.registrations, value.ProcessID)
+		delete(b.registeredAt, value.ProcessID)
+		return false
+	}
 	return true
 }
 
@@ -367,8 +468,13 @@ func (b *Broker) AttachTask(processID, taskID string) bool {
 	defer b.mu.Unlock()
 	registration, ok := b.registrations[processID]
 	if ok {
+		previous := registration
 		registration.TaskID = taskID
 		b.registrations[processID] = registration
+		if err := b.persistLocked(); err != nil {
+			b.registrations[processID] = previous
+			return false
+		}
 		return true
 	}
 	for id, delivery := range b.deliveries {
@@ -395,8 +501,13 @@ func (b *Broker) ApplyTerminal(event shellruntime.BackgroundWorkTerminalEvent) e
 	defer b.mu.Unlock()
 	b.pruneLocked(now)
 	if registration, ok := b.registrations[event.ProcessID]; ok {
+		if !terminalMatchesRegistration(event, registration) {
+			return ErrUnauthorized
+		}
 		delivery, created := b.materializeLocked(registration, event, now)
 		delete(b.registrations, event.ProcessID)
+		registeredAt := b.registeredAt[event.ProcessID]
+		delete(b.registeredAt, event.ProcessID)
 		if !created {
 			return nil
 		}
@@ -404,19 +515,30 @@ func (b *Broker) ApplyTerminal(event shellruntime.BackgroundWorkTerminalEvent) e
 			b.removeDeliveryLocked(delivery)
 			b.removeFromOrderLocked(delivery.ID)
 			b.registrations[event.ProcessID] = registration
-			b.recent[event.ProcessID] = terminalRecord{event: cloneTerminal(event), receivedAt: now}
-			b.recentOrder = append(b.recentOrder, event.ProcessID)
+			b.registeredAt[event.ProcessID] = registeredAt
+			b.rememberRecentLocked(event, now)
 			b.pruneRecentLocked(now)
 			return err
 		}
 		if b.events != nil {
 			b.events.Publish(cloneDelivery(delivery))
 		}
+		// A failed initial write may have cached this same terminal for
+		// retry. Its durable publication must retire that cache entry too.
+		delete(b.recent, event.ProcessID)
+		b.removeRecentOrderLocked(event.ProcessID)
+		delete(b.terminalRetries, event.ProcessID)
 		b.pruneLocked(now)
 		return nil
 	}
-	b.recent[event.ProcessID] = terminalRecord{event: cloneTerminal(event), receivedAt: now}
-	b.recentOrder = append(b.recentOrder, event.ProcessID)
+	// A duplicate terminal for an already persisted delivery is not an
+	// unclaimed new event. No second replay entry may evict other terminals.
+	for _, existing := range b.deliveries {
+		if existing.ProcessID == event.ProcessID {
+			return nil
+		}
+	}
+	b.rememberRecentLocked(event, now)
 	b.pruneRecentLocked(now)
 	return nil
 }
@@ -513,8 +635,13 @@ func (b *Broker) InspectDiagnostics() Diagnostics {
 
 func (b *Broker) diagnosticsLocked(now time.Time) Diagnostics {
 	result := Diagnostics{
-		ContinuationAdapters: len(b.continuations),
-		PersistenceFailures:  b.persistFailures,
+		ContinuationAdapters:    len(b.continuations),
+		PersistenceFailures:     b.persistFailures,
+		Registrations:           len(b.registrations),
+		TerminalRetryPending:    len(b.terminalRetries),
+		TerminalRetryAttempts:   b.terminalRetryAttempts,
+		TerminalRetryOverflow:   b.terminalRetryOverflow,
+		TerminalSourceOverflows: b.terminalSourceOverflows,
 	}
 	if b.events != nil {
 		result.Subscribers = b.events.SubscriberCount()
@@ -879,8 +1006,38 @@ func (b *Broker) load() error {
 		key := ownerKey(Owner{ID: delivery.OwnerID, Generation: delivery.OwnerGeneration})
 		b.byOwner[key] = append(b.byOwner[key], delivery.ID)
 	}
+	for _, storedRegistration := range stored.Registrations {
+		registration := storedRegistration.Registration
+		if registration.ProcessID == "" || registration.WorkspaceID == "" || !registration.Owner.Valid() ||
+			storedRegistration.RegisteredAt.IsZero() ||
+			!now.Before(storedRegistration.RegisteredAt.Add(defaultRegistrationTTL)) {
+			continue
+		}
+		if len(b.registrations) >= defaultMaxRegistrations {
+			return errors.New("background delivery store exceeds in-flight registration safety limit")
+		}
+		// A malformed duplicate must not be able to replace an earlier owner.
+		if _, duplicate := b.registrations[registration.ProcessID]; duplicate {
+			continue
+		}
+		alreadyMaterialized := false
+		for _, delivery := range b.deliveries {
+			if delivery.ProcessID == registration.ProcessID {
+				alreadyMaterialized = true
+				break
+			}
+		}
+		if alreadyMaterialized {
+			continue
+		}
+		b.registrations[registration.ProcessID] = registration
+		b.registeredAt[registration.ProcessID] = storedRegistration.RegisteredAt
+	}
 	b.pruneLocked(now)
-	return nil
+	// The process manager is a runtime-local authority. A new runtime may not
+	// attach to an old native process; retain exact persisted owner data and
+	// mark a known-missing process as interrupted rather than invent success.
+	return b.reconcileRecoveredRegistrations(now)
 }
 
 func (b *Broker) persistLocked() error {
@@ -893,7 +1050,16 @@ func (b *Broker) persistLocked() error {
 			deliveries = append(deliveries, cloneDelivery(delivery))
 		}
 	}
-	data, err := json.MarshalIndent(storeFile{Version: storeVersion, Deliveries: deliveries}, "", "  ")
+	registrations := make([]storedRegistration, 0, len(b.registrations))
+	for processID, registration := range b.registrations {
+		registrations = append(registrations, storedRegistration{
+			Registration: registration, RegisteredAt: b.registeredAt[processID],
+		})
+	}
+	sort.Slice(registrations, func(i, j int) bool {
+		return registrations[i].Registration.ProcessID < registrations[j].Registration.ProcessID
+	})
+	data, err := json.MarshalIndent(storeFile{Version: storeVersion, Deliveries: deliveries, Registrations: registrations}, "", "  ")
 	if err != nil {
 		b.persistFailures++
 		return err
@@ -937,6 +1103,13 @@ func (b *Broker) pruneLocked(now time.Time) {
 		}
 	}
 	b.pruneRecentLocked(now)
+	for processID, registered := range b.registeredAt {
+		if registered.IsZero() || !now.Before(registered.Add(defaultRegistrationTTL)) {
+			delete(b.registeredAt, processID)
+			delete(b.registrations, processID)
+			delete(b.terminalRetries, processID)
+		}
+	}
 }
 
 func (b *Broker) removeDeliveryLocked(delivery Delivery) {
@@ -967,15 +1140,56 @@ func (b *Broker) removeFromOrderLocked(target string) {
 }
 
 func (b *Broker) pruneRecentLocked(now time.Time) {
-	for len(b.recentOrder) > 0 {
-		processID := b.recentOrder[0]
-		recent, exists := b.recent[processID]
-		if exists && len(b.recent) <= defaultRecentTerminals && now.Sub(recent.receivedAt) < defaultRecentTTL {
-			break
+	// A replayed terminal may have appeared multiple times in older in-memory
+	// FIFO state. Rebuild from first occurrences rather than deleting a newer
+	// terminal when one of its duplicate order entries is evicted.
+	seen := make(map[string]struct{}, len(b.recent))
+	compact := make([]string, 0, min(len(b.recent), defaultRecentTerminals))
+	for _, processID := range b.recentOrder {
+		if _, duplicate := seen[processID]; duplicate {
+			continue
 		}
-		b.recentOrder = b.recentOrder[1:]
-		delete(b.recent, processID)
+		seen[processID] = struct{}{}
+		recent, ok := b.recent[processID]
+		if !ok {
+			continue
+		}
+		if !now.Before(recent.receivedAt.Add(defaultRecentTTL)) {
+			delete(b.recent, processID)
+			continue
+		}
+		compact = append(compact, processID)
 	}
+	for len(compact) > defaultRecentTerminals {
+		delete(b.recent, compact[0])
+		compact = compact[1:]
+	}
+	b.recentOrder = compact
+}
+
+func (b *Broker) rememberRecentLocked(event shellruntime.BackgroundWorkTerminalEvent, now time.Time) {
+	if _, exists := b.recent[event.ProcessID]; exists {
+		// Keep the first terminal result: a repeated observer notification
+		// cannot rewrite it or move it to the tail of the retention FIFO.
+		return
+	}
+	b.recent[event.ProcessID] = terminalRecord{event: cloneTerminal(event), receivedAt: now}
+	b.recentOrder = append(b.recentOrder, event.ProcessID)
+}
+
+func (b *Broker) removeRecentOrderLocked(processID string) {
+	filtered := b.recentOrder[:0]
+	for _, id := range b.recentOrder {
+		if id != processID {
+			filtered = append(filtered, id)
+		}
+	}
+	b.recentOrder = filtered
+}
+
+func terminalMatchesRegistration(event shellruntime.BackgroundWorkTerminalEvent, registration Registration) bool {
+	return (event.WorkspaceID == "" || event.WorkspaceID == registration.WorkspaceID) &&
+		(event.ExecutionID == "" || registration.ExecutionID == "" || event.ExecutionID == registration.ExecutionID)
 }
 
 func ownerKey(owner Owner) string { return owner.ID + "\x00" + owner.Generation }

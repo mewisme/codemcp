@@ -183,9 +183,15 @@ func backgroundDeliveryDoctorComponent(status backgrounddelivery.Diagnostics) do
 			{ID: "continuation_owners", Value: int64(status.ContinuationOwners)},
 			{ID: "oldest_continuation_age_ms", Value: status.OldestContinuationAgeMS},
 			{ID: "persistence_failures", Value: status.PersistenceFailures},
+			{ID: "registrations", Value: int64(status.Registrations)},
+			{ID: "terminal_retry_pending", Value: int64(status.TerminalRetryPending)},
+			{ID: "terminal_retry_attempts", Value: status.TerminalRetryAttempts},
+			{ID: "terminal_retry_overflow", Value: status.TerminalRetryOverflow},
+			{ID: "terminal_source_overflows", Value: status.TerminalSourceOverflows},
 		},
 	}
-	if status.DeadLetters > 0 || status.OverflowDropped > 0 || status.PersistenceFailures > 0 {
+	if status.DeadLetters > 0 || status.OverflowDropped > 0 || status.PersistenceFailures > 0 ||
+		status.TerminalRetryPending > 0 || status.TerminalRetryOverflow > 0 || status.TerminalSourceOverflows > 0 {
 		component.State, component.Severity, component.Summary = doctor.StateDegraded, doctor.SeverityWarning, "background delivery requires attention"
 	}
 	return component

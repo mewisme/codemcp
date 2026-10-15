@@ -151,7 +151,7 @@ func NewProcessManager(workspaces *workspace.Manager, shell *Manager) *ProcessMa
 		workspaces: workspaces, shell: shell, processes: map[string]*managedProcess{},
 		maxFinished: maxFinishedProcesses, maxRunning: maxRunningProcesses, maxWorkspaceRunning: maxWorkspaceProcesses,
 		retention: finishedProcessRetention,
-		terminal: sequence.New[BackgroundWorkTerminalEvent](0, terminalEventBuffer, func(event *BackgroundWorkTerminalEvent, value uint64) {
+		terminal: sequence.New[BackgroundWorkTerminalEvent](512, terminalEventBuffer, func(event *BackgroundWorkTerminalEvent, value uint64) {
 			event.Sequence = value
 		}),
 	}
@@ -171,6 +171,29 @@ func (m *ProcessManager) SubscribeTerminal() *BackgroundWorkTerminalSubscription
 	}
 	sub, _ := m.terminal.Subscribe(nil, 0)
 	return sub
+}
+
+// SubscribeTerminalSnapshot atomically binds a subscriber and returns recent
+// source events. A consumer that overflowed can replace its subscription and
+// reconcile durable registrations without silently dropping future events.
+func (m *ProcessManager) SubscribeTerminalSnapshot() (*BackgroundWorkTerminalSubscription, []BackgroundWorkTerminalEvent) {
+	if m == nil || m.terminal == nil {
+		var stream *sequence.Stream[BackgroundWorkTerminalEvent]
+		sub, _ := stream.Subscribe(nil, 0)
+		return sub, nil
+	}
+	sub, snapshot := m.terminal.Subscribe(nil, 512)
+	return sub, snapshot.Events
+}
+
+// ExecutionSnapshot verifies a persisted execution's workspace before it is
+// used to reconcile terminal delivery ownership after a process-manager
+// restart. The snapshot is observational and cannot resume the process.
+func (m *ProcessManager) ExecutionSnapshot(workspaceID, executionID string) (ExecutionSnapshot, error) {
+	if m == nil || m.executions == nil || strings.TrimSpace(executionID) == "" {
+		return ExecutionSnapshot{}, ErrExecutionNotFound
+	}
+	return m.executions.Get(workspaceID, executionID)
 }
 
 func (m *ProcessManager) UnsubscribeTerminal(sub *BackgroundWorkTerminalSubscription) {

@@ -49,6 +49,19 @@ func TestBackgroundDeliveryDiagnosticFieldsRequireExplicitDoctorReconciliation(t
 	}
 }
 
+func TestBackgroundDeliveryDoctorDegradesOnUnresolvedTerminalRetryAndSourceOverflow(t *testing.T) {
+	for _, status := range []backgrounddelivery.Diagnostics{
+		{TerminalRetryPending: 1},
+		{TerminalRetryOverflow: 1},
+		{TerminalSourceOverflows: 1},
+	} {
+		component := backgroundDeliveryDoctorComponent(status)
+		if component.State != doctor.StateDegraded || component.Severity != doctor.SeverityWarning {
+			t.Fatalf("unresolved delivery lifecycle was marked healthy: status=%#v component=%#v", status, component)
+		}
+	}
+}
+
 func TestRuntimeDiagnosticFieldsRequireExplicitDoctorReconciliation(t *testing.T) {
 	const (
 		dispositionMetric  = "metric"
