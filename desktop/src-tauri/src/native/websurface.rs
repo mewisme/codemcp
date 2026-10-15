@@ -8,6 +8,7 @@ mod registry;
 mod validation;
 
 pub use adapter::{NativeWebSurfaceAdapter, TauriChildWebviewAdapter};
+pub use callbacks::RuntimeCallbackLease;
 use callbacks::RuntimeSurfaceCallbacks;
 use contracts::*;
 #[cfg(any(test, target_os = "windows"))]

@@ -37,6 +37,14 @@ enum SurfacePhase {
     Closing,
 }
 
+struct LogoutInProgress<'a>(&'a AtomicBool);
+
+impl Drop for LogoutInProgress<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 pub struct DesktopSurfaceHost {
     adapter: Arc<dyn NativeWebSurfaceAdapter>,
     primary_recovery: Mutex<()>,
@@ -52,6 +60,10 @@ pub struct DesktopSurfaceHost {
     retired_runtimes: Mutex<HashSet<String>>,
     retired_surface_ids: Mutex<HashSet<SurfaceKey>>,
     closed: AtomicBool,
+    profile_cleanup: Mutex<()>,
+    logout_in_progress: AtomicBool,
+    profile_cleanup_required: AtomicBool,
+    native_callback_workers: Arc<tokio::sync::Semaphore>,
     screenshots: Mutex<HashMap<String, ScreenshotRecord>>,
     known_agents: Mutex<HashMap<String, VecDeque<String>>>,
     preferred_color_schemes: Mutex<HashMap<String, String>>,
@@ -84,12 +96,28 @@ impl DesktopSurfaceHost {
     }
 
     pub fn set_local_route_active(&self, active: bool) -> Result<(), ProtocolError> {
+        let _cleanup = self.profile_cleanup.try_lock().map_err(|_| {
+            callback_error(
+                ErrorCode::Unavailable,
+                "Desktop profile cleanup is busy",
+                true,
+            )
+        })?;
+        self.require_profile_not_clearing()?;
         self.adapter
             .set_route_active(active)
             .map_err(|error| native_callback_error("set Desktop WebSurface route", error, true))
     }
 
     pub fn ensure_local_route_parked(&self) -> Result<(), ProtocolError> {
+        let _cleanup = self.profile_cleanup.try_lock().map_err(|_| {
+            callback_error(
+                ErrorCode::Unavailable,
+                "Desktop profile cleanup is busy",
+                true,
+            )
+        })?;
+        self.require_profile_not_clearing()?;
         self.adapter.ensure_route_parked().map_err(|error| {
             native_callback_error("verify Desktop WebSurface parking", error, true)
         })
@@ -135,6 +163,10 @@ impl DesktopSurfaceHost {
             retired_runtimes: Mutex::new(HashSet::new()),
             retired_surface_ids: Mutex::new(HashSet::new()),
             closed: AtomicBool::new(false),
+            profile_cleanup: Mutex::new(()),
+            logout_in_progress: AtomicBool::new(false),
+            profile_cleanup_required: AtomicBool::new(false),
+            native_callback_workers: Arc::new(tokio::sync::Semaphore::new(16)),
             screenshots: Mutex::new(HashMap::new()),
             known_agents: Mutex::new(HashMap::new()),
             preferred_color_schemes: Mutex::new(HashMap::new()),
@@ -146,7 +178,11 @@ impl DesktopSurfaceHost {
         HostCapabilities {
             engine: engine.to_owned(),
             profile_id: self.profile_id.clone(),
-            profile_ready: supported && self.profile_ready.load(Ordering::SeqCst),
+            profile_ready: supported
+                && self.profile_ready.load(Ordering::SeqCst)
+                && !self.logout_in_progress.load(Ordering::SeqCst)
+                && !self.profile_cleanup_required.load(Ordering::SeqCst)
+                && !self.closed.load(Ordering::SeqCst),
             native_notifications: self.notification_ready.load(Ordering::SeqCst),
             max_surfaces: if supported { self.max_surfaces } else { 1 },
             surface: SurfaceCapabilities {
@@ -165,10 +201,29 @@ impl DesktopSurfaceHost {
         self: &Arc<Self>,
         runtime_id: String,
     ) -> Result<Arc<dyn CallbackHandler>, String> {
+        self.callback_handler_with_lease(runtime_id, RuntimeCallbackLease::new(true))
+    }
+
+    pub fn staged_callback_handler(
+        self: &Arc<Self>,
+        runtime_id: String,
+    ) -> Result<(Arc<dyn CallbackHandler>, Arc<RuntimeCallbackLease>), String> {
+        let lease = RuntimeCallbackLease::new(false);
+        let handler = self.callback_handler_with_lease(runtime_id, lease.clone())?;
+        Ok((handler, lease))
+    }
+
+    fn callback_handler_with_lease(
+        self: &Arc<Self>,
+        runtime_id: String,
+        lease: Arc<RuntimeCallbackLease>,
+    ) -> Result<Arc<dyn CallbackHandler>, String> {
         validate_id("runtime_id", &runtime_id, "inst", 16).map_err(|error| error.to_string())?;
         Ok(Arc::new(RuntimeSurfaceCallbacks {
             host: self.clone(),
             runtime_id,
+            lease,
+            workers: self.native_callback_workers.clone(),
         }))
     }
 
@@ -176,15 +231,15 @@ impl DesktopSurfaceHost {
         self.notification_ready.store(ready, Ordering::SeqCst);
     }
 
-    pub fn release_runtime(&self, runtime_id: &str) {
+    pub fn release_runtime(&self, runtime_id: &str) -> bool {
         // Retire the runtime under the registry lock so a delayed create
         // callback cannot insert a new native controller after cleanup.
         let keys = {
             let Ok(mut surfaces) = self.surfaces.lock() else {
-                return;
+                return false;
             };
             let Ok(mut retired) = self.retired_runtimes.lock() else {
-                return;
+                return false;
             };
             retired.insert(runtime_id.to_owned());
             surfaces
@@ -205,32 +260,88 @@ impl DesktopSurfaceHost {
         if let Ok(mut agents) = self.known_agents.lock() {
             agents.remove(runtime_id);
         }
+        let mut fully_closed = true;
         for key in keys {
-            let _ = self.close_surface_key(&key);
+            if self.close_surface_key(&key).is_err() {
+                fully_closed = false;
+            }
         }
-        // Runtime IDs are terminally retired, so their surface tombstones
-        // cannot be reused and can be dropped to bound old per-runtime state.
-        if let Ok(mut retired) = self.retired_surface_ids.lock() {
-            retired.retain(|key| key.runtime_id != runtime_id);
+        // Preserve both the runtime quarantine and closing records on native
+        // cleanup failure. A new run must not adopt a still-attached WebView.
+        if fully_closed {
+            if let Ok(mut retired) = self.retired_surface_ids.lock() {
+                retired.retain(|key| key.runtime_id != runtime_id);
+            }
         }
+        fully_closed
+    }
+
+    // A verified new run may legitimately reuse the runtime ID. Its old
+    // callback lease must have been revoked before this operation. Release
+    // native generations from the previous run, then allow the replacement
+    // session to register fresh surfaces under that runtime ID.
+    pub fn replace_runtime_incarnation(&self, runtime_id: &str) -> bool {
+        self.release_runtime(runtime_id) && self.activate_runtime(runtime_id)
+    }
+
+    // A runtime that was switched away from can be selected again after the
+    // Desktop target has been freshly inspected and its new binding accepted.
+    // Old client callback leases were revoked during its previous cutover.
+    pub fn activate_runtime(&self, runtime_id: &str) -> bool {
+        if self.closed.load(Ordering::SeqCst) {
+            return false;
+        }
+        // Retry a previous failed native teardown before admitting a newly
+        // inspected incarnation. Do not drop the quarantine just because the
+        // old callback lease no longer has an active client.
+        let needs_retry = {
+            let Ok(surfaces) = self.surfaces.lock() else {
+                return false;
+            };
+            let Ok(retired) = self.retired_runtimes.lock() else {
+                return false;
+            };
+            retired.contains(runtime_id) && surfaces.keys().any(|key| key.runtime_id == runtime_id)
+        };
+        if needs_retry && !self.release_runtime(runtime_id) {
+            return false;
+        }
+        let Ok(surfaces) = self.surfaces.lock() else {
+            return false;
+        };
+        let Ok(mut retired) = self.retired_runtimes.lock() else {
+            return false;
+        };
+        if !retired.contains(runtime_id) {
+            return true;
+        }
+        if surfaces.keys().any(|key| key.runtime_id == runtime_id) {
+            return false;
+        }
+        let Ok(mut surface_ids) = self.retired_surface_ids.lock() else {
+            return false;
+        };
+        surface_ids.retain(|key| key.runtime_id != runtime_id);
+        retired.remove(runtime_id);
+        true
     }
 
     pub fn release_all(&self) {
-        self.release_all_surfaces(true);
+        let Ok(_cleanup) = self.profile_cleanup.lock() else {
+            return;
+        };
+        let _ = self.release_all_surfaces(true);
     }
 
     // Profile logout clears native surfaces without permanently shutting
     // down this Desktop host; the user can launch a new login surface later.
-    // Serializing logout against new callbacks belongs to profile lifecycle.
-    fn release_for_logout(&self) {
-        self.release_all_surfaces(false);
+    fn release_for_logout(&self) -> Result<(), ProtocolError> {
+        self.release_all_surfaces(false)
     }
 
-    fn release_all_surfaces(&self, permanent: bool) {
+    fn release_all_surfaces(&self, permanent: bool) -> Result<(), ProtocolError> {
         let keys = {
-            let Ok(mut surfaces) = self.surfaces.lock() else {
-                return;
-            };
+            let mut surfaces = self.lock_surfaces()?;
             if permanent {
                 self.closed.store(true, Ordering::SeqCst);
             }
@@ -251,12 +362,26 @@ impl DesktopSurfaceHost {
         if let Ok(mut agents) = self.known_agents.lock() {
             agents.clear();
         }
+        let mut first_error = None;
         for key in keys {
-            let _ = self.close_surface_key(&key);
+            if let Err(error) = self.close_surface_key(&key) {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
         }
+        first_error.map_or(Ok(()), Err)
     }
 
     pub fn snapshot_primary_url(&self) {
+        // Prevent a delayed native URL read from restoring a logged-out
+        // browser path after the cleanup transaction has cleared persistence.
+        let Ok(_cleanup) = self.profile_cleanup.try_lock() else {
+            return;
+        };
+        if self.require_profile_not_clearing().is_err() {
+            return;
+        }
         let labels = self
             .surfaces
             .lock()
@@ -274,9 +399,14 @@ impl DesktopSurfaceHost {
     }
 
     fn capture_primary_url(&self, label: &str) {
+        if self.require_profile_not_clearing().is_err() {
+            return;
+        }
         if let Ok(url) = self.adapter.current_url(label) {
-            if let Some(url) = safe_primary_url(url.as_str()) {
-                self.save_primary_url(Some(url));
+            if self.require_profile_not_clearing().is_ok() {
+                if let Some(url) = safe_primary_url(url.as_str()) {
+                    self.save_primary_url(Some(url));
+                }
             }
         }
     }
@@ -332,6 +462,8 @@ impl DesktopSurfaceHost {
         let record = {
             let mut surfaces = self.lock_surfaces()?;
             if self.closed.load(Ordering::SeqCst)
+                || self.logout_in_progress.load(Ordering::SeqCst)
+                || self.profile_cleanup_required.load(Ordering::SeqCst)
                 || self
                     .retired_runtimes
                     .lock()
@@ -875,6 +1007,7 @@ impl DesktopSurfaceHost {
         surface_id: &str,
         dispatch: impl FnOnce(&SurfaceRecord) -> Result<T, ProtocolError>,
     ) -> Result<T, ProtocolError> {
+        self.require_profile_not_clearing()?;
         validate_surface_id(surface_id)?;
         let key = SurfaceKey {
             runtime_id: runtime_id.to_owned(),
@@ -895,10 +1028,24 @@ impl DesktopSurfaceHost {
                 false,
             )
         })?;
+        self.require_profile_not_clearing()?;
         self.require_surface_phase(&key, record.generation, SurfacePhase::Ready)?;
         let response = dispatch(&record)?;
         self.require_surface_phase(&key, record.generation, SurfacePhase::Ready)?;
         Ok(response)
+    }
+
+    fn require_profile_not_clearing(&self) -> Result<(), ProtocolError> {
+        if self.logout_in_progress.load(Ordering::SeqCst)
+            || self.profile_cleanup_required.load(Ordering::SeqCst)
+        {
+            return Err(callback_error(
+                ErrorCode::Unavailable,
+                "Desktop WebSurface profile cleanup is in progress or incomplete",
+                true,
+            ));
+        }
+        Ok(())
     }
 
     fn require_surface_phase(

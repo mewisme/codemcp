@@ -18,6 +18,8 @@ impl DesktopSurfaceHost {
         runtime_id: &str,
         request: ScreenshotOpenRequest,
     ) -> Result<Value, ProtocolError> {
+        let surface_id = request.surface_id.clone();
+        self.with_ready_surface(runtime_id, &surface_id, |record| {
         if request
             .selector
             .as_ref()
@@ -34,7 +36,7 @@ impl DesktopSurfaceHost {
             runtime_id: runtime_id.to_owned(),
             surface_id: request.surface_id.clone(),
         };
-        let label = self.surface_label(runtime_id, &request.surface_id)?;
+        let label = record.label.clone();
         let mut params = json!({"format": "png", "captureBeyondViewport": request.full_page});
 
         if let Some(selector) = request.selector {
@@ -161,6 +163,7 @@ impl DesktopSurfaceHost {
         Ok(
             json!({"capture_id": capture_id, "total_bytes": data.len(), "chunk_size": SCREENSHOT_CHUNK_SIZE}),
         )
+        })
     }
 
     pub(in super::super) fn screenshot_chunk(
@@ -168,41 +171,43 @@ impl DesktopSurfaceHost {
         runtime_id: &str,
         request: ScreenshotChunkRequest,
     ) -> Result<Value, ProtocolError> {
-        let key = SurfaceKey {
-            runtime_id: runtime_id.to_owned(),
-            surface_id: request.surface_id,
-        };
-        let _ = self.surface_label(runtime_id, &key.surface_id)?;
-        let mut cache = self.screenshots.lock().map_err(|_| {
-            callback_error(
-                ErrorCode::Internal,
-                "screenshot cache is unavailable",
-                false,
-            )
-        })?;
-        let now = Instant::now();
-        cache.retain(|_, item| item.expires > now);
-        let item = cache.get_mut(&request.capture_id).ok_or_else(|| {
-            callback_error(
-                ErrorCode::NotFound,
-                "screenshot transfer expired or does not exist",
-                false,
-            )
-        })?;
-        if item.key != key
-            || request.offset >= item.data.len()
-            || !request.offset.is_multiple_of(SCREENSHOT_CHUNK_SIZE)
-        {
-            return Err(callback_error(
-                ErrorCode::InvalidArgument,
-                "screenshot chunk does not match active surface",
-                false,
-            ));
-        }
-        let end = (request.offset + SCREENSHOT_CHUNK_SIZE).min(item.data.len());
-        let data = item.data[request.offset..end].to_owned();
-        item.expires = now + SCREENSHOT_TTL;
-        Ok(json!({"data": data, "next_offset": end, "total_bytes": item.data.len()}))
+        let surface_id = request.surface_id.clone();
+        self.with_ready_surface(runtime_id, &surface_id, |_record| {
+            let key = SurfaceKey {
+                runtime_id: runtime_id.to_owned(),
+                surface_id: request.surface_id,
+            };
+            let mut cache = self.screenshots.lock().map_err(|_| {
+                callback_error(
+                    ErrorCode::Internal,
+                    "screenshot cache is unavailable",
+                    false,
+                )
+            })?;
+            let now = Instant::now();
+            cache.retain(|_, item| item.expires > now);
+            let item = cache.get_mut(&request.capture_id).ok_or_else(|| {
+                callback_error(
+                    ErrorCode::NotFound,
+                    "screenshot transfer expired or does not exist",
+                    false,
+                )
+            })?;
+            if item.key != key
+                || request.offset >= item.data.len()
+                || !request.offset.is_multiple_of(SCREENSHOT_CHUNK_SIZE)
+            {
+                return Err(callback_error(
+                    ErrorCode::InvalidArgument,
+                    "screenshot chunk does not match active surface",
+                    false,
+                ));
+            }
+            let end = (request.offset + SCREENSHOT_CHUNK_SIZE).min(item.data.len());
+            let data = item.data[request.offset..end].to_owned();
+            item.expires = now + SCREENSHOT_TTL;
+            Ok(json!({"data": data, "next_offset": end, "total_bytes": item.data.len()}))
+        })
     }
 
     pub(in super::super) fn screenshot_close(

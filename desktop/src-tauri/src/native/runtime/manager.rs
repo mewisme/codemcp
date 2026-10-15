@@ -292,7 +292,9 @@ mod tests {
 
     use tauri::Url;
 
-    use super::candidate::{validate_prepared_destination, wait_for_candidate};
+    use super::candidate::{
+        reconcile_native_cutover, validate_prepared_destination, wait_for_candidate,
+    };
     use super::targets::validate_inspected_identity;
     use crate::protocol::ClientError;
 
@@ -308,6 +310,7 @@ mod tests {
     #[derive(Default)]
     struct CleanupAdapter {
         labels: StdMutex<HashSet<String>>,
+        fail_close: AtomicBool,
     }
 
     impl NativeWebSurfaceAdapter for CleanupAdapter {
@@ -321,6 +324,9 @@ mod tests {
         }
 
         fn close(&self, label: &str) -> SurfaceResult<()> {
+            if self.fail_close.load(Ordering::SeqCst) {
+                return Err(std::io::Error::other("injected native close failure").into());
+            }
             self.labels.lock().unwrap().remove(label);
             Ok(())
         }
@@ -432,6 +438,107 @@ mod tests {
         disconnected.phase = ConnectionPhase::Disconnected;
         assert!(same_runtime_incarnation(&current, &current));
         assert!(!matches_active_target(&current, &disconnected, &current));
+    }
+
+    #[test]
+    fn native_cutover_reconciles_same_run_new_run_and_returning_target() {
+        let runtime_a = target();
+        let mut runtime_b = target();
+        runtime_b.target_id = "target_fedcba9876543210".to_owned();
+        runtime_b.runtime_id = "inst_fedcba9876543210fedcba9876543210".to_owned();
+        runtime_b.run_id = "run_fedcba9876543210".to_owned();
+        let adapter = Arc::new(CleanupAdapter::default());
+        let host = DesktopSurfaceHost::new(
+            adapter.clone(),
+            "profile_0123456789abcdef".to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let surface_id = "surface_0123456789abcdef";
+        let create = |runtime_id: &str| {
+            let callback = host.callback_handler(runtime_id.to_owned()).unwrap();
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(callback.handle(
+                    "surface.create",
+                    Some(json!({
+                        "surface_id": surface_id,
+                        "owner": "launcher_primary"
+                    })),
+                ))
+                .unwrap();
+        };
+        create(&runtime_a.runtime_id);
+        assert!(!reconcile_native_cutover(&host, Some(&runtime_a), &runtime_a).unwrap());
+        assert_eq!(
+            adapter.labels.lock().unwrap().len(),
+            1,
+            "transport-only reattach must preserve its existing WebSurface"
+        );
+        assert!(reconcile_native_cutover(&host, Some(&runtime_a), &runtime_b).unwrap());
+        assert!(adapter.labels.lock().unwrap().is_empty());
+        create(&runtime_b.runtime_id);
+        assert_eq!(adapter.labels.lock().unwrap().len(), 1);
+        assert!(reconcile_native_cutover(&host, Some(&runtime_b), &runtime_a).unwrap());
+        create(&runtime_a.runtime_id);
+        assert_eq!(
+            adapter.labels.lock().unwrap().len(),
+            1,
+            "switching back to an inspected runtime must clear terminal retire markers"
+        );
+
+        let mut new_run = runtime_a.clone();
+        new_run.run_id = "run_abcdef0123456789".to_owned();
+        assert!(reconcile_native_cutover(&host, Some(&runtime_a), &new_run).unwrap());
+        assert!(adapter.labels.lock().unwrap().is_empty());
+        create(&new_run.runtime_id);
+        assert_eq!(adapter.labels.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn native_cutover_refuses_to_publish_replacement_after_failed_controller_close() {
+        let previous = target();
+        let mut replacement = previous.clone();
+        replacement.run_id = "run_fedcba9876543210".to_owned();
+        let adapter = Arc::new(CleanupAdapter::default());
+        let host = DesktopSurfaceHost::new(
+            adapter.clone(),
+            "profile_0123456789abcdef".to_owned(),
+            true,
+            Arc::new(|_| Ok(())),
+        )
+        .unwrap();
+        let callback = host.callback_handler(previous.runtime_id.clone()).unwrap();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(callback.handle(
+                "surface.create",
+                Some(json!({
+                    "surface_id": "surface_0123456789abcdef",
+                    "owner": "launcher_primary"
+                })),
+            ))
+            .unwrap();
+        adapter.fail_close.store(true, Ordering::SeqCst);
+        let err = reconcile_native_cutover(&host, Some(&previous), &replacement).unwrap_err();
+        assert!(err.contains("incomplete"));
+        assert_eq!(adapter.labels.lock().unwrap().len(), 1);
+        assert!(
+            !host.activate_runtime(&replacement.runtime_id),
+            "a failed native close must not clear runtime retirement"
+        );
+        adapter.fail_close.store(false, Ordering::SeqCst);
+        assert!(
+            !reconcile_native_cutover(&host, None, &replacement).unwrap(),
+            "retry after native cleanup must not claim an additional incarnation change"
+        );
+        assert!(adapter.labels.lock().unwrap().is_empty());
+        assert!(host.activate_runtime(&replacement.runtime_id));
     }
 
     #[test]
@@ -672,8 +779,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn delayed_old_observer_cannot_publish_after_new_session_cutover() {
+        let global = ConnectionStateStore::default();
+        let old = PublishableConnectionObserver::new(global.clone());
+        let newer = PublishableConnectionObserver::new(global.clone());
+        old.update(ConnectionSnapshot {
+            phase: ConnectionPhase::Connected,
+            target_id: Some("target_0123456789abcdef".to_owned()),
+            ..ConnectionSnapshot::default()
+        });
+        newer.update(ConnectionSnapshot {
+            phase: ConnectionPhase::Connected,
+            target_id: Some("target_fedcba9876543210".to_owned()),
+            ..ConnectionSnapshot::default()
+        });
+        old.activate();
+        let entered = Arc::new(std::sync::Barrier::new(2));
+        let resume = Arc::new(std::sync::Barrier::new(2));
+        *old.before_publish.lock().unwrap() = Some((entered.clone(), resume.clone()));
+        let stale = old.clone();
+        let update = std::thread::spawn(move || {
+            stale.update(ConnectionSnapshot {
+                phase: ConnectionPhase::Reconnecting,
+                target_id: Some("target_0123456789abcdef".to_owned()),
+                ..ConnectionSnapshot::default()
+            });
+        });
+        entered.wait();
+        old.deactivate();
+        newer.activate();
+        resume.wait();
+        update.join().unwrap();
+        assert_eq!(
+            global.snapshot().target_id.as_deref(),
+            Some("target_fedcba9876543210"),
+            "a delayed update from the prior client must never overwrite the active binding"
+        );
+    }
+
     #[tokio::test]
-    async fn runtime_session_loss_releases_runtime_scoped_surfaces() {
+    async fn transient_runtime_transport_loss_preserves_native_surfaces_until_incarnation_change() {
         let runtime_id = "inst_0123456789abcdef0123456789abcdef";
         let adapter = Arc::new(CleanupAdapter::default());
         let host = DesktopSurfaceHost::new(
@@ -696,12 +842,13 @@ mod tests {
             .unwrap();
         assert_eq!(adapter.labels.lock().unwrap().len(), 1);
 
+        let (staged, lease) = host.staged_callback_handler(runtime_id.to_owned()).unwrap();
         let observer = PublishableConnectionObserver::for_runtime(
             ConnectionStateStore::default(),
-            host,
-            runtime_id.to_owned(),
+            lease,
             OpenaiReadModel::default(),
         );
+        observer.activate();
         observer.update(ConnectionSnapshot {
             phase: ConnectionPhase::Connected,
             runtime_id: Some(runtime_id.to_owned()),
@@ -713,6 +860,44 @@ mod tests {
             ..ConnectionSnapshot::default()
         });
 
+        observer.update(ConnectionSnapshot {
+            phase: ConnectionPhase::Degraded,
+            runtime_id: Some(runtime_id.to_owned()),
+            ..ConnectionSnapshot::default()
+        });
+        observer.update(ConnectionSnapshot {
+            phase: ConnectionPhase::Connected,
+            runtime_id: Some(runtime_id.to_owned()),
+            ..ConnectionSnapshot::default()
+        });
+        assert_eq!(
+            adapter.labels.lock().unwrap().len(),
+            1,
+            "reconnect without verified run change must preserve native browser"
+        );
+        staged
+            .handle(
+                "surface.focus",
+                Some(json!({"surface_id": "surface_0123456789abcdef"})),
+            )
+            .await
+            .unwrap();
+        observer.deactivate();
+        assert!(
+            staged
+                .handle(
+                    "surface.focus",
+                    Some(json!({
+                        "surface_id": "surface_0123456789abcdef"
+                    }))
+                )
+                .await
+                .is_err(),
+            "deactivated client callback must not access a reused runtime ID"
+        );
+        // Only a verified target cutover or terminal shutdown retires the
+        // old native runtime; a connection phase alone cannot prove it.
+        host.release_runtime(runtime_id);
         assert!(adapter.labels.lock().unwrap().is_empty());
         let missing = callbacks
             .handle(

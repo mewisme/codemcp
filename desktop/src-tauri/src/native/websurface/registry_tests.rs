@@ -480,6 +480,7 @@ struct FakeAdapterState {
     input_events: Vec<(String, String, Value)>,
     fail_parking_confirmation: bool,
     fail_close: bool,
+    fail_clear: bool,
     fail_create_after_insert: bool,
 }
 
@@ -488,6 +489,8 @@ struct AdapterGates {
     create: Option<(Arc<Barrier>, Arc<Barrier>)>,
     navigate: Option<(Arc<Barrier>, Arc<Barrier>)>,
     evaluate: Option<(Arc<Barrier>, Arc<Barrier>)>,
+    clear: Option<(Arc<Barrier>, Arc<Barrier>)>,
+    current_url: Option<(Arc<Barrier>, Arc<Barrier>)>,
 }
 
 struct FakeAdapter {
@@ -556,7 +559,15 @@ impl NativeWebSurfaceAdapter for FakeAdapter {
     }
 
     fn clear_all_browsing_data(&self, label: &str) -> SurfaceResult<()> {
-        self.state.lock().unwrap().cleared.push(label.to_owned());
+        if let Some((entered, resume)) = self.gates.lock().unwrap().clear.clone() {
+            entered.wait();
+            resume.wait();
+        }
+        let mut state = self.state.lock().unwrap();
+        if state.fail_clear {
+            return Err(io::Error::other("injected native browsing data clear failure").into());
+        }
+        state.cleared.push(label.to_owned());
         Ok(())
     }
 
@@ -597,6 +608,10 @@ impl NativeWebSurfaceAdapter for FakeAdapter {
     }
 
     fn current_url(&self, label: &str) -> SurfaceResult<Url> {
+        if let Some((entered, resume)) = self.gates.lock().unwrap().current_url.clone() {
+            entered.wait();
+            resume.wait();
+        }
         let state = self.state.lock().unwrap();
         let url = state
             .navigations
@@ -802,7 +817,7 @@ fn logout_cleanup_does_not_permanently_close_the_desktop_host() {
     .unwrap();
     host.create_surface(RUNTIME_A, primary_create_request(SURFACE))
         .unwrap();
-    host.release_for_logout();
+    host.release_for_logout().unwrap();
     assert!(adapter.state.lock().unwrap().labels.is_empty());
     host.create_surface(
         RUNTIME_A,
@@ -994,6 +1009,295 @@ fn partial_native_create_failure_cleans_controller_before_retry() {
         .unwrap()
         .labels
         .contains(&surface_label(RUNTIME_A, SURFACE).unwrap()));
+}
+
+#[tokio::test]
+async fn staged_client_callback_lease_fences_old_session_after_same_runtime_rebind() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    let (old, old_lease) = host.staged_callback_handler(RUNTIME_A.to_owned()).unwrap();
+    let create = || json!({"surface_id": SURFACE, "owner": "launcher_primary"});
+    let available = host.native_callback_workers.available_permits();
+    assert!(old
+        .handle(SURFACE_CREATE_CALLBACK, Some(create()))
+        .await
+        .is_err());
+    assert_eq!(
+        host.native_callback_workers.available_permits(),
+        available,
+        "pre-cutover callback must be rejected before acquiring a native worker permit"
+    );
+    old_lease.activate();
+    old.handle(SURFACE_CREATE_CALLBACK, Some(create()))
+        .await
+        .unwrap();
+    assert_eq!(adapter.state.lock().unwrap().labels.len(), 1);
+
+    let (replacement, new_lease) = host.staged_callback_handler(RUNTIME_A.to_owned()).unwrap();
+    old_lease.deactivate();
+    new_lease.activate();
+    assert!(old
+        .handle(SURFACE_CLOSE_CALLBACK, Some(json!({"surface_id": SURFACE})))
+        .await
+        .is_err());
+    replacement
+        .handle(SURFACE_CREATE_CALLBACK, Some(create()))
+        .await
+        .unwrap();
+    assert_eq!(
+        adapter.state.lock().unwrap().labels.len(),
+        1,
+        "same-incarnation reconnect must not tear down the existing WebView"
+    );
+    replacement
+        .handle(SURFACE_FOCUS_CALLBACK, Some(json!({"surface_id": SURFACE})))
+        .await
+        .unwrap();
+
+    new_lease.deactivate();
+    host.replace_runtime_incarnation(RUNTIME_A);
+    let (new_run, new_run_lease) = host.staged_callback_handler(RUNTIME_A.to_owned()).unwrap();
+    new_run_lease.activate();
+    assert!(replacement
+        .handle(
+            SURFACE_NAVIGATE_CALLBACK,
+            Some(json!({"surface_id": SURFACE, "url": PRIMARY_HOME_URL}))
+        )
+        .await
+        .is_err());
+    new_run
+        .handle(SURFACE_CREATE_CALLBACK, Some(create()))
+        .await
+        .unwrap();
+    assert_eq!(
+        adapter.state.lock().unwrap().labels.len(),
+        1,
+        "new verified runtime incarnation can reclaim its native surface label"
+    );
+    assert_eq!(adapter.state.lock().unwrap().created_surfaces.len(), 2);
+}
+
+#[test]
+fn runtime_reselection_after_release_accepts_a_new_verified_callback_lease() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    host.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+        .unwrap();
+    host.release_runtime(RUNTIME_A);
+    assert!(host
+        .create_surface(RUNTIME_A, primary_create_request(SURFACE))
+        .is_err());
+    host.activate_runtime(RUNTIME_A);
+    host.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+        .unwrap();
+    assert_eq!(adapter.state.lock().unwrap().labels.len(), 1);
+}
+
+#[test]
+fn profile_logout_fences_native_callback_creation_until_clear_finishes() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    host.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+        .unwrap();
+    let entered = Arc::new(Barrier::new(2));
+    let resume = Arc::new(Barrier::new(2));
+    adapter.gates.lock().unwrap().clear = Some((entered.clone(), resume.clone()));
+    let owner = host.clone();
+    let worker = std::thread::spawn(move || {
+        owner.logout_profile(ProfileLogoutRequest {
+            profile_id: PROFILE.to_owned(),
+        })
+    });
+    entered.wait();
+    assert!(host.logout_in_progress.load(Ordering::SeqCst));
+    assert!(host
+        .create_surface(
+            RUNTIME_A,
+            primary_create_request("surface_bbbbbbbbbbbbbbbb")
+        )
+        .is_err());
+    assert!(
+        host.logout_profile(ProfileLogoutRequest {
+            profile_id: PROFILE.to_owned(),
+        })
+        .is_err(),
+        "concurrent logout must not create a second cleanup worker"
+    );
+    assert!(host.focus_local_surface(RUNTIME_A, SURFACE).is_err());
+    resume.wait();
+    worker.join().unwrap().unwrap();
+    adapter.gates.lock().unwrap().clear = None;
+    assert!(!host.profile_cleanup_required.load(Ordering::SeqCst));
+    host.create_surface(
+        RUNTIME_A,
+        primary_create_request("surface_bbbbbbbbbbbbbbbb"),
+    )
+    .unwrap();
+    assert_eq!(adapter.state.lock().unwrap().labels.len(), 1);
+}
+
+#[test]
+fn incomplete_profile_cleanup_quarantines_host_until_retry_succeeds() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    host.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+        .unwrap();
+    adapter.state.lock().unwrap().fail_clear = true;
+    let request = || ProfileLogoutRequest {
+        profile_id: PROFILE.to_owned(),
+    };
+    assert!(host.logout_profile(request()).is_err());
+    assert!(!host.logout_in_progress.load(Ordering::SeqCst));
+    assert!(host.profile_cleanup_required.load(Ordering::SeqCst));
+    assert!(
+        !host.profile_ready.load(Ordering::SeqCst),
+        "failed native clear must not retain authenticated-ready status"
+    );
+    assert!(host
+        .create_surface(
+            RUNTIME_A,
+            primary_create_request("surface_bbbbbbbbbbbbbbbb")
+        )
+        .is_err());
+    adapter.state.lock().unwrap().fail_clear = false;
+    host.logout_profile(request()).unwrap();
+    assert!(!host.profile_cleanup_required.load(Ordering::SeqCst));
+    host.create_surface(
+        RUNTIME_A,
+        primary_create_request("surface_bbbbbbbbbbbbbbbb"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn failed_existing_surface_close_blocks_profile_cleanup_until_retry() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    host.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+        .unwrap();
+    adapter.state.lock().unwrap().fail_close = true;
+    let request = || ProfileLogoutRequest {
+        profile_id: PROFILE.to_owned(),
+    };
+    assert!(host.logout_profile(request()).is_err());
+    assert!(host.profile_cleanup_required.load(Ordering::SeqCst));
+    assert!(adapter.state.lock().unwrap().cleared.is_empty());
+    adapter.state.lock().unwrap().fail_close = false;
+    host.logout_profile(request()).unwrap();
+    assert!(adapter.state.lock().unwrap().labels.is_empty());
+}
+
+#[test]
+fn partially_created_profile_cleanup_surface_is_closed_and_can_retry() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    let request = || ProfileLogoutRequest {
+        profile_id: PROFILE.to_owned(),
+    };
+    adapter.state.lock().unwrap().fail_create_after_insert = true;
+    assert!(host.logout_profile(request()).is_err());
+    assert!(host.profile_cleanup_required.load(Ordering::SeqCst));
+    assert!(!host.profile_ready.load(Ordering::SeqCst));
+    assert!(
+        adapter.state.lock().unwrap().labels.is_empty(),
+        "partial native cleanup controller should be closed after factory error"
+    );
+    adapter.state.lock().unwrap().fail_create_after_insert = false;
+    host.logout_profile(request()).unwrap();
+    assert!(!host.profile_cleanup_required.load(Ordering::SeqCst));
+    assert!(adapter.state.lock().unwrap().labels.is_empty());
+}
+
+#[test]
+fn in_flight_native_url_snapshot_cannot_restore_path_after_logout() {
+    let adapter = FakeAdapter::supported();
+    let saved = Arc::new(Mutex::new(None::<String>));
+    let saved_copy = saved.clone();
+    let host = DesktopSurfaceHost::with_primary_url(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+        None,
+        Arc::new(move |url| {
+            *saved_copy.lock().unwrap() = url;
+            Ok(())
+        }),
+    )
+    .unwrap();
+    host.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+        .unwrap();
+    adapter.state.lock().unwrap().navigations.push((
+        surface_label(RUNTIME_A, SURFACE).unwrap(),
+        "https://chatgpt.com/c/private-session?token=private".to_owned(),
+    ));
+    let entered = Arc::new(Barrier::new(2));
+    let resume = Arc::new(Barrier::new(2));
+    adapter.gates.lock().unwrap().current_url = Some((entered.clone(), resume.clone()));
+    let snapshot_host = host.clone();
+    let snapshot = std::thread::spawn(move || snapshot_host.snapshot_primary_url());
+    entered.wait();
+    let logout_host = host.clone();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let logout = std::thread::spawn(move || {
+        let result = logout_host.logout_profile(ProfileLogoutRequest {
+            profile_id: PROFILE.to_owned(),
+        });
+        done_tx.send(result).unwrap();
+    });
+    let first = done_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(first.is_err(),
+        "a native URL snapshot in progress must make logout retryable instead of blocking the UI thread");
+    resume.wait();
+    snapshot.join().unwrap();
+    logout.join().unwrap();
+    adapter.gates.lock().unwrap().current_url = None;
+    host.logout_profile(ProfileLogoutRequest {
+        profile_id: PROFILE.to_owned(),
+    })
+    .unwrap();
+    assert!(
+        saved.lock().unwrap().is_none(),
+        "logout must clear the path even after an in-flight native URL snapshot"
+    );
+    assert!(host.primary_last_url.lock().unwrap().is_none());
+    assert!(adapter.state.lock().unwrap().labels.is_empty());
 }
 
 #[tokio::test]

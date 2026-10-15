@@ -1,15 +1,20 @@
 //! Connection observer with candidate/active publishing and runtime surface cleanup.
 use super::*;
 
+// Publishing a snapshot must be serialized with deactivation and successor
+// activation; a bare AtomicBool cannot fence an update already past its check.
+static OBSERVER_PUBLICATION: StdMutex<()> = StdMutex::new(());
+
 pub(super) struct PublishableConnectionObserver {
     local: ConnectionStateStore,
     global: ConnectionStateStore,
     published: AtomicBool,
     was_connected: AtomicBool,
     phase_started: StdMutex<(ConnectionPhase, Instant)>,
-    surface_host: Option<Arc<DesktopSurfaceHost>>,
-    runtime_id: Option<String>,
+    callback_lease: Option<Arc<crate::native::websurface::RuntimeCallbackLease>>,
     openai: Option<OpenaiReadModel>,
+    #[cfg(test)]
+    pub(super) before_publish: StdMutex<Option<(Arc<std::sync::Barrier>, Arc<std::sync::Barrier>)>>,
 }
 
 impl PublishableConnectionObserver {
@@ -21,16 +26,16 @@ impl PublishableConnectionObserver {
             published: AtomicBool::new(false),
             was_connected: AtomicBool::new(false),
             phase_started: StdMutex::new((ConnectionPhase::Disconnected, Instant::now())),
-            surface_host: None,
-            runtime_id: None,
+            callback_lease: None,
             openai: None,
+            #[cfg(test)]
+            before_publish: StdMutex::new(None),
         })
     }
 
     pub(super) fn for_runtime(
         global: ConnectionStateStore,
-        surface_host: Arc<DesktopSurfaceHost>,
-        runtime_id: String,
+        callback_lease: Arc<crate::native::websurface::RuntimeCallbackLease>,
         openai: OpenaiReadModel,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -39,9 +44,10 @@ impl PublishableConnectionObserver {
             published: AtomicBool::new(false),
             was_connected: AtomicBool::new(false),
             phase_started: StdMutex::new((ConnectionPhase::Disconnected, Instant::now())),
-            surface_host: Some(surface_host),
-            runtime_id: Some(runtime_id),
+            callback_lease: Some(callback_lease),
             openai: Some(openai),
+            #[cfg(test)]
+            before_publish: StdMutex::new(None),
         })
     }
 
@@ -57,11 +63,23 @@ impl PublishableConnectionObserver {
     }
 
     pub(super) fn activate(&self) {
+        let _publication = OBSERVER_PUBLICATION
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if let Some(lease) = &self.callback_lease {
+            lease.activate();
+        }
         self.published.store(true, Ordering::SeqCst);
         self.global.replace(self.local.snapshot());
     }
 
     pub(super) fn deactivate(&self) {
+        let _publication = OBSERVER_PUBLICATION
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if let Some(lease) = &self.callback_lease {
+            lease.deactivate();
+        }
         self.published.store(false, Ordering::SeqCst);
     }
 }
@@ -79,11 +97,26 @@ impl ConnectionObserver for PublishableConnectionObserver {
             if let Some(openai) = &self.openai {
                 openai.reset();
             }
-            if let (Some(host), Some(runtime_id)) = (&self.surface_host, &self.runtime_id) {
-                host.release_runtime(runtime_id);
-            }
+            // A transport reconnect does not establish runtime incarnation
+            // loss. The target manager retires native surfaces only after
+            // validating and publishing a replacement runtime incarnation.
         }
         self.local.replace(snapshot.clone());
+        #[cfg(test)]
+        {
+            if let Some((arrived, resume)) = self
+                .before_publish
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .clone()
+            {
+                arrived.wait();
+                resume.wait();
+            }
+        }
+        let _publication = OBSERVER_PUBLICATION
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         if self.published.load(Ordering::SeqCst) {
             self.global.replace(snapshot);
         }

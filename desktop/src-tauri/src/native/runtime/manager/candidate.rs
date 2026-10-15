@@ -38,10 +38,12 @@ impl RuntimeTargetManager {
 
         let openai = OpenaiReadModel::default();
         let operator = OperatorReadModel::default();
+        let (surface_callbacks, callback_lease) = self
+            .surface_host
+            .staged_callback_handler(inspected.runtime_id.clone())?;
         let candidate_observer = PublishableConnectionObserver::for_runtime(
             self.connection_state.clone(),
-            self.surface_host.clone(),
-            inspected.runtime_id.clone(),
+            callback_lease,
             openai.clone(),
         );
         let surface_host = self.surface_host.clone();
@@ -53,9 +55,7 @@ impl RuntimeTargetManager {
             inspected.target_id.clone(),
             host,
         ));
-        let callbacks = self
-            .surface_host
-            .callback_handler(inspected.runtime_id.clone())?;
+        let callbacks = surface_callbacks;
         let callbacks: Arc<dyn crate::protocol::CallbackHandler> =
             if let Some(app) = &self.notification_app {
                 Arc::new(NotificationCallbacks::new(
@@ -167,12 +167,40 @@ impl RuntimeTargetManager {
             task,
         };
 
-        let old = {
+        let (old, surface_rebind_required) = {
             let mut active = self.active.lock().await;
             let old = active.take();
             if let Some(old) = &old {
                 old.observer.deactivate();
             }
+            let surface_rebind_required = match reconcile_native_cutover(
+                &self.surface_host,
+                old.as_ref().map(|old| &old.target),
+                &candidate.target,
+            ) {
+                Ok(changed) => changed,
+                Err(error) => {
+                    // A native controller that failed to close cannot be
+                    // adopted by another run. Both sessions lose authority
+                    // until a fresh attach retries the quarantined cleanup.
+                    drop(active);
+                    self.connection_state.replace(ConnectionSnapshot::default());
+                    *self.workspace_selection.write().await = None;
+                    self.switch_generation.fetch_add(1, Ordering::SeqCst);
+                    drop(_cutover_guard);
+                    if let Some(old) = old {
+                        old.openai_task.abort();
+                        old.operator_task.abort();
+                        old.client.close().await;
+                        old.task.abort();
+                    }
+                    candidate.openai_task.abort();
+                    candidate.operator_task.abort();
+                    candidate.client.close().await;
+                    candidate.task.abort();
+                    return Err(error);
+                }
+            };
             candidate.observer.activate();
             *active = Some(ActiveRuntime {
                 openai: candidate.openai.clone(),
@@ -184,14 +212,18 @@ impl RuntimeTargetManager {
                 observer: candidate.observer.clone(),
                 task: candidate.task,
             });
-            old
+            (old, surface_rebind_required)
         };
-        *self.workspace_selection.write().await = None;
+        let preserve_workspace = old.is_some() && !surface_rebind_required;
+        if !preserve_workspace {
+            *self.workspace_selection.write().await = None;
+        }
         let generation = self.switch_generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let surface_rebind_required = old.is_some();
         drop(_cutover_guard);
         if let Some(old) = old {
-            self.surface_host.release_runtime(&old.target.runtime_id);
+            // The old observer is deactivated and browser release was
+            // decided under the switch lock. Closing the previous client
+            // must not retire surfaces now owned by a newer cutover.
             old.openai_task.abort();
             old.operator_task.abort();
             old.client.close().await;
@@ -213,11 +245,39 @@ impl RuntimeTargetManager {
         Ok(RuntimeSwitchResult {
             target,
             connection,
-            workspace_selection_cleared: true,
+            workspace_selection_cleared: !preserve_workspace,
             surface_rebind_required,
             switch_generation: generation,
         })
     }
+}
+
+// Call only after revoking the previous client callback lease and while the
+// target manager owns the cutover lock. Closing a replaced client afterwards
+// must not release its successor's WebView generation.
+pub(super) fn reconcile_native_cutover(
+    host: &DesktopSurfaceHost,
+    previous: Option<&RuntimeTarget>,
+    destination: &RuntimeTarget,
+) -> Result<bool, String> {
+    let changed_incarnation =
+        previous.is_some_and(|old| !same_runtime_incarnation(old, destination));
+    if let Some(old) = previous.filter(|_| changed_incarnation) {
+        let released = if old.runtime_id == destination.runtime_id {
+            host.replace_runtime_incarnation(&old.runtime_id)
+        } else {
+            host.release_runtime(&old.runtime_id)
+        };
+        if !released {
+            return Err(
+                "Desktop native controller shutdown is incomplete; retry after cleanup".to_owned(),
+            );
+        }
+    }
+    if !host.activate_runtime(&destination.runtime_id) {
+        return Err("Desktop runtime still has an unreleased native controller".to_owned());
+    }
+    Ok(changed_incarnation)
 }
 
 pub(super) async fn wait_for_candidate(
