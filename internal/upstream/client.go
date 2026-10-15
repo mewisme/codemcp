@@ -96,8 +96,28 @@ type Client interface {
 type NativeClient struct {
 	mu          sync.Mutex
 	connections map[string]*rpcConnection
+	pending     map[string]*connectAttempt
+	configured  map[string]Server
+	removed     map[string]bool
 	oauth       *mcpoauth.Store
 	trace       tracepkg.Observer
+}
+
+var ErrConnectSuperseded = errors.New("upstream connection was superseded by a newer configuration or request")
+
+type connectAttempt struct {
+	server Server
+	done   chan struct{}
+	cancel context.CancelFunc
+	err    error
+	once   sync.Once
+}
+
+func (attempt *connectAttempt) finish(err error) {
+	attempt.once.Do(func() {
+		attempt.err = err
+		close(attempt.done)
+	})
 }
 
 type rpcConnection struct {
@@ -135,13 +155,23 @@ type rpcError struct {
 }
 
 type stdioTransport struct {
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	stdout  *bufio.Reader
-	stderr  bytes.Buffer
-	mu      sync.Mutex
-	server  string
-	started time.Time
+	cmd           *exec.Cmd
+	stdin         io.WriteCloser
+	stdout        *bufio.Reader
+	stdoutPipe    io.ReadCloser
+	stderr        boundedStderr
+	requestPermit chan struct{}
+	responses     chan stdioResponse
+	activeID      atomic.Int64
+	processDone   chan struct{}
+	processErr    error
+	processMu     sync.Mutex
+	closeOnce     sync.Once
+	closeDone     chan struct{}
+	closeResult   stdioCloseResult
+	closed        atomic.Bool
+	server        string
+	started       time.Time
 }
 
 type httpTransport struct {
@@ -158,7 +188,13 @@ func NewNativeClientWithOAuthStore(store *mcpoauth.Store) *NativeClient {
 	if store == nil {
 		store = mcpoauth.NewStore(mcpoauth.Path())
 	}
-	return &NativeClient{connections: map[string]*rpcConnection{}, oauth: store}
+	return &NativeClient{
+		connections: map[string]*rpcConnection{},
+		pending:     map[string]*connectAttempt{},
+		configured:  map[string]Server{},
+		removed:     map[string]bool{},
+		oauth:       store,
+	}
 }
 
 func (c *NativeClient) SetTraceObserver(observer tracepkg.Observer) {
@@ -188,55 +224,142 @@ func (c *NativeClient) Connect(ctx context.Context, server Server) error {
 		span.FailMessage("Native upstream connection failed", err)
 		return err
 	}
+	server = cloneConnectionServer(server)
 	c.mu.Lock()
+	if !c.configAllowedLocked(server) {
+		c.mu.Unlock()
+		span.FailMessage("Native upstream connection rejected after config changed", ErrConnectSuperseded)
+		return ErrConnectSuperseded
+	}
+	if pending := c.pending[server.ID]; pending != nil && reflect.DeepEqual(pending.server, server) {
+		c.mu.Unlock()
+		select {
+		case <-pending.done:
+			return pending.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	existing := c.connections[server.ID]
-	if existing != nil && reflect.DeepEqual(existing.server, server) {
+	if existing != nil && reflect.DeepEqual(existing.server, server) &&
+		c.pending[server.ID] == nil && existing.usable() {
 		c.mu.Unlock()
 		span.EndMessage("Native upstream connection reused", tracepkg.Bool("connection_reused", true), tracepkg.Int("pid", existing.pid))
 		return nil
 	}
+	if old := c.pending[server.ID]; old != nil {
+		old.cancel()
+		old.finish(ErrConnectSuperseded)
+	}
+	attemptCtx, cancel := context.WithCancel(ctx)
+	attempt := &connectAttempt{server: server, done: make(chan struct{}), cancel: cancel}
+	c.pending[server.ID] = attempt
 	if existing != nil {
 		delete(c.connections, server.ID)
 	}
 	c.mu.Unlock()
+	defer cancel()
 	if existing != nil {
 		replaceSpan := tracepkg.Start(ctx, "UPSTREAM", "upstream.native.replace", "Closing stale upstream connection", tracepkg.String("server", server.ID), tracepkg.Int("pid", existing.pid))
-		if err := existing.close(ctx); err != nil {
+		if err := existing.close(attemptCtx); err != nil {
 			replaceSpan.FailMessage("Stale upstream connection close failed", err)
 			span.FailMessage("Native upstream connection failed", err)
-			return err
+			return c.finishConnectAttempt(server.ID, attempt, nil, err)
 		}
 		replaceSpan.EndMessage("Stale upstream connection closed")
 	}
 
-	connection, err := c.createConnection(ctx, server)
+	connection, err := c.createConnection(attemptCtx, server)
 	if err != nil {
 		span.FailMessage("Native upstream connection failed", err)
+		return c.finishConnectAttempt(server.ID, attempt, nil, err)
+	}
+	if err := c.finishConnectAttempt(server.ID, attempt, connection, nil); err != nil {
+		span.FailMessage("Native upstream connection superseded", err)
 		return err
 	}
-	c.mu.Lock()
-	if current := c.connections[server.ID]; current != nil {
-		if reflect.DeepEqual(current.server, server) {
-			c.mu.Unlock()
-			_ = connection.close(context.Background())
-			span.EndMessage("Native upstream connection raced and reused existing connection", tracepkg.Bool("connection_reused", true), tracepkg.Int("pid", current.pid))
-			return nil
-		}
-		delete(c.connections, server.ID)
-		c.mu.Unlock()
-		_ = current.close(context.Background())
-		c.mu.Lock()
-	}
-	c.connections[server.ID] = connection
-	c.mu.Unlock()
 	span.EndMessage("Native upstream connected", tracepkg.Bool("connection_reused", false), tracepkg.String("transport", server.Transport), tracepkg.Int("pid", connection.pid), tracepkg.String("protocol", connection.era))
 	return nil
+}
+
+func (c *NativeClient) configAllowedLocked(server Server) bool {
+	if c.removed[server.ID] {
+		return false
+	}
+	if expected, bound := c.configured[server.ID]; bound {
+		return reflect.DeepEqual(expected, server)
+	}
+	return true // Standalone NativeClient users do not have a manager config.
+}
+
+// SetExpectedConfig fences already-running native connection creation after
+// an upstream manager has committed a new server configuration. The old
+// candidate may finish late but cannot publish its endpoint or credentials.
+func (c *NativeClient) SetExpectedConfig(id string, server *Server) {
+	c.mu.Lock()
+	if server == nil {
+		delete(c.configured, id)
+		c.removed[id] = true
+	} else {
+		normalized, err := NormalizeServer(*server)
+		if err == nil {
+			c.configured[id] = cloneConnectionServer(normalized)
+		} else {
+			c.configured[id] = cloneConnectionServer(*server)
+		}
+		delete(c.removed, id)
+	}
+	if pending := c.pending[id]; pending != nil &&
+		!c.configAllowedLocked(pending.server) {
+		delete(c.pending, id)
+		pending.cancel()
+		pending.finish(ErrConnectSuperseded)
+	}
+	c.mu.Unlock()
+}
+
+func cloneConnectionServer(server Server) Server {
+	server.Args = append([]string(nil), server.Args...)
+	server.Env = CloneStringMap(server.Env)
+	server.Headers = CloneStringMap(server.Headers)
+	server.Tools = append([]string(nil), server.Tools...)
+	server.DisabledTools = append([]string(nil), server.DisabledTools...)
+	return server
+}
+
+func (c *NativeClient) finishConnectAttempt(id string, attempt *connectAttempt, connection *rpcConnection, result error) error {
+	c.mu.Lock()
+	stale := c.pending[id] != attempt || !c.configAllowedLocked(attempt.server)
+	if !stale {
+		delete(c.pending, id)
+		if result == nil {
+			c.connections[id] = connection
+		}
+		attempt.finish(result)
+	} else {
+		attempt.finish(ErrConnectSuperseded)
+	}
+	c.mu.Unlock()
+	if stale {
+		if connection != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = connection.close(cleanupCtx)
+			cancel()
+		}
+		return ErrConnectSuperseded
+	}
+	return result
 }
 
 func (c *NativeClient) Close(ctx context.Context, id string) error {
 	ctx = c.traceContext(ctx)
 	span := tracepkg.Start(ctx, "UPSTREAM", "upstream.native.close", "Closing native upstream connection", tracepkg.String("server", id))
 	c.mu.Lock()
+	if pending := c.pending[id]; pending != nil {
+		delete(c.pending, id)
+		pending.cancel()
+		pending.finish(ErrConnectSuperseded)
+	}
 	connection := c.connections[id]
 	delete(c.connections, id)
 	c.mu.Unlock()
@@ -251,6 +374,24 @@ func (c *NativeClient) Close(ctx context.Context, id string) error {
 	}
 	span.EndMessage("Native upstream connection closed", tracepkg.Bool("connected", true), tracepkg.Int("pid", connection.pid))
 	return nil
+}
+
+func (c *rpcConnection) usable() bool {
+	if c == nil {
+		return false
+	}
+	if c.stdio == nil {
+		return true
+	}
+	if c.stdio.closed.Load() {
+		return false
+	}
+	select {
+	case <-c.stdio.processDone:
+		return false
+	default:
+		return true
+	}
 }
 
 func (c *NativeClient) ClearOAuthCredential(id string) error {
@@ -554,10 +695,7 @@ func (c *rpcConnection) notify(ctx context.Context, method string, params map[st
 		return err
 	}
 	if c.stdio != nil {
-		c.stdio.mu.Lock()
-		defer c.stdio.mu.Unlock()
-		_, err = c.stdio.stdin.Write(append(data, '\n'))
-		return err
+		return c.stdio.notify(ctx, data)
 	}
 	return c.http.notify(ctx, data, c.era, method, c.session)
 }
@@ -607,101 +745,35 @@ func startStdio(ctx context.Context, server Server) (*stdioTransport, error) {
 		span.FailMessage("Upstream stdio process setup failed", err, tracepkg.Int("exit_code", -1))
 		return nil, err
 	}
-	value := &stdioTransport{cmd: cmd, stdin: stdin, stdout: bufio.NewReader(stdout), server: server.ID, started: time.Now()}
+	cmd.WaitDelay = 2 * time.Second
+	value := &stdioTransport{
+		cmd: cmd, stdin: stdin, stdout: bufio.NewReader(stdout), stdoutPipe: stdout,
+		requestPermit: make(chan struct{}, 1), responses: make(chan stdioResponse, 1),
+		processDone: make(chan struct{}), closeDone: make(chan struct{}),
+		server: server.ID, started: time.Now(),
+	}
+	value.requestPermit <- struct{}{}
 	cmd.Stderr = &value.stderr
 	if err := cmd.Start(); err != nil {
 		span.FailMessage("Upstream stdio process start failed", err, tracepkg.Int("exit_code", -1))
 		return nil, err
 	}
+	go value.reap()
+	go value.readResponses()
 	span.EndMessage("Upstream stdio process started", tracepkg.Int("pid", cmd.Process.Pid), tracepkg.String("executable", server.Command), tracepkg.Any("args", args), tracepkg.String("cwd", server.CWD), tracepkg.Int("env_count", len(envNames)))
 	return value, nil
 }
 
 func (t *stdioTransport) roundTrip(ctx context.Context, data []byte, id int64) (rpcResponse, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if _, err := t.stdin.Write(append(data, '\n')); err != nil {
-		return rpcResponse{}, t.withStderr(err)
-	}
-	type readValue struct {
-		response rpcResponse
-		err      error
-	}
-	done := make(chan readValue, 1)
-	go func() {
-		for {
-			line, err := t.stdout.ReadBytes('\n')
-			if err != nil {
-				done <- readValue{err: t.withStderr(err)}
-				return
-			}
-			line = bytes.TrimSpace(line)
-			if len(line) == 0 {
-				continue
-			}
-			var response rpcResponse
-			if json.Unmarshal(line, &response) != nil {
-				continue
-			}
-			if rawID(response.ID) != strconv.FormatInt(id, 10) {
-				continue
-			}
-			done <- readValue{response: response}
-			return
-		}
-	}()
-	select {
-	case <-ctx.Done():
-		_ = t.close(context.Background())
-		return rpcResponse{}, ctx.Err()
-	case result := <-done:
-		return result.response, result.err
-	}
+	return t.exchange(ctx, data, id)
 }
 
 func (t *stdioTransport) close(ctx context.Context) error {
-	pid := 0
-	if t.cmd != nil && t.cmd.Process != nil {
-		pid = t.cmd.Process.Pid
-	}
-	span := tracepkg.Start(ctx, "UPSTREAM", "upstream.stdio.close", "Closing upstream stdio process", tracepkg.String("server", t.server), tracepkg.Int("pid", pid), tracepkg.Int64("uptime_ms", time.Since(t.started).Milliseconds()))
-	_ = t.stdin.Close()
-	if t.cmd == nil || t.cmd.Process == nil || t.cmd.ProcessState != nil {
-		exitCode := 0
-		if t.cmd != nil && t.cmd.ProcessState != nil {
-			exitCode = t.cmd.ProcessState.ExitCode()
-		}
-		span.EndMessage("Upstream stdio process already stopped", tracepkg.Int("exit_code", exitCode), tracepkg.Bool("forced", false))
-		return nil
-	}
-	_ = t.cmd.Process.Signal(os.Interrupt)
-	done := make(chan error, 1)
-	go func() { done <- t.cmd.Wait() }()
-	select {
-	case <-ctx.Done():
-		_ = t.cmd.Process.Kill()
-		span.FailMessage("Upstream stdio process close timed out", ctx.Err(), tracepkg.Int("exit_code", -1), tracepkg.Bool("forced", true))
-		return ctx.Err()
-	case <-time.After(500 * time.Millisecond):
-		err := t.cmd.Process.Kill()
-		if err != nil {
-			span.FailMessage("Upstream stdio process kill failed", err, tracepkg.Int("exit_code", -1), tracepkg.Bool("forced", true))
-			return err
-		}
-		span.EndMessage("Upstream stdio process killed", tracepkg.Int("exit_code", -1), tracepkg.Bool("forced", true))
-		return nil
-	case err := <-done:
-		if err != nil {
-			span.FailMessage("Upstream stdio process exited with error", err, tracepkg.Int("exit_code", t.cmd.ProcessState.ExitCode()), tracepkg.Bool("forced", false))
-			return err
-		}
-		span.EndMessage("Upstream stdio process stopped", tracepkg.Int("exit_code", t.cmd.ProcessState.ExitCode()), tracepkg.Bool("forced", false))
-		return nil
-	}
+	return t.closeManaged(ctx)
 }
 
 func (t *stdioTransport) withStderr(err error) error {
-	text := strings.TrimSpace(t.stderr.String())
+	text := strings.TrimSpace(t.stderr.snapshot())
 	if text == "" {
 		return err
 	}

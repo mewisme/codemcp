@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -200,8 +201,12 @@ func TestManagerReturnsOAuthCleanupFailureAfterPersistedMutation(t *testing.T) {
 	}
 	server.Auth.Type = "none"
 	err := manager.Add(server)
-	if err == nil || err.Error() != "cleanup failed" {
+	if !errors.Is(err, ErrConfigCommitted) || !strings.Contains(err.Error(), "cleanup failed") {
 		t.Fatalf("error = %v", err)
+	}
+	var committed *CommittedConfigError
+	if !errors.As(err, &committed) || committed.Operation != "updated" || committed.ServerID != "alpha" {
+		t.Fatalf("cleanup error did not describe committed operation: %#v", err)
 	}
 	stored, ok := manager.Get("alpha")
 	if !ok || stored.Auth.Type != "none" {

@@ -51,6 +51,7 @@ type toolSubscription struct {
 
 type Manager struct {
 	mu            sync.RWMutex
+	mutationGates [64]sync.Mutex
 	store         *Store
 	client        Client
 	trace         tracepkg.Observer
@@ -59,6 +60,45 @@ type Manager struct {
 	errors        map[string]string
 	subscriptions map[string]*toolSubscription
 	toolsChanged  func(context.Context, string) error
+}
+
+// ErrConfigCommitted distinguishes post-commit cleanup errors from a failed
+// configuration write. Callers must not assume that a returned cleanup error
+// means the previous endpoint or authentication binding is still configured.
+var ErrConfigCommitted = errors.New("upstream configuration committed with incomplete cleanup")
+
+type CommittedConfigError struct {
+	Operation string
+	ServerID  string
+	Cause     error
+}
+
+func (e *CommittedConfigError) Error() string {
+	return fmt.Sprintf("upstream %s %s: %s: %v", e.ServerID, e.Operation, ErrConfigCommitted, e.Cause)
+}
+func (e *CommittedConfigError) Unwrap() error        { return e.Cause }
+func (e *CommittedConfigError) Is(target error) bool { return target == ErrConfigCommitted }
+
+// Striped lifecycle gates serialize committed config transitions and their
+// credential cleanup for the same server ID without serializing unrelated
+// upstreams or holding the manager map mutex through backend operations.
+func (m *Manager) mutationGate(id string) *sync.Mutex {
+	hash := uint32(2166136261)
+	for i := 0; i < len(id); i++ {
+		hash ^= uint32(id[i])
+		hash *= 16777619
+	}
+	return &m.mutationGates[hash%uint32(len(m.mutationGates))]
+}
+
+type configBindingClient interface {
+	SetExpectedConfig(id string, server *Server)
+}
+
+func (m *Manager) bindCommittedServer(id string, server *Server) {
+	if client, ok := m.client.(configBindingClient); ok {
+		client.SetExpectedConfig(id, server)
+	}
 }
 
 func NewManager(store *Store) *Manager {
@@ -107,10 +147,19 @@ func (m *Manager) Load() error {
 			normalizeSpan.FailMessage("Upstream server normalization failed", err, tracepkg.String("server", server.ID))
 			return err
 		}
-		next[normalized.ID] = normalized
+		next[normalized.ID] = cloneConnectionServer(normalized)
 	}
 	normalizeSpan.EndMessage("Upstream servers normalized", tracepkg.Int("count", len(next)))
 	m.mu.Lock()
+	for id := range m.servers {
+		if _, ok := next[id]; !ok {
+			m.bindCommittedServer(id, nil)
+		}
+	}
+	for id, server := range next {
+		value := server
+		m.bindCommittedServer(id, &value)
+	}
 	m.servers = next
 	m.cache = map[string]toolCache{}
 	m.errors = map[string]string{}
@@ -140,10 +189,19 @@ func (m *Manager) RestoreRuntimeSnapshot(ctx context.Context, servers []Server) 
 		if _, exists := next[normalized.ID]; exists {
 			return fmt.Errorf("duplicate upstream server ID: %s", normalized.ID)
 		}
-		next[normalized.ID] = normalized
+		next[normalized.ID] = cloneConnectionServer(normalized)
 	}
 	shutdownErr := m.Shutdown(ctx)
 	m.mu.Lock()
+	for id := range m.servers {
+		if _, ok := next[id]; !ok {
+			m.bindCommittedServer(id, nil)
+		}
+	}
+	for id, server := range next {
+		value := server
+		m.bindCommittedServer(id, &value)
+	}
 	m.servers = next
 	m.cache = map[string]toolCache{}
 	m.errors = map[string]string{}
@@ -158,6 +216,10 @@ func (m *Manager) Add(server Server) error {
 		span.FailMessage("Upstream server save failed", err)
 		return err
 	}
+	normalized = cloneConnectionServer(normalized)
+	gate := m.mutationGate(normalized.ID)
+	gate.Lock()
+	defer gate.Unlock()
 	m.mu.Lock()
 	previous, existed := m.servers[normalized.ID]
 	changed := changedServerFields(previous, normalized, existed)
@@ -172,6 +234,7 @@ func (m *Manager) Add(server Server) error {
 		span.FailMessage("Upstream server save failed", err, tracepkg.Bool("existing", existed), tracepkg.Any("changed_fields", changed))
 		return err
 	}
+	m.bindCommittedServer(normalized.ID, &normalized)
 	delete(m.cache, normalized.ID)
 	delete(m.errors, normalized.ID)
 	m.mu.Unlock()
@@ -203,7 +266,7 @@ func (m *Manager) Add(server Server) error {
 	joined := errors.Join(closeErr, oauthErr)
 	if joined != nil {
 		span.FailMessage("Upstream server saved with cleanup failure", joined, tracepkg.Bool("existing", true), tracepkg.Any("changed_fields", changed), tracepkg.Bool("connection_closed", closeErr == nil), tracepkg.Bool("oauth_cleanup_performed", cleanupOAuth))
-		return joined
+		return &CommittedConfigError{Operation: "updated", ServerID: normalized.ID, Cause: joined}
 	}
 	span.EndMessage("Upstream server saved", append(upstreamServerTraceFields(normalized), tracepkg.Bool("existing", true), tracepkg.Any("changed_fields", changed), tracepkg.Bool("connection_closed", true), tracepkg.Bool("oauth_cleanup_performed", cleanupOAuth))...)
 	return nil
@@ -217,6 +280,7 @@ func (m *Manager) CreateBatch(servers []Server) error {
 		if err != nil {
 			return err
 		}
+		value = cloneConnectionServer(value)
 		if seen[value.ID] {
 			return fmt.Errorf("duplicate upstream server ID: %s", value.ID)
 		}
@@ -244,6 +308,8 @@ func (m *Manager) CreateBatch(servers []Server) error {
 		return err
 	}
 	for _, server := range normalized {
+		value := server
+		m.bindCommittedServer(server.ID, &value)
 		delete(m.cache, server.ID)
 		delete(m.errors, server.ID)
 	}
@@ -252,6 +318,9 @@ func (m *Manager) CreateBatch(servers []Server) error {
 }
 
 func (m *Manager) Remove(id string) error {
+	gate := m.mutationGate(id)
+	gate.Lock()
+	defer gate.Unlock()
 	span := tracepkg.StartObserver(m.trace, "UPSTREAM", "upstream.server.remove", "Removing Upstream server", tracepkg.String("server", id))
 	m.mu.Lock()
 	previous, existed := m.servers[id]
@@ -264,6 +333,7 @@ func (m *Manager) Remove(id string) error {
 		span.FailMessage("Upstream server removal failed", err, tracepkg.Bool("existing", existed))
 		return err
 	}
+	m.bindCommittedServer(id, nil)
 	delete(m.cache, id)
 	delete(m.errors, id)
 	m.mu.Unlock()
@@ -287,7 +357,7 @@ func (m *Manager) Remove(id string) error {
 	err := errors.Join(closeErr, oauthErr)
 	if err != nil {
 		span.FailMessage("Upstream server removal cleanup failed", err, tracepkg.Bool("existing", existed))
-		return err
+		return &CommittedConfigError{Operation: "removed", ServerID: id, Cause: err}
 	}
 	span.EndMessage("Upstream server removed", tracepkg.Bool("existing", existed), tracepkg.String("transport", previous.Transport), tracepkg.Bool("connection_closed", true), tracepkg.Bool("oauth_cleanup_performed", true))
 	return nil
@@ -297,10 +367,23 @@ func (m *Manager) Get(id string) (Server, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	value, ok := m.servers[id]
-	return value, ok
+	if !ok {
+		return Server{}, false
+	}
+	return cloneConnectionServer(value), true
+}
+
+func (m *Manager) serverStillConfigured(server Server) bool {
+	m.mu.RLock()
+	current, exists := m.servers[server.ID]
+	m.mu.RUnlock()
+	return exists && reflect.DeepEqual(current, server)
 }
 
 func (m *Manager) Disconnect(id string) error {
+	gate := m.mutationGate(id)
+	gate.Lock()
+	defer gate.Unlock()
 	server, _ := m.Get(id)
 	m.mu.Lock()
 	delete(m.cache, id)
@@ -319,7 +402,7 @@ func (m *Manager) List() []Server {
 func (m *Manager) listLocked() []Server {
 	out := make([]Server, 0, len(m.servers))
 	for _, server := range m.servers {
-		out = append(out, server)
+		out = append(out, cloneConnectionServer(server))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -338,6 +421,9 @@ func (m *Manager) Tools(ctx context.Context, id string, force bool) ([]Tool, err
 	cached, hasCache := m.cache[id]
 	m.mu.RUnlock()
 	if !force && hasCache && time.Now().Before(cached.expiresAt) {
+		if !m.serverStillConfigured(server) {
+			return nil, ErrConnectSuperseded
+		}
 		age := toolsCacheTTL - time.Until(cached.expiresAt)
 		subscriptionStarted := m.ensureToolsSubscription(server)
 		span.EndMessage("Upstream tools loaded from cache", tracepkg.Bool("cache_hit", true), tracepkg.Int64("cache_age_ms", max(0, age.Milliseconds())), tracepkg.Int64("cache_ttl_ms", toolsCacheTTL.Milliseconds()), tracepkg.Int("tool_count", len(cached.tools)), tracepkg.Bool("subscription_started", subscriptionStarted))
@@ -354,13 +440,19 @@ func (m *Manager) Tools(ctx context.Context, id string, force bool) ([]Tool, err
 			disconnectSpan.EndMessage("Upstream server disconnected for forced refresh")
 		}
 	}
+	if !m.serverStillConfigured(server) {
+		return nil, ErrConnectSuperseded
+	}
 	connectSpan := tracepkg.Start(ctx, "UPSTREAM", "upstream.connection.connect", "Connecting Upstream server", upstreamServerTraceFields(server)...)
 	if err := m.client.Connect(ctx, server); err != nil {
 		err = sanitizeRemoteError(server, err)
 		connectSpan.FailMessage("Upstream connection failed", err)
 		span.FailMessage("Upstream tool discovery failed", err, tracepkg.Bool("cache_hit", false))
-		m.recordError(id, err)
+		m.recordErrorForServer(server, err)
 		return nil, err
+	}
+	if !m.serverStillConfigured(server) {
+		return nil, ErrConnectSuperseded
 	}
 	connectSpan.EndMessage("Upstream server connected", tracepkg.Int("pid", m.client.PID(id)))
 	listSpan := tracepkg.Start(ctx, "UPSTREAM", "upstream.tools.list", "Requesting Upstream tool list", tracepkg.String("server", id))
@@ -369,12 +461,16 @@ func (m *Manager) Tools(ctx context.Context, id string, force bool) ([]Tool, err
 		err = sanitizeRemoteError(server, err)
 		listSpan.FailMessage("Upstream tool list failed", err)
 		span.FailMessage("Upstream tool discovery failed", err, tracepkg.Bool("cache_hit", false))
-		m.recordError(id, err)
+		m.recordErrorForServer(server, err)
 		return nil, err
 	}
 	listSpan.EndMessage("Upstream tool list received", tracepkg.Int("tool_count", len(tools)))
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 	m.mu.Lock()
+	if current, exists := m.servers[id]; !exists || !reflect.DeepEqual(current, server) {
+		m.mu.Unlock()
+		return nil, ErrConnectSuperseded
+	}
 	m.cache[id] = toolCache{tools: append([]Tool(nil), tools...), expiresAt: time.Now().Add(toolsCacheTTL)}
 	delete(m.errors, id)
 	m.mu.Unlock()
@@ -396,10 +492,16 @@ func (m *Manager) CallWithInput(ctx context.Context, id, tool string, args map[s
 	if err != nil {
 		return CallResult{}, err
 	}
+	if !m.serverStillConfigured(server) {
+		return CallResult{}, ErrConnectSuperseded
+	}
 	if err := m.client.Connect(ctx, server); err != nil {
 		err = sanitizeRemoteError(server, err)
-		m.recordError(id, err)
+		m.recordErrorForServer(server, err)
 		return CallResult{}, err
+	}
+	if !m.serverStillConfigured(server) {
+		return CallResult{}, ErrConnectSuperseded
 	}
 	var result CallResult
 	err = nil
@@ -413,11 +515,13 @@ func (m *Manager) CallWithInput(ctx context.Context, id, tool string, args map[s
 	}
 	if err != nil {
 		err = sanitizeRemoteError(server, err)
-		m.recordError(id, err)
+		m.recordErrorForServer(server, err)
 		return CallResult{}, err
 	}
 	m.mu.Lock()
-	delete(m.errors, id)
+	if current, exists := m.servers[id]; exists && reflect.DeepEqual(current, server) {
+		delete(m.errors, id)
+	}
 	m.mu.Unlock()
 	return result, nil
 }
@@ -736,6 +840,14 @@ func (m *Manager) recordError(id string, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.errors[id] = err.Error()
+}
+
+func (m *Manager) recordErrorForServer(server Server, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if current, ok := m.servers[server.ID]; ok && reflect.DeepEqual(current, server) {
+		m.errors[server.ID] = err.Error()
+	}
 }
 
 func (m *Manager) persistLocked() error {
