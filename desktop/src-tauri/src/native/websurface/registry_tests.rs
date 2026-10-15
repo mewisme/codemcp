@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    sync::Mutex,
+    sync::{Barrier, Mutex},
 };
 
 use super::*;
@@ -479,11 +479,21 @@ struct FakeAdapterState {
     evaluated_scripts: Vec<String>,
     input_events: Vec<(String, String, Value)>,
     fail_parking_confirmation: bool,
+    fail_close: bool,
+    fail_create_after_insert: bool,
+}
+
+#[derive(Default, Clone)]
+struct AdapterGates {
+    create: Option<(Arc<Barrier>, Arc<Barrier>)>,
+    navigate: Option<(Arc<Barrier>, Arc<Barrier>)>,
+    evaluate: Option<(Arc<Barrier>, Arc<Barrier>)>,
 }
 
 struct FakeAdapter {
     supported: bool,
     state: Mutex<FakeAdapterState>,
+    gates: Mutex<AdapterGates>,
 }
 
 impl FakeAdapter {
@@ -494,6 +504,7 @@ impl FakeAdapter {
                 evaluation_result: r#"{"ok":true}"#.to_owned(),
                 ..FakeAdapterState::default()
             }),
+            gates: Mutex::new(AdapterGates::default()),
         })
     }
 
@@ -501,6 +512,7 @@ impl FakeAdapter {
         Arc::new(Self {
             supported: false,
             state: Mutex::new(FakeAdapterState::default()),
+            gates: Mutex::new(AdapterGates::default()),
         })
     }
 }
@@ -520,14 +532,24 @@ impl NativeWebSurfaceAdapter for FakeAdapter {
     }
 
     fn create(&self, label: &str, primary: bool) -> SurfaceResult<()> {
+        if let Some((entered, resume)) = self.gates.lock().unwrap().create.clone() {
+            entered.wait();
+            resume.wait();
+        }
         let mut state = self.state.lock().unwrap();
         state.labels.insert(label.to_owned());
         state.created_surfaces.push((label.to_owned(), primary));
+        if state.fail_create_after_insert {
+            return Err(io::Error::other("injected failure after native allocation").into());
+        }
         Ok(())
     }
 
     fn close(&self, label: &str) -> SurfaceResult<()> {
         let mut state = self.state.lock().unwrap();
+        if state.fail_close {
+            return Err(io::Error::other("injected native close failure").into());
+        }
         state.labels.remove(label);
         state.closed.push(label.to_owned());
         Ok(())
@@ -562,6 +584,10 @@ impl NativeWebSurfaceAdapter for FakeAdapter {
     }
 
     fn navigate(&self, label: &str, url: Url) -> SurfaceResult<()> {
+        if let Some((entered, resume)) = self.gates.lock().unwrap().navigate.clone() {
+            entered.wait();
+            resume.wait();
+        }
         self.state
             .lock()
             .unwrap()
@@ -583,6 +609,10 @@ impl NativeWebSurfaceAdapter for FakeAdapter {
     }
 
     fn evaluate(&self, _label: &str, script: &str) -> SurfaceResult<String> {
+        if let Some((entered, resume)) = self.gates.lock().unwrap().evaluate.clone() {
+            entered.wait();
+            resume.wait();
+        }
         let mut state = self.state.lock().unwrap();
         state.appearance_events.push("evaluate");
         state.evaluated_scripts.push(script.to_owned());
@@ -626,6 +656,344 @@ impl NativeWebSurfaceAdapter for FakeAdapter {
             .push((label.to_owned(), enabled, theme.to_owned()));
         Ok(())
     }
+}
+
+fn primary_create_request(surface_id: &str) -> SurfaceCreateRequest {
+    SurfaceCreateRequest {
+        surface_id: surface_id.to_owned(),
+        owner: "launcher_primary".to_owned(),
+        agent_id: String::new(),
+        workspace_id: String::new(),
+    }
+}
+
+fn await_surface_phase(
+    host: &DesktopSurfaceHost,
+    runtime_id: &str,
+    surface_id: &str,
+    expected: SurfacePhase,
+) {
+    let key = SurfaceKey {
+        runtime_id: runtime_id.to_owned(),
+        surface_id: surface_id.to_owned(),
+    };
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        if host
+            .surfaces
+            .lock()
+            .unwrap()
+            .get(&key)
+            .is_some_and(|record| record.phase == expected)
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "surface did not reach {expected:?}"
+        );
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn in_flight_native_create_cannot_outlive_runtime_release() {
+    let adapter = FakeAdapter::supported();
+    let entered = Arc::new(Barrier::new(2));
+    let resume = Arc::new(Barrier::new(2));
+    adapter.gates.lock().unwrap().create = Some((entered.clone(), resume.clone()));
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    let creating = host.clone();
+    let create = std::thread::spawn(move || {
+        creating.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+    });
+    entered.wait();
+    await_surface_phase(&host, RUNTIME_A, SURFACE, SurfacePhase::Creating);
+    assert!(
+        host.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+            .is_err(),
+        "duplicate creation must not acknowledge a missing native controller"
+    );
+    let releasing = host.clone();
+    let release = std::thread::spawn(move || releasing.release_runtime(RUNTIME_A));
+    await_surface_phase(&host, RUNTIME_A, SURFACE, SurfacePhase::Closing);
+
+    assert!(host
+        .navigate_surface(
+            RUNTIME_A,
+            SurfaceNavigateRequest {
+                surface_id: SURFACE.to_owned(),
+                url: PRIMARY_HOME_URL.to_owned()
+            }
+        )
+        .is_err());
+    assert!(host
+        .create_surface(
+            RUNTIME_A,
+            primary_create_request("surface_bbbbbbbbbbbbbbbb")
+        )
+        .is_err());
+    resume.wait();
+    let result = create.join().unwrap();
+    assert!(
+        result.is_err(),
+        "create acknowledged a surface retired during allocation"
+    );
+    release.join().unwrap();
+    assert!(host.owned_surface_ids(RUNTIME_A).is_empty());
+    let state = adapter.state.lock().unwrap();
+    assert!(
+        state.labels.is_empty(),
+        "late native WebView leaked after release"
+    );
+    assert_eq!(state.created_surfaces.len(), 1);
+    assert_eq!(state.closed.len(), 1);
+}
+
+#[test]
+fn host_shutdown_cleans_delayed_create_and_rejects_later_callbacks() {
+    let adapter = FakeAdapter::supported();
+    let entered = Arc::new(Barrier::new(2));
+    let resume = Arc::new(Barrier::new(2));
+    adapter.gates.lock().unwrap().create = Some((entered.clone(), resume.clone()));
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    let creating = host.clone();
+    let create = std::thread::spawn(move || {
+        creating.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+    });
+    entered.wait();
+    let closing = host.clone();
+    let release = std::thread::spawn(move || closing.release_all());
+    await_surface_phase(&host, RUNTIME_A, SURFACE, SurfacePhase::Closing);
+    assert!(host
+        .create_surface(
+            RUNTIME_B,
+            primary_create_request("surface_bbbbbbbbbbbbbbbb")
+        )
+        .is_err());
+    resume.wait();
+    assert!(create.join().unwrap().is_err());
+    release.join().unwrap();
+    assert!(adapter.state.lock().unwrap().labels.is_empty());
+    assert!(host.owned_surface_ids(RUNTIME_A).is_empty());
+}
+
+#[test]
+fn logout_cleanup_does_not_permanently_close_the_desktop_host() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    host.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+        .unwrap();
+    host.release_for_logout();
+    assert!(adapter.state.lock().unwrap().labels.is_empty());
+    host.create_surface(
+        RUNTIME_A,
+        primary_create_request("surface_bbbbbbbbbbbbbbbb"),
+    )
+    .unwrap();
+    assert_eq!(adapter.state.lock().unwrap().labels.len(), 1);
+}
+
+#[test]
+fn blocked_navigation_cannot_dispatch_evaluation_after_close_or_recreation() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    host.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+        .unwrap();
+    let entered = Arc::new(Barrier::new(2));
+    let resume = Arc::new(Barrier::new(2));
+    adapter.gates.lock().unwrap().navigate = Some((entered.clone(), resume.clone()));
+
+    let navigating = host.clone();
+    let nav = std::thread::spawn(move || {
+        navigating.navigate_surface(
+            RUNTIME_A,
+            SurfaceNavigateRequest {
+                surface_id: SURFACE.to_owned(),
+                url: "https://chatgpt.com/c/before-close".to_owned(),
+            },
+        )
+    });
+    entered.wait();
+    let closing = host.clone();
+    let close = std::thread::spawn(move || {
+        closing.close_surface(
+            RUNTIME_A,
+            SurfaceCloseRequest {
+                surface_id: SURFACE.to_owned(),
+            },
+        )
+    });
+    await_surface_phase(&host, RUNTIME_A, SURFACE, SurfacePhase::Closing);
+    assert!(host
+        .evaluate_surface(
+            RUNTIME_A,
+            SurfaceEvaluateRequest {
+                surface_id: SURFACE.to_owned(),
+                expression: "({late:true})".to_owned()
+            }
+        )
+        .is_err());
+    assert!(host
+        .create_surface(RUNTIME_A, primary_create_request(SURFACE))
+        .is_err());
+    resume.wait();
+    assert!(
+        nav.join().unwrap().is_err(),
+        "navigation acknowledged a closing surface"
+    );
+    close.join().unwrap().unwrap();
+    assert!(
+        host.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+            .is_err(),
+        "closed ID was recycled without a wire-level generation token"
+    );
+    let newer = "surface_bbbbbbbbbbbbbbbb";
+    host.create_surface(RUNTIME_A, primary_create_request(newer))
+        .unwrap();
+    assert!(host
+        .evaluate_surface(
+            RUNTIME_A,
+            SurfaceEvaluateRequest {
+                surface_id: SURFACE.to_owned(),
+                expression: "({stale:true})".to_owned()
+            }
+        )
+        .is_err());
+    let state = adapter.state.lock().unwrap();
+    assert!(
+        state.evaluated_scripts.is_empty(),
+        "stale evaluate reached a native controller"
+    );
+    assert_eq!(state.navigations.len(), 1);
+    assert!(state
+        .labels
+        .contains(&surface_label(RUNTIME_A, newer).unwrap()));
+    assert!(!state
+        .labels
+        .contains(&surface_label(RUNTIME_A, SURFACE).unwrap()));
+}
+
+#[test]
+fn evaluation_in_flight_is_fenced_by_runtime_shutdown() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    host.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+        .unwrap();
+    let entered = Arc::new(Barrier::new(2));
+    let resume = Arc::new(Barrier::new(2));
+    adapter.gates.lock().unwrap().evaluate = Some((entered.clone(), resume.clone()));
+    let evaluating = host.clone();
+    let eval = std::thread::spawn(move || {
+        evaluating.evaluate_surface(
+            RUNTIME_A,
+            SurfaceEvaluateRequest {
+                surface_id: SURFACE.to_owned(),
+                expression: "({before_release:true})".to_owned(),
+            },
+        )
+    });
+    entered.wait();
+    let releasing = host.clone();
+    let release = std::thread::spawn(move || releasing.release_runtime(RUNTIME_A));
+    await_surface_phase(&host, RUNTIME_A, SURFACE, SurfacePhase::Closing);
+    resume.wait();
+    assert!(
+        eval.join().unwrap().is_err(),
+        "evaluation acknowledged a retired runtime"
+    );
+    release.join().unwrap();
+    assert!(adapter.state.lock().unwrap().labels.is_empty());
+}
+
+#[test]
+fn native_close_failure_preserves_retryable_closing_record() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    host.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+        .unwrap();
+    adapter.state.lock().unwrap().fail_close = true;
+    let request = || SurfaceCloseRequest {
+        surface_id: SURFACE.to_owned(),
+    };
+    assert!(host.close_surface(RUNTIME_A, request()).is_err());
+    await_surface_phase(&host, RUNTIME_A, SURFACE, SurfacePhase::Closing);
+    assert!(host
+        .navigate_surface(
+            RUNTIME_A,
+            SurfaceNavigateRequest {
+                surface_id: SURFACE.to_owned(),
+                url: PRIMARY_HOME_URL.to_owned()
+            }
+        )
+        .is_err());
+    adapter.state.lock().unwrap().fail_close = false;
+    host.close_surface(RUNTIME_A, request()).unwrap();
+    assert!(host.owned_surface_ids(RUNTIME_A).is_empty());
+    assert!(adapter.state.lock().unwrap().labels.is_empty());
+}
+
+#[test]
+fn partial_native_create_failure_cleans_controller_before_retry() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    adapter.state.lock().unwrap().fail_create_after_insert = true;
+    assert!(host
+        .create_surface(RUNTIME_A, primary_create_request(SURFACE))
+        .is_err());
+    assert!(host.owned_surface_ids(RUNTIME_A).is_empty());
+    assert!(adapter.state.lock().unwrap().labels.is_empty());
+    adapter.state.lock().unwrap().fail_create_after_insert = false;
+    host.create_surface(RUNTIME_A, primary_create_request(SURFACE))
+        .unwrap();
+    assert!(adapter
+        .state
+        .lock()
+        .unwrap()
+        .labels
+        .contains(&surface_label(RUNTIME_A, SURFACE).unwrap()));
 }
 
 #[tokio::test]

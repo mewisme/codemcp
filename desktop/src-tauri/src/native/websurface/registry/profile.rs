@@ -8,11 +8,14 @@ impl DesktopSurfaceHost {
         request: ProfileLoginPrepareRequest,
     ) -> Result<ProfileLoginPrepareResponse, ProtocolError> {
         self.validate_profile_id(&request.profile_id)?;
-        let label = self.surface_label(runtime_id, &request.surface_id)?;
-        self.adapter
-            .set_visible(&label, true)
-            .and_then(|_| self.adapter.focus(&label))
-            .map_err(|error| native_callback_error("prepare Desktop profile login", error, true))?;
+        self.with_ready_surface(runtime_id, &request.surface_id, |record| {
+            self.adapter
+                .set_visible(&record.label, true)
+                .and_then(|_| self.adapter.focus(&record.label))
+                .map_err(|error| {
+                    native_callback_error("prepare Desktop profile login", error, true)
+                })
+        })?;
         Ok(ProfileLoginPrepareResponse { prepared: true })
     }
 
@@ -40,7 +43,7 @@ impl DesktopSurfaceHost {
         request: ProfileLogoutRequest,
     ) -> Result<ProfileLogoutResponse, ProtocolError> {
         self.validate_profile_id(&request.profile_id)?;
-        self.release_all();
+        self.release_for_logout();
         let cleanup_label = profile_cleanup_label(&self.profile_id)?;
         self.adapter
             .create(&cleanup_label, false)

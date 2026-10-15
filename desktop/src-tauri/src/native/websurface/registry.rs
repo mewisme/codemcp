@@ -25,6 +25,16 @@ struct SurfaceRecord {
     label: String,
     primary: bool,
     navigated: bool,
+    generation: u64,
+    phase: SurfacePhase,
+    operation: Arc<Mutex<()>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfacePhase {
+    Creating,
+    Ready,
+    Closing,
 }
 
 pub struct DesktopSurfaceHost {
@@ -38,6 +48,10 @@ pub struct DesktopSurfaceHost {
     persist_primary_last_url: Arc<dyn Fn(Option<String>) -> Result<(), String> + Send + Sync>,
     max_surfaces: usize,
     surfaces: Mutex<HashMap<SurfaceKey, SurfaceRecord>>,
+    next_generation: std::sync::atomic::AtomicU64,
+    retired_runtimes: Mutex<HashSet<String>>,
+    retired_surface_ids: Mutex<HashSet<SurfaceKey>>,
+    closed: AtomicBool,
     screenshots: Mutex<HashMap<String, ScreenshotRecord>>,
     known_agents: Mutex<HashMap<String, VecDeque<String>>>,
     preferred_color_schemes: Mutex<HashMap<String, String>>,
@@ -60,9 +74,12 @@ impl DesktopSurfaceHost {
         runtime_id: &str,
         surface_id: &str,
     ) -> Result<Option<SurfaceGeometrySnapshot>, ProtocolError> {
-        let label = self.surface_label(runtime_id, surface_id)?;
-        self.adapter.snapshot_geometry(&label).map_err(|error| {
-            native_callback_error("inspect Desktop WebSurface geometry", error, true)
+        self.with_ready_surface(runtime_id, surface_id, |record| {
+            self.adapter
+                .snapshot_geometry(&record.label)
+                .map_err(|error| {
+                    native_callback_error("inspect Desktop WebSurface geometry", error, true)
+                })
         })
     }
 
@@ -114,6 +131,10 @@ impl DesktopSurfaceHost {
             persist_primary_last_url,
             max_surfaces: MAX_PRODUCTION_SURFACES,
             surfaces: Mutex::new(HashMap::new()),
+            next_generation: std::sync::atomic::AtomicU64::new(1),
+            retired_runtimes: Mutex::new(HashSet::new()),
+            retired_surface_ids: Mutex::new(HashSet::new()),
+            closed: AtomicBool::new(false),
             screenshots: Mutex::new(HashMap::new()),
             known_agents: Mutex::new(HashMap::new()),
             preferred_color_schemes: Mutex::new(HashMap::new()),
@@ -156,6 +177,25 @@ impl DesktopSurfaceHost {
     }
 
     pub fn release_runtime(&self, runtime_id: &str) {
+        // Retire the runtime under the registry lock so a delayed create
+        // callback cannot insert a new native controller after cleanup.
+        let keys = {
+            let Ok(mut surfaces) = self.surfaces.lock() else {
+                return;
+            };
+            let Ok(mut retired) = self.retired_runtimes.lock() else {
+                return;
+            };
+            retired.insert(runtime_id.to_owned());
+            surfaces
+                .iter_mut()
+                .filter(|(key, _)| key.runtime_id == runtime_id)
+                .map(|(key, record)| {
+                    record.phase = SurfacePhase::Closing;
+                    key.clone()
+                })
+                .collect::<Vec<_>>()
+        };
         if let Ok(mut schemes) = self.preferred_color_schemes.lock() {
             schemes.remove(runtime_id);
         }
@@ -165,25 +205,43 @@ impl DesktopSurfaceHost {
         if let Ok(mut agents) = self.known_agents.lock() {
             agents.remove(runtime_id);
         }
-        let records = {
-            let Ok(mut surfaces) = self.surfaces.lock() else {
-                return;
-            };
-            let keys = surfaces
-                .keys()
-                .filter(|key| key.runtime_id == runtime_id)
-                .cloned()
-                .collect::<Vec<_>>();
-            keys.into_iter()
-                .filter_map(|key| surfaces.remove(&key))
-                .collect::<Vec<_>>()
-        };
-        for record in records {
-            self.close_record(record);
+        for key in keys {
+            let _ = self.close_surface_key(&key);
+        }
+        // Runtime IDs are terminally retired, so their surface tombstones
+        // cannot be reused and can be dropped to bound old per-runtime state.
+        if let Ok(mut retired) = self.retired_surface_ids.lock() {
+            retired.retain(|key| key.runtime_id != runtime_id);
         }
     }
 
     pub fn release_all(&self) {
+        self.release_all_surfaces(true);
+    }
+
+    // Profile logout clears native surfaces without permanently shutting
+    // down this Desktop host; the user can launch a new login surface later.
+    // Serializing logout against new callbacks belongs to profile lifecycle.
+    fn release_for_logout(&self) {
+        self.release_all_surfaces(false);
+    }
+
+    fn release_all_surfaces(&self, permanent: bool) {
+        let keys = {
+            let Ok(mut surfaces) = self.surfaces.lock() else {
+                return;
+            };
+            if permanent {
+                self.closed.store(true, Ordering::SeqCst);
+            }
+            surfaces
+                .iter_mut()
+                .map(|(key, record)| {
+                    record.phase = SurfacePhase::Closing;
+                    key.clone()
+                })
+                .collect::<Vec<_>>()
+        };
         if let Ok(mut schemes) = self.preferred_color_schemes.lock() {
             schemes.clear();
         }
@@ -193,17 +251,8 @@ impl DesktopSurfaceHost {
         if let Ok(mut agents) = self.known_agents.lock() {
             agents.clear();
         }
-        let records = {
-            let Ok(mut surfaces) = self.surfaces.lock() else {
-                return;
-            };
-            surfaces
-                .drain()
-                .map(|(_, record)| record)
-                .collect::<Vec<_>>()
-        };
-        for record in records {
-            self.close_record(record);
+        for key in keys {
+            let _ = self.close_surface_key(&key);
         }
     }
 
@@ -222,13 +271,6 @@ impl DesktopSurfaceHost {
         for label in labels {
             self.capture_primary_url(&label);
         }
-    }
-
-    fn close_record(&self, record: SurfaceRecord) {
-        if record.primary {
-            self.capture_primary_url(&record.label);
-        }
-        let _ = self.adapter.close(&record.label);
     }
 
     fn capture_primary_url(&self, label: &str) {
@@ -287,9 +329,56 @@ impl DesktopSurfaceHost {
             surface_id: request.surface_id.clone(),
         };
         let label = surface_label(runtime_id, &request.surface_id)?;
-        {
+        let record = {
             let mut surfaces = self.lock_surfaces()?;
-            if surfaces.contains_key(&key) {
+            if self.closed.load(Ordering::SeqCst)
+                || self
+                    .retired_runtimes
+                    .lock()
+                    .map_err(|_| {
+                        callback_error(
+                            ErrorCode::Internal,
+                            "Desktop runtime lease lock is poisoned",
+                            false,
+                        )
+                    })?
+                    .contains(runtime_id)
+            {
+                return Err(callback_error(
+                    ErrorCode::Unavailable,
+                    "Desktop WebSurface runtime has already been released",
+                    false,
+                ));
+            }
+            // The wire protocol identifies only runtime_id and surface_id;
+            // it has no generation field. Never recycle a closed surface ID
+            // under the same runtime or late callbacks could hit a successor.
+            if self
+                .retired_surface_ids
+                .lock()
+                .map_err(|_| {
+                    callback_error(
+                        ErrorCode::Internal,
+                        "Desktop surface tombstone lock is poisoned",
+                        false,
+                    )
+                })?
+                .contains(&key)
+            {
+                return Err(callback_error(
+                    ErrorCode::Unavailable,
+                    "Desktop WebSurface identifier has already been closed",
+                    false,
+                ));
+            }
+            if let Some(existing) = surfaces.get(&key) {
+                if existing.phase != SurfacePhase::Ready {
+                    return Err(callback_error(
+                        ErrorCode::Unavailable,
+                        "Desktop WebSurface creation or closure is in progress",
+                        true,
+                    ));
+                }
                 if !self.adapter.is_attached(&label) {
                     return Err(callback_error(
                         ErrorCode::Unavailable,
@@ -310,21 +399,38 @@ impl DesktopSurfaceHost {
                     true,
                 ));
             }
-            surfaces.insert(
-                key.clone(),
-                SurfaceRecord {
-                    label: label.clone(),
-                    primary: request.owner == "launcher_primary",
-                    navigated: false,
-                },
-            );
-        }
-        if let Err(error) = self
-            .adapter
-            .create(&label, request.owner == "launcher_primary")
-        {
-            if let Ok(mut surfaces) = self.surfaces.lock() {
-                surfaces.remove(&key);
+            let record = SurfaceRecord {
+                label: label.clone(),
+                primary: request.owner == "launcher_primary",
+                navigated: false,
+                generation: self.next_generation.fetch_add(1, Ordering::SeqCst),
+                phase: SurfacePhase::Creating,
+                operation: Arc::new(Mutex::new(())),
+            };
+            surfaces.insert(key.clone(), record.clone());
+            record
+        };
+        let _operation = record.operation.lock().map_err(|_| {
+            callback_error(
+                ErrorCode::Internal,
+                "Desktop WebSurface operation lock is poisoned",
+                false,
+            )
+        })?;
+        self.require_surface_phase(&key, record.generation, SurfacePhase::Creating)?;
+        if let Err(error) = self.adapter.create(&label, record.primary) {
+            // A native factory may fail after allocating a partial controller.
+            // Keep a retryable Closing tombstone if cleanup also fails.
+            let cleanup = self.adapter.close(&label);
+            let mut surfaces = self.lock_surfaces()?;
+            if let Some(current) = surfaces.get_mut(&key) {
+                if current.generation == record.generation {
+                    if cleanup.is_ok() && current.phase == SurfacePhase::Creating {
+                        surfaces.remove(&key);
+                    } else {
+                        current.phase = SurfacePhase::Closing;
+                    }
+                }
             }
             return Err(native_callback_error(
                 "create Desktop WebSurface",
@@ -344,16 +450,40 @@ impl DesktopSurfaceHost {
             // may not have DevTools ready yet. The UI retries after it appears.
             let _ = self.adapter.set_preferred_color_scheme(&label, &theme);
         }
-        if request.owner == "managed_agent" {
-            if let Ok(mut known) = self.known_agents.lock() {
-                let agents = known.entry(runtime_id.to_owned()).or_default();
-                if !agents.contains(&request.agent_id) {
-                    agents.push_back(request.agent_id);
-                    if agents.len() > MAX_KNOWN_RUNTIME_AGENTS {
-                        agents.pop_front();
+        let ready = {
+            let mut surfaces = self.lock_surfaces()?;
+            if let Some(current) = surfaces.get_mut(&key) {
+                if current.generation == record.generation
+                    && current.phase == SurfacePhase::Creating
+                {
+                    if request.owner == "managed_agent" {
+                        if let Ok(mut known) = self.known_agents.lock() {
+                            let agents = known.entry(runtime_id.to_owned()).or_default();
+                            if !agents.contains(&request.agent_id) {
+                                agents.push_back(request.agent_id.clone());
+                                if agents.len() > MAX_KNOWN_RUNTIME_AGENTS {
+                                    agents.pop_front();
+                                }
+                            }
+                        }
                     }
+                    current.phase = SurfacePhase::Ready;
+                    true
+                } else {
+                    false
                 }
+            } else {
+                false
             }
+        };
+        if !ready {
+            // The closer has marked this generation Closing and will clean
+            // up after the operation lock is released.
+            return Err(callback_error(
+                ErrorCode::Unavailable,
+                "Desktop WebSurface was released while it was being created",
+                true,
+            ));
         }
         Ok(SurfaceCreateResponse { created: true })
     }
@@ -388,35 +518,30 @@ impl DesktopSurfaceHost {
             runtime_id: runtime_id.to_owned(),
             surface_id: request.surface_id.clone(),
         };
-        let (label, primary, navigated) = {
-            let surfaces = self.lock_surfaces()?;
-            let record = surfaces.get(&key).ok_or_else(|| {
-                callback_error(
-                    ErrorCode::NotFound,
-                    "Desktop WebSurface does not belong to the active runtime",
-                    false,
-                )
+        self.with_ready_surface(runtime_id, &request.surface_id, |record| {
+            let navigated = self
+                .lock_surfaces()?
+                .get(&key)
+                .is_some_and(|current| current.navigated);
+            let url = if record.primary && !navigated && url.as_str() == PRIMARY_HOME_URL {
+                self.primary_last_url
+                    .lock()
+                    .ok()
+                    .and_then(|saved| saved.as_ref().and_then(|url| Url::parse(url).ok()))
+                    .unwrap_or(url)
+            } else {
+                url
+            };
+            self.adapter.navigate(&record.label, url).map_err(|error| {
+                native_callback_error("navigate Desktop WebSurface", error, true)
             })?;
-            (record.label.clone(), record.primary, record.navigated)
-        };
-        let url = if primary && !navigated && url.as_str() == PRIMARY_HOME_URL {
-            self.primary_last_url
-                .lock()
-                .ok()
-                .and_then(|saved| saved.as_ref().and_then(|url| Url::parse(url).ok()))
-                .unwrap_or(url)
-        } else {
-            url
-        };
-        self.adapter
-            .navigate(&label, url)
-            .map_err(|error| native_callback_error("navigate Desktop WebSurface", error, true))?;
-        if let Ok(mut surfaces) = self.surfaces.lock() {
-            if let Some(record) = surfaces.get_mut(&key) {
-                record.navigated = true;
+            if let Some(current) = self.lock_surfaces()?.get_mut(&key) {
+                if current.generation == record.generation && current.phase == SurfacePhase::Ready {
+                    current.navigated = true;
+                }
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(super) fn evaluate_surface(
@@ -431,26 +556,29 @@ impl DesktopSurfaceHost {
                 false,
             ));
         }
-        let label = self.surface_label(runtime_id, &request.surface_id)?;
-        let result = self
-            .adapter
-            .evaluate(&label, &request.expression)
-            .map_err(|error| native_callback_error("evaluate Desktop WebSurface", error, true))?;
-        if result.len() > MAX_SURFACE_RESULT_BYTES {
-            return Err(callback_error(
-                ErrorCode::TooLarge,
-                "Desktop WebSurface evaluation result exceeds the bounded limit",
-                false,
-            ));
-        }
-        let value = serde_json::from_str::<Value>(&result).map_err(|_| {
-            callback_error(
-                ErrorCode::Internal,
-                "Desktop WebSurface returned an invalid evaluation result",
-                false,
-            )
-        })?;
-        Ok(SurfaceEvaluateResponse { value })
+        self.with_ready_surface(runtime_id, &request.surface_id, |record| {
+            let result = self
+                .adapter
+                .evaluate(&record.label, &request.expression)
+                .map_err(|error| {
+                    native_callback_error("evaluate Desktop WebSurface", error, true)
+                })?;
+            if result.len() > MAX_SURFACE_RESULT_BYTES {
+                return Err(callback_error(
+                    ErrorCode::TooLarge,
+                    "Desktop WebSurface evaluation result exceeds the bounded limit",
+                    false,
+                ));
+            }
+            let value = serde_json::from_str::<Value>(&result).map_err(|_| {
+                callback_error(
+                    ErrorCode::Internal,
+                    "Desktop WebSurface returned an invalid evaluation result",
+                    false,
+                )
+            })?;
+            Ok(SurfaceEvaluateResponse { value })
+        })
     }
 
     // Only the three composer-control keys used by ChatGPT can cross this
@@ -460,7 +588,8 @@ impl DesktopSurfaceHost {
         runtime_id: &str,
         request: SurfaceKeyRequest,
     ) -> Result<(), ProtocolError> {
-        let label = self.surface_label(runtime_id, &request.surface_id)?;
+        self.with_ready_surface(runtime_id, &request.surface_id, |record| {
+        let label = &record.label;
         // Match chromedp/kb.Encode byte-for-byte where it matters: the
         // printable char event uses the rune's virtual key codes, not the
         // physical key codes from keyDown, and shifted @ has unmodifiedText=2.
@@ -493,7 +622,8 @@ impl DesktopSurfaceHost {
         }
         let mut up = base;
         up["type"] = json!("keyUp");
-        self.dispatch_native_input(&label, "Input.dispatchKeyEvent", up)
+        self.dispatch_native_input(label, "Input.dispatchKeyEvent", up)
+        })
     }
 
     pub(super) fn insert_text_surface(
@@ -501,7 +631,6 @@ impl DesktopSurfaceHost {
         runtime_id: &str,
         request: SurfaceInsertTextRequest,
     ) -> Result<(), ProtocolError> {
-        let label = self.surface_label(runtime_id, &request.surface_id)?;
         if request.text.is_empty() || request.text.len() > 4096 {
             return Err(callback_error(
                 ErrorCode::InvalidArgument,
@@ -509,7 +638,13 @@ impl DesktopSurfaceHost {
                 false,
             ));
         }
-        self.dispatch_native_input(&label, "Input.insertText", json!({"text": request.text}))
+        self.with_ready_surface(runtime_id, &request.surface_id, |record| {
+            self.dispatch_native_input(
+                &record.label,
+                "Input.insertText",
+                json!({"text": request.text}),
+            )
+        })
     }
 
     fn dispatch_native_input(
@@ -561,16 +696,7 @@ impl DesktopSurfaceHost {
         if let Ok(mut cache) = self.screenshots.lock() {
             cache.retain(|_, item| item.key != key);
         }
-        let record = self.lock_surfaces()?.remove(&key);
-        if let Some(record) = record {
-            if record.primary {
-                self.capture_primary_url(&record.label);
-            }
-            self.adapter
-                .close(&record.label)
-                .map_err(|error| native_callback_error("close Desktop WebSurface", error, false))?;
-        }
-        Ok(())
+        self.close_surface_key(&key)
     }
 
     pub(super) fn focus_surface(
@@ -596,10 +722,11 @@ impl DesktopSurfaceHost {
         bounds: SurfaceBounds,
     ) -> Result<(), ProtocolError> {
         validate_bounds(bounds)?;
-        let label = self.surface_label(runtime_id, surface_id)?;
-        self.adapter
-            .set_bounds(&label, bounds)
-            .map_err(|error| native_callback_error("resize Desktop WebSurface", error, true))
+        self.with_ready_surface(runtime_id, surface_id, |record| {
+            self.adapter
+                .set_bounds(&record.label, bounds)
+                .map_err(|error| native_callback_error("resize Desktop WebSurface", error, true))
+        })
     }
 
     pub fn reconcile_local_bounds(
@@ -609,66 +736,70 @@ impl DesktopSurfaceHost {
         bounds: SurfaceBounds,
     ) -> Result<bool, ProtocolError> {
         validate_bounds(bounds)?;
-        let label = self.surface_label(runtime_id, surface_id)?;
-        // The runtime can still own a surface after WebView2 closes its
-        // controller. Restore only the primary: managed-agent tabs are owned
-        // by running executions and must not be replaced behind their backs.
-        let recreated = if self.is_primary_surface(runtime_id, surface_id)
-            && !self.adapter.is_attached(&label)
-        {
-            let _guard = self.primary_recovery.lock().map_err(|_| {
-                callback_error(
-                    ErrorCode::Unavailable,
-                    "Desktop primary recovery is unavailable",
-                    true,
-                )
-            })?;
-            if self.adapter.is_attached(&label) {
-                false
-            } else {
-                if !self.is_primary_surface(runtime_id, surface_id) {
-                    return Err(callback_error(
-                        ErrorCode::NotFound,
-                        "Desktop primary surface was released during recovery",
+        self.with_ready_surface(runtime_id, surface_id, |record| {
+            let label = &record.label;
+            // The runtime can still own a surface after WebView2 closes its
+            // controller. Restore only the primary: managed-agent tabs are owned
+            // by running executions and must not be replaced behind their backs.
+            let recreated = if self.is_primary_surface(runtime_id, surface_id)
+                && !self.adapter.is_attached(&label)
+            {
+                let _guard = self.primary_recovery.lock().map_err(|_| {
+                    callback_error(
+                        ErrorCode::Unavailable,
+                        "Desktop primary recovery is unavailable",
                         true,
-                    ));
-                }
-                self.adapter.create(&label, true).map_err(|error| {
-                    native_callback_error("restore Desktop primary WebView", error, true)
+                    )
                 })?;
-                if !self.is_primary_surface(runtime_id, surface_id) {
-                    let _ = self.adapter.close(&label);
-                    return Err(callback_error(
-                        ErrorCode::NotFound,
-                        "Desktop primary surface was released during recovery",
-                        true,
-                    ));
+                if self.adapter.is_attached(&label) {
+                    false
+                } else {
+                    if !self.is_primary_surface(runtime_id, surface_id) {
+                        return Err(callback_error(
+                            ErrorCode::NotFound,
+                            "Desktop primary surface was released during recovery",
+                            true,
+                        ));
+                    }
+                    self.adapter.create(&label, true).map_err(|error| {
+                        native_callback_error("restore Desktop primary WebView", error, true)
+                    })?;
+                    if !self.is_primary_surface(runtime_id, surface_id) {
+                        let _ = self.adapter.close(&label);
+                        return Err(callback_error(
+                            ErrorCode::NotFound,
+                            "Desktop primary surface was released during recovery",
+                            true,
+                        ));
+                    }
+                    let url = self
+                        .primary_last_url
+                        .lock()
+                        .ok()
+                        .and_then(|saved| saved.as_ref().and_then(|url| Url::parse(url).ok()))
+                        .unwrap_or_else(|| {
+                            Url::parse(PRIMARY_HOME_URL).expect("valid primary URL")
+                        });
+                    if let Err(error) = self.adapter.navigate(&label, url) {
+                        let _ = self.adapter.close(&label);
+                        return Err(native_callback_error(
+                            "restore Desktop primary URL",
+                            error,
+                            true,
+                        ));
+                    }
+                    true
                 }
-                let url = self
-                    .primary_last_url
-                    .lock()
-                    .ok()
-                    .and_then(|saved| saved.as_ref().and_then(|url| Url::parse(url).ok()))
-                    .unwrap_or_else(|| Url::parse(PRIMARY_HOME_URL).expect("valid primary URL"));
-                if let Err(error) = self.adapter.navigate(&label, url) {
-                    let _ = self.adapter.close(&label);
-                    return Err(native_callback_error(
-                        "restore Desktop primary URL",
-                        error,
-                        true,
-                    ));
-                }
-                true
-            }
-        } else {
-            false
-        };
-        self.adapter
-            .reconcile_bounds(&label, bounds)
-            .map(|reconciled| recreated || reconciled)
-            .map_err(|error| {
-                native_callback_error("reconcile Desktop WebSurface bounds", error, true)
-            })
+            } else {
+                false
+            };
+            self.adapter
+                .reconcile_bounds(label, bounds)
+                .map(|reconciled| recreated || reconciled)
+                .map_err(|error| {
+                    native_callback_error("reconcile Desktop WebSurface bounds", error, true)
+                })
+        })
     }
 
     pub fn set_local_visibility(
@@ -677,12 +808,15 @@ impl DesktopSurfaceHost {
         surface_id: &str,
         visible: bool,
     ) -> Result<(), ProtocolError> {
-        let label = self.surface_label(runtime_id, surface_id)?;
-        if self.is_primary_surface(runtime_id, surface_id) {
-            self.capture_primary_url(&label);
-        }
-        self.adapter.set_visible(&label, visible).map_err(|error| {
-            native_callback_error("change Desktop WebSurface visibility", error, true)
+        self.with_ready_surface(runtime_id, surface_id, |record| {
+            if record.primary {
+                self.capture_primary_url(&record.label);
+            }
+            self.adapter
+                .set_visible(&record.label, visible)
+                .map_err(|error| {
+                    native_callback_error("change Desktop WebSurface visibility", error, true)
+                })
         })
     }
 
@@ -696,7 +830,7 @@ impl DesktopSurfaceHost {
                         runtime_id: runtime_id.to_owned(),
                         surface_id: surface_id.to_owned(),
                     })
-                    .map(|record| record.primary)
+                    .map(|record| record.primary && record.phase == SurfacePhase::Ready)
             })
             .unwrap_or(false)
     }
@@ -706,10 +840,11 @@ impl DesktopSurfaceHost {
         runtime_id: &str,
         surface_id: &str,
     ) -> Result<(), ProtocolError> {
-        let label = self.surface_label(runtime_id, surface_id)?;
-        self.adapter
-            .focus(&label)
-            .map_err(|error| native_callback_error("focus Desktop WebSurface", error, true))
+        self.with_ready_surface(runtime_id, surface_id, |record| {
+            self.adapter
+                .focus(&record.label)
+                .map_err(|error| native_callback_error("focus Desktop WebSurface", error, true))
+        })
     }
 
     fn surface_label(&self, runtime_id: &str, surface_id: &str) -> Result<String, ProtocolError> {
@@ -720,6 +855,7 @@ impl DesktopSurfaceHost {
         };
         self.lock_surfaces()?
             .get(&key)
+            .filter(|record| record.phase == SurfacePhase::Ready)
             .map(|record| record.label.clone())
             .ok_or_else(|| {
                 callback_error(
@@ -728,6 +864,109 @@ impl DesktopSurfaceHost {
                     false,
                 )
             })
+    }
+
+    // Every dispatch takes its surface-specific operation lock, then checks
+    // the exact record incarnation again. Close marks Closing before waiting
+    // for the lock, so queued callbacks cannot dispatch after close begins.
+    fn with_ready_surface<T>(
+        &self,
+        runtime_id: &str,
+        surface_id: &str,
+        dispatch: impl FnOnce(&SurfaceRecord) -> Result<T, ProtocolError>,
+    ) -> Result<T, ProtocolError> {
+        validate_surface_id(surface_id)?;
+        let key = SurfaceKey {
+            runtime_id: runtime_id.to_owned(),
+            surface_id: surface_id.to_owned(),
+        };
+        let record = self.lock_surfaces()?.get(&key).cloned().ok_or_else(|| {
+            callback_error(
+                ErrorCode::NotFound,
+                "Desktop WebSurface is no longer owned",
+                false,
+            )
+        })?;
+        self.require_surface_phase(&key, record.generation, SurfacePhase::Ready)?;
+        let _operation = record.operation.lock().map_err(|_| {
+            callback_error(
+                ErrorCode::Internal,
+                "Desktop WebSurface operation lock is poisoned",
+                false,
+            )
+        })?;
+        self.require_surface_phase(&key, record.generation, SurfacePhase::Ready)?;
+        let response = dispatch(&record)?;
+        self.require_surface_phase(&key, record.generation, SurfacePhase::Ready)?;
+        Ok(response)
+    }
+
+    fn require_surface_phase(
+        &self,
+        key: &SurfaceKey,
+        generation: u64,
+        phase: SurfacePhase,
+    ) -> Result<(), ProtocolError> {
+        match self.lock_surfaces()?.get(key) {
+            Some(record) if record.generation == generation && record.phase == phase => Ok(()),
+            _ => Err(callback_error(
+                ErrorCode::Unavailable,
+                "Desktop WebSurface is no longer in the requested lifecycle state",
+                true,
+            )),
+        }
+    }
+
+    // Closing keeps a tombstone in the registry until the native controller
+    // is confirmed closed. A failed close is retryable and cannot be replaced
+    // by another create using the same native label.
+    fn close_surface_key(&self, key: &SurfaceKey) -> Result<(), ProtocolError> {
+        let record = {
+            let mut surfaces = self.lock_surfaces()?;
+            let Some(record) = surfaces.get_mut(key) else {
+                return Ok(());
+            };
+            record.phase = SurfacePhase::Closing;
+            record.clone()
+        };
+        let _operation = record.operation.lock().map_err(|_| {
+            callback_error(
+                ErrorCode::Internal,
+                "Desktop WebSurface operation lock is poisoned",
+                false,
+            )
+        })?;
+        // A concurrent closer may already have retired this generation.
+        if self
+            .require_surface_phase(key, record.generation, SurfacePhase::Closing)
+            .is_err()
+        {
+            return Ok(());
+        }
+        if record.primary {
+            self.capture_primary_url(&record.label);
+        }
+        self.adapter
+            .close(&record.label)
+            .map_err(|error| native_callback_error("close Desktop WebSurface", error, true))?;
+        let mut surfaces = self.lock_surfaces()?;
+        if surfaces
+            .get(key)
+            .is_some_and(|current| current.generation == record.generation)
+        {
+            self.retired_surface_ids
+                .lock()
+                .map_err(|_| {
+                    callback_error(
+                        ErrorCode::Internal,
+                        "Desktop surface tombstone lock is poisoned",
+                        false,
+                    )
+                })?
+                .insert(key.clone());
+            surfaces.remove(key);
+        }
+        Ok(())
     }
 
     fn ensure_supported(&self) -> Result<(), ProtocolError> {

@@ -45,12 +45,13 @@ impl DesktopSurfaceHost {
                 false,
             ));
         }
-        let label = self.surface_label(runtime_id, surface_id)?;
-        self.adapter
-            .set_preferred_color_scheme(&label, theme)
-            .map_err(|error| {
-                native_callback_error("set native preferred color scheme", error, true)
-            })?;
+        self.with_ready_surface(runtime_id, surface_id, |record| {
+            self.adapter
+                .set_preferred_color_scheme(&record.label, theme)
+                .map_err(|error| {
+                    native_callback_error("set native preferred color scheme", error, true)
+                })
+        })?;
         if let Ok(mut schemes) = self.preferred_color_schemes.lock() {
             schemes.insert(runtime_id.to_owned(), theme.to_owned());
         }
@@ -73,7 +74,8 @@ impl DesktopSurfaceHost {
             ));
         }
         self.set_local_color_scheme(runtime_id, surface_id, theme)?;
-        let label = self.surface_label(runtime_id, surface_id)?;
+        self.with_ready_surface(runtime_id, surface_id, |record| {
+        let label = &record.label;
 
         // Restore an opaque backing before removing the Canvas CSS, avoiding
         // translucent remnants after disabling Canvas or changing the theme.
@@ -112,6 +114,7 @@ impl DesktopSurfaceHost {
                 })?;
         }
         Ok(())
+        })
     }
 
     // Arguments mirror the trusted native wallpaper command schema. Keeping
@@ -146,7 +149,6 @@ impl DesktopSurfaceHost {
                 false,
             ));
         }
-        let label = self.surface_label(runtime_id, surface_id)?;
         let image_json = serde_json::to_string(image).map_err(|_| {
             callback_error(ErrorCode::InvalidArgument, "invalid wallpaper image", false)
         })?;
@@ -154,10 +156,13 @@ impl DesktopSurfaceHost {
             "(() => {{ if (location.origin !== 'https://chatgpt.com') return false; if (!window.__codemcpCanvasWallpaper) {{ {} }} return window.__codemcpCanvasWallpaper?.({}, {}, {}, {}, {}); }})()",
             APPEARANCE_BOOTSTRAP, image_json, width, height, offset_x, offset_y
         );
-        let result = self
-            .adapter
-            .evaluate(&label, &script)
-            .map_err(|error| native_callback_error("apply native Canvas wallpaper", error, true))?;
+        let result = self.with_ready_surface(runtime_id, surface_id, |record| {
+            self.adapter
+                .evaluate(&record.label, &script)
+                .map_err(|error| {
+                    native_callback_error("apply native Canvas wallpaper", error, true)
+                })
+        })?;
         if result != "true" {
             return Err(callback_error(
                 ErrorCode::Unavailable,
@@ -187,17 +192,17 @@ impl DesktopSurfaceHost {
                 false,
             ));
         }
-        let label = self.surface_label(runtime_id, surface_id)?;
         let script = format!(
             "(() => {{ if (location.origin !== 'https://chatgpt.com') return false; if (!window.__codemcpCanvasEffect) {{ {} }} return window.__codemcpCanvasEffect?.({}, {}) === true; }})()",
             APPEARANCE_BOOTSTRAP,
             serde_json::to_string(effect).expect("allowlisted effect is valid JSON"),
             animate
         );
-        let applied = self
-            .adapter
-            .evaluate(&label, &script)
-            .map_err(|error| native_callback_error("apply native Canvas effect", error, true))?;
+        let applied = self.with_ready_surface(runtime_id, surface_id, |record| {
+            self.adapter
+                .evaluate(&record.label, &script)
+                .map_err(|error| native_callback_error("apply native Canvas effect", error, true))
+        })?;
         if applied != "true" {
             return Err(callback_error(
                 ErrorCode::Unavailable,

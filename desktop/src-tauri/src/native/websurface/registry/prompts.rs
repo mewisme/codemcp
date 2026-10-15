@@ -30,7 +30,6 @@ impl DesktopSurfaceHost {
                 false,
             ));
         }
-        let label = self.surface_label(runtime_id, surface_id)?;
         let encoded = serde_json::to_string(&names).map_err(|_| {
             callback_error(ErrorCode::InvalidArgument, "invalid Prompt names", false)
         })?;
@@ -38,8 +37,12 @@ impl DesktopSurfaceHost {
             "(() => {{ if (location.origin !== 'https://chatgpt.com') return false; if (!window.__codemcpSlashPromptBridge) {{ {} }} return window.__codemcpSlashPromptBridge?.configure({}) === true; }})()",
             SLASH_PROMPT_BOOTSTRAP, encoded
         );
-        let result = self.adapter.evaluate(&label, &script).map_err(|error| {
-            native_callback_error("configure primary slash Prompts", error, true)
+        let result = self.with_ready_surface(runtime_id, surface_id, |record| {
+            self.adapter
+                .evaluate(&record.label, &script)
+                .map_err(|error| {
+                    native_callback_error("configure primary slash Prompts", error, true)
+                })
         })?;
         if result != "true" {
             return Err(callback_error(
@@ -65,10 +68,11 @@ impl DesktopSurfaceHost {
                 false,
             ));
         }
-        let label = self.surface_label(runtime_id, surface_id)?;
-        let result = self.adapter.evaluate(&label,
-            "(() => location.origin === 'https://chatgpt.com' ? window.__codemcpSlashPromptBridge?.take() ?? null : null)()"
-        ).map_err(|error| native_callback_error("receive primary slash Prompt", error, true))?;
+        let result = self.with_ready_surface(runtime_id, surface_id, |record| {
+            self.adapter.evaluate(&record.label,
+                "(() => location.origin === 'https://chatgpt.com' ? window.__codemcpSlashPromptBridge?.take() ?? null : null)()"
+            ).map_err(|error| native_callback_error("receive primary slash Prompt", error, true))
+        })?;
         let value: Option<String> = serde_json::from_str(&result).map_err(|_| {
             callback_error(
                 ErrorCode::Internal,
@@ -103,7 +107,6 @@ impl DesktopSurfaceHost {
                 false,
             ));
         }
-        let label = self.surface_label(runtime_id, surface_id)?;
         let encoded_name = serde_json::to_string(name).map_err(|_| {
             callback_error(
                 ErrorCode::InvalidArgument,
@@ -126,10 +129,11 @@ impl DesktopSurfaceHost {
             )
         };
         let script = format!("(() => location.origin === 'https://chatgpt.com' && ({action}))()");
-        let result = self
-            .adapter
-            .evaluate(&label, &script)
-            .map_err(|error| native_callback_error("expand primary slash Prompt", error, true))?;
+        let result = self.with_ready_surface(runtime_id, surface_id, |record| {
+            self.adapter
+                .evaluate(&record.label, &script)
+                .map_err(|error| native_callback_error("expand primary slash Prompt", error, true))
+        })?;
         Ok(result == "true")
     }
 }
