@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +15,47 @@ type pairingTestAPI struct {
 	mu      sync.Mutex
 	updates chan []telegram.Update
 	sent    []int64
+}
+
+func TestTelegramPairingRecoversFailedAuthorizationAfterRuntimeRestart(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	cfg := config.Default()
+	cfg.HTTP.MCP.Auth.TokenHash = "test-mcp-hash"
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	store := telegram.NewPairingStore(root)
+	challenge, err := store.Create(telegram.BotIdentity{ID: 1000, Username: "example_bot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("simulated authorization store failure")
+	if _, err := store.Consume(challenge.Code, 86, 86, func(int64) error { return failure }); !errors.Is(err, failure) {
+		t.Fatalf("expected first authorization failure: %v", err)
+	}
+	app := &App{Config: config.NewRuntimeStore(cfg), TelegramPairing: telegram.NewPairingStore(root)}
+	status, err := app.TelegramPairingStatus()
+	if err != nil || status.Status != telegram.PairingStatusPaired || status.ChallengeHash != "" {
+		t.Fatalf("recovered pairing status=%#v err=%v", status, err)
+	}
+	authorized := app.Config.Snapshot().Telegram
+	if !authorized.Enabled || len(authorized.AllowedUserIDs) != 1 || authorized.AllowedUserIDs[0] != 86 {
+		t.Fatalf("recovery did not update running config: %#v", authorized)
+	}
+	reloaded, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reloaded.Telegram.Enabled || len(reloaded.Telegram.AllowedUserIDs) != 1 || reloaded.Telegram.AllowedUserIDs[0] != 86 {
+		t.Fatalf("authorization not persisted across restart: %#v", reloaded.Telegram)
+	}
+	if _, err := app.TelegramPairing.Consume(challenge.Code, 86, 86, func(int64) error {
+		t.Fatal("already consumed challenge invoked grant")
+		return nil
+	}); !errors.Is(err, telegram.ErrPairingNotPending) {
+		t.Fatalf("challenge replay error=%v", err)
+	}
 }
 
 func (api *pairingTestAPI) GetMe(context.Context) (telegram.User, error) {

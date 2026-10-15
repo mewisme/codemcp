@@ -88,11 +88,93 @@ func TestPairingConsumeInvalidatesCodeBeforeAuthorizationMutation(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Status != PairingStatusPaired || state.ChallengeHash != "" {
+	if state.Status != PairingStatusApplying || state.ChallengeHash != "" || state.PairedUserID != 42 {
 		t.Fatalf("failed mutation left reusable challenge: %#v", state)
 	}
 	if _, err := store.Consume(challenge.Code, 99, 99, nil); !errors.Is(err, ErrPairingNotPending) {
 		t.Fatalf("consumed challenge reused by another user: %v", err)
+	}
+}
+
+func TestPairingRecoveryAcrossRestartRequiresConsumedIdentityAndNeverReplaysCode(t *testing.T) {
+	root := t.TempDir()
+	store := NewPairingStore(root)
+	challenge, err := store.Create(BotIdentity{ID: 1000, Username: "example_bot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeErr := errors.New("authorization store unavailable")
+	if _, err := store.Consume(challenge.Code, 73, 73, func(int64) error { return writeErr }); !errors.Is(err, writeErr) {
+		t.Fatalf("authorization failure not returned: %v", err)
+	}
+	restarted := NewPairingStore(root)
+	if _, err := restarted.Consume(challenge.Code, 73, 73, func(int64) error {
+		t.Fatal("one-shot code replay invoked authorization")
+		return nil
+	}); !errors.Is(err, ErrPairingNotPending) {
+		t.Fatalf("reused challenge accepted after failed authorization: %v", err)
+	}
+	if _, err := restarted.Create(BotIdentity{ID: 1000}); err == nil {
+		t.Fatal("new challenge overwrote pending validated authorization")
+	}
+	if _, err := restarted.ResumeAuthorization(nil); err == nil {
+		t.Fatal("pending grant recovered without callback")
+	}
+	calls := 0
+	if _, err := restarted.ResumeAuthorization(func(id int64) error {
+		calls++
+		if id != 73 {
+			t.Fatalf("recovery authorized a different user: %d", id)
+		}
+		return writeErr
+	}); !errors.Is(err, writeErr) {
+		t.Fatalf("retry persistence failure not returned: %v", err)
+	}
+	if _, err := restarted.ResumeAuthorization(func(id int64) error {
+		calls++
+		if id != 73 {
+			t.Fatalf("wrong persisted private-chat identity: %d", id)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("persisted identity failed recovery: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("recovery invocations=%d", calls)
+	}
+	status, err := NewPairingStore(root).Status()
+	if err != nil || status.Status != PairingStatusPaired || status.PairedUserID != 0 || status.ChallengeHash != "" {
+		t.Fatalf("recovered state: %#v err=%v", status, err)
+	}
+	if _, err := restarted.ResumeAuthorization(func(int64) error {
+		t.Fatal("paired authorization callback replayed")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restarted.Consume(challenge.Code, 73, 73, nil); !errors.Is(err, ErrPairingNotPending) {
+		t.Fatalf("consumed code could be replayed: %v", err)
+	}
+}
+
+func TestPairingCanceledRecoveryCannotGrantAfterStaleCallback(t *testing.T) {
+	store := NewPairingStore(t.TempDir())
+	challenge, err := store.Create(BotIdentity{ID: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = store.Consume(challenge.Code, 24, 24, func(int64) error { return errors.New("disk failure") })
+	if err := store.Cancel(challenge.Generation); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ResumeAuthorization(func(int64) error {
+		t.Fatal("cancelled recovery applied a grant")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Consume(challenge.Code, 24, 24, nil); !errors.Is(err, ErrPairingNotPending) {
+		t.Fatalf("cancelled validated code accepted: %v", err)
 	}
 }
 

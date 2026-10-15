@@ -38,6 +38,9 @@ func (a *App) PrepareTelegramPairing(ctx context.Context) (telegram.PairingChall
 	if a == nil || a.Telegram == nil || a.TelegramPairing == nil || a.Config == nil {
 		return telegram.PairingChallenge{}, errors.New("telegram pairing is unavailable")
 	}
+	if _, err := a.resumeTelegramPairingAuthorization(ctx); err != nil && !errors.Is(err, telegram.ErrPairingNotPending) {
+		return telegram.PairingChallenge{}, err
+	}
 	identity, err := a.Telegram.ValidateStoredToken(ctx)
 	if err != nil {
 		return telegram.PairingChallenge{}, err
@@ -54,10 +57,26 @@ func (a *App) PrepareTelegramPairing(ctx context.Context) (telegram.PairingChall
 }
 
 func (a *App) TelegramPairingStatus() (telegram.PairingState, error) {
-	if a == nil || a.TelegramPairing == nil {
+	if a == nil || a.TelegramPairing == nil || a.Config == nil {
 		return telegram.PairingState{}, errors.New("telegram pairing is unavailable")
 	}
-	return a.TelegramPairing.Status()
+	return a.resumeTelegramPairingAuthorization(context.Background())
+}
+
+func (a *App) resumeTelegramPairingAuthorization(ctx context.Context) (telegram.PairingState, error) {
+	status, err := a.TelegramPairing.ResumeAuthorization(func(userID int64) error {
+		_, err := a.persistTelegramPairingUser(ctx, userID)
+		return err
+	})
+	if err != nil || status.Status != telegram.PairingStatusPaired {
+		return status, err
+	}
+	if a.Telegram != nil && a.Telegram.Health().SetupMode {
+		if err := a.Telegram.PromoteSetup(a.Config.Snapshot().Telegram); err != nil {
+			return status, err
+		}
+	}
+	return status, nil
 }
 
 func (a *App) TelegramPairingCancel(generation string) error {
@@ -106,11 +125,16 @@ func (a *App) handleTelegramPairingUpdate(ctx context.Context, update telegram.U
 	}
 	message := update.Message
 	_, err := a.TelegramPairing.Consume(code, message.Chat.ID, message.From.ID, func(userID int64) error {
-		_, applyErr := a.persistTelegramPairingUser(userID)
+		_, applyErr := a.persistTelegramPairingUser(ctx, userID)
 		return applyErr
 	})
 	if err != nil {
-		_ = a.Telegram.SendSetupMessage(ctx, message.Chat.ID, "Pairing request is invalid or expired.")
+		status, statusErr := a.TelegramPairing.Status()
+		if statusErr == nil && status.Status == telegram.PairingStatusApplying {
+			_ = a.Telegram.SendSetupMessage(ctx, message.Chat.ID, "Pairing verified. Authorization could not be saved yet; retry setup status to recover without reusing the code.")
+		} else {
+			_ = a.Telegram.SendSetupMessage(ctx, message.Chat.ID, "Pairing request is invalid or expired.")
+		}
 		return true
 	}
 	_ = a.Telegram.SendSetupMessage(ctx, message.Chat.ID, "Telegram pairing completed.")
@@ -121,8 +145,8 @@ func (a *App) handleTelegramPairingUpdate(ctx context.Context, update telegram.U
 	return true
 }
 
-func (a *App) persistTelegramPairingUser(userID int64) (config.Config, error) {
-	next, err := application.SetTelegramAuthorizedUser(context.Background(), userID, true, application.TelegramAuthorizationOptions{ReloadRuntime: false})
+func (a *App) persistTelegramPairingUser(ctx context.Context, userID int64) (config.Config, error) {
+	next, err := application.SetTelegramAuthorizedUser(ctx, userID, true, application.TelegramAuthorizationOptions{ReloadRuntime: false})
 	if err != nil {
 		return config.Config{}, err
 	}

@@ -274,7 +274,17 @@ func TestRuntimePollingFailureSelfHealsWithoutRestart(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("runtime did not recover from transient polling failure")
 	}
-	health := runtime.Health()
+	// Delivery now becomes healthy only after the handler has returned and
+	// the acknowledgment cursor has been committed to durable storage.
+	deadline := time.Now().Add(time.Second)
+	var health Health
+	for time.Now().Before(deadline) {
+		health = runtime.Health()
+		if health.PollingHealthy && health.NextOffset == 10 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
 	if !health.Running || !health.PollingHealthy || health.Reconnecting || health.ReconnectCount != 1 || health.LastError != "" {
 		t.Fatalf("health after recovery=%#v", health)
 	}

@@ -38,6 +38,7 @@ type PairingStatus string
 
 const (
 	PairingStatusPending   PairingStatus = "pending"
+	PairingStatusApplying  PairingStatus = "applying"
 	PairingStatusPaired    PairingStatus = "paired"
 	PairingStatusExpired   PairingStatus = "expired"
 	PairingStatusCancelled PairingStatus = "cancelled"
@@ -53,6 +54,7 @@ type PairingState struct {
 	BotUsername   string        `json:"bot_username,omitempty"`
 	Generation    string        `json:"generation"`
 	Status        PairingStatus `json:"status"`
+	PairedUserID  int64         `json:"paired_user_id,omitempty"`
 }
 
 type PairingChallenge struct {
@@ -101,6 +103,11 @@ func (store *PairingStore) Create(identity BotIdentity) (PairingChallenge, error
 		return PairingChallenge{}, err
 	}
 	now := store.now().UTC()
+	if existing, err := store.load(); err == nil && existing.Status == PairingStatusApplying {
+		return PairingChallenge{}, errors.New("telegram pairing authorization is awaiting persistence recovery; complete or cancel it before issuing another challenge")
+	} else if err != nil && !errors.Is(err, ErrPairingNotPending) {
+		return PairingChallenge{}, err
+	}
 	username := strings.TrimPrefix(strings.TrimSpace(identity.Username), "@")
 	state := PairingState{
 		Version: pairingStateVersion, RootHash: store.rootHash, ChallengeHash: pairingCodeHash(code),
@@ -160,7 +167,7 @@ func (store *PairingStore) Cancel(generation string) error {
 	if value := strings.TrimSpace(generation); value != "" && state.Generation != value {
 		return ErrPairingGeneration
 	}
-	if state.Status != PairingStatusPending {
+	if state.Status != PairingStatusPending && state.Status != PairingStatusApplying {
 		return nil
 	}
 	state.Status = PairingStatusCancelled
@@ -201,8 +208,9 @@ func (store *PairingStore) Consume(code string, chatID, userID int64, apply func
 	if chatID <= 0 || userID <= 0 || chatID != userID {
 		return state, ErrPairingInvalid
 	}
-	state.Status = PairingStatusPaired
+	state.Status = PairingStatusApplying
 	state.ChallengeHash = ""
+	state.PairedUserID = userID
 	if err := store.write(state); err != nil {
 		return PairingState{}, err
 	}
@@ -211,7 +219,50 @@ func (store *PairingStore) Consume(code string, chatID, userID int64, apply func
 			return state, err
 		}
 	}
+	state.Status = PairingStatusPaired
+	state.PairedUserID = 0
+	if err := store.write(state); err != nil {
+		return state, err
+	}
 	return state, nil
+}
+
+// ResumeAuthorization retries only an already validated, durably consumed
+// private-chat identity. The challenge hash was erased before any external
+// authorization update, so neither restarts nor failures can replay a code.
+func (store *PairingStore) ResumeAuthorization(apply func(int64) error) (PairingState, error) {
+	if store == nil {
+		return PairingState{}, ErrPairingNotPending
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	lock, err := oslock.Acquire(store.lockPath, oslock.Exclusive)
+	if err != nil {
+		return PairingState{}, err
+	}
+	defer lock.Release()
+	current, err := store.load()
+	if err != nil {
+		return PairingState{}, err
+	}
+	if current.Status != PairingStatusApplying {
+		return current, nil
+	}
+	if current.PairedUserID <= 0 || current.ChallengeHash != "" {
+		return current, errors.New("telegram pairing recovery contains an invalid consumed identity")
+	}
+	if apply == nil {
+		return current, errors.New("telegram pairing authorization persistence callback is required")
+	}
+	if err := apply(current.PairedUserID); err != nil {
+		return current, err
+	}
+	current.Status = PairingStatusPaired
+	current.PairedUserID = 0
+	if err := store.write(current); err != nil {
+		return current, err
+	}
+	return current, nil
 }
 
 func (store *PairingStore) load() (PairingState, error) {
@@ -234,6 +285,9 @@ func (store *PairingStore) load() (PairingState, error) {
 	}
 	if state.Status == PairingStatusPending && state.ChallengeHash == "" {
 		return PairingState{}, errors.New("invalid telegram pairing state")
+	}
+	if state.Status == PairingStatusApplying && (state.ChallengeHash != "" || state.PairedUserID <= 0) {
+		return PairingState{}, errors.New("invalid telegram pairing recovery state")
 	}
 	return state, nil
 }

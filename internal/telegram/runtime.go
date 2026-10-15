@@ -29,6 +29,7 @@ const (
 )
 
 type Handler func(context.Context, Update)
+type ResultHandler func(context.Context, Update) error
 type SetupHandler func(context.Context, Update) bool
 
 type Health struct {
@@ -81,14 +82,16 @@ type Options struct {
 }
 
 type Runtime struct {
-	root             string
-	factory          func(string) API
-	pollTimeout      time.Duration
-	reconnectDelay   func(int) time.Duration
-	stopTimeout      time.Duration
-	deliveryInterval time.Duration
-	deliveryMu       sync.Mutex
-	deliveryNext     time.Time
+	root               string
+	factory            func(string) API
+	pollTimeout        time.Duration
+	reconnectDelay     func(int) time.Duration
+	stopTimeout        time.Duration
+	deliveryInterval   time.Duration
+	deliveryMu         sync.Mutex
+	approvalDeliveryMu sync.Mutex
+	deliveryNext       time.Time
+	dispatchMu         sync.Mutex
 
 	mu                   sync.RWMutex
 	config               config.TelegramConfig
@@ -99,10 +102,13 @@ type Runtime struct {
 	cancel               context.CancelFunc
 	done                 chan struct{}
 	handler              Handler
+	resultHandler        ResultHandler
 	notificationRenderer NotificationRenderer
 	setupHandler         SetupHandler
 	setupMode            bool
 	generation           uint64
+	cursor               *inboundCursorStore
+	stopping             chan struct{}
 	topics               *topicStore
 	topicRepairScheduled bool
 	approvalMessages     *approvalMessageStore
@@ -157,6 +163,19 @@ func (runtime *Runtime) SetHandler(handler Handler) {
 	}
 	runtime.mu.Lock()
 	runtime.handler = handler
+	runtime.resultHandler = nil
+	runtime.mu.Unlock()
+}
+
+// Fallible handlers can withhold acknowledgment of retryable updates. Legacy
+// void handlers remain best-effort; context cancellation still gates commits.
+func (runtime *Runtime) SetResultHandler(handler ResultHandler) {
+	if runtime == nil {
+		return
+	}
+	runtime.mu.Lock()
+	runtime.resultHandler = handler
+	runtime.handler = nil
 	runtime.mu.Unlock()
 }
 
@@ -291,7 +310,23 @@ func (runtime *Runtime) reconcile(ctx context.Context, cfg config.TelegramConfig
 		return errors.New("telegram bot token validation failed")
 	}
 
+	cursor := newInboundCursorStore(runtime.root, token, botUser.ID)
+	initialOffset, err := cursor.Load()
+	if err != nil {
+		return fmt.Errorf("load Telegram inbound acknowledgment cursor: %w", err)
+	}
 	runtime.Stop()
+	runtime.mu.Lock()
+	if runtime.stopping != nil {
+		select {
+		case <-runtime.stopping:
+			runtime.stopping = nil
+		default:
+			runtime.mu.Unlock()
+			return errors.New("Telegram previous poller has not stopped; refusing overlapping polling generations")
+		}
+	}
+	runtime.mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -301,6 +336,8 @@ func (runtime *Runtime) reconcile(ctx context.Context, cfg config.TelegramConfig
 	runtime.config = cfg
 	runtime.setupMode = setupMode
 	runtime.generation++
+	generation := runtime.generation
+	runtime.cursor = cursor
 	runtime.api = api
 	runtime.botUsername = botUser.Username
 	runtime.cancel = cancel
@@ -311,6 +348,7 @@ func (runtime *Runtime) reconcile(ctx context.Context, cfg config.TelegramConfig
 		TopicsConfigured: cfg.TopicsEnabled, TopicsSupported: botUser.HasTopicsEnabled,
 		TopicsEffective: cfg.TopicsEnabled && botUser.HasTopicsEnabled,
 		Running:         true, SetupMode: setupMode,
+		NextOffset:           initialOffset,
 		AllowedUpdates:       []string{"message", "callback_query"},
 		RichMessageSupported: true,
 		MaxFileTransferBytes: MaxFileTransferBytes,
@@ -323,7 +361,7 @@ func (runtime *Runtime) reconcile(ctx context.Context, cfg config.TelegramConfig
 			_ = runtime.logsMiniApp.Reconcile(runCtx, cfg, token)
 		}
 	}
-	go runtime.supervise(runCtx, done, api)
+	go runtime.supervise(runCtx, done, api, generation)
 	return nil
 }
 
@@ -753,6 +791,7 @@ func (runtime *Runtime) Stop() {
 	runtime.mu.Lock()
 	cancel := runtime.cancel
 	done := runtime.done
+	runtime.generation++ // Fence callbacks that outlive the stop deadline.
 	runtime.cancel = nil
 	runtime.done = nil
 	runtime.api = nil
@@ -763,6 +802,7 @@ func (runtime *Runtime) Stop() {
 	runtime.health.Reconnecting = false
 	runtime.health.SetupMode = false
 	runtime.setupMode = false
+	runtime.cursor = nil
 	runtime.mu.Unlock()
 	if cancel == nil {
 		return
@@ -773,7 +813,16 @@ func (runtime *Runtime) Stop() {
 		defer timer.Stop()
 		select {
 		case <-done:
+			runtime.mu.Lock()
+			if runtime.stopping == done {
+				runtime.stopping = nil
+			}
+			runtime.mu.Unlock()
 		case <-timer.C:
+			runtime.mu.Lock()
+			runtime.stopping = done
+			runtime.health.LastError = "telegram poller shutdown exceeded its deadline"
+			runtime.mu.Unlock()
 		}
 	}
 }
@@ -913,14 +962,18 @@ func (runtime *Runtime) handleRenderedNotification(ctx context.Context, chatID i
 		runtime.mu.Unlock()
 		if message.Update {
 			if messageID <= 0 {
-				return nil
+				_, err := runtime.SendRichMessageToTopic(ctx, chatID, role, screen, RichMessageOptions{})
+				return err
 			}
-			if err := runtime.EditScreen(ctx, chatID, messageID, screen); err == nil {
+			if err := runtime.editTrackedScreen(ctx, chatID, messageID, screen); err == nil {
 				runtime.mu.Lock()
 				delete(refs, messageKey)
 				runtime.mu.Unlock()
 				return nil
-			} else if kind := transportErrorKind(err); kind != transportErrorBadRequest && kind != transportErrorNotFound {
+			} else if kind := transportErrorKind(err); kind != transportErrorStaleMessage && kind != transportErrorNotFound {
+				return err
+			}
+			if _, err := runtime.SendRichMessageToTopic(ctx, chatID, role, screen, RichMessageOptions{}); err != nil {
 				return err
 			}
 			runtime.mu.Lock()
@@ -947,16 +1000,21 @@ func (runtime *Runtime) handleRenderedNotification(ctx context.Context, chatID i
 	}
 	store := runtime.approvalMessages
 	runtime.mu.Unlock()
-	if message.Kind == notification.KindApprovalUpdated {
+	runtime.approvalDeliveryMu.Lock()
+	defer runtime.approvalDeliveryMu.Unlock()
+	if message.Kind == notification.KindApprovalUpdated || message.Kind == notification.KindApprovalPending {
 		if messageID := store.get(chatID, requestID); messageID > 0 {
-			if err := runtime.EditScreen(ctx, chatID, messageID, screen); err == nil {
+			if err := runtime.editTrackedScreen(ctx, chatID, messageID, screen); err == nil {
 				return nil
-			} else if kind := transportErrorKind(err); kind != transportErrorBadRequest && kind != transportErrorNotFound {
+			} else if kind := transportErrorKind(err); kind != transportErrorStaleMessage && kind != transportErrorNotFound {
 				return err
 			}
-			_ = store.delete(chatID, requestID)
 		}
-		return nil
+		messageID, err := runtime.SendRichMessageToTopic(ctx, chatID, role, screen, RichMessageOptions{})
+		if err != nil {
+			return err
+		}
+		return store.put(chatID, requestID, messageID)
 	}
 	if message.Kind == notification.KindApprovalResolved {
 		if messageID := store.get(chatID, requestID); messageID > 0 {
@@ -975,10 +1033,26 @@ func (runtime *Runtime) handleRenderedNotification(ctx context.Context, chatID i
 	if err != nil {
 		return err
 	}
-	if message.Kind == notification.KindApprovalPending {
-		_ = store.put(chatID, requestID, messageID)
-	}
+	_ = messageID
 	return nil
+}
+
+// Unlike EditScreen, an approval or completion update must observe whether
+// the original Telegram message still exists. The caller can then send a
+// fresh topic-aware message and persist its new ID before acknowledging.
+func (runtime *Runtime) editTrackedScreen(ctx context.Context, chatID, messageID int64, screen Screen) error {
+	runtime.mu.RLock()
+	api := runtime.api
+	available := runtime.health.Running && !runtime.health.SetupMode
+	runtime.mu.RUnlock()
+	if !available || api == nil {
+		return errors.New("telegram runtime is unavailable")
+	}
+	rich, ok := api.(ScreenAPI)
+	if !ok {
+		return errors.New("telegram rich screen API is unavailable")
+	}
+	return runtime.deliver(ctx, func() error { return rich.EditScreen(ctx, chatID, messageID, screen) })
 }
 
 func (runtime *Runtime) SendSetupMessage(ctx context.Context, chatID int64, text string) error {
@@ -995,26 +1069,36 @@ func (runtime *Runtime) SendSetupMessage(ctx context.Context, chatID int64, text
 	return runtime.deliver(ctx, func() error { return api.SendMessage(ctx, chatID, strings.TrimSpace(text)) })
 }
 
-func (runtime *Runtime) supervise(ctx context.Context, done chan struct{}, api API) {
+func (runtime *Runtime) supervise(ctx context.Context, done chan struct{}, api API, generation uint64) {
 	defer close(done)
-	if stream, ok := api.(streamingAPI); ok {
-		runtime.superviseStream(ctx, stream)
-		return
-	}
 	poller, ok := api.(pollingAPI)
 	if !ok {
-		runtime.markPollFailure(errors.New("telegram transport does not support long polling"))
+		if stream, supportsStream := api.(streamingAPI); supportsStream {
+			runtime.superviseStream(ctx, stream, generation)
+			return
+		}
+		runtime.markPollFailureFor(generation, errors.New("telegram transport does not support long polling"))
 		return
 	}
 	attempt := 0
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		updates, err := poller.GetUpdates(ctx, runtime.offset(), maxUpdatesPerPoll, runtime.pollTimeout)
 		if ctx.Err() != nil {
 			return
 		}
+		if err == nil {
+			err = runtime.dispatchBatchForGeneration(ctx, updates, generation)
+		}
 		if err != nil {
-			runtime.markPollFailure(err)
+			runtime.markPollFailureFor(generation, err)
 			delay := runtime.reconnectDelay(attempt)
+			var transportFailure *transportError
+			if errors.As(err, &transportFailure) && transportFailure.RetryAfter > delay {
+				delay = transportFailure.RetryAfter
+			}
 			attempt++
 			timer := time.NewTimer(delay)
 			select {
@@ -1026,35 +1110,43 @@ func (runtime *Runtime) supervise(ctx context.Context, done chan struct{}, api A
 			}
 		}
 		attempt = 0
-		runtime.markPollSuccess()
-		runtime.dispatchBatch(ctx, updates)
+		runtime.markPollSuccessFor(generation)
 	}
 }
 
-func (runtime *Runtime) superviseStream(ctx context.Context, stream streamingAPI) {
+func (runtime *Runtime) superviseStream(ctx context.Context, stream streamingAPI, generation uint64) {
 	attempt := 0
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		err := stream.StartUpdates(ctx, runtime.offset(), func(handlerCtx context.Context, update Update) {
-			runtime.dispatchBatch(handlerCtx, []Update{update})
+		streamCtx, stopStream := context.WithCancel(ctx)
+		var dispatchFailure error
+		err := stream.StartUpdates(streamCtx, runtime.offset(), func(handlerCtx context.Context, update Update) {
+			if deliveryErr := runtime.dispatchBatchForGeneration(handlerCtx, []Update{update}, generation); deliveryErr != nil {
+				dispatchFailure = deliveryErr
+				stopStream()
+			}
 		}, func(event pollEvent) {
 			if event.Success {
-				runtime.markPollSuccess()
+				runtime.markPollSuccessFor(generation)
 				return
 			}
 			if event.Err != nil {
-				runtime.markPollFailure(event.Err)
+				runtime.markPollFailureFor(generation, event.Err)
 			}
 		})
+		stopStream()
 		if ctx.Err() != nil {
 			return
+		}
+		if dispatchFailure != nil {
+			err = dispatchFailure
 		}
 		if err == nil {
 			err = errors.New("telegram long polling stopped")
 		}
-		runtime.markPollFailure(err)
+		runtime.markPollFailureFor(generation, err)
 		delay := runtime.reconnectDelay(attempt)
 		attempt++
 		timer := time.NewTimer(delay)
@@ -1068,9 +1160,19 @@ func (runtime *Runtime) superviseStream(ctx context.Context, stream streamingAPI
 }
 
 func (runtime *Runtime) dispatchBatch(ctx context.Context, updates []Update) {
+	runtime.mu.RLock()
+	generation := runtime.generation
+	runtime.mu.RUnlock()
+	_ = runtime.dispatchBatchForGeneration(ctx, updates, generation)
+}
+
+func (runtime *Runtime) dispatchBatchForGeneration(ctx context.Context, updates []Update, generation uint64) error {
+	runtime.dispatchMu.Lock()
+	defer runtime.dispatchMu.Unlock()
 	if len(updates) > maxUpdatesPerPoll {
 		updates = updates[:maxUpdatesPerPoll]
 	}
+	updates = append([]Update(nil), updates...)
 	slices.SortFunc(updates, func(left, right Update) int {
 		if left.UpdateID < right.UpdateID {
 			return -1
@@ -1081,28 +1183,59 @@ func (runtime *Runtime) dispatchBatch(ctx context.Context, updates []Update) {
 		return 0
 	})
 	for _, update := range updates {
-		runtime.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		runtime.mu.RLock()
+		if generation != runtime.generation || (runtime.cancel == nil && generation != 0) {
+			runtime.mu.RUnlock()
+			return context.Canceled
+		}
 		if update.UpdateID < runtime.health.NextOffset {
-			runtime.mu.Unlock()
+			runtime.mu.RUnlock()
 			continue
 		}
-		runtime.health.NextOffset = update.UpdateID + 1
 		cfg := runtime.config
 		handler := runtime.handler
+		resultHandler := runtime.resultHandler
 		setupHandler := runtime.setupHandler
 		setupMode := runtime.setupMode
-		runtime.mu.Unlock()
+		runtime.mu.RUnlock()
 		if setupMode {
 			if setupHandler != nil {
 				setupHandler(ctx, update)
 			}
-			continue
+		} else if authorizedUpdate(cfg, update) {
+			if resultHandler != nil {
+				if err := resultHandler(ctx, update); err != nil {
+					return err
+				}
+			} else if handler != nil {
+				handler(ctx, update)
+			}
 		}
-		if handler == nil || !authorizedUpdate(cfg, update) {
-			continue
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		handler(ctx, update)
+		runtime.mu.Lock()
+		if generation != runtime.generation || (runtime.cancel == nil && generation != 0) || ctx.Err() != nil {
+			runtime.mu.Unlock()
+			return context.Canceled
+		}
+		next := update.UpdateID + 1
+		if runtime.cursor != nil {
+			committed, err := runtime.cursor.Commit(next)
+			if err != nil {
+				runtime.health.LastError = "telegram inbound update acknowledgment could not be persisted"
+				runtime.mu.Unlock()
+				return err
+			}
+			next = committed
+		}
+		runtime.health.NextOffset = max(runtime.health.NextOffset, next)
+		runtime.mu.Unlock()
 	}
+	return nil
 }
 
 func (runtime *Runtime) offset() int64 {
@@ -1112,7 +1245,18 @@ func (runtime *Runtime) offset() int64 {
 }
 
 func (runtime *Runtime) markPollFailure(err error) {
+	runtime.mu.RLock()
+	generation := runtime.generation
+	runtime.mu.RUnlock()
+	runtime.markPollFailureFor(generation, err)
+}
+
+func (runtime *Runtime) markPollFailureFor(generation uint64, err error) {
 	runtime.mu.Lock()
+	if generation != runtime.generation || runtime.cancel == nil {
+		runtime.mu.Unlock()
+		return
+	}
 	runtime.health.PollingHealthy = false
 	runtime.health.Reconnecting = true
 	runtime.health.ReconnectCount++
@@ -1136,7 +1280,18 @@ func (runtime *Runtime) markPollFailure(err error) {
 }
 
 func (runtime *Runtime) markPollSuccess() {
+	runtime.mu.RLock()
+	generation := runtime.generation
+	runtime.mu.RUnlock()
+	runtime.markPollSuccessFor(generation)
+}
+
+func (runtime *Runtime) markPollSuccessFor(generation uint64) {
 	runtime.mu.Lock()
+	if generation != runtime.generation || runtime.cancel == nil {
+		runtime.mu.Unlock()
+		return
+	}
 	runtime.health.PollingHealthy = true
 	runtime.health.Reconnecting = false
 	runtime.health.LastSuccess = time.Now().UTC()

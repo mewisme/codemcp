@@ -401,13 +401,14 @@ func TestNotificationRoutingUsesManagedTopicWithoutChangingDeliveryCount(t *test
 }
 
 func TestInteractiveApprovalNotificationUsesRichRequestsTopicDelivery(t *testing.T) {
+	root := t.TempDir()
 	api := &topicTestAPI{}
-	store := newTopicStore(t.TempDir())
+	store := newTopicStore(root)
 	if err := store.put(42, TopicRequests, 120); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &Runtime{
-		api: api, topics: store,
+		root: root, api: api, topics: store,
 		config: config.TelegramConfig{Enabled: true, AllowedUserIDs: []int64{42}, TopicsEnabled: true},
 		health: Health{Running: true, Enabled: true, AuthorizationConfigured: true, TopicsEffective: true},
 		notificationRenderer: func(_ context.Context, chatID int64, message notification.Message) (Screen, bool, error) {

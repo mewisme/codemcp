@@ -115,7 +115,7 @@ func TestBotAPIAdapterStreamsOnlyConsumedUpdatesInOrder(t *testing.T) {
 	}
 }
 
-func TestDefaultRuntimeFactoryUsesStreamingBotAPIAdapter(t *testing.T) {
+func TestDefaultRuntimeFactoryUsesDurablePollingBotAPIAdapter(t *testing.T) {
 	runtime := NewRuntime(Options{})
 	api := runtime.factory("123456:test-token")
 	if _, ok := api.(*apiClient); !ok {
@@ -127,8 +127,8 @@ func TestDefaultRuntimeFactoryUsesStreamingBotAPIAdapter(t *testing.T) {
 	if _, ok := api.(injectedUpdateAPI); !ok {
 		t.Fatalf("default telegram transport=%T does not implement injectedUpdateAPI", api)
 	}
-	if _, ok := api.(pollingAPI); ok {
-		t.Fatalf("default telegram transport=%T retained production batch polling", api)
+	if _, ok := api.(pollingAPI); !ok {
+		t.Fatalf("default telegram transport=%T lacks confirmation-controlled polling", api)
 	}
 }
 
