@@ -97,6 +97,10 @@ func (manager *Manager) reapOrphans() {
 
 func (manager *Manager) cleanupOrphan(key string, orphan *orphanAttempt) {
 	defer manager.orphanWorkers.Done()
+	// Orphan retry work shares the same finite physical backend execution
+	// slots as cancellation, expiry and terminal-result cleanup.
+	manager.cleanupSlots <- struct{}{}
+	defer func() { <-manager.cleanupSlots }()
 	ctx, cancel := context.WithTimeout(context.Background(), manager.orphanCleanupTimeout)
 	_ = orphan.backend.Cancel(ctx, orphan.handle)
 	cancel()

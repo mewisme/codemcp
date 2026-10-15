@@ -158,6 +158,25 @@ func (backend *managerTestBackend) counts() (spawns, sends, cancels, closes int)
 	return backend.spawns, backend.sends, backend.cancels, backend.closes
 }
 
+func awaitBackendCleanupCounts(t *testing.T, backend *managerTestBackend, wantCancel, wantClose int) {
+	t.Helper()
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		_, _, cancels, closes := backend.counts()
+		if cancels >= wantCancel && closes >= wantClose {
+			return
+		}
+		select {
+		case <-deadline.C:
+			t.Fatalf("physical cleanup calls cancel=%d close=%d; expected >=%d >=%d", cancels, closes, wantCancel, wantClose)
+		case <-ticker.C:
+		}
+	}
+}
+
 func newTestManager(t *testing.T, options ManagerOptions, backends ...*managerTestBackend) *Manager {
 	t.Helper()
 	if options.DefaultBackend == "" && len(backends) > 0 {
@@ -794,6 +813,7 @@ func TestCancelIsIdempotentAndBlocksFurtherSend(t *testing.T) {
 	if _, err := manager.Send(t.Context(), owner, spawned.ID, Message{Content: "too late"}); !errors.Is(err, ErrAgentBusy) {
 		t.Fatalf("send after cancel error=%v", err)
 	}
+	awaitBackendCleanupCounts(t, backend, 1, 1)
 	_, _, cancels, closes := backend.counts()
 	if cancels != 1 || closes != 1 {
 		t.Fatalf("cancel cleanup calls cancel=%d close=%d", cancels, closes)
@@ -1055,6 +1075,7 @@ func TestShutdownDuringSpawnCancelsLateHandle(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("spawn did not finish after shutdown")
 	}
+	awaitBackendCleanupCounts(t, backend, 1, 1)
 	_, _, cancels, closes := backend.counts()
 	if cancels != 1 || closes != 1 {
 		t.Fatalf("late handle cleanup cancel=%d close=%d", cancels, closes)
@@ -1083,6 +1104,7 @@ func TestCompletionCancelRaceProducesSingleTerminalState(t *testing.T) {
 		}()
 		close(start)
 		wg.Wait()
+		awaitBackendCleanupCounts(t, backend, 1, 1)
 
 		snapshot, err := manager.Get(context.Background(), owner, spawned.ID)
 		if err != nil || snapshot.State != StateCancelled {

@@ -65,7 +65,7 @@ func (manager *Manager) ObserveAcceptedCompletion(event CompletionEvent) error {
 	defer func() {
 		manager.mu.Unlock()
 		if closeHandle != nil {
-			manager.launchTerminalCleanup(closeBackend, closeHandle, canonicalCompletionCloseGrace)
+			manager.launchTerminalCleanup(event.AgentID, closeBackend, closeHandle, canonicalCompletionCloseGrace)
 		}
 	}()
 	manager.pruneTerminalLocked(now)
@@ -103,7 +103,7 @@ func (manager *Manager) CommitAcceptedCompletion(event CompletionEvent, persist 
 	defer func() {
 		manager.mu.Unlock()
 		if closeHandle != nil {
-			manager.launchTerminalCleanup(closeBackend, closeHandle, canonicalCompletionCloseGrace)
+			manager.launchTerminalCleanup(event.AgentID, closeBackend, closeHandle, canonicalCompletionCloseGrace)
 		}
 	}()
 	manager.pruneTerminalLocked(now)
@@ -153,7 +153,7 @@ func (manager *Manager) applyAcceptedCompletionLocked(item *entry, event Complet
 		return nil, nil, err
 	}
 	if handle != nil {
-		manager.terminalCleanupWorkers.Add(1)
+		manager.registerCleanupLocked(cleanupJob{id: item.record.ID, backend: backend, handle: handle})
 	}
 	return backend, handle, nil
 }

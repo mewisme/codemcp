@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.mewis.me/codemcp/internal/sequence"
@@ -15,6 +16,9 @@ const (
 	DefaultMaxTerminal = 256
 	DefaultMaxAttempts = 3
 	DefaultMaxOrphans  = 8
+	// Backend calls can ignore context cancellation; keep the number executing
+	// and the total outstanding cleanup ownership independently bounded.
+	DefaultCleanupWorkers = 8
 	// The claimed tool caller must have time to receive the successful
 	// agent_complete response before the browser hosting it is closed.
 	canonicalCompletionCloseGrace = time.Second
@@ -97,6 +101,12 @@ type Manager struct {
 	// Terminal state is published before browser/backend handle cleanup.
 	// Shutdown waits for bounded cleanup, including a timeout for stuck hosts.
 	terminalCleanupWorkers sync.WaitGroup
+	cleanupSlots           chan struct{}
+	cleanupOutstanding     atomic.Int64
+	cleanupFailure         error
+	cleanupJoinStarted     bool
+	shutdownDone           chan struct{}
+	shutdownError          error
 	orphanWorkers          sync.WaitGroup
 	orphans                map[string]*orphanAttempt
 	maxOrphans             int
@@ -229,7 +239,8 @@ func NewManager(options ManagerOptions) (*Manager, error) {
 		stallTimeout: options.StallTimeout, unclaimedTimeout: options.UnclaimedTimeout,
 		providerGraceTimeout: options.ProviderGraceTimeout, providerEvidenceTTL: options.ProviderEvidenceTTL,
 		watchdogInterval: options.WatchdogInterval, maxAttempts: options.MaxAttempts,
-		maxOrphans: options.MaxOrphans, orphanCleanupTimeout: options.OrphanCleanupTimeout,
+		cleanupSlots: make(chan struct{}, DefaultCleanupWorkers),
+		maxOrphans:   options.MaxOrphans, orphanCleanupTimeout: options.OrphanCleanupTimeout,
 		orphanRetryInterval: options.OrphanRetryInterval, orphans: map[string]*orphanAttempt{},
 		retryBackoff: options.RetryBackoff, maxRetryBackoff: options.MaxRetryBackoff,
 		now: options.Now, claimedSessions: map[[32]byte]sessionClaimBinding{},
@@ -418,6 +429,14 @@ func (manager *Manager) Spawn(ctx context.Context, controller Controller, reques
 		manager.mu.Unlock()
 		return Snapshot{}, fmt.Errorf("%w: global limit %d", ErrCapacityReached, manager.globalCapacity.MaxParallel)
 	}
+	// Logical terminalization cannot free physical backend capacity before
+	// its cleanup completes. Reserve a future disposal slot for every live
+	// attempt; otherwise a backend ignoring ctx could accumulate infinitely
+	// many orphaned native resources under rapid spawn/cancel churn.
+	if int(manager.cleanupOutstanding.Load())+manager.activeCountLocked() >= MaxParallelLimit {
+		manager.mu.Unlock()
+		return Snapshot{}, fmt.Errorf("%w: backend cleanup is saturated", ErrCapacityReached)
+	}
 	backendLimit := readiness.Capacity.MaxParallel
 	if manager.backendActiveCountLocked(backendID) >= backendLimit {
 		manager.mu.Unlock()
@@ -437,19 +456,27 @@ func (manager *Manager) Spawn(ctx context.Context, controller Controller, reques
 	manager.mu.Lock()
 	current := manager.entries[id]
 	if current == nil {
+		job := manager.registerCleanupLocked(cleanupJob{id: id, backend: backend, handle: handle, cancelFirst: true})
 		manager.mu.Unlock()
-		if handle != nil {
-			_ = backend.Close(context.Background(), handle)
-		}
+		manager.launchCleanup(job)
 		return Snapshot{}, ErrAgentNotFound
+	}
+	// A concurrent Cancel or Shutdown wins while Spawn is outside the lock.
+	// Never replace its terminal state/error with a late backend failure,
+	// and still reclaim a handle returned by the losing Spawn attempt.
+	if current.record.State.Terminal() {
+		snapshot := current.record.Snapshot()
+		job := manager.registerCleanupLocked(cleanupJob{id: id, backend: backend, handle: handle, cancelFirst: true})
+		manager.mu.Unlock()
+		manager.launchCleanup(job)
+		return snapshot, fmt.Errorf("managed agent terminated during spawn: %s", snapshot.State)
 	}
 	if spawnErr != nil {
 		_ = manager.markTerminalLocked(current, StateFailed, "", BoundError(spawnErr), now)
 		snapshot := current.record.Snapshot()
+		job := manager.registerCleanupLocked(cleanupJob{id: id, backend: backend, handle: handle, cancelFirst: true})
 		manager.mu.Unlock()
-		if handle != nil {
-			_ = backend.Close(context.Background(), handle)
-		}
+		manager.launchCleanup(job)
 		return snapshot, fmt.Errorf("spawn managed agent: %w", spawnErr)
 	}
 	if handle == nil {
@@ -459,21 +486,13 @@ func (manager *Manager) Spawn(ctx context.Context, controller Controller, reques
 		manager.mu.Unlock()
 		return snapshot, nilHandleErr
 	}
-	if current.record.State.Terminal() {
-		snapshot := current.record.Snapshot()
-		manager.mu.Unlock()
-		if handle != nil {
-			_ = backend.Cancel(context.Background(), handle)
-			_ = backend.Close(context.Background(), handle)
-		}
-		return snapshot, fmt.Errorf("managed agent terminated during spawn: %s", snapshot.State)
-	}
 	current.handle = handle
 	current.record.Turn = 1
 	current.record.AttemptStartedAt = now.UTC()
 	if err := current.transitionLocked(StateWorking, now); err != nil {
+		job := manager.registerCleanupLocked(cleanupJob{id: id, backend: backend, handle: handle, cancelFirst: true})
 		manager.mu.Unlock()
-		_ = backend.Close(context.Background(), handle)
+		manager.launchCleanup(job)
 		return Snapshot{}, err
 	}
 	snapshot := current.record.Snapshot()
@@ -603,22 +622,10 @@ func (manager *Manager) Cancel(ctx context.Context, controller Controller, id ID
 		manager.mu.Unlock()
 		return Snapshot{}, err
 	}
+	job := manager.registerCleanupLocked(cleanupJob{id: id, backend: backend, handle: handle, cancelFirst: true})
 	snapshot := item.record.Snapshot()
 	manager.mu.Unlock()
-
-	var cleanupErr error
-	if handle != nil {
-		if err := backend.Cancel(ctx, handle); err != nil {
-			cleanupErr = err
-		}
-		if err := backend.Close(context.Background(), handle); err != nil && cleanupErr == nil {
-			cleanupErr = err
-		}
-	}
-	if cleanupErr != nil {
-		manager.annotateTerminalError(id, cleanupErr)
-		snapshot, _ = manager.Get(context.Background(), controller, id)
-	}
+	manager.launchCleanup(job)
 	return snapshot, nil
 }
 
@@ -739,14 +746,16 @@ func (manager *Manager) applyBackendSnapshot(id ID, expected *entry, generation 
 		closeHandle = true
 	}
 	if closeHandle && handle != nil && asyncTerminalClose {
-		manager.terminalCleanupWorkers.Add(1)
+		manager.registerCleanupLocked(cleanupJob{id: id, backend: backend, handle: handle})
+	} else if closeHandle && handle != nil {
+		manager.registerCleanupLocked(cleanupJob{id: id, backend: backend, handle: handle})
 	}
 	manager.mu.Unlock()
 	if closeHandle && handle != nil {
 		if asyncTerminalClose {
-			manager.launchTerminalCleanup(backend, handle, 0)
+			manager.launchTerminalCleanup(id, backend, handle, 0)
 		} else {
-			_ = backend.Close(context.Background(), handle)
+			manager.launchCleanup(cleanupJob{id: id, backend: backend, handle: handle})
 		}
 	}
 	return nil
@@ -755,16 +764,8 @@ func (manager *Manager) applyBackendSnapshot(id ID, expected *entry, generation 
 // launchTerminalCleanup is called after its worker has been registered with
 // terminalCleanupWorkers under manager.mu. The optional grace is only for
 // canonical tool completions; it does not delay state publication or polling.
-func (manager *Manager) launchTerminalCleanup(backend Backend, handle Handle, grace time.Duration) {
-	go func() {
-		defer manager.terminalCleanupWorkers.Done()
-		if grace > 0 {
-			time.Sleep(grace)
-		}
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), manager.orphanCleanupTimeout)
-		defer cancel()
-		_ = backend.Close(cleanupCtx, handle)
-	}()
+func (manager *Manager) launchTerminalCleanup(id ID, backend Backend, handle Handle, grace time.Duration) {
+	manager.launchCleanup(cleanupJob{id: id, backend: backend, handle: handle, grace: grace, tracked: true})
 }
 
 func (manager *Manager) failBackend(id ID, expected *entry, generation uint64, failure error) {
@@ -777,10 +778,9 @@ func (manager *Manager) failBackend(id ID, expected *entry, generation uint64, f
 	}
 	backend, handle := item.backend, item.handle
 	_ = manager.markTerminalLocked(item, StateFailed, item.record.Result, BoundError(failure), manager.now())
+	job := manager.registerCleanupLocked(cleanupJob{id: id, backend: backend, handle: handle})
 	manager.mu.Unlock()
-	if handle != nil {
-		_ = backend.Close(context.Background(), handle)
-	}
+	manager.launchCleanup(job)
 }
 
 func (manager *Manager) annotateTerminalError(id ID, failure error) {
@@ -794,6 +794,10 @@ func (manager *Manager) annotateTerminalError(id ID, failure error) {
 	if value == "" || value == item.record.Error {
 		return
 	}
+	if item.record.Error != "" {
+		// Preserve the winning terminal reason when cleanup fails later.
+		value = BoundErrorText(item.record.Error + "; physical cleanup: " + value)
+	}
 	item.record.Error = value
 	item.changedLocked(manager.now())
 }
@@ -806,11 +810,7 @@ func (manager *Manager) SweepExpired(ctx context.Context) int {
 		return 0
 	}
 	now := manager.now()
-	type closing struct {
-		backend Backend
-		handle  Handle
-	}
-	var closings []closing
+	var closings []cleanupJob
 	manager.mu.Lock()
 	expired := 0
 	for _, item := range manager.entries {
@@ -821,15 +821,16 @@ func (manager *Manager) SweepExpired(ctx context.Context) int {
 		if manager.markTerminalLocked(item, StateExpired, item.record.Result, item.record.Error, now) == nil {
 			expired++
 			if handle != nil {
-				closings = append(closings, closing{backend: backend, handle: handle})
+				closings = append(closings, manager.registerCleanupLocked(cleanupJob{
+					id: item.record.ID, backend: backend, handle: handle, cancelFirst: true,
+				}))
 			}
 		}
 	}
 	manager.pruneTerminalLocked(now)
 	manager.mu.Unlock()
 	for _, item := range closings {
-		_ = item.backend.Cancel(ctx, item.handle)
-		_ = item.backend.Close(context.Background(), item.handle)
+		manager.launchCleanup(item)
 	}
 	return expired
 }
@@ -844,18 +845,30 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	type closing struct {
-		backend Backend
-		handle  Handle
-	}
-	var closings []closing
+	var closings []cleanupJob
 
 	manager.mu.Lock()
 	if manager.closed {
+		done := manager.shutdownDone
 		manager.mu.Unlock()
-		return nil
+		if done != nil {
+			if err := waitShutdownChannel(ctx, done, manager.orphanCleanupTimeout); err != nil {
+				return fmt.Errorf("managed agent shutdown is in progress: %w", err)
+			}
+		}
+		manager.mu.RLock()
+		defer manager.mu.RUnlock()
+		return manager.shutdownError
 	}
 	manager.closed = true
+	manager.shutdownDone = make(chan struct{})
+	var shutdownErr error
+	defer func() {
+		manager.mu.Lock()
+		manager.shutdownError = shutdownErr
+		close(manager.shutdownDone)
+		manager.mu.Unlock()
+	}()
 	for _, item := range manager.entries {
 		if item.recoveryCancel != nil {
 			item.recoveryCancel()
@@ -868,16 +881,12 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 	manager.mu.Unlock()
 	// The watchdog cannot publish another recovery revision after shutdown
 	// begins. Join its goroutine before terminalizing or closing the stream.
-	var shutdownErr error
 	if watchdogDone != nil {
 		shutdownErr = errors.Join(shutdownErr, waitShutdownChannel(ctx, watchdogDone, manager.orphanCleanupTimeout))
 	}
 	recoveryDone := make(chan struct{})
 	go func() { manager.recoveryWorkers.Wait(); close(recoveryDone) }()
 	shutdownErr = errors.Join(shutdownErr, waitShutdownChannel(ctx, recoveryDone, manager.orphanCleanupTimeout))
-	terminalCleanupDone := make(chan struct{})
-	go func() { manager.terminalCleanupWorkers.Wait(); close(terminalCleanupDone) }()
-	shutdownErr = errors.Join(shutdownErr, waitShutdownChannel(ctx, terminalCleanupDone, manager.orphanCleanupTimeout))
 	manager.mu.Lock()
 	now := manager.now()
 	for _, item := range manager.entries {
@@ -885,7 +894,9 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 			continue
 		}
 		if item.handle != nil {
-			closings = append(closings, closing{backend: item.backend, handle: item.handle})
+			closings = append(closings, manager.registerCleanupLocked(cleanupJob{
+				id: item.record.ID, backend: item.backend, handle: item.handle, cancelFirst: true,
+			}))
 		}
 		_ = manager.markTerminalLocked(item, StateCancelled, item.record.Result, "runtime shutdown", now)
 	}
@@ -895,16 +906,16 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 		item.claimedSession = [32]byte{}
 	}
 	clear(manager.claimedSessions)
+	// No future additions are allowed to the shutdown join counter. A late
+	// Spawn return still gets bounded physical cleanup, but cannot make the
+	// already-running WaitGroup.Wait invalid.
+	manager.cleanupJoinStarted = true
 	manager.mu.Unlock()
 
 	for _, item := range closings {
-		if err := item.backend.Cancel(ctx, item.handle); err != nil {
-			shutdownErr = errors.Join(shutdownErr, err)
-		}
-		if err := item.backend.Close(ctx, item.handle); err != nil {
-			shutdownErr = errors.Join(shutdownErr, err)
-		}
+		manager.launchCleanup(item)
 	}
+	shutdownErr = errors.Join(shutdownErr, manager.waitTerminalCleanup(ctx))
 	shutdownErr = errors.Join(shutdownErr, manager.drainOrphans(ctx))
 	manager.events.Close()
 	return shutdownErr

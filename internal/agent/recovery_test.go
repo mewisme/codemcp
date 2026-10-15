@@ -149,6 +149,12 @@ func newRecoveryFixture(t *testing.T, options ManagerOptions) (*Manager, *recove
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		manager.mu.RLock()
+		closed := manager.closed
+		manager.mu.RUnlock()
+		if closed {
+			return
+		}
 		if err := manager.Shutdown(context.Background()); err != nil {
 			t.Error(err)
 		}

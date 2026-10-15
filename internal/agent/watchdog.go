@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"errors"
 	"time"
 )
@@ -55,11 +54,7 @@ func (manager *Manager) SweepStalled() int {
 	if manager == nil {
 		return 0
 	}
-	type closing struct {
-		backend Backend
-		handle  Handle
-	}
-	var closings []closing
+	var closings []cleanupJob
 	manager.mu.Lock()
 	if manager.closed {
 		manager.mu.Unlock()
@@ -82,8 +77,9 @@ func (manager *Manager) SweepStalled() int {
 				"managed agent recovery attempts exhausted: "+reason, now) == nil {
 				fenced++
 				if handle != nil && !tracked {
-					closings = append(closings, closing{backend: backend, handle: handle})
-					manager.orphanWorkers.Add(1)
+					closings = append(closings, manager.registerCleanupLocked(cleanupJob{
+						id: item.record.ID, backend: backend, handle: handle, cancelFirst: true,
+					}))
 				}
 			}
 			continue
@@ -98,15 +94,7 @@ func (manager *Manager) SweepStalled() int {
 	// revoking authority. Overflow at the orphan ceiling cannot spawn any
 	// replacement and receives bounded background disposal instead.
 	for _, resource := range closings {
-		go func(resource closing) {
-			defer manager.orphanWorkers.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), manager.orphanCleanupTimeout)
-			_ = resource.backend.Cancel(ctx, resource.handle)
-			cancel()
-			ctx, cancel = context.WithTimeout(context.Background(), manager.orphanCleanupTimeout)
-			_ = resource.backend.Close(ctx, resource.handle)
-			cancel()
-		}(resource)
+		manager.launchCleanup(resource)
 	}
 	return fenced
 }
