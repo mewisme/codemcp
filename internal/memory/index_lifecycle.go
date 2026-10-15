@@ -24,16 +24,12 @@ func (l *IndexLifecycle) Ensure(workspaceID string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	fingerprint, err := l.fingerprint(workspaceID)
+	document, fingerprint, err := l.snapshot(workspaceID)
 	if err != nil {
 		return err
 	}
 	if current, ok := l.fingerprints[workspaceID]; ok && current == fingerprint {
 		return nil
-	}
-	document, err := l.Store.LoadDocument(workspaceID)
-	if err != nil {
-		return err
 	}
 	if err := l.Index.Rebuild(workspaceID, document.Entries); err != nil {
 		return err
@@ -52,13 +48,25 @@ func (l *IndexLifecycle) Invalidate(workspaceID string) {
 }
 
 func (l *IndexLifecycle) fingerprint(workspaceID string) (string, error) {
-	data, err := os.ReadFile(l.Store.WorkspacePath(workspaceID))
+	_, fingerprint, err := l.snapshot(workspaceID)
+	return fingerprint, err
+}
+
+// snapshot fingerprints precisely the document used to rebuild the index.
+// Separate reads could otherwise pair a stale hash with newer memory content
+// when a writer commits between fingerprint and LoadDocument.
+func (l *IndexLifecycle) snapshot(workspaceID string) (Document, string, error) {
+	path, err := l.Store.resolveWorkspacePath(workspaceID)
+	if err != nil {
+		return Document{}, "", err
+	}
+	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return "", nil
+		return Document{}, "", nil
 	}
 	if err != nil {
-		return "", err
+		return Document{}, "", err
 	}
 	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), nil
+	return Parse(string(data)), hex.EncodeToString(sum[:]), nil
 }

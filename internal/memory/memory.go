@@ -2,14 +2,17 @@ package memory
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"go.mewis.me/codemcp/internal/configformat"
+	"go.mewis.me/codemcp/internal/oslock"
 	"go.mewis.me/codemcp/internal/state"
 	"go.mewis.me/codemcp/internal/workspace"
+	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
 )
 
 const (
@@ -57,20 +60,97 @@ func (s Store) Write(value string) error {
 }
 
 func (s Store) WorkspacePath(workspaceID string) string {
+	path, _ := s.resolveWorkspacePath(workspaceID)
+	return path
+}
+
+// resolveWorkspacePath never falls back to legacy global storage when a
+// workspace manager cannot resolve a canonical workspace. Legacy state is
+// available only to callers that explicitly create an unmanaged Store.
+func (s Store) resolveWorkspacePath(workspaceID string) (string, error) {
+	if err := workspacestate.ValidateIdentityID(workspaceID); err != nil {
+		return "", fmt.Errorf("invalid workspace memory identity: %w", err)
+	}
 	if s.Workspaces != nil {
-		if local, err := s.Workspaces.LocalState(workspaceID); err == nil {
-			return filepath.Join(local.MemoryRoot(), "MEMORY.md")
+		local, err := s.Workspaces.LocalState(workspaceID)
+		if err != nil {
+			return "", fmt.Errorf("resolve workspace memory root: %w", err)
 		}
+		identity, err := local.LoadIdentity()
+		if err != nil {
+			return "", fmt.Errorf("verify workspace memory identity: %w", err)
+		}
+		if identity.ID != workspaceID {
+			// Registry aliases may resolve to a canonical local identity.
+			canonical, resolveErr := s.Workspaces.CanonicalID(workspaceID)
+			if resolveErr != nil || identity.ID != canonical {
+				return "", fmt.Errorf("workspace memory identity mismatch: requested %s, local %s", workspaceID, identity.ID)
+			}
+		}
+		// The identity marker authenticates the workspace-local .cm root,
+		// but a replaced memory directory or leaf symlink must not redirect
+		// reads and writes to an unrelated filesystem location.
+		memoryRoot := local.MemoryRoot()
+		if info, statErr := os.Lstat(memoryRoot); statErr == nil {
+			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				return "", errors.New("workspace memory root is not a real directory")
+			}
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return "", fmt.Errorf("inspect workspace memory root: %w", statErr)
+		}
+		path := filepath.Join(memoryRoot, "MEMORY.md")
+		if info, statErr := os.Lstat(path); statErr == nil {
+			if !info.Mode().IsRegular() {
+				return "", errors.New("workspace memory file must be a regular file")
+			}
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return "", fmt.Errorf("inspect workspace memory file: %w", statErr)
+		}
+		return path, nil
 	}
 	root := s.Root
 	if root == "" {
 		root = DefaultRoot()
 	}
-	return filepath.Join(root, "workspaces", workspaceID, "MEMORY.md")
+	return filepath.Join(root, "workspaces", workspaceID, "MEMORY.md"), nil
+}
+
+// acquireMemoryMutation serializes the full read-modify-write sequence across
+// goroutines, Store copies, and cooperating CodeMCP processes. Lock a stable
+// sibling pathname, never MEMORY.md itself (atomic saves replace its inode).
+func (s Store) acquireMemoryMutation(workspaceID string) (string, *oslock.Lock, error) {
+	path, err := s.resolveWorkspacePath(workspaceID)
+	if err != nil {
+		return "", nil, err
+	}
+	lock, err := oslock.Acquire(path+".lock", oslock.Exclusive)
+	if err != nil {
+		return "", nil, fmt.Errorf("lock workspace memory mutation: %w", err)
+	}
+	return path, lock, nil
+}
+
+func readDocumentAt(path string) (Document, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return Document{}, nil
+	}
+	if err != nil {
+		return Document{}, err
+	}
+	return Parse(string(data)), nil
+}
+
+func saveDocumentAt(path string, document Document) error {
+	return state.WriteFileAtomic(path, []byte(Render(normalizeDocument(document))), 0600)
 }
 
 func (s Store) Load(workspaceID string) (string, error) {
-	data, err := os.ReadFile(s.WorkspacePath(workspaceID))
+	path, err := s.resolveWorkspacePath(workspaceID)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return "", nil
 	}
@@ -89,30 +169,24 @@ func (s Store) Load(workspaceID string) (string, error) {
 }
 
 func (s Store) LoadDocument(workspaceID string) (Document, error) {
-	data, err := os.ReadFile(s.WorkspacePath(workspaceID))
-	if os.IsNotExist(err) {
-		return Document{}, nil
-	}
+	path, err := s.resolveWorkspacePath(workspaceID)
 	if err != nil {
 		return Document{}, err
 	}
-	return Parse(string(data)), nil
+	return readDocumentAt(path)
 }
 
-func (s Store) SaveDocument(workspaceID string, document Document) (string, error) {
-	workspaceID = strings.TrimSpace(workspaceID)
-	if workspaceID == "" {
-		return "", errors.New("workspace id is required")
-	}
-	document = normalizeDocument(document)
-	path := s.WorkspacePath(workspaceID)
-	if err := state.WriteFileAtomic(path, []byte(Render(document)), 0600); err != nil {
+func (s Store) SaveDocument(workspaceID string, document Document) (path string, err error) {
+	path, lock, err := s.acquireMemoryMutation(workspaceID)
+	if err != nil {
 		return "", err
 	}
-	return path, nil
+	defer func() { err = errors.Join(err, lock.Release()) }()
+	err = saveDocumentAt(path, document)
+	return path, err
 }
 
-func (s Store) Upsert(workspaceID, scope, key, note string) (string, error) {
+func (s Store) Upsert(workspaceID, scope, key, note string) (path string, err error) {
 	scope, note = normalizeName(scope), normalizeNote(note)
 	if scope == "" {
 		return "", errors.New("scope is required")
@@ -121,7 +195,12 @@ func (s Store) Upsert(workspaceID, scope, key, note string) (string, error) {
 	if note == "" {
 		return "", errors.New("note is required")
 	}
-	document, err := s.LoadDocument(workspaceID)
+	path, lock, err := s.acquireMemoryMutation(workspaceID)
+	if err != nil {
+		return "", err
+	}
+	defer func() { err = errors.Join(err, lock.Release()) }()
+	document, err := readDocumentAt(path)
 	if err != nil {
 		return "", err
 	}
@@ -136,7 +215,10 @@ func (s Store) Upsert(workspaceID, scope, key, note string) (string, error) {
 	if !updated {
 		document.Entries = append(document.Entries, Entry{Scope: scope, Key: key, Note: note})
 	}
-	return s.SaveDocument(workspaceID, document)
+	if err := saveDocumentAt(path, document); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 func (s Store) Get(workspaceID, scope, key string) ([]Entry, error) {
@@ -163,19 +245,24 @@ func (s Store) Get(workspaceID, scope, key string) ([]Entry, error) {
 	return entries, nil
 }
 
-func (s Store) Remove(workspaceID, scope, key string) (int, string, error) {
+func (s Store) Remove(workspaceID, scope, key string) (removed int, path string, err error) {
 	scope = normalizeName(scope)
 	if scope == "" {
 		return 0, "", errors.New("scope is required")
 	}
 	hasKey := strings.TrimSpace(key) != ""
 	key = canonicalKey(scope, key)
-	document, err := s.LoadDocument(workspaceID)
+	path, lock, err := s.acquireMemoryMutation(workspaceID)
+	if err != nil {
+		return 0, "", err
+	}
+	defer func() { err = errors.Join(err, lock.Release()) }()
+	document, err := readDocumentAt(path)
 	if err != nil {
 		return 0, "", err
 	}
 	kept := make([]Entry, 0, len(document.Entries))
-	removed := 0
+	removed = 0
 	for _, item := range document.Entries {
 		match := strings.EqualFold(item.Scope, scope) && (!hasKey || strings.EqualFold(item.Key, key))
 		if match {
@@ -185,11 +272,13 @@ func (s Store) Remove(workspaceID, scope, key string) (int, string, error) {
 		kept = append(kept, item)
 	}
 	if removed == 0 {
-		return 0, s.WorkspacePath(workspaceID), nil
+		return 0, path, nil
 	}
 	document.Entries = kept
-	path, err := s.SaveDocument(workspaceID, document)
-	return removed, path, err
+	if err := saveDocumentAt(path, document); err != nil {
+		return removed, "", err
+	}
+	return removed, path, nil
 }
 
 func Parse(value string) Document {

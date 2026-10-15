@@ -28,7 +28,10 @@ type OptimizationAnalysis struct {
 }
 
 func (s Store) Analyze(workspaceID, scope string) (OptimizationAnalysis, error) {
-	path := s.WorkspacePath(workspaceID)
+	path, err := s.resolveWorkspacePath(workspaceID)
+	if err != nil {
+		return OptimizationAnalysis{}, err
+	}
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return OptimizationAnalysis{Groups: []OptimizationGroup{}}, nil
