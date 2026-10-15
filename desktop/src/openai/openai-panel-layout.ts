@@ -1,14 +1,15 @@
 // The resizable library performs the 0%/20% snap and hysteresis itself.
 // Only user-committed layouts may update the persisted Desktop layout state.
-export const MAX_OPENAI_FANOUT_PERCENT = 100 / 3
+export const MAX_OPENAI_FANOUT_PERCENT = 50
 export const MIN_OPENAI_PRIMARY_PERCENT = 100 - MAX_OPENAI_FANOUT_PERCENT
+const DEFAULT_OPENAI_FANOUT_PERCENT = 100 / 3
 export const DEFAULT_OPENAI_PANELS = {
-  primary: MIN_OPENAI_PRIMARY_PERCENT,
-  fanout: MAX_OPENAI_FANOUT_PERCENT,
+  primary: 100 - DEFAULT_OPENAI_FANOUT_PERCENT,
+  fanout: DEFAULT_OPENAI_FANOUT_PERCENT,
 }
 
 // Stored layouts and imperative expands must obey the same constraints as
-// dragging the divider, including layouts saved before the one-third limit.
+// dragging the divider, including layouts saved before the half-width limit.
 export function constrainOpenAIExpandedPanels(layout: Record<string, number>) {
   const fanout = Math.max(
     20,

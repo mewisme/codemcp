@@ -221,6 +221,7 @@ pub async fn desktop_surface_reconcile_bounds(
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn desktop_surface_set_visible(
+    app: tauri::AppHandle,
     state: State<'_, NativeState>,
     surface_id: String,
     visible: bool,
@@ -229,7 +230,21 @@ pub async fn desktop_surface_set_visible(
     state
         .surface_host()
         .set_local_visibility(&runtime_id, &surface_id, visible)
-        .map_err(|error| error.message)
+        .map_err(|error| error.message)?;
+    // The host normally only queues the placement on Tauri's UI thread.
+    // Keep the native rectangle parked (or positioned) before acknowledging
+    // visibility to React, otherwise a resized child can cover the new pane
+    // even after the shell removes its resize placeholder.
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = sender.send(());
+    })
+    .map_err(|error| error.to_string())?;
+    tokio::time::timeout(std::time::Duration::from_secs(3), receiver)
+        .await
+        .map_err(|_| "native WebView visibility confirmation timed out".to_owned())?
+        .map_err(|_| "native WebView visibility confirmation was cancelled".to_owned())?;
+    Ok(())
 }
 
 /// Only the trusted Desktop shell may choose whether native managed browser

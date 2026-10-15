@@ -57,10 +57,20 @@ describe("Desktop layout state", () => {
     }
   })
 
-  it("constrains legacy wide fanout layouts on load while preserving smaller widths", () => {
+  it("constrains legacy layouts above half width while preserving smaller widths", () => {
     for (const [before, after] of [
-      [{ primary: 65, fanout: 35 }, DEFAULT_OPENAI_PANELS],
-      [{ primary: 40, fanout: 60 }, DEFAULT_OPENAI_PANELS],
+      [
+        { primary: 65, fanout: 35 },
+        { primary: 65, fanout: 35 },
+      ],
+      [
+        { primary: 50, fanout: 50 },
+        { primary: 50, fanout: 50 },
+      ],
+      [
+        { primary: 40, fanout: 60 },
+        { primary: 50, fanout: 50 },
+      ],
       [
         { primary: 75, fanout: 25 },
         { primary: 75, fanout: 25 },
@@ -74,16 +84,19 @@ describe("Desktop layout state", () => {
     }
   })
 
-  it("never writes a subagent pane wider than one third", () => {
+  it("never writes a subagent pane wider than half the panel group", () => {
     const { result } = renderHook(() => useDesktopLayoutState())
     act(() => {
-      result.current.update({ openaiPanels: { primary: 50, fanout: 50 } })
+      result.current.update({ openaiPanels: { primary: 40, fanout: 60 } })
     })
-    expect(result.current.state.openaiPanels).toEqual(DEFAULT_OPENAI_PANELS)
+    expect(result.current.state.openaiPanels).toEqual({
+      primary: 50,
+      fanout: 50,
+    })
     expect(
       JSON.parse(localStorage.getItem("codemcp-desktop-layout-v1") ?? "{}")
         .openaiPanels
-    ).toEqual(DEFAULT_OPENAI_PANELS)
+    ).toEqual({ primary: 50, fanout: 50 })
   })
 
   it("ignores obsolete Home resizable layout preferences", () => {

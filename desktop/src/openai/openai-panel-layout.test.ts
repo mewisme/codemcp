@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest"
 
 import {
   commitOpenAIUserPanelLayout,
-  DEFAULT_OPENAI_PANELS,
   MAX_OPENAI_FANOUT_PERCENT,
 } from "./openai-panel-layout"
 
@@ -36,17 +35,17 @@ describe("OpenAI Workspace user resize completion", () => {
     })
   })
 
-  it("clamps a drag to one third without toggling and never repeats a collapse transition", () => {
+  it("clamps a drag to half without toggling and never repeats a collapse transition", () => {
     const saveExpanded = vi.fn()
     const setCollapsed = vi.fn()
     commitOpenAIUserPanelLayout(
-      { primary: 57, fanout: 43 },
+      { primary: 43, fanout: 57 },
       false,
       saveExpanded,
       setCollapsed
     )
     expect(saveExpanded).toHaveBeenCalledOnce()
-    expect(saveExpanded).toHaveBeenCalledWith(DEFAULT_OPENAI_PANELS)
+    expect(saveExpanded).toHaveBeenCalledWith({ primary: 50, fanout: 50 })
     expect(setCollapsed).not.toHaveBeenCalled()
     commitOpenAIUserPanelLayout(
       { primary: 100, fanout: 0 },
@@ -58,7 +57,7 @@ describe("OpenAI Workspace user resize completion", () => {
     expect(setCollapsed).not.toHaveBeenCalled()
   })
 
-  it("allows smaller fanout widths but never persists more than one third", () => {
+  it("allows smaller fanout widths but never persists more than half", () => {
     const saveExpanded = vi.fn()
     const setCollapsed = vi.fn()
     commitOpenAIUserPanelLayout(
@@ -71,6 +70,14 @@ describe("OpenAI Workspace user resize completion", () => {
 
     commitOpenAIUserPanelLayout(
       { primary: 60, fanout: 40 },
+      false,
+      saveExpanded,
+      setCollapsed
+    )
+    expect(saveExpanded).toHaveBeenLastCalledWith({ primary: 60, fanout: 40 })
+
+    commitOpenAIUserPanelLayout(
+      { primary: 40, fanout: 60 },
       false,
       saveExpanded,
       setCollapsed

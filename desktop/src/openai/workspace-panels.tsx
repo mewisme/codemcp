@@ -99,6 +99,9 @@ export function OpenAIWorkspacePanels({
     cancelAgent,
   } = agents
   const fanoutVisible = connected && !collapsed
+  const initialPanels = collapsed
+    ? { primary: 100, fanout: 0 }
+    : constrainOpenAIExpandedPanels(panels)
   const panelGroupRef = useRef<GroupImperativeHandle | null>(null)
   const expandedPanelsRef = useRef(constrainOpenAIExpandedPanels(panels))
   useLayoutEffect(() => {
@@ -118,11 +121,7 @@ export function OpenAIWorkspacePanels({
         orientation="horizontal"
         id="desktop-openai-panels"
         groupRef={panelGroupRef}
-        defaultLayout={
-          collapsed
-            ? { primary: 100, fanout: 0 }
-            : constrainOpenAIExpandedPanels(panels)
-        }
+        defaultLayout={initialPanels}
         onLayoutChanged={(layout, meta) => {
           if (!meta.isUserInteraction) return
           commitOpenAIUserPanelLayout(
@@ -136,7 +135,7 @@ export function OpenAIWorkspacePanels({
       >
         <ResizablePanel
           id="primary"
-          defaultSize={`${MIN_OPENAI_PRIMARY_PERCENT}%`}
+          defaultSize={`${initialPanels.primary}%`}
           minSize={`${MIN_OPENAI_PRIMARY_PERCENT}%`}
           maxSize="100%"
         >
@@ -194,7 +193,7 @@ export function OpenAIWorkspacePanels({
         />
         <ResizablePanel
           id="fanout"
-          defaultSize={`${MAX_OPENAI_FANOUT_PERCENT}%`}
+          defaultSize={`${initialPanels.fanout}%`}
           minSize="20%"
           maxSize={`${MAX_OPENAI_FANOUT_PERCENT}%`}
           collapsible

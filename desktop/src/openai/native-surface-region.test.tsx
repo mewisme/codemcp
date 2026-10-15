@@ -1,7 +1,10 @@
 import { act, render, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { setDesktopSurfaceBounds } from "../native"
+import {
+  reconcileDesktopSurfaceBounds,
+  setDesktopSurfaceBounds,
+} from "../native"
 import { NativeSurfaceRegion } from "./native-surface-region"
 import { setNativeSurfaceVisibilityInOrder } from "./native-surface-visibility"
 
@@ -25,6 +28,9 @@ describe("native surface bounds and visibility queue", () => {
     x = 120
     width = 600
     vi.mocked(setDesktopSurfaceBounds).mockReset().mockResolvedValue(undefined)
+    vi.mocked(reconcileDesktopSurfaceBounds)
+      .mockReset()
+      .mockResolvedValue(false)
     vi.mocked(setNativeSurfaceVisibilityInOrder)
       .mockReset()
       .mockResolvedValue(undefined)
@@ -55,6 +61,33 @@ describe("native surface bounds and visibility queue", () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it("reconciles a visible managed agent's native bounds after layout changes", async () => {
+    const { unmount } = render(
+      <NativeSurfaceRegion
+        surfaceId="managed_resized"
+        active
+        obscured={false}
+        label="Managed agent surface"
+      />
+    )
+    await waitFor(() =>
+      expect(setNativeSurfaceVisibilityInOrder).toHaveBeenCalledWith(
+        "managed_resized",
+        true
+      )
+    )
+    width = 500
+    await waitFor(
+      () =>
+        expect(reconcileDesktopSurfaceBounds).toHaveBeenCalledWith(
+          "managed_resized",
+          { x: 120, y: 180, width: 500, height: 480 }
+        ),
+      { timeout: 3600 }
+    )
+    unmount()
   })
 
   it("coalesces in-flight bounds updates before showing the native WebView", async () => {

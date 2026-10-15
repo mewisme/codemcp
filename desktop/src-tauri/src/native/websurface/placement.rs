@@ -118,6 +118,16 @@ impl TauriChildWebviewAdapter {
             };
             if let Err(error) = webview.set_bounds(surface_rect(bounds)) {
                 eprintln!("CodeMCP native WebView placement failed for {label}: {error}");
+                // A failed offscreen park or shrink leaves the old child window
+                // above React, potentially covering an empty Managed Agents
+                // pane. Hide only on failure; a later successful present will
+                // show the same controller without navigating or recreating it.
+                if let Err(hide_error) = webview.hide() {
+                    eprintln!(
+                        "CodeMCP native WebView fallback hide failed for {label}: {hide_error}"
+                    );
+                }
+                return;
             }
             // Normal bounds updates never need another show() (which can
             // trigger Win32 focus/window events). Only a visibility or route

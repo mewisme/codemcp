@@ -231,7 +231,6 @@ export function useNativeSurfacePlacement({
         height: rect.height,
       }
       void sampleGeometry(rect)
-      if (!keepVisible) return
       inFlight = true
       void (async () => {
         try {

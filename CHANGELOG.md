@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Desktop OpenAI Workspace now allows Managed Agents to occupy up to half of the shared session area while preserving the previous one-third default. Panel defaults match persisted layouts, and native WebView placement, visibility acknowledgements, failed-move fallback, and agent geometry reconciliation reduce stale browser rectangles overlapping resized panes.
+
 ### Added
 
 - Independently restartable runtime services now have `cm service list` and `cm service restart <name>` with `--json` support through the authenticated local control endpoint and canonical operation dispatcher. The runtime TUI provides list and targeted restart actions. OpenAI tunnel, Telegram, approval explanations and notification bridges, and individually enabled `upstream:<id>` servers can reconnect without replacing the Go process, MCP listeners, or unrelated sessions. Upstream restarts also refresh only that server's published MCP tool schemas. Core ownership and stores that cannot safely be restarted remain outside this list.
