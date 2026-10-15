@@ -156,7 +156,7 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		if err != nil {
 			return Result{}, err
 		}
-		gitArgs := []string{"diff"}
+		gitArgs := []string{"diff", "--no-ext-diff", "--no-textconv"}
 		if staged {
 			gitArgs = append(gitArgs, "--staged")
 		}
@@ -217,26 +217,17 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		if err != nil {
 			return Result{}, err
 		}
-		gitArgs := []string{"add"}
-		outputFiles := []string{"-A"}
-		if all && len(files) == 0 {
-			gitArgs = append(gitArgs, "-A")
-		} else if len(files) > 0 {
-			pathspecs, err := gitPathspecs(workspaces, location, files, false)
-			if err != nil {
-				return Result{}, err
-			}
-			gitArgs = append(gitArgs, "--")
-			gitArgs = append(gitArgs, pathspecs...)
-			outputFiles = files
-		} else {
+		if !all && len(files) == 0 {
 			return Result{}, errors.New("files is required when all=false")
 		}
-		result, err := runGit(ctx, location.CWD, gitArgs...)
+		selected, err := gitMutationPaths(ctx, workspaces, location, files, all && len(files) == 0, "")
 		if err != nil {
 			return Result{}, err
 		}
-		return JSONResult(GitAddResult{Path: location.CWD, Files: outputFiles, Output: result.Stdout}), nil
+		if _, err := gitStageValidated(ctx, workspaces, location, selected); err != nil {
+			return Result{}, err
+		}
+		return JSONResult(GitAddResult{Path: location.CWD, Files: selected, Output: fmt.Sprintf("Staged %d validated files", len(selected))}), nil
 	})
 
 	register("git_commit", "Git Commit", "Create a commit; stages all first unless stage_all=false.", gitLocationSchema(`"message":{"type":"string"},"stage_all":{"type":"boolean","default":true},`), `{"type":"object","properties":{"path":{"type":"string"},"message":{"type":"string"},"output":{"type":"string"}},"required":["path","message","output"],"additionalProperties":false}`, RiskEdit, func(ctx context.Context, args map[string]any) (Result, error) {
@@ -262,13 +253,40 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 				return Result{}, fmt.Errorf("apply commit attribution: %w", err)
 			}
 		}
+		// git commit consumes the entire index regardless of the requested
+		// working directory. Reject unrelated pre-staged entries first.
+		if err := gitValidateStaged(ctx, workspaces, location); err != nil {
+			return Result{}, err
+		}
+		// Catch invalid author/committer configuration before staging. Git may
+		// rewrite index stat data even if an eventual commit fails.
+		for _, variable := range []string{"GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"} {
+			if _, err := runGit(ctx, location.CWD, "var", variable); err != nil {
+				return Result{}, fmt.Errorf("Git commit identity unavailable: %w", err)
+			}
+		}
+		var staged *gitIndexChange
 		if stageAll {
-			if _, err := runGit(ctx, location.CWD, "add", "-A"); err != nil {
+			paths, err := gitMutationPaths(ctx, workspaces, location, nil, true, "")
+			if err != nil {
+				return Result{}, err
+			}
+			staged, err = gitStageValidated(ctx, workspaces, location, paths)
+			if err != nil {
 				return Result{}, err
 			}
 		}
+		if err := gitValidateStaged(ctx, workspaces, location); err != nil {
+			if staged != nil {
+				return Result{}, errors.Join(err, staged.rollback())
+			}
+			return Result{}, err
+		}
 		result, err := runGit(ctx, location.CWD, "commit", "-m", message)
 		if err != nil {
+			if staged != nil {
+				return Result{}, errors.Join(err, staged.rollback())
+			}
 			return Result{}, err
 		}
 		return JSONResult(GitCommitResult{Path: location.CWD, Message: message, Output: result.Stdout}), nil
@@ -299,6 +317,11 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 				return Result{}, err
 			}
 			namePtr = &name
+			if action == "switch" || action == "create-and-switch" {
+				if err := gitValidateRepositoryMutation(ctx, workspaces, location, ""); err != nil {
+					return Result{}, err
+				}
+			}
 			switch action {
 			case "create":
 				gitArgs = []string{"branch", name}
@@ -325,6 +348,9 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 			return Result{}, err
 		}
 		if err := validateBranchName(ctx, location.CWD, branch); err != nil {
+			return Result{}, err
+		}
+		if err := gitValidateRepositoryMutation(ctx, workspaces, location, branch); err != nil {
 			return Result{}, err
 		}
 		result, err := runGit(ctx, location.CWD, "switch", branch)
@@ -357,23 +383,20 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		if err := validateGitScalar("source", source); err != nil {
 			return Result{}, err
 		}
-		pathspecs, err := gitPathspecs(workspaces, location, files, false)
+		pathspecs, err := gitMutationPaths(ctx, workspaces, location, files, false, source)
 		if err != nil {
 			return Result{}, err
 		}
-		restoreArgs := []string{"restore", "--source", source, "--"}
-		restoreArgs = append(restoreArgs, pathspecs...)
-		result, runErr := runGitRaw(ctx, location.CWD, restoreArgs...)
-		if runErr != nil {
-			return Result{}, runErr
+		if len(pathspecs) == 0 {
+			return Result{}, errors.New("no tracked files match the restore request")
 		}
-		if result.ExitCode != 0 {
-			checkoutArgs := []string{"checkout", source, "--"}
-			checkoutArgs = append(checkoutArgs, pathspecs...)
-			result, err = runGit(ctx, location.CWD, checkoutArgs...)
-			if err != nil {
-				return Result{}, err
-			}
+		if err := gitRejectExternalFilters(ctx, location.RepoRoot); err != nil {
+			return Result{}, err
+		}
+		result, err := runGitOptions(ctx, location.RepoRoot, gitexec.Options{Input: gitLiteralPathspecInput(pathspecs)},
+			"restore", "--source", source, "--pathspec-from-file=-", "--pathspec-file-nul")
+		if err != nil {
+			return Result{}, err
 		}
 		output := result.Stdout
 		if output == "" {
@@ -429,6 +452,9 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		gitArgs = append(gitArgs, remote)
 		if branchPtr != nil {
 			gitArgs = append(gitArgs, branch)
+		}
+		if err := gitValidateRepositoryMutation(ctx, workspaces, location, ""); err != nil {
+			return Result{}, err
 		}
 		result, err := runGit(ctx, location.CWD, gitArgs...)
 		if err != nil {
@@ -508,11 +534,17 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		if action == "list" {
 			gitArgs = append(gitArgs, "list")
 		} else if action == "push" {
+			if err := gitValidateRepositoryMutation(ctx, workspaces, location, ""); err != nil {
+				return Result{}, err
+			}
 			gitArgs = append(gitArgs, "push")
 			if strings.TrimSpace(message) != "" {
 				gitArgs = append(gitArgs, "-m", message)
 			}
 		} else {
+			if err := gitValidateRepositoryMutation(ctx, workspaces, location, ""); err != nil {
+				return Result{}, err
+			}
 			gitArgs = append(gitArgs, action)
 		}
 		result, err := runGit(ctx, location.CWD, gitArgs...)
@@ -540,6 +572,9 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 			return Result{}, err
 		}
 		if err := validateGitScalar("ref", ref); err != nil {
+			return Result{}, err
+		}
+		if err := gitValidateRepositoryMutation(ctx, workspaces, location, ref); err != nil {
 			return Result{}, err
 		}
 		result, err := runGit(ctx, location.CWD, "reset", "--"+mode, ref)
@@ -584,6 +619,15 @@ func resolveGitLocation(ctx context.Context, workspaces *workspace.Manager, args
 	repoRoot, err := workspaces.ResolvePath(workspaceID, item.Path, result.Stdout, true)
 	if err != nil {
 		return gitLocation{}, fmt.Errorf("git repository root escapes registered workspace: %w", err)
+	}
+	// A .git file or linked worktree can redirect the mutable Git directory
+	// outside the worktree. Validate its separate authorization boundary.
+	gitDir, err := runGit(ctx, cwd, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return gitLocation{}, fmt.Errorf("resolve Git metadata directory: %w", err)
+	}
+	if _, err := workspaces.ResolvePath(workspaceID, item.Path, gitDir.Stdout, true); err != nil {
+		return gitLocation{}, fmt.Errorf("Git metadata directory escapes authorized workspace roots: %w", err)
 	}
 	infoLocation := gitLocation{Workspace: item, CWD: cwd, RepoRoot: repoRoot}
 	return infoLocation, nil
