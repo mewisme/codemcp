@@ -41,8 +41,11 @@ export class DesktopRuntimeTransport implements RuntimeOperationTransport {
   ) {
     if (
       !this.binding?.targetId ||
-      this.binding.generation === undefined ||
-      !this.binding.runId
+      this.binding.targetId.trim() !== this.binding.targetId ||
+      !Number.isSafeInteger(this.binding.generation) ||
+      (this.binding.generation ?? -1) < 0 ||
+      !this.binding.runId ||
+      this.binding.runId.trim() !== this.binding.runId
     ) {
       return Promise.reject(new Error("Desktop runtime session is not bound"))
     }

@@ -133,12 +133,27 @@ pub async fn desktop_runtime_retry(
 #[tauri::command(rename_all = "snake_case")]
 pub async fn desktop_runtime_lifecycle(
     state: State<'_, NativeState>,
+    webview: tauri::Webview,
     expected_target_id: String,
     action: String,
+    expected_generation: u64,
+    expected_state: runtime::RuntimeTargetState,
+    expected_run_id: Option<String>,
+    confirmed: bool,
 ) -> Result<runtime::RuntimeTargetView, String> {
+    if webview.label() != SHELL_WEBVIEW_LABEL {
+        return Err("native runtime lifecycle requires the trusted Desktop shell".into());
+    }
     state
         .runtime_targets()
-        .lifecycle_target(&expected_target_id, &action)
+        .lifecycle_target(
+            &expected_target_id,
+            &action,
+            expected_generation,
+            expected_state,
+            expected_run_id.as_deref(),
+            confirmed,
+        )
         .await
 }
 

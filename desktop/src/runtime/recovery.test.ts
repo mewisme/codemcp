@@ -50,6 +50,22 @@ describe("Desktop recovery presentations", () => {
       })?.message
     ).toContain("incompatible")
   })
+  it("does not claim missing trusted executable can be fixed by ordinary setup", () => {
+    const recovery = desktopRecovery(
+      "disconnected",
+      "",
+      {
+        ...target,
+        state: "missing",
+        recovery: "prerequisite_required",
+        binary_installed: false,
+      },
+      connection
+    )
+    expect(recovery?.action).toBe("runtime")
+    expect(recovery?.message).toContain("verified CodeMCP runtime executable")
+    expect(recovery?.message).not.toContain("initial setup")
+  })
   it("distinguishes native host degradation and runtime replacement from a healthy session", () => {
     expect(
       desktopRecovery("degraded", "", { ...target, degraded: true }, connection)

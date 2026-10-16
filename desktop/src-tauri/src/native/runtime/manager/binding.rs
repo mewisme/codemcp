@@ -71,3 +71,40 @@ pub(super) fn validate_operation_name(operation: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub(super) fn validate_native_lifecycle_binding(
+    expected_target_id: &str,
+    expected_generation: u64,
+    expected_state: RuntimeTargetState,
+    expected_run_id: Option<&str>,
+    actual: &RuntimeTarget,
+    active_generation: u64,
+    confirmed: bool,
+) -> Result<(), String> {
+    if !confirmed {
+        return Err("native runtime lifecycle confirmation is required".to_owned());
+    }
+    if expected_target_id.is_empty()
+        || expected_target_id != actual.target_id
+        || expected_generation != active_generation
+        || expected_state != actual.state
+    {
+        return Err("native runtime target or state changed; refresh before continuing".to_owned());
+    }
+    if actual.running {
+        if actual.run_id.is_empty() || expected_run_id != Some(actual.run_id.as_str()) {
+            return Err("native runtime run changed; refresh before continuing".to_owned());
+        }
+    } else if expected_run_id.is_some_and(|run| !run.is_empty()) {
+        return Err("native runtime was stopped after the last observed run".to_owned());
+    }
+    if !actual.binary_installed {
+        return Err(
+            "verified CodeMCP executable is required before lifecycle management".to_owned(),
+        );
+    }
+    if actual.ownership_conflict {
+        return Err("runtime target ownership conflict blocks lifecycle changes".to_owned());
+    }
+    Ok(())
+}

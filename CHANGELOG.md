@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop offline runtime lifecycle actions now require a fresh native target generation, unchanged inspected state, explicit confirmation and trusted shell origin before invoking the existing Go-owned launcher command. Missing native CodeMCP executables are classified as prerequisites instead of generic retryable discovery failures; shared RuntimeClient rejects malformed target/run/generation bindings and does not infer setup can supply an unverified binary.
+
 - Go runtime status sync now wakes single-target long-poll clients only for changes to their selected owner, rather than scheduling them for unrelated target updates. Bounded all-target HTTP pagination clones only the authorized current page instead of the entire catalog, while preserving signed run/scope/revision cursors and existing 409 resync behavior. New high-concurrency and 104-request admission tests cover wakeup fanout, overflow/tombstones, authorization, redaction and slot cleanup; latency and memory benchmarks are included.
 
 - CLI, TUI and Telegram now share the Go runtime's canonical component status contract without replacing existing service-control routes. New `cm service status` supports typed target selection and delta/page cursors, while `service restart --wait` and manual `service reconnect tunnel --wait` verify a fresh health transition rather than assuming ACK means ready. TUI shows compact per-target health and operation progress; Telegram exposes only fixed global status through its authenticated, signed navigation and preserves its released `/status` presentation. No additional restart permission or browser-side bearer access is introduced.

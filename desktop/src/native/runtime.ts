@@ -63,6 +63,7 @@ export type RuntimeTargetState =
 
 export type RuntimeTargetRecovery =
   | "none"
+  | "prerequisite_required"
   | "setup_required"
   | "start_required"
   | "retry"
@@ -169,10 +170,20 @@ export function retryRuntimeTarget(targetId: string) {
 
 export function manageRuntimeTarget(
   targetId: string,
-  action: "down" | "restart"
+  action: "down" | "restart",
+  binding: {
+    generation: number
+    state: RuntimeTargetState
+    runId?: string
+    confirmed: true
+  }
 ) {
   return invoke<RuntimeTargetView>("desktop_runtime_lifecycle", {
     expected_target_id: targetId,
     action,
+    expected_generation: binding.generation,
+    expected_state: binding.state,
+    expected_run_id: binding.runId,
+    confirmed: binding.confirmed,
   })
 }

@@ -231,7 +231,23 @@ export function useRuntimeActions({
       // The active runtime still owns service lifecycle, install and update policy.
       // The confirmation is rendered here, then passed as a canonical reviewer flag.
       if (!connected && selected !== "update") {
-        await manageRuntimeTarget(target.target_id, selected)
+        const snapshot = await readRuntimeTargets()
+        const inspected = snapshot.targets.find(
+          (item) => item.target_id === target.target_id
+        )
+        if (
+          !inspected ||
+          inspected.state !== target.state ||
+          !inspected.binary_installed
+        ) {
+          throw new Error("Runtime target changed or has no verified executable.")
+        }
+        await manageRuntimeTarget(target.target_id, selected, {
+          generation: snapshot.switch_generation,
+          state: target.state,
+          runId: target.running ? runId : undefined,
+          confirmed: true,
+        })
       } else {
         await invokeDesktopRuntimeOperation(
           operation,

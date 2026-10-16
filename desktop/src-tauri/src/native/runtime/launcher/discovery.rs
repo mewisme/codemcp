@@ -89,10 +89,15 @@ impl CommandRuntimeLauncher {
         if self.wsl_dev.is_none() {
             match self.inspect_target(&native_locator).await {
                 Ok(target) => targets.push(target),
-                Err(_) => issues.push(RuntimeTargetDiscoveryIssue {
+                Err(error) => issues.push(RuntimeTargetDiscoveryIssue {
                     locator: native_locator,
-                    code: "native_runtime_unavailable".to_owned(),
-                    retryable: true,
+                    code: if matches!(error, RuntimeLauncherError::RuntimeBinaryMissing) {
+                        "runtime_binary_missing"
+                    } else {
+                        "native_runtime_unavailable"
+                    }
+                    .to_owned(),
+                    retryable: !matches!(error, RuntimeLauncherError::RuntimeBinaryMissing),
                 }),
             }
         }

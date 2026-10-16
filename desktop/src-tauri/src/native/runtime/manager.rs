@@ -41,8 +41,8 @@ pub use attachment::RuntimeAttachmentStatus;
 #[cfg(test)]
 use binding::validate_expected_target_id;
 use binding::{
-    matches_active_target, same_runtime_incarnation, validate_operation_name,
-    validate_operator_binding,
+    matches_active_target, same_runtime_incarnation, validate_native_lifecycle_binding,
+    validate_operation_name, validate_operator_binding,
 };
 use candidate::ActiveRuntime;
 pub use dev_restart::DevRestartStatus;
@@ -123,12 +123,25 @@ impl RuntimeTargetManager {
         &self,
         expected_target_id: &str,
         action: &str,
+        expected_generation: u64,
+        expected_state: RuntimeTargetState,
+        expected_run_id: Option<&str>,
+        confirmed: bool,
     ) -> Result<RuntimeTargetView, String> {
         let _guard = self
             .attach_lock
             .try_lock()
             .map_err(|_| "Desktop runtime attachment is already in progress".to_owned())?;
         let (locator, target) = self.resolve_target(expected_target_id).await?;
+        validate_native_lifecycle_binding(
+            expected_target_id,
+            expected_generation,
+            expected_state,
+            expected_run_id,
+            &target,
+            self.switch_generation.load(Ordering::SeqCst),
+            confirmed,
+        )?;
         let action = match action {
             "down" => RuntimeLifecycleAction::Down,
             "restart" => RuntimeLifecycleAction::Restart,
@@ -466,6 +479,120 @@ mod tests {
                 ready: true,
             }],
             diagnostics: Vec::<RuntimeTargetDiagnostic>::new(),
+        }
+    }
+
+    #[test]
+    fn offline_lifecycle_requires_fresh_target_generation_state_confirmation_and_binary() {
+        let mut inspected = target();
+        inspected.state = RuntimeTargetState::Stopped;
+        inspected.running = false;
+        inspected.run_id.clear();
+        let expected = inspected.target_id.clone();
+        assert!(validate_native_lifecycle_binding(
+            &expected,
+            5,
+            RuntimeTargetState::Stopped,
+            None,
+            &inspected,
+            5,
+            true
+        )
+        .is_ok());
+        assert!(validate_native_lifecycle_binding(
+            &expected,
+            5,
+            RuntimeTargetState::Stopped,
+            None,
+            &inspected,
+            5,
+            false
+        )
+        .is_err());
+        assert!(validate_native_lifecycle_binding(
+            &expected,
+            4,
+            RuntimeTargetState::Stopped,
+            None,
+            &inspected,
+            5,
+            true
+        )
+        .is_err());
+        assert!(validate_native_lifecycle_binding(
+            "target_fedcba9876543210",
+            5,
+            RuntimeTargetState::Stopped,
+            None,
+            &inspected,
+            5,
+            true
+        )
+        .is_err());
+        assert!(validate_native_lifecycle_binding(
+            &expected,
+            5,
+            RuntimeTargetState::Ready,
+            None,
+            &inspected,
+            5,
+            true
+        )
+        .is_err());
+        inspected.binary_installed = false;
+        assert_eq!(
+            inspected.recovery(),
+            super::super::model::RuntimeTargetRecovery::PrerequisiteRequired
+        );
+        assert!(validate_native_lifecycle_binding(
+            &expected,
+            5,
+            RuntimeTargetState::Stopped,
+            None,
+            &inspected,
+            5,
+            true
+        )
+        .is_err());
+        inspected.binary_installed = true;
+        inspected.ownership_conflict = true;
+        assert!(validate_native_lifecycle_binding(
+            &expected,
+            5,
+            RuntimeTargetState::Stopped,
+            None,
+            &inspected,
+            5,
+            true
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn native_lifecycle_rejects_missing_or_replaced_run_when_runtime_is_running() {
+        let inspected = target();
+        let id = inspected.target_id.as_str();
+        assert!(validate_native_lifecycle_binding(
+            id,
+            9,
+            RuntimeTargetState::Ready,
+            Some(inspected.run_id.as_str()),
+            &inspected,
+            9,
+            true
+        )
+        .is_ok());
+        for run in [None, Some("run_fedcba9876543210")] {
+            assert!(validate_native_lifecycle_binding(
+                id,
+                9,
+                RuntimeTargetState::Ready,
+                run,
+                &inspected,
+                9,
+                true
+            )
+            .is_err());
         }
     }
 

@@ -199,4 +199,24 @@ describe("RuntimeClient cross-adapter contract", () => {
       "run_first",
     ])
   })
+
+  it("rejects invalid binding generations and ambiguous identities before native IPC", async () => {
+    const calls: unknown[][] = []
+    const invoke: DesktopRuntimeInvoke = async (...args) => {
+      calls.push(args)
+      return workspace as never
+    }
+    for (const binding of [
+      { targetId: " ", generation: 1, runId: "run_one" },
+      { targetId: "target_one ", generation: 1, runId: "run_one" },
+      { targetId: "target_one", generation: -1, runId: "run_one" },
+      { targetId: "target_one", generation: Number.MAX_SAFE_INTEGER + 1, runId: "run_one" },
+      { targetId: "target_one", generation: Number.NaN, runId: "run_one" },
+      { targetId: "target_one", generation: 1, runId: " run_one" },
+    ]) {
+      const client = new DesktopRuntimeClient(invoke, binding)
+      await expect(client.workspaces()).rejects.toThrow("not bound")
+    }
+    expect(calls).toHaveLength(0)
+  })
 })

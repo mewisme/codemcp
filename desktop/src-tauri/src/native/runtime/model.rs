@@ -37,6 +37,7 @@ pub enum RuntimeTargetState {
 #[serde(rename_all = "snake_case")]
 pub enum RuntimeTargetRecovery {
     None,
+    PrerequisiteRequired,
     SetupRequired,
     StartRequired,
     Retry,
@@ -157,6 +158,9 @@ impl RuntimeTarget {
     }
 
     pub fn recovery(&self) -> RuntimeTargetRecovery {
+        if !self.binary_installed {
+            return RuntimeTargetRecovery::PrerequisiteRequired;
+        }
         match self.state {
             RuntimeTargetState::Missing => RuntimeTargetRecovery::SetupRequired,
             RuntimeTargetState::Stopped => RuntimeTargetRecovery::StartRequired,

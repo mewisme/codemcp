@@ -8,6 +8,8 @@ const COMMAND_STDERR_LIMIT: usize = 16 * 1024;
 
 #[derive(Debug, Error)]
 pub(crate) enum RuntimeLauncherError {
+    #[error("verified CodeMCP runtime executable is not installed")]
+    RuntimeBinaryMissing,
     #[error("runtime command could not be started")]
     CommandStart,
     #[error("runtime command exceeded its time limit")]
@@ -54,9 +56,13 @@ impl CommandRunner for TokioCommandRunner {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let mut child = command
-            .spawn()
-            .map_err(|_| RuntimeLauncherError::CommandStart)?;
+        let mut child = command.spawn().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                RuntimeLauncherError::RuntimeBinaryMissing
+            } else {
+                RuntimeLauncherError::CommandStart
+            }
+        })?;
         let stdout = child
             .stdout
             .take()
@@ -107,6 +113,21 @@ async fn read_bounded(
 mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn missing_runtime_executable_is_a_prerequisite_not_a_failed_install() {
+        let result = TokioCommandRunner
+            .run(
+                "codemcp_missing_runtime_binary_0123456789abcdef",
+                &[],
+                Duration::from_secs(2),
+            )
+            .await;
+        assert!(matches!(
+            result,
+            Err(RuntimeLauncherError::RuntimeBinaryMissing)
+        ));
+    }
 
     #[tokio::test]
     async fn command_output_cap_accepts_boundary_and_rejects_extra_byte() {

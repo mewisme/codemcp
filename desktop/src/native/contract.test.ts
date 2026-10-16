@@ -13,7 +13,7 @@ import {
   invokeDesktopRuntimeOperation,
   readDesktopOperationCatalog,
 } from "./operator"
-import { readDesktopConnectionState, switchRuntimeTarget } from "./runtime"
+import { manageRuntimeTarget, readDesktopConnectionState, switchRuntimeTarget } from "./runtime"
 import {
   applyDesktopSurfaceSlashPrompt,
   insertDesktopSurfacePromptText,
@@ -102,6 +102,22 @@ describe("Desktop native IPC compatibility facade", () => {
         },
       ],
     ])
+  })
+
+  it("requires explicit generation, observed state and confirmation for native offline lifecycle", async () => {
+    await manageRuntimeTarget("target_0123456789abcdef", "down", {
+      generation: 4,
+      state: "stopped",
+      confirmed: true,
+    })
+    expect(invoke).toHaveBeenCalledWith("desktop_runtime_lifecycle", {
+      expected_target_id: "target_0123456789abcdef",
+      action: "down",
+      expected_generation: 4,
+      expected_state: "stopped",
+      expected_run_id: undefined,
+      confirmed: true,
+    })
   })
 
   it("preserves WebSurface bounds, Canvas wallpaper and allowlisted Prompt arguments", async () => {

@@ -23,6 +23,14 @@ export function desktopRecovery(
 ): DesktopRecovery | null {
   if (error && phase !== "connected")
     return { message: error, action: "refresh", severity: "destructive" }
+  if (target?.recovery === "prerequisite_required" || target?.binary_installed === false) {
+    return {
+      message:
+        "No verified CodeMCP runtime executable is available for this target. Native startup and installation require a trusted executable; setup cannot bootstrap an unverified binary.",
+      action: "runtime",
+      severity: "default",
+    }
+  }
   if (target?.recovery === "setup_required" || target?.state === "missing") {
     return {
       message: "This runtime requires initial setup before it can be attached.",
