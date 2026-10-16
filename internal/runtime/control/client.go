@@ -34,6 +34,13 @@ var requestHTTPClient = &http.Client{
 	},
 }
 
+// Only the new bounded /sync/status long-poll may exceed the existing 15s
+// runtime-control request timeout. Other legacy routes retain their limits.
+var syncStatusHTTPClient = &http.Client{
+	Timeout:   35 * time.Second,
+	Transport: requestHTTPClient.Transport,
+}
+
 type ReloadResult struct {
 	PID              int                 `json:"pid"`
 	NetworkRestarted bool                `json:"network_restarted"`
@@ -214,7 +221,11 @@ func RequestAt(ctx context.Context, root, method, path string, input, output any
 	if input != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	response, err := tracepkg.DoHTTP(requestHTTPClient, request)
+	client := requestHTTPClient
+	if request.URL.Path == "/sync/status" {
+		client = syncStatusHTTPClient
+	}
+	response, err := tracepkg.DoHTTP(client, request)
 	if err != nil {
 		span.FailMessage("Runtime control request failed", err)
 		return State{}, fmt.Errorf("running server control endpoint unavailable: %w", err)

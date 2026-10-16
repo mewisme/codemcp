@@ -250,12 +250,18 @@ type Response struct {
 	Targets        []Target      `json:"targets"`
 	Removed        []TargetID    `json:"removed"`
 	Errors         []StatusError `json:"errors"`
+	NextPage       TargetID      `json:"next_page,omitempty"`
 }
 
 func (r Response) Validate() error {
 	if r.SchemaVersion != SchemaVersion || !validOpaqueID(r.RunID) || (r.Mode != ModeFull && r.Mode != ModeDelta) ||
 		!validOpaqueID(r.Cursor) || r.Targets == nil || r.Removed == nil || r.Errors == nil {
 		return errors.New("invalid sync status response envelope")
+	}
+	if r.NextPage != "" {
+		if _, _, err := ParseTargetID(string(r.NextPage)); err != nil || r.Mode != ModeFull || len(r.Targets) == 0 || r.Targets[len(r.Targets)-1].ID != r.NextPage {
+			return errors.New("invalid status pagination boundary")
+		}
 	}
 	if (r.Mode == ModeDelta && r.ResyncRequired) || (r.Mode == ModeFull && len(r.Removed) != 0) ||
 		(!r.Changed && (len(r.Targets) != 0 || len(r.Removed) != 0)) ||

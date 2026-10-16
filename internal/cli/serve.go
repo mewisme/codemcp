@@ -24,6 +24,7 @@ import (
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
 	"go.mewis.me/codemcp/internal/runtime/desktoptransport"
 	runtimeevent "go.mewis.me/codemcp/internal/runtime/event"
+	"go.mewis.me/codemcp/internal/runtime/statussync"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 	"go.mewis.me/codemcp/internal/tunnel"
 )
@@ -190,6 +191,13 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 			}
 		}
 	}()
+	// Stop the hub BEFORE the App teardown, including early-start failures.
+	// Subscribing before control publication also prevents a lost first event.
+	statusHub, stopStatusHub, err := runtime.AttachStatusHub(runtimeCtx, metadata.RunID)
+	if err != nil {
+		return err
+	}
+	defer stopStatusHub()
 
 	currentCfg, currentPlan := cfg, plan
 	defer bindings.CloseUnstarted()
@@ -506,34 +514,38 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 			return runtimecontrol.DesktopBootstrap{}, err
 		}
 		return result, nil
-	}, Status: status, StatusWait: statusWait, StatusUpdateWait: statusUpdateWait, Approvals: runtime.Tools.Approvals, Operations: runtime.Operations, Completions: runtime.Tools.Completions, Executions: runtime.Tools.Executions, Log: runtime.Logger, Shutdown: func() {
-		runtimeCancel()
-		select {
-		case shutdownRequest <- struct{}{}:
-		default:
-		}
-	}, Restart: func() {
-		select {
-		case restartRequest <- struct{}{}:
-		default:
-		}
-	}, RestartableServices: runtime.RestartableServices, RestartService: func(ctx context.Context, name string) error {
-		operationMu.Lock()
-		defer operationMu.Unlock()
-		stateMu.RLock()
-		ready := lifecycle == "ready"
-		stateMu.RUnlock()
-		if !ready {
-			return errors.New("runtime is not ready for service restart")
-		}
-		span := tracepkg.Start(runtimeCtx, "SERVICE", "service.component.restart", "Restarting individual runtime service", tracepkg.String("service", name))
-		if err := runtime.RestartService(ctx, name); err != nil {
-			span.FailMessage("Individual service restart failed", err)
-			return err
-		}
-		span.EndMessage("Individual service restarted")
-		return nil
-	}, ClearLogs: journal.Clear})
+	}, Status: status, StatusWait: statusWait, StatusUpdateWait: statusUpdateWait,
+		StatusHub: statusHub, StatusScope: func(context.Context) (statussync.Scope, error) {
+			return runtime.RuntimeControlStatusScope(metadata.RunID)
+		},
+		Approvals: runtime.Tools.Approvals, Operations: runtime.Operations, Completions: runtime.Tools.Completions, Executions: runtime.Tools.Executions, Log: runtime.Logger, Shutdown: func() {
+			runtimeCancel()
+			select {
+			case shutdownRequest <- struct{}{}:
+			default:
+			}
+		}, Restart: func() {
+			select {
+			case restartRequest <- struct{}{}:
+			default:
+			}
+		}, RestartableServices: runtime.RestartableServices, RestartService: func(ctx context.Context, name string) error {
+			operationMu.Lock()
+			defer operationMu.Unlock()
+			stateMu.RLock()
+			ready := lifecycle == "ready"
+			stateMu.RUnlock()
+			if !ready {
+				return errors.New("runtime is not ready for service restart")
+			}
+			span := tracepkg.Start(runtimeCtx, "SERVICE", "service.component.restart", "Restarting individual runtime service", tracepkg.String("service", name))
+			if err := runtime.RestartService(ctx, name); err != nil {
+				span.FailMessage("Individual service restart failed", err)
+				return err
+			}
+			span.EndMessage("Individual service restarted")
+			return nil
+		}, ClearLogs: journal.Clear})
 	if err != nil {
 		return err
 	}

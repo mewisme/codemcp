@@ -26,6 +26,7 @@ import (
 	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
 	runtimeevent "go.mewis.me/codemcp/internal/runtime/event"
 	shellruntime "go.mewis.me/codemcp/internal/runtime/shell"
+	"go.mewis.me/codemcp/internal/runtime/statussync"
 	"go.mewis.me/codemcp/internal/state"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 )
@@ -53,6 +54,8 @@ type Options struct {
 	Status                 func() runtimeStatusResult
 	StatusWait             func(context.Context, string) runtimeStatusResult
 	StatusUpdateWait       func(context.Context, string) runtimeStatusResult
+	StatusHub              *statussync.Hub
+	StatusScope            func(context.Context) (statussync.Scope, error)
 	Shutdown               func()
 	Restart                func()
 	RestartService         func(context.Context, string) error
@@ -89,6 +92,10 @@ func StartContext(ctx context.Context, options Options) (*Server, error) {
 		err := errors.New("runtime control handlers are incomplete")
 		span.FailMessage("Runtime control endpoint configuration invalid", err)
 		return nil, err
+	}
+	if (options.StatusHub == nil) != (options.StatusScope == nil) ||
+		(options.StatusHub != nil && (options.RunID == "" || options.StatusHub.RunID() != options.RunID)) {
+		return nil, errors.New("authenticated sync status handler configuration is invalid")
 	}
 	bindSpan := tracepkg.Start(ctx, "CONTROL", "runtime.control.bind", "Binding runtime control endpoint", tracepkg.String("host", "127.0.0.1"), tracepkg.Int("port", 0))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -177,6 +184,9 @@ func StartContext(ctx context.Context, options Options) (*Server, error) {
 		}
 		writeControlJSON(w, options.StatusWait(r.Context(), r.URL.Query().Get("lifecycle")), nil)
 	}))
+	if options.StatusHub != nil {
+		registerSyncStatusRoute(mux, controlState.Token, options.RunID, options.StatusHub, options.StatusScope)
+	}
 	mux.HandleFunc("/shutdown", authenticatedControl(controlState.Token, http.MethodPost, func(w http.ResponseWriter, _ *http.Request) {
 		writeControlJSON(w, map[string]bool{"ok": true}, nil)
 		options.Shutdown()
