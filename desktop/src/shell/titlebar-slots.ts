@@ -3,14 +3,17 @@ import { createContext, useContext } from "react"
 export type DesktopTitlebarSlots = {
   left: HTMLDivElement | null
   pageActions: HTMLDivElement | null
+  pageLeading: HTMLDivElement | null
   right: HTMLDivElement | null
   headerPageActions?: HTMLDivElement | null
   setHeaderPageActions?: (node: HTMLDivElement | null) => void
+  setPageLeading?: (node: HTMLDivElement | null) => void
 }
 
 export const DesktopTitlebarSlotContext = createContext<DesktopTitlebarSlots>({
   left: null,
   pageActions: null,
+  pageLeading: null,
   right: null,
 })
 

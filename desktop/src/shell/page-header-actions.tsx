@@ -21,7 +21,8 @@ export function DesktopPageHeaderActions({
 }: {
   children: ReactNode
 }) {
-  const { pageActions, headerPageActions } = useDesktopTitlebarSlots()
+  const { pageActions, headerPageActions, setPageLeading } =
+    useDesktopTitlebarSlots()
   const compact = Boolean(pageActions)
   const slot = pageActions ?? headerPageActions
 
@@ -46,6 +47,11 @@ export function DesktopPageHeaderActions({
               orientation="vertical"
               className="mx-1 h-4! self-center!"
               data-desktop-page-actions-separator
+            />
+            <div
+              ref={setPageLeading}
+              data-desktop-page-leading-actions
+              className="flex shrink-0 items-center"
             />
             {content}
           </div>

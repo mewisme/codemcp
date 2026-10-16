@@ -44,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Desktop Header and Titlebar now reserve the left side for page-specific controls and the right side for global runtime/appearance actions. Page actions (including the OpenAI Tunnel manual reconnect control on OpenAI Workspace) stay together on the left in both layouts; the tunnel control is hidden on unrelated pages. The dedicated page-title card no longer carries the page action toolbar.
+- Desktop Header and Titlebar now reserve the left side for page-specific controls and the right side for global runtime/appearance actions. Page actions (including the OpenAI Tunnel manual reconnect control on OpenAI Workspace) stay together on the left in both layouts; the tunnel control is hidden on unrelated pages. The dedicated page-title card no longer carries the page action toolbar. In compact Titlebar mode, the Tunnel control follows the page-action separator and precedes Select Prompt workspace.
 
 - OpenAI tunnel now uses the embedded SDK's default 30-second long polling interval instead of forced 2-second polling. Runtime status, `cm tunnel status --verbose/--json`, and `cm status --verbose` expose SDK-observed last poll attempt/success, structured polling errors, and OpenAI request IDs for diagnosing 300-second `tunnel_client_not_seen` failures. Poll failures still never trigger an automatic tunnel restart.
 

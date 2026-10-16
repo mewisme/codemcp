@@ -283,16 +283,19 @@ function DesktopControlCenterShell({
                       Toggle sidebar
                     </TooltipContent>
                   </Tooltip>
-                  {activePath === "/openai" && (
-                    <DesktopTunnelReconnectControl
-                      model={tunnel}
-                      open={tunnelOpen && overlayReady}
-                      onOpenChange={setTunnelOpen}
-                      compact
-                    />
-                  )}
                 </div>,
                 titlebarSlots.left
+              )
+            : null}
+          {titlebarMode && activePath === "/openai" && titlebarSlots.pageLeading
+            ? createPortal(
+                <DesktopTunnelReconnectControl
+                  model={tunnel}
+                  open={tunnelOpen && overlayReady}
+                  onOpenChange={setTunnelOpen}
+                  compact
+                />,
+                titlebarSlots.pageLeading
               )
             : null}
           {titlebarMode && titlebarSlots.right

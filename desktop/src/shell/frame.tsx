@@ -28,6 +28,7 @@ function DesktopShellFrameContent({ children }: { children: ReactNode }) {
   const location = useLocation()
   const [left, setLeft] = useState<HTMLDivElement | null>(null)
   const [pageActions, setPageActions] = useState<HTMLDivElement | null>(null)
+  const [pageLeading, setPageLeading] = useState<HTMLDivElement | null>(null)
   const [headerPageActions, setHeaderPageActions] =
     useState<HTMLDivElement | null>(null)
   const [right, setRight] = useState<HTMLDivElement | null>(null)
@@ -39,9 +40,11 @@ function DesktopShellFrameContent({ children }: { children: ReactNode }) {
       value={{
         left,
         pageActions,
+        pageLeading,
         right,
         headerPageActions,
         setHeaderPageActions,
+        setPageLeading,
       }}
     >
       <div className="flex h-full min-h-0 flex-col">

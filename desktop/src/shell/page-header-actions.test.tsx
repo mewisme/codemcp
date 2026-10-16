@@ -1,6 +1,8 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Plus, TerminalSquare } from "lucide-react"
+import { useState } from "react"
+import { createPortal } from "react-dom"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -49,7 +51,12 @@ describe("Desktop page action button presentation", () => {
       const user = userEvent.setup()
       render(
         <DesktopTitlebarSlotContext.Provider
-          value={{ left: null, pageActions: slot, right: null }}
+          value={{
+            left: null,
+            pageActions: slot,
+            pageLeading: null,
+            right: null,
+          }}
         >
           <TooltipProvider>
             <DesktopPageHeaderActions>
@@ -105,6 +112,63 @@ describe("Desktop page action button presentation", () => {
       expect(
         await screen.findByRole("menuitem", { name: "Global prompts" })
       ).toBeVisible()
+    } finally {
+      slot.remove()
+    }
+  })
+
+  it("places the leading OpenAI control after the separator and before workspace actions", () => {
+    const slot = document.createElement("div")
+    document.body.appendChild(slot)
+    function PageControls() {
+      const [pageLeading, setPageLeading] = useState<HTMLDivElement | null>(
+        null
+      )
+      return (
+        <DesktopTitlebarSlotContext.Provider
+          value={{
+            left: null,
+            pageActions: slot,
+            pageLeading,
+            setPageLeading,
+            right: null,
+          }}
+        >
+          <DesktopPageHeaderActions>
+            <button type="button">Select workspace</button>
+          </DesktopPageHeaderActions>
+          {pageLeading &&
+            createPortal(
+              <button type="button">OpenAI Tunnel</button>,
+              pageLeading
+            )}
+        </DesktopTitlebarSlotContext.Provider>
+      )
+    }
+    try {
+      render(<PageControls />)
+      const separator = slot.querySelector(
+        "[data-desktop-page-actions-separator]"
+      )
+      const leading = slot.querySelector("[data-desktop-page-leading-actions]")
+      const actions = slot.querySelector("[data-desktop-page-actions]")
+      expect(separator).toBeInTheDocument()
+      if (!separator || !leading || !actions)
+        throw new Error("Missing page-action slots")
+      expect(leading).toContainElement(
+        screen.getByRole("button", { name: "OpenAI Tunnel" })
+      )
+      expect(actions).toContainElement(
+        screen.getByRole("button", { name: "Select workspace" })
+      )
+      expect(
+        separator.compareDocumentPosition(leading) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      expect(
+        leading.compareDocumentPosition(actions) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
     } finally {
       slot.remove()
     }
