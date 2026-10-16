@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- OpenAI tunnel polling failures no longer trigger a backend-managed hard restart, including prolonged failures and `tunnel_client_not_seen` / `tunnel_client_not_connected` errors. Polling health remains visible, SDK reconnection continues, and operators can restart the tunnel manually with `cm service restart tunnel`.
+
 - Desktop now displays activity, agent, approval, Mini App, and local-data timestamps using the viewer's system locale and timezone, including daylight-saving changes. Shared formatting covers calendar dates, clock times, and relative timestamps without changing stored or transmitted timestamps.
 
 - Desktop Agents Result and released OpenAI agent tabs now share one safe `AgentResultInspect` view: only explicitly typed Markdown is rendered as GFM, while legacy and unknown formats remain literal plaintext. Agents keeps Overview, Raw JSON, follow-up drafts, and scrolling while providing inline detail-read errors and Retry. Both entrypoints reject stale or mismatched agent ID, workspace, backend, revision, and attempt generation before displaying results, using the existing runtime-bound `managed-agent.get` request rather than a second result stream.
@@ -81,7 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Desktop Managed Agents now keeps long session tab lists within their pane and makes offscreen tabs reachable through horizontal scrolling. Agent Result content now uses a consistent ScrollArea, while the Agents inspector reuses its existing scroll container to avoid nested scrolling.
 
-- Upgraded the embedded OpenAI tunnel-client to `v0.0.16`. The Go runtime now observes the SDK's control-plane polling failure and recovery logs, reports degraded tunnel readiness during failures, and automatically recreates only the tunnel generation after two minutes of continuous poll errors or an explicit `tunnel_client_not_seen` / `tunnel_client_not_connected` error. Authentication failures do not trigger restart loops; local service restarts are available for manual recovery.
+- Upgraded the embedded OpenAI tunnel-client to `v0.0.16`.
 
 - ChatGPT Web managed-agent Temporary Chat navigation now retries the exact ChatGPT URL once when a new native WebView2 remains on `about:blank` **or** its JavaScript evaluation repeatedly fails or stalls after navigation acknowledgement. Every DOM observation has a bounded per-call timeout, leaving budget to retry and verify the authenticated composer. Foreign redirects remain rejected, prompts are never submitted on an unverified page, and the deadline reports whether navigation stayed blank or DOM evaluation failed.
 - Desktop Rust backend now passes warning-free `cargo check --all-targets` and strict `cargo clippy --all-targets -- -D warnings`. Native attachment failures publish credential-redacted diagnostics, a successful attachment clears the failure state, and native placement, screenshot chunks and regression fixtures have been updated without loosening runtime/session guards.

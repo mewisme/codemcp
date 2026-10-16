@@ -178,47 +178,42 @@ type serverRun struct {
 }
 
 type Client struct {
-	reconfigureMu     sync.Mutex
-	lifecycleMu       sync.RWMutex
-	metadataMu        sync.Mutex
-	mu                sync.RWMutex
-	config            Config
-	runtime           *tools.Runtime
-	factory           backendFactory
-	backend           backend
-	cancel            context.CancelFunc
-	serverRun         *serverRun
-	readyCh           chan struct{}
-	doneCh            chan struct{}
-	sessionCtx        context.Context
-	sessionCancel     context.CancelFunc
-	sessionReady      chan struct{}
-	running           bool
-	ready             bool
-	stopping          bool
-	recovering        bool
-	restarting        bool
-	session           uint64
-	generation        uint64
-	restartAttempt    int
-	restartDelay      func(int) time.Duration
-	idleInterval      time.Duration
-	lastActivity      time.Time
-	idleWake          chan struct{}
-	pollWake          chan struct{}
-	pollFailureSince  time.Time
-	pollFailures      uint64
-	pollFailureCode   string
-	pollFailureStatus int
-	pollStaleAfter    time.Duration
-	pollWatchInterval time.Duration
-	metadataFetch     metadataFetcher
-	metadata          *Metadata
-	metadataError     string
-	metadataCheck     time.Time
-	startedAt         time.Time
-	lastError         string
-	lifecycle         LifecycleObserver
+	reconfigureMu    sync.Mutex
+	lifecycleMu      sync.RWMutex
+	metadataMu       sync.Mutex
+	mu               sync.RWMutex
+	config           Config
+	runtime          *tools.Runtime
+	factory          backendFactory
+	backend          backend
+	cancel           context.CancelFunc
+	serverRun        *serverRun
+	readyCh          chan struct{}
+	doneCh           chan struct{}
+	sessionCtx       context.Context
+	sessionCancel    context.CancelFunc
+	sessionReady     chan struct{}
+	running          bool
+	ready            bool
+	stopping         bool
+	recovering       bool
+	restarting       bool
+	session          uint64
+	generation       uint64
+	restartAttempt   int
+	restartDelay     func(int) time.Duration
+	idleInterval     time.Duration
+	lastActivity     time.Time
+	idleWake         chan struct{}
+	pollFailureSince time.Time
+	pollFailures     uint64
+	metadataFetch    metadataFetcher
+	metadata         *Metadata
+	metadataError    string
+	metadataCheck    time.Time
+	startedAt        time.Time
+	lastError        string
+	lifecycle        LifecycleObserver
 }
 
 func New(id, key string, runtime *tools.Runtime) *Client {
@@ -241,7 +236,7 @@ func newConfigured(cfg Config, runtime *tools.Runtime, factory backendFactory) *
 	if factory == nil {
 		factory = newOpenAIBackendFactory(nil)
 	}
-	return &Client{config: cfg, runtime: runtime, factory: factory, restartDelay: defaultRestartDelay, idleInterval: idleReconnectDelay, pollStaleAfter: 120 * time.Second, pollWatchInterval: 10 * time.Second, metadataFetch: FetchMetadata}
+	return &Client{config: cfg, runtime: runtime, factory: factory, restartDelay: defaultRestartDelay, idleInterval: idleReconnectDelay, metadataFetch: FetchMetadata}
 }
 
 func FetchMetadata(ctx context.Context, cfg Config) (Metadata, error) {
@@ -814,10 +809,8 @@ func (c *Client) StartContext(parent context.Context) error {
 	c.restarting = false
 	c.lastActivity = time.Now()
 	c.idleWake = make(chan struct{}, 1)
-	c.pollWake = make(chan struct{}, 1)
 	c.resetPollHealthLocked()
 	idleWake := c.idleWake
-	pollWake := c.pollWake
 	c.mu.Unlock()
 
 	if err := c.startGeneration(session, sessionCtx, true); err != nil {
@@ -835,7 +828,6 @@ func (c *Client) StartContext(parent context.Context) error {
 	}
 	go c.watchSession(session, sessionCtx)
 	go c.watchIdleReconnect(session, sessionCtx, idleWake)
-	go c.watchPollHealth(session, sessionCtx, pollWake)
 	return nil
 }
 
@@ -1241,7 +1233,6 @@ func (c *Client) stopSession(ctx context.Context, expectedSession uint64, emitSt
 	c.restartAttempt = 0
 	c.lastActivity = time.Time{}
 	c.idleWake = nil
-	c.pollWake = nil
 	c.resetPollHealthLocked()
 	c.mu.Unlock()
 

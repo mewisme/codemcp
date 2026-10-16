@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"testing"
 	"time"
@@ -40,97 +41,57 @@ func TestPollHealthSinkTracksFailureAndRecovery(t *testing.T) {
 	}
 }
 
-func TestTunnelWatchdogHardRestartsAfterStalePollFailures(t *testing.T) {
-	created := make(chan *fakeBackend, 3)
-	c := newConfigured(Config{Enabled: true, ID: "tunnel_test", APIKey: "secret"}, &tools.Runtime{Registry: tools.NewRegistry()}, func(Config, sdkmcp.Transport) (backend, error) {
-		fake := newFakeBackend()
-		created <- fake
-		return fake, nil
-	})
-	c.restartDelay = func(int) time.Duration { return time.Millisecond }
-	c.pollStaleAfter = time.Minute
-	c.pollWatchInterval = time.Millisecond
-	parent, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	if err := c.StartContext(parent); err != nil {
-		t.Fatal(err)
+func TestPollFailuresNeverRestartTunnelGeneration(t *testing.T) {
+	cases := []struct {
+		name, message, code string
+		status              int
+	}{
+		{"stale server error", "poll timed out; backing off", "server_error", 503},
+		{"client not seen", "poll failed; backing off", "tunnel_client_not_seen", 502},
+		{"client not connected", "poll failed; backing off", "tunnel_client_not_connected", 502},
+		{"authentication error", "poll failed; backing off", "unauthorized", 401},
 	}
-	defer c.Stop()
-	first := <-created
-	ready, done := context.WithTimeout(parent, time.Second)
-	defer done()
-	if err := c.WaitUntilReady(ready); err != nil {
-		t.Fatal(err)
-	}
-	(&tunnelPollHealthSink{client: c}).WriteEvent(logger.Event{Component: "TUNNEL", Message: "poll timed out; backing off"})
-	c.mu.Lock()
-	c.pollFailureSince = time.Now().Add(-2 * time.Minute)
-	c.mu.Unlock()
-	select {
-	case second := <-created:
-		if first == second {
-			t.Fatal("stale poll restarted with the same backend")
-		}
-	case <-ready.Done():
-		t.Fatal("watchdog did not restart an unhealthy tunnel")
-	}
-}
-
-func TestTunnelWatchdogDoesNotRestartOnAuthError(t *testing.T) {
-	created := make(chan *fakeBackend, 2)
-	c := newConfigured(Config{Enabled: true, ID: "tunnel_test", APIKey: "secret"}, &tools.Runtime{Registry: tools.NewRegistry()}, func(Config, sdkmcp.Transport) (backend, error) {
-		fake := newFakeBackend()
-		created <- fake
-		return fake, nil
-	})
-	c.pollWatchInterval = time.Millisecond
-	c.restartDelay = func(int) time.Duration { return time.Millisecond }
-	parent, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	if err := c.StartContext(parent); err != nil {
-		t.Fatal(err)
-	}
-	defer c.Stop()
-	<-created
-	(&tunnelPollHealthSink{client: c}).WriteEvent(logger.Event{Component: "TUNNEL", Message: "poll failed; backing off", Fields: []logger.Field{{Key: "status_code", Value: 401}}})
-	c.mu.Lock()
-	c.pollFailureSince = time.Now().Add(-5 * time.Minute)
-	c.mu.Unlock()
-	select {
-	case <-created:
-		t.Fatal("authorization error triggered automatic restart")
-	case <-time.After(30 * time.Millisecond):
-	}
-}
-
-func TestTunnelWatchdogRestartsOnExplicitOpenAIClientNotSeen(t *testing.T) {
-	log := logger.NewWithWriter(logger.Info, io.Discard)
-	c := NewConfiguredWithLogger(Config{Enabled: true, ID: "tunnel_test", APIKey: "secret"}, &tools.Runtime{Registry: tools.NewRegistry()}, log)
-	created := make(chan *fakeBackend, 2)
-	c.factory = func(Config, sdkmcp.Transport) (backend, error) {
-		fake := newFakeBackend()
-		created <- fake
-		return fake, nil
-	}
-	c.restartDelay = func(int) time.Duration { return time.Millisecond }
-	parent, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	if err := c.StartContext(parent); err != nil {
-		t.Fatal(err)
-	}
-	defer c.Stop()
-	<-created
-	ready, done := context.WithTimeout(parent, time.Second)
-	defer done()
-	if err := c.WaitUntilReady(ready); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.WriteString(log.LineWriter("TUNNEL"), "level=WARN msg=\"poll failed; backing off\" error_code=tunnel_client_not_seen status_code=502\n"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-created:
-	case <-ready.Done():
-		t.Fatal("control-plane rejection did not trigger tunnel hard restart")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			log := logger.NewWithWriter(logger.Info, io.Discard)
+			c := NewConfiguredWithLogger(Config{Enabled: true, ID: "tunnel_test", APIKey: "secret"}, &tools.Runtime{Registry: tools.NewRegistry()}, log)
+			created := make(chan *fakeBackend, 2)
+			c.factory = func(Config, sdkmcp.Transport) (backend, error) {
+				fake := newFakeBackend()
+				created <- fake
+				return fake, nil
+			}
+			c.idleInterval = time.Hour
+			parent, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if err := c.StartContext(parent); err != nil {
+				t.Fatal(err)
+			}
+			defer c.Stop()
+			first := <-created
+			ready, done := context.WithTimeout(parent, time.Second)
+			defer done()
+			if err := c.WaitUntilReady(ready); err != nil {
+				t.Fatal(err)
+			}
+			message := fmt.Sprintf("level=WARN msg=%q error_code=%s status_code=%d\n", tc.message, tc.code, tc.status)
+			if _, err := io.WriteString(log.LineWriter("TUNNEL"), message); err != nil {
+				t.Fatal(err)
+			}
+			c.mu.Lock()
+			c.pollFailureSince = time.Now().Add(-3 * time.Minute)
+			c.mu.Unlock()
+			if status := c.Status(); status.Ready || status.PollFailures != 1 || status.Restarting {
+				t.Fatalf("poll failure health state: %+v", status)
+			}
+			select {
+			case next := <-created:
+				t.Fatalf("poll failure restarted tunnel backend %p -> %p", first, next)
+			case <-time.After(50 * time.Millisecond):
+			}
+			if status := c.Status(); !status.Running || status.Restarting || status.PollFailures != 1 {
+				t.Fatalf("poll failure changed tunnel generation: %+v", status)
+			}
+		})
 	}
 }
