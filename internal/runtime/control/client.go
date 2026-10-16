@@ -75,6 +75,11 @@ type RuntimeStatus struct {
 	TunnelLastError        string               `json:"tunnel_last_error,omitempty"`
 	TunnelPollFailures     uint64               `json:"tunnel_poll_failures,omitempty"`
 	TunnelPollFailureSince time.Time            `json:"tunnel_poll_failure_since,omitempty"`
+	TunnelPollLastAttempt  time.Time            `json:"tunnel_poll_last_attempt,omitempty"`
+	TunnelPollLastSuccess  time.Time            `json:"tunnel_poll_last_success,omitempty"`
+	TunnelPollErrorCode    string               `json:"tunnel_poll_error_code,omitempty"`
+	TunnelPollHTTPStatus   int                  `json:"tunnel_poll_http_status,omitempty"`
+	TunnelPollRequestID    string               `json:"tunnel_poll_request_id,omitempty"`
 	ToolProfile            string               `json:"tool_profile,omitempty"`
 	ToolCount              int                  `json:"tool_count,omitempty"`
 	Readiness              []ReadinessComponent `json:"readiness,omitempty"`
@@ -277,6 +282,8 @@ func StatusFingerprint(status RuntimeStatus) string {
 	var value strings.Builder
 	fmt.Fprintf(&value, "%d|%s|%s|%t|%t|%t|%t|%t", status.PID, status.RunID, status.Lifecycle, status.TunnelEnabled, status.TunnelConfigured, status.TunnelRunning, status.TunnelReady, status.TunnelRestarting)
 	fmt.Fprintf(&value, "|%d|%d", status.TunnelPollFailures, status.TunnelPollFailureSince.UnixNano())
+	fmt.Fprintf(&value, "|%s|%d", status.TunnelPollErrorCode, status.TunnelPollHTTPStatus)
+	fmt.Fprintf(&value, "|%d|%d", status.TunnelPollLastAttempt.UnixNano(), status.TunnelPollLastSuccess.UnixNano())
 	for _, component := range status.Readiness {
 		fmt.Fprintf(&value, "|%s:%t:%t", component.ID, component.Configured, component.Ready)
 	}

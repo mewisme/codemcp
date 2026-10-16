@@ -200,6 +200,11 @@ func TestStatusFingerprintTracksReadinessButIgnoresSyntheticStarting(t *testing.
 	if got := StatusFingerprint(status); got == fingerprint {
 		t.Fatal("tunnel readiness change did not change status fingerprint")
 	}
+	fingerprint = StatusFingerprint(status)
+	status.TunnelPollLastSuccess = time.Now().UTC()
+	if got := StatusFingerprint(status); got == fingerprint {
+		t.Fatal("successful poll did not change status fingerprint")
+	}
 }
 
 func TestWaitStatusUpdateSendsFingerprint(t *testing.T) {

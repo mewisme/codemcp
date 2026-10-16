@@ -13,6 +13,8 @@ const maxPublicDiagnosticRunes = 1024
 func PublicStatus(value Status) Status {
 	value.LastError = publicDiagnostic(value.LastError)
 	value.MetadataError = publicDiagnostic(value.MetadataError)
+	value.PollErrorCode = publicDiagnostic(value.PollErrorCode)
+	value.PollRequestID = publicDiagnostic(value.PollRequestID)
 	return value
 }
 

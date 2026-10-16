@@ -92,6 +92,11 @@ func runTunnelStatus(cmd *cobra.Command, _ []string) error {
 		status.LastError = runtimeStatus.TunnelLastError
 		status.PollFailures = runtimeStatus.TunnelPollFailures
 		status.PollFailureSince = runtimeStatus.TunnelPollFailureSince
+		status.PollLastAttempt = runtimeStatus.TunnelPollLastAttempt
+		status.PollLastSuccess = runtimeStatus.TunnelPollLastSuccess
+		status.PollErrorCode = runtimeStatus.TunnelPollErrorCode
+		status.PollHTTPStatus = runtimeStatus.TunnelPollHTTPStatus
+		status.PollRequestID = runtimeStatus.TunnelPollRequestID
 		if status.ID == "" {
 			status.ID = runtimeStatus.TunnelID
 		}
@@ -108,6 +113,11 @@ func runTunnelStatus(cmd *cobra.Command, _ []string) error {
 		status.LastError = runtimeStatus.TunnelLastError
 		status.PollFailures = runtimeStatus.TunnelPollFailures
 		status.PollFailureSince = runtimeStatus.TunnelPollFailureSince
+		status.PollLastAttempt = runtimeStatus.TunnelPollLastAttempt
+		status.PollLastSuccess = runtimeStatus.TunnelPollLastSuccess
+		status.PollErrorCode = runtimeStatus.TunnelPollErrorCode
+		status.PollHTTPStatus = runtimeStatus.TunnelPollHTTPStatus
+		status.PollRequestID = runtimeStatus.TunnelPollRequestID
 	}
 	verbose, _ := commandLogMode(cmd)
 	renderTunnelStatusText(commandPresenter(cmd), cfg.Tunnel, status, runtimeRunning, verbose)
@@ -160,9 +170,24 @@ func renderTunnelStatusText(presenter *presentation.Presenter, cfg tunnel.Config
 		fields = append(fields, presentation.Field{Label: "admin", Value: "not configured"})
 	}
 	if verbose {
+		if !status.PollLastAttempt.IsZero() {
+			fields = append(fields, presentation.Field{Label: "last poll attempt", Value: status.PollLastAttempt.Local().Format(time.RFC3339)})
+		}
+		if !status.PollLastSuccess.IsZero() {
+			fields = append(fields, presentation.Field{Label: "last successful poll", Value: status.PollLastSuccess.Local().Format(time.RFC3339)})
+		}
 		if status.PollFailures != 0 {
 			fields = append(fields, presentation.Field{Label: "consecutive poll failures", Value: status.PollFailures})
 			fields = append(fields, presentation.Field{Label: "poll failures since", Value: status.PollFailureSince.Local().Format(time.RFC3339)})
+			if status.PollErrorCode != "" {
+				fields = append(fields, presentation.Field{Label: "poll error code", Value: status.PollErrorCode})
+			}
+			if status.PollHTTPStatus > 0 {
+				fields = append(fields, presentation.Field{Label: "poll HTTP status", Value: status.PollHTTPStatus})
+			}
+			if status.PollRequestID != "" {
+				fields = append(fields, presentation.Field{Label: "poll request ID", Value: status.PollRequestID})
+			}
 		}
 		controlPlane := status.ControlPlaneBaseURL
 		if strings.TrimSpace(controlPlane) == "" {
@@ -179,6 +204,9 @@ func renderTunnelStatusText(presenter *presentation.Presenter, cfg tunnel.Config
 	}
 	if verbose && status.LastError != "" {
 		presenter.ChildStatus(presentation.StatusError, status.LastError)
+	}
+	if verbose && (status.PollErrorCode == "tunnel_client_not_seen" || status.PollErrorCode == "tunnel_client_not_connected") {
+		presenter.ChildStatus(presentation.StatusWarning, "OpenAI reports the tunnel client as unavailable. Compare the last successful poll against the rejection time and collect the request ID; use cm service restart tunnel only for manual recovery.")
 	}
 }
 

@@ -1,9 +1,11 @@
 package tunnel
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +14,30 @@ import (
 	"go.mewis.me/codemcp/internal/logger"
 	"go.mewis.me/codemcp/internal/tools"
 )
+
+func TestPollLogWriterFiltersUnrelatedSDKDebug(t *testing.T) {
+	var output bytes.Buffer
+	w := &pollLogWriter{next: &output}
+	for _, chunk := range []string{
+		"time=2026-10-16T01:00:00Z level=DEBUG msg=\"poll cycle sta",
+		"rted\" limit=1\ntime=2026-10-16T01:00:00Z level=DEBUG msg=\"dispatcher received response from MCP server\" trace=secret\n",
+		"time=2026-10-16T01:00:01Z level=DEBUG msg=\"poll cycle complete\" commands_polled=0 commands_enqueued=0\n",
+		"time=2026-10-16T01:00:02Z level=WARN msg=\"poll failed; backing off\" status_code=502\n",
+	} {
+		if n, err := w.Write([]byte(chunk)); err != nil || n != len(chunk) {
+			t.Fatalf("poll writer: n=%d err=%v", n, err)
+		}
+	}
+	got := output.String()
+	for _, expected := range []string{"poll cycle started", "poll cycle complete", "poll failed; backing off"} {
+		if !strings.Contains(got, expected) {
+			t.Fatalf("filtered SDK log missing %q: %q", expected, got)
+		}
+	}
+	if strings.Contains(got, "dispatcher received response") || strings.Contains(got, "secret") {
+		t.Fatalf("unrelated SDK debug escaped polling filter: %q", got)
+	}
+}
 
 func TestPollHealthSinkTracksFailureAndRecovery(t *testing.T) {
 	c := newConfigured(Config{Enabled: true, ID: "tunnel_test", APIKey: "secret"}, &tools.Runtime{Registry: tools.NewRegistry()}, func(Config, sdkmcp.Transport) (backend, error) { return newFakeBackend(), nil })
@@ -36,8 +62,53 @@ func TestPollHealthSinkTracksFailureAndRecovery(t *testing.T) {
 		t.Fatalf("poll failure did not degrade ready state: %+v", status)
 	}
 	_ = sink.WriteEvent(logger.Event{Component: "TUNNEL", Message: "poller recovered; polling operational"})
-	if status := c.Status(); !status.Ready || status.PollFailures != 0 || !status.PollFailureSince.IsZero() {
+	if status := c.Status(); !status.Ready || status.PollFailures != 0 || !status.PollFailureSince.IsZero() || status.PollLastSuccess.IsZero() {
 		t.Fatalf("poll recovery did not clear health: %+v", status)
+	}
+}
+
+func TestPollHealthSinkObservesSuccessfulEmptyPollAndStructuredFailures(t *testing.T) {
+	log := logger.NewWithWriter(logger.Info, io.Discard)
+	c := newConfigured(Config{Enabled: true, ID: "tunnel_test", APIKey: "secret"}, &tools.Runtime{Registry: tools.NewRegistry()}, func(Config, sdkmcp.Transport) (backend, error) { return newFakeBackend(), nil })
+	log.AddSink(&tunnelPollHealthSink{client: c})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := c.StartContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	ready, done := context.WithTimeout(ctx, time.Second)
+	defer done()
+	if err := c.WaitUntilReady(ready); err != nil {
+		t.Fatal(err)
+	}
+	writer := log.LineWriter("TUNNEL")
+	if _, err := io.WriteString(writer, "level=DEBUG msg=\"poll cycle started\" limit=1\nlevel=DEBUG msg=\"poll cycle complete\" commands_polled=0 commands_enqueued=0\n"); err != nil {
+		t.Fatal(err)
+	}
+	first := c.Status()
+	if first.PollLastAttempt.IsZero() || first.PollLastSuccess.IsZero() || !first.Ready {
+		t.Fatalf("completed empty poll not observed: %+v", first)
+	}
+	if _, err := io.WriteString(writer, "level=WARN msg=\"poll failed; backing off\" error_code=tunnel_client_not_seen status_code=502 tunnel_request_id=req_123\n"); err != nil {
+		t.Fatal(err)
+	}
+	failure := c.Status()
+	if failure.Ready || failure.PollFailures != 1 || failure.PollErrorCode != "tunnel_client_not_seen" || failure.PollHTTPStatus != 502 || failure.PollRequestID != "req_123" || failure.PollLastSuccess != first.PollLastSuccess {
+		t.Fatalf("poll failure diagnostics inaccurate: %+v", failure)
+	}
+	if _, err := io.WriteString(writer, "level=INFO msg=\"poller recovered; polling operational\" tunnel_request_id=req_124\n"); err != nil {
+		t.Fatal(err)
+	}
+	recovered := c.Status()
+	if !recovered.Ready || recovered.PollFailures != 0 || recovered.PollErrorCode != "" || recovered.PollRequestID != "" || recovered.PollLastSuccess.Before(first.PollLastSuccess) {
+		t.Fatalf("poll recovery diagnostics inaccurate: %+v", recovered)
+	}
+	if err := c.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if stopped := c.Status(); !stopped.PollLastSuccess.IsZero() || !stopped.PollLastAttempt.IsZero() {
+		t.Fatalf("poll timestamps retained after stop: %+v", stopped)
 	}
 }
 

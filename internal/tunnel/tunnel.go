@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -111,6 +112,11 @@ type Status struct {
 	LastError           string     `json:"last_error,omitempty"`
 	PollFailures        uint64     `json:"poll_failures,omitempty"`
 	PollFailureSince    time.Time  `json:"poll_failure_since,omitempty"`
+	PollLastAttempt     time.Time  `json:"poll_last_attempt,omitempty"`
+	PollLastSuccess     time.Time  `json:"poll_last_success,omitempty"`
+	PollErrorCode       string     `json:"poll_error_code,omitempty"`
+	PollHTTPStatus      int        `json:"poll_http_status,omitempty"`
+	PollRequestID       string     `json:"poll_request_id,omitempty"`
 	Metadata            *Metadata  `json:"metadata,omitempty"`
 	MetadataError       string     `json:"metadata_error,omitempty"`
 	Admin               AdminState `json:"admin"`
@@ -207,6 +213,11 @@ type Client struct {
 	idleWake         chan struct{}
 	pollFailureSince time.Time
 	pollFailures     uint64
+	pollLastAttempt  time.Time
+	pollLastSuccess  time.Time
+	pollErrorCode    string
+	pollHTTPStatus   int
+	pollRequestID    string
 	metadataFetch    metadataFetcher
 	metadata         *Metadata
 	metadataError    string
@@ -478,8 +489,12 @@ func newOpenAIBackend(cfg Config, transport sdkmcp.Transport, logWriter io.Write
 		APIKey:              cfg.APIKey,
 		ControlPlaneBaseURL: cfg.ControlPlaneBaseURL,
 		OrganizationID:      cfg.OrganizationID,
-		PollTimeout:         2 * time.Second,
-		LogWriter:           logWriter,
+		// Use the SDK's normal long-poll duration instead of forcing 2s polls.
+		PollTimeout: 0,
+		// SDK emits an empty "poll cycle complete" at Debug on every successful
+		// poll. The application's logger suppresses Debug in normal output.
+		LogLevel:  slog.LevelDebug,
+		LogWriter: &pollLogWriter{next: logWriter},
 	}, transport)
 }
 
@@ -810,6 +825,8 @@ func (c *Client) StartContext(parent context.Context) error {
 	c.lastActivity = time.Now()
 	c.idleWake = make(chan struct{}, 1)
 	c.resetPollHealthLocked()
+	c.pollLastAttempt = time.Time{}
+	c.pollLastSuccess = time.Time{}
 	idleWake := c.idleWake
 	c.mu.Unlock()
 
@@ -1122,6 +1139,8 @@ func (c *Client) restartGeneration(session, generation uint64, parent context.Co
 		return
 	}
 	c.resetPollHealthLocked()
+	c.pollLastAttempt = time.Time{}
+	c.pollLastSuccess = time.Time{}
 	c.recovering = false
 	c.mu.Unlock()
 	go c.restartSession(session, parent)
@@ -1234,6 +1253,8 @@ func (c *Client) stopSession(ctx context.Context, expectedSession uint64, emitSt
 	c.lastActivity = time.Time{}
 	c.idleWake = nil
 	c.resetPollHealthLocked()
+	c.pollLastAttempt = time.Time{}
+	c.pollLastSuccess = time.Time{}
 	c.mu.Unlock()
 
 	if cancel != nil {
@@ -1347,6 +1368,8 @@ func (c *Client) statusLocked() Status {
 	return Status{
 		Provider: ProviderOpenAI, Enabled: c.config.Enabled, Running: c.running, Ready: c.ready && c.pollFailureSince.IsZero(), Restarting: c.restarting, ID: c.config.ID,
 		ControlPlaneBaseURL: c.config.ControlPlaneBaseURL, OrganizationID: c.config.OrganizationID,
-		StartedAt: c.startedAt, LastError: c.lastError, PollFailures: c.pollFailures, PollFailureSince: c.pollFailureSince, Metadata: metadata, MetadataError: c.metadataError, Admin: admin,
+		StartedAt: c.startedAt, LastError: c.lastError, PollFailures: c.pollFailures, PollFailureSince: c.pollFailureSince,
+		PollLastAttempt: c.pollLastAttempt, PollLastSuccess: c.pollLastSuccess, PollErrorCode: c.pollErrorCode, PollHTTPStatus: c.pollHTTPStatus, PollRequestID: c.pollRequestID,
+		Metadata: metadata, MetadataError: c.metadataError, Admin: admin,
 	}
 }

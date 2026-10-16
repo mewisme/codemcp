@@ -163,6 +163,25 @@ func TestRenderTunnelStatusTextIsCLIFirst(t *testing.T) {
 	}
 }
 
+func TestRenderTunnelStatusShowsPollFailureEvidence(t *testing.T) {
+	var output bytes.Buffer
+	config := tunnel.Config{Enabled: true, ID: "tunnel_test", APIKey: "runtime-key"}
+	status := tunnel.Status{
+		Enabled: true, Running: true, ID: "tunnel_test", PollFailures: 2,
+		PollFailureSince: time.Date(2026, 10, 16, 1, 0, 0, 0, time.UTC),
+		PollLastAttempt:  time.Date(2026, 10, 16, 1, 0, 5, 0, time.UTC),
+		PollLastSuccess:  time.Date(2026, 10, 16, 0, 59, 0, 0, time.UTC),
+		PollErrorCode:    "tunnel_client_not_seen", PollHTTPStatus: 404, PollRequestID: "req_test",
+	}
+	presenter := presentation.New(&output, presentation.ModeHuman, presentation.Capabilities{Width: 120})
+	renderTunnelStatusText(presenter, config, status, true, true)
+	for _, part := range []string{"last poll attempt", "last successful poll", "consecutive poll failures", "tunnel_client_not_seen", "404", "req_test", "manual recovery"} {
+		if !strings.Contains(output.String(), part) {
+			t.Fatalf("poll diagnostics missing %q: %s", part, output.String())
+		}
+	}
+}
+
 func TestTunnelReadRenderersUseRailHierarchyAndRedaction(t *testing.T) {
 	metadata := tunnel.Metadata{
 		ID: "tunnel_one", Name: "One", Description: "First", Creator: "user",

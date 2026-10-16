@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- OpenAI tunnel now uses the embedded SDK's default 30-second long polling interval instead of forced 2-second polling. Runtime status, `cm tunnel status --verbose/--json`, and `cm status --verbose` expose SDK-observed last poll attempt/success, structured polling errors, and OpenAI request IDs for diagnosing 300-second `tunnel_client_not_seen` failures. Poll failures still never trigger an automatic tunnel restart.
+
 - OpenAI tunnel polling failures no longer trigger a backend-managed hard restart, including prolonged failures and `tunnel_client_not_seen` / `tunnel_client_not_connected` errors. Polling health remains visible, SDK reconnection continues, and operators can restart the tunnel manually with `cm service restart tunnel`.
 
 - Desktop now displays activity, agent, approval, Mini App, and local-data timestamps using the viewer's system locale and timezone, including daylight-saving changes. Shared formatting covers calendar dates, clock times, and relative timestamps without changing stored or transmitted timestamps.

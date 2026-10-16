@@ -150,6 +150,11 @@ func runStatus(cmd *cobra.Command, _ []string) (runErr error) {
 		tunnelStatus.LastError = runtimeStatus.TunnelLastError
 		tunnelStatus.PollFailures = runtimeStatus.TunnelPollFailures
 		tunnelStatus.PollFailureSince = runtimeStatus.TunnelPollFailureSince
+		tunnelStatus.PollLastAttempt = runtimeStatus.TunnelPollLastAttempt
+		tunnelStatus.PollLastSuccess = runtimeStatus.TunnelPollLastSuccess
+		tunnelStatus.PollErrorCode = runtimeStatus.TunnelPollErrorCode
+		tunnelStatus.PollHTTPStatus = runtimeStatus.TunnelPollHTTPStatus
+		tunnelStatus.PollRequestID = runtimeStatus.TunnelPollRequestID
 	}
 	if tunnelStatus.MetadataError != "" {
 		logCommandDebug(cmd, "STATUS", "status.tunnel.metadata-unavailable", "Cached tunnel metadata unavailable", logger.WithDebug("error", tunnelStatus.MetadataError))
@@ -186,6 +191,11 @@ func runStatus(cmd *cobra.Command, _ []string) (runErr error) {
 		snapshot.Tunnel.LastError = snapshot.Runtime.TunnelLastError
 		snapshot.Tunnel.PollFailures = snapshot.Runtime.TunnelPollFailures
 		snapshot.Tunnel.PollFailureSince = snapshot.Runtime.TunnelPollFailureSince
+		snapshot.Tunnel.PollLastAttempt = snapshot.Runtime.TunnelPollLastAttempt
+		snapshot.Tunnel.PollLastSuccess = snapshot.Runtime.TunnelPollLastSuccess
+		snapshot.Tunnel.PollErrorCode = snapshot.Runtime.TunnelPollErrorCode
+		snapshot.Tunnel.PollHTTPStatus = snapshot.Runtime.TunnelPollHTTPStatus
+		snapshot.Tunnel.PollRequestID = snapshot.Runtime.TunnelPollRequestID
 		renderStatusTunnelSection(presenter)
 		renderStatusTunnelBody(presenter, snapshot, verbose)
 		return nil
@@ -416,6 +426,15 @@ func renderStatusTunnelBody(presenter *presentation.Presenter, snapshot statusSn
 	if verbose && status.TunnelPollFailures > 0 {
 		fields = append(fields, presentation.Field{Label: "consecutive poll failures", Value: status.TunnelPollFailures})
 		fields = append(fields, presentation.Field{Label: "poll failures since", Value: status.TunnelPollFailureSince.Local().Format(time.RFC3339)})
+		if status.TunnelPollErrorCode != "" {
+			fields = append(fields, presentation.Field{Label: "poll error code", Value: status.TunnelPollErrorCode})
+		}
+		if status.TunnelPollRequestID != "" {
+			fields = append(fields, presentation.Field{Label: "poll request ID", Value: status.TunnelPollRequestID})
+		}
+	}
+	if verbose && !status.TunnelPollLastSuccess.IsZero() {
+		fields = append(fields, presentation.Field{Label: "last successful poll", Value: status.TunnelPollLastSuccess.Local().Format(time.RFC3339)})
 	}
 	presenter.NestedFields(fields...)
 }

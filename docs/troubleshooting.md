@@ -46,6 +46,39 @@ System-scope services are not included in this cleanup operation.
 
 Verify the tunnel ID, runtime key, **Tunnels Read + Use**, OpenAI organization/workspace associations, and outbound HTTPS. OpenAI reference: <https://developers.openai.com/api/docs/guides/secure-mcp-tunnels>.
 
+For `tunnel_client_not_seen` (including the OpenAI 300-second message) or
+`tunnel_client_not_connected`, capture diagnostics **before** restarting:
+
+```bash
+cm tunnel status --json
+cm tunnel status --verbose
+cm logs -f
+```
+
+`poll_last_attempt` records when the embedded SDK began a poll, while
+`poll_last_success` records completed HTTP polls, including successful empty
+polls. Failed polls also expose the latest structured `poll_error_code`,
+`poll_http_status`, `poll_request_id`, consecutive failure count, and the start
+of the failure interval. These observations reset when the tunnel starts a new
+generation and are unavailable until the relevant events are observed. The
+embedded SDK does not currently expose these health timestamps through its
+public API, so CodeMCP derives them from the SDK's structured lifecycle logs;
+future SDK logging changes may require updating this adapter.
+Compare these timestamps in UTC with the error returned by OpenAI:
+
+- If the last successful poll is old and attempts fail, check proxy/VPN idle
+  timeouts, DNS, outbound HTTPS, and runtime key permissions. The SDK retries
+  failed polls with backoff and can recover without restarting CodeMCP.
+- If OpenAI reports the tunnel missing despite recent completed polls, preserve
+  the timestamp, error code, request ID, and redacted logs for OpenAI support.
+  A recent local success does not alone prove the server's session registry is
+  correct.
+
+Only use `cm service restart tunnel` when manual recovery is needed. Neither
+the 300-second response nor a failed poll triggers an automatic hard restart.
+The SDK's normal 30-second long-poll wait is used rather than an override to
+2 seconds. Never include runtime keys or other credentials in support reports.
+
 ## ChatGPT cannot see the tunnel
 
 Platform tunnel permissions and ChatGPT developer-mode workspace access are separate. Ensure the tunnel is associated with the target ChatGPT workspace, not only a Platform organization.
