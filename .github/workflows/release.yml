@@ -151,12 +151,7 @@ jobs:
       - name: Verify CI passed
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          conclusion=$(gh run list --workflow CI --commit "${GITHUB_SHA}" --limit 1 --json status,conclusion --jq '.[0] | select(.status == "completed") | .conclusion')
-          if [ "${conclusion}" != "success" ]; then
-            echo "::error::CI for ${GITHUB_SHA} has not completed successfully."
-            exit 1
-          fi
+        run: bash scripts/release/verify-required-ci.sh "${GITHUB_SHA}"
 
       - name: Setup Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0

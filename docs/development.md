@@ -69,9 +69,10 @@ pnpm --dir desktop native:build
 cargo fmt --manifest-path desktop/src-tauri/Cargo.toml -- --check
 cargo check --manifest-path desktop/src-tauri/Cargo.toml
 cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked --all-targets
 ```
 
-`native:dev` starts the Tauri shell with the Desktop Vite dev server. `native:build` performs a non-bundled native launcher build; installer/signing/release packaging is a separate release concern.
+CI runs pinned Rust 1.99.0 format, check, Clippy and tests on Linux and Windows after preparing the Desktop frontend assets. Dedicated Go race and regression jobs cover agent lifecycle, background delivery, upstream, integrations and installer/release integrity. These checks do not package or sign the Tauri application. `native:dev` starts the Tauri shell with the Desktop Vite dev server. `native:build` performs a non-bundled native launcher build; installer/signing/release packaging is a separate release concern.
 
 Windows native WebView2 acceptance is available from a native Windows checkout:
 

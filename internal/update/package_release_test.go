@@ -195,12 +195,8 @@ func TestDownloaderDownloadPackageMissingSignatureKeepsChecksumMandatory(t *test
 		ChecksumName: ChecksumName, ChecksumURL: server.URL + "/" + ChecksumName,
 		SignatureName: ChecksumSignatureName,
 	}
-	artifact, err := (Downloader{HTTPClient: server.Client(), TempDir: t.TempDir()}).DownloadPackage(context.Background(), release)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer artifact.Cleanup()
-	if len(artifact.Warnings) != 1 || !strings.Contains(artifact.Warnings[0], "not published") || !strings.Contains(artifact.Warnings[0], "SHA-256 checksum verified") {
-		t.Fatalf("warnings = %#v", artifact.Warnings)
+	_, err := (Downloader{HTTPClient: server.Client(), TempDir: t.TempDir()}).DownloadPackage(context.Background(), release)
+	if err == nil || !strings.Contains(err.Error(), "not published") {
+		t.Fatalf("missing signature error = %v", err)
 	}
 }

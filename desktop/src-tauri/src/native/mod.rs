@@ -151,11 +151,17 @@ pub async fn desktop_runtime_dev_restart(
     if webview.label() != SHELL_WEBVIEW_LABEL {
         return Err("development restart requires the trusted Desktop shell".into());
     }
-    state.runtime_targets().dev_restart(&expected_target_id).await
+    state
+        .runtime_targets()
+        .dev_restart(&expected_target_id)
+        .await
 }
 
 #[tauri::command]
-pub async fn desktop_dev_profile_read(state: State<'_, NativeState>, webview: tauri::Webview) -> Result<runtime::DesktopDevProfile, String> {
+pub async fn desktop_dev_profile_read(
+    state: State<'_, NativeState>,
+    webview: tauri::Webview,
+) -> Result<runtime::DesktopDevProfile, String> {
     if webview.label() != SHELL_WEBVIEW_LABEL {
         return Err("developer preferences require the trusted Desktop shell".into());
     }
@@ -163,11 +169,21 @@ pub async fn desktop_dev_profile_read(state: State<'_, NativeState>, webview: ta
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn desktop_dev_profile_update(state: State<'_, NativeState>, webview: tauri::Webview, enabled: bool, mode: String, distribution: Option<String>, source_dir: Option<String>) -> Result<runtime::DesktopDevProfile, String> {
+pub async fn desktop_dev_profile_update(
+    state: State<'_, NativeState>,
+    webview: tauri::Webview,
+    enabled: bool,
+    mode: String,
+    distribution: Option<String>,
+    source_dir: Option<String>,
+) -> Result<runtime::DesktopDevProfile, String> {
     if webview.label() != SHELL_WEBVIEW_LABEL {
         return Err("developer preferences require the trusted Desktop shell".into());
     }
-    state.runtime_targets().dev_profile_update(enabled, &mode, distribution, source_dir).await
+    state
+        .runtime_targets()
+        .dev_profile_update(enabled, &mode, distribution, source_dir)
+        .await
 }
 
 #[tauri::command]
@@ -190,7 +206,10 @@ pub async fn desktop_runtime_dev_restart_available(
     if webview.label() != SHELL_WEBVIEW_LABEL {
         return Err("development restart requires the trusted Desktop shell".into());
     }
-    Ok(state.runtime_targets().dev_restart_available(&expected_target_id).await)
+    Ok(state
+        .runtime_targets()
+        .dev_restart_available(&expected_target_id)
+        .await)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -436,6 +455,19 @@ pub async fn desktop_surface_set_canvas_effect(
     state
         .surface_host()
         .set_local_canvas_effect(&runtime_id, &surface_id, &effect, animate)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_surface_insert_prompt_text(
+    state: State<'_, NativeState>,
+    surface_id: String,
+    text: String,
+) -> Result<bool, String> {
+    let runtime_id = state.runtime_targets().active_runtime_id().await?;
+    state
+        .surface_host()
+        .insert_local_prompt_text(&runtime_id, &surface_id, &text)
         .map_err(|error| error.message)
 }
 

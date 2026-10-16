@@ -138,8 +138,12 @@ if command -v cosign >/dev/null 2>&1; then
 		sigstore_reason="could not download $SIGNATURE_NAME from $signature_url"
 	fi
 	if [ "$sigstore_ok" -eq 0 ]; then
-		echo "WARNING: $sigstore_reason; SHA-256 checksum verified, continuing without signature verification." >&2
+		echo "cm: $sigstore_reason; refusing to install without trusted Sigstore signature." >&2
+		exit 1
 	fi
+else
+	echo 'cm: cosign is required to verify the trusted Sigstore release signature.' >&2
+	exit 1
 fi
 
 listing="$tmp/listing.txt"

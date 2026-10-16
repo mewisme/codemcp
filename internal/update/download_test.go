@@ -72,7 +72,7 @@ func TestDownloaderDownload(t *testing.T) {
 	}
 }
 
-func TestDownloaderSignatureFailureWarnsAfterMandatoryChecksum(t *testing.T) {
+func TestDownloaderSignatureFailureRejectsAfterMandatoryChecksum(t *testing.T) {
 	assetName, err := CurrentArchiveName()
 	if err != nil {
 		t.Fatal(err)
@@ -97,15 +97,11 @@ func TestDownloaderSignatureFailureWarnsAfterMandatoryChecksum(t *testing.T) {
 	defer server.Close()
 	parent := t.TempDir()
 	release := testDownloadRelease("v1.2.3", assetName, server.URL)
-	artifact, err := (Downloader{HTTPClient: server.Client(), TempDir: parent, SignatureVerifier: func(context.Context, string, string, string) error {
+	_, err = (Downloader{HTTPClient: server.Client(), TempDir: parent, SignatureVerifier: func(context.Context, string, string, string) error {
 		return errors.New("invalid signature")
 	}}).Download(context.Background(), release)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer artifact.Cleanup()
-	if len(artifact.Warnings) != 1 || !strings.Contains(artifact.Warnings[0], "SHA-256 checksum verified") || !strings.Contains(artifact.Warnings[0], "invalid signature") {
-		t.Fatalf("warnings = %#v", artifact.Warnings)
+	if err == nil || !strings.Contains(err.Error(), "invalid signature") {
+		t.Fatalf("invalid signature error = %v", err)
 	}
 	wantOrder := []string{"/" + ChecksumName, "/" + assetName, "/" + ChecksumSignatureName}
 	if strings.Join(requests, "|") != strings.Join(wantOrder, "|") {
@@ -113,7 +109,7 @@ func TestDownloaderSignatureFailureWarnsAfterMandatoryChecksum(t *testing.T) {
 	}
 }
 
-func TestDownloaderMissingOptionalSignatureWarnsAfterChecksum(t *testing.T) {
+func TestDownloaderMissingSignatureRejectsAfterChecksum(t *testing.T) {
 	assetName, err := CurrentArchiveName()
 	if err != nil {
 		t.Fatal(err)
@@ -134,13 +130,9 @@ func TestDownloaderMissingOptionalSignatureWarnsAfterChecksum(t *testing.T) {
 	defer server.Close()
 	release := testDownloadRelease("v1.2.3", assetName, server.URL)
 	release.SignatureURL = ""
-	artifact, err := (Downloader{HTTPClient: server.Client(), TempDir: t.TempDir()}).Download(context.Background(), release)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer artifact.Cleanup()
-	if len(artifact.Warnings) != 1 || !strings.Contains(artifact.Warnings[0], "not published") {
-		t.Fatalf("warnings = %#v", artifact.Warnings)
+	_, err = (Downloader{HTTPClient: server.Client(), TempDir: t.TempDir()}).Download(context.Background(), release)
+	if err == nil || !strings.Contains(err.Error(), "not published") {
+		t.Fatalf("missing signature error = %v", err)
 	}
 }
 
@@ -182,13 +174,6 @@ func TestDownloaderCleansUpOnChecksumMismatch(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("failed download left temporary files: %v", entries)
-	}
-}
-
-func TestSignatureTrustWarningIsBounded(t *testing.T) {
-	warning := signatureTrustWarning(errors.New(strings.Repeat("x", 4096)))
-	if len(warning) > 400 || !strings.HasSuffix(warning, "SHA-256 checksum verified") {
-		t.Fatalf("warning length=%d value=%q", len(warning), warning)
 	}
 }
 

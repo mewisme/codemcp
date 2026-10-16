@@ -244,7 +244,7 @@ mod tests {
             state.placement("agent-a"),
             Some((parked_surface_bounds(), false))
         );
-        assert_eq!(state.surfaces["agent-a"].requested, false);
+        assert!(!state.surfaces["agent-a"].requested);
         assert!(state.placement("agent-b").unwrap().1);
         assert!(state.placement("primary").unwrap().1);
         state.set_route_active(false);

@@ -105,7 +105,9 @@ func (d Downloader) Download(ctx context.Context, release Release) (result Artif
 	if err := VerifyChecksumContext(ctx, archivePath, checksumPath, release.ArchiveName); err != nil {
 		return Artifact{}, err
 	}
-	artifact.Warnings = d.verifyOptionalSignature(ctx, release, checksumPath, signaturePath)
+	if err := d.verifyReleaseSignature(ctx, release, checksumPath, signaturePath); err != nil {
+		return Artifact{}, err
+	}
 	extractDir := filepath.Join(dir, "extract")
 	binary, err := extractReleaseBinaryContext(ctx, archivePath, extractDir, release.ArchiveName, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
@@ -149,7 +151,9 @@ func (d Downloader) DownloadPackage(ctx context.Context, release PackageRelease)
 		Version: release.Version, ChecksumName: release.ChecksumName, ChecksumURL: release.ChecksumURL,
 		SignatureName: release.SignatureName, SignatureURL: release.SignatureURL,
 	}
-	artifact.Warnings = d.verifyOptionalSignature(ctx, trust, checksumPath, signaturePath)
+	if err := d.verifyReleaseSignature(ctx, trust, checksumPath, signaturePath); err != nil {
+		return PackageArtifact{}, err
+	}
 	artifact.Path = packagePath
 	ok = true
 	result = artifact
@@ -177,42 +181,28 @@ func pruneStaleUpdateWorkspaces(parent string, now time.Time) {
 	}
 }
 
-func (d Downloader) verifyOptionalSignature(ctx context.Context, release Release, checksumPath, signaturePath string) []string {
-	verifySpan := tracepkg.Start(ctx, "UPDATE", "update.signature.verify", "Verifying optional release signature", tracepkg.String("checksum", checksumPath), tracepkg.String("signature", signaturePath), tracepkg.String("version", release.Version))
-	warn := func(reason error) []string {
-		warning := signatureTrustWarning(reason)
-		verifySpan.FailMessage("Optional release signature verification unavailable", errors.New(warning))
-		return []string{warning}
+func (d Downloader) verifyReleaseSignature(ctx context.Context, release Release, checksumPath, signaturePath string) error {
+	verifySpan := tracepkg.Start(ctx, "UPDATE", "update.signature.verify", "Verifying release signature", tracepkg.String("checksum", checksumPath), tracepkg.String("signature", signaturePath), tracepkg.String("version", release.Version))
+	fail := func(reason error) error {
+		err := fmt.Errorf("trusted Sigstore signature verification required: %w", reason)
+		verifySpan.FailMessage("Release signature verification failed", err)
+		return err
 	}
 	if strings.TrimSpace(release.SignatureURL) == "" {
-		return warn(errors.New("signature bundle is not published for this release"))
+		return fail(errors.New("signature bundle is not published for this release"))
 	}
 	if err := d.downloadFile(ctx, release.SignatureURL, signaturePath, maxSignatureSize); err != nil {
-		return warn(fmt.Errorf("download signature bundle: %w", err))
+		return fail(fmt.Errorf("download signature bundle: %w", err))
 	}
 	verifier := d.SignatureVerifier
 	if verifier == nil {
 		verifier = VerifyChecksumSignature
 	}
 	if err := verifier(ctx, checksumPath, signaturePath, release.Version); err != nil {
-		return warn(fmt.Errorf("verify signature bundle: %w", err))
+		return fail(fmt.Errorf("verify signature bundle: %w", err))
 	}
-	verifySpan.EndMessage("Optional release signature verified")
+	verifySpan.EndMessage("Release signature verified")
 	return nil
-}
-
-func signatureTrustWarning(reason error) string {
-	message := "signature verification unavailable"
-	if reason != nil {
-		if value := strings.Join(strings.Fields(reason.Error()), " "); value != "" {
-			message = value
-		}
-	}
-	const maxReasonBytes = 320
-	if len(message) > maxReasonBytes {
-		message = message[:maxReasonBytes] + "..."
-	}
-	return "Sigstore defense-in-depth unavailable: " + message + "; SHA-256 checksum verified"
 }
 
 func (d Downloader) downloadFile(ctx context.Context, rawURL, destination string, limit int64) error {

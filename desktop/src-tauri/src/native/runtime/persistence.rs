@@ -194,11 +194,17 @@ impl LauncherPreferencesStore {
     }
 
     pub fn dev_profile(&self) -> DeveloperProfilePreferences {
-        self.value.lock().map(|v| v.dev_profile.clone()).unwrap_or_default()
+        self.value
+            .lock()
+            .map(|v| v.dev_profile.clone())
+            .unwrap_or_default()
     }
 
     pub fn save_dev_profile(&self, profile: DeveloperProfilePreferences) -> Result<(), String> {
-        let mut value = self.value.lock().map_err(|_| "Desktop launcher preferences lock is poisoned".to_owned())?;
+        let mut value = self
+            .value
+            .lock()
+            .map_err(|_| "Desktop launcher preferences lock is poisoned".to_owned())?;
         let previous = value.dev_profile.clone();
         value.dev_profile = profile;
         // Preserve the previous persisted state on an I/O failure.

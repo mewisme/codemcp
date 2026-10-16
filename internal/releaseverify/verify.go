@@ -485,6 +485,27 @@ func verifyReleaseWorkflows(root string) error {
 	if strings.Contains(release, "goreleaser-pro") {
 		return errors.New("release workflow must use GoReleaser OSS")
 	}
+	// A successful PR or an older run for this commit is not release evidence.
+	// Require the exact checked-in helper and verify its fail-closed selection
+	// contract independently of the release workflow's inline shell.
+	if !strings.Contains(release, `bash scripts/release/verify-required-ci.sh "${GITHUB_SHA}"`) {
+		return errors.New("release workflow must verify the latest exact main-push CI run")
+	}
+	gatePath := filepath.Join(root, "scripts", "release", "verify-required-ci.sh")
+	gateData, err := os.ReadFile(gatePath)
+	if err != nil {
+		return fmt.Errorf("required CI gate helper is unavailable: %w", err)
+	}
+	gate := string(gateData)
+	for _, required := range []string{
+		"--workflow ci.yml", "--commit \"$sha\"", "--event push", "--branch main",
+		"--json databaseId,headSha,headBranch,event,status,conclusion,createdAt",
+		"sort_by(.createdAt, .databaseId)", ".conclusion == \"success\"",
+	} {
+		if !strings.Contains(gate, required) {
+			return fmt.Errorf("required CI gate must reject stale or unrelated runs: missing %q", required)
+		}
+	}
 
 	toolchainIndex := strings.Index(release, "scripts/release/install-inno-setup.ps1")
 	setupBuildIndex := strings.Index(release, "scripts/release/build-windows-setup.ps1")

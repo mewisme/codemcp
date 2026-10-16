@@ -321,8 +321,10 @@ try {
     }
 
     if (-not $sigstoreOk) {
-      Write-Warning "$sigstoreReason; SHA-256 checksum verified, continuing without signature verification."
+      throw "cm: $sigstoreReason; refusing to install without trusted Sigstore signature."
     }
+  } else {
+    throw 'cm: cosign is required to verify the trusted Sigstore release signature.'
   }
 
   $extract = Join-Path $tmp 'extract'

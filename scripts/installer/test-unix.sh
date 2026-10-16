@@ -10,14 +10,6 @@ if grep -q 'INSTALL_ALLOW_CHECKSUM_ONLY' "$installer"; then
 	echo 'Unix installer still exposes the obsolete checksum-only opt-in.' >&2
 	exit 1
 fi
-if grep -q 'Sigstore/cosign verification is required' "$installer"; then
-	echo 'Unix installer still blocks when Sigstore/cosign is unavailable.' >&2
-	exit 1
-fi
-if grep -q 'cosign is not installed or not on PATH' "$installer"; then
-	echo 'Unix installer still warns when optional cosign is unavailable.' >&2
-	exit 1
-fi
 if ! grep -Fq 'linux/amd64|linux/arm64|darwin/amd64)' "$installer"; then
 	echo 'Unix installer supported release platform guard drifted.' >&2
 	exit 1
@@ -127,13 +119,20 @@ case "$url" in
 esac
 EOF
 	chmod +x "$fakebin/curl"
+	cat >"$fakebin/cosign" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+	chmod +x "$fakebin/cosign"
 }
 
 run_fallback_case() {
 	mode="$1"
 	fakebin="$tmp/bin-$mode"
 	make_fake_path "$fakebin"
-	if [ "$mode" = failed ]; then
+	if [ "$mode" = missing ]; then
+		rm "$fakebin/cosign"
+	elif [ "$mode" = failed ]; then
 		cat >"$fakebin/cosign" <<'EOF'
 #!/bin/sh
 exit 1
@@ -143,7 +142,7 @@ EOF
 	marker="$tmp/installed-$mode"
 	log="$tmp/install-$mode.log"
 	signature_marker="$tmp/signature-requested-$mode"
-	if ! PATH="$fakebin" \
+	if PATH="$fakebin" \
 		HOME="$tmp/home-$mode" \
 		CM_VERSION="$version" \
 		CM_INSTALL_DIR="$tmp/home-$mode/.cm" \
@@ -157,12 +156,12 @@ EOF
 		TEST_SIGNATURE_REQUEST_MARKER="$signature_marker" \
 		TEST_INSTALL_MARKER="$marker" \
 		/bin/sh "$installer" >"$log" 2>&1; then
-		echo "Unix installer failed during $mode cosign fallback case." >&2
+		echo "Unix installer accepted $mode trusted signature verification." >&2
 		cat "$log" >&2
 		exit 1
 	fi
-	[ -f "$marker" ] || {
-		echo "Unix installer did not continue after $mode cosign verification." >&2
+	[ ! -f "$marker" ] || {
+		echo "Unix installer executed untrusted binary after $mode cosign verification." >&2
 		cat "$log" >&2
 		exit 1
 	}
@@ -171,8 +170,8 @@ EOF
 			echo 'Unix installer requested Sigstore metadata even though cosign is unavailable.' >&2
 			exit 1
 		}
-		if grep -q 'WARNING:' "$log"; then
-			echo 'Unix installer warned when optional cosign is unavailable.' >&2
+		if ! grep -q 'cosign is required' "$log"; then
+			echo 'Unix installer did not require cosign.' >&2
 			cat "$log" >&2
 			exit 1
 		fi
@@ -181,8 +180,8 @@ EOF
 			echo 'Unix installer did not request Sigstore metadata when cosign is available.' >&2
 			exit 1
 		}
-		grep -q 'SHA-256 checksum verified, continuing without signature verification' "$log" || {
-			echo "Unix installer did not report checksum fallback for $mode cosign verification." >&2
+		grep -q 'refusing to install without trusted Sigstore signature' "$log" || {
+			echo "Unix installer did not fail closed for $mode cosign verification." >&2
 			cat "$log" >&2
 			exit 1
 		}

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Release installers and built-in upgrades now require verified Sigstore provenance in addition to SHA-256 integrity; a missing Cosign executable, unavailable signature bundle, or invalid trusted signature cannot silently downgrade installation to checksum-only trust. The release publisher checks the latest exact main-branch push CI run for the tagged commit rather than an unrelated or older successful run.
+
 - ChatGPT Web connector prompts now validate exact multiline structure and code/YAML indentation across native and DOM composer insertion, including a final check immediately before Send. The editor's logical text extraction tolerates its paragraph wrappers without collapsing meaningful whitespace; changes to indentation or blank lines now prevent submission. Final assistant-turn detection requires a recognizable completed-message action belonging to the newest assistant turn rather than any action-bar button. Canonical unbounded `agent_complete(result_markdown)` remains authoritative over later DOM plaintext, with no automatic Copy capture.
 
 - Desktop OpenAI Workspace now prevents stale native ChatGPT WebViews from overlapping the primary session or selected managed agent when switching tabs or reconnecting. Opening a Desktop popover or dialog parks the browsers outside the visible window without closing their sessions, tolerates harmless differences in offscreen placement and transient failures, and restores the selected surfaces when the overlay closes. Unsafe native overlap still blocks the overlay rather than hiding its decision controls.

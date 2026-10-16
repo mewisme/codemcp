@@ -14,8 +14,8 @@ use crate::protocol::{
 };
 
 mod adapter;
-mod dev_restart;
 mod bootstrap;
+mod dev_restart;
 mod discovery;
 mod lifecycle;
 mod platform;
@@ -24,11 +24,11 @@ mod setup;
 mod wsl;
 
 pub(crate) use bootstrap::{BootstrapMaterial, TargetBootstrapProvider};
+pub(crate) use dev_restart::{DevRestartStep, WslDevRestartExecutor};
 pub(crate) use lifecycle::RuntimeLifecycleAction;
 pub(crate) use platform::HostPlatform;
-pub(crate) use dev_restart::{DevRestartStep, WslDevRestartExecutor};
-pub(crate) use wsl::validate_distribution as validate_dev_distribution;
 pub(crate) use process::{CommandOutput, CommandRunner, RuntimeLauncherError, TokioCommandRunner};
+pub(crate) use wsl::validate_distribution as validate_dev_distribution;
 use wsl::WslDevRuntime;
 #[cfg(test)]
 use wsl::{decode_wsl_distributions, validate_distribution};
@@ -113,7 +113,10 @@ impl std::fmt::Debug for CommandRuntimeLauncher {
 
 impl CommandRuntimeLauncher {
     pub(crate) fn with_dev_source(mut self, distribution: String, source_dir: String) -> Self {
-        self.wsl_dev = Some(WslDevRuntime { distribution, source_dir });
+        self.wsl_dev = Some(WslDevRuntime {
+            distribution,
+            source_dir,
+        });
         self
     }
     pub fn production() -> Self {

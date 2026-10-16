@@ -28,8 +28,8 @@ use crate::protocol::{
 mod attachment;
 mod binding;
 mod candidate;
-mod discovery;
 mod dev_restart;
+mod discovery;
 mod gateway;
 mod observer;
 mod recovery;
@@ -38,7 +38,6 @@ mod targets;
 
 use attachment::AttachmentProgress;
 pub use attachment::RuntimeAttachmentStatus;
-pub use dev_restart::DevRestartStatus;
 #[cfg(test)]
 use binding::validate_expected_target_id;
 use binding::{
@@ -46,11 +45,13 @@ use binding::{
     validate_operator_binding,
 };
 use candidate::ActiveRuntime;
+pub use dev_restart::DevRestartStatus;
 use discovery::RuntimeInventory;
 use observer::PublishableConnectionObserver;
 #[cfg(test)]
 use recovery::{needs_session_recovery, STUCK_CONNECTING_TIMEOUT, STUCK_RECONNECT_ATTEMPTS};
 
+use super::dev_profile::{self, DesktopDevProfile};
 use super::{
     launcher::{
         CommandRuntimeLauncher, HostPlatform, RuntimeLauncher, RuntimeLifecycleAction,
@@ -64,7 +65,6 @@ use super::{
     },
     persistence::{LauncherOnboardingState, LauncherPreferencesStore},
 };
-use super::dev_profile::{self, DesktopDevProfile};
 
 pub struct RuntimeTargetManager {
     notification_app: Option<AppHandle>,
@@ -102,8 +102,22 @@ impl RuntimeTargetManager {
         dev_profile::resolve(&CommandRuntimeLauncher::production(), &self.preferences).await
     }
 
-    pub async fn dev_profile_update(&self, enabled: bool, mode: &str, distribution: Option<String>, source_dir: Option<String>) -> Result<DesktopDevProfile, String> {
-        dev_profile::update(&CommandRuntimeLauncher::production(), &self.preferences, enabled, mode, distribution, source_dir).await
+    pub async fn dev_profile_update(
+        &self,
+        enabled: bool,
+        mode: &str,
+        distribution: Option<String>,
+        source_dir: Option<String>,
+    ) -> Result<DesktopDevProfile, String> {
+        dev_profile::update(
+            &CommandRuntimeLauncher::production(),
+            &self.preferences,
+            enabled,
+            mode,
+            distribution,
+            source_dir,
+        )
+        .await
     }
     pub async fn lifecycle_target(
         &self,
@@ -231,14 +245,18 @@ impl RuntimeTargetManager {
     ) -> Result<(), String> {
         let _cutover = self.switch_lock.lock().await;
         let active = self.active.lock().await;
-        let active = active.as_ref().ok_or("no active runtime to resynchronize")?;
+        let active = active
+            .as_ref()
+            .ok_or("no active runtime to resynchronize")?;
         let current = active.observer.snapshot();
         if active.target.target_id != expected_target_id
             || current.run_id.as_deref() != Some(expected_run_id)
             || self.switch_generation.load(Ordering::SeqCst) != expected_generation
             || current.phase != ConnectionPhase::Connected
         {
-            return Err("OpenAI synchronization target changed; retry on the active session".to_owned());
+            return Err(
+                "OpenAI synchronization target changed; retry on the active session".to_owned(),
+            );
         }
         active.openai.request_resync()
     }

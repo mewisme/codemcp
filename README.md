@@ -62,6 +62,8 @@ curl -fsSL get.mewis.me/codemcp.sh | sh
 irm https://get.mewis.me/codemcp.ps1 | iex
 ```
 
+The Unix shell and Windows PowerShell bootstrap installers require `cosign` on `PATH` before installation. They verify the release SHA-256 checksum **and** the trusted Sigstore signature of its manifest; a valid checksum without a valid publisher signature is not sufficient. Installation stops if Cosign or its bundle is unavailable or signature verification fails. Manually comparing a downloaded file against `codemcp_checksums.txt` provides checksum integrity only, not authenticated publisher provenance.
+
 **Windows setup executables**
 
 - [Windows amd64 setup](https://github.com/mewisme/codemcp/releases/latest/download/codemcp_windows_amd64_setup.exe)
@@ -129,7 +131,7 @@ For an exact version, pin the tag while keeping the stable filename:
 https://github.com/mewisme/codemcp/releases/download/vX.Y.Z/codemcp_linux_amd64.tar.gz
 ```
 
-Release executable/package/setup assets are covered by `codemcp_checksums.txt`; its Sigstore bundle is `codemcp_checksums.txt.sigstore.json`.
+Release executable/package/setup assets are covered by `codemcp_checksums.txt`; its Sigstore bundle is `codemcp_checksums.txt.sigstore.json`. Built-in runtime upgrades likewise require verified checksums and a valid trusted Sigstore signature before activation.
 
 ## 5-minute OpenAI setup
 

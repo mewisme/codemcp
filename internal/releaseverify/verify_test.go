@@ -74,6 +74,7 @@ func TestReleaseWorkflowTelemetryContractRejectsDrift(t *testing.T) {
 		filepath.Join(".github", "workflows", "ci.yml"),
 		filepath.Join("scripts", "release", "install-inno-setup.ps1"),
 		filepath.Join("scripts", "release", "verify-windows-setup-payload.sh"),
+		filepath.Join("scripts", "release", "verify-required-ci.sh"),
 		filepath.Join("scripts", "release", "verify", "main.go"),
 	} {
 		data, err := os.ReadFile(filepath.Join(root, relative))
@@ -94,6 +95,51 @@ func TestReleaseWorkflowTelemetryContractRejectsDrift(t *testing.T) {
 	}
 	if err := verifyReleaseWorkflows(fixture); err == nil || !strings.Contains(err.Error(), "release workflow") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestReleaseWorkflowRejectsAmbiguousRequiredCIRun(t *testing.T) {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve release verifier source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	fixture := t.TempDir()
+	for _, relative := range []string{
+		filepath.FromSlash(windowsSetupContractPath),
+		filepath.Join(".github", "workflows", "release.yml"),
+		filepath.Join(".github", "workflows", "ci.yml"),
+		filepath.Join("scripts", "release", "install-inno-setup.ps1"),
+		filepath.Join("scripts", "release", "verify-windows-setup-payload.sh"),
+		filepath.Join("scripts", "release", "verify", "main.go"),
+	} {
+		data, err := os.ReadFile(filepath.Join(root, relative))
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(fixture, relative)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	releasePath := filepath.Join(fixture, ".github", "workflows", "release.yml")
+	release, err := os.ReadFile(releasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := strings.Replace(string(release), `bash scripts/release/verify-required-ci.sh "${GITHUB_SHA}"`, `gh run list --workflow CI --commit "${GITHUB_SHA}" --limit 1`, 1)
+	if legacy == string(release) {
+		t.Fatal("fixture did not replace CI gate")
+	}
+	if err := os.WriteFile(releasePath, []byte(legacy), 0644); err != nil {
+		t.Fatal(err)
+	}
+	err = verifyReleaseWorkflows(fixture)
+	if err == nil || !strings.Contains(err.Error(), "latest exact main-push CI run") {
+		t.Fatalf("ambiguous CI run selection was accepted: %v", err)
 	}
 }
 

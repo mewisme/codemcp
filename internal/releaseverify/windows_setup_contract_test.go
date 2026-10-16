@@ -149,6 +149,7 @@ func TestReleaseWorkflowRejectsRetiredWindowsSetupDependency(t *testing.T) {
 		filepath.Join(".github", "workflows", "ci.yml"),
 		filepath.Join("scripts", "release", "install-inno-setup.ps1"),
 		filepath.Join("scripts", "release", "verify-windows-setup-payload.sh"),
+		filepath.Join("scripts", "release", "verify-required-ci.sh"),
 		filepath.Join("scripts", "release", "verify", "main.go"),
 	} {
 		copyWindowsSetupFixtureFile(t, root, fixture, relative)

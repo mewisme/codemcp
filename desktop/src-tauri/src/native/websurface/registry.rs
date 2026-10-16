@@ -197,6 +197,7 @@ impl DesktopSurfaceHost {
         }
     }
 
+    #[cfg(test)]
     pub fn callback_handler(
         self: &Arc<Self>,
         runtime_id: String,
@@ -742,7 +743,7 @@ impl DesktopSurfaceHost {
         let base = json!({"key": key, "code": code, "windowsVirtualKeyCode": virtual_key, "nativeVirtualKeyCode": virtual_key, "modifiers": modifiers});
         let mut down = base.clone();
         down["type"] = json!("keyDown");
-        self.dispatch_native_input(&label, "Input.dispatchKeyEvent", down)?;
+        self.dispatch_native_input(label, "Input.dispatchKeyEvent", down)?;
         if let Some(char_text) = char_text {
             let mut char_event = base.clone();
             char_event["type"] = json!("char");
@@ -750,7 +751,7 @@ impl DesktopSurfaceHost {
             char_event["unmodifiedText"] = json!(unmodified_text);
             char_event["windowsVirtualKeyCode"] = json!(char_code);
             char_event["nativeVirtualKeyCode"] = json!(char_code);
-            self.dispatch_native_input(&label, "Input.dispatchKeyEvent", char_event)?;
+            self.dispatch_native_input(label, "Input.dispatchKeyEvent", char_event)?;
         }
         let mut up = base;
         up["type"] = json!("keyUp");
@@ -874,7 +875,7 @@ impl DesktopSurfaceHost {
             // controller. Restore only the primary: managed-agent tabs are owned
             // by running executions and must not be replaced behind their backs.
             let recreated = if self.is_primary_surface(runtime_id, surface_id)
-                && !self.adapter.is_attached(&label)
+                && !self.adapter.is_attached(label)
             {
                 let _guard = self.primary_recovery.lock().map_err(|_| {
                     callback_error(
@@ -883,7 +884,7 @@ impl DesktopSurfaceHost {
                         true,
                     )
                 })?;
-                if self.adapter.is_attached(&label) {
+                if self.adapter.is_attached(label) {
                     false
                 } else {
                     if !self.is_primary_surface(runtime_id, surface_id) {
@@ -893,11 +894,11 @@ impl DesktopSurfaceHost {
                             true,
                         ));
                     }
-                    self.adapter.create(&label, true).map_err(|error| {
+                    self.adapter.create(label, true).map_err(|error| {
                         native_callback_error("restore Desktop primary WebView", error, true)
                     })?;
                     if !self.is_primary_surface(runtime_id, surface_id) {
-                        let _ = self.adapter.close(&label);
+                        let _ = self.adapter.close(label);
                         return Err(callback_error(
                             ErrorCode::NotFound,
                             "Desktop primary surface was released during recovery",
@@ -912,8 +913,8 @@ impl DesktopSurfaceHost {
                         .unwrap_or_else(|| {
                             Url::parse(PRIMARY_HOME_URL).expect("valid primary URL")
                         });
-                    if let Err(error) = self.adapter.navigate(&label, url) {
-                        let _ = self.adapter.close(&label);
+                    if let Err(error) = self.adapter.navigate(label, url) {
+                        let _ = self.adapter.close(label);
                         return Err(native_callback_error(
                             "restore Desktop primary URL",
                             error,

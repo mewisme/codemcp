@@ -241,7 +241,7 @@ func TestUpdaterVerifiedReleaseDownloadActivates(t *testing.T) {
 	}
 }
 
-func TestUpdaterOptionalSignatureFailureStillActivatesAfterChecksum(t *testing.T) {
+func TestUpdaterSignatureFailureNeverActivates(t *testing.T) {
 	layout := updateTestLayout(t)
 	installCurrentVersion(t, layout, "v1.0.0", "old-release")
 	server, release := updateReleaseFixture(t, "v1.1.0", []byte("new-release"), true)
@@ -253,18 +253,15 @@ func TestUpdaterOptionalSignatureFailureStillActivatesAfterChecksum(t *testing.T
 			SignatureVerifier: func(context.Context, string, string, string) error { return errors.New("sigstore unavailable") },
 		},
 	}
-	result, err := updater.Apply(context.Background(), ApplyOptions{Layout: layout, CurrentVersion: "v1.0.0"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.Changed || len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "SHA-256 checksum verified") {
-		t.Fatalf("result = %#v", result)
+	_, err := updater.Apply(context.Background(), ApplyOptions{Layout: layout, CurrentVersion: "v1.0.0"})
+	if err == nil || !strings.Contains(err.Error(), "trusted Sigstore signature verification required") {
+		t.Fatalf("invalid signature error = %v", err)
 	}
 	version, _, err := install.CurrentVersion(layout)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != "v1.1.0" {
+	if version != "v1.0.0" {
 		t.Fatalf("current version = %q", version)
 	}
 }

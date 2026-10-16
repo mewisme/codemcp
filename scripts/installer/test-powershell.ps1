@@ -13,19 +13,9 @@ if ($errors.Count -gt 0) {
 if ($source -match 'INSTALL_ALLOW_CHECKSUM_ONLY') {
   throw 'PowerShell installer still exposes the obsolete checksum-only opt-in.'
 }
-if ($source -match 'Sigstore/cosign verification is required') {
-  throw 'PowerShell installer still blocks when Sigstore/cosign is unavailable.'
-}
-if ($source -match 'cosign is not installed or not on PATH') {
-  throw 'PowerShell installer still warns when optional cosign is unavailable.'
-}
-$sigstoreThrows = $ast.FindAll({
-  param($candidate)
-  $candidate -is [System.Management.Automation.Language.ThrowStatementAst] -and
-    $candidate.Extent.Text -match '(?i)(sigstore|cosign)'
-}, $true)
-if ($sigstoreThrows.Count -gt 0) {
-  throw 'PowerShell installer still has a blocking Sigstore/cosign throw path.'
+if ($source -notmatch 'refusing to install without trusted Sigstore signature' -or
+    $source -notmatch 'cosign is required to verify the trusted Sigstore release signature') {
+  throw 'PowerShell installer must reject missing or invalid trusted Sigstore signatures.'
 }
 if ($source -match 'Remove-Item\s+-Recurse\s+-Force\s+\$installDir') {
   throw 'PowerShell installer uninstall still recursively removes the shared CodeMCP root.'

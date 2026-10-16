@@ -81,7 +81,7 @@ impl DesktopSurfaceHost {
         // translucent remnants after disabling Canvas or changing the theme.
         if !canvas {
             self.adapter
-                .set_canvas_transparent(&label, false, theme)
+                .set_canvas_transparent(label, false, theme)
                 .map_err(|error| {
                     native_callback_error("restore native opaque background", error, true)
                 })?;
@@ -93,7 +93,7 @@ impl DesktopSurfaceHost {
             "(() => {{ if (location.origin !== 'https://chatgpt.com') return false; if (!window.__codemcpCanvas) {{ {} }} return window.__codemcpCanvas?.({}, {}) === true; }})()",
             APPEARANCE_BOOTSTRAP, canvas, transparency
         );
-        let applied = self.adapter.evaluate(&label, &script).map_err(|error| {
+        let applied = self.adapter.evaluate(label, &script).map_err(|error| {
             native_callback_error("apply native Canvas background", error, true)
         })?;
         if applied != "true" {
@@ -108,7 +108,7 @@ impl DesktopSurfaceHost {
             // background has been made translucent. The Desktop wallpaper is
             // rendered underneath the child WebView, not duplicated into it.
             self.adapter
-                .set_canvas_transparent(&label, true, theme)
+                .set_canvas_transparent(label, true, theme)
                 .map_err(|error| {
                     native_callback_error("enable native transparent background", error, true)
                 })?;
