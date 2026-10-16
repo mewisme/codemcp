@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop approval and ChatGPT Web status polling now serialize requests within each runtime binding and reject late results after a newer binding or login action. A pending approval that temporarily disappears and returns opens its review dialog again without repeatedly stealing focus, while expired requests, oldest-first tabs, and explicit Approve/Deny-only dismissal remain intact. Failed approval deep-link inspection retries without accepting stale runtime results.
+
 - Desktop OpenAI native managed-agent synchronization now requests authoritative snapshots after runtime reconnect instead of resuming only incremental stream cursors. Missing/truncated snapshots trigger bounded resubscriptions, and the native agent stream excludes unbounded result Markdown. Stalled synchronization changes from a permanent info toast to a diagnostic error with a runtime-bound Retry action, including the specific stream failure category when recovery is exhausted.
 
 - Desktop notifications retain their centered position on ordinary pages and move to the top-right, closer to the titlebar, in the native ChatGPT WebView workspace. The original position and spacing return when leaving that workspace.

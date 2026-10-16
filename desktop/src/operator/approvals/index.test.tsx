@@ -102,6 +102,42 @@ describe("DesktopApprovalsPage", () => {
     expect(operatorClient.viewOperatorRequest).toHaveBeenCalledTimes(1)
   })
 
+  it("retries a failed deep-linked inspection without changing the runtime binding", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(operatorClient.viewOperatorRequest)
+        .mockRejectedValueOnce(new Error("temporary inspect failure"))
+        .mockResolvedValue(request)
+      const { unmount } = render(
+        <DesktopApprovalsPage
+          requests={[request]}
+          switchGeneration={1}
+          targetId="runtime_one"
+          connected
+          focusId={request.id}
+        />
+      )
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(operatorClient.viewOperatorRequest).toHaveBeenCalledTimes(1)
+      expect(
+        screen.queryByRole("complementary", { name: "Approval inspect" })
+      ).not.toBeInTheDocument()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000)
+      })
+      expect(operatorClient.viewOperatorRequest).toHaveBeenCalledTimes(2)
+      expect(
+        screen.getByRole("complementary", { name: "Approval inspect" })
+      ).toBeInTheDocument()
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("marks approval filters and request rows as Canvas glass surfaces", () => {
     const { container } = render(
       <DesktopApprovalsPage requests={[request]} switchGeneration={1} />
@@ -277,5 +313,49 @@ describe("DesktopApprovalsPage", () => {
       "runtime_current",
       { generation: 2, runId: "run_current" }
     )
+  })
+
+  it("keeps approval and grant polling single-flight within the same runtime", async () => {
+    vi.useFakeTimers()
+    try {
+      type ListedRequest = Awaited<
+        ReturnType<typeof operatorClient.listOperatorRequests>
+      >[number]
+      const listedRequest = request as ListedRequest
+      let release!: (rows: ListedRequest[]) => void
+      vi.mocked(operatorClient.listOperatorRequests)
+        .mockImplementationOnce(
+          () =>
+            new Promise<ListedRequest[]>((resolve) => {
+              release = resolve
+            })
+        )
+        .mockResolvedValue([{ ...listedRequest, id: "approval_latest" }])
+      vi.mocked(operatorClient.listOperatorGrants).mockResolvedValue([])
+      const { unmount } = render(
+        <DesktopApprovalsPage
+          switchGeneration={1}
+          targetId="runtime_one"
+          generation={1}
+          runId="run_one"
+          connected
+        />
+      )
+      expect(operatorClient.listOperatorRequests).toHaveBeenCalledTimes(1)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+      expect(operatorClient.listOperatorRequests).toHaveBeenCalledTimes(1)
+      expect(operatorClient.listOperatorGrants).toHaveBeenCalledTimes(1)
+      await act(async () => release([listedRequest]))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+      })
+      expect(operatorClient.listOperatorRequests).toHaveBeenCalledTimes(2)
+      expect(screen.getByText(/approval_latest/)).toBeInTheDocument()
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -29,11 +29,27 @@ export function useOpenAISession({
   refresh: () => void
   setActionError: Dispatch<SetStateAction<string>>
 }) {
-  const [chatGPTStatus, setChatGPTStatus] =
-    useState<DesktopChatGPTStatus | null>(null)
-  const [statusError, setStatusError] = useState("")
+  const binding =
+    connected && targetId && data?.run_id && data.target_id === targetId
+      ? `${targetId}:${data.connection_generation}:${data.run_id}`
+      : ""
+  const [statusEntry, setStatusEntry] = useState<{
+    binding: string
+    value: DesktopChatGPTStatus
+  } | null>(null)
+  const chatGPTStatus =
+    binding && statusEntry?.binding === binding ? statusEntry.value : null
+  const [statusErrorEntry, setStatusErrorEntry] = useState({
+    binding: "",
+    message: "",
+  })
+  const statusError =
+    binding === statusErrorEntry.binding ? statusErrorEntry.message : ""
   const [signingIn, setSigningIn] = useState(false)
   const loginInFlight = useRef(false)
+  // Every status request and mutating action shares one publication fence.
+  // Old requests may finish, but cannot publish after a newer operation starts.
+  const statusSequence = useRef(0)
   const autoRestore = useRef({ incarnation: "", attempts: 0, lastAttemptAt: 0 })
   useStatusToast({
     id: "desktop-openai-sign-in",
@@ -52,9 +68,15 @@ export function useOpenAISession({
     message: connected ? statusError : null,
   })
   useEffect(() => {
-    if (!connected || !targetId) return
+    const sequence = statusSequence
+    ++sequence.current
+    if (!binding) return
     let disposed = false
+    let inFlight = false
     const checkStatus = async () => {
+      if (inFlight) return
+      inFlight = true
+      const requestSequence = sequence.current
       try {
         const status =
           await invokeDesktopRuntimeOperation<DesktopChatGPTStatus>(
@@ -65,23 +87,29 @@ export function useOpenAISession({
             data?.connection_generation,
             data?.run_id
           )
-        if (!disposed) {
-          setChatGPTStatus(status)
-          setStatusError("")
+        if (!disposed && requestSequence === sequence.current) {
+          setStatusEntry({ binding, value: status })
+          setStatusErrorEntry({ binding, message: "" })
         }
       } catch (value) {
-        if (!disposed) {
-          setStatusError(value instanceof Error ? value.message : String(value))
+        if (!disposed && requestSequence === sequence.current) {
+          setStatusErrorEntry({
+            binding,
+            message: value instanceof Error ? value.message : String(value),
+          })
         }
+      } finally {
+        inFlight = false
       }
     }
     void checkStatus()
     const interval = window.setInterval(() => void checkStatus(), 5000)
     return () => {
       disposed = true
+      ++sequence.current
       window.clearInterval(interval)
     }
-  }, [connected, targetId, data?.connection_generation, data?.run_id])
+  }, [binding, targetId, data?.connection_generation, data?.run_id])
 
   const loginEnabled = chatGPTStatus?.enabled
   const loginHostAvailable = chatGPTStatus?.desktop_host_available
@@ -96,6 +124,7 @@ export function useOpenAISession({
     )
       return
     loginInFlight.current = true
+    const actionSequence = ++statusSequence.current
     setSigningIn(true)
     setActionError("")
     try {
@@ -107,16 +136,21 @@ export function useOpenAISession({
         loginGeneration,
         loginRunId
       )
-      setChatGPTStatus(status)
-      refresh()
+      if (actionSequence === statusSequence.current) {
+        setStatusEntry({ binding, value: status })
+        setStatusErrorEntry({ binding, message: "" })
+        refresh()
+      }
     } catch (value) {
-      setActionError(value instanceof Error ? value.message : String(value))
+      if (actionSequence === statusSequence.current)
+        setActionError(value instanceof Error ? value.message : String(value))
     } finally {
       loginInFlight.current = false
       setSigningIn(false)
     }
   }, [
     connected,
+    binding,
     loginEnabled,
     loginHostAvailable,
     loginGeneration,

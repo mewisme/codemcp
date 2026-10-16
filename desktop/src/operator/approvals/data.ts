@@ -67,9 +67,23 @@ export function useApprovalData(props: DesktopApprovalsPageProps) {
     const current = ++epoch.current
     const epochRef = epoch
     if (active && !props.requests) {
-      void load(current)
-      const timer = window.setInterval(() => void load(current), 5000)
+      let disposed = false
+      let busy = false
+      const poll = async () => {
+        // Polling and refreshes share one request pair for this binding.
+        // Otherwise an older server response may overwrite a newer poll.
+        if (busy || disposed) return
+        busy = true
+        try {
+          await load(current)
+        } finally {
+          busy = false
+        }
+      }
+      void poll()
+      const timer = window.setInterval(() => void poll(), 5000)
       return () => {
+        disposed = true
         epochRef.current++
         window.clearInterval(timer)
       }

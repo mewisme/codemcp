@@ -141,9 +141,12 @@ export function DesktopApprovalAttention({
         const shouldFocus =
           previousPendingCount.current === 0 && next.length > 0
         previousPendingCount.current = next.length
-        next.forEach((request) => seen.current.add(request.id))
+        // Remember only the current authoritative queue. An approval that
+        // disappears and later returns (A -> empty -> A) is fresh again.
+        seen.current = new Set(next.map((request) => request.id))
         setNow(Date.now())
         setPending(next)
+        if (next.length === 0) setOpen(false)
         if (fresh.length) {
           // On reconnect, pending approvals also require attention: a request
           // may have arrived while this Desktop client was unavailable.

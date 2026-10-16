@@ -167,6 +167,47 @@ describe("DesktopApprovalAttention", () => {
     }
   })
 
+  it("reopens a pending request that disappears and returns without stealing focus on steady polls", async () => {
+    vi.useFakeTimers()
+    try {
+      let rows = [request]
+      vi.mocked(listOperatorRequests).mockImplementation(async () => rows)
+      const { unmount, onOpenChange } = renderAttention()
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(
+        screen.getByText("Review configuration change")
+      ).toBeInTheDocument()
+      expect(focusDesktopForApproval).toHaveBeenCalledTimes(1)
+
+      rows = []
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500)
+      })
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+      expect(onOpenChange).toHaveBeenLastCalledWith(false)
+
+      rows = [request]
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500)
+      })
+      expect(
+        screen.getByText("Review configuration change")
+      ).toBeInTheDocument()
+      expect(onOpenChange).toHaveBeenLastCalledWith(true)
+      expect(focusDesktopForApproval).toHaveBeenCalledTimes(2)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000)
+      })
+      expect(focusDesktopForApproval).toHaveBeenCalledTimes(2)
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("sorts approval tabs oldest-first and preserves manual selection when more arrive", async () => {
     const user = userEvent.setup()
     const old = {

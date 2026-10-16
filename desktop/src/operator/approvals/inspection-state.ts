@@ -32,6 +32,15 @@ export function useApprovalInspection({
   } | null>(null)
   const detail = entry?.binding === binding ? entry.request : null
   const lastFocusedRequest = useRef("")
+  const [focusRetry, setFocusRetry] = useState(0)
+  const focusRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    const timer = focusRetryTimer
+    return () => {
+      if (timer.current) clearTimeout(timer.current)
+    }
+  }, [])
 
   useEffect(() => {
     const focusKey = `${binding}:${props.focusId ?? ""}`
@@ -53,7 +62,20 @@ export function useApprovalInspection({
         if (epoch.current === current) setEntry({ binding, request: value })
       })
       .catch((cause) => {
-        if (epoch.current === current) setError(errorText(cause))
+        if (
+          epoch.current !== current ||
+          lastFocusedRequest.current !== focusKey
+        )
+          return
+        setError(errorText(cause))
+        // A failed detail lookup must not permanently consume the deep link.
+        // Retry with the same runtime binding while its request is pending.
+        lastFocusedRequest.current = ""
+        if (focusRetryTimer.current) clearTimeout(focusRetryTimer.current)
+        focusRetryTimer.current = setTimeout(
+          () => setFocusRetry((attempt) => attempt + 1),
+          2000
+        )
       })
     // Follows the canonical request list, never initiates approval or denial.
   }, [
@@ -67,6 +89,7 @@ export function useApprovalInspection({
     active,
     binding,
     epoch,
+    focusRetry,
     setError,
   ])
 
