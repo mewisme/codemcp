@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/instructioncontext"
 	"go.mewis.me/codemcp/internal/projectcontext"
 	"go.mewis.me/codemcp/internal/rules"
+	"go.mewis.me/codemcp/internal/runtime/statussync"
 	"go.mewis.me/codemcp/internal/skills"
 	"go.mewis.me/codemcp/internal/tools"
 )
@@ -24,10 +26,30 @@ func TestSystemScreenActivatesCanonicalAdministration(t *testing.T) {
 		t.Fatal(err)
 	}
 	labels := keyboardLabels(screen.Keyboard)
-	for _, want := range []string{"Doctor", "Tools", "Check update", "Restart", "Stop"} {
+	for _, want := range []string{"Doctor", "Tools", "Component status", "Check update", "Restart", "Stop"} {
 		if !strings.Contains(labels, want) {
 			t.Fatalf("system control %q missing: %s", want, labels)
 		}
+	}
+}
+
+func TestTelegramComponentStatusUsesExistingSignedCallbackAndSafeProjection(t *testing.T) {
+	ui, owner := newDomainTestInterface(t, &domainTestDispatcher{})
+	items := []statussync.Target{{ID: "service:tunnel", Kind: statussync.KindService, Owner: "tunnel.Client", Phase: statussync.PhaseStarting, Health: statussync.HealthDegraded, ObservedAt: time.Now().UTC(), OperationStep: "verifying", OperationID: "op_123"}}
+	state := ActionState{Route: RouteOperation, Back: RouteSystem, Operation: capability.RuntimeStatusSync, Input: application.RuntimeStatusSyncInput{}}
+	screen, handled, err := ui.systemOperationResultScreen(t.Context(), owner, state, items)
+	if err != nil || !handled || screen.Rich == nil {
+		t.Fatalf("compact status unavailable: %v %v", handled, err)
+	}
+	text := RichFallback(screen.Rich).Text
+	if !strings.Contains(text, "service:tunnel") || !strings.Contains(text, "starting") || !strings.Contains(text, "verifying") {
+		t.Fatalf("status owner projection not shown: %s", text)
+	}
+	if strings.Contains(text, "op_123") || strings.Contains(text, "token") || strings.Contains(text, "Authorization") {
+		t.Fatalf("private operation status leaked into Telegram: %s", text)
+	}
+	if got := keyboardLabels(screen.Keyboard); !strings.Contains(got, "Back") || !strings.Contains(got, "Refresh") {
+		t.Fatalf("signed status navigation missing: %s", got)
 	}
 }
 

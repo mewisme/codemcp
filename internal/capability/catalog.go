@@ -15,6 +15,7 @@ const (
 	RuntimeDown                ID = "runtime.down"
 	RuntimeRestart             ID = "runtime.restart"
 	RuntimeServiceList         ID = "runtime.service.list"
+	RuntimeStatusSync          ID = "runtime.status.sync"
 	RuntimeServiceRestart      ID = "runtime.service.restart"
 	LogsRead                   ID = "logs.read"
 	LogsFollow                 ID = "logs.follow"
@@ -197,7 +198,8 @@ func buildSpecs() []Spec {
 		operatorRuntime(RuntimeDown, "down", false),
 		operatorRuntime(RuntimeRestart, "restart", false),
 		operatorQuery(RuntimeServiceList, "service list"),
-		operatorRuntime(RuntimeServiceRestart, "service restart", false),
+		operatorQuery(RuntimeStatusSync, "service status"),
+		runtimeServiceRestartSpec(),
 		operatorQuery(LogsRead, "logs"),
 		operatorStream(LogsFollow, "logs follow", false),
 		operatorQuery(LogsPath, "logs path"),
@@ -347,6 +349,12 @@ func buildSpecs() []Spec {
 		values[index].Surfaces = surfaceContracts(values[index])
 	}
 	return values
+}
+
+func runtimeServiceRestartSpec() Spec {
+	spec := operatorRuntime(RuntimeServiceRestart, "service restart", false)
+	spec.CLI.Aliases = append(spec.CLI.Aliases, "service reconnect")
+	return spec
 }
 
 func operatorQuery(id ID, path string, aliases ...string) Spec {

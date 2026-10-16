@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -16,6 +17,7 @@ import (
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/configformat"
 	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
+	"go.mewis.me/codemcp/internal/runtime/statussync"
 	managed "go.mewis.me/codemcp/internal/service"
 	updatepkg "go.mewis.me/codemcp/internal/update"
 )
@@ -43,6 +45,33 @@ func TestRuntimePageBuildsSystemRows(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" && !page.browser.SelectID("service.system") {
 		t.Fatal("system service row missing")
+	}
+}
+
+func TestRuntimePageShowsCanonicalScopedStatusWithoutGrantingActions(t *testing.T) {
+	page, _ := NewRuntime(t.Context())
+	page.loaded = true
+	page.runtime = application.RuntimeOverview{Running: true, UserService: application.ServiceOverview{Scope: managed.ScopeUser, Supported: true}}
+	page.components = []statussync.Target{
+		{ID: "runtime", Kind: statussync.KindRuntime, Owner: "app", Phase: statussync.PhaseReady, Health: statussync.HealthHealthy, Ready: true, ObservedAt: time.Now().UTC()},
+		{ID: "service:tunnel", Kind: statussync.KindService, Owner: "tunnel.Client", Phase: statussync.PhaseStarting, Health: statussync.HealthDegraded, ObservedAt: time.Now().UTC(), OperationID: "op_verify", OperationStep: "verifying"},
+		{ID: "upstream:alpha:beta", Kind: statussync.KindUpstream, Owner: "upstream.Manager", Phase: statussync.PhaseUnknown, Health: statussync.HealthUnknown, ObservedAt: time.Now().UTC()},
+	}
+	page.rebuildBrowser("")
+	for _, id := range []string{"service:tunnel", "upstream:alpha:beta"} {
+		if !page.browser.SelectID(id) {
+			t.Fatalf("missing canonical target %s", id)
+		}
+	}
+	selected := runtimeComponentItem(page.components[1])
+	if !strings.Contains(selected.row.Description, "starting") || !strings.Contains(selected.detail, "verifying") {
+		t.Fatalf("read-only status did not show transition: %+v", selected)
+	}
+	if action := page.runtimeDetailBindings(selected.row); len(action) != 1 || action[0].Desc != "refresh" {
+		t.Fatalf("status-only observation granted a restart action: %+v", action)
+	}
+	if !page.browser.SelectID("service.user") {
+		t.Fatal("existing offline user service disappeared")
 	}
 }
 

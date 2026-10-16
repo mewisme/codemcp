@@ -16,8 +16,9 @@ import (
 )
 
 // Reconciled after binding targeted runtime service list/restart operations.
-const applicationExportFingerprint = "6c963734a59b0faa74939a3e445dec5" +
-	"154c231c92137b82af529869ebd55a129"
+// Reconciled after adding scoped read-only runtime status application operations.
+const applicationExportFingerprint = "ef60ae4ec270f59c33f8f985e4deef" +
+	"663a9f8abe76e847027be9482ced0e2b67"
 
 func TestUniversalOperationAndSurfaceGate(t *testing.T) {
 	operations := All()

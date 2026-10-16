@@ -15,6 +15,7 @@ import (
 	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/interface/tui/component"
 	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
+	"go.mewis.me/codemcp/internal/runtime/statussync"
 	managed "go.mewis.me/codemcp/internal/service"
 	updatepkg "go.mewis.me/codemcp/internal/update"
 )
@@ -32,6 +33,7 @@ const (
 	RuntimeRestartUser                    SystemCommand = "runtime.restart.user"
 	RuntimeRestartSystem                  SystemCommand = "runtime.restart.system"
 	RuntimeServiceList                    SystemCommand = "runtime.service.list"
+	RuntimeServiceStatus                  SystemCommand = "runtime.status.sync"
 	RuntimeServiceTunnel                  SystemCommand = "runtime.service.restart.tunnel"
 	RuntimeServiceTelegram                SystemCommand = "runtime.service.restart.telegram"
 	RuntimeServiceApprovalExplain         SystemCommand = "runtime.service.restart.approval-explain"
@@ -65,11 +67,12 @@ const (
 )
 
 type systemLoadMsg struct {
-	runtime application.RuntimeOverview
-	auth    application.AuthStatus
-	install application.InstallationOverview
-	about   application.AboutInfo
-	err     error
+	runtime    application.RuntimeOverview
+	components []statussync.Target
+	auth       application.AuthStatus
+	install    application.InstallationOverview
+	about      application.AboutInfo
+	err        error
 }
 
 type systemOperationMsg struct {
@@ -97,6 +100,7 @@ type RuntimePage struct {
 	browser         component.Browser
 	detail          component.DetailPage
 	runtime         application.RuntimeOverview
+	components      []statussync.Target
 	auth            application.AuthStatus
 	install         application.InstallationOverview
 	about           application.AboutInfo
@@ -219,6 +223,7 @@ func (page *RuntimePage) Update(message tea.Msg) (Model, tea.Cmd) {
 		}
 		page.loaded, page.err = true, nil
 		page.runtime, page.auth, page.install, page.about = msg.runtime, msg.auth, msg.install, msg.about
+		page.components = append([]statussync.Target(nil), msg.components...)
 		if page.action != "" && page.editor == nil {
 			if err := page.initRuntimeEditor(); err != nil {
 				page.err = err
@@ -403,6 +408,16 @@ func (page *RuntimePage) loadCmd() tea.Cmd {
 		if err != nil {
 			return systemLoadMsg{err: err}
 		}
+		var components []statussync.Target
+		if runtimeState.Running {
+			readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			status, readErr := application.ReadRuntimeComponents(readCtx, application.RuntimeSyncQuery{})
+			cancel()
+			// Older runtimes still support the released offline/system views.
+			if readErr == nil {
+				components = append(components, status.Targets...)
+			}
+		}
 		auth, err := application.GetAuthStatus()
 		if err != nil {
 			return systemLoadMsg{err: err}
@@ -412,14 +427,14 @@ func (page *RuntimePage) loadCmd() tea.Cmd {
 			return systemLoadMsg{err: err}
 		}
 		about, err := application.LoadAbout(ctx)
-		return systemLoadMsg{runtime: runtimeState, auth: auth, install: installation, about: about, err: err}
+		return systemLoadMsg{runtime: runtimeState, components: components, auth: auth, install: installation, about: about, err: err}
 	}
 }
 
 func (page *RuntimePage) openCommand(command SystemCommand) (tea.Cmd, error) {
 	page.err, page.notice = nil, ""
 	switch command {
-	case SystemRefresh:
+	case SystemRefresh, RuntimeServiceStatus:
 		page.loading = true
 		return page.loadCmd(), nil
 	case InstallRun:
@@ -724,7 +739,24 @@ func (page *RuntimePage) runtimeItems() []runtimeItem {
 	if page.runtime.SystemService.Supported {
 		items = append(items, page.serviceItem(page.runtime.SystemService))
 	}
+	for _, target := range page.components {
+		if target.ID != "runtime" {
+			items = append(items, runtimeComponentItem(target))
+		}
+	}
 	return append(items, page.authItem("mcp"), page.installItem(), page.updateItem(), page.aboutItem())
+}
+
+func runtimeComponentItem(target statussync.Target) runtimeItem {
+	state := string(target.Phase) + " · " + string(target.Health)
+	if target.Ready {
+		state += " · ready"
+	}
+	if target.Stale {
+		state += " · stale"
+	}
+	fields := [][2]string{{"Target", string(target.ID)}, {"Owner", target.Owner}, {"State", string(target.Phase)}, {"Health", string(target.Health)}, {"Ready", fmt.Sprint(target.Ready)}, {"Revision", fmt.Sprint(target.Revision)}, {"Generation", fmt.Sprint(target.Generation)}, {"Reason", target.ReasonCode}, {"Operation", target.OperationID}, {"Progress", target.OperationStep}}
+	return runtimeItem{row: component.Row{ID: string(target.ID), Title: string(target.ID), Description: state, Search: "component " + string(target.ID) + " " + target.Owner}, detailTitle: string(target.ID), detail: detailFields(fields...)}
 }
 
 func (page *RuntimePage) syncDetail(items []runtimeItem) error {

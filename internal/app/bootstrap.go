@@ -67,6 +67,10 @@ func (a *App) Bootstrap() error {
 			a.bootstrapErr = err
 			return
 		}
+		if err := application.BindRuntimeStatusSyncOperations(a.Operations, a.telegramGlobalStatusTargets); err != nil {
+			a.bootstrapErr = err
+			return
+		}
 		if err := application.BindAuthOperations(a.Operations); err != nil {
 			a.bootstrapErr = err
 			return

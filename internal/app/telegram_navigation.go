@@ -26,7 +26,7 @@ func (a *App) telegramStatusOverview(ctx context.Context) (application.StatusOve
 	typeSafeService := application.NewTypeSafeService()
 	typeSafeService.LoadConfig = func() (config.Config, error) { return cfg, nil }
 	typeSafeStatus, _ := typeSafeService.Status(ctx)
-	return application.StatusOverview{
+	overview := application.StatusOverview{
 		RuntimeRunning:               a.runtimeRunning(),
 		MCPHTTPEnabled:               cfg.HTTP.MCP.Enabled,
 		TunnelEnabled:                cfg.Tunnel.Enabled,
@@ -60,7 +60,9 @@ func (a *App) telegramStatusOverview(ctx context.Context) (application.StatusOve
 		SemanticApprovalEffective:    cfg.Approval.Semantic.Enabled && semanticHealth.Available,
 		ApprovalNotificationsReady:   a.approvalNotificationsReady.Load(),
 		CompletionNotificationsReady: a.completionNotificationsReady.Load(),
-	}, nil
+	}
+	a.applyTelegramCompactStatus(ctx, &overview)
+	return overview, nil
 }
 
 func (a *App) StatusOverview(ctx context.Context) (application.StatusOverview, error) {

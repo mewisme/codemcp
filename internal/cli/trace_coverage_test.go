@@ -40,7 +40,7 @@ func commandTraceContracts() map[string]commandTraceContract {
 	)
 	add(commandTraceTrivial, nil, "prompt list", "prompt get", "prompt run", "prompt create", "prompt update", "prompt delete")
 	add(commandTraceTrivial, nil, "skills list", "skills info")
-	add(commandTraceTrivial, nil, "service list", "service restart")
+	add(commandTraceTrivial, nil, "service list", "service restart", "service reconnect", "service status")
 	add(commandTraceInstrumented, []string{"skills.add.repository.acquire.completed", "skills.add.security.review.completed", "skills.add.install.completed"}, "skills add")
 	add(commandTraceInstrumented, []string{"skills.update.acquire.completed", "skills.update.security.review.completed", "skills.update.install.completed"}, "skills update")
 	add(commandTraceInstrumented, []string{"skills.remove.completed"}, "skills remove")

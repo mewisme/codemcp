@@ -102,7 +102,7 @@ var telegramLiveAdapterOperations = idSet(
 	TunnelStatus, TunnelConfigRead, TunnelSync, TunnelConfigure, TunnelEnable, TunnelDisable,
 	TunnelAdminKeyStatus, TunnelAdminKeySet, TunnelAdminKeyVerify, TunnelAdminKeyRemove,
 	TunnelList, TunnelGet, TunnelUse, TunnelCreate, TunnelUpdate, TunnelDelete,
-	StatusOverview, DoctorRead, VersionAbout, HealthRead,
+	StatusOverview, RuntimeStatusSync, DoctorRead, VersionAbout, HealthRead,
 	TelemetryStatus, TelemetryShow, TelemetryEnable, TelemetryDisable,
 	NetworkInterfacesList, NotificationStatus,
 	TelegramSetup,

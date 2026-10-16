@@ -14,6 +14,7 @@ import (
 	"go.mewis.me/codemcp/internal/install"
 	"go.mewis.me/codemcp/internal/instructioncontext"
 	"go.mewis.me/codemcp/internal/projectcontext"
+	"go.mewis.me/codemcp/internal/runtime/statussync"
 	"go.mewis.me/codemcp/internal/tools"
 	updatepkg "go.mewis.me/codemcp/internal/update"
 )
@@ -57,6 +58,10 @@ func (ui *Interface) systemScreen(ctx context.Context, owner ViewOwner) (Screen,
 		return Screen{}, err
 	}
 	toolsButton, err := ui.stateButton(owner, "Tools", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteSystem, Operation: capability.ToolInventoryRead})
+	if err != nil {
+		return Screen{}, err
+	}
+	componentsButton, err := ui.stateButton(owner, "Component status", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteSystem, Operation: capability.RuntimeStatusSync, Input: application.RuntimeStatusSyncInput{}})
 	if err != nil {
 		return Screen{}, err
 	}
@@ -105,7 +110,7 @@ func (ui *Interface) systemScreen(ctx context.Context, owner ViewOwner) (Screen,
 		StateBlock(stateTone(about.RuntimeRunning), stateLabel(about.RuntimeRunning, "Runtime running", "Runtime stopped"), ""),
 		RichBlock{Kind: RichFields, Title: "Build and uptime", Rows: rows},
 		RichBlock{Kind: RichDetails, Title: "Local-only actions", Text: "Actions that require local elevation or another owner return a command to run locally instead of executing it through Telegram."},
-	), Keyboard: BoundedActionGroups(ActionGroups{Primary: []Button{doctorButton, updateCheck, runtimeAction}, Secondary: []Button{toolsButton, updateApply, installCurrent}, Destructive: destructive, Navigation: []Button{back, home}})}, nil
+	), Keyboard: BoundedActionGroups(ActionGroups{Primary: []Button{doctorButton, updateCheck, runtimeAction}, Secondary: []Button{componentsButton, toolsButton, updateApply, installCurrent}, Destructive: destructive, Navigation: []Button{back, home}})}, nil
 }
 
 func (ui *Interface) doctorScreen(ctx context.Context, owner ViewOwner, state ActionState) (Screen, error) {
@@ -416,6 +421,26 @@ func (ui *Interface) systemOperationResultScreen(ctx context.Context, owner View
 	}
 	home, _ := ui.homeButton(owner)
 	switch result := value.(type) {
+	case []statussync.Target:
+		items := make([]string, 0, len(result))
+		for _, target := range result {
+			// Only typed compact fields reach Telegram. No free-form owner
+			// diagnostics, workspace instances, prompts or user credentials.
+			line := string(target.ID) + " · " + string(target.Phase) + " · " + string(target.Health)
+			if target.Ready {
+				line += " · ready"
+			}
+			if target.OperationStep != "" {
+				line += " · " + target.OperationStep
+			}
+			items = append(items, line)
+		}
+		start, end, page, pages := PageBounds(len(items), state.Page, richPageSize)
+		keyboard, err := ui.paginationKeyboard(owner, state, len(items), richPageSize)
+		if err != nil {
+			return Screen{}, true, err
+		}
+		return Screen{Rich: BuildRichPresentation(RichBlock{Kind: RichHeading, Title: "Component status", Text: PaginationLabel(page, pages)}, RichBlock{Kind: RichList, Items: items[start:end]}), Keyboard: keyboard}, true, nil
 	case application.AboutInfo:
 		screen, err := ui.systemScreen(ctx, owner)
 		return screen, true, err
