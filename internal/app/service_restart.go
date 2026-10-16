@@ -10,35 +10,57 @@ import (
 	"go.mewis.me/codemcp/internal/tools"
 )
 
-// RestartableServices lists components that have a repeatable lifecycle.
-// Disabled or unconfigured components remain listable so operators can diagnose
-// their restart eligibility explicitly rather than silently lose the command.
-func (a *App) RestartableServices() []string {
+// legacyRestartableOwner identifies the current canonical owner behind each
+// released cm service name. This is an internal compatibility inventory, not
+// a new component registry or a statement about live health/readiness.
+// Inspect-only and disabled resources are deliberately not included in the
+// legacy /services response; the unified catalog will expose them separately.
+type legacyRestartableOwner struct {
+	name  string
+	owner string
+}
+
+func (a *App) legacyRestartableOwners() []legacyRestartableOwner {
 	if a == nil {
 		return nil
 	}
-	services := make([]string, 0, 5)
+	services := make([]legacyRestartableOwner, 0, 5)
 	if a.Tunnel != nil {
-		services = append(services, "tunnel")
+		services = append(services, legacyRestartableOwner{"tunnel", "tunnel.Client"})
 	}
 	if a.Telegram != nil && a.Config != nil {
-		services = append(services, "telegram")
+		services = append(services, legacyRestartableOwner{"telegram", "telegram.Runtime"})
 	}
 	if a.ApprovalExplain != nil {
-		services = append(services, "approval-explain")
+		services = append(services, legacyRestartableOwner{"approval-explain", "application.ApprovalExplainService"})
 	}
 	if a.ApprovalNotifications != nil {
-		services = append(services, "approval-notifications")
+		services = append(services, legacyRestartableOwner{"approval-notifications", "notification.ApprovalBridge"})
 	}
 	if a.BackgroundNotifications != nil {
-		services = append(services, "background-notifications")
+		services = append(services, legacyRestartableOwner{"background-notifications", "notification.BackgroundJobBridge"})
 	}
 	if a.Upstream != nil {
 		for _, server := range a.Upstream.List() {
 			if server.Enabled && server.ID != "" {
-				services = append(services, "upstream:"+server.ID)
+				services = append(services, legacyRestartableOwner{"upstream:" + server.ID, "upstream.Manager"})
 			}
 		}
+	}
+	return services
+}
+
+// RestartableServices retains the released /services list projection, including
+// its ordering and enabled-upstream filter. A list entry only means that the
+// runtime has a restart handler; it does not imply that a restart will succeed.
+func (a *App) RestartableServices() []string {
+	owners := a.legacyRestartableOwners()
+	if owners == nil {
+		return nil
+	}
+	services := make([]string, 0, len(owners))
+	for _, owner := range owners {
+		services = append(services, owner.name)
 	}
 	return services
 }
