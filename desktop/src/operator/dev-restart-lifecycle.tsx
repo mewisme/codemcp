@@ -59,7 +59,7 @@ export function DesktopDevRestartLifecycle({ targetId }: { targetId: string }) {
     >
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle className="flex items-center gap-2 text-sm">
-          <RotateCcw className={cn("size-4", active && "animate-spin")} />
+          <RotateCcw className={cn("size-4", active && "animate-spin shimmer-reverse")} />
           Development rebuild & restart
         </CardTitle>
         <Badge
