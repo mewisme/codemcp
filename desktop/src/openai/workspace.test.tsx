@@ -24,6 +24,7 @@ import {
   invokeDesktopRuntimeOperation,
   readDesktopOpenAIState,
   reconcileDesktopSurfaceBounds,
+  resyncDesktopOpenAIState,
   setDesktopSurfaceAppearance,
   setDesktopSurfaceBounds,
   setDesktopSurfaceCanvasEffect,
@@ -73,6 +74,7 @@ vi.mock("@/presentation/native-wallpaper", () => ({
 
 vi.mock("@/native", () => ({
   readDesktopOpenAIState: vi.fn(),
+  resyncDesktopOpenAIState: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceAppearance: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceCanvasWallpaper: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceCanvasEffect: vi.fn().mockResolvedValue(undefined),
@@ -114,6 +116,62 @@ const firstSurface: DesktopAgentSurface = {
 }
 
 describe("Desktop native OpenAI child binding", () => {
+  it("reports stalled native synchronization and offers an actual snapshot Retry", async () => {
+    vi.useFakeTimers()
+    const stale = {
+      target_id: "target_stalled",
+      run_id: "run_stalled",
+      connection_generation: 7,
+      synchronized: false,
+      agents: [],
+      surfaces: [],
+    }
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue(stale)
+    vi.mocked(resyncDesktopOpenAIState).mockClear()
+    const view = render(
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_stalled"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    try {
+      await act(async () => vi.advanceTimersByTimeAsync(1_200))
+      expect(toast.info).toHaveBeenCalledWith(
+        "Synchronizing native managed-agent state with the active runtime.",
+        expect.objectContaining({ id: "desktop-openai-state" })
+      )
+      await act(async () => vi.advanceTimersByTimeAsync(12_100))
+      const failed = vi
+        .mocked(toast.error)
+        .mock.calls.find(
+          ([message]) =>
+            message === "Native managed-agent synchronization timed out."
+        )
+      expect(failed).toBeDefined()
+      expect(failed?.[1]).toEqual(
+        expect.objectContaining({
+          id: "desktop-openai-state",
+          action: expect.objectContaining({ label: "Retry" }),
+        })
+      )
+      const onRetry = (
+        failed?.[1]?.action as { onClick: () => void } | undefined
+      )?.onClick
+      await act(async () => onRetry?.())
+      expect(resyncDesktopOpenAIState).toHaveBeenCalledWith(stale)
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it("defers native-overlapping workspace menus until the host confirms parking", async () => {
     vi.mocked(readDesktopOpenAIState).mockResolvedValue({
       target_id: "target_menu_gate",

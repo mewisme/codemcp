@@ -58,6 +58,7 @@ pub fn run() {
             native::lifecycle::desktop_set_startup,
             native::navigation::desktop_take_navigation,
             native::desktop_openai_state,
+            native::desktop_openai_resync,
             native::desktop_connection_state,
             native::desktop_runtime_targets,
             native::desktop_runtime_switch,

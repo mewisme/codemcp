@@ -48,6 +48,19 @@ pub(super) fn resume_cursor_after_batch(current: u64, payload: &EventBatchPayloa
     current.max(delivered)
 }
 
+/// These views clear their local projection whenever the transport disconnects.
+/// Unlike append-only event feeds, replaying only deltas cannot mark them ready.
+pub(super) fn reset_openai_snapshot_cursors(desired: &mut HashMap<String, DesiredSubscription>) {
+    for subscription in desired.values_mut() {
+        if matches!(
+            subscription.name.as_str(),
+            "runtime.managed_agents" | "runtime.agent_surfaces"
+        ) {
+            subscription.payload.cursor = 0;
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GapPayload {
     pub reason: String,
@@ -102,6 +115,33 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reconnect_requires_fresh_openai_snapshots_but_preserves_other_stream_cursors() {
+        let mut desired = HashMap::new();
+        for (name, cursor) in [
+            ("runtime.managed_agents", 44),
+            ("runtime.agent_surfaces", 55),
+            ("runtime.activity", 66),
+        ] {
+            desired.insert(
+                name.to_owned(),
+                DesiredSubscription {
+                    id: name.to_owned(),
+                    name: name.to_owned(),
+                    payload: SubscribePayload {
+                        cursor,
+                        snapshot_limit: 256,
+                        workspace_id: String::new(),
+                    },
+                },
+            );
+        }
+        reset_openai_snapshot_cursors(&mut desired);
+        assert_eq!(desired["runtime.managed_agents"].payload.cursor, 0);
+        assert_eq!(desired["runtime.agent_surfaces"].payload.cursor, 0);
+        assert_eq!(desired["runtime.activity"].payload.cursor, 66);
+    }
 
     #[test]
     fn subscribe_wire_payload_preserves_zero_cursor_omission_and_workspace_scope() {

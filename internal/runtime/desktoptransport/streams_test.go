@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	managedagent "go.mewis.me/codemcp/internal/agent"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
 	"go.mewis.me/codemcp/internal/sequence"
 )
@@ -248,6 +249,24 @@ func TestDesktopEventBatchDropsOversizedStateBeforePayload(t *testing.T) {
 	}
 	if !batch.StateTruncated || len(batch.State) != 0 || len(frame.Envelope.Payload) > desktopprotocol.MaxPayloadBytes {
 		t.Fatalf("batch=%#v payload=%d", batch, len(frame.Envelope.Payload))
+	}
+}
+
+func TestDesktopManagedAgentStreamExcludesUnboundedResult(t *testing.T) {
+	agent := managedagent.Snapshot{
+		ID:          "agent_0123456789abcdef",
+		WorkspaceID: "ws_test",
+		Title:       "Managed agent",
+		Result:      strings.Repeat("secret", desktopprotocol.MaxPayloadBytes),
+		Revision:    8,
+	}
+	public := desktopManagedAgent(agent)
+	state := marshalStreamState(map[string]any{"agents": []map[string]any{public}})
+	if bytes.Contains(state, []byte("secret")) || len(state) >= desktopprotocol.MaxPayloadBytes {
+		t.Fatalf("native snapshot leaked the unbounded result, bytes=%d", len(state))
+	}
+	if public["revision"] != uint64(8) || public["id"] != agent.ID {
+		t.Fatalf("native snapshot lost agent metadata: %#v", public)
 	}
 }
 

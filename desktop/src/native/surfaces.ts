@@ -18,6 +18,7 @@ export interface DesktopOpenAIState {
   agents: DesktopAgentSnapshot[]
   surfaces: DesktopAgentSurface[]
   synchronized: boolean
+  sync_error?: string
 }
 
 export interface DesktopChatGPTStatus {
@@ -35,6 +36,18 @@ export interface DesktopChatGPTStatus {
 
 export function readDesktopOpenAIState() {
   return invoke<DesktopOpenAIState>("desktop_openai_state")
+}
+
+/** Request new authoritative snapshots for the exact current runtime. */
+export function resyncDesktopOpenAIState(state: DesktopOpenAIState) {
+  if (!state.run_id) {
+    return Promise.reject(new Error("Active runtime run ID is unavailable"))
+  }
+  return invoke<void>("desktop_openai_resync", {
+    expected_target_id: state.target_id,
+    expected_run_id: state.run_id,
+    expected_generation: state.connection_generation,
+  })
 }
 
 export function readDesktopSurfaceGeometry(

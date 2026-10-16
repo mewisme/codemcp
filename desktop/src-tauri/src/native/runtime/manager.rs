@@ -219,9 +219,29 @@ impl RuntimeTargetManager {
             "agents": visible_agents,
             "surfaces": visible_surfaces,
             "synchronized": connected && snapshot.synchronized,
+            "sync_error": snapshot.sync_error,
         }))
     }
 
+    pub async fn resync_openai_state(
+        &self,
+        expected_target_id: &str,
+        expected_run_id: &str,
+        expected_generation: u64,
+    ) -> Result<(), String> {
+        let _cutover = self.switch_lock.lock().await;
+        let active = self.active.lock().await;
+        let active = active.as_ref().ok_or("no active runtime to resynchronize")?;
+        let current = active.observer.snapshot();
+        if active.target.target_id != expected_target_id
+            || current.run_id.as_deref() != Some(expected_run_id)
+            || self.switch_generation.load(Ordering::SeqCst) != expected_generation
+            || current.phase != ConnectionPhase::Connected
+        {
+            return Err("OpenAI synchronization target changed; retry on the active session".to_owned());
+        }
+        active.openai.request_resync()
+    }
     pub fn production(
         notification_app: AppHandle,
         preferences: Arc<LauncherPreferencesStore>,

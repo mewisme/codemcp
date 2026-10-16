@@ -5,6 +5,7 @@ use std::{
 
 use serde::Serialize;
 use serde_json::Value;
+use tokio::sync::mpsc;
 
 use crate::protocol::{DesktopProtocolClient, StreamMessage, SubscribePayload};
 
@@ -13,6 +14,8 @@ pub struct OpenaiState {
     pub agents: Vec<Value>,
     pub surfaces: Vec<Value>,
     pub synchronized: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_error: Option<String>,
 }
 
 #[derive(Default)]
@@ -21,6 +24,7 @@ struct Projection {
     surfaces: BTreeMap<String, Value>,
     agents_ready: bool,
     surfaces_ready: bool,
+    sync_error: Option<String>,
 }
 
 impl Projection {
@@ -46,6 +50,9 @@ impl Projection {
                             }
                             *ready = !payload.state_truncated;
                         }
+                    }
+                    if self.agents_ready && self.surfaces_ready {
+                        self.sync_error = None;
                     }
                 }
                 for event in &payload.events {
@@ -77,6 +84,7 @@ impl Projection {
             agents: self.agents.values().map(sanitize_agent).collect(),
             surfaces: self.surfaces.values().map(sanitize_surface).collect(),
             synchronized: self.agents_ready && self.surfaces_ready,
+            sync_error: self.sync_error.clone(),
         }
     }
 }
@@ -136,29 +144,133 @@ fn sanitize_surface(value: &Value) -> Value {
     )
 }
 
-#[derive(Clone, Default)]
-pub struct OpenaiReadModel(Arc<Mutex<Projection>>);
+const MAX_RESYNC_RETRIES: usize = 3;
+
+// Only fixed diagnostic categories enter the user-facing status. Stream
+// payload text is not trusted presentation data.
+fn snapshot_recovery_reason(message: &StreamMessage) -> Option<&'static str> {
+    match message {
+        StreamMessage::Gap { payload, .. } => Some(match payload.reason.as_str() {
+            "event_too_large" => "event_too_large",
+            "projection_error" => "projection_error",
+            "cursor_expired" => "cursor_expired",
+            "overflow" => "overflow",
+            "protocol_error" => "protocol_error",
+            _ => "stream_gap",
+        }),
+        StreamMessage::Batch { name, payload, .. } if payload.snapshot || payload.resync => {
+            if payload.state_truncated {
+                return Some("state_truncated");
+            }
+            let field = match name.as_str() {
+                "runtime.managed_agents" => "agents",
+                "runtime.agent_surfaces" => "surfaces",
+                _ => return None,
+            };
+            payload
+                .state
+                .as_ref()
+                .and_then(|state| state.get(field))
+                .and_then(Value::as_array)
+                .is_none()
+                .then_some("missing_snapshot_state")
+        }
+        _ => None,
+    }
+}
+
+#[derive(Clone)]
+pub struct OpenaiReadModel {
+    projection: Arc<Mutex<Projection>>,
+    resync_tx: mpsc::Sender<()>,
+    resync_rx: Arc<Mutex<Option<mpsc::Receiver<()>>>>,
+}
+
+impl Default for OpenaiReadModel {
+    fn default() -> Self {
+        let (resync_tx, resync_rx) = mpsc::channel(1);
+        Self {
+            projection: Arc::new(Mutex::new(Projection::default())),
+            resync_tx,
+            resync_rx: Arc::new(Mutex::new(Some(resync_rx))),
+        }
+    }
+}
 
 impl OpenaiReadModel {
     pub fn snapshot(&self) -> OpenaiState {
-        self.0
+        self.projection
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .snapshot()
     }
 
     pub fn reset(&self) {
-        *self.0.lock().unwrap_or_else(|error| error.into_inner()) = Projection::default();
+        *self
+            .projection
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Projection::default();
+    }
+
+    pub fn request_resync(&self) -> Result<(), String> {
+        self.resync_tx
+            .try_send(())
+            .or_else(|error| match error {
+                mpsc::error::TrySendError::Full(_) => Ok(()),
+                other => Err(other),
+            })
+            .map_err(|_| "managed-agent stream observer is unavailable".to_owned())
+    }
+
+    async fn resubscribe(
+        client: &DesktopProtocolClient,
+        subscriptions: &mut HashMap<String, String>,
+        name: &str,
+        snapshot_limit: usize,
+    ) -> Result<(), String> {
+        if let Some(id) = subscriptions.remove(name) {
+            // A transport can drop between an incoming GAP and recovery.
+            // The old desired subscription is removed even if wire cleanup fails;
+            // still install a replacement to be replayed after reconnect.
+            let _ = client.unsubscribe(&id).await;
+        }
+        let id = client
+            .subscribe(
+                name.to_owned(),
+                SubscribePayload {
+                    cursor: 0,
+                    snapshot_limit,
+                    workspace_id: String::new(),
+                },
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        subscriptions.insert(name.to_owned(), id);
+        Ok(())
     }
 
     pub fn follow(&self, client: Arc<DesktopProtocolClient>) -> tokio::task::JoinHandle<()> {
         let model = self.clone();
         let mut rx = client.stream_messages();
+        let mut resync_rx = self
+            .resync_rx
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+            .expect("one stream follower per OpenAI read model");
         tokio::spawn(async move {
             let mut subscriptions: HashMap<String, String> = HashMap::new();
             let mut retries: HashMap<String, usize> = HashMap::new();
             loop {
-                match rx.recv().await {
+                tokio::select! {
+                    Some(()) = resync_rx.recv() => {
+                        model.reset();
+                        retries.clear();
+                        for name in ["runtime.managed_agents", "runtime.agent_surfaces"] {
+                            let _ = Self::resubscribe(&client, &mut subscriptions, name, 256).await;
+                        }
+                    }
+                    result = rx.recv() => match result {
                     Ok(message) => {
                         let (name, id) = match &message {
                             StreamMessage::Batch {
@@ -172,6 +284,14 @@ impl OpenaiReadModel {
                                 ..
                             } => (name.clone(), subscription_id.clone()),
                         };
+                        // This broadcast also contains operator topics. Never
+                        // consume or resubscribe them from the OpenAI observer.
+                        if !matches!(
+                            name.as_str(),
+                            "runtime.managed_agents" | "runtime.agent_surfaces"
+                        ) {
+                            continue;
+                        }
                         if let Some(current) = subscriptions.get(&name) {
                             if current != &id {
                                 continue;
@@ -179,10 +299,12 @@ impl OpenaiReadModel {
                         } else {
                             subscriptions.insert(name.clone(), id.clone());
                         }
-                        let needs_resync = matches!(&message, StreamMessage::Gap { payload, .. } if payload.resync_required);
-                        let received_snapshot = matches!(&message, StreamMessage::Batch { payload, .. } if (payload.snapshot || payload.resync) && !payload.state_truncated);
+                        let recovery_reason = snapshot_recovery_reason(&message);
+                        let needs_resync = recovery_reason.is_some();
+                        let received_snapshot = matches!(&message, StreamMessage::Batch { payload, .. }
+                            if (payload.snapshot || payload.resync) && !needs_resync);
                         model
-                            .0
+                            .projection
                             .lock()
                             .unwrap_or_else(|error| error.into_inner())
                             .apply(message);
@@ -191,45 +313,30 @@ impl OpenaiReadModel {
                         }
                         if needs_resync {
                             let count = retries.entry(name.clone()).or_default();
-                            if *count < 3 {
+                            if *count < MAX_RESYNC_RETRIES {
                                 *count += 1;
-                                let _ = client.unsubscribe(&id).await;
-                                if let Ok(new_id) = client
-                                    .subscribe(
-                                        name.clone(),
-                                        SubscribePayload {
-                                            cursor: 0,
-                                            snapshot_limit: 256,
-                                            workspace_id: String::new(),
-                                        },
-                                    )
-                                    .await
-                                {
-                                    subscriptions.insert(name, new_id);
-                                }
+                                // Smaller snapshots can fit protocol size limits
+                                // when a large native inventory would be truncated.
+                                let limit = 256 >> *count;
+                                let _ = Self::resubscribe(&client, &mut subscriptions, &name, limit).await;
+                            } else {
+                                model.projection.lock().unwrap_or_else(|e| e.into_inner())
+                                    .sync_error = Some(format!(
+                                        "{name}: snapshot recovery exhausted ({})",
+                                        recovery_reason.unwrap_or("unknown")
+                                    ));
                             }
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         model.reset();
-                        for (name, id) in subscriptions.clone() {
-                            let _ = client.unsubscribe(&id).await;
-                            if let Ok(new_id) = client
-                                .subscribe(
-                                    name.clone(),
-                                    SubscribePayload {
-                                        cursor: 0,
-                                        snapshot_limit: 256,
-                                        workspace_id: String::new(),
-                                    },
-                                )
-                                .await
-                            {
-                                subscriptions.insert(name, new_id);
-                            }
+                        retries.clear();
+                        for name in ["runtime.managed_agents", "runtime.agent_surfaces"] {
+                            let _ = Self::resubscribe(&client, &mut subscriptions, name, 256).await;
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    },
                 }
             }
         })
@@ -325,6 +432,72 @@ mod tests {
             vec![],
         ));
         assert!(projection.snapshot().synchronized);
+    }
+
+    #[test]
+    fn truncated_or_missing_snapshot_cannot_satisfy_stream_readiness() {
+        let mut projection = Projection::default();
+        projection.apply(batch(
+            "runtime.agent_surfaces",
+            true,
+            Some(serde_json::json!({"surfaces":[]})),
+            vec![],
+        ));
+        let mut truncated = batch(
+            "runtime.managed_agents",
+            true,
+            Some(serde_json::json!({"agents":[]})),
+            vec![],
+        );
+        if let StreamMessage::Batch { payload, .. } = &mut truncated {
+            payload.state_truncated = true;
+        }
+        projection.apply(truncated);
+        assert!(!projection.snapshot().synchronized);
+        projection.apply(batch("runtime.managed_agents", true, None, vec![]));
+        assert!(!projection.snapshot().synchronized);
+        projection.apply(batch(
+            "runtime.managed_agents",
+            true,
+            Some(serde_json::json!({"agents":[]})),
+            vec![],
+        ));
+        assert!(projection.snapshot().synchronized);
+    }
+
+    #[test]
+    fn recovery_diagnostics_distinguish_oversized_and_missing_snapshots() {
+        let gap = StreamMessage::Gap {
+            subscription_id: "sub_test".into(),
+            name: "runtime.managed_agents".into(),
+            payload: GapPayload {
+                reason: "event_too_large".into(),
+                requested_sequence: 0,
+                dropped_sequence: 0,
+                oldest_available_sequence: 0,
+                latest_sequence: 0,
+                resync_required: true,
+            },
+            error: None,
+        };
+        assert_eq!(snapshot_recovery_reason(&gap), Some("event_too_large"));
+        assert_eq!(
+            snapshot_recovery_reason(&batch("runtime.managed_agents", true, None, vec![])),
+            Some("missing_snapshot_state")
+        );
+        assert_eq!(
+            snapshot_recovery_reason(&batch("runtime.managed_agents", false, None, vec![])),
+            None
+        );
+        assert_eq!(
+            snapshot_recovery_reason(&batch(
+                "runtime.managed_agents",
+                true,
+                Some(serde_json::json!({"agents": []})),
+                vec![]
+            )),
+            None
+        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
-import { useLayoutEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useState } from "react"
 
+import { type DesktopOpenAIState, resyncDesktopOpenAIState } from "@/native"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 import { useStatusToast } from "@/shell/use-status-toast"
 
@@ -84,18 +85,6 @@ function TargetOpenAIWorkspace({
     onMenuOpenChange?.(menuOccluded)
     return () => onMenuOpenChange?.(false)
   }, [menuOccluded, onMenuOpenChange])
-  useStatusToast({
-    id: "desktop-openai-state",
-    level: actionError || error ? "error" : "info",
-    message:
-      connected &&
-      (actionError ||
-        error ||
-        (data &&
-          !data.synchronized &&
-          "Synchronizing native managed-agent state with the active runtime.")),
-  })
-
   const fanoutVisible = connected && !collapsed
   const activeChildId =
     fanoutVisible && data?.synchronized && current?.live
@@ -109,6 +98,14 @@ function TargetOpenAIWorkspace({
       aria-label="OpenAI Workspace"
       className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
     >
+      <OpenAIStateToast
+        key={`${connected}:${data?.synchronized}:${data?.run_id}:${data?.connection_generation}`}
+        connected={connected}
+        data={data}
+        actionError={actionError}
+        error={error}
+        refresh={refresh}
+      />
       <OpenAIWorkspaceToolbar
         {...agents}
         {...session}
@@ -154,4 +151,64 @@ function TargetOpenAIWorkspace({
       />
     </section>
   )
+}
+
+function OpenAIStateToast({
+  connected,
+  data,
+  actionError,
+  error,
+  refresh,
+}: {
+  connected: boolean
+  data: DesktopOpenAIState | null
+  actionError: string
+  error: string
+  refresh: () => void
+}) {
+  const [syncOverdue, setSyncOverdue] = useState(false)
+  const [syncRetryEpoch, setSyncRetryEpoch] = useState(0)
+  const [syncRetryError, setSyncRetryError] = useState("")
+  const syncPending = connected && data?.synchronized === false
+  useEffect(() => {
+    if (!syncPending) return
+    const timer = window.setTimeout(() => setSyncOverdue(true), 12_000)
+    return () => window.clearTimeout(timer)
+  }, [syncPending, syncRetryEpoch])
+  const syncFailed =
+    syncPending &&
+    (syncOverdue || Boolean(data?.sync_error) || Boolean(syncRetryError))
+  const retrySync = () => {
+    if (!data) return
+    setSyncOverdue(false)
+    setSyncRetryError("")
+    setSyncRetryEpoch((value) => value + 1)
+    void resyncDesktopOpenAIState(data)
+      .then(refresh)
+      .catch((reason: unknown) => {
+        setSyncRetryError(
+          reason instanceof Error ? reason.message : String(reason)
+        )
+      })
+  }
+  useStatusToast({
+    id: "desktop-openai-state",
+    level: actionError || error || syncFailed ? "error" : "info",
+    message:
+      connected &&
+      (actionError ||
+        error ||
+        (data &&
+          !data.synchronized &&
+          (syncFailed
+            ? syncRetryError ||
+              data.sync_error ||
+              "Native managed-agent synchronization timed out."
+            : "Synchronizing native managed-agent state with the active runtime."))),
+    action:
+      syncFailed && !actionError && !error
+        ? { label: "Retry", onClick: retrySync }
+        : undefined,
+  })
+  return null
 }

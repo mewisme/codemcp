@@ -503,20 +503,46 @@ func (server *Server) openManagedAgents(ctx context.Context, request SubscribePa
 	}
 	sub, snapshot := manager.SubscribeEventsSnapshot(request.WorkspaceID, maxStreamSnapshotLimit)
 	project := func(value managedagent.Event) (desktopStreamEvent, bool) {
-		return marshalStreamEvent(value.Sequence, value)
+		return marshalStreamEvent(value.Sequence, map[string]any{
+			"sequence": value.Sequence,
+			"agent":    desktopManagedAgent(value.Agent),
+		})
 	}
 	retained, _ := projectRetained(snapshot.Events, project)
+	selected := tailSlice(snapshot.Agents, request.SnapshotLimit)
+	agents := make([]map[string]any, 0, len(selected))
+	for _, agent := range selected {
+		agents = append(agents, desktopManagedAgent(agent))
+	}
 	return desktopStreamSource{
 		latest:          snapshot.LatestSequence,
 		oldest:          snapshot.OldestSequence,
 		retained:        retained,
 		historyComplete: snapshot.HistoryComplete,
-		state:           marshalStreamState(map[string]any{"agents": tailSlice(snapshot.Agents, request.SnapshotLimit)}),
+		state:           marshalStreamState(map[string]any{"agents": agents}),
 		events:          bridgeStreamEvents(ctx, sub.Events, project),
 		overflow:        sub.Overflow,
 		latestSequence:  manager.LatestEventSequence,
 		close:           sub.Close,
 	}, nil
+}
+
+// Native Desktop's broad stream must never serialize the potentially unbounded
+// canonical agent result. Full result retrieval remains on the guarded Get API.
+func desktopManagedAgent(value managedagent.Snapshot) map[string]any {
+	return map[string]any{
+		"id":                 value.ID,
+		"workspace_id":       value.WorkspaceID,
+		"backend":            value.Backend,
+		"parent_id":          value.ParentID,
+		"depth":              value.Depth,
+		"title":              value.Title,
+		"state":              value.State,
+		"updated_at":         value.UpdatedAt,
+		"turn":               value.Turn,
+		"revision":           value.Revision,
+		"attempt_generation": value.AttemptGeneration,
+	}
 }
 
 func (server *Server) openAgentSurfaces(ctx context.Context, request SubscribePayload) (desktopStreamSource, error) {

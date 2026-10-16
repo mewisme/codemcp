@@ -64,6 +64,10 @@ impl DesktopProtocolClient {
                     }
                     previous_binding = Some(session.binding.clone());
 
+                    // OpenAI projections were invalidated on disconnect. Preserve
+                    // cursors for event feeds, but force authoritative snapshots
+                    // for the native agent and surface read models.
+                    subscriptions::reset_openai_snapshot_cursors(&mut *self.desired.lock().await);
                     if let Err(error) = session.resubscribe(&self.desired).await {
                         session.close().await;
                         self.observer.update(ConnectionSnapshot {

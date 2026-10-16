@@ -46,6 +46,23 @@ pub async fn desktop_openai_state(state: State<'_, NativeState>) -> Result<Value
     state.runtime_targets().openai_state().await
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_openai_resync(
+    state: State<'_, NativeState>,
+    webview: tauri::Webview,
+    expected_target_id: String,
+    expected_run_id: String,
+    expected_generation: u64,
+) -> Result<(), String> {
+    if webview.label() != SHELL_WEBVIEW_LABEL {
+        return Err("managed-agent state resync requires the trusted Desktop shell".into());
+    }
+    state
+        .runtime_targets()
+        .resync_openai_state(&expected_target_id, &expected_run_id, expected_generation)
+        .await
+}
+
 #[tauri::command]
 pub async fn desktop_operator_state(state: State<'_, NativeState>) -> Result<Value, String> {
     state.runtime_targets().operator_state().await
