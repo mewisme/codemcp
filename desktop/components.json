@@ -24,6 +24,7 @@
   "registries": {
     "@canvas-ui": "https://canvasui.dev/r/{name}.json",
     "@localmode": "https://localmode.ai/r/{name}.json",
-    "@keyframery": "https://keyframery.com/r/{name}.json"
+    "@keyframery": "https://keyframery.com/r/{name}.json",
+    "@reui": "https://reui.io/r/{style}/{name}.json"
   }
 }

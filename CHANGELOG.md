@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Desktop now includes the complete public ReUI UI component registry as reusable local source, with the ReUI registry configured for future additions. The components share Desktop semantic theme tokens and Canvas surface transparency/blur preferences without replacing customized existing shadcn controls.
+
 - The Go runtime now has an internal run-scoped status hub with revisioned, scope-bound signed cursors, atomic full/delta snapshots, bounded tombstones and change retention, safe long-poll wakeups, and coalesced passive owner reconciliation. This is not yet exposed as a new HTTP endpoint and does not alter current runtime-control or CLI contracts.
 
 - Runtime status infrastructure now projects canonical owner health into sanitized, read-only Go status targets and emits non-sensitive post-commit lifecycle/config/service invalidation hints through the existing activity stream. The existing CLI/control endpoints are unchanged; no additional status HTTP route or management permission is exposed.
