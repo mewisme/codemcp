@@ -64,6 +64,7 @@ export interface DesktopApprovalAttentionProps {
   targetId: string
   generation?: number
   runId?: string
+  statusSignal?: string
   /** The native WebView must be parked before this React dialog is mounted. */
   presentationReady?: boolean
   onOpenChange: (open: boolean) => void
@@ -75,9 +76,11 @@ export function DesktopApprovalAttention({
   targetId,
   generation,
   runId,
+  statusSignal,
   presentationReady = true,
   onOpenChange,
 }: DesktopApprovalAttentionProps) {
+  const hasStatusSignal = statusSignal !== undefined
   const [pending, setPending] = useState<ApprovalRequest[]>([])
   const [dismissed, setDismissed] = useState<string[]>([])
   const [open, setOpen] = useState(false)
@@ -89,6 +92,7 @@ export function DesktopApprovalAttention({
   const [now, setNow] = useState(() => Date.now())
   const epoch = useRef(0)
   const inFlight = useRef(new Set<string>())
+  const pollOnChange = useRef<(() => void) | null>(null)
   const seen = useRef(new Set<string>())
   const previousPendingCount = useRef(0)
   const queue = activePendingRequests(
@@ -127,8 +131,13 @@ export function DesktopApprovalAttention({
     if (!connected || !targetId) return
     let disposed = false
     let busy = false
+    let repeat = false
     const poll = async () => {
-      if (busy || disposed) return
+      if (disposed) return
+      if (busy) {
+        if (hasStatusSignal) repeat = true
+        return
+      }
       busy = true
       try {
         const result = await listOperatorRequests(targetId, {
@@ -166,15 +175,28 @@ export function DesktopApprovalAttention({
         // Keep the last actionable snapshot and retry after transient disconnects.
       } finally {
         busy = false
+        if (repeat && !disposed) {
+          repeat = false
+          queueMicrotask(() => void poll())
+        }
       }
     }
+    pollOnChange.current = () => void poll()
     void poll()
-    const timer = window.setInterval(() => void poll(), 1500)
+    const timer = window.setInterval(
+      () => void poll(),
+      hasStatusSignal ? 30000 : 1500
+    )
     return () => {
       disposed = true
+      pollOnChange.current = null
       window.clearInterval(timer)
     }
-  }, [connected, targetId, generation, runId, onOpenChange])
+  }, [connected, targetId, generation, runId, onOpenChange, hasStatusSignal])
+
+  useEffect(() => {
+    if (statusSignal !== undefined) pollOnChange.current?.()
+  }, [statusSignal])
 
   useEffect(() => {
     if (!pending.length) return

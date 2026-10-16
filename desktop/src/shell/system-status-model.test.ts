@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { DesktopDevRestartStatus } from "@/native/dev-restart"
 import type { RuntimeTargetView } from "@/native/runtime"
+import type { RuntimeStatusSnapshot } from "@/runtime/status-store"
 
 import { systemStatusItems, systemStatusSummary } from "./system-status-model"
 import type { TunnelReconnectModel } from "./use-tunnel-reconnect"
@@ -37,6 +38,91 @@ const target = {
 const idle: DesktopDevRestartStatus = { phase: "idle" }
 
 describe("System Center status aggregation", () => {
+  it("uses canonical Go component health without duplicating native readiness and preserves source tags", () => {
+    const canonical: RuntimeStatusSnapshot = {
+      source: "go-status-sync",
+      phase: "ready",
+      targetId: "target_main",
+      switchGeneration: 3,
+      runId: "run_one",
+      revision: 4,
+      cursor: "signed",
+      error: "",
+      sequence: 1,
+      targets: {
+        "service:tunnel": {
+          id: "service:tunnel",
+          kind: "service",
+          owner: "tunnel.Client",
+          phase: "ready",
+          health: "healthy",
+          ready: true,
+          enabled: true,
+          configured: true,
+          generation: 1,
+          revision: 4,
+          observed_at: "2026-10-16T00:00:00Z",
+          stale: false,
+        },
+        "service:telegram": {
+          id: "service:telegram",
+          kind: "service",
+          owner: "telegram.Runtime",
+          phase: "running",
+          health: "degraded",
+          ready: false,
+          enabled: true,
+          configured: true,
+          generation: 1,
+          revision: 2,
+          observed_at: "2026-10-16T00:00:00Z",
+          stale: false,
+        },
+      },
+    }
+    const items = systemStatusItems({
+      phase: "connected",
+      target,
+      tunnel,
+      restart: idle,
+      canonical,
+    })
+    expect(items.map((item) => item.id)).toEqual([
+      "runtime",
+      "tunnel",
+      "go:service:telegram",
+    ])
+    expect(items.find((item) => item.id === "runtime")?.source).toBe("native")
+    expect(items.find((item) => item.id === "tunnel")).toMatchObject({
+      source: "go",
+      label: "Ready",
+    })
+    expect(
+      items.find((item) => item.id === "go:service:telegram")
+    ).toMatchObject({ source: "go", tone: "warn" })
+    const disconnected = systemStatusItems({
+      phase: "reconnecting",
+      target,
+      tunnel,
+      restart: idle,
+      canonical,
+    })
+    expect(disconnected.some((item) => item.label === "Ready")).toBe(false)
+    expect(
+      disconnected.find((item) => item.id === "go-status-unavailable")?.label
+    ).toBe("Unknown")
+    const stale = systemStatusItems({
+      phase: "connected",
+      target,
+      tunnel,
+      restart: idle,
+      canonical: { ...canonical, phase: "stale", targets: {} },
+    })
+    expect(stale.some((item) => item.id === "tunnel")).toBe(false)
+    expect(
+      stale.find((item) => item.id === "go-status-unavailable")?.source
+    ).toBe("go")
+  })
   it("shows only configured readiness and verified tunnel state", () => {
     const items = systemStatusItems({
       phase: "connected",

@@ -1,6 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 
 import type { ApprovalRequest } from "@/lib/api-types"
+import {
+  RuntimeStatusContext,
+  useRuntimeStatusSnapshot,
+} from "@/runtime/status-store-context"
 
 import { listOperatorGrants, listOperatorRequests } from "../client"
 import type { DesktopApprovalsPageProps } from "./index"
@@ -10,6 +21,17 @@ function errorText(cause: unknown) {
 }
 
 export function useApprovalData(props: DesktopApprovalsPageProps) {
+  const statusStore = useContext(RuntimeStatusContext)
+  const canonical = useRuntimeStatusSnapshot()
+  const approvalSignal = useMemo(() => {
+    if (!statusStore) return ""
+    if (canonical.phase !== "ready") return canonical.phase
+    return Object.values(canonical.targets)
+      .filter((item) => item.kind === "approval")
+      .map((item) => `${item.id}:${item.revision}:${item.phase}`)
+      .sort()
+      .join("|")
+  }, [statusStore, canonical])
   const [requests, setRequests] = useState<readonly ApprovalRequest[]>([])
   const [grants, setGrants] = useState<readonly ApprovalRequest[]>([])
   const [loading, setLoading] = useState(false)
@@ -69,19 +91,31 @@ export function useApprovalData(props: DesktopApprovalsPageProps) {
     if (active && !props.requests) {
       let disposed = false
       let busy = false
+      let repeat = false
       const poll = async () => {
         // Polling and refreshes share one request pair for this binding.
         // Otherwise an older server response may overwrite a newer poll.
-        if (busy || disposed) return
+        if (disposed) return
+        if (busy) {
+          if (statusStore) repeat = true
+          return
+        }
         busy = true
         try {
           await load(current)
         } finally {
           busy = false
+          if (repeat && !disposed) {
+            repeat = false
+            queueMicrotask(() => void poll())
+          }
         }
       }
       void poll()
-      const timer = window.setInterval(() => void poll(), 5000)
+      const timer = window.setInterval(
+        () => void poll(),
+        statusStore ? 30000 : 5000
+      )
       return () => {
         disposed = true
         epochRef.current++
@@ -91,7 +125,15 @@ export function useApprovalData(props: DesktopApprovalsPageProps) {
     return () => {
       epochRef.current++
     }
-  }, [active, load, props.requests, props.switchGeneration, revision])
+  }, [
+    active,
+    load,
+    props.requests,
+    props.switchGeneration,
+    revision,
+    statusStore,
+    approvalSignal,
+  ])
 
   const currentRequests =
     props.requests ?? (loadedBinding === binding ? requests : [])

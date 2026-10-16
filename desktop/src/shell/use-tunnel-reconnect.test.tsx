@@ -5,6 +5,12 @@ import type { RuntimeClient } from "@/lib/runtime-client"
 import type { StatusOverview } from "@/lib/runtime-domain"
 import type { invokeDesktopRuntimeOperation } from "@/native/operator"
 import type { DesktopRuntimeBinding } from "@/runtime/runtime-client"
+import type { DesktopRuntimeClient } from "@/runtime/runtime-client"
+import { RuntimeStatusStore } from "@/runtime/status-store"
+import type {
+  StatusSyncResponse,
+  StatusSyncTarget,
+} from "@/runtime/status-sync"
 
 import {
   tunnelStatusPollDelay,
@@ -49,6 +55,80 @@ function setup(
 }
 
 describe("useDesktopTunnelReconnect", () => {
+  it("uses canonical Go revisions for reconnect verification without a parallel status.overview poll", async () => {
+    const run = binding.runId!
+    const pending: Array<(value: StatusSyncResponse) => void> = []
+    const syncStatus = vi.fn(
+      () => new Promise<StatusSyncResponse>((resolve) => pending.push(resolve))
+    )
+    const legacyStatus = vi.fn()
+    const client = {
+      syncStatus,
+      status: legacyStatus,
+    } as unknown as DesktopRuntimeClient
+    const store = new RuntimeStatusStore(client, binding)
+    const invoke = vi.fn().mockResolvedValue({
+      ok: true,
+      name: "tunnel",
+      pid: 42,
+    }) as unknown as typeof invokeDesktopRuntimeOperation
+    const service: StatusSyncTarget = {
+      id: "service:tunnel",
+      kind: "service",
+      owner: "tunnel.Client",
+      phase: "ready",
+      health: "healthy",
+      ready: true,
+      enabled: true,
+      configured: true,
+      generation: 1,
+      revision: 1,
+      observed_at: "2026-10-16T00:00:00Z",
+      stale: false,
+    }
+    const envelope = (
+      revision: number,
+      cursor: string,
+      mode: "full" | "delta",
+      item: StatusSyncTarget
+    ): StatusSyncResponse => ({
+      schema_version: 1,
+      run_id: run,
+      revision,
+      cursor,
+      mode,
+      changed: true,
+      resync_required: false,
+      targets: [item],
+      removed: [],
+      errors: [],
+    })
+    const { result, unmount } = renderHook(() =>
+      useDesktopTunnelReconnect(client, binding, invoke, store)
+    )
+    await act(async () => {
+      pending[0](envelope(1, "cursor1", "full", service))
+    })
+    await waitFor(() => expect(result.current.status?.tunnel_ready).toBe(true))
+    await act(async () => {
+      await result.current.reconnect()
+    })
+    expect(result.current.stage).toBe("verifying")
+    expect(legacyStatus).not.toHaveBeenCalled()
+    await act(async () => {
+      pending[1](
+        envelope(2, "cursor2", "delta", {
+          ...service,
+          revision: 2,
+          generation: 2,
+        })
+      )
+    })
+    await waitFor(() => expect(result.current.stage).toBe("connected"))
+    expect(syncStatus).toHaveBeenCalledTimes(3)
+    expect(legacyStatus).not.toHaveBeenCalled()
+    unmount()
+  })
   it("uses a bounded 500ms → 1.5s reconnect cadence and an idle 2.5s cadence", () => {
     expect(tunnelStatusPollDelay(null, 500, 1_000)).toBe(2_500)
     expect(tunnelStatusPollDelay("requesting", 500, 1_000)).toBe(500)

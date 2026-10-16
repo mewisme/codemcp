@@ -42,6 +42,7 @@ import { formatUserTime } from "@/lib/user-time"
 import { cn } from "@/lib/utils"
 import type { RuntimeTargetView } from "@/native/runtime"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
+import { useRuntimeStatusSnapshot } from "@/runtime/status-store-context"
 
 import { useDesktopDeveloperMode } from "../lifecycle/developer-mode"
 import { useDesktopDevRestartStatus } from "../operator/use-dev-restart-status"
@@ -79,6 +80,7 @@ function SystemRow({ item }: { item: SystemStatusItem }) {
     <div
       className="flex min-w-0 items-center gap-2.5 border-b py-2.5 last:border-b-0"
       data-system-status-item={item.id}
+      data-status-source={item.source}
     >
       <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
         <ItemIcon item={item} />
@@ -169,10 +171,11 @@ export function DesktopSystemCenter({
   const { preferences } = useDesktopPresentation()
   const { profile: developerProfile } = useDesktopDeveloperMode()
   const { status: restart } = useDesktopDevRestartStatus()
+  const canonical = useRuntimeStatusSnapshot()
   const [tab, setTab] = useState<Section>("overview")
   const items = useMemo(
-    () => systemStatusItems({ phase, target, tunnel, restart }),
-    [phase, target, tunnel, restart]
+    () => systemStatusItems({ phase, target, tunnel, restart, canonical }),
+    [phase, target, tunnel, restart, canonical]
   )
   const summary = useMemo(() => systemStatusSummary(items), [items])
   const services = items.filter((item) => item.group === "services")

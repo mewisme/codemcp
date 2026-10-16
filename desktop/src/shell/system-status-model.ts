@@ -3,11 +3,13 @@ import type { DesktopDevRestartStatus } from "@/native/dev-restart"
 import { devRestartActive } from "@/native/dev-restart"
 import type { RuntimeTargetView } from "@/native/runtime"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
+import type { RuntimeStatusSnapshot } from "@/runtime/status-store"
 
 import type { TunnelReconnectModel } from "./use-tunnel-reconnect"
 
 export interface SystemStatusItem {
   id: string
+  source: "go" | "native"
   title: string
   detail: string
   label: string
@@ -22,11 +24,13 @@ export function systemStatusItems({
   target,
   tunnel,
   restart,
+  canonical,
 }: {
   phase: DesktopShellPhase
   target: RuntimeTargetView | null
   tunnel: TunnelReconnectModel
   restart: DesktopDevRestartStatus
+  canonical?: RuntimeStatusSnapshot
 }): SystemStatusItem[] {
   const disconnected = phase === "disconnected"
   const connecting =
@@ -45,6 +49,7 @@ export function systemStatusItems({
   const items: SystemStatusItem[] = [
     {
       id: "runtime",
+      source: "native",
       title: "Go Runtime",
       detail: target
         ? `${target.name} · ${target.kind === "wsl" ? target.distribution || "WSL" : target.platform}`
@@ -68,7 +73,91 @@ export function systemStatusItems({
     },
   ]
 
-  const status = tunnel.status
+  const canonicalReady = canonical?.phase === "ready" && !remoteUncertain
+  const status = canonical ? null : tunnel.status
+  if (canonical && !canonicalReady) {
+    items.push({
+      id: "go-status-unavailable",
+      source: "go",
+      title: "Go component status",
+      detail: canonical.error || "Waiting for authenticated runtime status",
+      label: "Unknown",
+      tone: "neutral",
+      priority: 0,
+      group: "services",
+    })
+  }
+  if (canonicalReady) {
+    let serviceCount = 0
+    for (const entry of Object.values(canonical.targets)) {
+      if (entry.kind !== "service" && entry.kind !== "integration") continue
+      serviceCount++
+      const busy =
+        entry.phase === "starting" ||
+        entry.phase === "stopping" ||
+        (entry.id === "service:tunnel" && tunnel.busy)
+      const disabled = entry.enabled === false || entry.health === "disabled"
+      const healthy =
+        entry.ready &&
+        entry.phase === "ready" &&
+        entry.health === "healthy" &&
+        !entry.stale
+      const degraded = entry.health === "degraded"
+      const failed =
+        entry.health === "unhealthy" ||
+        entry.phase === "failed" ||
+        (entry.id === "service:tunnel" && tunnel.stage === "failed")
+      items.push({
+        id: entry.id === "service:tunnel" ? "tunnel" : `go:${entry.id}`,
+        source: "go",
+        title:
+          entry.id === "service:tunnel"
+            ? "OpenAI Tunnel"
+            : entry.id
+                .replace(/^(service|integration):/, "")
+                .replaceAll("-", " "),
+        detail: `${entry.owner} · ${entry.phase}`,
+        label: disabled
+          ? "Disabled"
+          : busy
+            ? entry.id === "service:tunnel"
+              ? "Reconnecting"
+              : "Working"
+            : failed
+              ? "Failed"
+              : healthy
+                ? "Ready"
+                : degraded
+                  ? "Degraded"
+                  : "Unknown",
+        tone: disabled
+          ? "neutral"
+          : busy
+            ? "active"
+            : healthy
+              ? "success"
+              : failed
+                ? "error"
+                : degraded
+                  ? "warn"
+                  : "neutral",
+        priority: busy ? 4 : failed ? 3 : degraded ? 2 : 0,
+        group: "services",
+      })
+    }
+    if (serviceCount === 0) {
+      items.push({
+        id: "go-status-empty",
+        source: "go",
+        title: "Go component status",
+        detail: "No authorized component health data was returned",
+        label: "Unknown",
+        tone: "neutral",
+        priority: 0,
+        group: "services",
+      })
+    }
+  }
   if (status && status.tunnel_enabled) {
     const bad = Boolean(tunnel.error || tunnel.stage === "failed")
     const warn = Boolean(
@@ -81,6 +170,7 @@ export function systemStatusItems({
     const active = tunnel.busy || status.tunnel_restarting
     items.push({
       id: "tunnel",
+      source: "go",
       title: "OpenAI Tunnel",
       detail: status.tunnel_configured
         ? "Secure MCP tunnel · read-only summary"
@@ -112,13 +202,14 @@ export function systemStatusItems({
     })
   }
 
-  for (const part of target?.readiness ?? []) {
+  for (const part of canonical ? [] : (target?.readiness ?? [])) {
     if (!part.configured) continue
     // The live tunnel status above is authoritative; don't count the same
     // component twice when native inventory still has an older readiness view.
     if (part.id === "openai-tunnel" && status?.tunnel_enabled) continue
     items.push({
       id: `readiness:${part.id}`,
+      source: "native",
       title: part.label || part.id,
       detail: "Runtime readiness",
       label: remoteUncertain ? "Unknown" : part.ready ? "Ready" : "Not ready",
@@ -132,6 +223,7 @@ export function systemStatusItems({
     const active = devRestartActive(restart.phase)
     items.push({
       id: "dev-restart",
+      source: "native",
       title: "Development rebuild",
       detail: restart.message || restart.error || "Go runtime rebuild",
       label:
@@ -157,6 +249,9 @@ export function systemStatusSummary(items: SystemStatusItem[]) {
   const issues = items.filter(
     (item) => item.priority === 2 || item.priority === 3
   ).length
+  const unknown = items.some(
+    (item) => item.source === "go" && item.label === "Unknown"
+  )
   const highest = items.reduce(
     (value, item) => Math.max(value, item.priority),
     0
@@ -168,7 +263,9 @@ export function systemStatusSummary(items: SystemStatusItem[]) {
         ? "error"
         : highest === 2
           ? "warn"
-          : "success"
+          : unknown
+            ? "neutral"
+            : "success"
   const label = active
     ? running?.id === "dev-restart"
       ? "Building"
@@ -177,6 +274,8 @@ export function systemStatusSummary(items: SystemStatusItem[]) {
         : (running?.label ?? "Working")
     : issues
       ? `${issues} issue${issues === 1 ? "" : "s"}`
-      : "Ready"
+      : unknown
+        ? "Unknown"
+        : "Ready"
   return { tone, label, issues, active }
 }

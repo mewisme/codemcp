@@ -1,9 +1,35 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 
 import type { RuntimeClient } from "@/lib/runtime-client"
 import type { StatusOverview } from "@/lib/runtime-domain"
 import { invokeDesktopRuntimeOperation } from "@/native/operator"
 import type { DesktopRuntimeBinding } from "@/runtime/runtime-client"
+import type {
+  RuntimeStatusSnapshot,
+  RuntimeStatusStore,
+} from "@/runtime/status-store"
+
+const absentStatus: RuntimeStatusSnapshot = {
+  source: "go-status-sync",
+  targetId: "",
+  switchGeneration: 0,
+  phase: "idle",
+  runId: "",
+  revision: 0,
+  cursor: "",
+  targets: {},
+  error: "",
+  sequence: 0,
+}
+const noStatusSubscribe = () => () => {}
+const noStatusSnapshot = () => absentStatus
 
 export type TunnelReconnectStage =
   | "requesting"
@@ -64,9 +90,18 @@ function isUncertainTransportFailure(reason: string) {
 export function useDesktopTunnelReconnect(
   client: RuntimeClient,
   binding: DesktopRuntimeBinding | null,
-  invokeRestart: typeof invokeDesktopRuntimeOperation = invokeDesktopRuntimeOperation
+  invokeRestart: typeof invokeDesktopRuntimeOperation = invokeDesktopRuntimeOperation,
+  statusStore: RuntimeStatusStore | null = null
 ): TunnelReconnectModel {
-  const [status, setStatus] = useState<StatusOverview | null>(null)
+  const canonical = useSyncExternalStore(
+    statusStore?.subscribe ?? noStatusSubscribe,
+    statusStore?.getSnapshot ?? noStatusSnapshot
+  )
+  const canonicalRef = useRef(canonical)
+  useEffect(() => {
+    canonicalRef.current = canonical
+  }, [canonical])
+  const [legacyStatus, setStatus] = useState<StatusOverview | null>(null)
   const [stage, setStage] = useState<TunnelReconnectStage | null>(null)
   const [events, setEvents] = useState<TunnelReconnectEvent[]>([])
   const [error, setError] = useState("")
@@ -79,11 +114,33 @@ export function useDesktopTunnelReconnect(
   const verifyingSince = useRef(0)
   const requestingSince = useRef(0)
   const previousSuccessfulPoll = useRef("")
+  const previousStatusRevision = useRef(0)
   const acknowledged = useRef(false)
   const targetId = binding?.targetId ?? ""
   const generation = binding?.generation
   const runId = binding?.runId ?? ""
   const available = Boolean(targetId && generation !== undefined && runId)
+  const status = useMemo(() => {
+    if (!statusStore) return legacyStatus
+    const current = canonical.targets["service:tunnel"]
+    if (canonical.phase !== "ready" || canonical.runId !== runId || !current)
+      return null
+    return {
+      runtime_running: true,
+      tunnel_enabled: current.enabled === true,
+      tunnel_configured: current.configured === true,
+      tunnel_running: current.phase === "running" || current.phase === "ready",
+      tunnel_ready:
+        current.ready &&
+        current.phase === "ready" &&
+        current.health === "healthy" &&
+        !current.stale,
+      tunnel_restarting:
+        current.phase === "starting" || current.phase === "stopping",
+      tunnel_poll_failures: current.details?.poll_failures ?? 0,
+      tunnel_poll_last_success: current.observed_at,
+    } as StatusOverview
+  }, [statusStore, legacyStatus, canonical, runId])
 
   const transition = useCallback(
     (next: TunnelReconnectStage, message: string) => {
@@ -123,15 +180,89 @@ export function useDesktopTunnelReconnect(
     }
   }, [transition])
 
-  const hasFreshPoll = useCallback((next: StatusOverview) => {
-    const last = next.tunnel_poll_last_success
-    if (!last) return false
-    const baseline = previousSuccessfulPoll.current
-    return !baseline || Date.parse(last) > Date.parse(baseline)
-  }, [])
+  const hasFreshPoll = useCallback(
+    (next: StatusOverview) => {
+      if (statusStore) {
+        const target = canonicalRef.current.targets["service:tunnel"]
+        return Boolean(
+          target && target.revision > previousStatusRevision.current
+        )
+      }
+      const last = next.tunnel_poll_last_success
+      if (!last) return false
+      const baseline = previousSuccessfulPoll.current
+      return !baseline || Date.parse(last) > Date.parse(baseline)
+    },
+    [statusStore]
+  )
+
+  useEffect(() => {
+    if (!statusStore) return
+    const current = canonical.targets["service:tunnel"]
+    if (
+      canonical.phase !== "ready" ||
+      canonical.runId !== runId ||
+      !current ||
+      !status
+    )
+      return
+    let cancelled = false
+    queueMicrotask(() => {
+      if (cancelled) return
+      const running = status.tunnel_running
+      const restarting =
+        current.phase === "starting" || current.phase === "stopping"
+      const ready = status.tunnel_ready
+      if (
+        stageRef.current === "requesting" ||
+        stageRef.current === "restarting"
+      ) {
+        if (restarting || !running)
+          transition(
+            "restarting",
+            "Previous tunnel connection is being replaced."
+          )
+      }
+      if (
+        stageRef.current === "verifying" &&
+        acknowledged.current &&
+        hasFreshPoll(status)
+      ) {
+        if (ready) {
+          inFlight.current = false
+          setError("")
+          transition(
+            "connected",
+            "Canonical tunnel readiness recovered after restart."
+          )
+        } else if (
+          current.phase === "failed" ||
+          current.health === "unhealthy"
+        ) {
+          inFlight.current = false
+          setError("Canonical tunnel health reports failed recovery.")
+          transition("failed", "New tunnel generation did not become healthy.")
+        }
+      }
+      if (
+        stageRef.current === "timed_out" &&
+        acknowledged.current &&
+        ready &&
+        hasFreshPoll(status)
+      )
+        transition(
+          "connected",
+          "Canonical tunnel readiness recovered after the verification window."
+        )
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [statusStore, canonical, runId, transition, hasFreshPoll, status])
 
   const check = useCallback(
     (lease: number): Promise<void> => {
+      if (statusStore) return Promise.resolve()
       if (!available || lease !== leaseRef.current) return Promise.resolve()
       // Keep one status request in flight per bound runtime. A slow request
       // must not cause newer polls to invalidate its only valid response.
@@ -210,7 +341,7 @@ export function useDesktopTunnelReconnect(
       })
       return request
     },
-    [available, client, transition, expire, hasFreshPoll]
+    [available, client, transition, expire, hasFreshPoll, statusStore]
   )
 
   useEffect(() => {
@@ -223,6 +354,7 @@ export function useDesktopTunnelReconnect(
     verifyingSince.current = 0
     requestingSince.current = 0
     previousSuccessfulPoll.current = ""
+    previousStatusRevision.current = 0
     acknowledged.current = false
     // Reset the presentation on the next microtask, keeping effect setup
     // synchronous and fencing stale target callbacks before they can publish.
@@ -235,17 +367,17 @@ export function useDesktopTunnelReconnect(
       setAwaitingAck(false)
     })
     if (!available) return
-    void check(lease)
+    if (!statusStore) void check(lease)
     return () => {
       ++leaseGuard.current
       pendingCheck.current = null
     }
-  }, [available, targetId, generation, runId, check])
+  }, [available, targetId, generation, runId, check, statusStore])
 
   // A temporary faster cadence is enough until the shared revisioned status
   // hub lands; never poll at reconnect speed while idle or after completion.
   useEffect(() => {
-    if (!available) return
+    if (!available || statusStore) return
     const lease = leaseRef.current
     let cancelled = false
     let timer: number
@@ -265,7 +397,7 @@ export function useDesktopTunnelReconnect(
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [available, targetId, generation, runId, stage, check])
+  }, [available, targetId, generation, runId, stage, check, statusStore])
 
   // UI deadlines remain authoritative even if a status request is still
   // awaiting a native reply. This timer performs no network operations.
@@ -296,6 +428,8 @@ export function useDesktopTunnelReconnect(
     verifyingSince.current = 0
     requestingSince.current = Date.now()
     previousSuccessfulPoll.current = status.tunnel_poll_last_success ?? ""
+    previousStatusRevision.current =
+      canonical.targets["service:tunnel"]?.revision ?? 0
     acknowledged.current = false
     setError("")
     setEvents([])
@@ -352,6 +486,7 @@ export function useDesktopTunnelReconnect(
     invokeRestart,
     transition,
     check,
+    canonical,
   ])
 
   return {

@@ -880,7 +880,7 @@ describe("DesktopApp setup gate", () => {
     await screen.findByLabelText("CodeMCP Desktop navigation")
 
     await user.click(screen.getByRole("button", { name: "Settings" }))
-    await user.click(screen.getByRole("radio", { name: "Titlebar" }))
+    await user.click(await screen.findByRole("radio", { name: "Titlebar" }))
 
     const titlebar = document.querySelector(
       "[data-desktop-titlebar]"
@@ -900,7 +900,7 @@ describe("DesktopApp setup gate", () => {
     ).toBeVisible()
     expect(
       within(titlebar).getByRole("button", { name: /^System Center:/ })
-    ).toHaveAttribute("data-status-tone", "success")
+    ).toHaveAttribute("data-status-tone", "neutral")
     expect(
       within(titlebar).getByRole("button", { name: /^System Center:/ })
     ).toHaveAttribute("data-size", "icon-sm")
@@ -926,7 +926,7 @@ describe("DesktopApp setup gate", () => {
     expect(
       within(titlebar).getByRole("button", { name: "Jump to" })
     ).toHaveTextContent(/CodeMCP Desktop\s*\/\s*Agents/)
-    const refreshAgents = within(titlebar).getByRole("button", {
+    const refreshAgents = await within(titlebar).findByRole("button", {
       name: "Refresh agents",
     })
     expect(refreshAgents).toBeVisible()
