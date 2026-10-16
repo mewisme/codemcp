@@ -117,9 +117,15 @@ const firstStatus=statusContainers[0];
 const activityContainers=latest?[...latest.querySelectorAll('[data-chatgpt-agent-turn-start]')].map(marker=>marker.parentElement).filter(Boolean):[];
 const answerRoots=answerCandidates.filter(candidate=>!candidate.closest('[data-streaming-response-status]')&&!candidate.closest('[data-testid^="cot-v5"]')&&!(firstStatus&&(candidate.compareDocumentPosition(firstStatus)&Node.DOCUMENT_POSITION_FOLLOWING))&&!(!candidate.closest('[data-content-search-unit-key]')&&activityContainers.some(container=>container.contains(candidate))));
 const answerText=answerRoots.map(root=>(root.innerText||root.textContent||'').trim()).filter(Boolean).join('\n\n').trim();
-// Completion evidence must belong to the newest assistant turn, not later unrelated buttons.
+// Completion evidence must be a recognizable final-message action owned by
+// the newest assistant turn. Arbitrary in-turn buttons (e.g. tool progress,
+// retries, or source controls) cannot prove that generation has finished.
 const ownedBars=latest?[...latest.querySelectorAll(%s)].filter(visible).filter(el=>el.closest('[data-turn-key],[data-testid^="conversation-turn-"]')===latest):[];
-const completion=ownedBars.length===1&&[...ownedBars[0].querySelectorAll('button')].some(visible);
+const finalAction=button=>{
+  const id=[button.getAttribute('data-testid'),button.getAttribute('aria-label'),button.getAttribute('title'),button.getAttribute('data-state')].filter(Boolean).join(' ').toLowerCase();
+  return /(?:^|[^a-z])(?:copy|thumbs-up|thumbs-down|good-response|bad-response|read-aloud)(?:$|[^a-z])/.test(id);
+};
+const completion=ownedBars.length===1&&[...ownedBars[0].querySelectorAll('button')].filter(visible).some(finalAction);
 const turnKey=latest?.getAttribute('data-turn-key')||'';
 const uniqueKey=turnKey!==''&&assistants.filter(el=>el.getAttribute('data-turn-key')===turnKey).length===1;
 const stop=form?[...form.querySelectorAll(%s)].filter(visible):[];
@@ -172,6 +178,24 @@ func configureControls(ctx context.Context, tab browser.BrowserTab, model string
 func connectorMentionPrelude() string {
 	return fmt.Sprintf(`const norm=s=>(s||'').replace(/\r\n/g,'\n').trim();
 const canon=s=>(s||'').replace(/\s+/g,' ').trim().replace(/^@/,'').toLocaleLowerCase();
+// Reconstruct editor line boundaries from DOM blocks. textContent drops
+// paragraph separators, while innerText can insert presentation-only gaps.
+// Retain spaces, tabs, and intentional blank lines inside each text node.
+const composerText=root=>{
+  let text='';
+  const append=s=>{text+=s;};
+  const walk=node=>{
+    if(node.nodeType===3){append(node.nodeValue||'');return;}
+    if(node.nodeType!==1)return;
+    if(node.tagName==='BR'){append('\n');return;}
+    const block=node!==root&&/^(P|DIV|LI)$/.test(node.tagName);
+    if(block&&text&&!text.endsWith('\n'))append('\n');
+    for(const child of node.childNodes)walk(child);
+    if(block&&!text.endsWith('\n'))append('\n');
+  };
+  walk(root);
+  return text.replace(/\n$/,'');
+};
 const connectorTokens=(editor,name)=>[...editor.querySelectorAll(%s)].filter(el=>
   [el.getAttribute('app-mention-display-name'),el.getAttribute('data-keyword'),el.getAttribute('aria-label')]
     .some(v=>v!==null&&canon(v)===canon(name)));
@@ -187,11 +211,10 @@ const textAfterConnector=(editor,token)=>{
   // Read rendered editor text instead and strip only the leading, verified
   // token's rendered label. The Go gate checks the entire remaining body.
   if(!connectorAtStart(editor,token))throw new Error('connector is not at composer start');
-  const canonical=s=>(s||'').replace(/\s+/g,' ').trim();
-  const full=canonical(editor.innerText||editor.textContent||'');
-  const label=canonical(token.innerText||token.textContent||'');
+  const full=composerText(editor),label=composerText(token);
   if(!label||!full.startsWith(label))throw new Error('connector rendered label cannot be isolated');
-  return full.slice(label.length).trim();
+  // The connector owns one separator; don't flatten the task's lines.
+  return full.slice(label.length).replace(/^[ \t]*\n?/,'');
 };`, jsString(ConnectorMentionSelector))
 }
 
@@ -519,7 +542,7 @@ if(!document.execCommand('insertText',false,value)){
 const after=name?connectorTokens(c,name):[];
 if(name&&after.length!==1)throw new Error('connector mention disappeared during insertion');
 if(name&&!connectorAtStart(c,after[0]))throw new Error('connector mention is no longer at composer start');
-return {text:norm(name?textAfterConnector(c,after[0]):c.innerText||c.textContent),connector_count:after.length};})()`,
+return {text:norm(name?textAfterConnector(c,after[0]):composerText(c)),connector_count:after.length};})()`,
 		composerSafetyPrelude(), connectorMentionPrelude(), jsString(connector), jsString(prompt))
 }
 
@@ -551,12 +574,8 @@ if((c.innerText||c.textContent||'').trim()!=='')throw new Error('plain connector
 if(!document.execCommand('insertText',false,full)){
   c.append(document.createTextNode(full));c.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:full}));
 }
-const text=c.innerText||c.textContent||'';
-// ChatGPT's rich editor turns pasted newlines into paragraph/block separators.
-// The Go integrity gate already canonicalizes whitespace in exactly this way.
-// Only presentation whitespace may differ; token content must still match.
-const integrity=s=>(s||'').replace(/\s+/g,' ').trim();
-if(integrity(text)!==integrity(full))throw new Error('plain connector prompt changed during insertion');
+const text=composerText(c);
+if(norm(text)!==norm(full))throw new Error('plain connector prompt changed during insertion');
 if(connectorTokens(c,name).length!==0)throw new Error('plain fallback unexpectedly created a structured connector mention');
 return {text,connector_count:0};})()`,
 		composerSafetyPrelude(), connectorMentionPrelude(), jsString(connector), jsString(connectorRoutePrefix(connector)), jsString(prompt))
@@ -648,8 +667,8 @@ func verifyPlainPromptExpression(prompt, connector string) string {
 	return fmt.Sprintf(`/*codemcp:verify-plain*/(()=>{%s
 %s
 const c=safeComposer(),name=%s,expected=%s;
-const text=c.innerText||c.textContent||'',integrity=s=>(s||'').replace(/\s+/g,' ').trim();
-if(integrity(text)!==integrity(expected))throw new Error('native plain prompt did not persist intact');
+const text=composerText(c);
+if(norm(text)!==norm(expected))throw new Error('native plain prompt did not persist intact');
 if(connectorTokens(c,name).length!==0)throw new Error('native plain prompt unexpectedly created a connector mention');
 return {text,connector_count:0};})()`,
 		composerSafetyPrelude(), connectorMentionPrelude(), jsString(connector), jsString(connectorRoutePrefix(connector)+prompt))
@@ -729,13 +748,13 @@ func activatePlainSendExpression(connector, prompt string) string {
 %s
 const c=safeComposer(),name=%s,expected=%s;
 const form=c.closest('form'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const integrity=s=>(s||'').replace(/\s+/g,' ').trim();
+const integrity=s=>(s||'').replace(/\r\n/g,'\n').trim();
 for(let attempt=0;attempt<40;attempt++){
   const sends=[...form.querySelectorAll(%s)].filter(visible);
   if(sends.length>1)throw new Error('send control is ambiguous');
   if(sends.length===1&&sends[0].disabled!==true&&sends[0].getAttribute('aria-disabled')!=='true'){
     if(safeComposer()!==c)throw new Error('composer replaced before plain fallback Send');
-    if(integrity(c.innerText||c.textContent||'')!==integrity(expected))throw new Error('plain connector prompt changed before Send');
+    if(integrity(composerText(c))!==integrity(expected))throw new Error('plain connector prompt changed before Send');
     if(connectorTokens(c,name).length!==0)throw new Error('unexpected structured mention in plain fallback');
     if([...document.querySelectorAll('[data-mention-list-scroll-area]')].some(visible))throw new Error('mention picker still open before plain fallback Send');
     sends[0].click();return {activated:true};
@@ -756,12 +775,16 @@ func activatePlainSend(ctx context.Context, tab browser.BrowserTab, connector, p
 
 func activateSendExpression(connector ...string) string {
 	name := ""
+	prompt := ""
 	if len(connector) != 0 {
 		name = connector[0]
 	}
+	if len(connector) > 1 {
+		prompt = connector[1]
+	}
 	return fmt.Sprintf(`/*codemcp:send*/(async()=>{%s
 %s
-const name=%s, sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const name=%s,expected=%s, sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const composer=safeComposer(),form=composer.closest('form');
 for(let attempt=0;attempt<40;attempt++){
   const sends=[...form.querySelectorAll(%s)].filter(visible);
@@ -772,19 +795,21 @@ for(let attempt=0;attempt<40;attempt++){
       const current=safeComposer();
       if(current!==composer)throw new Error('composer changed before submission');
       if(name){const chosen=connectorTokens(current,name);
-        if(chosen.length!==1||!connectorAtStart(current,chosen[0]))throw new Error('connector mention lost before submission');}
+        if(chosen.length!==1||!connectorAtStart(current,chosen[0]))throw new Error('connector mention lost before submission');
+        if(expected&&norm(textAfterConnector(current,chosen[0]))!==norm(expected))throw new Error('structured connector prompt changed before Send');
+      }else if(expected&&norm(composerText(current))!==norm(expected))throw new Error('composer prompt changed before Send');
       send.click();return {activated:true};
     }
   }
   await sleep(100);
 }
 throw new Error('send control did not become ready');})()`,
-		composerSafetyPrelude(), connectorMentionPrelude(), jsString(name), jsString(SendButtonSelector))
+		composerSafetyPrelude(), connectorMentionPrelude(), jsString(name), jsString(prompt), jsString(SendButtonSelector))
 }
 
-func activateSend(ctx context.Context, tab browser.BrowserTab, connector string) (sendResult, error) {
+func activateSend(ctx context.Context, tab browser.BrowserTab, connector, prompt string) (sendResult, error) {
 	var result sendResult
-	if err := tab.Evaluate(ctx, activateSendExpression(connector), &result); err != nil {
+	if err := tab.Evaluate(ctx, activateSendExpression(connector, prompt), &result); err != nil {
 		return sendResult{}, err
 	}
 	return result, nil

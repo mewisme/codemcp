@@ -40,6 +40,7 @@ const output={attach:null,send:null,sends:0,editor:''};
  try{output.attach=w.eval(process.argv[3])}catch(e){output.attach={error:e.message}}
  if(scenario==='mutated')c.textContent='tampered prompt';
  if(scenario==='multiline-corrupt')c.textContent=c.textContent.replace('Line two','Changed two');
+ if(scenario==='yaml-indent-corrupt')c.textContent=c.textContent.replace('  api:',' api:');
  if(scenario==='structured'){
   const mention=d.createElement('span');mention.setAttribute('data-id','plugin:fixture');mention.setAttribute('data-keyword',process.argv[5]);c.append(mention)
  }
@@ -57,11 +58,14 @@ const output={attach:null,send:null,sends:0,editor:''};
 	}{
 		{"valid", true}, {"mutated", false}, {"structured", false}, {"picker-open", false},
 		{"multiline-rich-editor", true}, {"multiline-corrupt", false},
+		{"yaml-intact", true}, {"yaml-indent-corrupt", false},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			body := prompt
 			if strings.HasPrefix(scenario.name, "multiline") {
 				body = "Line one\n\nLine two\nLine three"
+			} else if strings.HasPrefix(scenario.name, "yaml") {
+				body = "services:\n  api:\n    image: go"
 			}
 			command := exec.Command(node, "-e", runner, jsdom, scenario.name, attachPlainPromptExpression(body, name), activatePlainSendExpression(name, body), name)
 			data, err := command.CombinedOutput()

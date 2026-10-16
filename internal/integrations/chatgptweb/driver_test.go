@@ -939,7 +939,7 @@ func TestDriverRequiresWorkspaceIDForManagedConnectorContext(t *testing.T) {
 	}
 }
 
-func TestDriverDoesNotFailOnChatGPTComposerReformatting(t *testing.T) {
+func TestDriverAcceptsEquivalentComposerLineEndings(t *testing.T) {
 	tab := newDriverFakeTab()
 	fresh := readySurface()
 	submitted := fresh
@@ -948,7 +948,7 @@ func TestDriverDoesNotFailOnChatGPTComposerReformatting(t *testing.T) {
 	final.UserTurns, final.AssistantTurns = 1, 1
 	final.LatestAssistantText, final.CompletionActionVisible = "done", true
 	tab.setSurfaces(fresh, fresh, submitted, final)
-	tab.attachText = "bootstrap  \n\n with layout\n\n task   with different formatting"
+	tab.attachText = "bootstrap\r\nwith\r\nlayout\r\n\r\ntask with different formatting"
 	tab.attachConnectorCount = 1
 	driver := testDriver(t, tab)
 	result, err := driver.Start(context.Background(), TurnRequest{
@@ -956,10 +956,33 @@ func TestDriverDoesNotFailOnChatGPTComposerReformatting(t *testing.T) {
 		WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true,
 	})
 	if err != nil {
-		t.Fatalf("composer formatting difference must not fail the turn: %v", err)
+		t.Fatalf("equivalent line endings must not fail the turn: %v", err)
 	}
 	if result.Text != "done" {
 		t.Fatalf("result=%#v", result)
+	}
+}
+
+func TestPromptIntegrityPreservesCodeAndYAMLIndentation(t *testing.T) {
+	tests := []struct {
+		name   string
+		actual string
+		valid  bool
+	}{
+		{"same code", "```yaml\nservices:\n\n  api:\n    image: go\n```", true},
+		{"windows line endings", "```yaml\r\nservices:\r\n\r\n  api:\r\n    image: go\r\n```", true},
+		{"changed indent", "```yaml\nservices:\n api:\n    image: go\n```", false},
+		{"missing newline", "```yaml services:\n  api:\n    image: go\n```", false},
+		{"removed blank line", "```yaml\nservices:\n  api:\n    image: go\n```", false},
+		{"changed inline spacing", "```yaml\nservices:\n   api:\n    image: go\n```", false},
+	}
+	expected := "```yaml\nservices:\n\n  api:\n    image: go\n```"
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := normalizePromptForIntegrity(tc.actual) == normalizePromptForIntegrity(expected); got != tc.valid {
+				t.Fatalf("integrity equality=%t want=%t for %q", got, tc.valid, tc.actual)
+			}
+		})
 	}
 }
 

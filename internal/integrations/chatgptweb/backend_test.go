@@ -740,6 +740,70 @@ func TestAgentBackendCanonicalCompletionReleasesWithoutAssistantTurnFinal(t *tes
 	}
 }
 
+func TestAgentBackendCanonicalCompletionPreservesUnboundedMarkdownOverBrowserFallback(t *testing.T) {
+	manager := newBackendTestManager(t, 1)
+	runtime := newBackendTestRuntime()
+	started := make(chan struct{}, 1)
+	gate := make(chan struct{})
+	defer func() {
+		select {
+		case <-gate:
+		default:
+			close(gate)
+		}
+	}()
+	registerBackendTestAdapter(t, manager, runtime, 1, func(browser.BrowserTab) (AgentTurnDriver, error) {
+		return &backendTestDriver{startCalled: started, startGate: gate,
+			startResult: TurnResult{State: TurnFinal, Text: "browser DOM plaintext fallback"}}, nil
+	})
+	owner := managedagent.OperatorController()
+	agent, err := manager.Spawn(t.Context(), owner, managedagent.ManagedSpawnRequest{
+		Input: managedagent.SpawnInput{WorkspaceID: "ws_test", Prompt: "delegated work", Backend: AgentBackendID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("browser did not enter its assistant turn")
+	}
+	canonical := "# Canonical answer\n\n" + strings.Repeat("**full Markdown**\n", managedagent.MaxResultBytes/8)
+	if len(canonical) <= managedagent.MaxResultBytes {
+		t.Fatal("fixture must exceed the browser result size bound")
+	}
+	event := managedagent.CompletionEvent{AgentID: agent.ID, WorkspaceID: "ws_test",
+		Status: managedagent.StateCompleted, AttemptGeneration: agent.AttemptGeneration, ResultMarkdown: canonical}
+	if err := manager.CommitAcceptedCompletion(event, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	before, err := manager.Get(t.Context(), owner, agent.ID)
+	if err != nil || before.Result != canonical || before.ResultFormat != managedagent.ResultFormatMarkdown {
+		t.Fatalf("canonical Markdown was truncated or replaced before browser final: bytes=%d err=%v", len(before.Result), err)
+	}
+	close(gate)
+	// The late browser completion and any subsequent snapshots must not
+	// replace the trusted result, including when it exceeds the DOM limit.
+	deadline := time.After(3 * time.Second)
+	for {
+		_, released := runtime.counts()
+		if released == 1 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("terminal canonical result did not release the browser tab")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	after, err := manager.Get(t.Context(), owner, agent.ID)
+	if err != nil || after.State != managedagent.StateCompleted || after.Result != canonical ||
+		after.ResultFormat != managedagent.ResultFormatMarkdown {
+		t.Fatalf("late browser final changed canonical Markdown: bytes=%d state=%s format=%s err=%v",
+			len(after.Result), after.State, after.ResultFormat, err)
+	}
+}
+
 func TestAgentBackendIdleFollowUpReusesTabAndCapacity(t *testing.T) {
 	manager := newBackendTestManager(t, 3)
 	runtime := newBackendTestRuntime()

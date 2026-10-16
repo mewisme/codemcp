@@ -26,7 +26,7 @@ const {JSDOM}=require(process.argv[1]);
 const scenario=process.argv[2];
 const connectorName=process.argv[6];
 const connectorPrefix='@'+connectorName;
-const task=scenario==='rich multiline editor'?'first line\nsecond line\nthird line':'task';
+const task=scenario==='rich multiline editor'?'first line\nsecond line\nthird line':scenario.startsWith('yaml ')?'services:\n  api:\n    image: go':'task';
 const dom=new JSDOM('<form><div data-testid="prompt-textarea" contenteditable="true" tabindex="0"></div><button type="submit">Send</button></form>',{url:'https://chatgpt.com/?temporary-chat=true',runScripts:'outside-only'});
 const w=dom.window,d=w.document,c=d.querySelector('[data-testid="prompt-textarea"]');
 w.HTMLElement.prototype.getBoundingClientRect=function(){return {width:200,height:40,left:0,top:0};};
@@ -68,6 +68,10 @@ d.execCommand=(command,unused,value)=>{
  if(scenario==='mention removed before send'){
    c.querySelector('[data-keyword]').replaceWith(d.createTextNode(connectorPrefix));
  }
+ if(scenario==='yaml indentation changed after attach'){
+   const part=[...c.childNodes].find(n=>n.nodeType===3&&n.textContent.includes('  api:'));
+   part.textContent=part.textContent.replace('  api:',' api:');
+ }
  try{output.send=await w.eval(process.argv[5]);}catch(e){output.send={error:e.message};}
  output.insertions=insertions;output.sends=sends;
  process.stdout.write(JSON.stringify(output));w.close();
@@ -81,6 +85,8 @@ d.execCommand=(command,unused,value)=>{
 		{"app mention attribute", true},
 		{"short rendered connector label", true},
 		{"rich multiline editor", true},
+		{"yaml intact", true},
+		{"yaml indentation changed after attach", true},
 		{"mention removed before send", true},
 		{"plain prefix", false},
 		{"wrong connector", false},
@@ -91,8 +97,10 @@ d.execCommand=(command,unused,value)=>{
 			task := "task"
 			if tc.name == "rich multiline editor" {
 				task = "first line\nsecond line\nthird line"
+			} else if strings.HasPrefix(tc.name, "yaml ") {
+				task = "services:\n  api:\n    image: go"
 			}
-			command := exec.Command(node, "-e", runner, jsdom, tc.name, probeConnectorExpression(testConnectorName), attachPromptExpression(task, testConnectorName), activateSendExpression(testConnectorName), testConnectorName)
+			command := exec.Command(node, "-e", runner, jsdom, tc.name, probeConnectorExpression(testConnectorName), attachPromptExpression(task, testConnectorName), activateSendExpression(testConnectorName, task), testConnectorName)
 			output, err := command.CombinedOutput()
 			if err != nil {
 				t.Fatalf("DOM fixture failed: %v: %s", err, output)
@@ -124,7 +132,7 @@ d.execCommand=(command,unused,value)=>{
 			} else if result.Insertions != 0 || strings.TrimSpace(result.Attach.Error) == "" {
 				t.Fatalf("unproven mention mutated composer: %+v", result)
 			}
-			if tc.valid && tc.name != "mention removed before send" && tc.name != "menu overlaps editor" {
+			if tc.valid && tc.name != "mention removed before send" && tc.name != "menu overlaps editor" && tc.name != "yaml indentation changed after attach" {
 				if result.Sends != 1 || !result.Send.Activated || result.Send.Error != "" {
 					t.Fatalf("verified mention was not submitted exactly once: %+v", result)
 				}

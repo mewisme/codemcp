@@ -369,7 +369,7 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 	if route == ConnectorRoutePlainText {
 		activation, sendErr = activatePlainSend(sendCtx, driver.tab, connector, prompt)
 	} else {
-		activation, sendErr = activateSend(sendCtx, driver.tab, connector)
+		activation, sendErr = activateSend(sendCtx, driver.tab, connector, prompt)
 	}
 	sendCancel()
 	if sendErr != nil {
@@ -780,7 +780,7 @@ func (driver *Driver) normalizeInitialRequest(request TurnRequest) (TurnRequest,
 }
 
 func normalizePromptForIntegrity(value string) string {
-	return strings.Join(strings.Fields(normalizePrompt(value)), " ")
+	return normalizePrompt(strings.ReplaceAll(value, "\u00a0", " "))
 }
 
 func (driver *Driver) contextTurnError(op string, err error) error {

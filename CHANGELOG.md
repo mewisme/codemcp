@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- ChatGPT Web connector prompts now validate exact multiline structure and code/YAML indentation across native and DOM composer insertion, including a final check immediately before Send. The editor's logical text extraction tolerates its paragraph wrappers without collapsing meaningful whitespace; changes to indentation or blank lines now prevent submission. Final assistant-turn detection requires a recognizable completed-message action belonging to the newest assistant turn rather than any action-bar button. Canonical unbounded `agent_complete(result_markdown)` remains authoritative over later DOM plaintext, with no automatic Copy capture.
+
 - Desktop OpenAI Workspace now prevents stale native ChatGPT WebViews from overlapping the primary session or selected managed agent when switching tabs or reconnecting. Opening a Desktop popover or dialog parks the browsers outside the visible window without closing their sessions, tolerates harmless differences in offscreen placement and transient failures, and restores the selected surfaces when the overlay closes. Unsafe native overlap still blocks the overlay rather than hiding its decision controls.
 
 - Desktop approval and ChatGPT Web status polling now serialize requests within each runtime binding and reject late results after a newer binding or login action. A pending approval that temporarily disappears and returns opens its review dialog again without repeatedly stealing focus, while expired requests, oldest-first tabs, and explicit Approve/Deny-only dismissal remain intact. Failed approval deep-link inspection retries without accepting stale runtime results.
