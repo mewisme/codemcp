@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Runtime component discovery now distinguishes CodeGraph's authorized workspace index refresh from service restart, exposes Node REPL reset only as a workspace-scoped domain operation, and reports telemetry enablement using its effective environment/config override. Unsupported independent recovery for Telegram Mini App, telemetry recorder and monitor workers is not offered as an executable restart; the existing `cm service` aliases remain unchanged.
+
 - Manual `cm service restart` now preflights Telegram bot credentials and authorization before replacing its polling generation, so an invalid token or failed validation does not tear down a working poller. Notification and approval-explanation workers use bounded shutdown waits with generation fences, preventing overlapping replacements when an earlier worker is stuck. Forced upstream refresh now reports disconnect failures instead of claiming recovery, aborts before mutation on cancellation, and refuses to publish tool schemas from a superseded or disabled upstream configuration. Tunnel polling errors still do not trigger automatic hard restarts.
 
 - Desktop Setup Wizard now uses an accessible, controlled ReUI vertical stepper with explicit skipped, completed, and locked states, while retaining saved setup progress and keyboard navigation. Runtime rebuild/restart, OpenAI Tunnel reconnect, System Center activity, setup execution, and Activity Explorer share a read-only ReUI lifecycle timeline with distinct active, failed, warning, and historical event indicators instead of unrelated hand-built step lists.

@@ -200,7 +200,7 @@ func (a *App) ComponentDescriptors() ([]ComponentDescriptor, error) {
 		{"shell-sessions", "runtime.shell.Manager", nil, ComponentInspectOnly, nil},
 		{"workspace-containers", "workspace.Manager", nil, ComponentInspectOnly, nil},
 		{"oauth", "oauth.Store", nil, ComponentInspectOnly, nil},
-		{"telemetry", "telemetry.product", conditionalBool(hasConfig, cfg.Telemetry.Enabled), ComponentInspectOnly, nil},
+		{"telemetry", "telemetry.product", conditionalBool(hasConfig, config.ResolveTelemetryEnabled(cfg, true).Enabled), ComponentInspectOnly, nil},
 		{"configuration", "config.RuntimeStore", nil, ComponentInspectOnly, nil},
 	}
 	for _, resource := range core {
@@ -221,6 +221,21 @@ func (a *App) ComponentDescriptors() ([]ComponentDescriptor, error) {
 			}}
 		}
 		add(entry)
+	}
+	// The Node REPL worker is owned by the node_repl MCP tool, one instance per
+	// authorized workspace. It is NOT a process-wide restartable service: the
+	// existing tool's reset action requires a verified workspace ID and loses
+	// that workspace's in-memory JavaScript state. Never call its status here,
+	// because that would create a worker as a side effect of passive inspection.
+	if a.Tools != nil && a.Tools.Registry != nil {
+		if _, exists := a.Tools.Registry.Schema("node_repl"); exists && a.Tools.Workspaces != nil {
+			add(ComponentDescriptor{
+				ID: serviceID("node-repl"), Kind: statussync.KindService,
+				Owner: "jsruntime.Manager", State: ComponentInspectOnly,
+				Dependencies: []statussync.TargetID{"runtime"},
+				Actions:      []ComponentAction{{Name: statussync.ActionReset, RequiresWorkspace: true, RequiresResource: true, MayLoseRuntimeState: true}},
+			})
+		}
 	}
 	allIntegrations := []struct {
 		id      integrations.ID
@@ -245,12 +260,26 @@ func (a *App) ComponentDescriptors() ([]ComponentDescriptor, error) {
 		if hasConfig && integration.id != integrations.CFTunnelID && !integration.enabled {
 			state = ComponentDisabled
 		}
+		var actions []ComponentAction
+		// CodeGraph's canonical sync operation refreshes ONE authorized
+		// workspace index. It is not a restart or an action executable by the
+		// generic component restart adapter; domain authorization and workspace
+		// lookup remain with the existing application operation dispatcher.
+		if integration.id == integrations.CodeGraphID && hasConfig && integration.enabled && state == ComponentInspectOnly &&
+			a.Operations != nil && a.Operations.Bound(capability.IntegrationCodeGraphWorkspaceSync) &&
+			a.Tools != nil && a.Tools.Workspaces != nil {
+			state = ComponentSupported
+			actions = []ComponentAction{{
+				Name: statussync.ActionRefresh, Operation: capability.IntegrationCodeGraphWorkspaceSync,
+				Supported: true, RequiresWorkspace: true, RequiresResource: true,
+			}}
+		}
 		// Refresh/reconcile is available only through owning domain APIs in
-		// later phases; an inspect-only entry makes no unsupported promise.
+		// approved bindings; an inspect-only entry makes no restart promise.
 		add(ComponentDescriptor{
 			ID: statussync.TargetID("integration:" + integration.id), Kind: statussync.KindIntegration,
 			Owner: integration.owner, State: state, Enabled: conditionalBool(hasConfig && integration.id != integrations.CFTunnelID, integration.enabled),
-			Actions: []ComponentAction{},
+			Actions: actions,
 		})
 	}
 	add(ComponentDescriptor{
