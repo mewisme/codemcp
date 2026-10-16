@@ -50,6 +50,37 @@ describe("DesktopSetupWizard", () => {
     expect(configGroup("telegram.enabled")).toBe("telegram.enabled")
     expect(configGroup("agent.default_backend")).toBe("agent.default_backend")
   })
+
+  it("uses a controlled accessible ReUI stepper without bypassing setup navigation", async () => {
+    const client = fixtureClient({
+      kind: "wsl",
+      platform: "linux",
+      distribution: "Ubuntu-24.04",
+      coreReady: true,
+    })
+    const user = userEvent.setup()
+    renderWizard(client, vi.fn())
+    const nav = await screen.findByRole("tablist", { name: "Setup steps" })
+    const tabs = within(nav).getAllByRole("tab")
+    expect(tabs).toHaveLength(11)
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true")
+    expect(tabs[1]).toBeDisabled()
+    const panel = screen.getByRole("tabpanel")
+    expect(panel).toHaveAttribute("aria-labelledby", tabs[0].id)
+    expect(tabs[0]).toHaveAttribute("aria-controls", panel.id)
+
+    await user.click(screen.getByRole("button", { name: /continue/i }))
+    await waitFor(() =>
+      expect(tabs[1]).toHaveAttribute("aria-selected", "true")
+    )
+    expect(tabs[0]).toBeEnabled()
+    tabs[0].focus()
+    await user.keyboard("{Enter}")
+    await waitFor(() =>
+      expect(tabs[0]).toHaveAttribute("aria-selected", "true")
+    )
+    expect(client.onboarding.last_step).toBe("welcome")
+  })
   it.each([
     ["unavailable", "retry", "runtime_probe_unavailable"],
     ["incompatible", "update_required", "desktop_protocol_incompatible"],

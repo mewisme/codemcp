@@ -1,12 +1,10 @@
-import {
-  Check,
-  Circle,
-  CircleAlert,
-  LoaderCircle,
-  RotateCcw,
-} from "lucide-react"
+import { Check, CircleAlert, LoaderCircle, RotateCcw } from "lucide-react"
 import { useState } from "react"
 
+import {
+  LifecycleTimeline,
+  type LifecycleTimelineStep,
+} from "@/components/display/lifecycle-timeline"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -87,37 +85,32 @@ export function DesktopDevRestartLifecycle({ targetId }: { targetId: string }) {
               ? "The native launcher is working independently of the Go connection."
               : labels[status.phase])}
         </p>
-        <ol className="grid gap-2 sm:grid-cols-2" aria-label="Restart stages">
-          {steps.map((step, position) => {
-            const finished = status.phase === "completed" || position < index
-            const current = active && position === index
-            return (
-              <li
-                key={step.phase}
-                className={cn(
-                  "flex min-w-0 items-center gap-2 rounded-md border px-3 py-2 text-xs",
-                  current && "border-primary/60 bg-muted/40"
-                )}
-                aria-current={current ? "step" : undefined}
-              >
-                {finished ? (
-                  <Check className="size-4 shrink-0 text-primary" />
-                ) : current ? (
-                  <LoaderCircle className="size-4 shrink-0 animate-spin" />
-                ) : (
-                  <Circle className="size-4 shrink-0 text-muted-foreground" />
-                )}
-                <span
-                  className={cn(
-                    !finished && !current && "text-muted-foreground"
-                  )}
-                >
-                  {step.label}
-                </span>
-              </li>
-            )
-          })}
-        </ol>
+        <LifecycleTimeline
+          label="Restart stages"
+          steps={[
+            ...steps.map((step, position): LifecycleTimelineStep => ({
+              id: step.phase,
+              title: step.label,
+              state:
+                status.phase === "completed" || (index >= 0 && position < index)
+                  ? "completed"
+                  : active && position === index
+                    ? "active"
+                    : "pending",
+            })),
+            ...(status.phase === "failed"
+              ? [
+                  {
+                    id: "failed",
+                    title: "Restart failed",
+                    description:
+                      status.error || status.message || "Unknown error",
+                    state: "failed" as const,
+                  },
+                ]
+              : []),
+          ]}
+        />
         {status.phase === "failed" && (
           <Alert variant="destructive">
             <CircleAlert />

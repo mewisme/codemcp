@@ -4,6 +4,10 @@ import { useEffect, useMemo, useState } from "react"
 
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { JsonViewer } from "@/components/display/json-viewer"
+import {
+  type LifecycleStepState,
+  LifecycleTimeline,
+} from "@/components/display/lifecycle-timeline"
 import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
 import { StatusBadge } from "@/components/display/status-badge"
 import { Badge } from "@/components/ui/badge"
@@ -283,33 +287,35 @@ export function ActivityEventDetail({
                   <Separator />
                   <div className="flex flex-col gap-3" data-activity-lifecycle>
                     <h3 className="text-sm font-medium">Execution timeline</h3>
-                    {record.steps.map((step, index) => (
-                      <div
-                        key={`${step.sequence ?? step.time}:${index}`}
-                        className="flex min-w-0 gap-3 rounded-md border bg-muted/20 p-3"
-                      >
-                        <div className="flex min-w-0 flex-1 flex-col gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <SemanticStatusBadge
-                              status={activityStatus(step)}
-                            />
-                            <span className="text-xs text-muted-foreground">
-                              {formatUserTime(step.time, {
-                                variant: "dateTimeWithSeconds",
-                              })}
-                            </span>
-                          </div>
-                          <p className="font-mono text-xs break-all">
-                            {step.event}
-                          </p>
-                          {step.message ? (
-                            <p className="text-xs break-words text-muted-foreground">
-                              {step.message}
-                            </p>
-                          ) : null}
-                        </div>
-                      </div>
-                    ))}
+                    <LifecycleTimeline
+                      compact
+                      label="Execution timeline events"
+                      steps={record.steps.map((step, index) => {
+                        const status = activityStatus(step)
+                        const state: LifecycleStepState =
+                          status === "failed" || status === "error"
+                            ? "failed"
+                            : status === "warning" || status === "warn"
+                              ? "warning"
+                              : status === "running" || status === "active"
+                                ? "active"
+                                : status === "success" || status === "ok"
+                                  ? "completed"
+                                  : "pending"
+                        return {
+                          id: `${step.sequence ?? step.time}:${index}`,
+                          title: step.event,
+                          description: [status, step.message]
+                            .filter(Boolean)
+                            .join(" · "),
+                          dateTime: step.time,
+                          time: formatUserTime(step.time, {
+                            variant: "dateTimeWithSeconds",
+                          }),
+                          state,
+                        }
+                      })}
+                    />
                   </div>
                 </>
               ) : null}

@@ -18,6 +18,7 @@ import {
 } from "lucide-react"
 import { useMemo, useState } from "react"
 
+import { LifecycleTimeline } from "@/components/display/lifecycle-timeline"
 import { StatusBadge } from "@/components/display/status-badge"
 import { statusToneColorClasses } from "@/components/display/status-badge-tone"
 import { useTheme } from "@/components/layout/theme-provider"
@@ -350,23 +351,29 @@ export function DesktopSystemCenter({
                   aria-label="Tunnel reconnect events"
                 >
                   <p className="text-xs font-semibold">OpenAI Tunnel events</p>
-                  <ol className="flex flex-col gap-2 border-l pl-3">
-                    {tunnel.events.slice(-8).map((event, index) => (
-                      <li key={`${event.at}-${index}`} className="text-xs">
-                        <span className="font-medium">
-                          {event.stage.replaceAll("_", " ")}
-                        </span>
-                        <span className="ml-2 text-muted-foreground">
-                          {formatUserTime(event.at, {
-                            variant: "timeWithSeconds",
-                          })}
-                        </span>
-                        <p className="break-words text-muted-foreground">
-                          {event.message}
-                        </p>
-                      </li>
-                    ))}
-                  </ol>
+                  <LifecycleTimeline
+                    compact
+                    label="System Center tunnel events"
+                    steps={tunnel.events.slice(-8).map((event, index) => ({
+                      id: `${event.at}-${index}`,
+                      title: event.stage.replaceAll("_", " "),
+                      description: event.message,
+                      dateTime: event.at,
+                      time: formatUserTime(event.at, {
+                        variant: "timeWithSeconds",
+                      }),
+                      state:
+                        event.stage === "failed"
+                          ? "failed"
+                          : event.stage === "timed_out"
+                            ? "warning"
+                            : event.stage === "connected"
+                              ? "completed"
+                              : event.stage === tunnel.stage && tunnel.busy
+                                ? "active"
+                                : "completed",
+                    }))}
+                  />
                 </div>
               )}
               {restart.phase !== "idle" && (
@@ -375,16 +382,15 @@ export function DesktopSystemCenter({
                   aria-label="Development restart lifecycle"
                 >
                   <p className="text-xs font-semibold">Development restart</p>
-                  <ol className="flex flex-col gap-2 border-l pl-3 text-xs">
-                    {(restart.logs ?? []).map((log, index) => (
-                      <li
-                        key={index}
-                        className="break-words text-muted-foreground"
-                      >
-                        {log}
-                      </li>
-                    ))}
-                  </ol>
+                  <LifecycleTimeline
+                    compact
+                    label="Development restart activity"
+                    steps={(restart.logs ?? []).map((log, index) => ({
+                      id: String(index),
+                      title: log,
+                      state: "pending",
+                    }))}
+                  />
                   {restart.error && (
                     <p
                       role="alert"

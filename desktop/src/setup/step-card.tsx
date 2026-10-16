@@ -6,7 +6,7 @@ import {
   Wrench,
 } from "lucide-react"
 
-import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
+import { LifecycleTimeline } from "@/components/display/lifecycle-timeline"
 import { StatusBadge } from "@/components/display/status-badge"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -144,17 +144,28 @@ export function SetupStepCard({
             <div className="text-xs font-medium text-muted-foreground">
               Latest setup progress
             </div>
-            {progress.map((item) => (
-              <div
-                key={item.sequence}
-                className="flex items-start justify-between gap-3 text-sm"
-              >
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  {item.message || item.phase}
-                </span>
-                <SemanticStatusBadge status={item.state} />
-              </div>
-            ))}
+            <LifecycleTimeline
+              compact
+              label={`${step.title} setup progress`}
+              steps={progress.map((item) => ({
+                id: String(item.sequence),
+                title: item.message || item.phase,
+                description: item.state,
+                state: ["failed", "error"].includes(item.state)
+                  ? "failed"
+                  : ["warn", "warning"].includes(item.state)
+                    ? "warning"
+                    : ["ok", "success", "completed", "ready"].includes(
+                          item.state
+                        )
+                      ? "completed"
+                      : ["skipped", "skip"].includes(item.state)
+                        ? "skipped"
+                        : item.terminal
+                          ? "pending"
+                          : "active",
+              }))}
+            />
           </div>
         ) : null}
 

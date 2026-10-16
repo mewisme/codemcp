@@ -34,7 +34,7 @@ describe("Native development restart lifecycle", () => {
     })
     render(<DesktopDevRestartLifecycle targetId="wsl-dev" />)
     expect(
-      screen.getByText("Rebuild Go runtime").closest("li")
+      screen.getByText("Rebuild Go runtime").closest('[role="listitem"]')
     ).toHaveAttribute("aria-current", "step")
     expect(screen.getByText("Validate dev target")).toBeInTheDocument()
     await userEvent
@@ -52,7 +52,7 @@ describe("Native development restart lifecycle", () => {
       "old-target"
     )
     expect(
-      screen.getByText("Restart managed service").closest("li")
+      screen.getByText("Restart managed service").closest('[role="listitem"]')
     ).toHaveAttribute("aria-current", "step")
   })
 
@@ -76,7 +76,7 @@ describe("Native development restart lifecycle", () => {
     status({ phase: "waiting_ready", target_id: "wsl-dev" })
     render(<DesktopDevRestartLifecycle targetId="wsl-dev" />)
     expect(
-      screen.getByText("Verify runtime readiness").closest("li")
+      screen.getByText("Verify runtime readiness").closest('[role="listitem"]')
     ).toHaveAttribute("aria-current", "step")
     expect(screen.queryByText("Ready")).not.toBeInTheDocument()
   })

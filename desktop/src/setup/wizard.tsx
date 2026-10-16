@@ -1,7 +1,15 @@
-import { Check, ChevronLeft, ChevronRight } from "lucide-react"
-import type { CSSProperties } from "react"
+import { Check, ChevronLeft, ChevronRight, Minus } from "lucide-react"
+import { type CSSProperties, useId } from "react"
 
 import { StatusBadge } from "@/components/display/status-badge"
+import {
+  Stepper,
+  StepperIndicator,
+  StepperItem,
+  StepperNav,
+  StepperSeparator,
+  StepperTrigger,
+} from "@/components/reui/stepper"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
@@ -14,12 +22,10 @@ import {
   SidebarGroupContent,
   SidebarHeader,
   SidebarInset,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar"
+import { cn } from "@/lib/utils"
 
 import { DesktopAppIcon } from "../shell/app-icon"
 import type { DesktopSetupClient } from "./client"
@@ -47,6 +53,7 @@ export function DesktopSetupWizard({
   onComplete: () => void
 }) {
   const setup = useDesktopSetupController(client, true)
+  const stepperId = useId()
   useSetupErrorToast("desktop-setup-wizard-error", setup.error)
   const current = setup.onboarding.last_step
   const currentIndex = Math.max(0, stepIndex(current))
@@ -123,47 +130,84 @@ export function DesktopSetupWizard({
               <Progress value={percent} className="h-1.5" />
             </div>
             <SidebarGroupContent>
-              <SidebarMenu className="gap-0.5">
-                {onboardingSteps.map((step, index) => {
-                  const completed =
-                    setup.onboarding.completed_ui_steps.includes(step.id) ||
-                    index < currentIndex
-                  const canOpen = completed || index <= currentIndex
-                  return (
-                    <SidebarMenuItem key={step.id}>
-                      <SidebarMenuButton
-                        disabled={!canOpen}
-                        isActive={step.id === current}
-                        size="sm"
-                        className="h-9 rounded-md px-2.5 data-[active=true]:font-semibold"
-                        onClick={() => {
-                          if (canOpen) void setup.navigateTo(step.id)
-                        }}
-                      >
-                        <span className="flex size-5 shrink-0 items-center justify-center rounded-md border border-sidebar-border bg-sidebar-accent text-[10px] font-medium">
-                          {completed ? (
-                            <Check className="size-3.5" />
-                          ) : (
-                            String(index + 1).padStart(2, "0")
-                          )}
-                        </span>
-                        <span className="flex-1 truncate">{step.title}</span>
-                        {presentationStepSkipped(
-                          setup.onboarding.skipped_optional_ids,
-                          step.id
-                        ) ? (
-                          <StatusBadge
-                            tone="neutral"
-                            className="ml-auto text-[10px]"
-                          >
-                            Skipped
-                          </StatusBadge>
-                        ) : null}
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
+              <Stepper
+                orientation="vertical"
+                value={currentIndex + 1}
+                onValueChange={(value) => {
+                  const step = onboardingSteps[value - 1]
+                  if (
+                    !step ||
+                    setup.busy ||
+                    (value - 1 > currentIndex &&
+                      !setup.onboarding.completed_ui_steps.includes(step.id))
                   )
-                })}
-              </SidebarMenu>
+                    return
+                  void setup.navigateTo(step.id)
+                }}
+                aria-label="Setup steps"
+              >
+                <StepperNav className="w-full gap-0.5">
+                  {onboardingSteps.map((step, index) => {
+                    const completed =
+                      setup.onboarding.completed_ui_steps.includes(step.id) ||
+                      index < currentIndex
+                    const canOpen = completed || index <= currentIndex
+                    const skipped = presentationStepSkipped(
+                      setup.onboarding.skipped_optional_ids,
+                      step.id
+                    )
+                    return (
+                      <StepperItem
+                        key={step.id}
+                        step={index + 1}
+                        disabled={!canOpen || Boolean(setup.busy)}
+                        data-setup-wizard-step={step.id}
+                        data-skipped={skipped || undefined}
+                        className="relative w-full min-w-0 flex-none! items-stretch! justify-start!"
+                      >
+                        <StepperTrigger
+                          id={`${stepperId}-tab-${index + 1}`}
+                          aria-controls={`${stepperId}-panel`}
+                          className="h-9 w-full min-w-0 justify-start gap-2 rounded-md px-2.5 text-left text-sm hover:bg-sidebar-accent data-[state=active]:bg-sidebar-accent data-[state=active]:font-semibold"
+                        >
+                          <StepperIndicator
+                            className={cn(
+                              "size-5 rounded-md border border-sidebar-border bg-sidebar-accent text-[10px] text-sidebar-foreground data-[state=completed]:bg-primary data-[state=completed]:text-primary-foreground",
+                              skipped &&
+                                "border-border! bg-muted! text-muted-foreground!"
+                            )}
+                          >
+                            {skipped ? (
+                              <Minus className="size-3.5" />
+                            ) : completed ? (
+                              <Check className="size-3.5" />
+                            ) : (
+                              String(index + 1).padStart(2, "0")
+                            )}
+                          </StepperIndicator>
+                          <span className="flex-1 truncate">{step.title}</span>
+                          {skipped ? (
+                            <StatusBadge
+                              tone="neutral"
+                              className="ml-auto text-[10px]"
+                            >
+                              Skipped
+                            </StatusBadge>
+                          ) : null}
+                        </StepperTrigger>
+                        {index < onboardingSteps.length - 1 && (
+                          <StepperSeparator
+                            className={cn(
+                              "pointer-events-none absolute top-[30px] -bottom-[10px] left-5 h-auto! w-px! bg-border",
+                              completed && !skipped && "bg-primary/40"
+                            )}
+                          />
+                        )}
+                      </StepperItem>
+                    )
+                  })}
+                </StepperNav>
+              </Stepper>
             </SidebarGroupContent>
           </SidebarGroup>
         </SidebarContent>
@@ -187,7 +231,12 @@ export function DesktopSetupWizard({
         </header>
 
         <ScrollArea className="min-h-0 flex-1 bg-muted/25">
-          <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 p-4 pb-16 sm:p-6 lg:p-8">
+          <div
+            role="tabpanel"
+            id={`${stepperId}-panel`}
+            aria-labelledby={`${stepperId}-tab-${currentIndex + 1}`}
+            className="mx-auto flex w-full max-w-4xl flex-col gap-5 p-4 pb-16 sm:p-6 lg:p-8"
+          >
             <div className="flex flex-col gap-1">
               <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
                 CONFIGURATION · {currentIndex + 1}/{onboardingSteps.length}

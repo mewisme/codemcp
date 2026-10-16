@@ -1,12 +1,12 @@
 import {
   AlertCircle,
   CheckCircle2,
-  CircleDashed,
   LoaderCircle,
   PlugZap,
   RotateCw,
 } from "lucide-react"
 
+import { LifecycleTimeline } from "@/components/display/lifecycle-timeline"
 import { StatusBadge } from "@/components/display/status-badge"
 import {
   type StatusBadgeTone,
@@ -168,36 +168,29 @@ export function DesktopTunnelReconnectControl({
                   : "Restart the tunnel without restarting the CodeMCP runtime."}
           </p>
           {model.events.length > 0 && (
-            <ol className="space-y-2" aria-label="Tunnel reconnect lifecycle">
-              {model.events.map((event, index) => (
-                <li
-                  key={`${event.at}-${index}`}
-                  className="flex items-start gap-2 text-xs"
-                >
-                  {event.stage === "connected" ? (
-                    <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  ) : event.stage === "failed" ||
-                    event.stage === "timed_out" ? (
-                    <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                  ) : event.stage === model.stage && model.busy ? (
-                    <LoaderCircle className="mt-0.5 size-3.5 shrink-0 animate-spin" />
-                  ) : (
-                    <CircleDashed className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium">
-                      {stageLabels[event.stage]}
-                    </span>
-                    <span className="block text-muted-foreground">
-                      {event.message}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-muted-foreground">
-                    {formatUserTime(event.at, { variant: "timeWithSeconds" })}
-                  </span>
-                </li>
-              ))}
-            </ol>
+            <LifecycleTimeline
+              compact
+              label="Tunnel reconnect lifecycle"
+              steps={model.events.map((event, index) => ({
+                id: `${event.at}-${index}`,
+                title: stageLabels[event.stage],
+                description: event.message,
+                dateTime: event.at,
+                time: formatUserTime(event.at, {
+                  variant: "timeWithSeconds",
+                }),
+                state:
+                  event.stage === "connected"
+                    ? "completed"
+                    : event.stage === "failed"
+                      ? "failed"
+                      : event.stage === "timed_out"
+                        ? "warning"
+                        : event.stage === model.stage && model.busy
+                          ? "active"
+                          : "completed",
+              }))}
+            />
           )}
           {model.error && (
             <p role="alert" className="text-xs break-words text-destructive">
