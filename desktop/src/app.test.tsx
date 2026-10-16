@@ -1,5 +1,6 @@
-import { render, screen, within } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { toast } from "sonner"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ThemeProvider } from "@/components/layout/theme-provider"
@@ -26,6 +27,47 @@ describe("DesktopApp setup gate", () => {
       value: 1280,
     })
     Element.prototype.scrollIntoView = vi.fn()
+  })
+
+  it("uses a closer top-right toast only on native WebView pages", async () => {
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+
+    act(() => {
+      toast.info("Desktop toast position", {
+        id: "desktop-toast-position-test",
+        duration: Infinity,
+      })
+    })
+
+    const toaster = () =>
+      document.querySelector<HTMLElement>("[data-sonner-toaster]")
+    await waitFor(() =>
+      expect(toaster()).toHaveAttribute("data-x-position", "center")
+    )
+    expect(toaster()?.style.getPropertyValue("--offset-top")).toBe(
+      "calc(2.25rem + 3.5rem + 0.5rem)"
+    )
+
+    await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
+    await screen.findByText("Native ChatGPT surface unavailable")
+    await waitFor(() =>
+      expect(toaster()).toHaveAttribute("data-x-position", "right")
+    )
+    expect(toaster()?.style.getPropertyValue("--offset-top")).toBe(
+      "calc(2.25rem + 0.5rem)"
+    )
+
+    await user.click(screen.getByRole("button", { name: "Agents" }))
+    await waitFor(() =>
+      expect(toaster()).toHaveAttribute("data-x-position", "center")
+    )
+    expect(toaster()?.style.getPropertyValue("--offset-top")).toBe(
+      "calc(2.25rem + 3.5rem + 0.5rem)"
+    )
+    expect(document.querySelectorAll("[data-sonner-toaster]")).toHaveLength(1)
+    act(() => toast.dismiss("desktop-toast-position-test"))
   })
 
   it("shows first-run setup until onboarding is completed", async () => {

@@ -74,8 +74,10 @@ const unavailableRuntimeSession: DesktopRuntimeBinding = { targetId: "" }
 
 export function DesktopControlCenter({
   setupClient,
+  onNativeWebviewPageChange,
 }: {
   setupClient: DesktopSetupClient
+  onNativeWebviewPageChange: (active: boolean) => void
 }) {
   const runtimeClient = useRuntimeClient()
   return (
@@ -83,6 +85,7 @@ export function DesktopControlCenter({
       <DesktopControlCenterShell
         setupClient={setupClient}
         runtimeClient={runtimeClient}
+        onNativeWebviewPageChange={onNativeWebviewPageChange}
       />
     </DesktopShellFrame>
   )
@@ -91,9 +94,11 @@ export function DesktopControlCenter({
 function DesktopControlCenterShell({
   setupClient,
   runtimeClient,
+  onNativeWebviewPageChange,
 }: {
   setupClient: DesktopSetupClient
   runtimeClient: RuntimeClient
+  onNativeWebviewPageChange: (active: boolean) => void
 }) {
   const navigate = useNavigate()
   const location = useLocation()
@@ -167,6 +172,11 @@ function DesktopControlCenterShell({
   }, [layout.route, location.pathname, updateLayout])
 
   const activePath = activeDesktopNavigationPath(location.pathname)
+  useEffect(() => {
+    onNativeWebviewPageChange(activePath === "/openai")
+    return () => onNativeWebviewPageChange(false)
+  }, [activePath, onNativeWebviewPageChange])
+
   useEffect(() => {
     if (activePath !== "/openai" && tunnelOpen) {
       queueMicrotask(() => setTunnelOpen(false))

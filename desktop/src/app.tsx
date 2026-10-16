@@ -14,17 +14,36 @@ export function DesktopApp({
 }: {
   client?: DesktopSetupClient
 }) {
+  const [nativeWebviewPage, setNativeWebviewPage] = useState(false)
+
   return (
     <DesktopMotionProvider>
       <div className="relative flex h-svh min-h-0 flex-col overflow-hidden bg-background">
-        <DesktopAppContent client={client} />
+        <DesktopAppContent
+          client={client}
+          onNativeWebviewPageChange={setNativeWebviewPage}
+        />
       </div>
-      <Toaster richColors />
+      <Toaster
+        richColors
+        {...(nativeWebviewPage
+          ? {
+              position: "top-right" as const,
+              offset: { top: "calc(2.25rem + 0.5rem)" },
+            }
+          : {})}
+      />
     </DesktopMotionProvider>
   )
 }
 
-function DesktopAppContent({ client }: { client: DesktopSetupClient }) {
+function DesktopAppContent({
+  client,
+  onNativeWebviewPageChange,
+}: {
+  client: DesktopSetupClient
+  onNativeWebviewPageChange: (active: boolean) => void
+}) {
   const [ready, setReady] = useState<boolean | null>(null)
   const [error, setError] = useState("")
 
@@ -77,5 +96,10 @@ function DesktopAppContent({ client }: { client: DesktopSetupClient }) {
       </>
     )
 
-  return <DesktopControlCenter setupClient={client} />
+  return (
+    <DesktopControlCenter
+      setupClient={client}
+      onNativeWebviewPageChange={onNativeWebviewPageChange}
+    />
+  )
 }

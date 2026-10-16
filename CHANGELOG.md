@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop notifications retain their centered position on ordinary pages and move to the top-right, closer to the titlebar, in the native ChatGPT WebView workspace. The original position and spacing return when leaving that workspace.
+
 - Managed ChatGPT Web child agents now abandon browser turns that finish without an accepted `agent_claim` after a short race-safe grace period, rather than keeping unclaimed tabs until the full claim timeout. The managed-agent watchdog independently expires idle and completion-pending sessions without requiring client polling, and terminal cleanup failures are retained for bounded orphan retries. Native browser tab release revokes logical access before close but reserves failed physical closures for retry, while revoked managed sessions' owned `.cm/tmp` directories are reaped without affecting ordinary or still-active agents.
 
 - Desktop OpenAI Workspace now allows Managed Agents to occupy up to half of the shared session area while preserving the previous one-third default. Panel defaults match persisted layouts, and native WebView placement, visibility acknowledgements, failed-move fallback, and agent geometry reconciliation reduce stale browser rectangles overlapping resized panes.
