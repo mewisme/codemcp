@@ -230,7 +230,10 @@ export function DesktopSystemCenter({
       <PopoverContent
         align="end"
         sideOffset={8}
-        className="flex max-h-[min(36rem,var(--radix-popover-content-available-height))] min-h-0 w-[25rem] max-w-[calc(100vw-1rem)] flex-col gap-0 overflow-hidden p-0"
+        className={cn(
+          "flex max-h-[min(36rem,var(--radix-popover-content-available-height))] min-h-0 max-w-[calc(100vw-1rem)] flex-col gap-0 overflow-hidden p-0",
+          developerModeEnabled ? "w-[32rem]" : "w-[25rem]"
+        )}
         data-desktop-system-center
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
@@ -247,24 +250,31 @@ export function DesktopSystemCenter({
           onValueChange={(value) => setTab(value as Section)}
           className="flex min-h-0 flex-col gap-0 overflow-hidden"
         >
-          <ScrollArea
-            scrollbarOrientation="horizontal"
-            className="w-full shrink-0 border-b"
-          >
+          <div className="w-full shrink-0 border-b">
             <TabsList
               variant="line"
               aria-label="System Center sections"
-              className="h-10 min-w-max gap-2 px-3"
+              className="h-auto! min-h-10 w-full flex-wrap gap-x-2 gap-y-0 px-3"
             >
-              <TabsTrigger value="overview">Overview</TabsTrigger>
-              <TabsTrigger value="services">Services</TabsTrigger>
-              <TabsTrigger value="activity">Activity</TabsTrigger>
-              <TabsTrigger value="appearance">Appearance</TabsTrigger>
+              <TabsTrigger className="h-9" value="overview">
+                Overview
+              </TabsTrigger>
+              <TabsTrigger className="h-9" value="services">
+                Services
+              </TabsTrigger>
+              <TabsTrigger className="h-9" value="activity">
+                Activity
+              </TabsTrigger>
+              <TabsTrigger className="h-9" value="appearance">
+                Appearance
+              </TabsTrigger>
               {developerModeEnabled && (
-                <TabsTrigger value="developer">Developer</TabsTrigger>
+                <TabsTrigger className="h-9" value="developer">
+                  Developer
+                </TabsTrigger>
               )}
             </TabsList>
-          </ScrollArea>
+          </div>
           <ScrollArea
             className="min-h-0 flex-1 overflow-hidden"
             data-desktop-system-center-scroll

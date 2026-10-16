@@ -739,6 +739,7 @@ describe("DesktopApp setup gate", () => {
     const popover = document.querySelector("[data-desktop-system-center]")
     expect(popover).toBeInTheDocument()
     expect(popover).toHaveClass("p-0", "gap-0")
+    expect(popover).toHaveClass("w-[25rem]")
     // Constrain the entire popover; only the tab body may scroll. The
     // Services list must never paint under the pinned footer when crowded.
     expect(popover).toHaveClass("flex-col", "overflow-hidden")
@@ -775,6 +776,38 @@ describe("DesktopApp setup gate", () => {
       screen.getByRole("button", { name: "Appearance settings" })
     )
     expect(screen.getByRole("tab", { name: "Appearance" })).toBeInTheDocument()
+  })
+
+  it("widens System Center for all five Developer tabs instead of scrolling the tab bar", async () => {
+    window.localStorage.setItem("codemcp-desktop-developer-mode-v1", "true")
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+
+    await user.click(screen.getByRole("button", { name: /^System Center:/ }))
+    const popover = document.querySelector("[data-desktop-system-center]")
+    expect(popover).toHaveClass("w-[32rem]", "max-w-[calc(100vw-1rem)]")
+
+    const tabList = await screen.findByRole("tablist", {
+      name: "System Center sections",
+    })
+    expect(tabList).toHaveClass("w-full", "flex-wrap", "h-auto!")
+    expect(tabList.closest("[data-slot='scroll-area']")).toBeNull()
+    for (const label of [
+      "Overview",
+      "Services",
+      "Activity",
+      "Appearance",
+      "Developer",
+    ]) {
+      expect(within(tabList).getByRole("tab", { name: label })).toBeVisible()
+    }
+
+    await user.click(within(tabList).getByRole("tab", { name: "Developer" }))
+    expect(await screen.findByText("WSL development source")).toBeVisible()
+    expect(
+      popover?.querySelector("[data-desktop-system-center-scroll]")
+    ).toHaveClass("min-h-0", "flex-1")
   })
 
   it("keeps one permanent sidebar trigger and a clickable collapsed logo", async () => {

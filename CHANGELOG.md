@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop System Center now widens its popover when Developer Mode adds a fifth section, keeping every tab visible without horizontal scrolling; on narrow windows tabs wrap while service details retain independent vertical scrolling.
+
 - Release installers and built-in upgrades require verified Sigstore provenance in addition to SHA-256 integrity. Fresh installs no longer require Go or Cosign on the user's machine: Unix and PowerShell bootstrap scripts authenticate an independently pinned, precompiled Sigstore verifier before executing it to validate the release signature. Missing or invalid verifier hashes, signature bundles or trusted signatures fail closed instead of silently downgrading to checksum-only trust. The release publisher checks the latest exact main-branch push CI run for the tagged commit rather than an unrelated or older successful run.
 
 - ChatGPT Web connector prompts now validate exact multiline structure and code/YAML indentation across native and DOM composer insertion, including a final check immediately before Send. The editor's logical text extraction tolerates its paragraph wrappers without collapsing meaningful whitespace; changes to indentation or blank lines now prevent submission. Final assistant-turn detection requires a recognizable completed-message action belonging to the newest assistant turn rather than any action-bar button. Canonical unbounded `agent_complete(result_markdown)` remains authoritative over later DOM plaintext, with no automatic Copy capture.
