@@ -34,9 +34,14 @@ export function systemStatusItems({
     phase === "reconnecting" ||
     phase === "discovering"
   const remoteUncertain = disconnected || connecting
+  // Native target.degraded also includes *service* readiness, which belongs
+  // in the separate component rows rather than the Go Runtime connection row.
   const runtimeDegraded =
     phase === "degraded" ||
-    Boolean(target?.degraded || target?.ownership_conflict)
+    Boolean(
+      target?.ownership_conflict ||
+      target?.diagnostics?.some((diagnostic) => Boolean(diagnostic.code))
+    )
   const items: SystemStatusItem[] = [
     {
       id: "runtime",
@@ -109,6 +114,9 @@ export function systemStatusItems({
 
   for (const part of target?.readiness ?? []) {
     if (!part.configured) continue
+    // The live tunnel status above is authoritative; don't count the same
+    // component twice when native inventory still has an older readiness view.
+    if (part.id === "openai-tunnel" && status?.tunnel_enabled) continue
     items.push({
       id: `readiness:${part.id}`,
       title: part.label || part.id,
@@ -164,7 +172,9 @@ export function systemStatusSummary(items: SystemStatusItem[]) {
   const label = active
     ? running?.id === "dev-restart"
       ? "Building"
-      : (running?.label ?? "Working")
+      : running?.id === "tunnel"
+        ? "Tunnel reconnecting"
+        : (running?.label ?? "Working")
     : issues
       ? `${issues} issue${issues === 1 ? "" : "s"}`
       : "Ready"

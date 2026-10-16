@@ -103,6 +103,68 @@ describe("System Center status aggregation", () => {
     })
   })
 
+  it("keeps Go Runtime connected while an OpenAI-only restart is in progress", () => {
+    const items = systemStatusItems({
+      phase: "connected",
+      target: {
+        ...target,
+        degraded: true, // Native readiness marks the overall target degraded.
+        readiness: [
+          {
+            id: "openai-tunnel",
+            label: "OpenAI Tunnel",
+            configured: true,
+            ready: false,
+          },
+        ],
+      },
+      tunnel: {
+        ...tunnel,
+        stage: "verifying",
+        busy: true,
+        status: { ...tunnel.status, tunnel_ready: false, tunnel_running: true },
+      } as TunnelReconnectModel,
+      restart: idle,
+    })
+    expect(items.find((item) => item.id === "runtime")).toMatchObject({
+      label: "Connected",
+      tone: "success",
+    })
+    expect(items.find((item) => item.id === "tunnel")).toMatchObject({
+      label: "Reconnecting",
+      tone: "active",
+    })
+    expect(items.some((item) => item.id === "readiness:openai-tunnel")).toBe(
+      false
+    )
+    expect(systemStatusSummary(items)).toMatchObject({
+      label: "Tunnel reconnecting",
+      issues: 0,
+      tone: "active",
+    })
+  })
+
+  it("still reports actual native transport and target ownership failures", () => {
+    const disconnected = systemStatusItems({
+      phase: "reconnecting",
+      target,
+      tunnel,
+      restart: idle,
+    })
+    expect(disconnected.find((item) => item.id === "runtime")?.label).toBe(
+      "Connecting"
+    )
+    const unhealthy = systemStatusItems({
+      phase: "connected",
+      target: { ...target, degraded: true, ownership_conflict: true },
+      tunnel,
+      restart: idle,
+    })
+    expect(unhealthy.find((item) => item.id === "runtime")?.label).toBe(
+      "Degraded"
+    )
+  })
+
   it("does not claim tunnel health if no tunnel data is present", () => {
     const items = systemStatusItems({
       phase: "connected",

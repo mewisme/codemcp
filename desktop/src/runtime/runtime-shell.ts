@@ -139,7 +139,8 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
       if (switchLease.current?.epoch !== lease.epoch) return false
       if (
         latest.active_target_id === lease.targetId &&
-        resolveDesktopActiveRuntimeSession(latest)?.targetId === lease.targetId &&
+        resolveDesktopActiveRuntimeSession(latest)?.targetId ===
+          lease.targetId &&
         publishSnapshot(latest, lease.epoch)
       ) {
         setError("")
@@ -217,7 +218,9 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
             if (switchLease.current?.epoch !== lease) return null
             nativeConfirmed = true
             if (!runtimeSwitchResultMatchesTarget(result, selected.target_id)) {
-              throw new Error("Native activation returned a different runtime target")
+              throw new Error(
+                "Native activation returned a different runtime target"
+              )
             }
             const updated = await client.targets()
             if (switchLease.current?.epoch !== lease) return null
@@ -421,7 +424,7 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
           // The previous activation was confirmed through native inventory.
           return (
             resolveDesktopActiveRuntimeSession(
-              (await client.targets().catch(() => null))
+              await client.targets().catch(() => null)
             )?.targetId === targetId
           )
         }
@@ -441,7 +444,9 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
         if (switchLease.current?.epoch !== lease) return false
         nativeConfirmed = true
         if (!runtimeSwitchResultMatchesTarget(result, targetId)) {
-          throw new Error("Native activation returned a different runtime target")
+          throw new Error(
+            "Native activation returned a different runtime target"
+          )
         }
         const next = await client.targets()
         if (switchLease.current?.epoch !== lease) return false
@@ -470,14 +475,19 @@ export function useDesktopRuntimeShell(client: DesktopSetupClient) {
         setError(message)
         return false
       } finally {
-        if (
-          switchLease.current?.epoch === lease &&
-          !switchTimedOutRef.current
-        )
+        if (switchLease.current?.epoch === lease && !switchTimedOutRef.current)
           endSwitch(lease)
       }
     },
-    [client, snapshot, beginSwitch, endSwitch, publishSnapshot, reconcileSwitch, refresh]
+    [
+      client,
+      snapshot,
+      beginSwitch,
+      endSwitch,
+      publishSnapshot,
+      reconcileSwitch,
+      refresh,
+    ]
   )
 
   const activeTarget =
@@ -592,11 +602,17 @@ export function resolveDesktopShellPhase(
 ): DesktopShellPhase {
   if (!snapshot) return discovering ? "discovering" : "disconnected"
   if (runtimeInventoryNeedsSync(snapshot)) return "connecting"
+  const activeTarget = snapshot.targets.find(
+    (target) => target.target_id === snapshot.active_target_id
+  )
+  // A component (for example OpenAI Tunnel) becoming temporarily not-ready
+  // must not demote an otherwise healthy Desktop control/stream connection.
+  // Native protocol degradation and target ownership/diagnostic failures are
+  // still represented as actual runtime degradation.
   if (
     snapshot.connection.phase === "degraded" ||
-    snapshot.targets.find(
-      (target) => target.target_id === snapshot.active_target_id
-    )?.degraded
+    activeTarget?.ownership_conflict ||
+    activeTarget?.diagnostics?.some((diagnostic) => Boolean(diagnostic.code))
   )
     return "degraded"
   if (

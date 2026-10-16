@@ -6,7 +6,10 @@ import type { StatusOverview } from "@/lib/runtime-domain"
 import type { invokeDesktopRuntimeOperation } from "@/native/operator"
 import type { DesktopRuntimeBinding } from "@/runtime/runtime-client"
 
-import { useDesktopTunnelReconnect } from "./use-tunnel-reconnect"
+import {
+  tunnelStatusPollDelay,
+  useDesktopTunnelReconnect,
+} from "./use-tunnel-reconnect"
 
 const binding: DesktopRuntimeBinding = {
   targetId: "target_one",
@@ -46,6 +49,97 @@ function setup(
 }
 
 describe("useDesktopTunnelReconnect", () => {
+  it("uses a bounded 500ms → 1.5s reconnect cadence and an idle 2.5s cadence", () => {
+    expect(tunnelStatusPollDelay(null, 500, 1_000)).toBe(2_500)
+    expect(tunnelStatusPollDelay("requesting", 500, 1_000)).toBe(500)
+    expect(tunnelStatusPollDelay("restarting", 500, 10_499)).toBe(500)
+    expect(tunnelStatusPollDelay("verifying", 500, 10_500)).toBe(1_500)
+    expect(tunnelStatusPollDelay("connected", 500, 1_000)).toBe(2_500)
+    expect(tunnelStatusPollDelay("timed_out", 500, 1_000)).toBe(2_500)
+  })
+
+  it("polls promptly during reconnect but never overlaps slow status requests", async () => {
+    vi.useFakeTimers()
+    try {
+      let complete!: (result: StatusOverview) => void
+      const pending = new Promise<StatusOverview>((resolve) => {
+        complete = resolve
+      })
+      const { client, status, invoke } = setup([ready])
+      status.mockResolvedValueOnce({ ...ready, tunnel_ready: false })
+      status.mockImplementationOnce(() => pending)
+      const { result, unmount } = renderHook(() =>
+        useDesktopTunnelReconnect(client, binding, invoke)
+      )
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(status).toHaveBeenCalledTimes(1)
+      await act(async () => {
+        await result.current.reconnect()
+      })
+      expect(result.current.stage).toBe("verifying")
+      expect(status).toHaveBeenCalledTimes(2)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500)
+      })
+      expect(status).toHaveBeenCalledTimes(3)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000)
+      })
+      expect(status).toHaveBeenCalledTimes(3)
+      await act(async () => {
+        complete(freshReady)
+        await Promise.resolve()
+      })
+      expect(result.current.stage).toBe("connected")
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_500)
+      })
+      expect(status).toHaveBeenCalledTimes(4)
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("times out verification even when an in-flight status request never returns", async () => {
+    vi.useFakeTimers()
+    try {
+      let finish!: (value: StatusOverview) => void
+      const stalled = new Promise<StatusOverview>((resolve) => {
+        finish = resolve
+      })
+      const { client, status, invoke } = setup([ready])
+      status.mockImplementationOnce(() => stalled)
+      const { result, unmount } = renderHook(() =>
+        useDesktopTunnelReconnect(client, binding, invoke)
+      )
+      await act(async () => {
+        await Promise.resolve()
+      })
+      let reconnectPromise!: Promise<void>
+      act(() => {
+        reconnectPromise = result.current.reconnect()
+      })
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(result.current.stage).toBe("verifying")
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(91_000)
+      })
+      expect(result.current.stage).toBe("timed_out")
+      expect(status).toHaveBeenCalledTimes(2)
+      await act(async () => {
+        finish({ ...ready, tunnel_ready: false })
+        await reconnectPromise
+      })
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it("restarts only the tunnel and waits for an observed ready poll", async () => {
     const checking = { ...ready, tunnel_ready: false }
     const { client, invoke } = setup([ready, checking, ready])

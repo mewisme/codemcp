@@ -43,7 +43,19 @@ describe("Desktop runtime shell", () => {
 
     const targetDegraded = snapshot("connected")
     targetDegraded.targets[0].degraded = true
+    targetDegraded.targets[0].readiness = [
+      { id: "openai-tunnel", configured: true, ready: false, label: "Tunnel" },
+    ]
     expect(resolveDesktopShellPhase(targetDegraded, false, false)).toBe(
+      "connected"
+    )
+
+    const nativeDiagnostic = snapshot("connected")
+    nativeDiagnostic.targets[0].degraded = true
+    nativeDiagnostic.targets[0].diagnostics = [
+      { code: "runtime_owner_conflict", retryable: false },
+    ]
+    expect(resolveDesktopShellPhase(nativeDiagnostic, false, false)).toBe(
       "degraded"
     )
   })
@@ -172,15 +184,11 @@ describe("Desktop runtime shell", () => {
         true
       )
     })
-    expect(result.current.session?.targetId).toBe(
-      "target_bbbbbbbbbbbbbbbb"
-    )
+    expect(result.current.session?.targetId).toBe("target_bbbbbbbbbbbbbbbb")
     await act(async () => {
       completeOldRefresh(snapshot("connected"))
     })
-    expect(result.current.session?.targetId).toBe(
-      "target_bbbbbbbbbbbbbbbb"
-    )
+    expect(result.current.session?.targetId).toBe("target_bbbbbbbbbbbbbbbb")
   })
 
   it("does not re-enable an old target when the 20-second UI advisory fires", async () => {
@@ -198,9 +206,7 @@ describe("Desktop runtime shell", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1)
       })
-      expect(result.current.session?.targetId).toBe(
-        "target_aaaaaaaaaaaaaaaa"
-      )
+      expect(result.current.session?.targetId).toBe("target_aaaaaaaaaaaaaaaa")
       let finished: Promise<boolean> | undefined
       await act(async () => {
         finished = result.current.selectTarget("target_bbbbbbbbbbbbbbbb")
@@ -215,9 +221,7 @@ describe("Desktop runtime shell", () => {
         await finished
       })
       expect(result.current.switchTimedOut).toBe(false)
-      expect(result.current.session?.targetId).toBe(
-        "target_bbbbbbbbbbbbbbbb"
-      )
+      expect(result.current.session?.targetId).toBe("target_bbbbbbbbbbbbbbbb")
     } finally {
       unmount()
       vi.useRealTimers()
@@ -248,16 +252,12 @@ describe("Desktop runtime shell", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2_100)
       })
-      expect(result.current.session?.targetId).toBe(
-        "target_bbbbbbbbbbbbbbbb"
-      )
+      expect(result.current.session?.targetId).toBe("target_bbbbbbbbbbbbbbbb")
       expect(result.current.switchTimedOut).toBe(false)
       await act(async () => {
         complete(switchResult(snapshot("connected")))
       })
-      expect(result.current.session?.targetId).toBe(
-        "target_bbbbbbbbbbbbbbbb"
-      )
+      expect(result.current.session?.targetId).toBe("target_bbbbbbbbbbbbbbbb")
     } finally {
       unmount()
       vi.useRealTimers()
@@ -276,9 +276,7 @@ describe("Desktop runtime shell", () => {
           finishFirst = resolve
         })
       fixture.setCurrent(snapshot("connected", targetId))
-      return Promise.resolve(
-        switchResult(snapshot("connected", targetId))
-      )
+      return Promise.resolve(switchResult(snapshot("connected", targetId)))
     }
     const { result, unmount } = renderHook(() =>
       useDesktopRuntimeShell(fixture.client)
@@ -298,15 +296,11 @@ describe("Desktop runtime shell", () => {
         ).toBe(true)
       })
       expect(attempts).toBe(2)
-      expect(result.current.session?.targetId).toBe(
-        "target_bbbbbbbbbbbbbbbb"
-      )
+      expect(result.current.session?.targetId).toBe("target_bbbbbbbbbbbbbbbb")
       await act(async () => {
         finishFirst(switchResult(snapshot("connected")))
       })
-      expect(result.current.session?.targetId).toBe(
-        "target_bbbbbbbbbbbbbbbb"
-      )
+      expect(result.current.session?.targetId).toBe("target_bbbbbbbbbbbbbbbb")
     } finally {
       unmount()
       vi.useRealTimers()
@@ -354,9 +348,7 @@ describe("Desktop runtime shell", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1)
       })
-      expect(result.current.session?.runId).toBe(
-        "run_target_aaaaaaaaaaaaaaaa"
-      )
+      expect(result.current.session?.runId).toBe("run_target_aaaaaaaaaaaaaaaa")
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1500)
       })
@@ -384,7 +376,8 @@ describe("Desktop runtime shell", () => {
   it("releases the discovery mutex after startup attachment hangs", async () => {
     const fixture = clientFixture("disconnected")
     vi.useFakeTimers()
-    fixture.client.activateTarget = () => new Promise<RuntimeSwitchResult>(() => {})
+    fixture.client.activateTarget = () =>
+      new Promise<RuntimeSwitchResult>(() => {})
     const { result, unmount } = renderHook(() =>
       useDesktopRuntimeShell(fixture.client)
     )
@@ -399,9 +392,7 @@ describe("Desktop runtime shell", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2100)
       })
-      expect(result.current.session?.targetId).toBe(
-        "target_aaaaaaaaaaaaaaaa"
-      )
+      expect(result.current.session?.targetId).toBe("target_aaaaaaaaaaaaaaaa")
       const replacement = snapshot("connected")
       replacement.connection.run_id = "run_after_recovery"
       fixture.setCurrent(replacement)
@@ -418,7 +409,8 @@ describe("Desktop runtime shell", () => {
   it("does not release the previous runtime on an uncorrelated native attachment failure", async () => {
     const fixture = clientFixture()
     vi.useFakeTimers()
-    fixture.client.activateTarget = () => new Promise<RuntimeSwitchResult>(() => {})
+    fixture.client.activateTarget = () =>
+      new Promise<RuntimeSwitchResult>(() => {})
     const statusSpy = vi
       .spyOn(nativeRuntime, "readDesktopAttachmentStatus")
       .mockResolvedValue({
