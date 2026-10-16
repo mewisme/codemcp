@@ -76,8 +76,14 @@ Compare these timestamps in UTC with the error returned by OpenAI:
 
 Only use `cm service restart tunnel` when manual recovery is needed. Neither
 the 300-second response nor a failed poll triggers an automatic hard restart.
-The SDK's normal 30-second long-poll wait is used rather than an override to
-2 seconds. Never include runtime keys or other credentials in support reports.
+CodeMCP requests a shorter **2-second wait for the initial poll** via a
+loopback-only, per-generation HTTP adapter, then uses the SDK's normal
+**30-second long-poll wait**. The adapter does not modify the SDK, consume
+commands, change polling retries, or initiate additional tunnel restarts.
+When the control plane accepts an initial short poll, startup readiness no
+longer needs to wait for a full empty 30-second poll. Network failures and
+server-side delays can still make readiness slower. Never include runtime keys
+or other credentials in support reports.
 
 ## ChatGPT cannot see the tunnel
 

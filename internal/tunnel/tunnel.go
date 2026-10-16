@@ -484,18 +484,31 @@ func newOpenAIBackendFactory(log *logger.Logger) backendFactory {
 }
 
 func newOpenAIBackend(cfg Config, transport sdkmcp.Transport, logWriter io.Writer) (backend, error) {
-	return tunnelclient.New(tunnelclient.Config{
+	proxy, err := newInitialPollProxy(cfg.ControlPlaneBaseURL)
+	if err != nil {
+		return nil, err
+	}
+	client, err := tunnelclient.New(tunnelclient.Config{
 		TunnelID:            cfg.ID,
 		APIKey:              cfg.APIKey,
-		ControlPlaneBaseURL: cfg.ControlPlaneBaseURL,
-		OrganizationID:      cfg.OrganizationID,
-		// Use the SDK's normal long-poll duration instead of forcing 2s polls.
+		ControlPlaneBaseURL: proxy.URL(),
+		ControlPlaneExtraHeaders: map[string]string{
+			initialPollProxyToken: proxy.token,
+		},
+		OrganizationID: cfg.OrganizationID,
+		// Keep steady-state long polls at the SDK's 30s default. The
+		// client-owned adapter shortens only the first successful poll.
 		PollTimeout: 0,
 		// SDK emits an empty "poll cycle complete" at Debug on every successful
 		// poll. The application's logger suppresses Debug in normal output.
 		LogLevel:  slog.LevelDebug,
 		LogWriter: &pollLogWriter{next: logWriter},
 	}, transport)
+	if err != nil {
+		proxy.Close()
+		return nil, err
+	}
+	return &initialPollBackend{backend: client, proxy: proxy}, nil
 }
 
 func ValidateConfig(cfg Config) error {
