@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Desktop Header and compact Titlebar now provide an OpenAI Tunnel status control with an explicit manual Reconnect action. A session-fenced lifecycle timeline distinguishes restart request, tunnel-generation replacement, OpenAI polling verification, successful reconnection, rejection, and overdue verification; the UI also displays the most recent successful poll and failure diagnostics. Reconnect uses only the existing `runtime.service.restart` tunnel operation and never restarts the full CodeMCP process or automatically retries on disconnection.
+
 - Independently restartable runtime services now have `cm service list` and `cm service restart <name>` with `--json` support through the authenticated local control endpoint and canonical operation dispatcher. The runtime TUI provides list and targeted restart actions. OpenAI tunnel, Telegram, approval explanations and notification bridges, and individually enabled `upstream:<id>` servers can reconnect without replacing the Go process, MCP listeners, or unrelated sessions. Upstream restarts also refresh only that server's published MCP tool schemas. Core ownership and stores that cannot safely be restarted remain outside this list.
 
 - Claimed managed subagents can provide complete, verbatim final Markdown through optional `agent_complete(result_markdown)`, with **no CodeMCP application-level size limit**. Trusted agent/generation binding, UTF-8 validation, durable publication, idempotency and stale-attempt rejection protect the canonical result; it overrides browser DOM plaintext and remains available to both Desktop Inspect views after native tab release. Existing `summary` stays short metadata, other agents' results retain their previous bounds, and the CLI Markdown-to-plaintext adapter no longer truncates the canonical tool result. Without a valid tool payload, DOM plaintext is the only fallback.
@@ -39,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop Settings includes a hidden seven-tap Build number unlock for Desktop-only Developer options. The Developer options card appears beneath Desktop → General only after unlocking, persists locally across launches, and can be turned off to hide it again without changing Go runtime configuration. Unlocking shows one confirmation toast, with no tap-count hints.
 
 ### Changed
+
+- Desktop Header and Titlebar now reserve the left side for page-specific controls and the right side for global runtime/appearance actions. Page actions (including the OpenAI Tunnel manual reconnect control on OpenAI Workspace) stay together on the left in both layouts; the tunnel control is hidden on unrelated pages. The dedicated page-title card no longer carries the page action toolbar.
 
 - OpenAI tunnel now uses the embedded SDK's default 30-second long polling interval instead of forced 2-second polling. Runtime status, `cm tunnel status --verbose/--json`, and `cm status --verbose` expose SDK-observed last poll attempt/success, structured polling errors, and OpenAI request IDs for diagnosing 300-second `tunnel_client_not_seen` failures. Poll failures still never trigger an automatic tunnel restart.
 

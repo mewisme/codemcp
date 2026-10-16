@@ -1,0 +1,127 @@
+import { fireEvent, render, screen } from "@testing-library/react"
+import { describe, expect, it, vi } from "vitest"
+
+import { TooltipProvider } from "@/components/ui/tooltip"
+
+import { DesktopTunnelReconnectControl } from "./tunnel-reconnect-control"
+import type { TunnelReconnectModel } from "./use-tunnel-reconnect"
+
+function model(
+  overrides: Partial<TunnelReconnectModel> = {}
+): TunnelReconnectModel {
+  return {
+    status: {
+      runtime_running: true,
+      tunnel_enabled: true,
+      tunnel_configured: true,
+      tunnel_running: true,
+      tunnel_ready: false,
+      tunnel_poll_last_success: "2026-10-16T00:00:00Z",
+      tunnel_poll_failures: 2,
+      tunnel_poll_error_code: "tunnel_client_not_seen",
+      tunnel_poll_http_status: 404,
+      tunnel_poll_request_id: "req_test",
+    } as NonNullable<TunnelReconnectModel["status"]>,
+    stage: null,
+    events: [],
+    error: "",
+    available: true,
+    busy: false,
+    reconnect: vi.fn(async () => {}),
+    ...overrides,
+  }
+}
+
+describe("DesktopTunnelReconnectControl", () => {
+  it.each([false, true])(
+    "renders the lifecycle in the %s compact layout",
+    (compact) => {
+      const reconnect = vi.fn(async () => {})
+      const view = model({
+        busy: true,
+        stage: "verifying",
+        reconnect,
+        events: [
+          {
+            stage: "requesting",
+            at: "2026-10-16T00:00:00Z",
+            message: "Requested",
+          },
+          {
+            stage: "restarting",
+            at: "2026-10-16T00:00:01Z",
+            message: "Restarted",
+          },
+          {
+            stage: "verifying",
+            at: "2026-10-16T00:00:02Z",
+            message: "Waiting for poll",
+          },
+        ],
+      })
+      render(
+        <TooltipProvider>
+          <DesktopTunnelReconnectControl
+            model={view}
+            open
+            onOpenChange={() => {}}
+            compact={compact}
+          />
+        </TooltipProvider>
+      )
+      expect(
+        screen.getByLabelText("Tunnel reconnect lifecycle")
+      ).toHaveTextContent("Requesting")
+      expect(
+        screen.getByLabelText("Tunnel reconnect lifecycle")
+      ).toHaveTextContent("Restarting")
+      expect(
+        screen.getByLabelText("Tunnel reconnect lifecycle")
+      ).toHaveTextContent("Verifying connection")
+      expect(
+        screen.getByRole("button", { name: /Reconnecting OpenAI Tunnel/i })
+      ).toBeDisabled()
+      expect(screen.getByText(/last successful poll/i)).toBeInTheDocument()
+      expect(screen.getByText("tunnel_client_not_seen")).toBeInTheDocument()
+      expect(screen.getByText("req_test")).toBeInTheDocument()
+    }
+  )
+
+  it("allows an explicit retry after failure and shows the error", () => {
+    const reconnect = vi.fn(async () => {})
+    render(
+      <TooltipProvider>
+        <DesktopTunnelReconnectControl
+          model={model({
+            stage: "failed",
+            error: "OpenAI unavailable",
+            reconnect,
+          })}
+          open
+          onOpenChange={() => {}}
+        />
+      </TooltipProvider>
+    )
+    expect(screen.getByRole("alert")).toHaveTextContent("OpenAI unavailable")
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reconnect OpenAI Tunnel" })
+    )
+    expect(reconnect).toHaveBeenCalledOnce()
+  })
+
+  it("disables reconnection without a configured tunnel or runtime binding", () => {
+    const view = model({ available: false })
+    render(
+      <TooltipProvider>
+        <DesktopTunnelReconnectControl
+          model={view}
+          open
+          onOpenChange={() => {}}
+        />
+      </TooltipProvider>
+    )
+    expect(
+      screen.getByRole("button", { name: "Reconnect OpenAI Tunnel" })
+    ).toBeDisabled()
+  })
+})

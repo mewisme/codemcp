@@ -21,20 +21,16 @@ export function DesktopPageHeaderActions({
 }: {
   children: ReactNode
 }) {
-  const { pageActions } = useDesktopTitlebarSlots()
+  const { pageActions, headerPageActions } = useDesktopTitlebarSlots()
   const compact = Boolean(pageActions)
-  const slot =
-    pageActions ??
-    (typeof document === "undefined"
-      ? null
-      : document.querySelector("[data-desktop-page-header-actions]"))
+  const slot = pageActions ?? headerPageActions
 
   const content = (
     <div
       data-desktop-page-actions
       data-desktop-page-actions-layout={compact ? "titlebar" : "header"}
       className={cn(
-        "flex min-w-0 items-center justify-end gap-2",
+        "flex min-w-0 items-center justify-start gap-2",
         compact &&
           "gap-1 [&_[data-desktop-action-label]]:hidden! [&_[data-slot=badge]]:hidden [&_[data-slot=button]_svg]:size-3.5!"
       )}

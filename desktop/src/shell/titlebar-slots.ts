@@ -4,6 +4,8 @@ export type DesktopTitlebarSlots = {
   left: HTMLDivElement | null
   pageActions: HTMLDivElement | null
   right: HTMLDivElement | null
+  headerPageActions?: HTMLDivElement | null
+  setHeaderPageActions?: (node: HTMLDivElement | null) => void
 }
 
 export const DesktopTitlebarSlotContext = createContext<DesktopTitlebarSlots>({

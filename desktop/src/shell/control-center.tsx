@@ -61,7 +61,9 @@ import { DesktopShellRoutes } from "./routes"
 import { type SettingsSection, settingsSections } from "./settings-model"
 import { DesktopSettingsPage } from "./settings-page"
 import { useDesktopTitlebarSlots } from "./titlebar-slots"
+import { DesktopTunnelReconnectControl } from "./tunnel-reconnect-control"
 import { useDesktopCommandPalette } from "./use-command-palette"
+import { useDesktopTunnelReconnect } from "./use-tunnel-reconnect"
 
 const sidebarStyle = {
   "--sidebar-width": "15.5rem",
@@ -98,6 +100,7 @@ function DesktopControlCenterShell({
   const { state: layout, update: updateLayout } = useDesktopLayoutState()
   const { commandOpen, setCommandOpen } = useDesktopCommandPalette()
   const [presentationOpen, setPresentationOpen] = useState(false)
+  const [tunnelOpen, setTunnelOpen] = useState(false)
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection>("appearance")
   const { enabled: developerModeEnabled, setEnabled: setDeveloperModeEnabled } =
@@ -134,7 +137,11 @@ function DesktopControlCenterShell({
   const [approvalOpen, setApprovalOpen] = useState(false)
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false)
   const webviewObscured =
-    commandOpen || presentationOpen || approvalOpen || workspaceMenuOpen
+    commandOpen ||
+    presentationOpen ||
+    tunnelOpen ||
+    approvalOpen ||
+    workspaceMenuOpen
   const boundRuntimeClient = useMemo(
     () =>
       runtimeClient instanceof DesktopRuntimeClient
@@ -148,6 +155,7 @@ function DesktopControlCenterShell({
       setupClient,
     [setupClient, session]
   )
+  const tunnel = useDesktopTunnelReconnect(boundRuntimeClient, session)
 
   useEffect(() => {
     if (
@@ -159,6 +167,11 @@ function DesktopControlCenterShell({
   }, [layout.route, location.pathname, updateLayout])
 
   const activePath = activeDesktopNavigationPath(location.pathname)
+  useEffect(() => {
+    if (activePath !== "/openai" && tunnelOpen) {
+      queueMicrotask(() => setTunnelOpen(false))
+    }
+  }, [activePath, tunnelOpen])
   const [parkingReceipt, setParkingReceipt] = useState<{
     path: string
     ready: boolean
@@ -207,6 +220,7 @@ function DesktopControlCenterShell({
   const go = useCallback(
     (path: DesktopRoutePath) => {
       setCommandOpen(false)
+      setTunnelOpen(false)
       navigate(path)
     },
     [navigate, setCommandOpen]
@@ -243,18 +257,31 @@ function DesktopControlCenterShell({
 
           {titlebarMode && titlebarSlots.left
             ? createPortal(
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <SidebarTrigger
-                      data-desktop-sidebar-trigger="titlebar"
-                      aria-label="Toggle Sidebar"
-                      className="size-7!"
+                <div
+                  data-desktop-titlebar-page-controls
+                  className="flex items-center gap-1"
+                >
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <SidebarTrigger
+                        data-desktop-sidebar-trigger="titlebar"
+                        aria-label="Toggle Sidebar"
+                        className="size-7!"
+                      />
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom" sideOffset={6}>
+                      Toggle sidebar
+                    </TooltipContent>
+                  </Tooltip>
+                  {activePath === "/openai" && (
+                    <DesktopTunnelReconnectControl
+                      model={tunnel}
+                      open={tunnelOpen && overlayReady}
+                      onOpenChange={setTunnelOpen}
+                      compact
                     />
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom" sideOffset={6}>
-                    Toggle sidebar
-                  </TooltipContent>
-                </Tooltip>,
+                  )}
+                </div>,
                 titlebarSlots.left
               )
             : null}
@@ -288,6 +315,10 @@ function DesktopControlCenterShell({
                 phase={runtime.phase}
                 onRefresh={() => void runtime.refresh()}
                 onOpenRuntime={() => go("/runtime")}
+                tunnel={tunnel}
+                tunnelOpen={tunnelOpen && overlayReady}
+                onTunnelOpenChange={setTunnelOpen}
+                showTunnel={activePath === "/openai"}
                 presentationOpen={presentationOpen && overlayReady}
                 onPresentationOpenChange={setPresentationOpen}
                 onOpenAppearance={() => {

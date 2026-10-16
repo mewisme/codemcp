@@ -14,6 +14,13 @@ type StatusOverview struct {
 	TunnelConfigured             bool   `json:"tunnel_configured"`
 	TunnelRunning                bool   `json:"tunnel_running"`
 	TunnelReady                  bool   `json:"tunnel_ready"`
+	TunnelRestarting             bool   `json:"tunnel_restarting"`
+	TunnelLastError              string `json:"tunnel_last_error,omitempty"`
+	TunnelPollFailures           uint64 `json:"tunnel_poll_failures,omitempty"`
+	TunnelPollErrorCode          string `json:"tunnel_poll_error_code,omitempty"`
+	TunnelPollHTTPStatus         int    `json:"tunnel_poll_http_status,omitempty"`
+	TunnelPollRequestID          string `json:"tunnel_poll_request_id,omitempty"`
+	TunnelPollLastSuccess        string `json:"tunnel_poll_last_success,omitempty"`
 	TelegramEnabled              bool   `json:"telegram_enabled"`
 	TelegramConfigured           bool   `json:"telegram_configured"`
 	TelegramRunning              bool   `json:"telegram_running"`

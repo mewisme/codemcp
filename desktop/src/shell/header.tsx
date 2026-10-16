@@ -15,6 +15,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -26,15 +27,23 @@ import {
 import { cn } from "@/lib/utils"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
+import { DesktopDevRestartIndicator } from "../operator/dev-restart-lifecycle"
 import { DesktopPresentationControls } from "../presentation/controls"
 import { useDesktopPresentation } from "../presentation/state"
 import { phaseLabel } from "./navigation-model"
 import { DesktopRuntimeStatusBadge } from "./runtime-status-badge"
+import { useDesktopTitlebarSlots } from "./titlebar-slots"
+import { DesktopTunnelReconnectControl } from "./tunnel-reconnect-control"
+import type { TunnelReconnectModel } from "./use-tunnel-reconnect"
 
 export function DesktopHeader({
   phase,
   onRefresh,
   onOpenRuntime,
+  tunnel,
+  tunnelOpen,
+  onTunnelOpenChange,
+  showTunnel,
   presentationOpen,
   onPresentationOpenChange,
   onOpenAppearance,
@@ -42,11 +51,16 @@ export function DesktopHeader({
   phase: DesktopShellPhase
   onRefresh: () => void
   onOpenRuntime: () => void
+  tunnel: TunnelReconnectModel
+  tunnelOpen: boolean
+  onTunnelOpenChange: (open: boolean) => void
+  showTunnel: boolean
   presentationOpen: boolean
   onPresentationOpenChange: (open: boolean) => void
   onOpenAppearance: () => void
 }) {
   const { preferences } = useDesktopPresentation()
+  const { setHeaderPageActions } = useDesktopTitlebarSlots()
   return (
     <header
       data-desktop-canvas-header
@@ -65,6 +79,28 @@ export function DesktopHeader({
         <TooltipContent side="bottom">Toggle sidebar</TooltipContent>
       </Tooltip>
       <Separator orientation="vertical" className="h-5! self-center!" />
+      <ScrollArea
+        className="h-10 min-w-0 flex-1"
+        scrollbarOrientation="horizontal"
+      >
+        <div
+          data-desktop-header-page-controls
+          className="flex h-10 w-max items-center gap-2"
+        >
+          {showTunnel && (
+            <DesktopTunnelReconnectControl
+              model={tunnel}
+              open={tunnelOpen}
+              onOpenChange={onTunnelOpenChange}
+            />
+          )}
+          <div
+            ref={setHeaderPageActions}
+            data-desktop-header-page-actions
+            className="flex items-center"
+          />
+        </div>
+      </ScrollArea>
       <DesktopHeaderActions
         className="ml-auto"
         phase={phase}
@@ -107,6 +143,7 @@ export function DesktopHeaderActions({
         className
       )}
     >
+      <DesktopDevRestartIndicator onOpenRuntime={onOpenRuntime} />
       <Tooltip>
         <TooltipTrigger asChild>
           <DesktopRuntimeStatusBadge

@@ -23,6 +23,13 @@ export type StatusOverview = {
   tunnel_configured: boolean
   tunnel_running: boolean
   tunnel_ready: boolean
+  tunnel_restarting?: boolean
+  tunnel_last_error?: string
+  tunnel_poll_failures?: number
+  tunnel_poll_error_code?: string
+  tunnel_poll_http_status?: number
+  tunnel_poll_request_id?: string
+  tunnel_poll_last_success?: string
   telegram_enabled: boolean
   telegram_configured: boolean
   telegram_running: boolean

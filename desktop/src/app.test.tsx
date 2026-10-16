@@ -432,8 +432,34 @@ describe("DesktopApp setup gate", () => {
     expect(
       await screen.findByText("Native ChatGPT surface unavailable")
     ).toBeInTheDocument()
+    expect(
+      document.querySelector("[data-desktop-header-page-controls]")
+    ).toContainElement(screen.getByRole("button", { name: /OpenAI Tunnel:/ }))
+    expect(
+      document
+        .querySelector("[data-desktop-header-page-controls]")
+        ?.closest("[data-slot='scroll-area']")
+    ).toBeInTheDocument()
+    expect(
+      document.querySelector("[data-desktop-header-page-actions]")
+    ).toContainElement(
+      screen.getByRole("button", { name: "Select Prompt workspace" })
+    )
+    expect(
+      document.querySelector("[data-desktop-header-actions-layout]")
+    ).not.toContainElement(
+      screen.getByRole("button", { name: /OpenAI Tunnel:/ })
+    )
+    expect(
+      document.querySelector("[data-desktop-header-actions-layout]")
+    ).toContainElement(
+      screen.getByRole("button", { name: "Refresh runtime targets" })
+    )
 
     await user.click(screen.getByRole("button", { name: "Agents" }))
+    expect(
+      screen.queryByRole("button", { name: /OpenAI Tunnel:/ })
+    ).not.toBeInTheDocument()
     expect(document.querySelector("[data-desktop-page-title]")).toHaveAttribute(
       "aria-label",
       "Agents page title"
@@ -443,7 +469,7 @@ describe("DesktopApp setup gate", () => {
     ).toBeInTheDocument()
     expect(
       document.querySelector(
-        "[data-desktop-page-title] [data-desktop-page-actions]"
+        "[data-desktop-header-page-actions] [data-desktop-page-actions]"
       )
     ).toContainElement(screen.getByRole("button", { name: "Refresh agents" }))
     expect(
@@ -799,6 +825,19 @@ describe("DesktopApp setup gate", () => {
     const promptWorkspace = await within(titlebar).findByRole("button", {
       name: "Select Prompt workspace",
     })
+    const tunnel = within(titlebar).getByRole("button", {
+      name: /OpenAI Tunnel:/,
+    })
+    expect(tunnel.closest("[data-titlebar-left-group]")).toBeInTheDocument()
+    expect(tunnel.closest("[data-titlebar-right-group]")).toBeNull()
+    expect(
+      promptWorkspace.closest("[data-titlebar-left-group]")
+    ).toBeInTheDocument()
+    expect(
+      within(titlebar)
+        .getByRole("button", { name: "Refresh runtime targets" })
+        .closest("[data-titlebar-right-group]")
+    ).toBeInTheDocument()
     expect(promptWorkspace).toHaveAttribute("data-size", "icon-sm")
     expect(promptWorkspace).toHaveAttribute("data-variant", "ghost")
     expect(

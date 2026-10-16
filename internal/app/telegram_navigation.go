@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"time"
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/telegram"
+	"go.mewis.me/codemcp/internal/tunnel"
 )
 
 func (a *App) telegramStatusOverview(ctx context.Context) (application.StatusOverview, error) {
@@ -15,6 +17,11 @@ func (a *App) telegramStatusOverview(ctx context.Context) (application.StatusOve
 	cfg := a.Config.Snapshot()
 	health := a.Telegram.Health()
 	tunnelSnapshot := a.Tunnel.Snapshot()
+	tunnelStatus := tunnel.PublicStatus(tunnelSnapshot.Status)
+	lastSuccessfulPoll := ""
+	if !tunnelStatus.PollLastSuccess.IsZero() {
+		lastSuccessfulPoll = tunnelStatus.PollLastSuccess.UTC().Format(time.RFC3339Nano)
+	}
 	semanticHealth := a.Tools.Semantic.Health()
 	typeSafeService := application.NewTypeSafeService()
 	typeSafeService.LoadConfig = func() (config.Config, error) { return cfg, nil }
@@ -24,8 +31,15 @@ func (a *App) telegramStatusOverview(ctx context.Context) (application.StatusOve
 		MCPHTTPEnabled:               cfg.HTTP.MCP.Enabled,
 		TunnelEnabled:                cfg.Tunnel.Enabled,
 		TunnelConfigured:             tunnelSnapshot.Configured,
-		TunnelRunning:                tunnelSnapshot.Status.Running,
-		TunnelReady:                  tunnelSnapshot.Status.Ready,
+		TunnelRunning:                tunnelStatus.Running,
+		TunnelReady:                  tunnelStatus.Ready,
+		TunnelRestarting:             tunnelStatus.Restarting,
+		TunnelLastError:              tunnelStatus.LastError,
+		TunnelPollFailures:           tunnelStatus.PollFailures,
+		TunnelPollErrorCode:          tunnelStatus.PollErrorCode,
+		TunnelPollHTTPStatus:         tunnelStatus.PollHTTPStatus,
+		TunnelPollRequestID:          tunnelStatus.PollRequestID,
+		TunnelPollLastSuccess:        lastSuccessfulPoll,
 		TelegramEnabled:              cfg.Telegram.Enabled,
 		TelegramConfigured:           health.TokenConfigured && health.AuthorizationConfigured,
 		TelegramRunning:              health.Running,

@@ -356,14 +356,9 @@ function ArtContent({
           CODEMCP <span className="text-foreground/60">/</span>{" "}
           {sectionLabel ?? effect.toUpperCase().replace("-", " ")}
         </span>
-        {sectionLabel === "DESKTOP" ? (
-          <div
-            data-desktop-page-header-actions
-            className="flex shrink-0 items-center justify-end gap-2"
-          />
-        ) : (
+        {sectionLabel !== "DESKTOP" ? (
           <ArrowUpRight className="size-4 text-muted-foreground" />
-        )}
+        ) : null}
       </div>
       <div
         className={cn(
