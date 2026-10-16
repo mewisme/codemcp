@@ -54,6 +54,10 @@ type Hub struct {
 	maxChanges     int
 	maxTargets     int
 	wake           chan struct{}
+	// Single-target long polls listen only for that owner's changes; the
+	// shared wake remains for full/list/workspace queries. Channels are lazily
+	// allocated and bounded by the number of currently registered targets.
+	targetWakes    map[TargetID]chan struct{}
 	closed         bool
 	reader         SnapshotReader
 	reconcileEvery time.Duration
@@ -90,7 +94,8 @@ func NewHub(runID string, options HubOptions) (*Hub, error) {
 	}
 	ownerCtx, ownerCancel := context.WithCancel(context.Background())
 	h := &Hub{runID: runID, items: make(map[TargetID]BoundTarget), wake: make(chan struct{}),
-		maxChanges: options.HistoryLimit, maxTargets: options.TargetLimit,
+		targetWakes: make(map[TargetID]chan struct{}),
+		maxChanges:  options.HistoryLimit, maxTargets: options.TargetLimit,
 		reader: options.Read, reconcileEvery: options.ReconcileInterval,
 		readerTimeout: options.ReaderTimeout, ctx: ownerCtx, cancel: ownerCancel}
 	if _, err := rand.Read(h.key[:]); err != nil {
@@ -254,6 +259,16 @@ func (h *Hub) apply(snapshot []BoundTarget, expected *uint64) (uint64, bool, err
 		}
 	}
 	h.items = next
+	for _, id := range ids {
+		if previous, subscribed := h.targetWakes[id]; subscribed {
+			close(previous)
+			if _, exists := next[id]; exists {
+				h.targetWakes[id] = make(chan struct{})
+			} else {
+				delete(h.targetWakes, id)
+			}
+		}
+	}
 	close(h.wake)
 	h.wake = make(chan struct{})
 	return h.revision, true, nil
@@ -333,6 +348,10 @@ func (h *Hub) Close() {
 	if !h.closed {
 		h.closed = true
 		close(h.wake)
+		for id, wake := range h.targetWakes {
+			close(wake)
+			delete(h.targetWakes, id)
+		}
 		h.cancel()
 	}
 	h.mu.Unlock()

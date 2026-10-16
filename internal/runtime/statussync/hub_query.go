@@ -50,6 +50,17 @@ func (h *Hub) Query(ctx context.Context, query HubQuery) (Response, error) {
 		}
 		response, err := h.readLocked(query)
 		wake := h.wake
+		if err == nil && query.Since != "" && query.Wait > 0 && !response.Changed && !response.ResyncRequired && len(query.Targets) == 1 {
+			id := query.Targets[0]
+			if _, exists := h.items[id]; exists {
+				if targetWake, ok := h.targetWakes[id]; ok {
+					wake = targetWake
+				} else {
+					wake = make(chan struct{})
+					h.targetWakes[id] = wake
+				}
+			}
+		}
 		untilReconcile := time.Until(h.lastReconcile.Add(h.reconcileEvery))
 		h.mu.Unlock()
 		if err != nil {
@@ -210,9 +221,31 @@ func (h *Hub) readLocked(query HubQuery) (Response, error) {
 	}
 	if full {
 		response.Mode, response.Changed = ModeFull, true
+		if len(query.Targets) > 0 {
+			// Selective full reads must not deep-clone all 8k+ cached
+			// targets under the hub mutex. Every explicit selector is
+			// resolved through the same indistinguishable not-found gate.
+			selected := make([]Target, 0, len(query.Targets))
+			for _, id := range query.Targets {
+				bound, exists := h.items[id]
+				if !exists || (query.WorkspaceID != "" && bound.WorkspaceID != query.WorkspaceID) || !query.Scope.allowed(bound) {
+					return Response{}, ErrNotFound
+				}
+				if err := bound.Target.Validate(); err != nil {
+					return Response{}, errors.New("invalid canonical target projection")
+				}
+				selected = append(selected, cloneTarget(bound.Target))
+			}
+			sort.Slice(selected, func(i, j int) bool { return selected[i].ID < selected[j].ID })
+			response.Targets = selected
+			return response, nil
+		}
 		candidates := make([]BoundTarget, 0, len(h.items))
 		for _, item := range h.items {
-			candidates = append(candidates, cloneBound(item))
+			// The selection below does not mutate these values and clones
+			// only visible targets. No intermediate deep-copy of every
+			// private target or its maps is necessary while holding mu.
+			candidates = append(candidates, item)
 		}
 		selected, err := selectCached(query.Scope, h.runID, query.WorkspaceID, query.Targets, candidates)
 		if err != nil {
@@ -229,6 +262,10 @@ func (h *Hub) readLocked(query HubQuery) (Response, error) {
 	// Aggregate by target ID: only the FINAL committed state and the first
 	// previous scope binding are exposed, never intermediate private updates.
 	entries := make(map[TargetID]change)
+	wanted := make(map[TargetID]bool, len(query.Targets))
+	for _, id := range query.Targets {
+		wanted[id] = true
+	}
 	for _, item := range h.changes {
 		if item.revision <= since {
 			continue
@@ -239,6 +276,9 @@ func (h *Hub) readLocked(query HubQuery) (Response, error) {
 		} else {
 			id = item.before.Target.ID
 		}
+		if len(wanted) > 0 && !wanted[id] {
+			continue
+		}
 		if first, exists := entries[id]; exists {
 			item.before = first.before
 		}
@@ -246,18 +286,6 @@ func (h *Hub) readLocked(query HubQuery) (Response, error) {
 	}
 	matched := make(map[TargetID]bool)
 	for id, item := range entries {
-		if len(query.Targets) > 0 {
-			found := false
-			for _, asked := range query.Targets {
-				if asked == id {
-					found = true
-					break
-				}
-			}
-			if !found {
-				continue
-			}
-		}
 		visible := func(value *BoundTarget) bool {
 			return value != nil && (query.WorkspaceID == "" || value.WorkspaceID == query.WorkspaceID) && query.Scope.allowed(*value)
 		}

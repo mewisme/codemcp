@@ -2,7 +2,6 @@ package controlserver
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -27,7 +26,6 @@ type syncStatusRequest struct {
 	statussync.HubQuery
 	pageAfter  statussync.TargetID
 	pageCursor string
-	pageSet    bool
 }
 
 // The bearer check is the existing local runtime-control authority. A scope
@@ -63,29 +61,23 @@ func registerSyncStatusRoute(mux *http.ServeMux, token, runID string, hub *statu
 			writeSyncStatusError(w, http.StatusNotFound, "target_unavailable")
 			return
 		}
-		result, err := hub.Query(r.Context(), query)
+		var result statussync.Response
+		if query.Since == "" && len(query.Targets) == 0 {
+			result, err = hub.QueryFullPage(r.Context(), query, parsed.pageAfter, parsed.pageCursor, maxSyncStatusTargets)
+		} else {
+			result, err = hub.Query(r.Context(), query)
+		}
 		if err != nil {
+			if errors.Is(err, statussync.ErrPageSnapshotChanged) {
+				writeSyncStatusError(w, http.StatusConflict, "page_snapshot_changed")
+				return
+			}
 			if errors.Is(err, statussync.ErrNotFound) {
 				writeSyncStatusError(w, http.StatusNotFound, "target_unavailable")
 				return
 			}
 			writeSyncStatusError(w, http.StatusServiceUnavailable, "status_unavailable")
 			return
-		}
-		// Full-page cursor is signed and bound to run, operator grant,
-		// workspace, selector set and immutable hub revision.
-		if parsed.pageSet && (len(result.Cursor) != len(parsed.pageCursor) || subtle.ConstantTimeCompare([]byte(result.Cursor), []byte(parsed.pageCursor)) != 1) {
-			writeSyncStatusError(w, http.StatusConflict, "page_snapshot_changed")
-			return
-		}
-		if parsed.pageSet {
-			filtered := result.Targets[:0]
-			for _, target := range result.Targets {
-				if target.ID > parsed.pageAfter {
-					filtered = append(filtered, target)
-				}
-			}
-			result.Targets = filtered
 		}
 		if result.Mode == statussync.ModeFull && len(result.Targets) > maxSyncStatusTargets {
 			result.Targets = result.Targets[:maxSyncStatusTargets]
@@ -181,7 +173,6 @@ func parseSyncStatusQuery(r *http.Request) (syncStatusRequest, error) {
 		if req.pageCursor == "" || len(req.pageCursor) > 512 {
 			return req, errors.New("invalid pagination cursor")
 		}
-		req.pageSet = true
 	}
 	return req, nil
 }
