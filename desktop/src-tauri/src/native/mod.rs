@@ -312,6 +312,14 @@ pub async fn desktop_surface_set_visible(
         .await
         .map_err(|_| "native WebView visibility confirmation timed out".to_owned())?
         .map_err(|_| "native WebView visibility confirmation was cancelled".to_owned())?;
+    // A completed UI-thread move does not prove every unselected WebView2
+    // child is offscreen. Check both after show and hide: a stale controller
+    // can otherwise cover the newly selected agent until the next route change.
+    // On failed parking, the adapter hides only the affected controller.
+    state
+        .surface_host()
+        .ensure_local_route_parked()
+        .map_err(|error| error.message)?;
     Ok(())
 }
 
@@ -353,9 +361,13 @@ pub async fn desktop_surface_set_route_active(
             .surface_host()
             .ensure_local_route_parked()
             .map_err(|error| error.message)?;
-        // An offscreen child can still own Win32 keyboard focus. Return it to
-        // the trusted shell before exposing the modal's decision controls.
-        webview.set_focus().map_err(|error| error.to_string())?;
+        // An offscreen child can still own Win32 keyboard focus. Best-effort
+        // restore to the shell; the dialog's focus trap takes over on mount.
+        // Focus failure (e.g. inactive window) does not mean parking failed,
+        // and must not block presentation of an already-safe overlay.
+        if let Err(error) = webview.set_focus() {
+            eprintln!("CodeMCP native overlay shell focus unavailable: {error}");
+        }
     }
     Ok(())
 }

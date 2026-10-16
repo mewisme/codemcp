@@ -24,8 +24,8 @@ use validation::*;
 
 #[cfg(test)]
 use bounds::{
-    native_bounds_differ, parked_surface_bounds, surface_rect, BACKGROUND_SURFACE_HEIGHT,
-    BACKGROUND_SURFACE_WIDTH,
+    native_bounds_differ, native_bounds_intersect_client, parked_surface_bounds, surface_rect,
+    BACKGROUND_SURFACE_HEIGHT, BACKGROUND_SURFACE_WIDTH,
 };
 pub use bounds::{SurfaceBounds, SurfaceGeometrySnapshot};
 // Keep the diagnostic viewport type reachable through its existing module path.

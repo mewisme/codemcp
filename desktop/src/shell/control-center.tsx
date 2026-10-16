@@ -192,26 +192,39 @@ function DesktopControlCenterShell({
     // authority even when a former presenter has a pending show/reconcile.
     // Only show React portals after Tauri confirms the Win32 placement.
     let cancelled = false
+    let retryTimer: number | undefined
     // Clear the previous receipt before the next paint without a synchronous
     // state update in the layout effect. A rapid close/reopen must re-park.
     queueMicrotask(() => {
       if (!cancelled) setParkingReceipt(null)
     })
-    void setDesktopSurfaceRouteActive(
-      activePath === "/openai" && !webviewObscured
-    )
-      .then(() => {
-        if (!cancelled && activePath === "/openai" && webviewObscured)
-          setParkingReceipt({ path: activePath, ready: true })
-      })
-      .catch(() => {
-        if (!cancelled && activePath === "/openai" && webviewObscured)
-          toast.error(
-            "Unable to move ChatGPT behind the Desktop dialog. Try again or open Approvals."
-          )
-      })
+    const syncRoute = (attempt: number) => {
+      if (cancelled) return
+      void setDesktopSurfaceRouteActive(
+        activePath === "/openai" && !webviewObscured
+      )
+        .then(() => {
+          if (!cancelled && activePath === "/openai" && webviewObscured)
+            setParkingReceipt({ path: activePath, ready: true })
+        })
+        .catch((error: unknown) => {
+          if (cancelled) return
+          // Runtime cleanup and WebView2 placement can overlap a popover
+          // opening. Retry transient failures, but never show an unparked
+          // native child beneath a trusted Desktop overlay.
+          if (attempt < 2) {
+            retryTimer = window.setTimeout(() => syncRoute(attempt + 1), 150)
+          } else if (activePath === "/openai" && webviewObscured) {
+            toast.error("Unable to move ChatGPT behind the Desktop dialog.", {
+              description: String(error),
+            })
+          }
+        })
+    }
+    syncRoute(0)
     return () => {
       cancelled = true
+      window.clearTimeout(retryTimer)
     }
   }, [activePath, webviewObscured])
   const current = useMemo(

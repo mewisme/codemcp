@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop OpenAI Workspace now prevents stale native ChatGPT WebViews from overlapping the primary session or selected managed agent when switching tabs or reconnecting. Opening a Desktop popover or dialog parks the browsers outside the visible window without closing their sessions, tolerates harmless differences in offscreen placement and transient failures, and restores the selected surfaces when the overlay closes. Unsafe native overlap still blocks the overlay rather than hiding its decision controls.
+
 - Desktop approval and ChatGPT Web status polling now serialize requests within each runtime binding and reject late results after a newer binding or login action. A pending approval that temporarily disappears and returns opens its review dialog again without repeatedly stealing focus, while expired requests, oldest-first tabs, and explicit Approve/Deny-only dismissal remain intact. Failed approval deep-link inspection retries without accepting stale runtime results.
 
 - Desktop OpenAI native managed-agent synchronization now requests authoritative snapshots after runtime reconnect instead of resuming only incremental stream cursors. Missing/truncated snapshots trigger bounded resubscriptions, and the native agent stream excludes unbounded result Markdown. Stalled synchronization changes from a permanent info toast to a diagnostic error with a runtime-bound Retry action, including the specific stream failure category when recovery is exhausted.

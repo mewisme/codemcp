@@ -14,6 +14,7 @@ use super::*;
 #[derive(Debug, Default)]
 pub(super) struct SurfacePresentation {
     pub(super) bounds: Option<SurfaceBounds>,
+    pub(super) primary: bool,
     pub(super) requested: bool,
     pub(super) presented: bool,
 }
@@ -49,12 +50,32 @@ pub(super) struct PresentationState {
 impl PresentationState {
     // Record desired visibility independently from the current shell route.
     // A surface requested while hidden remains parked until route restoration.
-    pub(super) fn set_requested(&mut self, label: &str, visible: bool) -> Option<bool> {
+    pub(super) fn set_requested(
+        &mut self,
+        label: &str,
+        visible: bool,
+    ) -> Option<Vec<(String, bool)>> {
+        let primary = self.surfaces.get(label)?.primary;
+        let mut changes = Vec::new();
+        // Native children sit above React. Keep at most one surface of each
+        // role onscreen even if a previous React cleanup never reached us.
+        if visible {
+            for (other_label, other) in self.surfaces.iter_mut() {
+                if other_label != label
+                    && other.primary == primary
+                    && (other.requested || other.presented)
+                {
+                    other.transition(false);
+                    changes.push((other_label.clone(), false));
+                }
+            }
+        }
         let presented = visible && self.route_active;
         let surface = self.surfaces.get_mut(label)?;
         surface.transition(presented);
         surface.requested = visible;
-        Some(presented)
+        changes.push((label.to_owned(), presented));
+        Some(changes)
     }
 
     pub(super) fn set_route_active(&mut self, active: bool) -> Vec<(String, bool)> {
@@ -163,7 +184,10 @@ mod tests {
             state.surfaces.get_mut(id).unwrap().update_bounds(bounds),
             None
         );
-        assert_eq!(state.set_requested(id, true), Some(false));
+        assert_eq!(
+            state.set_requested(id, true),
+            Some(vec![(id.into(), false)])
+        );
         assert_eq!(state.placement(id), Some((parked_surface_bounds(), false)));
 
         assert_eq!(state.set_route_active(true), vec![(id.to_owned(), true)]);
@@ -173,10 +197,13 @@ mod tests {
         // A stale native UI-thread callback still sees the latest parked state.
         assert_eq!(state.placement(id), Some((parked_surface_bounds(), false)));
 
-        assert_eq!(state.set_requested(id, false), Some(false));
+        assert_eq!(
+            state.set_requested(id, false),
+            Some(vec![(id.into(), false)])
+        );
         assert_eq!(state.set_route_active(true), vec![(id.to_owned(), false)]);
         assert_eq!(state.placement(id), Some((parked_surface_bounds(), false)));
-        assert_eq!(state.set_requested(id, true), Some(true));
+        assert_eq!(state.set_requested(id, true), Some(vec![(id.into(), true)]));
         assert_eq!(state.placement(id), Some((bounds, true)));
     }
 
@@ -186,5 +213,74 @@ mod tests {
         state.set_route_active(true);
         assert_eq!(state.set_requested("unknown", true), None);
         assert_eq!(state.placement("unknown"), None);
+    }
+
+    #[test]
+    fn showing_another_agent_parks_previous_without_parking_primary() {
+        let mut state = PresentationState::default();
+        for (id, primary) in [("primary", true), ("agent-a", false), ("agent-b", false)] {
+            state.surfaces.insert(
+                id.into(),
+                SurfacePresentation {
+                    primary,
+                    ..Default::default()
+                },
+            );
+        }
+        state.set_route_active(true);
+        assert_eq!(
+            state.set_requested("primary", true),
+            Some(vec![("primary".into(), true)])
+        );
+        assert_eq!(
+            state.set_requested("agent-a", true),
+            Some(vec![("agent-a".into(), true)])
+        );
+        assert_eq!(
+            state.set_requested("agent-b", true),
+            Some(vec![("agent-a".into(), false), ("agent-b".into(), true)])
+        );
+        assert_eq!(
+            state.placement("agent-a"),
+            Some((parked_surface_bounds(), false))
+        );
+        assert_eq!(state.surfaces["agent-a"].requested, false);
+        assert!(state.placement("agent-b").unwrap().1);
+        assert!(state.placement("primary").unwrap().1);
+        state.set_route_active(false);
+        assert_eq!(
+            state.placement("agent-a"),
+            Some((parked_surface_bounds(), false))
+        );
+        state.set_route_active(true);
+        assert_eq!(
+            state.placement("agent-a"),
+            Some((parked_surface_bounds(), false))
+        );
+        assert!(state.placement("agent-b").unwrap().1);
+    }
+
+    #[test]
+    fn showing_another_primary_parks_old_primary_after_reconnect() {
+        let mut state = PresentationState::default();
+        for id in ["old", "new"] {
+            state.surfaces.insert(
+                id.into(),
+                SurfacePresentation {
+                    primary: true,
+                    ..Default::default()
+                },
+            );
+        }
+        state.set_route_active(true);
+        state.set_requested("old", true);
+        assert_eq!(
+            state.set_requested("new", true),
+            Some(vec![("old".into(), false), ("new".into(), true)])
+        );
+        assert_eq!(
+            state.placement("old"),
+            Some((parked_surface_bounds(), false))
+        );
     }
 }

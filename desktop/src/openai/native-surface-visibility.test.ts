@@ -68,6 +68,38 @@ describe("native WebView visibility ordering", () => {
     await pendingPrimary
   })
 
+  it("parks the previous managed agent before showing the selected managed agent", async () => {
+    const calls: string[] = []
+    let releaseOld!: () => void
+    vi.mocked(setDesktopSurfaceVisible).mockImplementation(async (id, visible) => {
+      calls.push(`${id}:${visible}`)
+      if (id === "old-agent" && !visible) {
+        await new Promise<void>((resolve) => {
+          releaseOld = resolve
+        })
+      }
+    })
+
+    const oldCleanup = setNativeSurfaceVisibilityInOrder("old-agent", false, "child")
+    await vi.waitFor(() => expect(calls).toEqual(["old-agent:false"]))
+    const nextShow = setNativeSurfaceVisibilityInOrder("selected-agent", true, "child")
+    expect(calls).toEqual(["old-agent:false"])
+    releaseOld()
+    await Promise.all([oldCleanup, nextShow])
+    expect(calls).toEqual(["old-agent:false", "selected-agent:true"])
+  })
+
+  it("can show the selected agent after an earlier managed-agent park fails", async () => {
+    vi.mocked(setDesktopSurfaceVisible)
+      .mockRejectedValueOnce(new Error("native controller lost"))
+      .mockResolvedValue(undefined)
+    const oldCleanup = setNativeSurfaceVisibilityInOrder("old-agent-failed", false, "child")
+    const nextShow = setNativeSurfaceVisibilityInOrder("selected-agent-after-failure", true, "child")
+    await expect(oldCleanup).rejects.toThrow("native controller lost")
+    await expect(nextShow).resolves.toBeUndefined()
+    expect(setDesktopSurfaceVisible).toHaveBeenLastCalledWith("selected-agent-after-failure", true)
+  })
+
   it("preserves the final visibility intent across multiple queued transitions", async () => {
     const id = "surface_rapid_resize"
     const calls: boolean[] = []

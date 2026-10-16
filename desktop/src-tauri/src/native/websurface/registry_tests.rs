@@ -41,6 +41,73 @@ fn native_geometry_mismatch_uses_device_pixels_and_allows_rounding() {
 }
 
 #[test]
+fn overlay_parking_checks_actual_client_overlap_not_exact_offscreen_coordinates() {
+    let viewport = tauri::PhysicalSize::new(1800, 1000);
+    let parked = parked_surface_bounds();
+    assert!(!native_bounds_intersect_client(
+        surface_rect(parked),
+        viewport,
+        1.0
+    ));
+    assert!(!native_bounds_intersect_client(
+        surface_rect(parked),
+        viewport,
+        1.5
+    ));
+
+    // A WebView2 controller may report a slightly different parked position.
+    // It must stay live if it cannot cover a popover or dialog.
+    let shifted = SurfaceBounds {
+        x: -1040.0,
+        y: -808.0,
+        ..parked
+    };
+    assert!(native_bounds_differ(parked, surface_rect(shifted), 1.5));
+    assert!(!native_bounds_intersect_client(
+        surface_rect(shifted),
+        viewport,
+        1.5
+    ));
+
+    let escaped = SurfaceBounds {
+        x: -950.0,
+        y: 64.0,
+        ..parked
+    };
+    assert!(native_bounds_intersect_client(
+        surface_rect(escaped),
+        viewport,
+        1.0
+    ));
+    assert!(native_bounds_intersect_client(
+        surface_rect(escaped),
+        viewport,
+        1.5
+    ));
+    let right = SurfaceBounds {
+        x: 1799.0,
+        y: 100.0,
+        width: 50.0,
+        height: 50.0,
+    };
+    assert!(native_bounds_intersect_client(
+        surface_rect(right),
+        viewport,
+        1.0
+    ));
+    assert!(!native_bounds_intersect_client(
+        surface_rect(SurfaceBounds { x: 1800.0, ..right }),
+        viewport,
+        1.0
+    ));
+    assert!(native_bounds_intersect_client(
+        surface_rect(right),
+        viewport,
+        0.0
+    ));
+}
+
+#[test]
 fn reapplying_native_bounds_never_changes_parked_presentation_state() {
     let mut state = SurfacePresentation::default();
     let full = SurfaceBounds {

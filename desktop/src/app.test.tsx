@@ -618,6 +618,114 @@ describe("DesktopApp setup gate", () => {
     }
   })
 
+  it("retries a transient native parking failure before showing a Desktop overlay", async () => {
+    let routeActivated = false
+    let attempts = 0
+    const routeGate = vi
+      .spyOn(desktopNative, "setDesktopSurfaceRouteActive")
+      .mockImplementation(async (active) => {
+        if (active) routeActivated = true
+        if (!active && routeActivated && ++attempts === 1)
+          throw new Error("Desktop profile cleanup is busy")
+      })
+    const errorToast = vi.spyOn(toast, "error")
+    try {
+      const user = userEvent.setup()
+      renderDesktop(setupClient(true))
+      await screen.findByLabelText("CodeMCP Desktop navigation")
+      await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
+      await screen.findByText("Native ChatGPT surface unavailable")
+      await user.click(screen.getByRole("button", { name: /Jump to/i }))
+
+      expect(
+        screen.queryByPlaceholderText("Search commands, pages, and settings...")
+      ).toBeNull()
+      expect(
+        await screen.findByPlaceholderText(
+          "Search commands, pages, and settings..."
+        )
+      ).toBeInTheDocument()
+      expect(attempts).toBe(2)
+      expect(errorToast).not.toHaveBeenCalledWith(
+        "Unable to move ChatGPT behind the Desktop dialog.",
+        expect.anything()
+      )
+    } finally {
+      routeGate.mockRestore()
+      errorToast.mockRestore()
+    }
+  })
+
+  it("keeps the Desktop overlay gated after repeated native parking failures", async () => {
+    let routeActivated = false
+    let failedAttempts = 0
+    const routeGate = vi
+      .spyOn(desktopNative, "setDesktopSurfaceRouteActive")
+      .mockImplementation(async (active) => {
+        if (active) routeActivated = true
+        if (!active && routeActivated) {
+          failedAttempts++
+          throw new Error("native controller is still onscreen")
+        }
+      })
+    const errorToast = vi.spyOn(toast, "error")
+    try {
+      const user = userEvent.setup()
+      renderDesktop(setupClient(true))
+      await screen.findByLabelText("CodeMCP Desktop navigation")
+      await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
+      await screen.findByText("Native ChatGPT surface unavailable")
+      await user.click(screen.getByRole("button", { name: /Jump to/i }))
+      await waitFor(() => expect(failedAttempts).toBe(3))
+      expect(
+        screen.queryByPlaceholderText("Search commands, pages, and settings...")
+      ).toBeNull()
+      expect(errorToast).toHaveBeenCalledWith(
+        "Unable to move ChatGPT behind the Desktop dialog.",
+        { description: "Error: native controller is still onscreen" }
+      )
+    } finally {
+      routeGate.mockRestore()
+      errorToast.mockRestore()
+    }
+  })
+
+  it("parks native ChatGPT before showing System Center and restores its route after closing", async () => {
+    let routeActivated = false
+    let releasePark!: () => void
+    const parkPending = new Promise<void>((resolve) => {
+      releasePark = resolve
+    })
+    const routeGate = vi
+      .spyOn(desktopNative, "setDesktopSurfaceRouteActive")
+      .mockImplementation(async (active) => {
+        if (active) routeActivated = true
+        if (!active && routeActivated) await parkPending
+      })
+    try {
+      const user = userEvent.setup()
+      renderDesktop(setupClient(true))
+      await screen.findByLabelText("CodeMCP Desktop navigation")
+      await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
+      await screen.findByText("Native ChatGPT surface unavailable")
+
+      const trigger = screen.getByRole("button", { name: /^System Center:/ })
+      await user.click(trigger)
+      expect(document.querySelector("[data-desktop-system-center]")).toBeNull()
+      releasePark()
+      await waitFor(() =>
+        expect(
+          document.querySelector("[data-desktop-system-center]")
+        ).toBeInTheDocument()
+      )
+      await user.keyboard("{Escape}")
+      await waitFor(() => expect(routeGate).toHaveBeenLastCalledWith(true))
+    } finally {
+      releasePark()
+      routeGate.mockRestore()
+    }
+  })
+
   it("groups quick appearance controls with labeled theme choices and a settings shortcut", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()
@@ -913,6 +1021,38 @@ describe("DesktopApp setup gate", () => {
       "OpenAI workspace details and actions"
     )
     await user.unhover(details)
+  })
+
+  it("opens a searchable Prompt scope dialog with a ScrollArea from the titlebar", async () => {
+    window.localStorage.setItem(
+      "codemcp-desktop-presentation-v1",
+      JSON.stringify({ headerLayout: "titlebar" })
+    )
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
+    const titlebar = document.querySelector("[data-desktop-titlebar]") as HTMLElement
+
+    await user.click(
+      within(titlebar).getByRole("button", { name: "Select Prompt workspace" })
+    )
+    const dialog = await screen.findByRole("dialog", {
+      name: "Prompt expansion scope",
+    })
+    expect(within(dialog).getByRole("radiogroup", { name: "Prompt workspace" })).toBeInTheDocument()
+    expect(within(dialog).getByRole("radio", { name: /Global only/ })).toBeChecked()
+    expect(dialog.querySelector("[data-slot='scroll-area']")).toBeInTheDocument()
+    expect(dialog.querySelector("[data-slot='scroll-area-viewport']")).toBeInTheDocument()
+    expect(dialog).not.toHaveClass("overflow-y-auto")
+
+    await user.type(
+      within(dialog).getByRole("textbox", { name: "Search Prompt workspaces" }),
+      "missing-workspace"
+    )
+    expect(within(dialog).getByText("No matching workspaces")).toBeInTheDocument()
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog", { name: "Prompt expansion scope" })).not.toBeInTheDocument()
   })
 
   it("keeps text-button sizes unchanged when page actions remain in Header mode", async () => {

@@ -63,6 +63,33 @@ pub(super) fn native_bounds_differ(requested: SurfaceBounds, actual: Rect, scale
         || (i64::from(expected_size.height) - i64::from(actual_size.height)).abs() > 2
 }
 
+// A parked browser is safe under shell popovers/dialogs when its native
+// rectangle has no intersection with the shell viewport. Windows may report
+// slightly different offscreen bounds than requested (including after DPI
+// changes), which must not turn a successful park into an overlay failure.
+#[cfg(any(test, target_os = "windows"))]
+pub(super) fn native_bounds_intersect_client(
+    actual: Rect,
+    client: tauri::PhysicalSize<u32>,
+    scale: f64,
+) -> bool {
+    if !scale.is_finite() || scale <= 0.0 {
+        return true;
+    }
+    let position = actual.position.to_physical::<i32>(scale);
+    let size = actual.size.to_physical::<u32>(scale);
+    let left = i64::from(position.x);
+    let top = i64::from(position.y);
+    let width = i64::from(size.width);
+    let height = i64::from(size.height);
+    width > 0
+        && height > 0
+        && left < i64::from(client.width)
+        && top < i64::from(client.height)
+        && left + width > 0
+        && top + height > 0
+}
+
 #[cfg(any(test, target_os = "windows"))]
 pub(super) fn parked_surface_bounds() -> SurfaceBounds {
     SurfaceBounds {

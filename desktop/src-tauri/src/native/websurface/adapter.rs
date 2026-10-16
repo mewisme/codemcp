@@ -368,7 +368,11 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                 Ok(mut presentations) => {
                     // Preserve the route and overlay gate when a lost native
                     // controller is recreated for the same logical surface.
-                    presentations.surfaces.entry(label.to_owned()).or_default();
+                    presentations
+                        .surfaces
+                        .entry(label.to_owned())
+                        .or_default()
+                        .primary = primary;
                 }
                 Err(_) => {
                     let _ = webview.close();
@@ -518,7 +522,7 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
         }
         #[cfg(target_os = "windows")]
         {
-            let presented = {
+            let placements = {
                 let mut presentations = self
                     .presentations
                     .lock()
@@ -532,9 +536,15 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                     )
                 })?
             };
-            // Parking never needs show(): a native show may activate an
-            // offscreen child and steal keyboard focus from the React modal.
-            self.schedule_placement(label, presented)
+            // Park old controllers before showing a new primary/agent.
+            // Callbacks inspect the latest placement, so stale queued jobs
+            // cannot re-present a deselected browser.
+            for (surface, presented) in placements {
+                // Parking never needs show(): a native show may activate an
+                // offscreen child and steal keyboard focus from the React modal.
+                self.schedule_placement(&surface, presented)?;
+            }
+            Ok(())
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -582,19 +592,25 @@ impl NativeWebSurfaceAdapter for TauriChildWebviewAdapter {
                     .map(|(label, _)| label.clone())
                     .collect::<Vec<_>>()
             };
-            let expected = parked_surface_bounds();
             // Every WebView2 child is above the React shell in native z-order.
-            // A successful UI-thread barrier alone does not prove that the
-            // browser moved: set_bounds may have failed asynchronously.
+            // Only actual overlap with the shell viewport is unsafe; the
+            // offscreen rectangle need not match our requested coordinates.
+            // A successful UI-thread barrier does not prove that it moved.
             for label in parked {
                 let Some(webview) = self.app.get_webview(&label) else {
                     continue;
                 };
-                let escaped = match (webview.bounds(), self.window.scale_factor()) {
-                    (Ok(actual), Ok(scale)) => native_bounds_differ(expected, actual, scale),
+                let intersects = match (
+                    webview.bounds(),
+                    self.window.inner_size(),
+                    self.window.scale_factor(),
+                ) {
+                    (Ok(actual), Ok(client), Ok(scale)) => {
+                        native_bounds_intersect_client(actual, client, scale)
+                    }
                     _ => true,
                 };
-                if escaped {
+                if intersects {
                     // Preserve an offscreen, live browser on the normal path.
                     // Only a failed/unverifiable park needs the stronger hide
                     // to stop native hit-testing over Approve and Deny.

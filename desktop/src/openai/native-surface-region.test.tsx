@@ -75,7 +75,8 @@ describe("native surface bounds and visibility queue", () => {
     await waitFor(() =>
       expect(setNativeSurfaceVisibilityInOrder).toHaveBeenCalledWith(
         "managed_resized",
-        true
+        true,
+        "child"
       )
     )
     width = 500
@@ -137,7 +138,8 @@ describe("native surface bounds and visibility queue", () => {
     await waitFor(() =>
       expect(setNativeSurfaceVisibilityInOrder).toHaveBeenCalledWith(
         "primary_live",
-        true
+        true,
+        "primary"
       )
     )
     expect(ready).toHaveBeenCalledWith("primary_live")
@@ -145,7 +147,8 @@ describe("native surface bounds and visibility queue", () => {
     await waitFor(() =>
       expect(setNativeSurfaceVisibilityInOrder).toHaveBeenCalledWith(
         "primary_live",
-        false
+        false,
+        "primary"
       )
     )
   })
@@ -161,14 +164,16 @@ describe("native surface bounds and visibility queue", () => {
     await waitFor(() =>
       expect(setNativeSurfaceVisibilityInOrder).toHaveBeenCalledWith(
         "child_live",
-        true
+        true,
+        "child"
       )
     )
     rerender(<NativeSurfaceRegion {...props} obscured />)
     await waitFor(() =>
       expect(setNativeSurfaceVisibilityInOrder).toHaveBeenCalledWith(
         "child_live",
-        false
+        false,
+        "child"
       )
     )
     expect(setDesktopSurfaceBounds).toHaveBeenCalled()
@@ -202,7 +207,8 @@ describe("native surface bounds and visibility queue", () => {
     await waitFor(() =>
       expect(setNativeSurfaceVisibilityInOrder).toHaveBeenCalledWith(
         "recovering_primary",
-        true
+        true,
+        "primary"
       )
     )
     unmount()
@@ -229,11 +235,13 @@ describe("native surface bounds and visibility queue", () => {
     await act(async () => releaseBounds())
     expect(setNativeSurfaceVisibilityInOrder).not.toHaveBeenCalledWith(
       "stale_child",
-      true
+      true,
+      "child"
     )
     expect(setNativeSurfaceVisibilityInOrder).toHaveBeenCalledWith(
       "stale_child",
-      false
+      false,
+      "child"
     )
   })
   it("parks immediately if the region leaves the viewport during a pending show ACK", async () => {
@@ -257,7 +265,8 @@ describe("native surface bounds and visibility queue", () => {
     await waitFor(() =>
       expect(setNativeSurfaceVisibilityInOrder).toHaveBeenCalledWith(
         "visibility_race_child",
-        true
+        true,
+        "child"
       )
     )
     act(() => {
@@ -268,7 +277,8 @@ describe("native surface bounds and visibility queue", () => {
     await waitFor(() =>
       expect(setNativeSurfaceVisibilityInOrder).toHaveBeenCalledWith(
         "visibility_race_child",
-        false
+        false,
+        "child"
       )
     )
     expect(ready).not.toHaveBeenCalled()

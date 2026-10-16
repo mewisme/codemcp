@@ -128,7 +128,8 @@ export function useNativeSurfacePlacement({
           report("bounds-applied", bounds)
         }
         if (!cancelled && wantedVisible && !shown) {
-          await setNativeSurfaceVisibilityInOrder(surfaceId, true)
+          await setNativeSurfaceVisibilityInOrder(surfaceId, true, role)
+          if (cancelled) return
           shown = true
           report("shown")
           if (!cancelled && !wantedVisible) {
@@ -136,7 +137,7 @@ export function useNativeSurfacePlacement({
             // Park immediately after that show ACK rather than waiting for
             // another animation frame or window event to correct visibility.
             shown = false
-            await setNativeSurfaceVisibilityInOrder(surfaceId, false)
+            await setNativeSurfaceVisibilityInOrder(surfaceId, false, role)
             report("park")
           } else if (!cancelled) {
             onNativeReady?.(surfaceId)
@@ -171,8 +172,8 @@ export function useNativeSurfacePlacement({
         queuedBounds = null
         if (shown) {
           shown = false
-          void setNativeSurfaceVisibilityInOrder(surfaceId, false).catch(
-            () => {}
+          void setNativeSurfaceVisibilityInOrder(surfaceId, false, role).catch(
+            () => report("ipc-failed")
           )
           report("park")
         }
@@ -244,7 +245,7 @@ export function useNativeSurfacePlacement({
             wantedVisible &&
             Date.now() - lastVisibilityRefresh >= 6000
           ) {
-            await setNativeSurfaceVisibilityInOrder(surfaceId, true)
+            await setNativeSurfaceVisibilityInOrder(surfaceId, true, role)
             lastVisibilityRefresh = Date.now()
           }
         } catch {
@@ -271,7 +272,9 @@ export function useNativeSurfacePlacement({
       observer.disconnect()
       window.removeEventListener("resize", sync)
       window.removeEventListener("scroll", sync, true)
-      void setNativeSurfaceVisibilityInOrder(surfaceId, false).catch(() => {})
+      void setNativeSurfaceVisibilityInOrder(surfaceId, false, role).catch(() => {
+        report("ipc-failed")
+      })
       report("park")
     }
   }, [
