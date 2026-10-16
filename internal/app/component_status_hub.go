@@ -81,6 +81,10 @@ func (a *App) AttachStatusHub(ctx context.Context, runID string) (*statussync.Hu
 	}()
 	a.statusHubMu.Lock()
 	a.statusHub = hub
+	a.componentActionMu.Lock()
+	a.componentActionRun = runID
+	a.componentActionLedger = newComponentActionLedger()
+	a.componentActionMu.Unlock()
 	a.statusHubMu.Unlock()
 	stop := func() {
 		once.Do(func() {
@@ -88,6 +92,12 @@ func (a *App) AttachStatusHub(ctx context.Context, runID string) (*statussync.Hu
 			<-done
 			hub.Close()
 			a.statusHubMu.Lock()
+			a.componentActionMu.Lock()
+			if a.componentActionRun == runID {
+				a.componentActionRun = ""
+				a.componentActionLedger = nil
+			}
+			a.componentActionMu.Unlock()
 			if a.statusHub == hub {
 				a.statusHub = nil
 			}

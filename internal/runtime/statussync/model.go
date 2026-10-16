@@ -133,22 +133,23 @@ type Eligibility struct {
 // source. Free-form logs, errors, prompts and results are intentionally absent.
 // An absent Enabled/Configured value means unknown, not false.
 type Target struct {
-	ID          TargetID         `json:"id"`
-	Kind        Kind             `json:"kind"`
-	Owner       string           `json:"owner"`
-	Phase       Phase            `json:"phase"`
-	Health      Health           `json:"health"`
-	Ready       bool             `json:"ready"`
-	Enabled     *bool            `json:"enabled"`
-	Configured  *bool            `json:"configured"`
-	Generation  uint64           `json:"generation"`
-	Revision    uint64           `json:"revision"`
-	ObservedAt  time.Time        `json:"observed_at"`
-	Stale       bool             `json:"stale"`
-	ReasonCode  string           `json:"reason_code,omitempty"`
-	OperationID string           `json:"operation_id,omitempty"`
-	Details     map[string]int64 `json:"details,omitempty"`
-	Actions     []Eligibility    `json:"actions,omitempty"`
+	ID            TargetID         `json:"id"`
+	Kind          Kind             `json:"kind"`
+	Owner         string           `json:"owner"`
+	Phase         Phase            `json:"phase"`
+	Health        Health           `json:"health"`
+	Ready         bool             `json:"ready"`
+	Enabled       *bool            `json:"enabled"`
+	Configured    *bool            `json:"configured"`
+	Generation    uint64           `json:"generation"`
+	Revision      uint64           `json:"revision"`
+	ObservedAt    time.Time        `json:"observed_at"`
+	Stale         bool             `json:"stale"`
+	ReasonCode    string           `json:"reason_code,omitempty"`
+	OperationID   string           `json:"operation_id,omitempty"`
+	OperationStep string           `json:"operation_step,omitempty"`
+	Details       map[string]int64 `json:"details,omitempty"`
+	Actions       []Eligibility    `json:"actions,omitempty"`
 }
 
 // Only enumerated error and detail codes may cross the status wire. Arbitrary
@@ -186,6 +187,16 @@ func (t Target) Validate() error {
 	}
 	if t.OperationID != "" && !validOpaqueID(t.OperationID) {
 		return errors.New("invalid status operation ID")
+	}
+	if t.OperationStep != "" {
+		switch t.OperationStep {
+		case "accepted", "preflight", "draining", "replacing", "verifying", "ready", "degraded", "failed", "cancelled":
+		default:
+			return errors.New("invalid status operation step")
+		}
+		if t.OperationID == "" {
+			return errors.New("operation progress requires an operation ID")
+		}
 	}
 	for key, value := range t.Details {
 		if !allowedDetailCodes[key] || value < 0 {

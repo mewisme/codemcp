@@ -11,7 +11,8 @@ import (
 // ReadComponentStatuses is an explicitly authorized read of freshly projected
 // canonical owner snapshots. It must only be called with a server-created
 // Scope and the active runtime's authenticated run ID, never request-authored
-// identity fields. There is deliberately no status HTTP endpoint yet.
+// identity fields. The runtime-control HTTP route authenticates its bearer
+// separately and constructs the scope server-side, never from client data.
 func (a *App) ReadComponentStatuses(scope statussync.Scope, runID, workspaceFilter string, requested []statussync.TargetID) ([]statussync.Target, error) {
 	if a == nil {
 		return nil, errors.New("runtime status owner is unavailable")
@@ -142,6 +143,10 @@ func (a *App) componentStatusCandidates(runID string) ([]statussync.BoundTarget,
 		status, err := componentStatus(descriptor, observations[descriptor.ID], at)
 		if err != nil {
 			return nil, err
+		}
+		if operation, ok := a.componentOperation(runID, descriptor.ID); ok {
+			status.OperationID = operation.ID
+			status.OperationStep = string(operation.Step)
 		}
 		results = append(results, statussync.BoundTarget{Target: status, RunID: runID, WorkspaceID: descriptor.WorkspaceID})
 	}

@@ -122,7 +122,7 @@ func sameObservation(a, b BoundTarget) bool {
 		a.AgentID == b.AgentID && a.ClaimGeneration == b.ClaimGeneration &&
 		x.ID == y.ID && x.Kind == y.Kind && x.Owner == y.Owner && x.Phase == y.Phase &&
 		x.Health == y.Health && x.Ready == y.Ready && x.Stale == y.Stale &&
-		x.Generation == y.Generation && x.ReasonCode == y.ReasonCode && x.OperationID == y.OperationID &&
+		x.Generation == y.Generation && x.ReasonCode == y.ReasonCode && x.OperationID == y.OperationID && x.OperationStep == y.OperationStep &&
 		boolEqual(x.Enabled, y.Enabled) && boolEqual(x.Configured, y.Configured) &&
 		mapEqual(x.Details, y.Details) && actionsEqual(x.Actions, y.Actions)
 }

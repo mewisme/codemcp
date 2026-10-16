@@ -65,6 +65,9 @@ type App struct {
 	statusHubMu                  sync.Mutex
 	statusHub                    *statussync.Hub
 	statusHubAttaching           bool
+	componentActionMu            sync.Mutex
+	componentActionRun           string
+	componentActionLedger        *componentActionLedger
 	targetLifecycleGates         [64]sync.Mutex
 	typeSafeMu                   sync.Mutex
 	typeSafeFingerprint          string

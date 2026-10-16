@@ -227,6 +227,11 @@ func ComponentInvalidationForActivity(event activity.Event) ComponentInvalidatio
 		if _, _, err := statussync.ParseTargetID(string(id)); err == nil {
 			return ComponentInvalidation{Targets: []statussync.TargetID{id}}
 		}
+	case event.Source == "runtime" && event.Kind == "runtime.action":
+		id, _, err := statussync.ParseTargetID(event.Tool)
+		if err == nil {
+			return ComponentInvalidation{Targets: []statussync.TargetID{id}}
+		}
 	default:
 		return ComponentInvalidation{}
 	}

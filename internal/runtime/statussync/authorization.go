@@ -46,6 +46,19 @@ type Scope struct {
 	claimStillValid func(agentID string, generation uint64) bool
 }
 
+// OperatorIdentity may be used by trusted Go operation adapters AFTER their
+// transport authenticates and constructs the Scope. Managed-agent scopes are
+// deliberately never promoted to operator mutation authority.
+func (s Scope) OperatorIdentity(runID string) (string, error) {
+	if err := s.ValidateQuery(runID, "", nil); err != nil {
+		return "", err
+	}
+	if s.subjectKind != SubjectRuntimeOperator && s.subjectKind != SubjectDesktopOperator {
+		return "", ErrNotFound
+	}
+	return s.principalID, nil
+}
+
 func NewScope(grant Grant) (Scope, error) {
 	if !validOpaqueID(grant.PrincipalID) || !validOpaqueID(grant.RunID) {
 		return Scope{}, errors.New("authenticated status principal and run are required")
