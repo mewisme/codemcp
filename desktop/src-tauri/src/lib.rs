@@ -80,6 +80,7 @@ pub fn run() {
             native::desktop_surface_set_route_active,
             native::desktop_surface_set_appearance,
             native::desktop_surface_set_canvas_effect,
+            native::desktop_surface_insert_prompt_text,
             native::desktop_surface_set_slash_prompts,
             native::desktop_surface_take_slash_prompt,
             native::desktop_surface_apply_slash_prompt,

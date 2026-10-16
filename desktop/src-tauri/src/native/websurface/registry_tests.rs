@@ -467,6 +467,69 @@ async fn slash_prompt_service_is_primary_only_and_json_quotes_expansions() {
     assert!(host.take_local_slash_prompt(RUNTIME_A, child_id).is_err());
 }
 
+#[tokio::test]
+async fn selected_prompt_inserts_only_into_primary_without_submitting() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+    callbacks
+        .handle(
+            SURFACE_CREATE_CALLBACK,
+            Some(json!({"surface_id": SURFACE, "owner": "launcher_primary"})),
+        )
+        .await
+        .unwrap();
+    let child_id = "surface_bbbbbbbbbbbbbbbb";
+    callbacks
+        .handle(
+            SURFACE_CREATE_CALLBACK,
+            Some(json!({
+                "surface_id": child_id,
+                "owner": "managed_agent",
+                "agent_id": "agent_aaaaaaaaaaaaaaaa",
+                "workspace_id": "ws_test"
+            })),
+        )
+        .await
+        .unwrap();
+
+    adapter.state.lock().unwrap().evaluation_result = "true".to_owned();
+    let content = "Line one\n\"quoted\"";
+    assert!(host
+        .insert_local_prompt_text(RUNTIME_A, SURFACE, content)
+        .unwrap());
+    let script = adapter
+        .state
+        .lock()
+        .unwrap()
+        .evaluated_scripts
+        .last()
+        .unwrap()
+        .clone();
+    assert!(script.contains("location.origin !== 'https://chatgpt.com'"));
+    assert!(script.contains(&serde_json::to_string(content).unwrap()));
+    assert!(script.contains("?.inject("));
+    assert!(!script.contains(".submit("));
+    assert!(host
+        .insert_local_prompt_text(RUNTIME_A, child_id, content)
+        .is_err());
+    assert!(host
+        .insert_local_prompt_text("other-runtime", SURFACE, content)
+        .is_err());
+    assert!(host
+        .insert_local_prompt_text(RUNTIME_A, SURFACE, " ")
+        .is_err());
+    assert!(host
+        .insert_local_prompt_text(RUNTIME_A, SURFACE, &"x".repeat(65537))
+        .is_err());
+}
+
 #[test]
 fn devtools_evaluation_decodes_awaited_json_and_rejects_unresolved_results() {
     let parameters: Value =

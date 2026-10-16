@@ -153,7 +153,18 @@ export function setDesktopSurfaceCanvasEffect(
   })
 }
 
-/** Only exact allowlisted Prompt names are intercepted in the native primary composer. */
+/** Append trusted, rendered Prompt text to the primary ChatGPT draft, never submitting. */
+export function insertDesktopSurfacePromptText(
+  surfaceId: string,
+  text: string
+) {
+  return invoke<boolean>("desktop_surface_insert_prompt_text", {
+    surface_id: surfaceId,
+    text,
+  })
+}
+
+/** Legacy slash-name interception; the Desktop Prompt picker no longer uses it. */
 export function setDesktopSurfaceSlashPrompts(
   surfaceId: string,
   names: string[]

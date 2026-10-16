@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import type { ScopedPrompt } from "@/lib/api-types"
 import {
-  applyDesktopSurfaceSlashPrompt,
   type DesktopOpenAIState,
+  insertDesktopSurfacePromptText,
   invokeDesktopRuntimeOperation,
-  setDesktopSurfaceSlashPrompts,
-  takeDesktopSurfaceSlashPrompt,
 } from "@/native"
+
+type Workspace = { id: string; path: string }
 
 export function useOpenAIPrompts({
   connected,
@@ -24,23 +24,38 @@ export function useOpenAIPrompts({
   targetId: string
 }) {
   const [promptScopeMenuOpen, setPromptScopeMenuOpen] = useState(false)
-  const [promptWorkspaces, setPromptWorkspaces] = useState<
-    { id: string; path: string }[]
-  >([])
+  const [promptWorkspaces, setPromptWorkspaces] = useState<Workspace[]>([])
   const [promptWorkspaceId, setPromptWorkspaceId] = useState("")
   const promptScopeExplicit = useRef(false)
   const [promptDefinitions, setPromptDefinitions] = useState<ScopedPrompt[]>([])
-  // The primary composer receives only an exact allowlist of saved Prompt
-  // names. The workspace override is selected explicitly in the header;
-  // empty workspace ID means global-only, never a guessed workspace.
+  const [promptsLoading, setPromptsLoading] = useState(true)
+  const [injectingPromptName, setInjectingPromptName] = useState<string | null>(
+    null
+  )
+  const injectionEpoch = useRef(0)
+
+  // Prevent an async render from inserting a Prompt in another surface,
+  // runtime generation, or workspace after the selection has changed.
+  const currentBinding = {
+    connected,
+    primaryId,
+    targetId,
+    workspaceId: promptWorkspaceId,
+    synchronized: data?.synchronized === true,
+    generation: data?.connection_generation,
+    runId: data?.run_id,
+  }
+  const bindingRef = useRef(currentBinding)
+  useLayoutEffect(() => {
+    bindingRef.current = currentBinding
+  })
+
   useEffect(() => {
-    if (!connected || !primaryId || !data?.synchronized) return
+    if (!connected || !data?.synchronized) return
     let cancelled = false
     async function reload() {
       try {
-        const items = await invokeDesktopRuntimeOperation<
-          { id: string; path: string }[]
-        >(
+        const items = await invokeDesktopRuntimeOperation<Workspace[]>(
           "workspace.list",
           {},
           false,
@@ -64,7 +79,7 @@ export function useOpenAIPrompts({
           return available.length === 1 ? available[0].id : ""
         })
       } catch {
-        // Optional autocomplete does not interrupt native ChatGPT input.
+        // An unavailable workspace catalog must not block global Prompts.
       }
     }
     void reload()
@@ -75,7 +90,6 @@ export function useOpenAIPrompts({
     }
   }, [
     connected,
-    primaryId,
     primaryWorkspaceId,
     data?.synchronized,
     data?.connection_generation,
@@ -84,13 +98,25 @@ export function useOpenAIPrompts({
   ])
 
   useEffect(() => {
-    if (!connected || !primaryId || !data?.synchronized) return
+    if (!connected || !data?.synchronized) {
+      let cancelled = false
+      queueMicrotask(() => {
+        if (!cancelled) {
+          setPromptsLoading(false)
+          setPromptDefinitions([])
+        }
+      })
+      return () => {
+        cancelled = true
+      }
+    }
     let cancelled = false
     queueMicrotask(() => {
-      if (!cancelled) setPromptDefinitions([])
+      if (!cancelled) {
+        setPromptsLoading(true)
+        setPromptDefinitions([])
+      }
     })
-    // Clear the prior workspace allowlist before changing scope.
-    void setDesktopSurfaceSlashPrompts(primaryId, []).catch(() => {})
     async function reload() {
       try {
         const [items, inventory] = await Promise.all([
@@ -113,35 +139,42 @@ export function useOpenAIPrompts({
             targetId,
             data?.connection_generation,
             data?.run_id
-          ),
+          ).catch(() => ({ skills: [] })),
         ])
-        if (
-          cancelled ||
-          !Array.isArray(items) ||
-          !Array.isArray(inventory?.skills)
+        if (cancelled || !Array.isArray(items)) return
+        // Skills take priority over Prompts with the same name.
+        const skills = new Set(
+          Array.isArray(inventory?.skills)
+            ? inventory.skills.map((skill) => skill.name)
+            : []
         )
-          return
-        // Built-in directives > Skills > workspace Prompts > global Prompts.
-        const skills = new Set(inventory.skills.map((skill) => skill.name))
-        const eligible = items.filter(
-          (item) => !skills.has(item.definition?.name)
-        )
-        const names = Array.from(
-          new Set(
-            eligible
-              .map((item) => item.definition?.name)
-              .filter(
-                (name): name is string =>
-                  typeof name === "string" &&
-                  /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)
-              )
+        const effective = new Map<string, ScopedPrompt>()
+        for (const item of items) {
+          const name = item.definition?.name
+          if (
+            !name ||
+            skills.has(name) ||
+            !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name) ||
+            (!promptWorkspaceId && item.scope !== "global")
           )
-        ).slice(0, 128)
-        if (!primaryId || cancelled) return
-        await setDesktopSurfaceSlashPrompts(primaryId, names)
-        if (!cancelled) setPromptDefinitions(eligible)
+            continue
+          const current = effective.get(name)
+          if (
+            !current ||
+            (item.scope === "workspace" && current.scope === "global")
+          ) {
+            effective.set(name, item)
+          }
+        }
+        setPromptDefinitions(
+          Array.from(effective.values()).sort((a, b) =>
+            a.definition.name.localeCompare(b.definition.name)
+          )
+        )
       } catch {
         if (!cancelled) setPromptDefinitions([])
+      } finally {
+        if (!cancelled) setPromptsLoading(false)
       }
     }
     void reload()
@@ -149,91 +182,10 @@ export function useOpenAIPrompts({
     return () => {
       cancelled = true
       window.clearInterval(interval)
-      void setDesktopSurfaceSlashPrompts(primaryId, []).catch(() => {})
     }
   }, [
     connected,
-    primaryId,
     promptWorkspaceId,
-    data?.synchronized,
-    data?.connection_generation,
-    data?.run_id,
-    targetId,
-  ])
-
-  useEffect(() => {
-    if (!connected || !primaryId || !data?.synchronized) return
-    let cancelled = false
-    let pending = false
-    const interval = window.setInterval(async () => {
-      if (cancelled || pending) return
-      pending = true
-      let name = ""
-      try {
-        name = (await takeDesktopSurfaceSlashPrompt(primaryId)) ?? ""
-        if (!name || cancelled) return
-        // Never expand a stale name from a different workspace or native
-        // built-in directive. The Go runtime remains the template renderer.
-        if (!promptDefinitions.some((item) => item.definition?.name === name)) {
-          await applyDesktopSurfaceSlashPrompt(primaryId, name, "")
-          return
-        }
-        const result = await invokeDesktopRuntimeOperation<{
-          messages: { role: string; content: { type: string; text: string } }[]
-        }>(
-          "prompt.get",
-          {
-            workspace_id: promptWorkspaceId,
-            name,
-            arguments: {},
-          },
-          false,
-          targetId,
-          data?.connection_generation,
-          data?.run_id
-        )
-        const messages = result?.messages
-        if (
-          !Array.isArray(messages) ||
-          messages.length !== 1 ||
-          messages[0]?.role !== "user" ||
-          messages[0]?.content?.type !== "text" ||
-          !messages[0]?.content?.text?.trim()
-        ) {
-          throw new Error(
-            "Only single-message text Prompts can expand in ChatGPT"
-          )
-        }
-        if (cancelled) return
-        const applied = await applyDesktopSurfaceSlashPrompt(
-          primaryId,
-          name,
-          messages[0].content.text
-        )
-        if (!applied)
-          toast.error("Composer changed before the Prompt could expand")
-      } catch (error) {
-        if (name && !cancelled) {
-          await applyDesktopSurfaceSlashPrompt(primaryId, name, "").catch(
-            () => {}
-          )
-          toast.error(`Cannot expand /${name}`, {
-            description: error instanceof Error ? error.message : String(error),
-          })
-        }
-      } finally {
-        pending = false
-      }
-    }, 350)
-    return () => {
-      cancelled = true
-      window.clearInterval(interval)
-    }
-  }, [
-    connected,
-    primaryId,
-    promptWorkspaceId,
-    promptDefinitions,
     data?.synchronized,
     data?.connection_generation,
     data?.run_id,
@@ -241,15 +193,97 @@ export function useOpenAIPrompts({
   ])
 
   const selectPromptWorkspace = (value: string) => {
+    if (value === promptWorkspaceId) return
+    injectionEpoch.current++
+    bindingRef.current = { ...bindingRef.current, workspaceId: value }
     promptScopeExplicit.current = true
+    setInjectingPromptName(null)
+    setPromptDefinitions([])
+    setPromptsLoading(true)
     setPromptWorkspaceId(value)
   }
+
+  const injectPrompt = async (name: string): Promise<boolean> => {
+    const binding = bindingRef.current
+    if (!binding.connected || !binding.synchronized || !binding.primaryId) {
+      toast.error("Primary ChatGPT composer is not available")
+      return false
+    }
+    if (
+      injectingPromptName ||
+      promptsLoading ||
+      !promptDefinitions.some((prompt) => prompt.definition?.name === name)
+    ) {
+      return false
+    }
+    const epoch = ++injectionEpoch.current
+    setInjectingPromptName(name)
+    try {
+      const result = await invokeDesktopRuntimeOperation<{
+        messages: { role: string; content: { type: string; text: string } }[]
+      }>(
+        "prompt.get",
+        { workspace_id: binding.workspaceId, name, arguments: {} },
+        false,
+        binding.targetId,
+        binding.generation,
+        binding.runId
+      )
+      const message = result?.messages?.[0]
+      if (
+        !Array.isArray(result?.messages) ||
+        result.messages.length !== 1 ||
+        message?.role !== "user" ||
+        message?.content?.type !== "text" ||
+        !message.content.text?.trim()
+      ) {
+        throw new Error("Only single-message text Prompts can be inserted")
+      }
+      const current = bindingRef.current
+      if (
+        epoch !== injectionEpoch.current ||
+        current.primaryId !== binding.primaryId ||
+        current.targetId !== binding.targetId ||
+        current.workspaceId !== binding.workspaceId ||
+        current.generation !== binding.generation ||
+        current.runId !== binding.runId ||
+        !current.synchronized
+      ) {
+        throw new Error("The active ChatGPT session or Prompt scope changed")
+      }
+      const inserted = await insertDesktopSurfacePromptText(
+        binding.primaryId,
+        message.content.text
+      )
+      if (!inserted) throw new Error("The ChatGPT composer is not ready")
+      return true
+    } catch (error) {
+      if (epoch === injectionEpoch.current) {
+        toast.error(`Cannot insert Prompt /${name}`, {
+          description: error instanceof Error ? error.message : String(error),
+        })
+      }
+      return false
+    } finally {
+      if (epoch === injectionEpoch.current) setInjectingPromptName(null)
+    }
+  }
+
+  const cancelPendingPromptInjection = () => {
+    injectionEpoch.current++
+    setInjectingPromptName(null)
+  }
+
   return {
     promptScopeMenuOpen,
     setPromptScopeMenuOpen,
     promptWorkspaces,
     promptWorkspaceId,
     promptDefinitions,
+    promptsLoading,
+    injectingPromptName,
+    injectPrompt,
+    cancelPendingPromptInjection,
     selectPromptWorkspace,
   }
 }

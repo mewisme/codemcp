@@ -1,26 +1,49 @@
 import {
+  ArrowDownToLine,
+  Check,
   Eye,
   EyeOff,
+  FileText,
+  FolderOpen,
+  Globe2,
+  LoaderCircle,
   LogIn,
   MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
   RefreshCw,
+  Search,
   TerminalSquare,
 } from "lucide-react"
-import type { Dispatch, SetStateAction } from "react"
+import {
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+  useState,
+} from "react"
 
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { Input } from "@/components/ui/input"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Separator } from "@/components/ui/separator"
+import type { ScopedPrompt } from "@/lib/api-types"
 import type { DesktopAgentSurface } from "@/native"
 import {
   DesktopPageActionButton,
@@ -54,6 +77,236 @@ type Props = ReturnType<typeof useOpenAISession> &
     refresh: () => void
   }
 
+function PromptPickerDialog({
+  open,
+  onOpenChange,
+  trigger,
+  workspaces,
+  workspaceId,
+  prompts,
+  loading,
+  injectingPromptName,
+  primaryReady,
+  onSelectWorkspace,
+  onInjectPrompt,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  trigger: ReactNode
+  workspaces: { id: string; path: string }[]
+  workspaceId: string
+  prompts: ScopedPrompt[]
+  loading: boolean
+  injectingPromptName: string | null
+  primaryReady: boolean
+  onSelectWorkspace: (id: string) => void
+  onInjectPrompt: (name: string) => Promise<boolean>
+}) {
+  const [workspaceQuery, setWorkspaceQuery] = useState("")
+  const [promptQuery, setPromptQuery] = useState("")
+  const workspacesFound = workspaces.filter((workspace) =>
+    workspace.path.toLowerCase().includes(workspaceQuery.trim().toLowerCase())
+  )
+  const promptsFound = prompts.filter((prompt) =>
+    (prompt.definition.name + " " + (prompt.definition.description ?? ""))
+      .toLowerCase()
+      .includes(promptQuery.trim().toLowerCase())
+  )
+  const changeOpen = (nextOpen: boolean) => {
+    onOpenChange(nextOpen)
+    if (!nextOpen) {
+      setWorkspaceQuery("")
+      setPromptQuery("")
+    }
+  }
+  const selectScope = (id: string) => {
+    onSelectWorkspace(id)
+    setPromptQuery("")
+  }
+  const insert = (name: string) => {
+    void onInjectPrompt(name).then((success) => {
+      if (success) changeOpen(false)
+    })
+  }
+
+  const scrollClass =
+    "h-[clamp(6rem,20dvh,10rem)] min-h-0 min-w-0 w-full pr-3 md:h-[min(43dvh,19rem)] [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!"
+
+  return (
+    <Dialog open={open} onOpenChange={changeOpen}>
+      <DesktopPageActionTooltip label="Browse Prompts">
+        <DialogTrigger asChild>{trigger}</DialogTrigger>
+      </DesktopPageActionTooltip>
+      <DialogContent
+        data-prompt-scope-dialog
+        className="flex max-h-[calc(100dvh-2rem)] min-h-0 w-[calc(100%-2rem)] min-w-0 flex-col gap-0 p-0 sm:max-w-3xl"
+      >
+        <DialogHeader className="min-w-0 shrink-0 gap-1.5 border-b px-5 py-4 pr-12">
+          <DialogTitle>Insert Prompt</DialogTitle>
+          <DialogDescription>
+            Select a source and a Prompt to insert into the primary ChatGPT
+            composer. Nothing is submitted automatically.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid min-h-0 min-w-0 grid-cols-1 md:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
+          <section
+            aria-label="Prompt scopes"
+            className="flex min-h-0 min-w-0 flex-col gap-3 border-b px-4 py-4 md:border-r md:border-b-0"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium">Source</span>
+              <span className="text-xs text-muted-foreground">
+                {workspaces.length} workspaces
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant={workspaceId === "" ? "secondary" : "ghost"}
+              className="h-auto w-full min-w-0 justify-start gap-3 px-3 py-2.5 text-left"
+              onClick={() => selectScope("")}
+              aria-pressed={workspaceId === ""}
+            >
+              <Globe2 className="size-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">Global Prompts</span>
+              {workspaceId === "" ? (
+                <Check className="size-4 shrink-0" />
+              ) : null}
+            </Button>
+            <Separator />
+            <div className="relative min-w-0">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                aria-label="Search Prompt workspaces"
+                placeholder="Find workspace..."
+                value={workspaceQuery}
+                onChange={(event) => setWorkspaceQuery(event.target.value)}
+                className="pl-9"
+              />
+            </div>
+            <ScrollArea className={scrollClass}>
+              <div className="flex w-full min-w-0 flex-col gap-1">
+                {workspacesFound.map((workspace) => (
+                  <Button
+                    key={workspace.id}
+                    type="button"
+                    variant={
+                      workspaceId === workspace.id ? "secondary" : "ghost"
+                    }
+                    className="h-auto w-full min-w-0 justify-start gap-2.5 px-3 py-2.5 text-left"
+                    aria-pressed={workspaceId === workspace.id}
+                    title={workspace.path}
+                    onClick={() => selectScope(workspace.id)}
+                  >
+                    <FolderOpen className="size-4 shrink-0" />
+                    <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+                      <span className="block w-full min-w-0 truncate text-sm font-medium">
+                        {workspace.path.split("/").filter(Boolean).at(-1) ||
+                          workspace.path}
+                      </span>
+                      <span className="block w-full min-w-0 truncate text-xs font-normal text-muted-foreground">
+                        {workspace.path}
+                      </span>
+                    </span>
+                    {workspaceId === workspace.id ? (
+                      <Check className="size-4 shrink-0" />
+                    ) : null}
+                  </Button>
+                ))}
+                {workspacesFound.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-muted-foreground">
+                    No matching workspaces
+                  </p>
+                ) : null}
+              </div>
+            </ScrollArea>
+          </section>
+          <section
+            aria-label="Available Prompts"
+            className="flex min-h-0 min-w-0 flex-col gap-3 px-4 py-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium">Prompts</span>
+              <span className="text-xs text-muted-foreground">
+                {loading ? "Loading..." : prompts.length + " available"}
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {workspaceId
+                ? "Workspace Prompts override global Prompts with the same name."
+                : "Showing global Prompts."}
+            </p>
+            <div className="relative min-w-0">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                aria-label="Search Prompts"
+                placeholder="Search Prompts..."
+                value={promptQuery}
+                onChange={(event) => setPromptQuery(event.target.value)}
+                className="pl-9"
+              />
+            </div>
+            <ScrollArea className={scrollClass}>
+              <div className="flex w-full min-w-0 flex-col gap-1">
+                {promptsFound.map((prompt) => (
+                  <Button
+                    key={prompt.definition.name}
+                    type="button"
+                    variant="ghost"
+                    className="h-auto w-full min-w-0 justify-start gap-3 px-3 py-2.5 text-left"
+                    disabled={
+                      !primaryReady || Boolean(injectingPromptName) || loading
+                    }
+                    onClick={() => insert(prompt.definition.name)}
+                    aria-label={"Insert Prompt " + prompt.definition.name}
+                  >
+                    {injectingPromptName === prompt.definition.name ? (
+                      <LoaderCircle className="size-4 shrink-0 animate-spin" />
+                    ) : (
+                      <FileText className="size-4 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
+                      <span className="block w-full min-w-0 truncate font-medium">
+                        /{prompt.definition.name}
+                      </span>
+                      <span className="block w-full min-w-0 truncate text-xs font-normal text-muted-foreground">
+                        {prompt.definition.description ||
+                          (prompt.scope === "global"
+                            ? "Global Prompt"
+                            : "Workspace Prompt")}
+                      </span>
+                    </span>
+                    <ArrowDownToLine className="size-4 shrink-0 text-muted-foreground" />
+                  </Button>
+                ))}
+                {!loading && promptsFound.length === 0 ? (
+                  <p className="py-8 text-center text-sm text-muted-foreground">
+                    {promptQuery
+                      ? "No matching Prompts"
+                      : "No Prompts in this scope"}
+                  </p>
+                ) : null}
+                {loading ? (
+                  <p className="py-8 text-center text-sm text-muted-foreground">
+                    Loading Prompts...
+                  </p>
+                ) : null}
+              </div>
+            </ScrollArea>
+          </section>
+        </div>
+        <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-xs text-muted-foreground">
+          <span>
+            {primaryReady
+              ? "Ready to insert into primary ChatGPT"
+              : "Primary ChatGPT session is unavailable"}
+          </span>
+          <span>No message will be submitted</span>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export function OpenAIWorkspaceToolbar({
   connected,
   verifiedSurfaceReady,
@@ -67,6 +320,10 @@ export function OpenAIWorkspaceToolbar({
   promptWorkspaceId,
   promptWorkspaces,
   promptDefinitions,
+  promptsLoading,
+  injectingPromptName,
+  injectPrompt,
+  cancelPendingPromptInjection,
   selectPromptWorkspace,
   refresh,
   detailsOpen,
@@ -88,6 +345,26 @@ export function OpenAIWorkspaceToolbar({
   resizePhase,
   setPrimaryRevealNonce,
 }: Props) {
+  const promptButton = (
+    <DesktopPageActionButton
+      size="sm"
+      variant="outline"
+      aria-label="Browse Prompts"
+      title="Browse workspace and global Prompts"
+    >
+      <TerminalSquare />
+      <span data-desktop-action-label className="hidden md:inline">
+        Prompts ·{" "}
+        {promptWorkspaceId
+          ? (promptWorkspaces
+              .find((item) => item.id === promptWorkspaceId)
+              ?.path.split("/")
+              .filter(Boolean)
+              .at(-1) ?? "Workspace")
+          : "Global"}
+      </span>
+    </DesktopPageActionButton>
+  )
   return (
     <DesktopPageHeaderActions>
       {connected &&
@@ -133,64 +410,22 @@ export function OpenAIWorkspaceToolbar({
           </DesktopPageActionTooltip>
         )}
       {connected && (
-        <DropdownMenu
+        <PromptPickerDialog
           open={promptScopeMenuOpen && menuPresentationReady}
-          onOpenChange={setPromptScopeMenuOpen}
-        >
-          <DesktopPageActionTooltip label="Select Prompt workspace">
-            <DropdownMenuTrigger asChild>
-              <DesktopPageActionButton
-                size="sm"
-                variant="outline"
-                aria-label="Select Prompt workspace"
-                title="Use /name followed by Space in the primary ChatGPT composer"
-              >
-                <TerminalSquare />
-                <span data-desktop-action-label className="hidden md:inline">
-                  Prompts ·{" "}
-                  {promptWorkspaceId
-                    ? (promptWorkspaces
-                        .find((item) => item.id === promptWorkspaceId)
-                        ?.path.split("/")
-                        .filter(Boolean)
-                        .at(-1) ?? "Workspace")
-                    : "Global"}
-                </span>
-              </DesktopPageActionButton>
-            </DropdownMenuTrigger>
-          </DesktopPageActionTooltip>
-          <DropdownMenuContent
-            align="end"
-            className="max-h-80 w-72 overflow-y-auto"
-          >
-            <DropdownMenuLabel>Prompt expansion scope</DropdownMenuLabel>
-            <div className="px-2 pb-2 text-xs text-muted-foreground">
-              Type /c for suggestions, then /name and Space to insert. Workspace
-              Prompts override global Prompts with the same name.
-            </div>
-            <DropdownMenuRadioGroup
-              value={promptWorkspaceId}
-              onValueChange={(value) => {
-                selectPromptWorkspace(value)
-              }}
-            >
-              <DropdownMenuRadioItem value="">
-                Global only
-              </DropdownMenuRadioItem>
-              {promptWorkspaces.map((item) => (
-                <DropdownMenuRadioItem key={item.id} value={item.id}>
-                  <span className="truncate" title={item.path}>
-                    {item.path}
-                  </span>
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-            <DropdownMenuSeparator />
-            <div className="px-2 py-1 text-xs text-muted-foreground">
-              {promptDefinitions.length} available Prompts
-            </div>
-          </DropdownMenuContent>
-        </DropdownMenu>
+          onOpenChange={(open) => {
+            setPromptScopeMenuOpen(open)
+            if (!open) cancelPendingPromptInjection()
+          }}
+          trigger={promptButton}
+          workspaces={promptWorkspaces}
+          workspaceId={promptWorkspaceId}
+          prompts={promptDefinitions}
+          loading={promptsLoading}
+          injectingPromptName={injectingPromptName}
+          primaryReady={Boolean(primaryId)}
+          onSelectWorkspace={selectPromptWorkspace}
+          onInjectPrompt={injectPrompt}
+        />
       )}
       <DesktopPageActionTooltip label="Refresh OpenAI workspace">
         <DesktopPageActionButton

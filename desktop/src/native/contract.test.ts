@@ -16,6 +16,7 @@ import {
 import { readDesktopConnectionState, switchRuntimeTarget } from "./runtime"
 import {
   applyDesktopSurfaceSlashPrompt,
+  insertDesktopSurfacePromptText,
   readDesktopSurfaceGeometry,
   setDesktopSurfaceBounds,
   setDesktopSurfaceCanvasWallpaper,
@@ -157,6 +158,14 @@ describe("Desktop native IPC compatibility facade", () => {
     await readDesktopSurfaceGeometry("surface_one")
     expect(invoke).toHaveBeenCalledWith("desktop_surface_geometry_snapshot", {
       surface_id: "surface_one",
+    })
+  })
+
+  it("inserts Go-rendered Prompt content through the primary native draft command", async () => {
+    await insertDesktopSurfacePromptText("surface_one", "Review\nnext line")
+    expect(invoke).toHaveBeenCalledWith("desktop_surface_insert_prompt_text", {
+      surface_id: "surface_one",
+      text: "Review\nnext line",
     })
   })
 

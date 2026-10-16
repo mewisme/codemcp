@@ -5,6 +5,39 @@ pub(in super::super) const SLASH_PROMPT_BOOTSTRAP: &str =
     include_str!("../../slash_prompt_bridge.js");
 
 impl DesktopSurfaceHost {
+    /// Insert an already rendered Prompt into the primary composer draft.
+    /// Existing draft text is preserved, and no message is submitted.
+    pub fn insert_local_prompt_text(
+        &self,
+        runtime_id: &str,
+        surface_id: &str,
+        text: &str,
+    ) -> Result<bool, ProtocolError> {
+        if !self.is_primary_surface(runtime_id, surface_id)
+            || text.trim().is_empty()
+            || text.len() > 65536
+        {
+            return Err(callback_error(
+                ErrorCode::InvalidArgument,
+                "invalid primary Prompt insertion",
+                false,
+            ));
+        }
+        let encoded = serde_json::to_string(text).map_err(|_| {
+            callback_error(ErrorCode::InvalidArgument, "invalid Prompt content", false)
+        })?;
+        let script = format!(
+            "(() => {{ if (location.origin !== 'https://chatgpt.com') return false; if (!window.__codemcpSlashPromptBridge) {{ {} }} return window.__codemcpSlashPromptBridge?.inject({}) === true; }})()",
+            SLASH_PROMPT_BOOTSTRAP, encoded
+        );
+        let result = self.with_ready_surface(runtime_id, surface_id, |record| {
+            self.adapter
+                .evaluate(&record.label, &script)
+                .map_err(|error| native_callback_error("insert primary Prompt text", error, true))
+        })?;
+        Ok(result == "true")
+    }
+
     /// Configure exact Prompt names on the primary ChatGPT WebView only.
     /// Third-party page JS never receives access to Go operations or Tauri IPC.
     pub fn set_local_slash_prompt_names(

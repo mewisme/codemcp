@@ -484,9 +484,7 @@ describe("DesktopApp setup gate", () => {
     ).toBeInTheDocument()
     expect(
       document.querySelector("[data-desktop-header-page-actions]")
-    ).toContainElement(
-      screen.getByRole("button", { name: "Select Prompt workspace" })
-    )
+    ).toContainElement(screen.getByRole("button", { name: "Browse Prompts" }))
     expect(
       document.querySelector("[data-desktop-header-actions-layout]")
     ).not.toContainElement(
@@ -990,7 +988,7 @@ describe("DesktopApp setup gate", () => {
     await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
     expect(document.querySelector("[data-desktop-page-title]")).toBeNull()
     const promptWorkspace = await within(titlebar).findByRole("button", {
-      name: "Select Prompt workspace",
+      name: "Browse Prompts",
     })
     const tunnel = within(titlebar).getByRole("button", {
       name: /OpenAI Tunnel:/,
@@ -1024,35 +1022,73 @@ describe("DesktopApp setup gate", () => {
   })
 
   it("opens a searchable Prompt scope dialog with a ScrollArea from the titlebar", async () => {
-    window.localStorage.setItem(
-      "codemcp-desktop-presentation-v1",
-      JSON.stringify({ headerLayout: "titlebar" })
-    )
-    const user = userEvent.setup()
-    renderDesktop(setupClient(true))
-    await screen.findByLabelText("CodeMCP Desktop navigation")
-    await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
-    const titlebar = document.querySelector("[data-desktop-titlebar]") as HTMLElement
-
-    await user.click(
-      within(titlebar).getByRole("button", { name: "Select Prompt workspace" })
-    )
-    const dialog = await screen.findByRole("dialog", {
-      name: "Prompt expansion scope",
+    let routeActivated = false
+    let releasePark!: () => void
+    const parkPending = new Promise<void>((resolve) => {
+      releasePark = resolve
     })
-    expect(within(dialog).getByRole("radiogroup", { name: "Prompt workspace" })).toBeInTheDocument()
-    expect(within(dialog).getByRole("radio", { name: /Global only/ })).toBeChecked()
-    expect(dialog.querySelector("[data-slot='scroll-area']")).toBeInTheDocument()
-    expect(dialog.querySelector("[data-slot='scroll-area-viewport']")).toBeInTheDocument()
-    expect(dialog).not.toHaveClass("overflow-y-auto")
+    const routeGate = vi
+      .spyOn(desktopNative, "setDesktopSurfaceRouteActive")
+      .mockImplementation(async (active) => {
+        if (active) routeActivated = true
+        if (!active && routeActivated) await parkPending
+      })
+    try {
+      window.localStorage.setItem(
+        "codemcp-desktop-presentation-v1",
+        JSON.stringify({ headerLayout: "titlebar" })
+      )
+      const user = userEvent.setup()
+      renderDesktop(setupClient(true))
+      await screen.findByLabelText("CodeMCP Desktop navigation")
+      await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
+      const titlebar = document.querySelector(
+        "[data-desktop-titlebar]"
+      ) as HTMLElement
 
-    await user.type(
-      within(dialog).getByRole("textbox", { name: "Search Prompt workspaces" }),
-      "missing-workspace"
-    )
-    expect(within(dialog).getByText("No matching workspaces")).toBeInTheDocument()
-    await user.keyboard("{Escape}")
-    expect(screen.queryByRole("dialog", { name: "Prompt expansion scope" })).not.toBeInTheDocument()
+      await user.click(
+        await within(titlebar).findByRole("button", {
+          name: "Browse Prompts",
+        })
+      )
+      await waitFor(() => expect(routeGate).toHaveBeenCalledWith(false))
+      expect(screen.queryByRole("dialog", { name: "Insert Prompt" })).toBeNull()
+      releasePark()
+      const dialog = await screen.findByRole("dialog", {
+        name: "Insert Prompt",
+      })
+      expect(
+        within(dialog).getByRole("button", { name: "Global Prompts" })
+      ).toBeInTheDocument()
+      expect(
+        within(dialog).getByRole("button", { name: "Global Prompts" })
+      ).toHaveAttribute("aria-pressed", "true")
+      expect(
+        dialog.querySelector("[data-slot='scroll-area']")
+      ).toBeInTheDocument()
+      expect(
+        dialog.querySelector("[data-slot='scroll-area-viewport']")
+      ).toBeInTheDocument()
+      expect(dialog).not.toHaveClass("overflow-y-auto")
+
+      await user.type(
+        within(dialog).getByRole("textbox", {
+          name: "Search Prompt workspaces",
+        }),
+        "missing-workspace"
+      )
+      expect(
+        within(dialog).getByText("No matching workspaces")
+      ).toBeInTheDocument()
+      await user.keyboard("{Escape}")
+      expect(
+        screen.queryByRole("dialog", { name: "Insert Prompt" })
+      ).not.toBeInTheDocument()
+      await waitFor(() => expect(routeGate).toHaveBeenLastCalledWith(true))
+    } finally {
+      releasePark()
+      routeGate.mockRestore()
+    }
   })
 
   it("keeps text-button sizes unchanged when page actions remain in Header mode", async () => {
@@ -1067,7 +1103,7 @@ describe("DesktopApp setup gate", () => {
 
     await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
     const prompt = await screen.findByRole("button", {
-      name: "Select Prompt workspace",
+      name: "Browse Prompts",
     })
     expect(prompt).toHaveAttribute("data-size", "sm")
     expect(prompt).toHaveAttribute("data-variant", "outline")

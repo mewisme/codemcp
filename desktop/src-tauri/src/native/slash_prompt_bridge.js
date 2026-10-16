@@ -140,6 +140,34 @@
     return document.execCommand("insertText", false, text) === true;
   }
 
+  // Dialog-selected Prompts append to the current draft. Never replace a
+  // draft, dispatch Enter, or click ChatGPT's submit button.
+  function inject(text) {
+    if (typeof text !== "string" || !text.trim() || text.length > 65536) return false;
+    const editor = currentEditor();
+    if (!editor) return false;
+    const current = valueOf(editor);
+    const addition = (current && !current.endsWith("\n") ? "\n\n" : "") + text;
+    editor.focus();
+    if (editor instanceof HTMLTextAreaElement) {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      if (!setter) return false;
+      setter.call(editor, current + addition);
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      editor.setSelectionRange(editor.value.length, editor.value.length);
+      return true;
+    }
+    if (!editor.isContentEditable || typeof document.execCommand !== "function") return false;
+    const selection = getSelection();
+    if (!selection) return false;
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return document.execCommand("insertText", false, addition) === true;
+  }
+
   function keydown(event) {
     const editor = editorFor(event.target);
     if (!editor || !event.isTrusted || event.isComposing || event.keyCode === 229) return;
@@ -175,6 +203,7 @@
   window.addEventListener("resize", removePopup);
 
   window.__codemcpSlashPromptBridge = Object.freeze({
+    inject,
     configure(names) {
       if (!Array.isArray(names) || names.length > 128) return false;
       const next = new Set();

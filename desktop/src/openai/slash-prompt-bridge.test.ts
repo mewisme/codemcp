@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest"
 import source from "../../src-tauri/src/native/slash_prompt_bridge.js?raw"
 
 type Bridge = {
+  inject: (text: string) => boolean
   configure: (names: string[]) => boolean
   take: () => string | null
   apply: (name: string, text: string) => boolean
@@ -31,6 +32,53 @@ function setup(url = "https://chatgpt.com/") {
 }
 
 describe("native primary slash Prompt inline autocomplete", () => {
+  it("inserts selected Prompts into an existing draft without sending or requiring slash", () => {
+    const { dom, bridge, editor, type } = setup()
+    const submit = vi.fn()
+    const input = vi.fn()
+    dom.window.document
+      .querySelector("form")
+      ?.addEventListener("submit", submit)
+    editor.addEventListener("input", input)
+    type("Existing draft")
+    expect(bridge?.inject("Line 1\nLine 2")).toBe(true)
+    expect(editor.value).toBe("Existing draft\n\nLine 1\nLine 2")
+    expect(input).toHaveBeenCalled()
+    expect(editor.selectionStart).toBe(editor.value.length)
+    expect(submit).not.toHaveBeenCalled()
+    expect(bridge?.inject("")).toBe(false)
+    expect(bridge?.inject("X".repeat(65537))).toBe(false)
+    dom.window.close()
+  })
+
+  it("uses a contenteditable insertion transaction at the end of a ProseMirror-style draft", () => {
+    const { dom, bridge, editor } = setup()
+    const editable = dom.window.document.createElement("div")
+    editable.id = "prompt-textarea"
+    editable.setAttribute("contenteditable", "true")
+    editable.textContent = "Existing content"
+    Object.defineProperty(editable, "isContentEditable", { value: true })
+    editor.replaceWith(editable)
+    const execCommand = vi.fn(
+      (_command: string, _ui: boolean, text: string) => {
+        editable.textContent += text
+        return true
+      }
+    )
+    Object.defineProperty(dom.window.document, "execCommand", {
+      value: execCommand,
+      configurable: true,
+    })
+    expect(bridge?.inject("New Prompt")).toBe(true)
+    expect(execCommand).toHaveBeenCalledWith(
+      "insertText",
+      false,
+      "\n\nNew Prompt"
+    )
+    expect(editable.textContent).toBe("Existing content\n\nNew Prompt")
+    dom.window.close()
+  })
+
   it("installs only on the primary ChatGPT origin", () => {
     const { dom, bridge } = setup("https://example.com/")
     expect(bridge).toBeUndefined()

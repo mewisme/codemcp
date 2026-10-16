@@ -20,7 +20,7 @@ import type {
   DesktopChatGPTStatus,
 } from "@/native"
 import {
-  applyDesktopSurfaceSlashPrompt,
+  insertDesktopSurfacePromptText,
   invokeDesktopRuntimeOperation,
   readDesktopOpenAIState,
   reconcileDesktopSurfaceBounds,
@@ -29,9 +29,7 @@ import {
   setDesktopSurfaceBounds,
   setDesktopSurfaceCanvasEffect,
   setDesktopSurfaceCanvasWallpaper,
-  setDesktopSurfaceSlashPrompts,
   setDesktopSurfaceVisible,
-  takeDesktopSurfaceSlashPrompt,
 } from "@/native"
 
 import { projectOpenAIChildren } from "./openai-projection"
@@ -78,9 +76,7 @@ vi.mock("@/native", () => ({
   setDesktopSurfaceAppearance: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceCanvasWallpaper: vi.fn().mockResolvedValue(undefined),
   setDesktopSurfaceCanvasEffect: vi.fn().mockResolvedValue(undefined),
-  setDesktopSurfaceSlashPrompts: vi.fn().mockResolvedValue(undefined),
-  takeDesktopSurfaceSlashPrompt: vi.fn().mockResolvedValue(null),
-  applyDesktopSurfaceSlashPrompt: vi.fn().mockResolvedValue(true),
+  insertDesktopSurfacePromptText: vi.fn().mockResolvedValue(true),
   setDesktopSurfaceBounds: vi.fn().mockResolvedValue(undefined),
   reconcileDesktopSurfaceBounds: vi.fn().mockResolvedValue(false),
   setDesktopSurfaceVisible: vi.fn().mockResolvedValue(undefined),
@@ -228,60 +224,77 @@ describe("Desktop native OpenAI child binding", () => {
     expect(await screen.findByText("Workspace status")).toBeInTheDocument()
   })
 
-  it("expands an exact primary slash Prompt in the composer without spawning an agent", async () => {
-    vi.mocked(applyDesktopSurfaceSlashPrompt).mockClear()
-    vi.mocked(setDesktopSurfaceSlashPrompts).mockClear()
-    vi.mocked(takeDesktopSurfaceSlashPrompt)
-      .mockReset()
-      .mockResolvedValueOnce("commit")
-      .mockResolvedValue(null)
+  it("inserts a selected workspace or global Prompt into the primary draft without submitting", async () => {
+    vi.mocked(insertDesktopSurfacePromptText).mockClear()
     vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(
-      async (operation) => {
-        if (operation === "workspace.list")
-          return [{ id: "ws_example", path: "/project" }]
-        if (operation === "skill.inventory.list")
+      async (operation, input) => {
+        if (operation === "workspace.list") {
+          return [
+            { id: "ws_example", path: "/project/a-long-workspace-directory" },
+          ]
+        }
+        if (operation === "skill.inventory.list") {
           return { effective: true, skills: [{ name: "review" }] }
-        if (operation === "prompt.get")
+        }
+        if (operation === "prompt.get") {
+          const name = (input as { name: string }).name
           return {
             messages: [
               {
                 role: "user",
-                content: { type: "text", text: "Commit changes" },
+                content: {
+                  type: "text",
+                  text:
+                    name === "commit"
+                      ? "Commit changes"
+                      : "Global instructions",
+                },
               },
             ],
           }
-        if (operation === "prompt.list")
+        }
+        if (operation === "prompt.list") {
           return [
             {
               scope: "workspace",
               definition: {
                 version: 1,
                 name: "commit",
-                messages: [
-                  {
-                    role: "user",
-                    content: { type: "text", text: "Commit changes" },
-                  },
-                ],
+                description: "Save changes",
+                messages: [],
               },
+            },
+            {
+              scope: "global",
+              definition: {
+                version: 1,
+                name: "commit",
+                description: "Overridden global action",
+                messages: [],
+              },
+            },
+            {
+              scope: "global",
+              definition: { version: 1, name: "global_only", messages: [] },
             },
             {
               scope: "global",
               definition: { version: 1, name: "review", messages: [] },
             },
           ]
+        }
         return undefined
       }
     )
     vi.mocked(readDesktopOpenAIState).mockResolvedValue({
-      target_id: "slash_target",
-      run_id: "slash_run",
+      target_id: "prompt_target",
+      run_id: "prompt_run",
       connection_generation: 4,
       synchronized: true,
       agents: [],
       surfaces: [
         {
-          surface_id: "surface_slash_primary",
+          surface_id: "surface_prompt_primary",
           owner: "launcher_primary",
           agent_id: "",
           workspace_id: "",
@@ -289,11 +302,12 @@ describe("Desktop native OpenAI child binding", () => {
         },
       ],
     })
+    const user = userEvent.setup()
     const view = render(
       <TooltipProvider>
         <DesktopOpenAIWorkspace
           phase="connected"
-          targetId="slash_target"
+          targetId="prompt_target"
           panels={{ primary: 100, fanout: 0 }}
           collapsed
           obscured={false}
@@ -303,29 +317,56 @@ describe("Desktop native OpenAI child binding", () => {
       </TooltipProvider>
     )
     try {
-      await waitFor(
-        () =>
-          expect(setDesktopSurfaceSlashPrompts).toHaveBeenCalledWith(
-            "surface_slash_primary",
-            ["commit"]
-          ),
-        { timeout: 4000 }
+      await user.click(
+        await screen.findByRole("button", { name: "Browse Prompts" })
       )
-      await waitFor(
-        () =>
-          expect(applyDesktopSurfaceSlashPrompt).toHaveBeenCalledWith(
-            "surface_slash_primary",
-            "commit",
-            "Commit changes"
-          ),
-        { timeout: 4500 }
+      expect(
+        await screen.findByRole("dialog", { name: "Insert Prompt" })
+      ).toBeInTheDocument()
+      expect(
+        await screen.findByRole("button", { name: "Insert Prompt commit" })
+      ).toBeEnabled()
+      expect(
+        screen.getAllByRole("button", { name: "Insert Prompt commit" })
+      ).toHaveLength(1)
+      expect(screen.getByText("Save changes")).toBeInTheDocument()
+      expect(
+        document.querySelectorAll(
+          "[data-prompt-scope-dialog] [data-slot='scroll-area']"
+        )
+      ).toHaveLength(2)
+      await user.click(
+        screen.getByRole("button", { name: "Insert Prompt commit" })
       )
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+      await waitFor(() =>
+        expect(insertDesktopSurfacePromptText).toHaveBeenCalledWith(
+          "surface_prompt_primary",
+          "Commit changes"
+        )
+      )
+      expect(
+        screen.queryByRole("dialog", { name: "Insert Prompt" })
+      ).not.toBeInTheDocument()
       expect(
         vi
           .mocked(invokeDesktopRuntimeOperation)
           .mock.calls.some(([operation]) => operation === "managed-agent.spawn")
       ).toBe(false)
+
+      await user.click(screen.getByRole("button", { name: "Browse Prompts" }))
+      await user.click(screen.getByRole("button", { name: "Global Prompts" }))
+      await user.click(
+        await screen.findByRole("button", { name: "Insert Prompt global_only" })
+      )
+      await waitFor(() =>
+        expect(insertDesktopSurfacePromptText).toHaveBeenCalledWith(
+          "surface_prompt_primary",
+          "Global instructions"
+        )
+      )
+      expect(vi.mocked(insertDesktopSurfacePromptText).mock.calls).toHaveLength(
+        2
+      )
     } finally {
       view.unmount()
     }
