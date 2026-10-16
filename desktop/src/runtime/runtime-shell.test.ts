@@ -6,12 +6,15 @@ import type {
   RuntimeTargetsSnapshot,
   RuntimeTargetView,
 } from "@/native/runtime"
+import * as nativeRuntime from "@/native/runtime"
 
 import type { DesktopSetupClient } from "../setup/client"
 import {
   resolveDesktopActiveRuntimeSession,
   resolveDesktopShellPhase,
   runtimeInventoryNeedsSync,
+  runtimeSwitchInventoryMatchesResult,
+  runtimeSwitchResultMatchesTarget,
   useDesktopRuntimeShell,
 } from "./runtime-shell"
 
@@ -99,6 +102,372 @@ describe("Desktop runtime shell", () => {
       generation: 2,
       runId: "run_target_bbbbbbbbbbbbbbbb",
     })
+  })
+
+  it("rejects cross-target and stale-generation native cutover responses", () => {
+    const destination = snapshot("connected", "target_bbbbbbbbbbbbbbbb")
+    const result = switchResult(destination)
+    expect(
+      runtimeSwitchInventoryMatchesResult(
+        result,
+        destination,
+        "target_bbbbbbbbbbbbbbbb"
+      )
+    ).toBe(true)
+    expect(
+      runtimeSwitchResultMatchesTarget(result, "target_aaaaaaaaaaaaaaaa")
+    ).toBe(false)
+    const staleInventory = snapshot("connected")
+    expect(
+      runtimeSwitchInventoryMatchesResult(
+        result,
+        staleInventory,
+        "target_bbbbbbbbbbbbbbbb"
+      )
+    ).toBe(false)
+    const mixedInventory = snapshot("connected", "target_bbbbbbbbbbbbbbbb")
+    mixedInventory.connection.run_id = "run_prior_session"
+    expect(
+      runtimeSwitchInventoryMatchesResult(
+        result,
+        mixedInventory,
+        "target_bbbbbbbbbbbbbbbb"
+      )
+    ).toBe(false)
+    const replacement = structuredClone(destination)
+    replacement.switch_generation = result.switch_generation + 1
+    replacement.connection.run_id = "run_reconnected_successor"
+    expect(
+      runtimeSwitchInventoryMatchesResult(
+        result,
+        replacement,
+        "target_bbbbbbbbbbbbbbbb"
+      )
+    ).toBe(true)
+  })
+
+  it("drops an out-of-order discovery result after a newer explicit target selection", async () => {
+    const fixture = clientFixture()
+    const { result } = renderHook(() => useDesktopRuntimeShell(fixture.client))
+    await waitFor(() => expect(result.current.phase).toBe("connected"))
+
+    let completeOldRefresh!: (value: RuntimeTargetsSnapshot) => void
+    const stale = new Promise<RuntimeTargetsSnapshot>((resolve) => {
+      completeOldRefresh = resolve
+    })
+    const originalTargets = fixture.client.targets
+    let delayed = true
+    fixture.client.targets = () => {
+      if (delayed) {
+        delayed = false
+        return stale
+      }
+      return originalTargets()
+    }
+    await act(async () => {
+      void result.current.refresh(false)
+    })
+    await act(async () => {
+      expect(await result.current.selectTarget("target_bbbbbbbbbbbbbbbb")).toBe(
+        true
+      )
+    })
+    expect(result.current.session?.targetId).toBe(
+      "target_bbbbbbbbbbbbbbbb"
+    )
+    await act(async () => {
+      completeOldRefresh(snapshot("connected"))
+    })
+    expect(result.current.session?.targetId).toBe(
+      "target_bbbbbbbbbbbbbbbb"
+    )
+  })
+
+  it("does not re-enable an old target when the 20-second UI advisory fires", async () => {
+    const fixture = clientFixture()
+    vi.useFakeTimers()
+    let complete!: (value: RuntimeSwitchResult) => void
+    fixture.client.activateTarget = () =>
+      new Promise<RuntimeSwitchResult>((resolve) => {
+        complete = resolve
+      })
+    const { result, unmount } = renderHook(() =>
+      useDesktopRuntimeShell(fixture.client)
+    )
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(result.current.session?.targetId).toBe(
+        "target_aaaaaaaaaaaaaaaa"
+      )
+      let finished: Promise<boolean> | undefined
+      await act(async () => {
+        finished = result.current.selectTarget("target_bbbbbbbbbbbbbbbb")
+        await vi.advanceTimersByTimeAsync(20_000)
+      })
+      expect(result.current.switchTimedOut).toBe(true)
+      expect(result.current.session).toBeNull()
+      expect(result.current.phase).toBe("connecting")
+      await act(async () => {
+        fixture.setCurrent(snapshot("connected", "target_bbbbbbbbbbbbbbbb"))
+        complete(switchResult(snapshot("connected", "target_bbbbbbbbbbbbbbbb")))
+        await finished
+      })
+      expect(result.current.switchTimedOut).toBe(false)
+      expect(result.current.session?.targetId).toBe(
+        "target_bbbbbbbbbbbbbbbb"
+      )
+    } finally {
+      unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it("reconciles a native cutover when its frontend activation promise is lost", async () => {
+    const fixture = clientFixture()
+    vi.useFakeTimers()
+    let complete!: (value: RuntimeSwitchResult) => void
+    fixture.client.activateTarget = () =>
+      new Promise<RuntimeSwitchResult>((resolve) => {
+        complete = resolve
+      })
+    const { result, unmount } = renderHook(() =>
+      useDesktopRuntimeShell(fixture.client)
+    )
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      await act(async () => {
+        void result.current.selectTarget("target_bbbbbbbbbbbbbbbb")
+        await vi.advanceTimersByTimeAsync(20_000)
+      })
+      expect(result.current.session).toBeNull()
+      fixture.setCurrent(snapshot("connected", "target_bbbbbbbbbbbbbbbb"))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100)
+      })
+      expect(result.current.session?.targetId).toBe(
+        "target_bbbbbbbbbbbbbbbb"
+      )
+      expect(result.current.switchTimedOut).toBe(false)
+      await act(async () => {
+        complete(switchResult(snapshot("connected")))
+      })
+      expect(result.current.session?.targetId).toBe(
+        "target_bbbbbbbbbbbbbbbb"
+      )
+    } finally {
+      unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it("permits a native-guarded retry after timeout without accepting the superseded response", async () => {
+    const fixture = clientFixture()
+    vi.useFakeTimers()
+    let finishFirst!: (value: RuntimeSwitchResult) => void
+    let attempts = 0
+    fixture.client.activateTarget = (targetId) => {
+      attempts++
+      if (attempts === 1)
+        return new Promise<RuntimeSwitchResult>((resolve) => {
+          finishFirst = resolve
+        })
+      fixture.setCurrent(snapshot("connected", targetId))
+      return Promise.resolve(
+        switchResult(snapshot("connected", targetId))
+      )
+    }
+    const { result, unmount } = renderHook(() =>
+      useDesktopRuntimeShell(fixture.client)
+    )
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      await act(async () => {
+        void result.current.selectTarget("target_bbbbbbbbbbbbbbbb")
+        await vi.advanceTimersByTimeAsync(20_000)
+      })
+      expect(result.current.session).toBeNull()
+      await act(async () => {
+        expect(
+          await result.current.selectTarget("target_bbbbbbbbbbbbbbbb")
+        ).toBe(true)
+      })
+      expect(attempts).toBe(2)
+      expect(result.current.session?.targetId).toBe(
+        "target_bbbbbbbbbbbbbbbb"
+      )
+      await act(async () => {
+        finishFirst(switchResult(snapshot("connected")))
+      })
+      expect(result.current.session?.targetId).toBe(
+        "target_bbbbbbbbbbbbbbbb"
+      )
+    } finally {
+      unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it("accepts a same-target reconnect with a new native run without changing the target lease", async () => {
+    const fixture = clientFixture()
+    const { result, unmount } = renderHook(() =>
+      useDesktopRuntimeShell(fixture.client)
+    )
+    try {
+      await waitFor(() => expect(result.current.phase).toBe("connected"))
+      const replacement = snapshot("connected")
+      replacement.connection.run_id = "run_reconnected"
+      fixture.setCurrent(replacement)
+      await act(async () => {
+        await result.current.refresh(false)
+      })
+      expect(result.current.session).toEqual({
+        targetId: "target_aaaaaaaaaaaaaaaa",
+        generation: 1,
+        runId: "run_reconnected",
+      })
+    } finally {
+      unmount()
+    }
+  })
+
+  it("fences connection polling until a matching native run and generation are rediscovered", async () => {
+    const fixture = clientFixture()
+    vi.useFakeTimers()
+    const connection = structuredClone(snapshot("connected").connection)
+    connection.run_id = "run_native_replacement"
+    const connectionSpy = vi
+      .spyOn(nativeRuntime, "readDesktopConnectionState")
+      .mockResolvedValue(connection)
+    const statusSpy = vi
+      .spyOn(nativeRuntime, "readDesktopAttachmentStatus")
+      .mockResolvedValue(null as never)
+    const { result, unmount } = renderHook(() =>
+      useDesktopRuntimeShell(fixture.client)
+    )
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(result.current.session?.runId).toBe(
+        "run_target_aaaaaaaaaaaaaaaa"
+      )
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500)
+      })
+      expect(result.current.session).toBeNull()
+      expect(result.current.phase).toBe("connecting")
+      const replacement = snapshot("connected")
+      replacement.connection.run_id = "run_native_replacement"
+      fixture.setCurrent(replacement)
+      await act(async () => {
+        await result.current.refresh(false)
+      })
+      expect(result.current.session).toEqual({
+        targetId: "target_aaaaaaaaaaaaaaaa",
+        generation: 1,
+        runId: "run_native_replacement",
+      })
+    } finally {
+      unmount()
+      connectionSpy.mockRestore()
+      statusSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it("releases the discovery mutex after startup attachment hangs", async () => {
+    const fixture = clientFixture("disconnected")
+    vi.useFakeTimers()
+    fixture.client.activateTarget = () => new Promise<RuntimeSwitchResult>(() => {})
+    const { result, unmount } = renderHook(() =>
+      useDesktopRuntimeShell(fixture.client)
+    )
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+        await vi.advanceTimersByTimeAsync(20_000)
+      })
+      expect(result.current.switchTimedOut).toBe(true)
+      expect(result.current.session).toBeNull()
+      fixture.setCurrent(snapshot("connected"))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2100)
+      })
+      expect(result.current.session?.targetId).toBe(
+        "target_aaaaaaaaaaaaaaaa"
+      )
+      const replacement = snapshot("connected")
+      replacement.connection.run_id = "run_after_recovery"
+      fixture.setCurrent(replacement)
+      await act(async () => {
+        expect(await result.current.refresh(false)).not.toBeNull()
+      })
+      expect(result.current.session?.runId).toBe("run_after_recovery")
+    } finally {
+      unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it("does not release the previous runtime on an uncorrelated native attachment failure", async () => {
+    const fixture = clientFixture()
+    vi.useFakeTimers()
+    fixture.client.activateTarget = () => new Promise<RuntimeSwitchResult>(() => {})
+    const statusSpy = vi
+      .spyOn(nativeRuntime, "readDesktopAttachmentStatus")
+      .mockResolvedValue({
+        stage: "failed",
+        target_id: "target_bbbbbbbbbbbbbbbb",
+        error: "failure from an earlier attempt",
+      } as never)
+    const { result, unmount } = renderHook(() =>
+      useDesktopRuntimeShell(fixture.client)
+    )
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      await act(async () => {
+        void result.current.selectTarget("target_bbbbbbbbbbbbbbbb")
+        await vi.advanceTimersByTimeAsync(22_100)
+      })
+      expect(result.current.switchTimedOut).toBe(true)
+      expect(result.current.session).toBeNull()
+      expect(result.current.phase).toBe("connecting")
+      expect(result.current.error).toContain("earlier attempt")
+    } finally {
+      unmount()
+      statusSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps sessions fenced when native activation returns a cross-target binding", async () => {
+    const fixture = clientFixture()
+    const { result, unmount } = renderHook(() =>
+      useDesktopRuntimeShell(fixture.client)
+    )
+    try {
+      await waitFor(() => expect(result.current.phase).toBe("connected"))
+      fixture.client.activateTarget = async () =>
+        switchResult(snapshot("connected"))
+      await act(async () => {
+        expect(
+          await result.current.selectTarget("target_bbbbbbbbbbbbbbbb")
+        ).toBe(false)
+      })
+      expect(result.current.session).toBeNull()
+      expect(result.current.switchTimedOut).toBe(true)
+      expect(result.current.error).toContain("different runtime target")
+    } finally {
+      unmount()
+    }
   })
 
   it("does not expose a Connected state without a complete runtime session", async () => {
@@ -234,6 +603,7 @@ describe("Desktop runtime shell", () => {
     expect(result.current.selectedTargetId).toBe("target_aaaaaaaaaaaaaaaa")
 
     await act(async () => {
+      fixture.setCurrent(snapshot("connected"))
       completeAttachment(switchResult(snapshot("connected")))
     })
     await waitFor(() => expect(result.current.phase).toBe("connected"))
