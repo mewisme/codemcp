@@ -78,6 +78,48 @@ func TestDesktopIdleConnectionReadIsBounded(t *testing.T) {
 	}
 }
 
+func TestDesktopTransportNeverPublishesCancelledRuntimeLink(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry := testRegistry(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	server, err := Start(ctx, Options{Root: root, Registry: registry})
+	if server != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled runtime advertised a desktop transport: %v %v", server, err)
+	}
+	if _, err := os.Stat(PathAt(root)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("canceled runtime left a ready discovery: %v", err)
+	}
+	_, socket := unixSocketLocation(root)
+	if _, err := os.Lstat(socket); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("canceled runtime opened a socket: %v", err)
+	}
+}
+
+func TestDesktopTransportFailedDiscoveryDrainsWorkersAndPreservesExistingOwnerPath(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	registry := testRegistry(t)
+	// Fail atomic publication without relying on filesystem permissions.
+	// The conflicting path is not our discovery generation and must survive.
+	if err := os.MkdirAll(PathAt(root), 0700); err != nil {
+		t.Fatal(err)
+	}
+	server, err := Start(t.Context(), Options{Root: root, Registry: registry})
+	if err == nil || server != nil {
+		t.Fatalf("discovery publication unexpectedly succeeded: %+v", server)
+	}
+	info, statErr := os.Stat(PathAt(root))
+	if statErr != nil || !info.IsDir() {
+		t.Fatalf("startup removed unrelated occupant of discovery path: %v", statErr)
+	}
+	_, socket := unixSocketLocation(root)
+	if _, err := os.Lstat(socket); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed startup left an active native Desktop listener: %v", err)
+	}
+}
+
 func TestDisconnectedControlRequestDrainCannotHoldTransportSlotForever(t *testing.T) {
 	var requests sync.WaitGroup
 	requests.Add(1)

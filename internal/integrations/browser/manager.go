@@ -502,6 +502,18 @@ func (manager *Manager) Snapshot() ManagerSnapshot {
 }
 
 func (manager *Manager) Close(ctx context.Context) error {
+	return manager.close(ctx, false)
+}
+
+// CloseIfIdle atomically fences new agent acquisitions against profile
+// retirement. Snapshot().ActiveLeases alone is insufficient: an agent can
+// have a pending tab reservation that has not yet become an active lease.
+// Explicit full runtime shutdown uses Close instead.
+func (manager *Manager) CloseIfIdle(ctx context.Context) error {
+	return manager.close(ctx, true)
+}
+
+func (manager *Manager) close(ctx context.Context, onlyIfIdle bool) error {
 	if manager == nil {
 		return nil
 	}
@@ -512,6 +524,10 @@ func (manager *Manager) Close(ctx context.Context) error {
 	if manager.closed {
 		manager.mu.Unlock()
 		return nil
+	}
+	if onlyIfIdle && (manager.inUseCountLocked() != 0 || manager.activeLeaseCountLocked() != 0) {
+		manager.mu.Unlock()
+		return ErrActiveLeases
 	}
 	manager.closed = true
 	manager.stopWarmTimerLocked()

@@ -67,6 +67,43 @@ func TestTunnelOnlyRuntimeRequiresNoHTTPListeners(t *testing.T) {
 	}
 }
 
+func TestHTTPListenerCandidateCancellationCannotChangeExistingOwner(t *testing.T) {
+	address := listenerPlan{Hosts: []string{"127.0.0.1"}}
+	cfg := config.Default()
+	cfg.HTTP.MCP.Enabled = true
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.HTTP.MCP.Port = testServerPort(t, probe.Addr())
+	_ = probe.Close()
+	previous, err := openHTTPBindingsExactContext(context.Background(), cfg, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer previous.CloseUnstarted()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if candidate, err := openHTTPBindingsExactContext(ctx, cfg, address); !errors.Is(err, context.Canceled) || candidate != nil {
+		t.Fatalf("canceled candidate opened a listener: %v %+v", err, candidate)
+	}
+	if len(previous.mcpListeners) != 1 {
+		t.Fatal("failed candidate stole old listener")
+	}
+	if candidate, err := openHTTPBindingsExactContext(context.Background(), cfg, address); err == nil {
+		candidate.CloseUnstarted()
+		t.Fatal("competing candidate stole old HTTP port")
+	}
+	if err := previous.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	newBindings, err := openHTTPBindingsExactContext(context.Background(), cfg, address)
+	if err != nil {
+		t.Fatalf("old listener shutdown did not release just HTTP port: %v", err)
+	}
+	newBindings.CloseUnstarted()
+}
+
 func TestRuntimeLifecycleStartingStopsAfterCoreRuntimeIsReady(t *testing.T) {
 	tests := map[string]bool{
 		"bootstrapping":     true,

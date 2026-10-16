@@ -12,7 +12,6 @@ import (
 	"go.mewis.me/codemcp/internal/auth"
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/explain"
-	"go.mewis.me/codemcp/internal/integrations/browser"
 	"go.mewis.me/codemcp/internal/integrations/chatgptweb"
 	"go.mewis.me/codemcp/internal/logger"
 	"go.mewis.me/codemcp/internal/mcp"
@@ -104,18 +103,7 @@ func (a *App) PrepareChatGPTWebLogin(ctx context.Context) error {
 	if phase == lifecycleStopping || phase == lifecycleStopped || phase == lifecycleFailed {
 		return errors.New("runtime lifecycle is unavailable for ChatGPT Web login preparation")
 	}
-	manager := a.chatGPTWeb.OwnedManager
-	if manager == nil {
-		return nil
-	}
-	snapshot := manager.Snapshot()
-	if snapshot.ActiveLeases > 0 {
-		return errors.New("ChatGPT Web login requires exclusive browser profile access while no agent tabs are active")
-	}
-	if snapshot.State == browser.ManagerClosed {
-		return nil
-	}
-	return manager.Close(ctx)
+	return a.chatGPTWeb.PrepareDesktopLogin(ctx)
 }
 
 func (a *App) BindChatGPTWebDesktopRuntime(runtime chatgptweb.DesktopRuntime) error {

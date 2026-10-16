@@ -86,6 +86,7 @@ type chatGPTBrowserRuntime interface {
 	Release(context.Context, string) error
 	Snapshot() browser.ManagerSnapshot
 	Close(context.Context) error
+	CloseIfIdle(context.Context) error
 }
 
 func (service *ChatGPTWebService) AgentBackendSettings(ctx context.Context) (chatgptweb.AgentBackendSettings, error) {
@@ -181,7 +182,7 @@ func (service *ChatGPTWebService) AgentBrowserRuntime(ctx context.Context, maxAg
 					service.runtimePendingReason = pendingBrowserRuntimeReason(profileChanged, capacityIncrease)
 					return nil, errors.New(service.runtimePendingReason)
 				}
-				if err := service.OwnedManager.Close(applicationContext(ctx)); err != nil {
+				if err := service.OwnedManager.CloseIfIdle(applicationContext(ctx)); err != nil {
 					return nil, err
 				}
 				service.OwnedManager = nil
@@ -243,7 +244,7 @@ func (service *ChatGPTWebService) ReconcileRuntimeConfig(ctx context.Context) er
 		}
 		return nil
 	}
-	if err := service.OwnedManager.Close(applicationContext(ctx)); err != nil {
+	if err := service.OwnedManager.CloseIfIdle(applicationContext(ctx)); err != nil {
 		return err
 	}
 	service.OwnedManager = nil
@@ -655,7 +656,7 @@ func (service *ChatGPTWebService) prepareInteractiveLoginLocked(ctx context.Cont
 		return errors.New("ChatGPT Web login requires exclusive browser profile access while no agent tabs are active")
 	}
 	if snapshot.State != browser.ManagerClosed {
-		if err := service.OwnedManager.Close(applicationContext(ctx)); err != nil {
+		if err := service.OwnedManager.CloseIfIdle(applicationContext(ctx)); err != nil {
 			return fmt.Errorf("retire idle ChatGPT Web browser before login: %w", err)
 		}
 	}
@@ -663,6 +664,25 @@ func (service *ChatGPTWebService) prepareInteractiveLoginLocked(ctx context.Cont
 	service.ownedRuntimeIdentity = chatGPTBrowserRuntimeIdentity{}
 	service.runtimePendingReason = ""
 	return nil
+}
+
+// PrepareDesktopLogin serializes profile retirement with the browser owner.
+// App and runtime-control must not inspect/close OwnedManager outside browserMu:
+// a concurrent agent runtime checkout or config reconciliation can otherwise
+// attach a lease to the profile between its snapshot and Close.
+func (service *ChatGPTWebService) PrepareDesktopLogin(ctx context.Context) error {
+	if service == nil {
+		return errors.New("ChatGPT Web integration service is unavailable")
+	}
+	if ctx == nil {
+		return errors.New("browser preparation context is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	service.browserMu.Lock()
+	defer service.browserMu.Unlock()
+	return service.prepareInteractiveLoginLocked(ctx)
 }
 
 func withLoginAccount(status ChatGPTWebStatus, evidence chatgptweb.AuthEvidence) ChatGPTWebStatus {
@@ -828,7 +848,11 @@ func (service *ChatGPTWebService) Logout(ctx context.Context, force bool) (ChatG
 		if snapshot.ActiveLeases > 0 && !force {
 			return ChatGPTWebStatus{}, errors.New("ChatGPT Web has active agent tabs; retry with force after acknowledging cancellation")
 		}
-		if err := service.OwnedManager.Close(ctx); err != nil {
+		close := service.OwnedManager.CloseIfIdle
+		if force {
+			close = service.OwnedManager.Close
+		}
+		if err := close(ctx); err != nil {
 			return ChatGPTWebStatus{}, err
 		}
 		service.OwnedManager = nil

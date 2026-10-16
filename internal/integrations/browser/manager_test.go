@@ -11,6 +11,43 @@ import (
 	"time"
 )
 
+func TestCloseIfIdleIsAtomicWithPendingAndActiveAgentLeases(t *testing.T) {
+	manager := &Manager{
+		pending: map[string]struct{}{"agent_pending": {}},
+		leases:  map[string]*leaseRecord{},
+	}
+	// A pending reservation has not become ActiveLeases yet, so the public
+	// snapshot count is zero. It must still block destructive profile swap.
+	if got := manager.Snapshot().ActiveLeases; got != 0 {
+		t.Fatalf("test must cover the pending-only race: %d", got)
+	}
+	if err := manager.CloseIfIdle(context.Background()); !errors.Is(err, ErrActiveLeases) {
+		t.Fatalf("pending acquisition allowed profile teardown: %v", err)
+	}
+	if manager.closed {
+		t.Fatal("pending reservation was invalidated")
+	}
+	manager.mu.Lock()
+	delete(manager.pending, "agent_pending")
+	manager.leases["agent_active"] = &leaseRecord{snapshot: LeaseSnapshot{State: LeaseActive}}
+	manager.mu.Unlock()
+	if err := manager.CloseIfIdle(context.Background()); !errors.Is(err, ErrActiveLeases) {
+		t.Fatalf("active tab allowed profile teardown: %v", err)
+	}
+	manager.mu.Lock()
+	delete(manager.leases, "agent_active")
+	manager.mu.Unlock()
+	if err := manager.CloseIfIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !manager.closed {
+		t.Fatal("idle profile was not retired")
+	}
+	if _, err := manager.Acquire(context.Background(), "another_agent"); !errors.Is(err, ErrManagerClosed) {
+		t.Fatalf("new agent joined retired browser generation: %v", err)
+	}
+}
+
 type fakeLauncher struct {
 	mu        sync.Mutex
 	launches  []LaunchRequest

@@ -88,6 +88,9 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	binding := options.Registry.RuntimeBinding()
 	if err := binding.RuntimeID.Validate(); err != nil {
 		return nil, err
@@ -120,6 +123,10 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 			return nil, bridgeErr
 		}
 		listeners = append(listeners, bridge)
+	}
+	if err := ctx.Err(); err != nil {
+		cleanup()
+		return nil, err
 	}
 
 	serverCtx, cancel := context.WithCancel(ctx)
@@ -199,8 +206,15 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 		server.discovery.Endpoints = append(server.discovery.Endpoints, listener.Endpoint())
 	}
 	if err := writeDiscovery(server.discoveryPath, server.discovery); err != nil {
-		cancel()
-		cleanup()
+		// Background session/transfer sweepers are already running. Drain
+		// them and close the WebSurface callback owner before returning.
+		_ = server.Close()
+		return nil, err
+	}
+	if err := serverCtx.Err(); err != nil {
+		// A canceled runtime cannot advertise a ready Desktop link. The
+		// generation-checked close also removes only our own discovery file.
+		_ = server.Close()
 		return nil, err
 	}
 	for _, listener := range listeners {

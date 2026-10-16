@@ -12,6 +12,7 @@ var (
 	ErrLeaseExists   = errors.New("browser tab lease already exists")
 	ErrLeaseNotFound = errors.New("browser tab lease not found")
 	ErrProfileBusy   = errors.New("browser profile is already owned by another process")
+	ErrActiveLeases  = errors.New("browser profile has active or pending agent leases")
 )
 
 type ManagerState string

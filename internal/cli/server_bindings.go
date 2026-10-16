@@ -31,6 +31,12 @@ func openHTTPBindingsExactContext(ctx context.Context, cfg config.Config, plan l
 }
 
 func openHTTPBindingsModeContext(ctx context.Context, cfg config.Config, plan listenerPlan, exact bool) (*httpBindings, error) {
+	if ctx == nil {
+		return nil, errors.New("HTTP listener operation context is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	bindings := &httpBindings{cfg: cfg, plan: plan}
 	listen := listenOnHostsWithFallbackContext
 	if exact {
@@ -42,6 +48,13 @@ func openHTTPBindingsModeContext(ctx context.Context, cfg config.Config, plan li
 		if err != nil {
 			return nil, err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		// A listener acquired at the cancellation edge belongs to this
+		// candidate only. Release it without touching the previously running
+		// listener or either Desktop native transport and browser owner.
+		bindings.CloseUnstarted()
+		return nil, err
 	}
 	return bindings, nil
 }

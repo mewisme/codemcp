@@ -155,6 +155,16 @@ func (runtime *fakeChatGPTBrowserRuntime) Close(context.Context) error {
 	return nil
 }
 
+func (runtime *fakeChatGPTBrowserRuntime) CloseIfIdle(ctx context.Context) error {
+	runtime.mu.Lock()
+	if runtime.snapshot.ActiveLeases != 0 {
+		runtime.mu.Unlock()
+		return browser.ErrActiveLeases
+	}
+	runtime.mu.Unlock()
+	return runtime.Close(ctx)
+}
+
 func (runtime *fakeChatGPTBrowserRuntime) closedSnapshot() bool {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
@@ -753,6 +763,56 @@ func TestChatGPTWebPrepareInteractiveLoginLockedRejectsActiveManagedRuntime(t *t
 	}
 	if activeRuntime.closedSnapshot() || service.OwnedManager == nil {
 		t.Fatal("interactive-login preparation closed a runtime with active agent leases")
+	}
+}
+
+func TestChatGPTWebPrepareDesktopLoginSerializesBrowserOwnerAndRefusesActiveLeases(t *testing.T) {
+	idle := &fakeChatGPTBrowserRuntime{snapshot: browser.ManagerSnapshot{State: browser.ManagerRunning, Running: true}}
+	service := NewChatGPTWebService()
+	service.OwnedManager = idle
+	service.browserMu.Lock()
+	result := make(chan error, 1)
+	go func() { result <- service.PrepareDesktopLogin(context.Background()) }()
+	select {
+	case err := <-result:
+		service.browserMu.Unlock()
+		t.Fatalf("profile retirement bypassed browser owner lock: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	if idle.closedSnapshot() {
+		service.browserMu.Unlock()
+		t.Fatal("old profile closed while another browser operation held its lock")
+	}
+	// A lease acquired while the browser owner holds its lock must prevent
+	// retirement when the queued Desktop login finally enters that lane.
+	idle.mu.Lock()
+	idle.snapshot.ActiveLeases = 1
+	idle.mu.Unlock()
+	service.browserMu.Unlock()
+	select {
+	case err := <-result:
+		if err == nil || !strings.Contains(err.Error(), "exclusive browser profile access") {
+			t.Fatalf("active lease was ignored by Desktop login preparation: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Desktop login preparation failed to release owner lock")
+	}
+	if idle.closedSnapshot() {
+		t.Fatal("active browser was closed")
+	}
+	idle.mu.Lock()
+	idle.snapshot.ActiveLeases = 0
+	idle.mu.Unlock()
+	if err := service.PrepareDesktopLogin(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !idle.closedSnapshot() || service.OwnedManager != nil {
+		t.Fatal("idle browser did not retire through owner")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := service.PrepareDesktopLogin(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled login preparation succeeded: %v", err)
 	}
 }
 
