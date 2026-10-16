@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "run_id": "run_example",
+  "revision": 42,
+  "cursor": "example_unchanged_cursor_not_a_live_token",
+  "mode": "delta",
+  "changed": false,
+  "resync_required": false,
+  "targets": [],
+  "removed": [],
+  "errors": []
+}

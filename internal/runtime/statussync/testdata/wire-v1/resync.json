@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "run_id": "run_example",
+  "revision": 45,
+  "cursor": "example_resync_cursor_not_a_live_token",
+  "mode": "full",
+  "changed": true,
+  "resync_required": true,
+  "targets": [
+    {
+      "id": "integration:codegraph",
+      "kind": "integration",
+      "owner": "integrations.codegraph",
+      "phase": "stopped",
+      "health": "disabled",
+      "ready": false,
+      "enabled": false,
+      "configured": null,
+      "generation": 0,
+      "revision": 45,
+      "observed_at": "2026-10-16T00:00:00Z",
+      "stale": false,
+      "reason_code": "disabled"
+    }
+  ],
+  "removed": [],
+  "errors": []
+}

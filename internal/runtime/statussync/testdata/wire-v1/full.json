@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "run_id": "run_example",
+  "revision": 41,
+  "cursor": "example_full_cursor_not_a_live_token",
+  "mode": "full",
+  "changed": true,
+  "resync_required": false,
+  "targets": [
+    {
+      "id": "runtime",
+      "kind": "runtime",
+      "owner": "app.App",
+      "phase": "ready",
+      "health": "healthy",
+      "ready": true,
+      "enabled": true,
+      "configured": true,
+      "generation": 3,
+      "revision": 41,
+      "observed_at": "2026-10-16T00:00:00Z",
+      "stale": false
+    },
+    {
+      "id": "service:tunnel",
+      "kind": "service",
+      "owner": "tunnel.Client",
+      "phase": "starting",
+      "health": "degraded",
+      "ready": false,
+      "enabled": true,
+      "configured": true,
+      "generation": 5,
+      "revision": 41,
+      "observed_at": "2026-10-16T00:00:00Z",
+      "stale": false,
+      "reason_code": "not_ready",
+      "operation_id": "op_example",
+      "operation_step": "verifying",
+      "details": {
+        "poll_failures": 2
+      },
+      "actions": [
+        {
+          "action": "restart",
+          "supported": true,
+          "allowed": false
+        },
+        {
+          "action": "reconnect",
+          "supported": true,
+          "allowed": false
+        }
+      ]
+    }
+  ],
+  "removed": [],
+  "errors": []
+}

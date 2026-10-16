@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "run_id": "run_example",
+  "revision": 42,
+  "cursor": "example_delta_cursor_not_a_live_token",
+  "mode": "delta",
+  "changed": true,
+  "resync_required": false,
+  "targets": [
+    {
+      "id": "service:tunnel",
+      "kind": "service",
+      "owner": "tunnel.Client",
+      "phase": "ready",
+      "health": "healthy",
+      "ready": true,
+      "enabled": true,
+      "configured": true,
+      "generation": 5,
+      "revision": 42,
+      "observed_at": "2026-10-16T00:00:00Z",
+      "stale": false,
+      "operation_id": "op_example",
+      "operation_step": "ready",
+      "details": {
+        "poll_failures": 2
+      },
+      "actions": [
+        {
+          "action": "restart",
+          "supported": true,
+          "allowed": false
+        },
+        {
+          "action": "reconnect",
+          "supported": true,
+          "allowed": false
+        }
+      ]
+    }
+  ],
+  "removed": [
+    "upstream:retired"
+  ],
+  "errors": []
+}
