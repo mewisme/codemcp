@@ -47,6 +47,7 @@ type ApprovalBridge struct {
 	lifecycleMu sync.Mutex
 	cancel      context.CancelFunc
 	sub         *approval.EventSubscription
+	stopping    chan struct{}
 	wg          sync.WaitGroup
 }
 
@@ -59,6 +60,9 @@ func NewApprovalBridge(events *approval.EventStream, coordinator *Coordinator, o
 }
 
 func (b *ApprovalBridge) Start(parent context.Context) error {
+	if parent != nil && parent.Err() != nil {
+		return parent.Err()
+	}
 	if b == nil {
 		return errors.New("approval notification bridge is unavailable")
 	}
@@ -73,6 +77,9 @@ func (b *ApprovalBridge) Start(parent context.Context) error {
 	}
 	b.lifecycleMu.Lock()
 	defer b.lifecycleMu.Unlock()
+	if b.stopping != nil {
+		return errors.New("previous approval notification worker is still draining")
+	}
 	if b.cancel != nil {
 		return nil
 	}
@@ -84,21 +91,65 @@ func (b *ApprovalBridge) Start(parent context.Context) error {
 	return nil
 }
 
+// ValidateRestart preserves the previous subscriber when manual recovery
+// cannot start a replacement because dependencies or context are unavailable.
+func (b *ApprovalBridge) ValidateRestart(parent context.Context) error {
+	if parent == nil || parent.Err() != nil {
+		return errors.New("approval notification runtime context is unavailable")
+	}
+	if b == nil || b.events == nil || b.coordinator == nil {
+		return errors.New("approval notification bridge dependencies are unavailable")
+	}
+	return nil
+}
+
 func (b *ApprovalBridge) Stop() {
+	_ = b.StopContext(context.Background())
+}
+
+// StopContext cancels the subscription immediately, then waits for its last
+// worker under the caller's deadline. A timed-out worker keeps the generation
+// fence until it exits; Start cannot overlap that worker or WaitGroup.Wait.
+func (b *ApprovalBridge) StopContext(ctx context.Context) error {
 	if b == nil {
-		return
+		return nil
+	}
+	if ctx == nil {
+		return errors.New("approval notification stop context is unavailable")
 	}
 	b.lifecycleMu.Lock()
 	cancel, sub := b.cancel, b.sub
-	b.cancel, b.sub = nil, nil
+	done := b.stopping
+	if done == nil && cancel != nil {
+		done = make(chan struct{})
+		b.stopping = done
+		b.cancel, b.sub = nil, nil
+	}
 	b.lifecycleMu.Unlock()
-	if cancel != nil {
+	if done == nil {
+		return nil
+	}
+	if cancel != nil { // only the first StopContext owns this generation
 		cancel()
+		if sub != nil && b.events != nil {
+			b.events.Unsubscribe(sub)
+		}
+		go func() {
+			b.wg.Wait()
+			b.lifecycleMu.Lock()
+			if b.stopping == done {
+				b.stopping = nil
+			}
+			b.lifecycleMu.Unlock()
+			close(done)
+		}()
 	}
-	if sub != nil && b.events != nil {
-		b.events.Unsubscribe(sub)
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	b.wg.Wait()
 }
 
 func (b *ApprovalBridge) run(ctx context.Context, sub *approval.EventSubscription) {

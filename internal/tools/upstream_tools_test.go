@@ -15,9 +15,13 @@ import (
 type bridgeClient struct {
 	tools      []upstream.Tool
 	toolsErr   error
+	closeErr   error
+	onTools    func()
 	result     upstream.CallResult
 	callErr    error
 	connected  upstream.Server
+	connects   int
+	closes     int
 	callServer string
 	callTool   string
 	calls      int
@@ -25,14 +29,88 @@ type bridgeClient struct {
 
 func (c *bridgeClient) Connect(_ context.Context, server upstream.Server) error {
 	c.connected = server
+	c.connects++
 	return nil
 }
-func (*bridgeClient) Close(context.Context, string) error { return nil }
+func (c *bridgeClient) Close(context.Context, string) error { c.closes++; return c.closeErr }
 func (c *bridgeClient) Tools(context.Context, string) ([]upstream.Tool, error) {
+	if c.onTools != nil {
+		c.onTools()
+	}
 	if c.toolsErr != nil {
 		return nil, c.toolsErr
 	}
 	return append([]upstream.Tool(nil), c.tools...), nil
+}
+
+func TestRestartUpstreamProxyDoesNotPublishAfterFailedDisconnectOrSupersededConfig(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	client := &bridgeClient{tools: []upstream.Tool{{Name: "old"}}}
+	manager := upstream.NewManagerWithClient(nil, client)
+	server := upstream.Server{ID: "docs", Name: "Docs", Enabled: true, Transport: "http", URL: "https://example.test", Expose: "all"}
+	if err := manager.Add(server); err != nil {
+		t.Fatal(err)
+	}
+	registry := NewRegistry()
+	if err := RestartUpstreamProxy(t.Context(), registry, manager, server.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := registry.Schema("docs__old"); !ok {
+		t.Fatal("original proxy missing")
+	}
+	previousConnects := client.connects
+	client.tools = []upstream.Tool{{Name: "new"}}
+	client.closeErr = errors.New("private provider shutdown failure")
+	if err := RestartUpstreamProxy(t.Context(), registry, manager, server.ID); err == nil {
+		t.Fatal("failed disconnect was reported as successful reconnect")
+	}
+	if client.connects != previousConnects {
+		t.Fatal("failed disconnect must not open overlapping new upstream connection")
+	}
+	if _, ok := registry.Schema("docs__old"); !ok {
+		t.Fatal("failed disconnect destroyed last published schema")
+	}
+	if _, ok := registry.Schema("docs__new"); ok {
+		t.Fatal("new schema published after failed disconnect")
+	}
+	client.closeErr = nil
+	client.onTools = func() {
+		client.onTools = nil
+		newServer := server
+		newServer.Enabled = false
+		if err := manager.Add(newServer); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := RestartUpstreamProxy(t.Context(), registry, manager, server.ID); !errors.Is(err, upstream.ErrConnectSuperseded) {
+		t.Fatalf("superseded schema refresh error = %v", err)
+	}
+	if _, ok := registry.Schema("docs__new"); ok {
+		t.Fatal("stale tools published for disabled owner")
+	}
+	if _, ok := registry.Schema("docs__old"); !ok {
+		t.Fatal("superseded refresh destroyed earlier tool schema")
+	}
+}
+
+func TestRestartUpstreamProxyRejectsCancelledRequestWithoutDisconnect(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	client := &bridgeClient{}
+	manager := upstream.NewManagerWithClient(nil, client)
+	if err := manager.Add(upstream.Server{ID: "docs", Enabled: true, Transport: "http", URL: "https://example.test", Expose: "all"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := RestartUpstreamProxy(ctx, NewRegistry(), manager, "docs"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled restart = %v", err)
+	}
+	if client.closes != 0 || client.connects != 0 {
+		t.Fatal("cancelled request disrupted old upstream")
+	}
+	if err := RestartUpstreamProxy(nil, NewRegistry(), manager, "docs"); err == nil {
+		t.Fatal("missing owner context accepted")
+	}
 }
 func (c *bridgeClient) Call(_ context.Context, serverID, tool string, _ map[string]any) (upstream.CallResult, error) {
 	c.callServer = serverID

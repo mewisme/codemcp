@@ -79,6 +79,7 @@ type ApprovalExplainService struct {
 	runCtx      context.Context
 	sub         *approval.EventSubscription
 	stopping    bool
+	stopDone    chan struct{}
 	wg          sync.WaitGroup
 }
 
@@ -107,6 +108,9 @@ func newApprovalExplainService(manager *approval.Manager, llmService *LLMService
 }
 
 func (s *ApprovalExplainService) Start(parent context.Context) error {
+	if parent != nil && parent.Err() != nil {
+		return parent.Err()
+	}
 	if s == nil || s.manager == nil {
 		return errors.New("approval Explain service is unavailable")
 	}
@@ -114,6 +118,10 @@ func (s *ApprovalExplainService) Start(parent context.Context) error {
 		parent = context.Background()
 	}
 	s.lifecycleMu.Lock()
+	if s.stopDone != nil {
+		s.lifecycleMu.Unlock()
+		return errors.New("previous approval explanation worker is still draining")
+	}
 	if s.cancel != nil {
 		s.lifecycleMu.Unlock()
 		return nil
@@ -133,27 +141,73 @@ func (s *ApprovalExplainService) Start(parent context.Context) error {
 	return nil
 }
 
+// ValidateRestart checks owner dependencies before discarding a live
+// explanation subscriber. Start still owns the authoritative cutover.
+func (s *ApprovalExplainService) ValidateRestart(parent context.Context) error {
+	if parent == nil || parent.Err() != nil {
+		return errors.New("approval Explain runtime context is unavailable")
+	}
+	if s == nil || s.manager == nil {
+		return errors.New("approval Explain service is unavailable")
+	}
+	return nil
+}
+
 func (s *ApprovalExplainService) Stop() {
+	_ = s.StopContext(context.Background())
+}
+
+// StopContext bounds pending inference and subscription teardown. On timeout,
+// the stopping fence continues to reject worker additions and a new Start
+// until the old generation's WaitGroup fully drains.
+func (s *ApprovalExplainService) StopContext(ctx context.Context) error {
 	if s == nil {
-		return
+		return nil
+	}
+	if ctx == nil {
+		return errors.New("approval explanation stop context is unavailable")
 	}
 	s.lifecycleMu.Lock()
 	cancel, sub := s.cancel, s.sub
-	s.cancel, s.runCtx, s.sub, s.stopping = nil, nil, nil, true
+	done := s.stopDone
+	if done == nil && cancel != nil {
+		done = make(chan struct{})
+		s.stopDone = done
+		s.cancel, s.runCtx, s.sub, s.stopping = nil, nil, nil, true
+	} else if done == nil {
+		s.stopping = true
+	}
 	s.lifecycleMu.Unlock()
+	if done == nil {
+		return nil
+	}
 	if cancel != nil {
 		cancel()
+		if sub != nil && s.manager != nil {
+			s.manager.Events().Unsubscribe(sub)
+		}
+		s.mu.Lock()
+		for _, cancelInflight := range s.inflight {
+			cancelInflight()
+		}
+		s.inflight = map[string]context.CancelFunc{}
+		s.mu.Unlock()
+		go func() {
+			s.wg.Wait()
+			s.lifecycleMu.Lock()
+			if s.stopDone == done {
+				s.stopDone = nil
+			}
+			s.lifecycleMu.Unlock()
+			close(done)
+		}()
 	}
-	if sub != nil && s.manager != nil {
-		s.manager.Events().Unsubscribe(sub)
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	s.mu.Lock()
-	for _, cancelInflight := range s.inflight {
-		cancelInflight()
-	}
-	s.inflight = map[string]context.CancelFunc{}
-	s.mu.Unlock()
-	s.wg.Wait()
 }
 
 func (s *ApprovalExplainService) Status(ctx context.Context) (ApprovalExplainStatus, error) {

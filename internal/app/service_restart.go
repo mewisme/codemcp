@@ -118,20 +118,35 @@ func (a *App) RestartService(ctx context.Context, name string) error {
 			return errors.New("telegram runtime or configuration is unavailable")
 		}
 		cfg := a.Config.Snapshot().Telegram
-		a.Telegram.Stop()
-		return a.Telegram.Reconcile(runtimeCtx, cfg)
+		return a.Telegram.Restart(runtimeCtx, cfg)
 	case "approval-explain":
 		if a.ApprovalExplain == nil {
 			return errors.New("approval explanation service is unavailable")
 		}
-		a.ApprovalExplain.Stop()
+		if err := a.ApprovalExplain.ValidateRestart(runtimeCtx); err != nil {
+			return err
+		}
+		stopCtx, stopCancel := context.WithTimeout(runtimeCtx, 8*time.Second)
+		stopErr := a.ApprovalExplain.StopContext(stopCtx)
+		stopCancel()
+		if stopErr != nil {
+			return fmt.Errorf("approval explanation previous worker did not drain: %w", stopErr)
+		}
 		return a.ApprovalExplain.Start(runtimeCtx)
 	case "approval-notifications":
 		if a.ApprovalNotifications == nil {
 			return errors.New("approval notifications are unavailable")
 		}
+		if err := a.ApprovalNotifications.ValidateRestart(runtimeCtx); err != nil {
+			return err
+		}
 		a.approvalNotificationsReady.Store(false)
-		a.ApprovalNotifications.Stop()
+		stopCtx, stopCancel := context.WithTimeout(runtimeCtx, 8*time.Second)
+		stopErr := a.ApprovalNotifications.StopContext(stopCtx)
+		stopCancel()
+		if stopErr != nil {
+			return fmt.Errorf("approval notification previous worker did not drain: %w", stopErr)
+		}
 		err := a.ApprovalNotifications.Start(runtimeCtx)
 		a.approvalNotificationsReady.Store(err == nil)
 		return err
@@ -139,8 +154,16 @@ func (a *App) RestartService(ctx context.Context, name string) error {
 		if a.BackgroundNotifications == nil {
 			return errors.New("background notifications are unavailable")
 		}
+		if err := a.BackgroundNotifications.ValidateRestart(runtimeCtx); err != nil {
+			return err
+		}
 		a.completionNotificationsReady.Store(false)
-		a.BackgroundNotifications.Stop()
+		stopCtx, stopCancel := context.WithTimeout(runtimeCtx, 8*time.Second)
+		stopErr := a.BackgroundNotifications.StopContext(stopCtx)
+		stopCancel()
+		if stopErr != nil {
+			return fmt.Errorf("background notification previous worker did not drain: %w", stopErr)
+		}
 		err := a.BackgroundNotifications.Start(runtimeCtx)
 		a.completionNotificationsReady.Store(err == nil && a.CompletionNotifications != nil)
 		return err

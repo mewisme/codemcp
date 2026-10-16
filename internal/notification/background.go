@@ -38,6 +38,7 @@ type BackgroundJobBridge struct {
 	lifecycleMu sync.Mutex
 	cancel      context.CancelFunc
 	sub         *shellruntime.BackgroundWorkTerminalSubscription
+	stopping    chan struct{}
 	wg          sync.WaitGroup
 }
 
@@ -50,6 +51,9 @@ func NewBackgroundJobBridge(processes *shellruntime.ProcessManager, coordinator 
 }
 
 func (b *BackgroundJobBridge) Start(parent context.Context) error {
+	if parent != nil && parent.Err() != nil {
+		return parent.Err()
+	}
 	if b == nil || b.processes == nil {
 		return errors.New("background job notification bridge is unavailable")
 	}
@@ -61,6 +65,9 @@ func (b *BackgroundJobBridge) Start(parent context.Context) error {
 	}
 	b.lifecycleMu.Lock()
 	defer b.lifecycleMu.Unlock()
+	if b.stopping != nil {
+		return errors.New("previous background notification worker is still draining")
+	}
 	if b.cancel != nil {
 		return nil
 	}
@@ -72,21 +79,63 @@ func (b *BackgroundJobBridge) Start(parent context.Context) error {
 	return nil
 }
 
+// ValidateRestart rejects unsafe replacement before stopping the old worker.
+func (b *BackgroundJobBridge) ValidateRestart(parent context.Context) error {
+	if parent == nil || parent.Err() != nil {
+		return errors.New("background notification runtime context is unavailable")
+	}
+	if b == nil || b.processes == nil || b.coordinator == nil {
+		return errors.New("background notification bridge dependencies are unavailable")
+	}
+	return nil
+}
+
 func (b *BackgroundJobBridge) Stop() {
+	_ = b.StopContext(context.Background())
+}
+
+// StopContext bounds old-worker draining while retaining a generation fence
+// across timeouts. Never add a new subscriber until wg.Wait has completed.
+func (b *BackgroundJobBridge) StopContext(ctx context.Context) error {
 	if b == nil {
-		return
+		return nil
+	}
+	if ctx == nil {
+		return errors.New("background notification stop context is unavailable")
 	}
 	b.lifecycleMu.Lock()
 	cancel, sub := b.cancel, b.sub
-	b.cancel, b.sub = nil, nil
+	done := b.stopping
+	if done == nil && cancel != nil {
+		done = make(chan struct{})
+		b.stopping = done
+		b.cancel, b.sub = nil, nil
+	}
 	b.lifecycleMu.Unlock()
+	if done == nil {
+		return nil
+	}
 	if cancel != nil {
 		cancel()
+		if sub != nil && b.processes != nil {
+			b.processes.UnsubscribeTerminal(sub)
+		}
+		go func() {
+			b.wg.Wait()
+			b.lifecycleMu.Lock()
+			if b.stopping == done {
+				b.stopping = nil
+			}
+			b.lifecycleMu.Unlock()
+			close(done)
+		}()
 	}
-	if sub != nil && b.processes != nil {
-		b.processes.UnsubscribeTerminal(sub)
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	b.wg.Wait()
 }
 
 func (b *BackgroundJobBridge) run(ctx context.Context, sub *shellruntime.BackgroundWorkTerminalSubscription) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"go.mewis.me/codemcp/internal/upstream"
@@ -162,6 +163,12 @@ func RefreshUpstreamProxies(ctx context.Context, registry *Registry, manager *up
 // RestartUpstreamProxy replaces only one upstream connection and its published
 // tool schemas. Other upstream entries and live client sessions are untouched.
 func RestartUpstreamProxy(ctx context.Context, registry *Registry, manager *upstream.Manager, id string) error {
+	if ctx == nil {
+		return errors.New("upstream restart context is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if registry == nil || manager == nil {
 		return errors.New("upstream registry or manager is unavailable")
 	}
@@ -172,6 +179,16 @@ func RestartUpstreamProxy(ctx context.Context, registry *Registry, manager *upst
 	values, err := manager.Tools(ctx, id, true)
 	if err != nil {
 		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// A concurrent upstream reconfiguration can supersede the discovery
+	// between manager.Tools and publication. Never expose stale schemas as
+	// though they belonged to the replacement or disabled owner.
+	current, stillPresent := manager.Get(id)
+	if !stillPresent || !current.Enabled || !reflect.DeepEqual(current, server) {
+		return upstream.ErrConnectSuperseded
 	}
 	return refreshServerProxy(registry, manager, server, values)
 }

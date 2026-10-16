@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -152,6 +153,47 @@ func TestRuntimeReconcileSameFingerprintSkipsTokenRevalidation(t *testing.T) {
 	api.mu.Unlock()
 	if calls != initialCalls || runtime.Generation() != generation {
 		t.Fatalf("same-fingerprint reconcile revalidated token: calls=%d generation=%d want calls=%d generation=%d", calls, runtime.Generation(), initialCalls, generation)
+	}
+}
+
+func TestRuntimeManualRestartPreflightsBeforeReplacingPoller(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	api := &fakeAPI{}
+	cfg := config.TelegramConfig{Enabled: true, AllowedUserIDs: []int64{42}}
+	runtime := testRuntime(t, api, cfg)
+	previous := runtime.Generation()
+	if !runtime.Health().Running {
+		t.Fatal("initial polling generation not running")
+	}
+	api.mu.Lock()
+	api.getMeErr = errors.New("private provider credentials should not be forwarded")
+	api.mu.Unlock()
+	if err := runtime.Restart(t.Context(), cfg); err == nil || strings.Contains(err.Error(), "private provider") {
+		t.Fatalf("failed token preflight leaked or did not fail: %v", err)
+	}
+	if runtime.Generation() != previous || !runtime.Health().Running {
+		t.Fatal("failed preflight disrupted existing Telegram poller")
+	}
+	api.mu.Lock()
+	api.getMeErr = nil
+	api.mu.Unlock()
+	if err := runtime.Restart(t.Context(), cfg); err != nil {
+		t.Fatalf("manual restart of same fingerprint: %v", err)
+	}
+	if runtime.Generation() <= previous || !runtime.Health().Running {
+		t.Fatal("manual restart did not replace Telegram polling generation")
+	}
+	previous = runtime.Generation()
+	if err := runtime.Restart(t.Context(), config.TelegramConfig{Enabled: false}); err == nil {
+		t.Fatal("disabled Telegram manual restart accepted")
+	}
+	if runtime.Generation() != previous || !runtime.Health().Running {
+		t.Fatal("invalid manual restart replaced healthy Telegram poller")
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := runtime.Restart(cancelled, cfg); err == nil || runtime.Generation() != previous {
+		t.Fatalf("cancelled manual restart cut over: %v", err)
 	}
 }
 

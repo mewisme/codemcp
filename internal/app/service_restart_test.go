@@ -6,7 +6,11 @@ import (
 	"slices"
 	"testing"
 
+	"go.mewis.me/codemcp/internal/application"
+	"go.mewis.me/codemcp/internal/approval"
 	"go.mewis.me/codemcp/internal/config"
+	"go.mewis.me/codemcp/internal/notification"
+	shellruntime "go.mewis.me/codemcp/internal/runtime/shell"
 	"go.mewis.me/codemcp/internal/tools"
 	"go.mewis.me/codemcp/internal/upstream"
 )
@@ -111,5 +115,61 @@ func TestRestartNotificationsReadinessOnFailure(t *testing.T) {
 	a.Config = config.NewRuntimeStore(config.Default())
 	if err := a.RestartService(context.Background(), "telegram"); err == nil {
 		t.Fatal("nil Telegram runtime accepted")
+	}
+}
+
+func TestRestartWorkerPreflightPreservesReadinessOnBrokenDependencies(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	a := &App{
+		running: true, runtimeCtx: context.Background(),
+		ApprovalNotifications:   notification.NewApprovalBridge(nil, nil, notification.ApprovalBridgeOptions{}),
+		BackgroundNotifications: notification.NewBackgroundJobBridge(nil, nil, notification.BackgroundJobBridgeOptions{}),
+		ApprovalExplain:         application.NewApprovalExplainService(nil, nil, nil),
+	}
+	a.approvalNotificationsReady.Store(true)
+	a.completionNotificationsReady.Store(true)
+	for _, name := range []string{"approval-explain", "approval-notifications", "background-notifications"} {
+		if err := a.RestartService(context.Background(), name); err == nil {
+			t.Fatalf("broken owner %s was allowed to replace the previous generation", name)
+		}
+	}
+	if !a.approvalNotificationsReady.Load() || !a.completionNotificationsReady.Load() {
+		t.Fatal("failed worker preflight prematurely demoted previous owner readiness")
+	}
+}
+
+func TestRestartWorkerOwnersReconnectWithoutRestartingApp(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	approvals := approval.NewManager("worker-restart-test")
+	coordinator := notification.NewCoordinator(notification.CoordinatorOptions{})
+	processes := shellruntime.NewProcessManager(nil, nil)
+	a := &App{
+		running: true, runtimeCtx: ctx,
+		ApprovalExplain:         application.NewApprovalExplainService(approvals, nil, nil),
+		ApprovalNotifications:   notification.NewApprovalBridge(approvals.Events(), coordinator, notification.ApprovalBridgeOptions{}),
+		BackgroundNotifications: notification.NewBackgroundJobBridge(processes, coordinator, notification.BackgroundJobBridgeOptions{}),
+	}
+	if err := a.ApprovalExplain.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ApprovalNotifications.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.BackgroundNotifications.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.ApprovalExplain.Stop(); a.ApprovalNotifications.Stop(); a.BackgroundNotifications.Stop() })
+	for _, name := range []string{"approval-explain", "approval-notifications", "background-notifications"} {
+		if err := a.RestartService(context.Background(), name); err != nil {
+			t.Fatalf("restart %s: %v", name, err)
+		}
+	}
+	if !a.approvalNotificationsReady.Load() {
+		t.Fatal("approval bridge failed to recover readiness")
+	}
+	if !a.running || a.runtimeCtx != ctx {
+		t.Fatal("worker restart replaced the entire runtime context")
 	}
 }

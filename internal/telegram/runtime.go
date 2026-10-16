@@ -198,7 +198,23 @@ func (runtime *Runtime) SetSetupHandler(handler SetupHandler) {
 }
 
 func (runtime *Runtime) Reconcile(ctx context.Context, cfg config.TelegramConfig) error {
-	return runtime.reconcile(ctx, cfg, false)
+	return runtime.reconcile(ctx, cfg, false, false)
+}
+
+// Restart validates the replacement poller before disrupting the running
+// generation. Unlike ordinary Reconcile, a matching configuration still
+// replaces the poller; the previous generation survives failed preflight.
+func (runtime *Runtime) Restart(ctx context.Context, cfg config.TelegramConfig) error {
+	if runtime == nil {
+		return errors.New("telegram runtime is unavailable")
+	}
+	if !cfg.Enabled || !validAuthorization(cfg.AllowedUserIDs) {
+		return errors.New("telegram is disabled or authorization is incomplete")
+	}
+	if ctx == nil || ctx.Err() != nil {
+		return errors.New("telegram runtime context is unavailable")
+	}
+	return runtime.reconcile(ctx, cfg, false, true)
 }
 
 func (runtime *Runtime) StartSetup(ctx context.Context, cfg config.TelegramConfig) error {
@@ -211,7 +227,7 @@ func (runtime *Runtime) StartSetup(ctx context.Context, cfg config.TelegramConfi
 	if !hasSetupHandler {
 		return errors.New("telegram setup handler is unavailable")
 	}
-	return runtime.reconcile(ctx, cfg, true)
+	return runtime.reconcile(ctx, cfg, true, false)
 }
 
 func (runtime *Runtime) PromoteSetup(cfg config.TelegramConfig) error {
@@ -248,7 +264,7 @@ func (runtime *Runtime) PromoteSetup(cfg config.TelegramConfig) error {
 	return nil
 }
 
-func (runtime *Runtime) reconcile(ctx context.Context, cfg config.TelegramConfig, setupMode bool) error {
+func (runtime *Runtime) reconcile(ctx context.Context, cfg config.TelegramConfig, setupMode, force bool) error {
 	if runtime == nil {
 		return errors.New("telegram runtime is unavailable")
 	}
@@ -258,6 +274,9 @@ func (runtime *Runtime) reconcile(ctx context.Context, cfg config.TelegramConfig
 	authorizationConfigured := validAuthorization(cfg.AllowedUserIDs)
 
 	if tokenErr != nil && !errors.Is(tokenErr, secretstore.ErrNotFound) {
+		if force {
+			return errors.New("telegram token is unavailable")
+		}
 		runtime.Stop()
 		if runtime.logsMiniApp != nil {
 			_ = runtime.logsMiniApp.Reconcile(ctx, cfg, "")
@@ -269,6 +288,9 @@ func (runtime *Runtime) reconcile(ctx context.Context, cfg config.TelegramConfig
 		return tokenErr
 	}
 	if !tokenConfigured || (!setupMode && (!cfg.Enabled || !authorizationConfigured)) {
+		if force {
+			return errors.New("telegram token or authorization is unavailable")
+		}
 		runtime.Stop()
 		if runtime.logsMiniApp != nil {
 			_ = runtime.logsMiniApp.Reconcile(ctx, cfg, "")
@@ -285,7 +307,7 @@ func (runtime *Runtime) reconcile(ctx context.Context, cfg config.TelegramConfig
 	runtime.mu.RLock()
 	same := runtime.cancel != nil && runtime.fingerprint == fingerprint
 	runtime.mu.RUnlock()
-	if same {
+	if same && !force {
 		if runtime.logsMiniApp != nil && !setupMode {
 			_ = runtime.logsMiniApp.Reconcile(ctx, cfg, token)
 		}
@@ -301,6 +323,11 @@ func (runtime *Runtime) reconcile(ctx context.Context, cfg config.TelegramConfig
 	botUser, validateErr := api.GetMe(validateCtx)
 	cancelValidate()
 	if validateErr != nil {
+		// A manual restart must not tear down an otherwise healthy old
+		// generation when credentials/remote validation fail before cutover.
+		if force {
+			return errors.New("telegram bot token validation failed")
+		}
 		runtime.Stop()
 		runtime.mu.Lock()
 		runtime.config = cfg

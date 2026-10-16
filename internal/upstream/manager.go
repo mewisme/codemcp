@@ -431,17 +431,26 @@ func (m *Manager) Tools(ctx context.Context, id string, force bool) ([]Tool, err
 	}
 	tracepkg.Emit(ctx, "UPSTREAM", "upstream.tools.cache-miss", "Upstream tools cache miss", tracepkg.String("server", id), tracepkg.Bool("force_refresh", force), tracepkg.Bool("cache_present", hasCache))
 	if force {
-		m.stopToolsSubscription(id)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		disconnectSpan := tracepkg.Start(ctx, "UPSTREAM", "upstream.connection.disconnect", "Disconnecting Upstream server for forced refresh", tracepkg.String("server", id))
 		if err := m.client.Close(ctx, id); err != nil {
 			err = sanitizeRemoteError(server, err)
 			disconnectSpan.FailMessage("Forced upstream disconnect failed", err)
+			span.FailMessage("Upstream forced refresh aborted at disconnect", err)
+			m.recordErrorForServer(server, err)
+			return nil, err
 		} else {
 			disconnectSpan.EndMessage("Upstream server disconnected for forced refresh")
 		}
+		m.stopToolsSubscription(id)
 	}
 	if !m.serverStillConfigured(server) {
 		return nil, ErrConnectSuperseded
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	connectSpan := tracepkg.Start(ctx, "UPSTREAM", "upstream.connection.connect", "Connecting Upstream server", upstreamServerTraceFields(server)...)
 	if err := m.client.Connect(ctx, server); err != nil {
@@ -453,6 +462,9 @@ func (m *Manager) Tools(ctx context.Context, id string, force bool) ([]Tool, err
 	}
 	if !m.serverStillConfigured(server) {
 		return nil, ErrConnectSuperseded
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	connectSpan.EndMessage("Upstream server connected", tracepkg.Int("pid", m.client.PID(id)))
 	listSpan := tracepkg.Start(ctx, "UPSTREAM", "upstream.tools.list", "Requesting Upstream tool list", tracepkg.String("server", id))
