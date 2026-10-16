@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop now reads the Go runtime's versioned `runtime.status.sync` snapshot/delta/page contract over its existing authenticated native operation transport. Workspace permission filtering and signed cursors stay in the single Go status hub; target/run/generation postflight checks reject stale Desktop responses without exposing the local control bearer, creating another status store, or treating status action hints as mutation authorization.
+
 - Desktop offline runtime lifecycle actions now require a fresh native target generation, unchanged inspected state, explicit confirmation and trusted shell origin before invoking the existing Go-owned launcher command. Missing native CodeMCP executables are classified as prerequisites instead of generic retryable discovery failures; shared RuntimeClient rejects malformed target/run/generation bindings and does not infer setup can supply an unverified binary.
 
 - Go runtime status sync now wakes single-target long-poll clients only for changes to their selected owner, rather than scheduling them for unrelated target updates. Bounded all-target HTTP pagination clones only the authorized current page instead of the entire catalog, while preserving signed run/scope/revision cursors and existing 409 resync behavior. New high-concurrency and 104-request admission tests cover wakeup fanout, overflow/tombstones, authorization, redaction and slot cleanup; latency and memory benchmarks are included.

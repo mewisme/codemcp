@@ -16,6 +16,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/idgen"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
+	"go.mewis.me/codemcp/internal/runtime/statussync"
 	"go.mewis.me/codemcp/internal/version"
 )
 
@@ -47,6 +48,8 @@ type Options struct {
 	Root              string
 	Registry          *desktopprotocol.Registry
 	Operations        OperationDispatcher
+	StatusHub         *statussync.Hub
+	StatusScope       func(context.Context) (statussync.Scope, error)
 	Streams           StreamSources
 	EnableWSLLoopback bool
 }
@@ -60,6 +63,9 @@ type Server struct {
 	notifications   *DesktopNotificationBridge
 	registry        *desktopprotocol.Registry
 	operations      OperationDispatcher
+	statusHub       *statussync.Hub
+	statusScope     func(context.Context) (statussync.Scope, error)
+	statusSlots     chan struct{}
 	streams         StreamSources
 	subscriptions   *desktopSubscriptionRegistry
 	discoveryPath   string
@@ -92,6 +98,10 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 		return nil, err
 	}
 	binding := options.Registry.RuntimeBinding()
+	if (options.StatusHub == nil) != (options.StatusScope == nil) ||
+		(options.StatusHub != nil && options.StatusHub.RunID() != string(binding.RunID)) {
+		return nil, errors.New("desktop status sync authority is not bound to runtime")
+	}
 	if err := binding.RuntimeID.Validate(); err != nil {
 		return nil, err
 	}
@@ -147,6 +157,9 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 		notifications:   notifications,
 		registry:        options.Registry,
 		operations:      options.Operations,
+		statusHub:       options.StatusHub,
+		statusScope:     options.StatusScope,
+		statusSlots:     make(chan struct{}, 32),
 		streams:         options.Streams,
 		subscriptions:   newDesktopSubscriptionRegistry(),
 		discoveryPath:   PathAt(root),
@@ -534,6 +547,9 @@ func (server *Server) serveControl(conn io.ReadWriteCloser, binding desktopproto
 }
 
 func (server *Server) handleRequest(ctx context.Context, binding desktopprotocol.SessionBinding, request desktopprotocol.Envelope) desktopprotocol.Envelope {
+	if request.Name == "runtime.status.sync" {
+		return server.handleDesktopStatusSync(ctx, binding, request)
+	}
 	if request.Name == DesktopTransferOpenRequest || request.Name == DesktopTransferReadRequest || request.Name == DesktopTransferCancelRequest {
 		return server.handleDesktopTransfer(ctx, binding, request)
 	}

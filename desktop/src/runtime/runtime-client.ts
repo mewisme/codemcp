@@ -6,6 +6,11 @@ import {
   type RuntimeOperationTransport,
 } from "@/lib/runtime-client"
 import { invokeDesktopRuntimeOperation } from "@/native/operator"
+import {
+  type StatusSyncQuery,
+  type StatusSyncResponse,
+  validateStatusSyncResponse,
+} from "./status-sync"
 
 export type DesktopRuntimeInvoke = <K extends RuntimeOperation>(
   operation: K,
@@ -34,11 +39,10 @@ export class DesktopRuntimeTransport implements RuntimeOperationTransport {
     this.binding = binding
   }
 
-  invoke<K extends RuntimeOperation>(
-    operation: K,
-    input: RuntimeOperationInput<K>,
-    options?: { confirmed?: boolean }
-  ) {
+  requireBinding(): DesktopRuntimeBinding & {
+    generation: number
+    runId: string
+  } {
     if (
       !this.binding?.targetId ||
       this.binding.targetId.trim() !== this.binding.targetId ||
@@ -47,21 +51,38 @@ export class DesktopRuntimeTransport implements RuntimeOperationTransport {
       !this.binding.runId ||
       this.binding.runId.trim() !== this.binding.runId
     ) {
-      return Promise.reject(new Error("Desktop runtime session is not bound"))
+      throw new Error("Desktop runtime session is not bound")
+    }
+    return this.binding as DesktopRuntimeBinding & {
+      generation: number
+      runId: string
+    }
+  }
+
+  invoke<K extends RuntimeOperation>(
+    operation: K,
+    input: RuntimeOperationInput<K>,
+    options?: { confirmed?: boolean }
+  ) {
+    let binding: ReturnType<DesktopRuntimeTransport["requireBinding"]>
+    try {
+      binding = this.requireBinding()
+    } catch (error) {
+      return Promise.reject(error)
     }
     return this.invokeOperation(
       operation,
       input,
       options?.confirmed ?? false,
-      this.binding.targetId,
-      this.binding.generation,
-      this.binding.runId
+      binding.targetId,
+      binding.generation,
+      binding.runId
     )
   }
 }
 
 export class DesktopRuntimeClient extends CanonicalRuntimeClient {
-  protected readonly transport: RuntimeOperationTransport
+  protected readonly transport: DesktopRuntimeTransport
   private readonly invokeOperation: DesktopRuntimeInvoke
 
   constructor(
@@ -75,6 +96,19 @@ export class DesktopRuntimeClient extends CanonicalRuntimeClient {
 
   withBinding(binding: DesktopRuntimeBinding) {
     return new DesktopRuntimeClient(this.invokeOperation, binding)
+  }
+
+  async syncStatus(query: StatusSyncQuery = {}): Promise<StatusSyncResponse> {
+    const binding = this.transport.requireBinding()
+    const response = await invokeDesktopRuntimeOperation<StatusSyncResponse>(
+      "runtime.status.sync",
+      query,
+      false,
+      binding.targetId,
+      binding.generation,
+      binding.runId
+    )
+    return validateStatusSyncResponse(response, binding.runId)
   }
 }
 

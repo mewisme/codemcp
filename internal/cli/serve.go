@@ -222,9 +222,13 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	desktop, err = desktoptransport.Start(runtimeCtx, desktoptransport.Options{
 		TargetInspector: desktoptransport.InspectLocalTarget,
 		Setup:           application.NewSetupService(),
-		Root:            config.RootPath(),
-		Registry:        desktopRegistry,
-		Operations:      runtime.Operations,
+		StatusHub:       statusHub,
+		StatusScope: func(context.Context) (statussync.Scope, error) {
+			return runtime.RuntimeDesktopStatusScope(metadata.RunID)
+		},
+		Root:       config.RootPath(),
+		Registry:   desktopRegistry,
+		Operations: runtime.Operations,
 		Streams: desktoptransport.StreamSources{
 			Journal:     recorder.Journal,
 			Events:      recorder.Stream,

@@ -16,6 +16,32 @@ fn operation_error_message(operation: &str, error: ClientError) -> String {
     error.to_string()
 }
 
+fn validate_status_sync_reply(value: &Value, expected_run_id: &str) -> Result<(), String> {
+    if value.get("schema_version").and_then(Value::as_u64) != Some(1)
+        || value.get("run_id").and_then(Value::as_str) != Some(expected_run_id)
+        || value.get("revision").and_then(Value::as_u64).is_none()
+        || value
+            .get("cursor")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+        || !matches!(
+            value.get("mode").and_then(Value::as_str),
+            Some("full" | "delta")
+        )
+        || value.get("targets").and_then(Value::as_array).is_none()
+        || value.get("removed").and_then(Value::as_array).is_none()
+        || value.get("errors").and_then(Value::as_array).is_none()
+        || value.get("changed").and_then(Value::as_bool).is_none()
+        || value
+            .get("resync_required")
+            .and_then(Value::as_bool)
+            .is_none()
+    {
+        return Err("Desktop runtime status response is stale or invalid".to_owned());
+    }
+    Ok(())
+}
+
 impl RuntimeTargetManager {
     pub async fn operation_catalog(
         &self,
@@ -104,6 +130,39 @@ impl RuntimeTargetManager {
             }
             Value::Object(fields)
         };
+        if operation == "runtime.status.sync" {
+            if confirmed {
+                return Err("runtime status sync cannot request confirmation".to_owned());
+            }
+            let value = client
+                .request(operation, Some(payload))
+                .await
+                .map_err(|error| operation_error_message(operation, error))?
+                .ok_or_else(|| "Desktop runtime status response is missing".to_owned())?;
+            validate_status_sync_reply(
+                &value,
+                expected_run_id.ok_or("Desktop runtime session binding is required")?,
+            )?;
+            let _cutover = self.switch_lock.lock().await;
+            let active = self.active.lock().await;
+            let current = active.as_ref().ok_or("Desktop runtime session changed")?;
+            let snapshot = current.observer.snapshot();
+            if !Arc::ptr_eq(&current.client, &client)
+                || snapshot.phase != ConnectionPhase::Connected
+                || validate_operator_binding(
+                    expected_target_id,
+                    expected_generation,
+                    expected_run_id,
+                    &current.target.target_id,
+                    self.switch_generation.load(Ordering::SeqCst),
+                    snapshot.run_id.as_deref(),
+                )
+                .is_err()
+            {
+                return Err("Desktop runtime status session changed; resync required".to_owned());
+            }
+            return Ok(value);
+        }
         // Login creates a primary native child WebView and waits for human
         // interaction. Release the target switch lock so the frontend can
         // read native surfaces and position/focus the login WebView.
@@ -169,5 +228,34 @@ mod terminal_result_error_tests {
             stale: false,
         });
         assert!(operation_error_message("workspace.show", other).contains("NotFound"));
+    }
+
+    #[test]
+    fn status_sync_reply_requires_versioned_matching_run_and_safe_shape() {
+        let valid = serde_json::json!({
+            "schema_version": 1,
+            "run_id": "run_status",
+            "revision": 3,
+            "cursor": "signed_cursor",
+            "mode": "delta",
+            "changed": false,
+            "resync_required": false,
+            "targets": [],
+            "removed": [],
+            "errors": []
+        });
+        assert!(validate_status_sync_reply(&valid, "run_status").is_ok());
+        assert!(validate_status_sync_reply(&valid, "run_replaced").is_err());
+        for (key, bad) in [
+            ("schema_version", serde_json::json!(2)),
+            ("run_id", serde_json::json!("")),
+            ("cursor", serde_json::json!("")),
+            ("targets", serde_json::json!(null)),
+            ("mode", serde_json::json!("untrusted")),
+        ] {
+            let mut response = valid.clone();
+            response[key] = bad;
+            assert!(validate_status_sync_reply(&response, "run_status").is_err());
+        }
     }
 }
