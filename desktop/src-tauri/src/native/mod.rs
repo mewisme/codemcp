@@ -126,6 +126,57 @@ pub async fn desktop_runtime_lifecycle(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_runtime_dev_restart(
+    state: State<'_, NativeState>,
+    webview: tauri::Webview,
+    expected_target_id: String,
+) -> Result<runtime::DevRestartStatus, String> {
+    if webview.label() != SHELL_WEBVIEW_LABEL {
+        return Err("development restart requires the trusted Desktop shell".into());
+    }
+    state.runtime_targets().dev_restart(&expected_target_id).await
+}
+
+#[tauri::command]
+pub async fn desktop_dev_profile_read(state: State<'_, NativeState>, webview: tauri::Webview) -> Result<runtime::DesktopDevProfile, String> {
+    if webview.label() != SHELL_WEBVIEW_LABEL {
+        return Err("developer preferences require the trusted Desktop shell".into());
+    }
+    Ok(state.runtime_targets().dev_profile_read().await)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_dev_profile_update(state: State<'_, NativeState>, webview: tauri::Webview, enabled: bool, mode: String, distribution: Option<String>, source_dir: Option<String>) -> Result<runtime::DesktopDevProfile, String> {
+    if webview.label() != SHELL_WEBVIEW_LABEL {
+        return Err("developer preferences require the trusted Desktop shell".into());
+    }
+    state.runtime_targets().dev_profile_update(enabled, &mode, distribution, source_dir).await
+}
+
+#[tauri::command]
+pub fn desktop_runtime_dev_restart_status(
+    state: State<'_, NativeState>,
+    webview: tauri::Webview,
+) -> Result<runtime::DevRestartStatus, String> {
+    if webview.label() != SHELL_WEBVIEW_LABEL {
+        return Err("development restart status requires the trusted Desktop shell".into());
+    }
+    Ok(state.runtime_targets().dev_restart_status())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_runtime_dev_restart_available(
+    state: State<'_, NativeState>,
+    webview: tauri::Webview,
+    expected_target_id: String,
+) -> Result<bool, String> {
+    if webview.label() != SHELL_WEBVIEW_LABEL {
+        return Err("development restart requires the trusted Desktop shell".into());
+    }
+    Ok(state.runtime_targets().dev_restart_available(&expected_target_id).await)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn desktop_runtime_invoke(
     state: State<'_, NativeState>,
     operation: String,

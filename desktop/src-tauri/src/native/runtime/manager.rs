@@ -29,6 +29,7 @@ mod attachment;
 mod binding;
 mod candidate;
 mod discovery;
+mod dev_restart;
 mod gateway;
 mod observer;
 mod recovery;
@@ -37,6 +38,7 @@ mod targets;
 
 use attachment::AttachmentProgress;
 pub use attachment::RuntimeAttachmentStatus;
+pub use dev_restart::DevRestartStatus;
 #[cfg(test)]
 use binding::validate_expected_target_id;
 use binding::{
@@ -62,6 +64,7 @@ use super::{
     },
     persistence::{LauncherOnboardingState, LauncherPreferencesStore},
 };
+use super::dev_profile::{self, DesktopDevProfile};
 
 pub struct RuntimeTargetManager {
     notification_app: Option<AppHandle>,
@@ -81,6 +84,7 @@ pub struct RuntimeTargetManager {
     last_session_recovery: Mutex<Option<Instant>>,
     workspace_selection: RwLock<Option<String>>,
     switch_generation: AtomicU64,
+    dev_restart: StdMutex<DevRestartStatus>,
 }
 
 impl std::fmt::Debug for RuntimeTargetManager {
@@ -94,6 +98,13 @@ impl std::fmt::Debug for RuntimeTargetManager {
 }
 
 impl RuntimeTargetManager {
+    pub async fn dev_profile_read(&self) -> DesktopDevProfile {
+        dev_profile::resolve(&CommandRuntimeLauncher::production(), &self.preferences).await
+    }
+
+    pub async fn dev_profile_update(&self, enabled: bool, mode: &str, distribution: Option<String>, source_dir: Option<String>) -> Result<DesktopDevProfile, String> {
+        dev_profile::update(&CommandRuntimeLauncher::production(), &self.preferences, enabled, mode, distribution, source_dir).await
+    }
     pub async fn lifecycle_target(
         &self,
         expected_target_id: &str,
@@ -210,6 +221,7 @@ impl RuntimeTargetManager {
             "synchronized": connected && snapshot.synchronized,
         }))
     }
+
     pub fn production(
         notification_app: AppHandle,
         preferences: Arc<LauncherPreferencesStore>,
@@ -233,6 +245,7 @@ impl RuntimeTargetManager {
             last_session_recovery: Mutex::new(None),
             workspace_selection: RwLock::new(None),
             switch_generation: AtomicU64::new(0),
+            dev_restart: StdMutex::new(DevRestartStatus::default()),
         })
     }
 

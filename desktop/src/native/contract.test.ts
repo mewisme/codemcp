@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import * as native from "../native"
+import {
+  desktopDevRestartAvailable,
+  readDesktopDevRestartStatus,
+  startDesktopDevRestart,
+} from "./dev-restart"
 import { hideDesktop, setLauncherStartup } from "./lifecycle"
 import { takeDesktopNavigation } from "./navigation"
 import { setDesktopNotificationPreferences } from "./notifications"
@@ -153,5 +158,19 @@ describe("Desktop native IPC compatibility facade", () => {
     expect(invoke).toHaveBeenCalledWith("desktop_surface_geometry_snapshot", {
       surface_id: "surface_one",
     })
+  })
+
+  it("uses native launcher-only commands for source rebuild and progress while Go is offline", async () => {
+    await desktopDevRestartAvailable("target-dev")
+    await startDesktopDevRestart("target-dev")
+    await readDesktopDevRestartStatus()
+    expect(invoke.mock.calls).toEqual([
+      [
+        "desktop_runtime_dev_restart_available",
+        { expected_target_id: "target-dev" },
+      ],
+      ["desktop_runtime_dev_restart", { expected_target_id: "target-dev" }],
+      ["desktop_runtime_dev_restart_status"],
+    ])
   })
 })

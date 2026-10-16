@@ -36,7 +36,7 @@ pub(super) struct WslDevRuntime {
     pub(super) source_dir: String,
 }
 
-pub(super) fn validate_distribution(value: &str) -> Result<(), RuntimeLauncherError> {
+pub(crate) fn validate_distribution(value: &str) -> Result<(), RuntimeLauncherError> {
     if value.is_empty()
         || value.len() > 256
         || value

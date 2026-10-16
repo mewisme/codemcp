@@ -2,6 +2,7 @@ import {
   ArrowUpCircle,
   CircleAlert,
   CircleCheck,
+  Hammer,
   MoreHorizontal,
   RefreshCw,
   RotateCcw,
@@ -25,6 +26,7 @@ import type { RuntimeTargetView } from "@/native/runtime"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
 import { DesktopConfirmation } from "../shell/desktop-confirmation"
+import { DesktopDevRestartLifecycle } from "./dev-restart-lifecycle"
 import { useRuntimeActions } from "./runtime-actions"
 import { RuntimeReadiness } from "./runtime-readiness"
 
@@ -49,6 +51,7 @@ export function DesktopRuntimeOperatorPage({
     connected,
     managed,
     canRestart,
+    canDevRestart,
     canStop,
     canStart,
     canRetry,
@@ -143,6 +146,14 @@ export function DesktopRuntimeOperatorPage({
                   >
                     <RotateCcw /> Restart runtime
                   </DropdownMenuItem>
+                  {canDevRestart && (
+                    <DropdownMenuItem
+                      disabled={!canDevRestart || busy}
+                      onSelect={() => setAction("dev-restart")}
+                    >
+                      <Hammer /> Dev rebuild & restart
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     disabled={!canRetry || busy}
                     onSelect={() => void retry()}
@@ -202,6 +213,7 @@ export function DesktopRuntimeOperatorPage({
           )}
         </CardContent>
       </Card>
+      {target && <DesktopDevRestartLifecycle targetId={target.target_id} />}
       <DesktopConfirmation
         open={action !== null}
         onOpenChange={(open) => {
@@ -210,12 +222,18 @@ export function DesktopRuntimeOperatorPage({
         title={
           action === "down"
             ? "Stop managed runtime?"
-            : action === "restart"
-              ? "Restart managed runtime?"
-              : "Update managed runtime?"
+            : action === "dev-restart"
+              ? "Rebuild and restart development runtime?"
+              : action === "restart"
+                ? "Restart managed runtime?"
+                : "Update managed runtime?"
         }
-        description="This command is executed through CodeMCP's canonical runtime lifecycle. It may interrupt Desktop sessions and active work. The launcher itself will not be updated."
-        confirmLabel={`Confirm ${action === "down" ? "stop" : action === "restart" ? "restart" : "update"}`}
+        description={
+          action === "dev-restart"
+            ? "Rebuild the embedded frontend and Go binary from the configured WSL development source, restart the managed service, then verify readiness. Active sessions will be interrupted. Desktop remains open to show progress."
+            : "This command is executed through CodeMCP's canonical runtime lifecycle. It may interrupt Desktop sessions and active work. The launcher itself will not be updated."
+        }
+        confirmLabel={`Confirm ${action === "down" ? "stop" : action === "dev-restart" ? "rebuild & restart" : action === "restart" ? "restart" : "update"}`}
         destructive={action === "down"}
         onConfirm={() => void confirmAction()}
       />

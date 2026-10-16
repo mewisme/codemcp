@@ -76,6 +76,17 @@ struct LauncherPreferences {
     selected_target: Option<SelectedRuntimeTarget>,
     #[serde(default)]
     onboarding: LauncherOnboardingState,
+    #[serde(default)]
+    dev_profile: DeveloperProfilePreferences,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeveloperProfilePreferences {
+    pub enabled: bool,
+    #[serde(default)]
+    pub manual: bool,
+    pub distribution: Option<String>,
+    pub source_dir: Option<String>,
 }
 
 pub struct LauncherPreferencesStore {
@@ -115,6 +126,7 @@ impl LauncherPreferencesStore {
                 primary_last_url: None,
                 selected_target: None,
                 onboarding: LauncherOnboardingState::default(),
+                dev_profile: DeveloperProfilePreferences::default(),
             },
             Err(error) => {
                 return Err(format!("read Desktop launcher preferences: {error}"));
@@ -179,6 +191,23 @@ impl LauncherPreferencesStore {
             .lock()
             .ok()
             .and_then(|value| value.selected_target.clone())
+    }
+
+    pub fn dev_profile(&self) -> DeveloperProfilePreferences {
+        self.value.lock().map(|v| v.dev_profile.clone()).unwrap_or_default()
+    }
+
+    pub fn save_dev_profile(&self, profile: DeveloperProfilePreferences) -> Result<(), String> {
+        let mut value = self.value.lock().map_err(|_| "Desktop launcher preferences lock is poisoned".to_owned())?;
+        let previous = value.dev_profile.clone();
+        value.dev_profile = profile;
+        // Preserve the previous persisted state on an I/O failure.
+        let data = serde_json::to_vec_pretty(&*value).map_err(|error| error.to_string())?;
+        if let Err(error) = write_preferences(&self.path, &data) {
+            value.dev_profile = previous;
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn save_selected(&self, selected: SelectedRuntimeTarget) -> Result<(), String> {

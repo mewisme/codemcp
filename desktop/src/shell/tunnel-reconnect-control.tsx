@@ -8,7 +8,10 @@ import {
 } from "lucide-react"
 
 import { StatusBadge } from "@/components/display/status-badge"
-import type { StatusBadgeTone } from "@/components/display/status-badge-tone"
+import {
+  type StatusBadgeTone,
+  statusToneColorClasses,
+} from "@/components/display/status-badge-tone"
 import { Button } from "@/components/ui/button"
 import {
   Popover,
@@ -98,6 +101,7 @@ export function DesktopTunnelReconnectControl({
   compact?: boolean
 }) {
   const label = labelForTunnel(model)
+  const tone = toneForTunnel(model)
   const canRestart =
     model.available &&
     Boolean(model.status?.tunnel_enabled && model.status.tunnel_configured) &&
@@ -116,20 +120,18 @@ export function DesktopTunnelReconnectControl({
               data-desktop-tunnel-status={label
                 .toLowerCase()
                 .replaceAll(" ", "-")}
-              className={cn("gap-1.5", !compact && "px-1.5")}
+              data-status-tone={tone}
+              className={cn(
+                "gap-1.5",
+                statusToneColorClasses[tone].text,
+                compact && "[&_svg]:size-3.5!",
+                !compact && "px-1.5"
+              )}
             >
-              <StatusBadge
-                tone={toneForTunnel(model)}
-                className={cn(
-                  "gap-1",
-                  compact && "border-0 bg-transparent px-0"
-                )}
-              >
-                <LifecycleIcon model={model} />
-                {!compact && (
-                  <span className="max-w-32 truncate">Tunnel: {label}</span>
-                )}
-              </StatusBadge>
+              <LifecycleIcon model={model} />
+              {!compact && (
+                <span className="max-w-32 truncate">Tunnel: {label}</span>
+              )}
             </Button>
           </PopoverTrigger>
         </TooltipTrigger>
@@ -146,11 +148,8 @@ export function DesktopTunnelReconnectControl({
         <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
           <div className="flex min-w-0 flex-col gap-1">
             <p className="text-sm font-semibold">OpenAI Secure MCP Tunnel</p>
-            <p className="text-xs text-muted-foreground">
-              Manual connection lifecycle
-            </p>
           </div>
-          <StatusBadge tone={toneForTunnel(model)} className="shrink-0">
+          <StatusBadge tone={tone} className="shrink-0">
             {label}
           </StatusBadge>
         </div>

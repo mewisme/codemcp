@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 
+import { statusToneColorClasses } from "@/components/display/status-badge-tone"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
 import { DesktopTunnelReconnectControl } from "./tunnel-reconnect-control"
@@ -81,6 +82,16 @@ describe("DesktopTunnelReconnectControl", () => {
       expect(
         screen.getByRole("button", { name: /Reconnecting OpenAI Tunnel/i })
       ).toBeDisabled()
+      const trigger = screen.getByRole("button", { name: /OpenAI Tunnel:/ })
+      expect(trigger).toHaveAttribute("data-size", compact ? "icon-sm" : "sm")
+      expect(trigger).toHaveAttribute("data-status-tone", "active")
+      expect(trigger).toHaveClass(
+        ...statusToneColorClasses.active.text.split(" ")
+      )
+      expect(trigger.querySelector("[data-slot='badge']")).toBeNull()
+      if (compact) {
+        expect(trigger).toHaveClass("[&_svg]:size-3.5!")
+      }
       expect(screen.getByText(/last successful poll/i)).toBeInTheDocument()
       expect(screen.getByText("tunnel_client_not_seen")).toBeInTheDocument()
       expect(screen.getByText("req_test")).toBeInTheDocument()

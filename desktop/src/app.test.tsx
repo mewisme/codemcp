@@ -494,9 +494,7 @@ describe("DesktopApp setup gate", () => {
     )
     expect(
       document.querySelector("[data-desktop-header-actions-layout]")
-    ).toContainElement(
-      screen.getByRole("button", { name: "Refresh runtime targets" })
-    )
+    ).toContainElement(screen.getByRole("button", { name: /^System Center:/ }))
 
     await user.click(screen.getByRole("button", { name: "Agents" }))
     expect(
@@ -552,8 +550,8 @@ describe("DesktopApp setup gate", () => {
       screen.queryByRole("combobox", { name: "Active runtime target" })
     ).toBeNull()
     expect(
-      document.querySelector("[data-desktop-runtime-status]")
-    ).toHaveAttribute("aria-label", expect.stringMatching(/^Runtime status:/))
+      document.querySelector("[data-desktop-system-center-trigger]")
+    ).toHaveAttribute("aria-label", expect.stringMatching(/^System Center:/))
     await user.click(jump)
     expect(
       await screen.findByPlaceholderText(
@@ -630,12 +628,31 @@ describe("DesktopApp setup gate", () => {
       { timeout: 5000 }
     )
 
-    await user.click(
-      screen.getByRole("button", { name: "Customize Desktop appearance" })
-    )
-    const popover = document.querySelector('[data-slot="popover-content"]')
+    await user.click(screen.getByRole("button", { name: /^System Center:/ }))
+    await user.click(screen.getByRole("tab", { name: "Appearance" }))
+    const popover = document.querySelector("[data-desktop-system-center]")
     expect(popover).toBeInTheDocument()
     expect(popover).toHaveClass("p-0", "gap-0")
+    // Constrain the entire popover; only the tab body may scroll. The
+    // Services list must never paint under the pinned footer when crowded.
+    expect(popover).toHaveClass("flex-col", "overflow-hidden")
+    expect(popover?.className).toContain(
+      "--radix-popover-content-available-height"
+    )
+    expect(popover?.querySelector("[data-slot='tabs']")).toHaveClass(
+      "min-h-0",
+      "overflow-hidden"
+    )
+    const scrollBody = popover?.querySelector(
+      "[data-desktop-system-center-scroll]"
+    )
+    expect(scrollBody).toHaveClass("min-h-0", "flex-1", "overflow-hidden")
+    expect(
+      scrollBody?.querySelector("[data-slot='scroll-area-viewport']")
+    ).toBeInTheDocument()
+    expect(
+      popover?.querySelector("[data-desktop-system-center-footer]")
+    ).toHaveClass("shrink-0", "bg-popover")
     expect(
       screen.getByRole("radiogroup", { name: "Desktop display mode" })
     ).toHaveClass("grid", "w-full", "grid-cols-2")
@@ -740,30 +757,30 @@ describe("DesktopApp setup gate", () => {
       within(titlebar).getByRole("button", { name: "Toggle Sidebar" })
     ).toHaveClass("size-7!")
     expect(
-      within(titlebar).getByRole("button", { name: /Runtime status:/ })
+      within(titlebar).getByRole("button", { name: /^System Center:/ })
     ).toBeVisible()
     expect(
-      within(titlebar).getByRole("button", { name: /Runtime status:/ })
-    ).toHaveClass("h-5", "px-2")
-    expect(
-      within(titlebar).getByRole("button", { name: /Runtime status:/ })
+      within(titlebar).getByRole("button", { name: /^System Center:/ })
     ).toHaveAttribute("data-status-tone", "success")
+    expect(
+      within(titlebar).getByRole("button", { name: /^System Center:/ })
+    ).toHaveAttribute("data-size", "icon-sm")
+    expect(
+      within(titlebar)
+        .getByRole("button", { name: /^System Center:/ })
+        .querySelector("[data-slot='badge']")
+    ).toBeNull()
     expect(
       titlebar.querySelector('[data-desktop-header-actions-layout="titlebar"]')
     ).toHaveClass("gap-1")
     expect(
-      within(titlebar).getByRole("button", { name: "Refresh runtime targets" })
-    ).toBeVisible()
-    expect(
-      within(titlebar).getByRole("button", {
-        name: "Customize Desktop appearance",
-      })
-    ).toBeVisible()
+      within(titlebar).getAllByRole("button", { name: /^System Center:/ })
+    ).toHaveLength(1)
     expect(
       within(titlebar).getByRole("button", { name: "Jump to" })
     ).toHaveTextContent(/CodeMCP Desktop\s*\/\s*Settings/)
     expect(
-      document.querySelectorAll("[data-desktop-runtime-status]")
+      document.querySelectorAll("[data-desktop-system-center-trigger]")
     ).toHaveLength(1)
 
     await user.click(screen.getByRole("button", { name: "Agents" }))
@@ -829,7 +846,7 @@ describe("DesktopApp setup gate", () => {
       document.querySelector("[data-desktop-sidebar-trigger='header']")
     ).toBeVisible()
     expect(
-      document.querySelectorAll("[data-desktop-runtime-status]")
+      document.querySelectorAll("[data-desktop-system-center-trigger]")
     ).toHaveLength(1)
     expect(
       JSON.parse(
@@ -877,7 +894,7 @@ describe("DesktopApp setup gate", () => {
     ).toBeInTheDocument()
     expect(
       within(titlebar)
-        .getByRole("button", { name: "Refresh runtime targets" })
+        .getByRole("button", { name: /^System Center:/ })
         .closest("[data-titlebar-right-group]")
     ).toBeInTheDocument()
     expect(promptWorkspace).toHaveAttribute("data-size", "icon-sm")
@@ -918,12 +935,7 @@ describe("DesktopApp setup gate", () => {
 
   it.each([
     { name: "Toggle Sidebar", tooltip: "Toggle sidebar" },
-    { name: /^Runtime status:/, tooltip: "View runtime details" },
-    { name: "Refresh runtime targets", tooltip: "Refresh runtime targets" },
-    {
-      name: "Customize Desktop appearance",
-      tooltip: "Customize Desktop appearance",
-    },
+    { name: /^System Center:/, tooltip: "System Center" },
   ])(
     "shows the $tooltip tooltip on the titlebar",
     async ({ name, tooltip }) => {
@@ -940,10 +952,14 @@ describe("DesktopApp setup gate", () => {
       const control = within(titlebar).getByRole("button", { name })
       await user.hover(control)
       expect(await screen.findByRole("tooltip")).toHaveTextContent(tooltip)
-      if (name === "Customize Desktop appearance") {
+      if (tooltip === "System Center") {
         await user.click(control)
         expect(
-          await screen.findByRole("button", { name: "Appearance settings" })
+          await screen.findByText("Desktop & selected runtime")
+        ).toBeVisible()
+        await user.click(screen.getByRole("tab", { name: "Appearance" }))
+        expect(
+          screen.getByRole("button", { name: "Appearance settings" })
         ).toBeVisible()
       }
     }

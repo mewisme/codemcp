@@ -104,7 +104,7 @@ function DesktopControlCenterShell({
   const location = useLocation()
   const { state: layout, update: updateLayout } = useDesktopLayoutState()
   const { commandOpen, setCommandOpen } = useDesktopCommandPalette()
-  const [presentationOpen, setPresentationOpen] = useState(false)
+  const [systemOpen, setSystemOpen] = useState(false)
   const [tunnelOpen, setTunnelOpen] = useState(false)
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection>("appearance")
@@ -142,11 +142,7 @@ function DesktopControlCenterShell({
   const [approvalOpen, setApprovalOpen] = useState(false)
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false)
   const webviewObscured =
-    commandOpen ||
-    presentationOpen ||
-    tunnelOpen ||
-    approvalOpen ||
-    workspaceMenuOpen
+    commandOpen || systemOpen || tunnelOpen || approvalOpen || workspaceMenuOpen
   const boundRuntimeClient = useMemo(
     () =>
       runtimeClient instanceof DesktopRuntimeClient
@@ -303,13 +299,21 @@ function DesktopControlCenterShell({
                 <DesktopHeaderActions
                   compact
                   phase={runtime.phase}
+                  target={runtime.activeTarget ?? null}
+                  tunnel={tunnel}
+                  systemOpen={systemOpen && overlayReady}
+                  onSystemOpenChange={setSystemOpen}
+                  developerModeEnabled={developerModeEnabled}
                   onRefresh={() => void runtime.refresh()}
                   onOpenRuntime={() => go("/runtime")}
-                  presentationOpen={presentationOpen && overlayReady}
-                  onPresentationOpenChange={setPresentationOpen}
                   onOpenAppearance={() => {
-                    setPresentationOpen(false)
+                    setSystemOpen(false)
                     setSettingsSection("appearance")
+                    go("/settings")
+                  }}
+                  onOpenDeveloper={() => {
+                    setSystemOpen(false)
+                    setSettingsSection("desktop")
                     go("/settings")
                   }}
                 />,
@@ -326,17 +330,24 @@ function DesktopControlCenterShell({
             {!titlebarMode ? (
               <DesktopHeader
                 phase={runtime.phase}
+                target={runtime.activeTarget ?? null}
+                tunnel={tunnel}
+                systemOpen={systemOpen && overlayReady}
+                onSystemOpenChange={setSystemOpen}
+                developerModeEnabled={developerModeEnabled}
                 onRefresh={() => void runtime.refresh()}
                 onOpenRuntime={() => go("/runtime")}
-                tunnel={tunnel}
                 tunnelOpen={tunnelOpen && overlayReady}
                 onTunnelOpenChange={setTunnelOpen}
                 showTunnel={activePath === "/openai"}
-                presentationOpen={presentationOpen && overlayReady}
-                onPresentationOpenChange={setPresentationOpen}
                 onOpenAppearance={() => {
-                  setPresentationOpen(false)
+                  setSystemOpen(false)
                   setSettingsSection("appearance")
+                  go("/settings")
+                }}
+                onOpenDeveloper={() => {
+                  setSystemOpen(false)
+                  setSettingsSection("desktop")
                   go("/settings")
                 }}
               />
@@ -399,12 +410,21 @@ function DesktopControlCenterShell({
                       onSectionChange={setSettingsSection}
                       developerModeEnabled={developerModeEnabled}
                       onDeveloperModeUnlock={() => {
-                        setDeveloperModeEnabled(true)
-                        toast.success("Developer mode unlocked")
+                        void setDeveloperModeEnabled(true)
+                          .then(() => toast.success("Developer mode unlocked"))
+                          .catch((error) =>
+                            toast.error("Developer mode could not be enabled", {
+                              description: String(error),
+                            })
+                          )
                       }}
-                      onDeveloperModeDisable={() =>
-                        setDeveloperModeEnabled(false)
-                      }
+                      onDeveloperModeDisable={() => {
+                        void setDeveloperModeEnabled(false).catch((error) =>
+                          toast.error("Developer mode could not be disabled", {
+                            description: String(error),
+                          })
+                        )
+                      }}
                     />
                   }
                 />

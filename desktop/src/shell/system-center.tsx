@@ -1,0 +1,498 @@
+import {
+  Activity,
+  AlertCircle,
+  ArrowUpRight,
+  CheckCircle2,
+  Circle,
+  Code2,
+  Laptop,
+  LoaderCircle,
+  MonitorCog,
+  Moon,
+  Palette,
+  RefreshCw,
+  Server,
+  Settings2,
+  Sun,
+  Wrench,
+} from "lucide-react"
+import { useMemo, useState } from "react"
+
+import { StatusBadge } from "@/components/display/status-badge"
+import { statusToneColorClasses } from "@/components/display/status-badge-tone"
+import { useTheme } from "@/components/layout/theme-provider"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Separator } from "@/components/ui/separator"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import { formatUserTime } from "@/lib/user-time"
+import { cn } from "@/lib/utils"
+import type { RuntimeTargetView } from "@/native/runtime"
+import type { DesktopShellPhase } from "@/runtime/runtime-shell"
+
+import { useDesktopDeveloperMode } from "../lifecycle/developer-mode"
+import { useDesktopDevRestartStatus } from "../operator/use-dev-restart-status"
+import { DesktopPresentationControls } from "../presentation/controls"
+import { useDesktopPresentation } from "../presentation/state"
+import { phaseLabel } from "./navigation-model"
+import {
+  type SystemStatusItem,
+  systemStatusItems,
+  systemStatusSummary,
+} from "./system-status-model"
+import type { TunnelReconnectModel } from "./use-tunnel-reconnect"
+
+type Section = "overview" | "services" | "activity" | "appearance" | "developer"
+
+function ItemIcon({ item }: { item: SystemStatusItem }) {
+  const Icon =
+    item.id === "runtime"
+      ? Server
+      : item.id === "tunnel"
+        ? Activity
+        : item.id === "dev-restart"
+          ? Wrench
+          : Circle
+  return (
+    <Icon
+      className="size-4 shrink-0 text-muted-foreground"
+      aria-hidden="true"
+    />
+  )
+}
+
+function SystemRow({ item }: { item: SystemStatusItem }) {
+  return (
+    <div
+      className="flex min-w-0 items-center gap-2.5 border-b py-2.5 last:border-b-0"
+      data-system-status-item={item.id}
+    >
+      <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
+        <ItemIcon item={item} />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-xs font-medium">{item.title}</p>
+        <p
+          className="truncate text-xs text-muted-foreground"
+          title={item.detail}
+        >
+          {item.detail}
+        </p>
+      </div>
+      <StatusBadge tone={item.tone} className="shrink-0 text-[10px]">
+        {item.label}
+      </StatusBadge>
+    </div>
+  )
+}
+
+function SystemThemeToggle() {
+  const { theme, setTheme } = useTheme()
+  return (
+    <ToggleGroup
+      type="single"
+      value={theme}
+      onValueChange={(next) => {
+        if (next === "light" || next === "dark" || next === "system")
+          setTheme(next)
+      }}
+      variant="outline"
+      size="sm"
+      spacing={0}
+      aria-label="Desktop theme"
+      className="grid w-full grid-cols-3"
+    >
+      <ToggleGroupItem
+        value="light"
+        aria-label="Light theme"
+        className="w-full min-w-0"
+      >
+        <Sun data-icon="inline-start" /> Light
+      </ToggleGroupItem>
+      <ToggleGroupItem
+        value="dark"
+        aria-label="Dark theme"
+        className="w-full min-w-0"
+      >
+        <Moon data-icon="inline-start" /> Dark
+      </ToggleGroupItem>
+      <ToggleGroupItem
+        value="system"
+        aria-label="System theme"
+        className="w-full min-w-0"
+      >
+        <Laptop data-icon="inline-start" /> System
+      </ToggleGroupItem>
+    </ToggleGroup>
+  )
+}
+
+/** One compact global-status entry point, independent of service count. */
+export function DesktopSystemCenter({
+  phase,
+  target,
+  tunnel,
+  open,
+  onOpenChange,
+  compact = false,
+  developerModeEnabled,
+  onRefresh,
+  onOpenRuntime,
+  onOpenAppearance,
+  onOpenDeveloper,
+}: {
+  phase: DesktopShellPhase
+  target: RuntimeTargetView | null
+  tunnel: TunnelReconnectModel
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  compact?: boolean
+  developerModeEnabled: boolean
+  onRefresh: () => void
+  onOpenRuntime: () => void
+  onOpenAppearance: () => void
+  onOpenDeveloper: () => void
+}) {
+  const { preferences } = useDesktopPresentation()
+  const { profile: developerProfile } = useDesktopDeveloperMode()
+  const { status: restart } = useDesktopDevRestartStatus()
+  const [tab, setTab] = useState<Section>("overview")
+  const items = useMemo(
+    () => systemStatusItems({ phase, target, tunnel, restart }),
+    [phase, target, tunnel, restart]
+  )
+  const summary = useMemo(() => systemStatusSummary(items), [items])
+  const services = items.filter((item) => item.group === "services")
+  const activity = items.filter((item) => item.group === "activity")
+  const selected = (callback: () => void) => {
+    onOpenChange(false)
+    callback()
+  }
+  const indicator = summary.active ? (
+    <LoaderCircle className="animate-spin" aria-hidden="true" />
+  ) : summary.issues ? (
+    <AlertCircle aria-hidden="true" />
+  ) : (
+    <CheckCircle2 aria-hidden="true" />
+  )
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next)
+        if (next) setTab("overview")
+      }}
+    >
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size={compact ? "icon-sm" : "sm"}
+              aria-label={`System Center: ${summary.label}`}
+              aria-expanded={open}
+              data-desktop-system-center-trigger
+              data-status-tone={summary.tone}
+              className={cn(
+                "gap-1.5",
+                statusToneColorClasses[summary.tone].text,
+                compact && "[&_svg]:size-3.5!",
+                !compact && "px-1.5"
+              )}
+            >
+              {indicator}
+              {!compact && (
+                <span className="max-w-36 truncate">
+                  System · {summary.label}
+                </span>
+              )}
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">
+          System Center · {summary.label} · {items.length} statuses
+        </TooltipContent>
+      </Tooltip>
+      <PopoverContent
+        align="end"
+        sideOffset={8}
+        className="flex max-h-[min(36rem,var(--radix-popover-content-available-height))] min-h-0 w-[25rem] max-w-[calc(100vw-1rem)] flex-col gap-0 overflow-hidden p-0"
+        data-desktop-system-center
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
+          <div>
+            <p className="text-sm font-semibold">System Center</p>
+            <p className="text-xs text-muted-foreground">
+              Desktop & selected runtime
+            </p>
+          </div>
+          <StatusBadge tone={summary.tone}>{summary.label}</StatusBadge>
+        </div>
+        <Tabs
+          value={tab}
+          onValueChange={(value) => setTab(value as Section)}
+          className="flex min-h-0 flex-col gap-0 overflow-hidden"
+        >
+          <ScrollArea
+            scrollbarOrientation="horizontal"
+            className="w-full shrink-0 border-b"
+          >
+            <TabsList
+              variant="line"
+              aria-label="System Center sections"
+              className="h-10 min-w-max gap-2 px-3"
+            >
+              <TabsTrigger value="overview">Overview</TabsTrigger>
+              <TabsTrigger value="services">Services</TabsTrigger>
+              <TabsTrigger value="activity">Activity</TabsTrigger>
+              <TabsTrigger value="appearance">Appearance</TabsTrigger>
+              {developerModeEnabled && (
+                <TabsTrigger value="developer">Developer</TabsTrigger>
+              )}
+            </TabsList>
+          </ScrollArea>
+          <ScrollArea
+            className="min-h-0 flex-1 overflow-hidden"
+            data-desktop-system-center-scroll
+          >
+            <TabsContent value="overview" className="m-0 px-3 py-2">
+              <div className="my-1 flex items-center justify-between gap-2 rounded-lg border bg-muted/30 p-3">
+                <div>
+                  <p className="text-xs font-semibold">
+                    {summary.issues
+                      ? `${summary.issues} status item${summary.issues === 1 ? "" : "s"} need attention`
+                      : summary.active
+                        ? "System operation in progress"
+                        : "System is operational"}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {target?.name || "No selected runtime"} ·{" "}
+                    {phaseLabel(phase)}
+                  </p>
+                </div>
+                <Badge variant="secondary">{items.length} tracked</Badge>
+              </div>
+              {items
+                .filter(
+                  (item) =>
+                    item.id === "runtime" ||
+                    item.id === "tunnel" ||
+                    item.id === "dev-restart"
+                )
+                .map((item) => (
+                  <SystemRow key={item.id} item={item} />
+                ))}
+              {items.length > 3 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="mt-2 w-full justify-between"
+                  onClick={() => setTab("services")}
+                >
+                  View component readiness{" "}
+                  <ArrowUpRight data-icon="inline-end" />
+                </Button>
+              )}
+            </TabsContent>
+            <TabsContent value="services" className="m-0 px-3 py-2">
+              {services.length ? (
+                services.map((item) => <SystemRow key={item.id} item={item} />)
+              ) : (
+                <p className="p-3 text-xs text-muted-foreground">
+                  No service or component readiness data available for this
+                  runtime.
+                </p>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                className="my-2 w-full"
+                onClick={() => selected(onOpenRuntime)}
+              >
+                <Server data-icon="inline-start" /> Runtime management
+              </Button>
+            </TabsContent>
+            <TabsContent value="activity" className="m-0 px-3 py-3">
+              {activity.length ? (
+                activity.map((item) => <SystemRow key={item.id} item={item} />)
+              ) : !tunnel.events.length ? (
+                <p className="p-2 text-xs text-muted-foreground">
+                  No active native development operation.
+                </p>
+              ) : null}
+              {tunnel.events.length > 0 && (
+                <div
+                  className="mt-2 flex flex-col gap-2"
+                  aria-label="Tunnel reconnect events"
+                >
+                  <p className="text-xs font-semibold">OpenAI Tunnel events</p>
+                  <ol className="flex flex-col gap-2 border-l pl-3">
+                    {tunnel.events.slice(-8).map((event, index) => (
+                      <li key={`${event.at}-${index}`} className="text-xs">
+                        <span className="font-medium">
+                          {event.stage.replaceAll("_", " ")}
+                        </span>
+                        <span className="ml-2 text-muted-foreground">
+                          {formatUserTime(event.at, {
+                            variant: "timeWithSeconds",
+                          })}
+                        </span>
+                        <p className="break-words text-muted-foreground">
+                          {event.message}
+                        </p>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+              {restart.phase !== "idle" && (
+                <div
+                  className="mt-2 flex flex-col gap-2"
+                  aria-label="Development restart lifecycle"
+                >
+                  <p className="text-xs font-semibold">Development restart</p>
+                  <ol className="flex flex-col gap-2 border-l pl-3 text-xs">
+                    {(restart.logs ?? []).map((log, index) => (
+                      <li
+                        key={index}
+                        className="break-words text-muted-foreground"
+                      >
+                        {log}
+                      </li>
+                    ))}
+                  </ol>
+                  {restart.error && (
+                    <p
+                      role="alert"
+                      className="text-xs break-words text-destructive"
+                    >
+                      {restart.error}
+                    </p>
+                  )}
+                </div>
+              )}
+              <Separator className="my-3" />
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full"
+                onClick={() => selected(onOpenRuntime)}
+              >
+                Full runtime lifecycle <ArrowUpRight data-icon="inline-end" />
+              </Button>
+            </TabsContent>
+            <TabsContent
+              value="appearance"
+              className="m-0 flex flex-col gap-3 p-3"
+            >
+              <p className="flex items-center gap-2 text-xs font-semibold">
+                <Palette className="size-4" /> Desktop appearance
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {preferences.mode === "canvas"
+                  ? "Canvas mode"
+                  : "Standard mode"}
+              </p>
+              <DesktopPresentationControls compact />
+              <Separator />
+              <p className="text-xs font-medium">Theme</p>
+              <SystemThemeToggle />
+              <Separator />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => selected(onOpenAppearance)}
+              >
+                <MonitorCog data-icon="inline-start" /> Appearance settings
+              </Button>
+            </TabsContent>
+            {developerModeEnabled && (
+              <TabsContent
+                value="developer"
+                className="m-0 flex flex-col gap-3 p-3"
+              >
+                <p className="flex items-center gap-2 text-xs font-semibold">
+                  <Code2 className="size-4" /> Developer tools
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Build and restart operations require a verified WSL source
+                  directory. All lifecycle progress stays in the native
+                  launcher.
+                </p>
+                <div className="rounded-lg border bg-muted/25 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium">
+                      WSL development source
+                    </p>
+                    <StatusBadge
+                      tone={developerProfile.verified ? "success" : "warn"}
+                    >
+                      {developerProfile.verified ? "Verified" : "Unavailable"}
+                    </StatusBadge>
+                  </div>
+                  {developerProfile.source_dir && (
+                    <p className="mt-1 text-xs break-all text-muted-foreground">
+                      {developerProfile.distribution} ·{" "}
+                      {developerProfile.source_dir}
+                    </p>
+                  )}
+                  {developerProfile.reason && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {developerProfile.reason}
+                    </p>
+                  )}
+                </div>
+                {activity.map((item) => (
+                  <SystemRow key={item.id} item={item} />
+                ))}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => selected(onOpenDeveloper)}
+                >
+                  <Settings2 data-icon="inline-start" /> Source & developer
+                  settings
+                </Button>
+                <Button size="sm" onClick={() => selected(onOpenRuntime)}>
+                  <Wrench data-icon="inline-start" /> Runtime development
+                  actions
+                </Button>
+              </TabsContent>
+            )}
+          </ScrollArea>
+        </Tabs>
+        <div
+          data-desktop-system-center-footer
+          className="flex shrink-0 items-center justify-between gap-2 border-t bg-popover px-3 py-2"
+        >
+          <Button type="button" size="sm" variant="ghost" onClick={onRefresh}>
+            <RefreshCw data-icon="inline-start" /> Refresh
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => selected(onOpenRuntime)}
+          >
+            <Activity data-icon="inline-start" /> Runtime details{" "}
+            <ArrowUpRight data-icon="inline-end" />
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}

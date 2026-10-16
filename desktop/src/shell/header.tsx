@@ -1,66 +1,58 @@
-import {
-  ArrowUpRight,
-  Laptop,
-  Moon,
-  Palette,
-  RefreshCw,
-  Settings2,
-  Sun,
-} from "lucide-react"
-
-import { useTheme } from "@/components/layout/theme-provider"
-import { Button } from "@/components/ui/button"
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
+import type { RuntimeTargetView } from "@/native/runtime"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
-import { DesktopDevRestartIndicator } from "../operator/dev-restart-lifecycle"
-import { DesktopPresentationControls } from "../presentation/controls"
 import { useDesktopPresentation } from "../presentation/state"
-import { phaseLabel } from "./navigation-model"
-import { DesktopRuntimeStatusBadge } from "./runtime-status-badge"
+import { DesktopSystemCenter } from "./system-center"
 import { useDesktopTitlebarSlots } from "./titlebar-slots"
 import { DesktopTunnelReconnectControl } from "./tunnel-reconnect-control"
 import type { TunnelReconnectModel } from "./use-tunnel-reconnect"
 
+interface SystemActionsProps {
+  phase: DesktopShellPhase
+  target: RuntimeTargetView | null
+  tunnel: TunnelReconnectModel
+  systemOpen: boolean
+  onSystemOpenChange: (open: boolean) => void
+  developerModeEnabled: boolean
+  onRefresh: () => void
+  onOpenRuntime: () => void
+  onOpenAppearance: () => void
+  onOpenDeveloper: () => void
+}
+
+interface HeaderProps extends SystemActionsProps {
+  tunnelOpen: boolean
+  onTunnelOpenChange: (open: boolean) => void
+  showTunnel: boolean
+}
+
 export function DesktopHeader({
   phase,
-  onRefresh,
-  onOpenRuntime,
+  target,
   tunnel,
   tunnelOpen,
   onTunnelOpenChange,
   showTunnel,
-  presentationOpen,
-  onPresentationOpenChange,
+  systemOpen,
+  onSystemOpenChange,
+  developerModeEnabled,
+  onRefresh,
+  onOpenRuntime,
   onOpenAppearance,
-}: {
-  phase: DesktopShellPhase
-  onRefresh: () => void
-  onOpenRuntime: () => void
-  tunnel: TunnelReconnectModel
-  tunnelOpen: boolean
-  onTunnelOpenChange: (open: boolean) => void
-  showTunnel: boolean
-  presentationOpen: boolean
-  onPresentationOpenChange: (open: boolean) => void
-  onOpenAppearance: () => void
-}) {
+  onOpenDeveloper,
+}: HeaderProps) {
   const { preferences } = useDesktopPresentation()
   const { setHeaderPageActions } = useDesktopTitlebarSlots()
+
   return (
     <header
       data-desktop-canvas-header
@@ -104,11 +96,15 @@ export function DesktopHeader({
       <DesktopHeaderActions
         className="ml-auto"
         phase={phase}
+        target={target}
+        tunnel={tunnel}
+        systemOpen={systemOpen}
+        onSystemOpenChange={onSystemOpenChange}
+        developerModeEnabled={developerModeEnabled}
         onRefresh={onRefresh}
         onOpenRuntime={onOpenRuntime}
-        presentationOpen={presentationOpen}
-        onPresentationOpenChange={onPresentationOpenChange}
         onOpenAppearance={onOpenAppearance}
+        onOpenDeveloper={onOpenDeveloper}
       />
     </header>
   )
@@ -116,171 +112,36 @@ export function DesktopHeader({
 
 export function DesktopHeaderActions({
   phase,
+  target,
+  tunnel,
+  systemOpen,
+  onSystemOpenChange,
+  developerModeEnabled,
   onRefresh,
   onOpenRuntime,
-  presentationOpen,
-  onPresentationOpenChange,
   onOpenAppearance,
+  onOpenDeveloper,
   className,
   compact = false,
-}: {
-  phase: DesktopShellPhase
-  onRefresh: () => void
-  onOpenRuntime: () => void
-  presentationOpen: boolean
-  onPresentationOpenChange: (open: boolean) => void
-  onOpenAppearance: () => void
-  className?: string
-  compact?: boolean
-}) {
-  const { preferences } = useDesktopPresentation()
+}: SystemActionsProps & { className?: string; compact?: boolean }) {
   return (
     <div
       data-desktop-header-actions-layout={compact ? "titlebar" : "header"}
-      className={cn(
-        "flex shrink-0 items-center",
-        compact ? "gap-1" : "gap-2",
-        className
-      )}
+      className={cn("flex shrink-0 items-center gap-1", className)}
     >
-      <DesktopDevRestartIndicator onOpenRuntime={onOpenRuntime} />
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <DesktopRuntimeStatusBadge
-            phase={phase}
-            compact={compact}
-            onClick={onOpenRuntime}
-          />
-        </TooltipTrigger>
-        <TooltipContent side="bottom">
-          View runtime details · {phaseLabel(phase)}
-        </TooltipContent>
-      </Tooltip>
-
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            className={compact ? "[&_svg]:size-3.5" : undefined}
-            aria-label="Refresh runtime targets"
-            onClick={onRefresh}
-          >
-            <RefreshCw />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">Refresh runtime targets</TooltipContent>
-      </Tooltip>
-
-      <Popover open={presentationOpen} onOpenChange={onPresentationOpenChange}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <PopoverTrigger asChild>
-              <Button
-                size="icon-sm"
-                variant={
-                  preferences.mode === "canvas" ? "secondary" : "outline"
-                }
-                className={compact ? "[&_svg]:size-3.5" : undefined}
-                aria-label="Customize Desktop appearance"
-                aria-expanded={presentationOpen}
-              >
-                <Palette />
-              </Button>
-            </PopoverTrigger>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">
-            {preferences.mode === "canvas"
-              ? "Canvas mode active · customize appearance"
-              : "Customize Desktop appearance"}
-          </TooltipContent>
-        </Tooltip>
-        <PopoverContent
-          align="end"
-          sideOffset={8}
-          className="w-[21rem] max-w-[calc(100vw-1.5rem)] gap-0 overflow-hidden p-0"
-        >
-          <div className="flex items-center gap-3 border-b px-4 py-3">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
-              <Palette className="size-4 text-muted-foreground" />
-            </div>
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <p className="text-sm font-semibold">Appearance</p>
-              <p className="text-xs text-muted-foreground">
-                Display, effects, and theme
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-col gap-3 px-4 py-3">
-            <DesktopPresentationControls compact />
-            <Separator />
-            <div className="flex flex-col gap-2">
-              <p className="text-sm font-medium">Theme</p>
-              <DesktopThemeToggle />
-            </div>
-          </div>
-          <div className="border-t bg-muted/25 px-2 py-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-9 w-full justify-between px-2.5"
-              onClick={onOpenAppearance}
-            >
-              <span className="flex items-center gap-2">
-                <Settings2 data-icon="inline-start" />
-                Appearance settings
-              </span>
-              <ArrowUpRight data-icon="inline-end" />
-            </Button>
-          </div>
-        </PopoverContent>
-      </Popover>
+      <DesktopSystemCenter
+        phase={phase}
+        target={target}
+        tunnel={tunnel}
+        open={systemOpen}
+        onOpenChange={onSystemOpenChange}
+        compact={compact}
+        developerModeEnabled={developerModeEnabled}
+        onRefresh={onRefresh}
+        onOpenRuntime={onOpenRuntime}
+        onOpenAppearance={onOpenAppearance}
+        onOpenDeveloper={onOpenDeveloper}
+      />
     </div>
-  )
-}
-
-function DesktopThemeToggle() {
-  const { theme, setTheme } = useTheme()
-  return (
-    <ToggleGroup
-      type="single"
-      value={theme}
-      onValueChange={(value) => {
-        if (value === "light" || value === "dark" || value === "system") {
-          setTheme(value)
-        }
-      }}
-      variant="outline"
-      size="sm"
-      spacing={0}
-      aria-label="Desktop theme"
-      className="grid w-full grid-cols-3"
-    >
-      <ToggleGroupItem
-        value="light"
-        aria-label="Light theme"
-        className="w-full min-w-0"
-      >
-        <Sun data-icon="inline-start" />
-        Light
-      </ToggleGroupItem>
-      <ToggleGroupItem
-        value="dark"
-        aria-label="Dark theme"
-        className="w-full min-w-0"
-      >
-        <Moon data-icon="inline-start" />
-        Dark
-      </ToggleGroupItem>
-      <ToggleGroupItem
-        value="system"
-        aria-label="System theme"
-        className="w-full min-w-0"
-      >
-        <Laptop data-icon="inline-start" />
-        System
-      </ToggleGroupItem>
-    </ToggleGroup>
   )
 }
