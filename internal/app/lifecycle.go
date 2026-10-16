@@ -16,23 +16,41 @@ func (a *App) Start(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	release, err := a.enterLifecycle(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	phase, _, _ := a.lifecycleSnapshot()
+	if phase == lifecycleReady || phase == lifecycleStarting || phase == lifecycleStopping {
+		return errors.New("runtime lifecycle already active")
+	}
+	if phase == lifecycleStopped || phase == lifecycleFailed {
+		return errors.New("runtime already closed; construct a new App for the next generation")
+	}
+	ctx, generationCancel := context.WithCancel(ctx)
+	a.installGenerationCancel(generationCancel)
+	a.transitionLifecycle(lifecycleStarting, ctx)
 	if tracepkg.ObserverFromContext(ctx) == nil && a.trace != nil {
 		ctx = tracepkg.WithObserver(ctx, a.trace)
 	}
 	span := tracepkg.Start(ctx, "APP", "app.runtime.start", "Starting application runtime")
 	if err := a.Bootstrap(); err != nil {
+		_ = a.cancelAndDrainGeneration()
+		a.transitionLifecycle(lifecycleFailed, nil)
 		a.recordRuntimeUsage(ctx, producttelemetry.EventRuntimeStarted, started, err)
 		span.FailMessage("Application runtime bootstrap failed", err)
 		return err
 	}
 	if a.Tools != nil && a.Tools.Workspaces != nil {
 		if err := a.Tools.Workspaces.Activate(); err != nil {
+			_ = a.cancelAndDrainGeneration()
+			a.transitionLifecycle(lifecycleFailed, nil)
 			a.recordRuntimeUsage(ctx, producttelemetry.EventRuntimeStarted, started, err)
 			span.FailMessage("Workspace runtime ownership activation failed", err)
 			return err
 		}
 	}
-	a.runtimeCtx = ctx
 	a.approvalNotificationsReady.Store(false)
 	a.completionNotificationsReady.Store(a.CompletionNotifications != nil && a.BackgroundNotifications == nil)
 	tasks := make([]runtimeStartupTask, 0, 5)
@@ -45,7 +63,7 @@ func (a *App) Start(ctx context.Context) error {
 		tasks = append(tasks, runtimeStartupTask{run: func() error {
 			err := a.Telegram.Reconcile(ctx, a.Config.Snapshot().Telegram)
 			if a.TelegramUI != nil {
-				go a.TelegramUI.ReconcilePendingRuntimeOperations(ctx)
+				a.launchGenerationWorker(func() { a.TelegramUI.ReconcilePendingRuntimeOperations(ctx) })
 			}
 			return err
 		}, onError: func(err error) {
@@ -77,7 +95,7 @@ func (a *App) Start(ctx context.Context) error {
 		}})
 	}
 	if a.Tools != nil {
-		go func() {
+		a.launchGenerationWorker(func() {
 			refreshCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			refreshSpan := tracepkg.Start(refreshCtx, "APP", "app.upstream.initial-discovery", "Starting initial Upstream discovery", tracepkg.Bool("force_refresh", false))
@@ -89,15 +107,15 @@ func (a *App) Start(ctx context.Context) error {
 				return
 			}
 			refreshSpan.EndMessage("Initial Upstream discovery completed")
-		}()
-		go func() {
+		})
+		a.launchGenerationWorker(func() {
 			catchUpSpan := tracepkg.Start(ctx, "APP", "app.codegraph.completion-catch-up", "Starting CodeGraph completion catch-up")
 			if err := a.Tools.CatchUpCodeGraphCompletions(ctx); err != nil {
 				catchUpSpan.FailMessage("CodeGraph completion catch-up failed", err)
 				return
 			}
 			catchUpSpan.EndMessage("CodeGraph completion catch-up completed")
-		}()
+		})
 	}
 	if a.Tunnel != nil {
 		tasks = append(tasks, runtimeStartupTask{fatal: true, run: func() error {
@@ -131,7 +149,10 @@ func (a *App) Start(ctx context.Context) error {
 	if a.ProductLifecycleTelemetry != nil {
 		a.ProductLifecycleTelemetry.Start(ctx)
 	}
-	a.running = true
+	if err := ctx.Err(); err != nil {
+		return a.rollbackRuntimeStart(ctx, err)
+	}
+	a.transitionLifecycle(lifecycleReady, ctx)
 	a.recordRuntimeUsage(ctx, producttelemetry.EventRuntimeStarted, started, nil)
 	span.EndMessage("Application runtime started", tracepkg.Bool("running", true))
 	return nil
@@ -181,6 +202,7 @@ func runRuntimeStartupTasks(tasks []runtimeStartupTask) error {
 }
 
 func (a *App) rollbackRuntimeStart(ctx context.Context, cause error) error {
+	cause = errors.Join(cause, a.cancelAndDrainGeneration())
 	browserCtx, browserCancel := context.WithTimeout(context.WithoutCancel(ctx), browser.DefaultCloseTTL)
 	cause = errors.Join(cause, a.closeChatGPTWebBrowser(browserCtx))
 	browserCancel()
@@ -209,7 +231,7 @@ func (a *App) rollbackRuntimeStart(ctx context.Context, cause error) error {
 	}
 	a.approvalNotificationsReady.Store(false)
 	a.completionNotificationsReady.Store(false)
-	a.runtimeCtx = nil
+	a.transitionLifecycle(lifecycleFailed, nil)
 	if a.Tools != nil && a.Tools.Workspaces != nil {
 		cause = errors.Join(cause, a.Tools.Workspaces.Deactivate())
 	}
@@ -217,9 +239,19 @@ func (a *App) rollbackRuntimeStart(ctx context.Context, cause error) error {
 }
 
 func (a *App) Stop() error {
+	release, err := a.enterLifecycle(context.Background())
+	if err != nil {
+		return err
+	}
+	defer release()
+	phase, _, _ := a.lifecycleSnapshot()
+	if phase == lifecycleStopped {
+		return nil
+	}
+	a.transitionLifecycle(lifecycleStopping, nil)
 	started := time.Now()
 	span := tracepkg.StartObserver(a.trace, "APP", "app.runtime.stop", "Stopping application runtime")
-	var stopErr error
+	stopErr := a.cancelAndDrainGeneration()
 	agentCtx, agentCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	if a.Tools != nil && a.Tools.Agents != nil {
 		if err := a.Tools.Agents.Shutdown(agentCtx); err != nil {
@@ -251,12 +283,12 @@ func (a *App) Stop() error {
 	if a.ApprovalNotifications != nil {
 		a.ApprovalNotifications.Stop()
 	}
-	if a.MCP != nil {
+	if activeMCP := a.mcpSnapshot(); activeMCP != nil {
 		subscriptionsSpan := tracepkg.StartObserver(a.trace, "APP", "app.mcp.subscriptions.close", "Closing MCP subscriptions")
 		if a.Logger != nil {
 			a.Logger.Verbose("RUNTIME", "runtime.subscriptions.closing", "Closing MCP subscriptions")
 		}
-		a.MCP.CloseSubscriptions()
+		activeMCP.CloseSubscriptions()
 		subscriptionsSpan.EndMessage("MCP subscriptions closed")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -322,8 +354,7 @@ func (a *App) Stop() error {
 	if a.Tools != nil && a.Tools.Workspaces != nil {
 		stopErr = errors.Join(stopErr, a.Tools.Workspaces.Deactivate())
 	}
-	a.runtimeCtx = nil
-	a.running = false
+	a.transitionLifecycle(lifecycleStopped, nil)
 	a.approvalNotificationsReady.Store(false)
 	a.completionNotificationsReady.Store(false)
 	a.recordRuntimeUsage(context.Background(), producttelemetry.EventRuntimeStopped, started, stopErr)

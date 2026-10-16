@@ -28,30 +28,40 @@ import (
 )
 
 type App struct {
-	Config                       *config.RuntimeStore
-	MCP                          *mcp.HTTPRuntime
-	Upstream                     *upstream.Manager
-	Tools                        *tools.Runtime
-	Activity                     *activity.Stream
-	Tunnel                       *tunnel.Client
-	Logger                       *logger.Logger
-	OAuth                        *mcpoauth.Store
-	OAuthFlows                   *mcpoauth.FlowManager
-	Notifications                *notification.Coordinator
-	ApprovalNotifications        *notification.ApprovalBridge
-	Explain                      *explain.Service
-	ApprovalExplain              *application.ApprovalExplainService
-	CompletionNotifications      *notification.CompletionHook
-	BackgroundNotifications      *notification.BackgroundJobBridge
-	ProductTelemetry             productTelemetryRuntime
-	ProductLifecycleTelemetry    *productLifecycleTelemetry
-	Operations                   *application.Dispatcher
-	CFTunnel                     *application.CFTunnelService
-	chatGPTWeb                   *application.ChatGPTWebService
-	Telegram                     *telegram.Runtime
-	TelegramPairing              *telegram.PairingStore
-	TelegramUI                   *telegram.Interface
-	serviceRestartMu             sync.Mutex
+	Config                    *config.RuntimeStore
+	MCP                       *mcp.HTTPRuntime
+	Upstream                  *upstream.Manager
+	Tools                     *tools.Runtime
+	Activity                  *activity.Stream
+	Tunnel                    *tunnel.Client
+	Logger                    *logger.Logger
+	OAuth                     *mcpoauth.Store
+	OAuthFlows                *mcpoauth.FlowManager
+	Notifications             *notification.Coordinator
+	ApprovalNotifications     *notification.ApprovalBridge
+	Explain                   *explain.Service
+	ApprovalExplain           *application.ApprovalExplainService
+	CompletionNotifications   *notification.CompletionHook
+	BackgroundNotifications   *notification.BackgroundJobBridge
+	ProductTelemetry          productTelemetryRuntime
+	ProductLifecycleTelemetry *productLifecycleTelemetry
+	Operations                *application.Dispatcher
+	CFTunnel                  *application.CFTunnelService
+	chatGPTWeb                *application.ChatGPTWebService
+	Telegram                  *telegram.Runtime
+	TelegramPairing           *telegram.PairingStore
+	TelegramUI                *telegram.Interface
+	// lifecycleTurn is an exclusive operation lane, not a data mutex. It
+	// serializes Start/Stop/Reload/Restart including owner I/O without blocking
+	// status snapshots behind long-running owner network calls.
+	lifecycleTurnOnce            sync.Once
+	lifecycleTurn                chan struct{}
+	lifecycleStateMu             sync.RWMutex
+	lifecycleGeneration          uint64
+	lifecyclePhase               lifecyclePhase
+	lifecycleCancel              context.CancelFunc
+	lifecycleWorkers             sync.WaitGroup
+	targetLifecycleGates         [64]sync.Mutex
 	typeSafeMu                   sync.Mutex
 	typeSafeFingerprint          string
 	typeSafeHTTPClient           *http.Client
@@ -75,6 +85,18 @@ func (a *App) PrepareChatGPTWebLogin(ctx context.Context) error {
 	if a == nil || a.chatGPTWeb == nil {
 		return nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	release, err := a.enterLifecycle(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	phase, _, _ := a.lifecycleSnapshot()
+	if phase == lifecycleStopping || phase == lifecycleStopped || phase == lifecycleFailed {
+		return errors.New("runtime lifecycle is unavailable for ChatGPT Web login preparation")
+	}
 	manager := a.chatGPTWeb.OwnedManager
 	if manager == nil {
 		return nil
@@ -86,15 +108,21 @@ func (a *App) PrepareChatGPTWebLogin(ctx context.Context) error {
 	if snapshot.State == browser.ManagerClosed {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	return manager.Close(ctx)
 }
 
 func (a *App) BindChatGPTWebDesktopRuntime(runtime chatgptweb.DesktopRuntime) error {
 	if a == nil || a.chatGPTWeb == nil {
 		return errors.New("ChatGPT Web integration service is unavailable")
+	}
+	release, err := a.enterLifecycle(context.Background())
+	if err != nil {
+		return err
+	}
+	defer release()
+	phase, _, _ := a.lifecycleSnapshot()
+	if phase == lifecycleStopping || phase == lifecycleStopped || phase == lifecycleFailed {
+		return errors.New("runtime lifecycle is unavailable for Desktop WebView binding")
 	}
 	a.chatGPTWeb.SetDesktopRuntime(runtime)
 	return nil
@@ -210,14 +238,15 @@ func NewWithLoggerContext(ctx context.Context, cfg config.Config, appLogger *log
 }
 
 func (a *App) MCPHandler() http.Handler {
-	if a == nil || a.MCP == nil {
+	runtime := a.mcpSnapshot()
+	if runtime == nil {
 		return http.NotFoundHandler()
 	}
 	mux := http.NewServeMux()
 	mcpHandler := auth.DynamicHashedMiddleware(func() (bool, string) {
 		cfg := a.Config.Snapshot()
 		return cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.MCP.Auth.TokenHash
-	}, a.MCP.Handler())
+	}, runtime.Handler())
 	mux.Handle("/mcp", mcpHandler)
 	mux.Handle("/mcp/", mcpHandler)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {

@@ -22,6 +22,16 @@ func (a *App) ReloadConfig(next config.Config) error {
 	if err := config.Validate(next); err != nil {
 		return err
 	}
+	release, err := a.enterLifecycle(nil)
+	if err != nil {
+		return err
+	}
+	defer release()
+	phase, _, runtimeCtx := a.lifecycleSnapshot()
+	if phase == lifecycleStarting || phase == lifecycleStopping || phase == lifecycleFailed ||
+		(phase == lifecycleReady && (runtimeCtx == nil || runtimeCtx.Err() != nil)) {
+		return errors.New("runtime lifecycle is unavailable for config reload")
+	}
 	previous := a.Config.Snapshot()
 	typeSafeCandidate, err := a.prepareTypeSafe(next)
 	if err != nil {
@@ -64,7 +74,8 @@ func (a *App) applyRuntimeConfig(next config.Config, typeSafeCandidate typeSafeR
 			return err
 		}
 		if a.chatGPTWeb != nil {
-			if err := a.chatGPTWeb.ReconcileRuntimeConfig(a.runtimeCtx); err != nil {
+			_, _, runtimeCtx := a.lifecycleSnapshot()
+			if err := a.chatGPTWeb.ReconcileRuntimeConfig(runtimeCtx); err != nil {
 				return err
 			}
 		}
@@ -81,8 +92,9 @@ func (a *App) applyRuntimeConfig(next config.Config, typeSafeCandidate typeSafeR
 	if telemetryChanged && a.ProductTelemetry != nil {
 		a.ProductTelemetry.SetEnabled(config.ResolveTelemetryEnabled(next, true).Enabled)
 	}
-	if a.running && a.Telegram != nil {
-		if err := a.Telegram.Reconcile(a.runtimeCtx, next.Telegram); err != nil {
+	if a.runtimeRunning() && a.Telegram != nil {
+		_, _, runtimeCtx := a.lifecycleSnapshot()
+		if err := a.Telegram.Reconcile(runtimeCtx, next.Telegram); err != nil {
 			return err
 		}
 	}
@@ -90,7 +102,7 @@ func (a *App) applyRuntimeConfig(next config.Config, typeSafeCandidate typeSafeR
 		a.syncMCPHTTP(next.HTTP.MCP.Enabled)
 	}
 	if tunnelChanged && a.Tunnel != nil {
-		if err := a.Tunnel.Reconcile(next.Tunnel, cachedTunnelMetadata(next.Tunnel), a.running); err != nil {
+		if err := a.Tunnel.Reconcile(next.Tunnel, cachedTunnelMetadata(next.Tunnel), a.runtimeRunning()); err != nil {
 			return err
 		}
 	}
@@ -100,12 +112,13 @@ func (a *App) applyRuntimeConfig(next config.Config, typeSafeCandidate typeSafeR
 func (a *App) rollbackRuntimeConfig(previous config.Config, httpChanged, agentChanged, integrationsChanged, permissionsChanged, shellPathChanged, semanticApprovalChanged, telemetryChanged, telegramChanged, tunnelChanged bool) error {
 	var rollbackErr error
 	if tunnelChanged && a.Tunnel != nil {
-		rollbackErr = errors.Join(rollbackErr, a.Tunnel.Reconcile(previous.Tunnel, cachedTunnelMetadata(previous.Tunnel), a.running))
+		rollbackErr = errors.Join(rollbackErr, a.Tunnel.Reconcile(previous.Tunnel, cachedTunnelMetadata(previous.Tunnel), a.runtimeRunning()))
 	}
 	if integrationsChanged {
 		rollbackErr = errors.Join(rollbackErr, a.Tools.SyncIntegrations(previous.Integrations))
 		if a.chatGPTWeb != nil {
-			rollbackErr = errors.Join(rollbackErr, a.chatGPTWeb.ReconcileRuntimeConfig(a.runtimeCtx))
+			_, _, runtimeCtx := a.lifecycleSnapshot()
+			rollbackErr = errors.Join(rollbackErr, a.chatGPTWeb.ReconcileRuntimeConfig(runtimeCtx))
 		}
 	}
 	if agentChanged {
@@ -123,8 +136,9 @@ func (a *App) rollbackRuntimeConfig(previous config.Config, httpChanged, agentCh
 	if telemetryChanged && a.ProductTelemetry != nil {
 		a.ProductTelemetry.SetEnabled(config.ResolveTelemetryEnabled(previous, true).Enabled)
 	}
-	if telegramChanged && a.running && a.Telegram != nil {
-		rollbackErr = errors.Join(rollbackErr, a.Telegram.Reconcile(a.runtimeCtx, previous.Telegram))
+	if telegramChanged && a.runtimeRunning() && a.Telegram != nil {
+		_, _, runtimeCtx := a.lifecycleSnapshot()
+		rollbackErr = errors.Join(rollbackErr, a.Telegram.Reconcile(runtimeCtx, previous.Telegram))
 	}
 	if httpChanged {
 		a.syncMCPHTTP(previous.HTTP.MCP.Enabled)

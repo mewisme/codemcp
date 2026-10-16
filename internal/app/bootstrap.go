@@ -313,10 +313,13 @@ func (a *App) Bootstrap() error {
 }
 
 func (a *App) syncMCPHTTP(enabled bool) {
+	a.lifecycleStateMu.Lock()
 	if !enabled {
-		if a.MCP != nil {
-			a.MCP.CloseSubscriptions()
-			a.MCP = nil
+		previous := a.MCP
+		a.MCP = nil
+		a.lifecycleStateMu.Unlock()
+		if previous != nil {
+			previous.CloseSubscriptions()
 		}
 		return
 	}
@@ -328,4 +331,5 @@ func (a *App) syncMCPHTTP(enabled bool) {
 		a.MCP.Server.Tools = a.Tools
 	}
 	a.MCP.Activity = a.Activity
+	a.lifecycleStateMu.Unlock()
 }

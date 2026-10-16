@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Runtime App lifecycle operations now serialize startup, shutdown, configuration reload and independent service restart under one cancellable transaction lane and per-target mutation fences. Shutdown cancels and drains generation-owned initial discovery/catch-up workers before tearing down resources; failed startup and reload preserve explicit rollback boundaries, prevent stale worker activity, and reject service restarts against a stopped generation without holding broad state locks across I/O.
+
 - Desktop System Center now widens its popover when Developer Mode adds a fifth section, keeping every tab visible without horizontal scrolling; on narrow windows tabs wrap while service details retain independent vertical scrolling.
 
 - Release installers and built-in upgrades require verified Sigstore provenance in addition to SHA-256 integrity. Fresh installs no longer require Go or Cosign on the user's machine: Unix and PowerShell bootstrap scripts authenticate an independently pinned, precompiled Sigstore verifier before executing it to validate the release signature. Missing or invalid verifier hashes, signature bundles or trusted signatures fail closed instead of silently downgrading to checksum-only trust. The release publisher checks the latest exact main-branch push CI run for the tagged commit rather than an unrelated or older successful run.

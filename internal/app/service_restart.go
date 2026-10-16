@@ -78,14 +78,21 @@ func (a *App) RestartService(ctx context.Context, name string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	a.serviceRestartMu.Lock()
-	defer a.serviceRestartMu.Unlock()
-	if !a.running || a.runtimeCtx == nil || a.runtimeCtx.Err() != nil {
+	release, err := a.enterLifecycle(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	phase, _, runtimeCtx := a.lifecycleSnapshot()
+	if (phase != lifecycleReady && !a.runtimeRunning()) || runtimeCtx == nil || runtimeCtx.Err() != nil {
 		return errors.New("runtime is not ready for independent service restart")
 	}
+	// Keep a target-specific fence inside the shared App lifecycle reservation.
+	target := a.targetLifecycleGate(name)
+	target.Lock()
+	defer target.Unlock()
 	// New generations must remain attached to the long-lived app context, not
 	// the short-lived request context. Check the request before disruption.
-	runtimeCtx := a.runtimeCtx
 	if err := ctx.Err(); err != nil {
 		return err
 	}

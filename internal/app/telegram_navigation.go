@@ -27,7 +27,7 @@ func (a *App) telegramStatusOverview(ctx context.Context) (application.StatusOve
 	typeSafeService.LoadConfig = func() (config.Config, error) { return cfg, nil }
 	typeSafeStatus, _ := typeSafeService.Status(ctx)
 	return application.StatusOverview{
-		RuntimeRunning:               a.running,
+		RuntimeRunning:               a.runtimeRunning(),
 		MCPHTTPEnabled:               cfg.HTTP.MCP.Enabled,
 		TunnelEnabled:                cfg.Tunnel.Enabled,
 		TunnelConfigured:             tunnelSnapshot.Configured,

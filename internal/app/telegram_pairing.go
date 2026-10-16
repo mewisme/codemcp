@@ -18,7 +18,7 @@ func (a *App) TelegramSetToken(ctx context.Context, token string) (telegram.BotI
 	if err != nil {
 		return telegram.BotIdentity{}, err
 	}
-	if a.running {
+	if a.runtimeRunning() {
 		if err := a.Telegram.Reconcile(ctx, a.Config.Snapshot().Telegram); err != nil {
 			return telegram.BotIdentity{}, err
 		}
@@ -88,7 +88,11 @@ func (a *App) TelegramPairingCancel(generation string) error {
 	}
 	cfg := a.Config.Snapshot().Telegram
 	if cfg.Enabled && len(cfg.AllowedUserIDs) > 0 {
-		return a.Telegram.Reconcile(a.runtimeCtx, cfg)
+		_, _, runtimeCtx := a.lifecycleSnapshot()
+		if runtimeCtx == nil || runtimeCtx.Err() != nil {
+			return errors.New("telegram runtime is no longer available for reconcile")
+		}
+		return a.Telegram.Reconcile(runtimeCtx, cfg)
 	}
 	a.Telegram.Stop()
 	return nil
