@@ -271,6 +271,38 @@ func TestWatchdogLifecycleStopsBeforeShutdown(t *testing.T) {
 	}
 }
 
+func TestWatchdogExpiresIdleWithoutParentPolling(t *testing.T) {
+	clock := newRecoveryTestClock()
+	backend := newManagerTestBackend("test", 5)
+	manager := newTestManager(t, ManagerOptions{
+		Now: clock.Now, IdleTTL: time.Minute, WatchdogInterval: time.Millisecond,
+	}, backend)
+	owner, _ := NewMCPController("parent")
+	spawned := claimedRecoveryAgent(t, manager, owner, "idle-child")
+	backend.setSnapshot(spawned.ID, BackendSnapshot{Phase: BackendPhaseIdle})
+	if snapshot, err := manager.Get(t.Context(), owner, spawned.ID); err != nil || snapshot.State != StateIdle {
+		t.Fatalf("failed to enter idle: %#v %v", snapshot, err)
+	}
+	if err := manager.StartWatchdog(); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	deadline := time.After(2 * time.Second)
+	for {
+		manager.mu.RLock()
+		snapshot := manager.entries[spawned.ID].record.Snapshot()
+		manager.mu.RUnlock()
+		if snapshot.State == StateExpired {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("watchdog did not expire unpolled idle agent: %#v", snapshot)
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
 func TestWatchdogExhaustedAttemptFailsAndReleasesBackend(t *testing.T) {
 	clock := newRecoveryTestClock()
 	backend := newManagerTestBackend("test", 5)

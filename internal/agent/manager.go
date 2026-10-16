@@ -97,6 +97,7 @@ type Manager struct {
 	watchdogInterval     time.Duration
 	watchdogStop         chan struct{}
 	watchdogDone         chan struct{}
+	watchdogMaintenance  func()
 	recoveryWorkers      sync.WaitGroup
 	// Terminal state is published before browser/backend handle cleanup.
 	// Shutdown waits for bounded cleanup, including a timeout for stuck hosts.
@@ -109,6 +110,7 @@ type Manager struct {
 	shutdownError          error
 	orphanWorkers          sync.WaitGroup
 	orphans                map[string]*orphanAttempt
+	terminalRetrySequence  uint64
 	maxOrphans             int
 	orphanCleanupTimeout   time.Duration
 	orphanRetryInterval    time.Duration
@@ -117,6 +119,22 @@ type Manager struct {
 	maxRetryBackoff        time.Duration
 	now                    func() time.Time
 	claimedSessions        map[[32]byte]sessionClaimBinding
+}
+
+// SetWatchdogMaintenance registers best-effort external resource reaping.
+// The callback runs without holding Manager.mu and must be safe to retry.
+// Register before StartWatchdog to avoid replacing an active callback.
+func (manager *Manager) SetWatchdogMaintenance(maintenance func()) error {
+	if manager == nil {
+		return errors.New("managed agent manager is unavailable")
+	}
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	if manager.closed || manager.watchdogStop != nil {
+		return ErrManagerClosed
+	}
+	manager.watchdogMaintenance = maintenance
+	return nil
 }
 
 func NewManager(options ManagerOptions) (*Manager, error) {

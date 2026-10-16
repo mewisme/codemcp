@@ -4,8 +4,33 @@ import "time"
 
 const (
 	unclaimedStallReason = "managed agent did not complete its claim before the claim timeout"
+	unclaimedFinalReason = "managed agent provider finished its turn without a successful claim"
 	providerGraceReason  = "managed agent provider remained busy beyond the bounded no-tool-response grace period"
+	// Allow a racing successful tool response to finish before treating a
+	// provider-final turn with no claim as an abandoned attempt.
+	UnclaimedFinalGrace = 2 * time.Second
 )
+
+// ObserveUnclaimedBackendFinal records trusted final-turn evidence. The
+// watchdog fences after a short grace, avoiding cancellation of a claim tool
+// response still in flight. Chat message text never grants cleanup authority.
+func (manager *Manager) ObserveUnclaimedBackendFinal(id ID, generation uint64) {
+	if manager == nil || generation == 0 {
+		return
+	}
+	manager.mu.Lock()
+	item := manager.entries[id]
+	if manager.closed || item == nil || item.record.AttemptGeneration != generation ||
+		item.record.RecoveryState != RecoveryNone || item.hasClaimedSession ||
+		(item.record.State != StateWorking && item.record.State != StateIdle) {
+		manager.mu.Unlock()
+		return
+	}
+	if item.unclaimedFinalAt.IsZero() {
+		item.unclaimedFinalAt = manager.now().UTC()
+	}
+	manager.mu.Unlock()
+}
 
 func (manager *Manager) unclaimedDeadlineReachedLocked(record *Record, now time.Time) bool {
 	return record != nil && !record.AttemptStartedAt.IsZero() &&

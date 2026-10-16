@@ -26,6 +26,18 @@ type failingCleanupBackend struct {
 	*managerTestBackend
 }
 
+type transientTerminalCloseBackend struct {
+	*managerTestBackend
+	closeCalls atomic.Int32
+}
+
+func (backend *transientTerminalCloseBackend) Close(context.Context, Handle) error {
+	if backend.closeCalls.Add(1) == 1 {
+		return errors.New("transient terminal close failure")
+	}
+	return nil
+}
+
 func (*failingCleanupBackend) Cancel(context.Context, Handle) error {
 	return errors.New("cancel failure")
 }
@@ -402,6 +414,45 @@ func TestCancelledCleanupRetainsBothCancelAndCloseFailures(t *testing.T) {
 		!strings.Contains(snapshot.Error, "cancel failure") ||
 		!strings.Contains(snapshot.Error, "close failure") {
 		t.Fatalf("cleanup failure diagnostics were discarded: %#v %v", snapshot, err)
+	}
+}
+
+func TestTerminalCloseFailureIsRetriedWithoutReopeningAgent(t *testing.T) {
+	backend := &transientTerminalCloseBackend{managerTestBackend: newManagerTestBackend("terminal-retry", 2)}
+	manager, err := NewManager(ManagerOptions{
+		DefaultBackend: backend.ID(), OrphanRetryInterval: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.RegisterBackend(backend); err != nil {
+		t.Fatal(err)
+	}
+	owner := OperatorController()
+	created, err := manager.Spawn(t.Context(), owner, ManagedSpawnRequest{
+		Input: SpawnInput{WorkspaceID: "ws_terminal_retry", Prompt: "close after cancellation"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Cancel(t.Context(), owner, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitCleanupOutstanding(t, manager, 0)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		manager.reapOrphans()
+		if backend.closeCalls.Load() >= 2 && manager.OrphanStats().Pending == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("terminal close was not retried: calls=%d orphans=%#v", backend.closeCalls.Load(), manager.OrphanStats())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	state, err := manager.Get(t.Context(), owner, created.ID)
+	if err != nil || state.State != StateCancelled || !strings.Contains(state.Error, "transient terminal close failure") {
+		t.Fatalf("retry changed terminal authority or dropped cleanup diagnostics: %#v err=%v", state, err)
 	}
 }
 

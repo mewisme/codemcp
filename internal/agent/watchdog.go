@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"time"
 )
@@ -25,6 +26,7 @@ func (manager *Manager) StartWatchdog() error {
 	stop, done := make(chan struct{}), make(chan struct{})
 	manager.watchdogStop, manager.watchdogDone = stop, done
 	interval := manager.watchdogInterval
+	maintenance := manager.watchdogMaintenance
 	go func() {
 		defer close(done)
 		ticker := time.NewTicker(interval)
@@ -36,8 +38,14 @@ func (manager *Manager) StartWatchdog() error {
 			case <-ticker.C:
 				// The sweep serializes with completion persistence and cancellation.
 				manager.SweepStalled()
+				// Idle and completion-pending children must expire even when no
+				// parent is polling agent_wait.
+				manager.SweepExpired(context.Background())
 				manager.reapOrphans()
 				manager.scheduleRecoveries()
+				if maintenance != nil {
+					maintenance()
+				}
 			}
 		}
 	}()
@@ -65,27 +73,21 @@ func (manager *Manager) SweepStalled() int {
 	for _, item := range manager.entries {
 		record := &item.record
 		reason := manager.stallReasonLocked(record, now)
+		if reason == "" && !item.hasClaimedSession &&
+			record.RecoveryState == RecoveryNone &&
+			(record.State == StateWorking || record.State == StateIdle) &&
+			!item.unclaimedFinalAt.IsZero() &&
+			now.Sub(item.unclaimedFinalAt) >= UnclaimedFinalGrace {
+			reason = unclaimedFinalReason
+		}
 		if reason == "" {
 			continue
 		}
-		generation := record.AttemptGeneration
-		if generation >= uint64(manager.maxAttempts) {
-			// No more generations are authorized: revoke before terminalizing.
-			backend, handle := item.backend, item.handle
-			tracked := handle != nil && manager.trackOrphanLocked(item.record.ID, generation, backend, handle)
-			if manager.markTerminalLocked(item, StateFailed, record.Result,
-				"managed agent recovery attempts exhausted: "+reason, now) == nil {
-				fenced++
-				if handle != nil && !tracked {
-					closings = append(closings, manager.registerCleanupLocked(cleanupJob{
-						id: item.record.ID, backend: backend, handle: handle, cancelFirst: true,
-					}))
-				}
-			}
-			continue
-		}
-		if _, err := manager.advanceAttemptGenerationLocked(item, generation, reason); err == nil {
+		if job, ok := manager.fenceStalledAttemptLocked(item, reason, now); ok {
 			fenced++
+			if job.handle != nil {
+				closings = append(closings, job)
+			}
 		}
 	}
 	manager.mu.Unlock()
@@ -97,4 +99,27 @@ func (manager *Manager) SweepStalled() int {
 		manager.launchCleanup(resource)
 	}
 	return fenced
+}
+
+// fenceStalledAttemptLocked removes claim authority before any physical
+// cancellation. It is shared by timeout sweeps and trusted backend-final
+// observations, so simultaneous signals cannot create duplicate retries.
+func (manager *Manager) fenceStalledAttemptLocked(item *entry, reason string, now time.Time) (cleanupJob, bool) {
+	generation := item.record.AttemptGeneration
+	if generation < uint64(manager.maxAttempts) {
+		_, err := manager.advanceAttemptGenerationLocked(item, generation, reason)
+		return cleanupJob{}, err == nil
+	}
+	backend, handle := item.backend, item.handle
+	tracked := handle != nil && manager.trackOrphanLocked(item.record.ID, generation, backend, handle)
+	if err := manager.markTerminalLocked(item, StateFailed, item.record.Result,
+		"managed agent recovery attempts exhausted: "+reason, now); err != nil {
+		return cleanupJob{}, false
+	}
+	if handle != nil && !tracked {
+		return manager.registerCleanupLocked(cleanupJob{
+			id: item.record.ID, backend: backend, handle: handle, cancelFirst: true,
+		}), true
+	}
+	return cleanupJob{}, true
 }

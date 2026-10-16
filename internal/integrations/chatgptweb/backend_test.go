@@ -311,9 +311,11 @@ func TestChatGPTWebUnclaimedFinishedTurnRetriesWithNewPhysicalTab(t *testing.T) 
 		}
 		time.Sleep(time.Millisecond)
 	}
-	clock.Add(int64(managedagent.DefaultClaimTTL))
+	// A final browser turn without a valid claim is fenced after the short
+	// claim-response grace, not after the full credential expiry.
+	clock.Add(int64(managedagent.UnclaimedFinalGrace))
 	if count := manager.SweepStalled(); count != 1 {
-		t.Fatalf("unclaimed idle agent escaped fencing: %d", count)
+		t.Fatalf("unclaimed idle agent escaped early fencing: %d", count)
 	}
 	if err := manager.StartWatchdog(); err != nil {
 		t.Fatal(err)
@@ -782,10 +784,7 @@ func TestAgentBackendIdleFollowUpReusesTabAndCapacity(t *testing.T) {
 	if _, err := manager.Cancel(context.Background(), owner, spawned.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, released = runtime.counts()
-	if released != 1 {
-		t.Fatalf("cancel did not release tab: %d", released)
-	}
+	waitBackendTestRelease(t, runtime, 1)
 }
 
 func TestAgentBackendRetainsTypedCaptureUntilNativeTabRelease(t *testing.T) {
@@ -822,10 +821,7 @@ func TestAgentBackendRetainsTypedCaptureUntilNativeTabRelease(t *testing.T) {
 	if _, err := manager.Cancel(t.Context(), owner, spawned.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, released = runtime.counts()
-	if released != 1 {
-		t.Fatalf("native tab was not released once: %d", released)
-	}
+	waitBackendTestRelease(t, runtime, 1)
 	final, err := manager.Get(t.Context(), owner, spawned.ID)
 	if err != nil || final.Result != second.Result || final.ResultFormat != second.ResultFormat {
 		t.Fatalf("typed result not retained after native tab release: %#v err=%v", final, err)
@@ -1040,10 +1036,7 @@ func TestAgentBackendSendFailsWhenIdleBrowserLeaseExpired(t *testing.T) {
 	if got := driver.followUpSnapshot(); len(got) != 0 {
 		t.Fatalf("expired lease started hidden follow-up: %v", got)
 	}
-	_, released := runtime.counts()
-	if released != 1 {
-		t.Fatalf("expired send did not release tab: %d", released)
-	}
+	waitBackendTestRelease(t, runtime, 1)
 }
 
 func TestAgentBackendMapsAuthenticationAndConnectorLossToManagedFailure(t *testing.T) {
@@ -1076,10 +1069,7 @@ func TestAgentBackendMapsAuthenticationAndConnectorLossToManagedFailure(t *testi
 			if !strings.Contains(strings.ToLower(failed.Error), strings.ToLower(test.want)) {
 				t.Fatalf("mapped failure=%#v", failed)
 			}
-			_, released := runtime.counts()
-			if released != 1 {
-				t.Fatalf("failure did not release tab: %d", released)
-			}
+			waitBackendTestRelease(t, runtime, 1)
 		})
 	}
 }
@@ -1116,9 +1106,21 @@ func TestAgentBackendManagedIdleExpiryReleasesTab(t *testing.T) {
 	if err != nil || snapshot.State != managedagent.StateExpired {
 		t.Fatalf("expired snapshot=%#v err=%v", snapshot, err)
 	}
-	_, released := runtime.counts()
-	if released != 1 {
-		t.Fatalf("idle expiry did not release tab: %d", released)
+	waitBackendTestRelease(t, runtime, 1)
+}
+
+func waitBackendTestRelease(t *testing.T, runtime *backendTestRuntime, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		_, released := runtime.counts()
+		if released == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("asynchronous browser tab release count=%d want=%d", released, want)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

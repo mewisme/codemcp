@@ -52,6 +52,7 @@ type leaseRecord struct {
 	tab             BrowserTab
 	timer           *time.Timer
 	timerGeneration uint64
+	closing         bool
 }
 
 func NewManager(options ManagerOptions) (*Manager, error) {
@@ -414,19 +415,40 @@ func (manager *Manager) Release(ctx context.Context, agentID string) error {
 		manager.mu.Unlock()
 		return ErrLeaseNotFound
 	}
-	delete(manager.leases, agentID)
+	if record.closing {
+		manager.mu.Unlock()
+		return errors.New("browser tab release already in progress")
+	}
 	if record.timer != nil {
 		record.timer.Stop()
 	}
+	// Revoke logical access before issuing a potentially failing CDP close.
+	// Keep the physical tab reserved until close succeeds or the browser exits.
+	record.snapshot.State = LeaseExpired
+	record.snapshot.TabID = ""
+	record.closing = true
 	tab := record.tab
-	if manager.activeLeaseCountLocked() == 0 {
-		manager.scheduleWarmShutdownLocked()
+	manager.mu.Unlock()
+	var err error
+	if tab != nil {
+		err = manager.closeTab(ctx, tab)
+	}
+	manager.mu.Lock()
+	if manager.leases[agentID] == record {
+		record.closing = false
+		if err == nil {
+			if record.snapshot.Failure == "" {
+				delete(manager.leases, agentID)
+			} else {
+				record.tab = nil
+			}
+		}
+		if manager.inUseCountLocked() == 0 {
+			manager.scheduleWarmShutdownLocked()
+		}
 	}
 	manager.mu.Unlock()
-	if tab == nil {
-		return nil
-	}
-	return manager.closeTab(ctx, tab)
+	return err
 }
 
 func (manager *Manager) Minimize(ctx context.Context) error {
@@ -498,7 +520,7 @@ func (manager *Manager) Close(ctx context.Context) error {
 		if record.timer != nil {
 			record.timer.Stop()
 		}
-		if record.tab != nil {
+		if record.tab != nil && !record.closing {
 			tabs = append(tabs, record.tab)
 		}
 		delete(manager.leases, id)
@@ -544,7 +566,7 @@ func (manager *Manager) watchTab(agentID string, generation uint64, tab BrowserT
 	record.snapshot.Failure = boundedReason(tabFailureReason(err))
 	record.snapshot.TabID = ""
 	record.tab = nil
-	if manager.activeLeaseCountLocked() == 0 {
+	if manager.inUseCountLocked() == 0 {
 		manager.scheduleWarmShutdownLocked()
 	}
 	manager.mu.Unlock()
@@ -573,11 +595,12 @@ func (manager *Manager) handleBrowserDisconnect(instance *browserInstance, failu
 	manager.stopWarmTimerLocked()
 	reason := boundedReason(browserFailureReason(failure))
 	for _, record := range manager.leases {
-		if record.snapshot.State != LeaseActive {
-			continue
-		}
 		if record.timer != nil {
 			record.timer.Stop()
+		}
+		if record.snapshot.State != LeaseActive {
+			record.tab = nil
+			continue
 		}
 		record.snapshot.State = LeaseFailed
 		record.snapshot.Failure = reason
@@ -620,18 +643,11 @@ func (manager *Manager) expireLease(agentID, tabID string, timerGeneration uint6
 		manager.mu.Unlock()
 		return
 	}
-	tab := record.tab
-	record.tab = nil
 	record.snapshot.State = LeaseExpired
 	record.snapshot.Failure = boundedReason(fmt.Sprintf("browser tab lease expired after %s of inactivity", manager.agentIdleTTL))
 	record.snapshot.TabID = ""
-	if manager.activeLeaseCountLocked() == 0 {
-		manager.scheduleWarmShutdownLocked()
-	}
 	manager.mu.Unlock()
-	if tab != nil {
-		_ = manager.closeTab(context.Background(), tab)
-	}
+	_ = manager.Release(context.Background(), agentID)
 }
 
 func (manager *Manager) scheduleWarmShutdownLocked() {
@@ -688,7 +704,13 @@ func (manager *Manager) activeLeaseCountLocked() int {
 }
 
 func (manager *Manager) inUseCountLocked() int {
-	return manager.activeLeaseCountLocked() + len(manager.pending)
+	count := len(manager.pending)
+	for _, record := range manager.leases {
+		if record.tab != nil {
+			count++
+		}
+	}
+	return count
 }
 
 func (manager *Manager) releasePending(agentID string) {

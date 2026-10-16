@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	managedagent "go.mewis.me/codemcp/internal/agent"
 	"go.mewis.me/codemcp/internal/idgen"
 	"go.mewis.me/codemcp/internal/workspace"
 	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
@@ -238,6 +239,32 @@ func (m *TempDirectoryManager) CleanupAgent(workspaceID, agentID string) error {
 		}
 		if err := m.removeLeaseLocked(lease); err != nil {
 			result = errors.Join(result, err)
+			continue
+		}
+		delete(m.leases, path)
+	}
+	return result
+}
+
+// CleanupInactiveManaged removes only leases belonging to sessions which
+// the managed-agent authority knows have been revoked or terminalized.
+// Unknown/unmanaged identities are left alone. Failures retain their leases
+// so the next watchdog tick can retry without deleting unrelated workspace
+// temporary data.
+func (m *TempDirectoryManager) CleanupInactiveManaged(agents *managedagent.Manager) error {
+	if m == nil || agents == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var result error
+	for path, lease := range m.leases {
+		binding, known := agents.SessionBinding(lease.AgentID)
+		if !known || binding.Active || binding.WorkspaceID != lease.WorkspaceID {
+			continue
+		}
+		if err := m.removeLeaseLocked(lease); err != nil {
+			result = errors.Join(result, fmt.Errorf("remove revoked managed-agent temp %s: %w", path, err))
 			continue
 		}
 		delete(m.leases, path)

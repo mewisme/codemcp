@@ -66,6 +66,73 @@ func TestUnclaimedAttemptFencesAndRetriesAtConfiguredDeadline(t *testing.T) {
 	}
 }
 
+func TestProviderFinalWithoutClaimFencesAfterGraceAndRejectsStaleClaim(t *testing.T) {
+	clock := newRecoveryTestClock()
+	backend := newManagerTestBackend("test", 5)
+	manager := newTestManager(t, ManagerOptions{Now: clock.Now, RetryBackoff: time.Millisecond}, backend)
+	owner, _ := NewMCPController("parent")
+	spawned := spawnTestAgent(t, manager, owner, "")
+	credential, err := manager.IssueClaim(spawned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.ObserveUnclaimedBackendFinal(spawned.ID, 1)
+	if fenced := manager.SweepStalled(); fenced != 0 {
+		t.Fatalf("provider final fenced before claim grace: %d", fenced)
+	}
+	clock.Advance(UnclaimedFinalGrace)
+	if fenced := manager.SweepStalled(); fenced != 1 {
+		t.Fatalf("final evidence did not fence after grace: %d", fenced)
+	}
+	fenced, err := manager.Get(t.Context(), owner, spawned.ID)
+	if err != nil || fenced.AttemptGeneration != 2 ||
+		!strings.Contains(fenced.RecoveryReason, "without a successful claim") {
+		t.Fatalf("provider final did not fence unclaimed attempt: %#v err=%v", fenced, err)
+	}
+	if _, err := manager.ConsumeClaim(spawned.ID, credential.Token(), "stale-session"); !errors.Is(err, ErrClaimRejected) {
+		t.Fatalf("old token remained valid: %v", err)
+	}
+	manager.ObserveUnclaimedBackendFinal(spawned.ID, 1)
+	current, err := manager.Get(t.Context(), owner, spawned.ID)
+	if err != nil || current.AttemptGeneration != 2 {
+		t.Fatalf("stale final changed generation: %#v err=%v", current, err)
+	}
+}
+
+func TestProviderFinalWithoutClaimExhaustsWithoutWaitingForTimeout(t *testing.T) {
+	clock := newRecoveryTestClock()
+	backend := newManagerTestBackend("test", 5)
+	manager := newTestManager(t, ManagerOptions{Now: clock.Now, MaxAttempts: 1}, backend)
+	owner, _ := NewMCPController("parent")
+	spawned := spawnTestAgent(t, manager, owner, "")
+	manager.ObserveUnclaimedBackendFinal(spawned.ID, 1)
+	clock.Advance(UnclaimedFinalGrace)
+	if fenced := manager.SweepStalled(); fenced != 1 {
+		t.Fatalf("unclaimed final did not exhaust after grace: %d", fenced)
+	}
+	failed, err := manager.Get(t.Context(), owner, spawned.ID)
+	if err != nil || failed.State != StateFailed || failed.AttemptGeneration != 1 ||
+		!strings.Contains(failed.Error, "without a successful claim") {
+		t.Fatalf("unclaimed final was not terminal: %#v err=%v", failed, err)
+	}
+	waitOrphanCleanup(t, manager)
+	_, _, cancels, closes := backend.counts()
+	if cancels != 1 || closes != 1 {
+		t.Fatalf("backend handle not reclaimed: cancel=%d close=%d", cancels, closes)
+	}
+}
+
+func TestProviderFinalDoesNotFenceSuccessfullyClaimedSession(t *testing.T) {
+	manager := newTestManager(t, ManagerOptions{}, newManagerTestBackend("test", 5))
+	owner, _ := NewMCPController("parent")
+	spawned := claimedRecoveryAgent(t, manager, owner, "claimed-child")
+	manager.ObserveUnclaimedBackendFinal(spawned.ID, 1)
+	state, err := manager.Get(t.Context(), owner, spawned.ID)
+	if err != nil || state.AttemptGeneration != 1 || state.RecoveryState != RecoveryNone || state.State != StateWorking {
+		t.Fatalf("claimed session incorrectly fenced: %#v err=%v", state, err)
+	}
+}
+
 func TestUnclaimedAgentCannotKeepCapacityByDisplayingProviderActivity(t *testing.T) {
 	clock := newRecoveryTestClock()
 	manager := newTestManager(t, ManagerOptions{Now: clock.Now}, newManagerTestBackend("test", 5))

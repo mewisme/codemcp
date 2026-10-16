@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	managedagent "go.mewis.me/codemcp/internal/agent"
 	"go.mewis.me/codemcp/internal/workspace"
 	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
 )
@@ -69,6 +70,44 @@ func TestTempDirectoryManagerCleanupAgentPreservesOtherAgent(t *testing.T) {
 	}
 	if released, err := manager.Release(workspaceID, "agent-two", second.Path); err != nil || !released {
 		t.Fatalf("cleanup release released=%t err=%v", released, err)
+	}
+}
+
+func TestInactiveManagedTempCleanupPreservesActiveAndOrdinarySessions(t *testing.T) {
+	runtime, workspaceID, _, spawned, credential := newClaimToolRuntime(t)
+	ctx := WithMCPSessionID(context.Background(), "managed-temp-child")
+	identity := RuntimeStateIdentity(ctx)
+	claim, err := runtime.Call(ctx, AgentClaimToolName, map[string]any{
+		"agent_id": string(spawned.ID), "token": credential.Token(),
+	})
+	if err != nil || claim.IsError {
+		t.Fatalf("managed claim: %#v %v", claim, err)
+	}
+	managedTemp, err := runtime.TempDirectories.Create(workspaceID, identity, "managed-work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinaryTemp, err := runtime.TempDirectories.Create(workspaceID, "ordinary-session", "normal-work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.TempDirectories.CleanupInactiveManaged(runtime.Agents); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(managedTemp.Path); err != nil {
+		t.Fatalf("active managed temp removed: %v", err)
+	}
+	if _, err := runtime.Agents.Cancel(t.Context(), managedagent.OperatorController(), spawned.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.TempDirectories.CleanupInactiveManaged(runtime.Agents); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(managedTemp.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cancelled agent left temp: %v", err)
+	}
+	if _, err := os.Stat(ordinaryTemp.Path); err != nil {
+		t.Fatalf("unmanaged temp unexpectedly deleted: %v", err)
 	}
 }
 

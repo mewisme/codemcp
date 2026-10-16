@@ -16,13 +16,16 @@ var (
 )
 
 type entry struct {
-	record            Record
-	backend           Backend
-	handle            Handle
-	pendingTerminal   State
-	terminalAt        time.Time
-	notify            chan struct{}
-	claim             claimState
+	record          Record
+	backend         Backend
+	handle          Handle
+	pendingTerminal State
+	terminalAt      time.Time
+	notify          chan struct{}
+	claim           claimState
+	// Trusted provider final evidence is held briefly to allow an in-flight
+	// claim result to settle before the watchdog fences the unclaimed attempt.
+	unclaimedFinalAt  time.Time
 	claimedSession    [sha256.Size]byte
 	hasClaimedSession bool
 	// Previous-generation bindings remain as inactive tombstones until this

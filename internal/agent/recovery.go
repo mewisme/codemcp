@@ -155,6 +155,7 @@ func (manager *Manager) runRecovery(ctx context.Context, id ID, item *entry, gen
 		manager.revokeClaimAndBindingLocked(item)
 		item.hasClaimedSession = false
 		item.claimedSession = [32]byte{}
+		item.unclaimedFinalAt = time.Time{}
 		reason := recoveryFailureText(generation, spawnErr)
 		if generation >= uint64(manager.maxAttempts) {
 			_ = manager.markTerminalLocked(item, StateFailed, "", "managed agent retry attempts exhausted: "+reason, manager.now())

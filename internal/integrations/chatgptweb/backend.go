@@ -435,6 +435,10 @@ func (backend *AgentBackend) finishIdle(handle *agentBackendHandle, result TurnR
 	// manager immediately, rather than waiting for an external status poll.
 	// The manager still requires a matching accepted agent_complete event.
 	if backend.manager != nil && handle.attemptGeneration != 0 {
+		// A provider turn that finished without ever claiming its workspace
+		// cannot make progress. Fence it now instead of holding a browser tab
+		// until the claim deadline; the manager alone validates claim state.
+		backend.manager.ObserveUnclaimedBackendFinal(handle.agentID, handle.attemptGeneration)
 		_ = backend.manager.ObserveBackendFinal(handle.agentID, handle.attemptGeneration)
 	}
 }

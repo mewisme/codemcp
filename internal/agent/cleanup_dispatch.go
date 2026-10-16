@@ -59,8 +59,9 @@ func (manager *Manager) launchCleanup(job cleanupJob) {
 			cancel()
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), manager.orphanCleanupTimeout)
-		if err := job.backend.Close(ctx, job.handle); err != nil {
-			failure = errors.Join(failure, fmt.Errorf("backend close: %w", err))
+		closeErr := job.backend.Close(ctx, job.handle)
+		if closeErr != nil {
+			failure = errors.Join(failure, fmt.Errorf("backend close: %w", closeErr))
 		}
 		cancel()
 		if failure != nil {
@@ -68,6 +69,22 @@ func (manager *Manager) launchCleanup(job cleanupJob) {
 			manager.mu.Lock()
 			if manager.cleanupFailure == nil {
 				manager.cleanupFailure = fmt.Errorf("managed agent physical cleanup: %w", failure)
+			}
+			manager.mu.Unlock()
+		}
+		if closeErr != nil {
+			// Terminal state must remain final, but failed physical close is
+			// retryable. Keep the orphan in a separately bounded safety budget;
+			// never reattach its stale claim authority or restore logical capacity.
+			manager.mu.Lock()
+			if !manager.closed && len(manager.orphans) < manager.maxOrphans {
+				manager.terminalRetrySequence++
+				key := fmt.Sprintf("%s.terminal-cleanup.%d", job.id, manager.terminalRetrySequence)
+				manager.orphans[key] = &orphanAttempt{
+					id: job.id, backend: job.backend, handle: job.handle,
+					nextAttempt: manager.now().Add(manager.orphanRetryInterval),
+					lastError:   BoundError(closeErr),
+				}
 			}
 			manager.mu.Unlock()
 		}

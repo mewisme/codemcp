@@ -358,6 +358,91 @@ func TestBrowserManagerIdleLeaseExpiresAndClosesTab(t *testing.T) {
 	}
 }
 
+type retryCloseTab struct {
+	*fakeTab
+	mu       sync.Mutex
+	attempts int
+	entered  chan struct{}
+	unblock  chan struct{}
+}
+
+func (tab *retryCloseTab) Close(ctx context.Context) error {
+	tab.mu.Lock()
+	tab.attempts++
+	attempt := tab.attempts
+	tab.mu.Unlock()
+	if attempt == 1 {
+		if tab.entered != nil {
+			close(tab.entered)
+			select {
+			case <-tab.unblock:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return errors.New("transient target close failure")
+	}
+	return tab.fakeTab.Close(ctx)
+}
+
+func TestBrowserManagerFailedReleaseRetainsPhysicalTabForRetry(t *testing.T) {
+	manager := &Manager{leases: map[string]*leaseRecord{}, pending: map[string]struct{}{}, maxTabs: 1, closeTTL: time.Second, browserWarmTTL: time.Minute}
+	tab := &retryCloseTab{fakeTab: newFakeTab("tab-1")}
+	manager.leases["agent"] = &leaseRecord{snapshot: LeaseSnapshot{AgentID: "agent", TabID: tab.ID(), State: LeaseActive}, tab: tab}
+	if err := manager.Release(context.Background(), "agent"); err == nil {
+		t.Fatal("first close unexpectedly succeeded")
+	}
+	if _, ok := manager.Tab("agent"); ok {
+		t.Fatal("failed release restored stale tab access")
+	}
+	if err := manager.Touch("agent"); err == nil {
+		t.Fatal("failed release restored lease activity")
+	}
+	if lease, ok := manager.Lease("agent"); !ok || lease.State == LeaseActive || lease.TabID != "" {
+		t.Fatalf("stale lease unexpectedly active: %#v, %v", lease, ok)
+	}
+	if got := manager.inUseCountLocked(); got != 1 {
+		t.Fatalf("physical resource count=%d, want 1", got)
+	}
+	if err := manager.Release(context.Background(), "agent"); err != nil {
+		t.Fatalf("retry close: %v", err)
+	}
+	if !tab.isClosed() {
+		t.Fatal("retry did not close physical tab")
+	}
+	if _, ok := manager.Lease("agent"); ok {
+		t.Fatal("successful retry retained stale lease")
+	}
+}
+
+func TestBrowserManagerConcurrentReleaseDoesNotDuplicateClose(t *testing.T) {
+	manager := &Manager{leases: map[string]*leaseRecord{}, pending: map[string]struct{}{}, maxTabs: 1, closeTTL: time.Second}
+	tab := &retryCloseTab{fakeTab: newFakeTab("tab-1"), entered: make(chan struct{}), unblock: make(chan struct{})}
+	manager.leases["agent"] = &leaseRecord{snapshot: LeaseSnapshot{AgentID: "agent", TabID: tab.ID(), State: LeaseActive}, tab: tab}
+	result := make(chan error, 1)
+	go func() { result <- manager.Release(context.Background(), "agent") }()
+	<-tab.entered
+	if err := manager.Release(context.Background(), "agent"); err == nil {
+		t.Fatal("concurrent release incorrectly succeeded")
+	}
+	if _, ok := manager.Tab("agent"); ok {
+		t.Fatal("release in progress exposed stale tab")
+	}
+	close(tab.unblock)
+	if err := <-result; err == nil {
+		t.Fatal("expected first release failure")
+	}
+	tab.mu.Lock()
+	attempts := tab.attempts
+	tab.mu.Unlock()
+	if attempts != 1 {
+		t.Fatalf("concurrent release attempted %d closes", attempts)
+	}
+	if err := manager.Release(context.Background(), "agent"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestBrowserManagerTouchInvalidatesStaleIdleTimer(t *testing.T) {
 	manager, _, _ := newFakeManager(t, 5, 60*time.Millisecond, time.Minute)
 	defer manager.Close(context.Background())

@@ -213,6 +213,7 @@ func (manager *Manager) ConsumeClaim(id ID, token, sessionID string) (ClaimBindi
 	item.claim = claimState{}
 	item.claimedSession = sessionDigest
 	item.hasClaimedSession = true
+	item.unclaimedFinalAt = time.Time{}
 	item.claimSessions[sessionDigest] = struct{}{}
 	manager.claimedSessions[sessionDigest] = binding
 	return ClaimBinding(binding), nil
@@ -365,6 +366,7 @@ func (manager *Manager) forgetClaimBindingLocked(item *entry) {
 	clear(item.claimSessions)
 	item.hasClaimedSession = false
 	item.claimedSession = [sha256.Size]byte{}
+	item.unclaimedFinalAt = time.Time{}
 }
 
 // advanceAttemptGenerationLocked is the sole generation transition authority.
@@ -385,6 +387,7 @@ func (manager *Manager) advanceAttemptGenerationLocked(item *entry, expected uin
 	manager.revokeClaimAndBindingLocked(item)
 	item.hasClaimedSession = false
 	item.claimedSession = [sha256.Size]byte{}
+	item.unclaimedFinalAt = time.Time{}
 	item.record.AttemptGeneration++
 	item.record.Title = "" // New browser attempt may generate a different conversation title.
 	// A provider can finish a browser turn without the child claiming at all.
