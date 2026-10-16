@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Go runtime now has an internal run-scoped status hub with revisioned, scope-bound signed cursors, atomic full/delta snapshots, bounded tombstones and change retention, safe long-poll wakeups, and coalesced passive owner reconciliation. This is not yet exposed as a new HTTP endpoint and does not alter current runtime-control or CLI contracts.
+
 - Runtime status infrastructure now projects canonical owner health into sanitized, read-only Go status targets and emits non-sensitive post-commit lifecycle/config/service invalidation hints through the existing activity stream. The existing CLI/control endpoints are unchanged; no additional status HTTP route or management permission is exposed.
 
 - Desktop OpenAI Workspace now provides a searchable Global/Workspace Prompt picker with bounded scroll areas and readable long workspace paths. Selecting a Prompt inserts its Go-rendered text into the existing primary ChatGPT draft without sending a message or requiring a typed slash command; workspace overrides are respected, and stale selections cannot inject after the scope or session changes.

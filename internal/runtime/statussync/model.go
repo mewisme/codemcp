@@ -257,10 +257,18 @@ func (r Response) Validate() error {
 		!validOpaqueID(r.Cursor) || r.Targets == nil || r.Removed == nil || r.Errors == nil {
 		return errors.New("invalid sync status response envelope")
 	}
+	if (r.Mode == ModeDelta && r.ResyncRequired) || (r.Mode == ModeFull && len(r.Removed) != 0) ||
+		(!r.Changed && (len(r.Targets) != 0 || len(r.Removed) != 0)) ||
+		(r.Mode == ModeDelta && r.Changed && len(r.Targets) == 0 && len(r.Removed) == 0) {
+		return errors.New("inconsistent sync status snapshot envelope")
+	}
 	seen := make(map[TargetID]struct{}, len(r.Targets)+len(r.Removed))
 	for _, target := range r.Targets {
 		if err := target.Validate(); err != nil {
 			return err
+		}
+		if target.Revision > r.Revision {
+			return errors.New("target revision exceeds status snapshot revision")
 		}
 		if _, exists := seen[target.ID]; exists {
 			return errors.New("duplicate status target")

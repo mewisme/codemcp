@@ -115,6 +115,15 @@ func (s *Stream) UnsubscribeDetailed(sub *Subscription) {
 	}
 }
 
+// AcknowledgeOverflow must be called only after a subscriber has obtained a
+// new authoritative snapshot. The producer-owned sequence stream then resumes
+// bounded delivery without pretending the dropped events were observed.
+func (s *Stream) AcknowledgeOverflow(sub *Subscription) {
+	if s != nil && s.stream != nil {
+		s.stream.AcknowledgeOverflow(sub)
+	}
+}
+
 func (s *Stream) FindCall(callID string) (Event, bool) {
 	if s == nil {
 		return Event{}, false

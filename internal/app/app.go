@@ -19,6 +19,7 @@ import (
 	"go.mewis.me/codemcp/internal/notification"
 	mcpoauth "go.mewis.me/codemcp/internal/oauth"
 	"go.mewis.me/codemcp/internal/runtime/activity"
+	"go.mewis.me/codemcp/internal/runtime/statussync"
 	"go.mewis.me/codemcp/internal/telegram"
 	producttelemetry "go.mewis.me/codemcp/internal/telemetry/product"
 	"go.mewis.me/codemcp/internal/tools"
@@ -61,6 +62,9 @@ type App struct {
 	lifecyclePhase               lifecyclePhase
 	lifecycleCancel              context.CancelFunc
 	lifecycleWorkers             sync.WaitGroup
+	statusHubMu                  sync.Mutex
+	statusHub                    *statussync.Hub
+	statusHubAttaching           bool
 	targetLifecycleGates         [64]sync.Mutex
 	typeSafeMu                   sync.Mutex
 	typeSafeFingerprint          string
