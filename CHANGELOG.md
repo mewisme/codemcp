@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Desktop capability coverage now has a deterministic, source-derived review snapshot for every canonical Go operation, plus native launcher and Desktop navigation entry points. CI detects capability, permission, ownership and risk drift; incomplete typed Desktop workflows remain explicit gaps, agent-only operations remain excluded, and Desktop surface activation remains disabled until parity is proven.
+
 - Desktop now includes the complete public ReUI UI component registry as reusable local source, with the ReUI registry configured for future additions. The components share Desktop semantic theme tokens and Canvas surface transparency/blur preferences without replacing customized existing shadcn controls.
 
 - The Go runtime now has an internal run-scoped status hub with revisioned, scope-bound signed cursors, atomic full/delta snapshots, bounded tombstones and change retention, safe long-poll wakeups, and coalesced passive owner reconciliation. This is not yet exposed as a new HTTP endpoint and does not alter current runtime-control or CLI contracts.

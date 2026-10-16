@@ -981,6 +981,15 @@ export const canonicalPresentationContract = {
       "confirmation": "none",
       "input": "form"
     },
+    "runtime.status.sync": {
+      "operation": "runtime.status.sync",
+      "title": "Status Service",
+      "subject": "Service",
+      "category": "read",
+      "danger": "none",
+      "confirmation": "none",
+      "input": "none"
+    },
     "runtime.up": {
       "operation": "runtime.up",
       "title": "Up",

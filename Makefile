@@ -91,6 +91,7 @@ build: frontend-build
 generate:
 	$(GO) generate ./internal/productadapter
 	$(GO) run ./internal/cli/cmd/cataloggen -output internal/commandcatalog/manifest.gen.json.gz
+	$(GO) run ./cmd/desktopcoverage -write
 
 check-cli-catalog:
 	$(GO) test -count=1 -run '^TestGeneratedCommandCatalogBytesMatchExporter$$' ./internal/cli
@@ -98,6 +99,7 @@ check-cli-catalog:
 check-generated: check-cli-catalog
 	$(GO) generate ./internal/productadapter
 	$(GIT) diff --exit-code -- desktop/src/lib/operation-presentation.generated.ts
+	$(GO) run ./cmd/desktopcoverage -check
 
 install-local:
 	$(NODE) scripts/dev/install-local.mjs $(ARGS)

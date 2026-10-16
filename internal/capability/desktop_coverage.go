@@ -1,0 +1,190 @@
+package capability
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+const DesktopCoverageVersion = 1
+
+type DesktopCoverageState string
+
+const (
+	DesktopCoverageGap    DesktopCoverageState = "gap"
+	DesktopCoverageLive   DesktopCoverageState = "live"
+	DesktopCoverageExempt DesktopCoverageState = "exempt"
+)
+
+type DesktopCoverageMode string
+
+const (
+	DesktopModeNormal    DesktopCoverageMode = "normal"
+	DesktopModeDeveloper DesktopCoverageMode = "developer"
+	DesktopModeInternal  DesktopCoverageMode = "internal"
+)
+
+type DesktopCoverageRow struct {
+	Operation       ID                   `json:"operation"`
+	ResourceKind    string               `json:"resource_kind"`
+	CanonicalOwner  string               `json:"canonical_owner"`
+	Kind            Kind                 `json:"kind"`
+	Audience        Audience             `json:"audience"`
+	Authorization   AuthorizationClass   `json:"authorization"`
+	Risk            MutationRisk         `json:"risk"`
+	Confirmation    ConfirmationPolicy   `json:"confirmation"`
+	Effects         SemanticEffects      `json:"effects"`
+	CLIBinding      CLIBinding           `json:"cli_binding"`
+	MCPTools        []string             `json:"mcp_tools"`
+	DesktopContract SurfaceContract      `json:"desktop_contract"`
+	State           DesktopCoverageState `json:"state"`
+	Mode            DesktopCoverageMode  `json:"mode"`
+	Route           string               `json:"route,omitempty"`
+	ResourceScope   string               `json:"resource_scope"`
+	Availability    string               `json:"availability"`
+	TypedInput      string               `json:"typed_input"`
+	TypedOutput     string               `json:"typed_output"`
+	Preconditions   string               `json:"preconditions"`
+	Progress        string               `json:"progress"`
+	TestEvidence    []string             `json:"test_evidence,omitempty"`
+	SourceEvidence  string               `json:"source_evidence"`
+	Reason          string               `json:"reason"`
+}
+
+type DesktopCoverageEntryPoint struct {
+	Name        string               `json:"name"`
+	Source      string               `json:"source"`
+	Mode        DesktopCoverageMode  `json:"mode"`
+	Owner       string               `json:"owner"`
+	Status      DesktopCoverageState `json:"status"`
+	Requirement string               `json:"requirement"`
+}
+
+type DesktopCoverageReport struct {
+	Version          int                         `json:"version"`
+	InventoryVersion int                         `json:"inventory_version"`
+	DesktopActive    bool                        `json:"desktop_active"`
+	Operations       []DesktopCoverageRow        `json:"operations"`
+	Native           []DesktopCoverageEntryPoint `json:"native"`
+	UIEntryPoints    []DesktopCoverageEntryPoint `json:"ui_entry_points"`
+}
+
+var desktopResourceRoutes = map[string]string{
+	"agent": "/agents", "auth": "/runtime", "cli": "/runtime", "completion": "/agents",
+	"config": "/runtime", "directory": "/workspaces", "doctor": "/runtime",
+	"execution": "/activity", "file": "/workspaces", "git": "/workspaces",
+	"health": "/runtime", "history": "/runtime", "install": "/runtime",
+	"instruction": "/workspaces", "integration": "/connections", "llm": "/connections",
+	"logs": "/activity", "managed-agent": "/agents", "mcp": "/runtime",
+	"memory": "/workspaces", "network": "/runtime", "node": "/runtime",
+	"notification": "/runtime", "patch": "/workspaces", "plan": "/workspaces",
+	"process": "/activity", "project": "/workspaces", "prompt": "/workspaces",
+	"request": "/approvals", "rules": "/workspaces", "runtime": "/runtime",
+	"screenshot": "/runtime", "search": "/workspaces", "server": "/runtime",
+	"shell": "/runtime", "skill": "/workspaces", "status": "/runtime",
+	"telegram": "/connections", "telemetry": "/runtime", "tools": "/runtime",
+	"tunnel": "/connections", "update": "/runtime", "upstream": "/connections",
+	"version": "/runtime", "workspace": "/workspaces", "activity": "/activity",
+}
+
+func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
+	report := DesktopCoverageReport{
+		Version:          DesktopCoverageVersion,
+		InventoryVersion: InventoryVersion,
+		DesktopActive:    SurfaceActive(SurfaceDesktop),
+		Native: []DesktopCoverageEntryPoint{
+			{"native.runtime.discovery", "desktop/src-tauri/src/native/runtime/launcher/discovery.rs", DesktopModeNormal, "rust-native", DesktopCoverageGap, "Missing, stopped and invalid runtime targets need typed, tested status evidence."},
+			{"native.runtime.bootstrap", "desktop/src-tauri/src/native/runtime/launcher/bootstrap.rs", DesktopModeNormal, "rust-native/go-install", DesktopCoverageGap, "Only verified existing executable single-target bootstrap; no clean-machine supply claim."},
+			{"native.runtime.lifecycle", "desktop/src-tauri/src/native/runtime/launcher", DesktopModeNormal, "rust-native/go-runtime", DesktopCoverageGap, "Target-bound operation and verified terminal outcome are not yet certified."},
+			{"native.runtime.dev-restart", "desktop/src/shell/system-center.tsx", DesktopModeDeveloper, "rust-native", DesktopCoverageGap, "Developer-only source build and Dev Restart must be mode-gated at every entry point."},
+			{"native.webview.lifecycle", "desktop/src-tauri/src/native", DesktopModeNormal, "rust-native", DesktopCoverageGap, "Native WebView overlay geometry and lifecycle are Rust-owned."},
+			{"native.tunnel.reconnect", "desktop/src/shell/system-center.tsx", DesktopModeNormal, "rust-native/go-tunnel", DesktopCoverageGap, "Manual reconnection must not report Go readiness from a native ACK."},
+		},
+		UIEntryPoints: []DesktopCoverageEntryPoint{
+			{"desktop.settings", "desktop/src/shell/settings-page.tsx", DesktopModeNormal, "desktop-local", DesktopCoverageGap, "Only Desktop-local settings; runtime configuration must move to /runtime."},
+			{"runtime.management", "desktop/src/operator/runtime.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Go management and source diagnostics require distinct operator/developer modes."},
+			{"command.center", "desktop/src/shell/command-center-catalog.ts", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Filter every developer-only command and stale recent/pinned entry on mode changes."},
+			{"titlebar.system-center", "desktop/src/shell/system-center.tsx", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Do not leak developer-only progress/logs through Overview and Activity."},
+			{"runtime.routes", "desktop/src/shell/routes.tsx", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Guard direct deep links, not only visible menus."},
+			{"sidebar.menus", "desktop/src/shell/navigation-model.ts", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Classify normal/developer menus and keep runtime settings outside Desktop Settings."},
+			{"native.deep-links", "desktop/src-tauri/src/native", DesktopModeNormal, "rust-native", DesktopCoverageGap, "Native desktop/setup entry must not bypass route or developer-mode guards."},
+			{"advanced.generic-json", "desktop/src/shell/routes.tsx", DesktopModeDeveloper, "desktop-shell", DesktopCoverageGap, "Generic Advanced JSON does not count as operator coverage and must be disabled in normal mode."},
+			{"direct.invocation", "desktop/src/lib/runtime-client.ts", DesktopModeNormal, "go-runtime/rust-native", DesktopCoverageGap, "Typed target, run, principal and workspace checks are required before live proof."},
+		},
+	}
+	for _, spec := range All() {
+		domain := strings.SplitN(string(spec.ID), ".", 2)[0]
+		route, known := desktopResourceRoutes[domain]
+		if !known {
+			return DesktopCoverageReport{}, fmt.Errorf("unclassified Desktop resource kind for operation %s", spec.ID)
+		}
+		owner, ok := CanonicalOwnerFor(spec.ID)
+		if !ok || strings.TrimSpace(owner) == "" {
+			if spec.Audience != AudienceAgent && spec.Audience != AudienceProtocol {
+				return DesktopCoverageReport{}, fmt.Errorf("operator/reviewer operation %s has no canonical owner", spec.ID)
+			}
+			owner = "unresolved-internal-agent-protocol-owner"
+		}
+		contract, ok := spec.Surface(SurfaceDesktop)
+		if !ok {
+			return DesktopCoverageReport{}, fmt.Errorf("operation %s has no Desktop surface contract", spec.ID)
+		}
+		mode := DesktopModeNormal
+		state := DesktopCoverageGap
+		reason := "Typed Desktop resource/action/screen/test proof is not yet certified."
+		if spec.Audience == AudienceAgent || spec.Audience == AudienceProtocol {
+			mode, state, route = DesktopModeInternal, DesktopCoverageExempt, ""
+			reason = "Agent-only or protocol-only capability; not a human Desktop management action."
+		} else if isDesktopDeveloperOperation(spec.ID) {
+			mode = DesktopModeDeveloper
+			reason = "Developer-only operation; gated typed Desktop entry point is not yet certified."
+		}
+		if contract.State == SurfaceExempt && state != DesktopCoverageExempt {
+			state, route = DesktopCoverageExempt, ""
+			reason = "Canonical Desktop surface exemption: " + contract.Reason
+		}
+		if state == DesktopCoverageGap && contract.State != SurfacePlanned {
+			return DesktopCoverageReport{}, fmt.Errorf("operation %s has unexpected inactive Desktop state %s", spec.ID, contract.State)
+		}
+		report.Operations = append(report.Operations, DesktopCoverageRow{
+			Operation: spec.ID, ResourceKind: domain, CanonicalOwner: owner,
+			Kind: spec.Kind, Audience: spec.Audience, Authorization: spec.Authorization,
+			Risk: spec.Risk, Confirmation: spec.Confirmation, Effects: spec.Effects,
+			CLIBinding: spec.CLI, MCPTools: append([]string{}, spec.MCPTools...),
+			DesktopContract: contract, State: state, Mode: mode, Route: route,
+			ResourceScope:  "unverified; canonical Go/native owner must define binding",
+			Availability:   "unverified; online/offline/unsupported owner evidence required",
+			TypedInput:     "unverified; no typed Desktop action proof",
+			TypedOutput:    "unverified; no terminal result proof",
+			Preconditions:  "unverified; owner authorization and state guards required",
+			Progress:       "unverified; owner operation receipt required",
+			SourceEvidence: "internal/capability (canonical Go operation and surface registries)",
+			Reason:         reason,
+		})
+	}
+	sort.Slice(report.Operations, func(i, j int) bool { return report.Operations[i].Operation < report.Operations[j].Operation })
+	return report, nil
+}
+
+func isDesktopDeveloperOperation(id ID) bool {
+	switch id {
+	case "integration.caveman.turn", "integration.fanout.turn", "integration.ponytail.turn":
+		return true
+	}
+	return strings.HasPrefix(string(id), "shell.") ||
+		strings.HasPrefix(string(id), "node.") ||
+		strings.HasPrefix(string(id), "screenshot.")
+}
+
+func DesktopCoverageJSON() ([]byte, error) {
+	report, err := DesktopCoverageSnapshot()
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}

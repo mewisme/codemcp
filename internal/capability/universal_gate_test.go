@@ -195,6 +195,11 @@ func TestExportedApplicationSurfaceRequiresCapabilityReconciliation(t *testing.T
 func TestUniversalSurfaceAdapterGuardsRemainPresent(t *testing.T) {
 	root := capabilityRepositoryRoot(t)
 	guards := map[string][]string{
+		"internal/capability/desktop_coverage_test.go": {
+			"TestDesktopCoverageGeneratedContractAndDrift",
+			"TestDesktopCoverageRejectsFalseLiveAndEntryPointLeaks",
+			"TestDesktopCoverageKnownBoundaries",
+		},
 		"internal/cli/capability_parity_test.go": {
 			"TestPublicCommandsHaveCanonicalCapabilities",
 			"TestRunnableCLICommandsCarryCanonicalOperationAnnotations",
