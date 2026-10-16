@@ -16,7 +16,7 @@ import {
   Sun,
   Wrench,
 } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 
 import { LifecycleTimeline } from "@/components/display/lifecycle-timeline"
 import { StatusBadge } from "@/components/display/status-badge"
@@ -171,9 +171,20 @@ export function DesktopSystemCenter({
 }) {
   const { preferences } = useDesktopPresentation()
   const { profile: developerProfile } = useDesktopDeveloperMode()
-  const { status: restart } = useDesktopDevRestartStatus(undefined, developerModeEnabled)
+  const { status: restart } = useDesktopDevRestartStatus(
+    undefined,
+    developerModeEnabled
+  )
   const canonical = useRuntimeStatusSnapshot()
   const [tab, setTab] = useState<Section>("overview")
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const selectTab = (next: Section) => {
+    setTab(next)
+    const viewport = scrollRef.current?.querySelector<HTMLElement>(
+      "[data-slot='scroll-area-viewport']"
+    )
+    if (viewport) viewport.scrollTop = 0
+  }
   const items = useMemo(
     () =>
       systemStatusItems({
@@ -216,7 +227,7 @@ export function DesktopSystemCenter({
       open={open}
       onOpenChange={(next) => {
         onOpenChange(next)
-        if (next) setTab("overview")
+        if (next) selectTab("overview")
       }}
     >
       <Tooltip>
@@ -254,7 +265,7 @@ export function DesktopSystemCenter({
         align="end"
         sideOffset={8}
         className={cn(
-          "flex max-h-[min(36rem,var(--radix-popover-content-available-height))] min-h-0 max-w-[calc(100vw-1rem)] flex-col gap-0 overflow-hidden p-0",
+          "flex h-[min(36rem,var(--radix-popover-content-available-height,36rem))] max-h-[min(36rem,var(--radix-popover-content-available-height,36rem))] min-h-0 max-w-[calc(100vw-1rem)] flex-col gap-0 overflow-hidden p-0",
           developerModeEnabled ? "w-[32rem]" : "w-[25rem]"
         )}
         data-desktop-system-center
@@ -270,8 +281,8 @@ export function DesktopSystemCenter({
         </div>
         <Tabs
           value={tab}
-          onValueChange={(value) => setTab(value as Section)}
-          className="flex min-h-0 flex-col gap-0 overflow-hidden"
+          onValueChange={(value) => selectTab(value as Section)}
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden"
         >
           <div className="w-full shrink-0 border-b">
             <TabsList
@@ -294,10 +305,11 @@ export function DesktopSystemCenter({
             </TabsList>
           </div>
           <ScrollArea
-            className="min-h-0 flex-1 overflow-hidden"
+            ref={scrollRef}
+            className="h-0 min-h-0 w-full min-w-0 flex-1 overflow-hidden"
             data-desktop-system-center-scroll
           >
-            <TabsContent value="overview" className="m-0 px-3 py-2">
+            <TabsContent value="overview" className="m-0 min-w-0 px-3 py-2">
               <div className="my-1 flex items-center justify-between gap-2 rounded-lg border bg-muted/30 p-3">
                 <div>
                   <p className="text-xs font-semibold">
@@ -351,14 +363,14 @@ export function DesktopSystemCenter({
                   variant="ghost"
                   size="sm"
                   className="mt-2 w-full justify-between"
-                  onClick={() => setTab("services")}
+                  onClick={() => selectTab("services")}
                 >
                   View component readiness{" "}
                   <ArrowUpRight data-icon="inline-end" />
                 </Button>
               )}
             </TabsContent>
-            <TabsContent value="services" className="m-0 px-3 py-2">
+            <TabsContent value="services" className="m-0 min-w-0 px-3 py-2">
               <RuntimeComponentsExplorer compact />
               {canonical.phase !== "ready" &&
                 services.map((item) => <SystemRow key={item.id} item={item} />)}
@@ -371,7 +383,7 @@ export function DesktopSystemCenter({
                 <Server data-icon="inline-start" /> Runtime management
               </Button>
             </TabsContent>
-            <TabsContent value="activity" className="m-0 px-3 py-3">
+            <TabsContent value="activity" className="m-0 min-w-0 px-3 py-3">
               {operations.length > 0 && (
                 <div
                   aria-label="Go operation preview"
@@ -383,7 +395,7 @@ export function DesktopSystemCenter({
                       key={item.id}
                       className="rounded-lg border p-2 text-xs"
                     >
-                      <p className="font-medium">{item.id}</p>
+                      <p className="font-medium break-all">{item.id}</p>
                       <p
                         className="truncate text-muted-foreground"
                         title={item.operation_id}
@@ -467,7 +479,10 @@ export function DesktopSystemCenter({
                 Full runtime lifecycle <ArrowUpRight data-icon="inline-end" />
               </Button>
             </TabsContent>
-            <TabsContent value="tools" className="m-0 flex flex-col gap-3 p-3">
+            <TabsContent
+              value="tools"
+              className="m-0 flex min-w-0 flex-col gap-3 p-3"
+            >
               <p className="flex items-center gap-2 text-xs font-semibold">
                 <Settings2 className="size-4" /> System tools
               </p>
@@ -529,7 +544,7 @@ export function DesktopSystemCenter({
                       </p>
                     )}
                     {developerProfile.reason && (
-                      <p className="mt-1 text-xs text-muted-foreground">
+                      <p className="mt-1 text-xs break-words text-muted-foreground">
                         {developerProfile.reason}
                       </p>
                     )}

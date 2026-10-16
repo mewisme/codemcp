@@ -778,6 +778,59 @@ describe("DesktopApp setup gate", () => {
     expect(screen.getByRole("tab", { name: "Appearance" })).toBeInTheDocument()
   })
 
+  it("keeps all four System Center tab bodies inside one bounded ScrollArea with a pinned footer", async () => {
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: /^System Center:/ }))
+
+    const popover = document.querySelector("[data-desktop-system-center]")
+    const tabs = popover?.querySelector("[data-slot='tabs']")
+    const scroll = popover?.querySelector("[data-desktop-system-center-scroll]")
+    const viewport = scroll?.querySelector("[data-slot='scroll-area-viewport']")
+    const footer = popover?.querySelector("[data-desktop-system-center-footer]")
+    expect(popover).toHaveClass("flex", "flex-col", "overflow-hidden")
+    expect(popover?.className).toContain("h-[min(36rem")
+    expect(tabs).toHaveClass("flex-1", "min-h-0", "overflow-hidden")
+    expect(scroll).toHaveClass(
+      "h-0",
+      "min-h-0",
+      "w-full",
+      "flex-1",
+      "overflow-hidden"
+    )
+    expect(viewport).toBeInTheDocument()
+    expect(footer).toHaveClass("shrink-0")
+    expect(footer?.closest("[data-slot='scroll-area']")).toBeNull()
+    const tabList = popover?.querySelector("[data-slot='tabs-list']")
+    expect(tabList?.closest("[data-slot='scroll-area']")).toBeNull()
+
+    for (const [label, value] of [
+      ["Services", "services"],
+      ["Activity", "activity"],
+      ["Tools", "tools"],
+      ["Overview", "overview"],
+    ]) {
+      if (viewport instanceof HTMLElement) viewport.scrollTop = 120
+      await user.click(screen.getByRole("tab", { name: label }))
+      expect(viewport).toHaveProperty("scrollTop", 0)
+      const panel = popover?.querySelector(
+        `[data-slot='tabs-content'][data-state='active'][data-orientation='horizontal']`
+      )
+      expect(panel).toHaveAttribute("data-state", "active")
+      expect(panel).toHaveAttribute("data-slot", "tabs-content")
+      expect(panel).toHaveAttribute("id", expect.stringContaining(value))
+      expect(viewport).toContainElement(panel as HTMLElement)
+      expect(panel).toHaveClass("min-w-0")
+      expect(
+        popover?.querySelector("[data-desktop-system-center-footer]")
+      ).toBe(footer)
+      expect(
+        popover?.querySelectorAll("[data-slot='scroll-area']")
+      ).toHaveLength(1)
+    }
+  })
+
   it("keeps four System Center destinations and gates Developer tools inside Tools", async () => {
     window.localStorage.setItem("codemcp-desktop-developer-mode-v1", "true")
     const user = userEvent.setup()
