@@ -61,12 +61,16 @@ func (a *App) lifecycleSnapshot() (lifecyclePhase, uint64, context.Context) {
 
 func (a *App) transitionLifecycle(phase lifecyclePhase, ctx context.Context) uint64 {
 	a.lifecycleStateMu.Lock()
-	defer a.lifecycleStateMu.Unlock()
 	a.lifecycleGeneration++
 	a.lifecyclePhase = phase
 	a.runtimeCtx = ctx
 	a.running = phase == lifecycleReady
-	return a.lifecycleGeneration
+	generation := a.lifecycleGeneration
+	a.lifecycleStateMu.Unlock()
+	// Existing bounded activity subscriptions carry only an invalidation hint.
+	// Publication follows the authoritative state commit, never the reverse.
+	a.publishComponentStatusActivity("runtime.lifecycle", "")
+	return generation
 }
 
 func (a *App) installGenerationCancel(cancel context.CancelFunc) {

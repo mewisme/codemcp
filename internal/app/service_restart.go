@@ -96,6 +96,9 @@ func (a *App) RestartService(ctx context.Context, name string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// A partially completed owner restart may still change observable health.
+	// Publish after the owner handler returns, even when cleanup reports error.
+	defer a.publishComponentStatusActivity("runtime.service", name)
 	switch name {
 	case "tunnel":
 		if a.Tunnel == nil {

@@ -191,6 +191,7 @@ func (a *App) ComponentDescriptors() ([]ComponentDescriptor, error) {
 		{"telegram-logs-mini-app", "telegram.LogsMiniAppRuntime", conditionalBool(hasConfig, cfg.Telegram.LogsMiniApp.Enabled), ComponentInspectOnly, []statussync.TargetID{serviceID("telegram")}},
 		{"telegram-pairing", "telegram.PairingStore", nil, ComponentInspectOnly, []statussync.TargetID{serviceID("telegram")}},
 		{"notifications", "notification.Coordinator", nil, ComponentInspectOnly, nil},
+		{"completion-manager", "history.completion.Service", nil, ComponentInspectOnly, nil},
 		{"completion-notifications", "notification.CompletionHook", conditionalBool(hasConfig, cfg.Notifications.Completion.Enabled), ComponentInspectOnly, nil},
 		{"agent-manager", "agent.Manager", nil, ComponentInspectOnly, nil},
 		{"approval-manager", "approval.Manager", nil, ComponentInspectOnly, nil},

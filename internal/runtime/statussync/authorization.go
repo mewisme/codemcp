@@ -139,37 +139,51 @@ func (s Scope) allowed(bound BoundTarget) bool {
 // IDs, avoiding existence or name discovery across workspace/actor boundaries.
 var ErrNotFound = errors.New("status target unavailable")
 
-// Select returns only objects visible to the authenticated scope. The optional
-// workspace filter narrows visibility; it cannot widen authorization. A
-// requested target that is absent or forbidden returns the SAME generic error.
-// Duplicate or excessive selectors are rejected before any source inspection.
-func (s Scope) Select(runID, workspaceFilter string, requested []TargetID, candidates []BoundTarget) ([]Target, error) {
+// ValidateQuery rejects an invalid run, a revoked managed-agent claim,
+// unauthorized workspace and malformed selectors BEFORE any owner inspection.
+// Target existence is deliberately not checked until Select applies the
+// canonical producer-bound ownership metadata.
+func (s Scope) ValidateQuery(runID, workspaceFilter string, requested []TargetID) error {
 	if s.principalID == "" || s.runID == "" || runID != s.runID {
-		return nil, errors.New("status run changed or scope is invalid")
+		return errors.New("status run changed or scope is invalid")
 	}
 	if s.subjectKind == SubjectManagedAgent &&
 		(s.claimStillValid == nil || !s.claimStillValid(s.agentID, s.generation)) {
-		return nil, ErrNotFound
+		return ErrNotFound
 	}
 	if workspaceFilter != "" {
 		if !validOpaqueID(workspaceFilter) {
-			return nil, ErrNotFound
+			return ErrNotFound
 		}
 		if _, ok := s.workspaces[workspaceFilter]; !ok {
-			return nil, ErrNotFound
+			return ErrNotFound
 		}
 	}
 	if len(requested) > 100 {
-		return nil, errors.New("too many status target selectors")
+		return errors.New("too many status target selectors")
 	}
 	wanted := make(map[TargetID]struct{}, len(requested))
 	for _, id := range requested {
 		if _, _, err := ParseTargetID(string(id)); err != nil {
-			return nil, errors.New("invalid status target selector")
+			return errors.New("invalid status target selector")
 		}
 		if _, exists := wanted[id]; exists {
-			return nil, errors.New("duplicate status target selector")
+			return errors.New("duplicate status target selector")
 		}
+		wanted[id] = struct{}{}
+	}
+	return nil
+}
+
+// Select returns only objects visible to the authenticated scope. The optional
+// workspace filter narrows visibility; it cannot widen authorization. A
+// requested target that is absent or forbidden returns the SAME generic error.
+func (s Scope) Select(runID, workspaceFilter string, requested []TargetID, candidates []BoundTarget) ([]Target, error) {
+	if err := s.ValidateQuery(runID, workspaceFilter, requested); err != nil {
+		return nil, err
+	}
+	wanted := make(map[TargetID]struct{}, len(requested))
+	for _, id := range requested {
 		wanted[id] = struct{}{}
 	}
 	selected := make([]Target, 0)

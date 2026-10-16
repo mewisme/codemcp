@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Runtime status infrastructure now projects canonical owner health into sanitized, read-only Go status targets and emits non-sensitive post-commit lifecycle/config/service invalidation hints through the existing activity stream. The existing CLI/control endpoints are unchanged; no additional status HTTP route or management permission is exposed.
+
 - Desktop OpenAI Workspace now provides a searchable Global/Workspace Prompt picker with bounded scroll areas and readable long workspace paths. Selecting a Prompt inserts its Go-rendered text into the existing primary ChatGPT draft without sending a message or requiring a typed slash command; workspace overrides are respected, and stale selections cannot inject after the scope or session changes.
 
 - Desktop Runtime management now offers **Dev rebuild & restart** only when native Developer Mode is enabled and a CodeMCP source directory is verified in the selected managed WSL distribution. Source selection supports bounded automatic discovery (including the stored development runtime source) or a manually configured absolute WSL directory; profile settings persist with Desktop launcher preferences and untrusted WebViews cannot change them. The native launcher rebuilds the embedded frontend and Go CLI, restarts the managed service, and verifies the new run before reporting readiness. A native-owned lifecycle remains available while Go reconnects; concurrent actions are rejected.

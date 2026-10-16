@@ -53,6 +53,9 @@ func (a *App) ReloadConfig(next config.Config) error {
 	if _, err := a.Config.Update(func(config.Config) (config.Config, error) { return next, nil }); err != nil {
 		return err
 	}
+	// On success or rollback, publish only after all owner state transitions
+	// have settled; no speculative 'ready' event during an in-flight reload.
+	defer a.publishComponentStatusActivity("runtime.config", "")
 	if reloadTestAfterCommit != nil {
 		reloadTestAfterCommit()
 	}
