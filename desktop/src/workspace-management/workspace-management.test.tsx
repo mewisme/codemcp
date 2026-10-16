@@ -1,6 +1,14 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
+import { useEffect } from "react"
+import {
+  MemoryRouter,
+  type NavigateFunction,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom"
 import { describe, expect, it, vi } from "vitest"
 
 import type { Workspace } from "@/lib/runtime-domain"
@@ -116,7 +124,27 @@ function createClient() {
   )
   const client: WorkspaceManagementClient = {
     list: vi.fn(async () => structuredClone(workspaces)),
+    show: vi.fn(async (id) => {
+      const workspace = workspaces.find((item) => item.id === id)
+      if (!workspace) throw new Error("not_found")
+      return structuredClone(workspace)
+    }),
+    access: vi.fn(async (id) => {
+      const workspace = workspaces.find((item) => item.id === id)
+      if (!workspace) throw new Error("not_found")
+      return [...(workspace.allow_dirs ?? [])]
+    }),
     containers: vi.fn(async () => structuredClone(containers)),
+    showContainer: vi.fn(async (id) => {
+      const container = containers.find((item) => item.id === id)
+      if (!container) throw new Error("not_found")
+      return structuredClone(container)
+    }),
+    memberships: vi.fn(async (id) =>
+      structuredClone(
+        containers.filter((item) => item.workspace_ids?.includes(id))
+      )
+    ),
     context: vi.fn(async (id) => ({
       workspace_id: id,
       tools: ["project_context"],
@@ -127,8 +155,13 @@ function createClient() {
   return { client, mutate }
 }
 
+let navigateInTest: NavigateFunction
 function LocationMarker() {
   const location = useLocation()
+  const navigate = useNavigate()
+  useEffect(() => {
+    navigateInTest = navigate
+  }, [navigate])
   return <output data-testid="workspace-route">{location.pathname}</output>
 }
 
@@ -167,6 +200,128 @@ function setup({
 }
 
 describe("Desktop workspace management", () => {
+  it("does not claim access was granted when Go rejects the operator mutation", async () => {
+    const { client, mutate } = createClient()
+    mutate.mockRejectedValueOnce(new Error("permission_denied"))
+    const { user } = setup({ client, initial: "/workspaces/ws_alpha" })
+    await screen.findByText("Legacy workspace IDs")
+    await user.click(screen.getByRole("tab", { name: "Access" }))
+    await user.click(screen.getByRole("button", { name: "Allow directory" }))
+    await user.type(screen.getByRole("textbox", { name: "Directory path" }), "/restricted")
+    await user.click(screen.getByRole("button", { name: "Allow directory" }))
+    await waitFor(() => expect(mutate).toHaveBeenCalledWith(
+      "workspace.access.add",
+      { ID: "ws_alpha", Path: "/restricted" },
+      false
+    ))
+    expect(screen.queryByText("/restricted")).not.toBeInTheDocument()
+    expect(screen.getByRole("dialog", { name: "Allow directory" })).toBeInTheDocument()
+  })
+  it("drops delayed workspace verification after switching the inspected resource", async () => {
+    const { client, mutate } = createClient()
+    let complete!: (value: Workspace) => void
+    vi.mocked(client.show).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve
+        })
+    )
+    const { user } = setup({ client, initial: "/workspaces/ws_alpha" })
+    await screen.findByText("Legacy workspace IDs")
+    await user.click(screen.getByRole("button", { name: "Unregister" }))
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Unregister",
+      })
+    )
+    await waitFor(() => expect(client.show).toHaveBeenCalledWith("ws_alpha"))
+    await act(async () => {
+      navigateInTest("/workspaces/ws_beta")
+    })
+    await act(async () => {
+      complete({ ...initialWorkspaces[0] })
+    })
+    expect(screen.getByTestId("workspace-route")).toHaveTextContent(
+      "/workspaces/ws_beta"
+    )
+    expect(mutate).not.toHaveBeenCalled()
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+  })
+  it("requires explicit review before a conflict-resolution relocation", async () => {
+    const { user, mutate } = setup({ initial: "/workspaces/ws_alpha" })
+    await screen.findByText("Legacy workspace IDs")
+    await user.click(screen.getByRole("button", { name: "Relocate" }))
+    const path = screen.getByRole("textbox", { name: "New workspace path" })
+    await user.clear(path)
+    await user.type(path, "/projects/merged")
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Duplicate workspace state" }),
+      "merge"
+    )
+    expect(
+      screen.getByRole("button", { name: "Relocate workspace" })
+    ).toBeDisabled()
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Confirm workspace state conflict resolution",
+      })
+    )
+    await user.click(screen.getByRole("button", { name: "Relocate workspace" }))
+    await waitFor(() =>
+      expect(mutate).toHaveBeenCalledWith(
+        "workspace.relocate",
+        {
+          workspace_id: "ws_alpha",
+          path: "/projects/merged",
+          resolution: "merge",
+        },
+        false
+      )
+    )
+  })
+
+  it("fails closed when a resource disappeared before a destructive confirmation", async () => {
+    const { client, mutate } = createClient()
+    vi.mocked(client.show).mockRejectedValueOnce(new Error("not_found"))
+    const { user } = setup({ client, initial: "/workspaces/ws_alpha" })
+    await screen.findByText("Legacy workspace IDs")
+    await user.click(screen.getByRole("button", { name: "Unregister" }))
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Unregister",
+      })
+    )
+    await waitFor(() => expect(client.show).toHaveBeenCalledWith("ws_alpha"))
+    expect(mutate).not.toHaveBeenCalled()
+    expect(screen.getByTestId("workspace-route")).toHaveTextContent(
+      "/workspaces/ws_alpha"
+    )
+  })
+
+  it("rejects a membership change when Go reports a newer container membership", async () => {
+    const { client, mutate } = createClient()
+    vi.mocked(client.showContainer).mockResolvedValueOnce({
+      id: "container_one",
+      name: "Engineering",
+      workspace_ids: ["ws_alpha", "ws_beta"],
+    })
+    const { user } = setup({
+      client,
+      initial: "/workspaces/containers/container_one",
+    })
+    await user.click(await screen.findByRole("tab", { name: "Members" }))
+    const detail = document.querySelector(
+      "[data-workspace-inspector]"
+    ) as HTMLElement
+    const beta = within(detail)
+      .getByText("ws_beta")
+      .closest("div.rounded-md") as HTMLElement
+    await user.click(within(beta).getByRole("button", { name: "Add" }))
+    await waitFor(() =>
+      expect(client.showContainer).toHaveBeenCalledWith("container_one")
+    )
+    expect(mutate).not.toHaveBeenCalled()
+  })
   it("shows context transfer progress and cancels an ongoing download", async () => {
     const { client } = createClient()
     let complete: ((value: unknown) => void) | undefined

@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
@@ -21,6 +22,7 @@ import {
 } from "@/components/ui/dialog"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import {
   Tooltip,
   TooltipContent,
@@ -29,7 +31,10 @@ import {
 } from "@/components/ui/tooltip"
 import type { Workspace } from "@/lib/runtime-domain"
 
-import type { WorkspaceContainer } from "./client"
+import type {
+  WorkspaceContainer,
+  WorkspaceRelocationResolution,
+} from "./client"
 import type { DangerAction, EditorAction } from "./model"
 
 export function OperationDialog({
@@ -42,16 +47,25 @@ export function OperationDialog({
 }: {
   action: EditorAction | null
   onClose: () => void
-  onApply: (action: EditorAction, value: string) => Promise<void>
+  onApply: (
+    action: EditorAction,
+    value: string,
+    resolution?: WorkspaceRelocationResolution
+  ) => Promise<void>
   busy: boolean
   selected: Workspace | null
   container: WorkspaceContainer | null
 }) {
   const [value, setValue] = useState("")
+  const [resolution, setResolution] =
+    useState<WorkspaceRelocationResolution>("")
+  const [reviewed, setReviewed] = useState(false)
   useEffect(() => {
     // Keep the editor independent of list refreshes and initialize from the
     // current resource only when opening a different form.
     queueMicrotask(() => {
+      setResolution("")
+      setReviewed(false)
       setValue(
         action === "relocate"
           ? (selected?.path ?? "")
@@ -105,8 +119,13 @@ export function OperationDialog({
           className="flex flex-col gap-5"
           onSubmit={(event) => {
             event.preventDefault()
-            if (action && value.trim() && !busy)
-              void onApply(action, value.trim())
+            if (
+              action &&
+              value.trim() &&
+              !busy &&
+              (action !== "relocate" || !resolution || reviewed)
+            )
+              void onApply(action, value.trim(), resolution)
           }}
         >
           <FieldGroup>
@@ -130,6 +149,54 @@ export function OperationDialog({
               />
             </Field>
           </FieldGroup>
+          {action === "relocate" && (
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="workspace-relocation-resolution">
+                  Duplicate workspace state
+                </FieldLabel>
+                <NativeSelect
+                  className="w-full"
+                  id="workspace-relocation-resolution"
+                  aria-label="Duplicate workspace state"
+                  value={resolution}
+                  onChange={(event) => {
+                    setResolution(
+                      event.target.value as WorkspaceRelocationResolution
+                    )
+                    setReviewed(false)
+                  }}
+                  disabled={busy}
+                >
+                  <NativeSelectOption value="">
+                    Do not resolve conflicts
+                  </NativeSelectOption>
+                  <NativeSelectOption value="destination">
+                    Keep destination state
+                  </NativeSelectOption>
+                  <NativeSelectOption value="registered">
+                    Keep registered state
+                  </NativeSelectOption>
+                  <NativeSelectOption value="merge">
+                    Merge both workspace states
+                  </NativeSelectOption>
+                </NativeSelect>
+              </Field>
+              {resolution && (
+                <label className="flex items-start gap-2 text-xs text-muted-foreground">
+                  <Checkbox
+                    checked={reviewed}
+                    onCheckedChange={(checked) => setReviewed(checked === true)}
+                    disabled={busy}
+                    aria-label="Confirm workspace state conflict resolution"
+                  />
+                  I understand that resolving duplicate state may replace files
+                  in the selected workspace state directory. The Go runtime
+                  validates and performs the operation.
+                </label>
+              )}
+            </FieldGroup>
+          )}
           <DialogFooter>
             <Button
               type="button"
@@ -139,7 +206,14 @@ export function OperationDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={busy || !value.trim()}>
+            <Button
+              type="submit"
+              disabled={
+                busy ||
+                !value.trim() ||
+                (action === "relocate" && !!resolution && !reviewed)
+              }
+            >
               {busy ? <LoaderCircle className="animate-spin" /> : <Check />}
               {title}
             </Button>

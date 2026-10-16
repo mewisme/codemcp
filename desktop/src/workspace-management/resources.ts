@@ -11,6 +11,7 @@ export function useWorkspaceResources(
 ) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
   const [containers, setContainers] = useState<WorkspaceContainer[]>([])
+  const [source, setSource] = useState<WorkspaceManagementClient | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const requestEpoch = useRef(0)
@@ -19,6 +20,8 @@ export function useWorkspaceResources(
     if (!connected) {
       setWorkspaces([])
       setContainers([])
+      setSource(null)
+      setError("")
       setLoading(false)
       return
     }
@@ -28,10 +31,13 @@ export function useWorkspaceResources(
       client.containers(),
     ])
     if (epoch !== requestEpoch.current) return
-    if (workspaceResult.status === "fulfilled")
-      setWorkspaces(workspaceResult.value)
-    if (containerResult.status === "fulfilled")
-      setContainers(containerResult.value)
+    setWorkspaces(
+      workspaceResult.status === "fulfilled" ? workspaceResult.value : []
+    )
+    setContainers(
+      containerResult.status === "fulfilled" ? containerResult.value : []
+    )
+    setSource(client)
     setError(
       [
         workspaceResult.status === "rejected"
@@ -57,5 +63,12 @@ export function useWorkspaceResources(
     }
   }, [refresh])
 
-  return { workspaces, containers, loading, error, refresh, setError }
+  return {
+    workspaces: connected && source === client ? workspaces : [],
+    containers: connected && source === client ? containers : [],
+    loading: loading || (connected && source !== client),
+    error: connected && source === client ? error : "",
+    refresh,
+    setError,
+  }
 }

@@ -25,7 +25,11 @@ export type WorkspaceOperation =
 
 export interface WorkspaceManagementClient {
   list(): Promise<Workspace[]>
+  show(workspaceId: string): Promise<Workspace>
+  access(workspaceId: string): Promise<string[]>
   containers(): Promise<WorkspaceContainer[]>
+  showContainer(containerId: string): Promise<WorkspaceContainer>
+  memberships(workspaceId: string): Promise<WorkspaceContainer[]>
   context(
     workspaceId: string,
     onProgress?: TransferProgress,
@@ -44,6 +48,9 @@ export type WorkspaceBinding = {
   runId?: string
 }
 
+export type WorkspaceRelocationResolution =
+  "" | "destination" | "registered" | "merge"
+
 /**
  * Bind every read and mutation to the selected Go runtime. No operation uses
  * the local Windows filesystem or bypasses the application's workspace service.
@@ -54,6 +61,18 @@ export function createWorkspaceManagementClient({
   runId,
 }: WorkspaceBinding): WorkspaceManagementClient {
   function invoke<T>(operation: string, input?: unknown, confirmed = false) {
+    if (
+      !targetId ||
+      targetId.trim() !== targetId ||
+      !runId ||
+      runId.trim() !== runId ||
+      !Number.isSafeInteger(generation) ||
+      generation! < 0
+    ) {
+      return Promise.reject(
+        new Error("Workspace management requires a bound runtime session")
+      )
+    }
     return invokeDesktopRuntimeOperation<T>(
       operation,
       input,
@@ -65,7 +84,19 @@ export function createWorkspaceManagementClient({
   }
   return {
     list: () => invoke<Workspace[]>("workspace.list"),
+    show: (workspaceId) =>
+      invoke<Workspace>("workspace.show", { ID: workspaceId }),
+    access: (workspaceId) =>
+      invoke<string[]>("workspace.access.list", { ID: workspaceId }),
     containers: () => invoke<WorkspaceContainer[]>("workspace.container.list"),
+    showContainer: (containerId) =>
+      invoke<WorkspaceContainer>("workspace.container.show", {
+        ID: containerId,
+      }),
+    memberships: (workspaceId) =>
+      invoke<WorkspaceContainer[]>("workspace.container.membership.list", {
+        WorkspaceID: workspaceId,
+      }),
     context: (workspaceId, onProgress, signal) =>
       readDesktopTransfer(
         invoke,
@@ -93,7 +124,8 @@ export function workspaceMutationInput(
     | "container-add"
     | "container-remove",
   id: string,
-  value = ""
+  value = "",
+  resolution: WorkspaceRelocationResolution = ""
 ): {
   operation: WorkspaceOperation
   input: Record<string, unknown>
@@ -109,7 +141,11 @@ export function workspaceMutationInput(
     case "relocate":
       return {
         operation: "workspace.relocate",
-        input: { workspace_id: id, path: value.trim() },
+        input: {
+          workspace_id: id,
+          path: value.trim(),
+          ...(resolution ? { resolution } : {}),
+        },
         confirmed: false,
       }
     case "access-add":

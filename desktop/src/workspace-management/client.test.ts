@@ -23,6 +23,70 @@ vi.mock("@/native", () => ({
 }))
 
 describe("Workspace management canonical operation client", () => {
+  it("uses canonical Go workspace detail and membership read contracts", async () => {
+    const client = createWorkspaceManagementClient({
+      targetId: "runtime_target",
+      generation: 8,
+      runId: "run_14",
+    })
+    await client.show("ws_one")
+    await client.access("ws_one")
+    await client.showContainer("wsc_one")
+    await client.memberships("ws_one")
+    expect(vi.mocked(invokeDesktopRuntimeOperation).mock.calls).toEqual([
+      [
+        "workspace.show",
+        { ID: "ws_one" },
+        false,
+        "runtime_target",
+        8,
+        "run_14",
+      ],
+      [
+        "workspace.access.list",
+        { ID: "ws_one" },
+        false,
+        "runtime_target",
+        8,
+        "run_14",
+      ],
+      [
+        "workspace.container.show",
+        { ID: "wsc_one" },
+        false,
+        "runtime_target",
+        8,
+        "run_14",
+      ],
+      [
+        "workspace.container.membership.list",
+        { WorkspaceID: "ws_one" },
+        false,
+        "runtime_target",
+        8,
+        "run_14",
+      ],
+    ])
+  })
+  it("refuses unbound runtime sessions before native operations", async () => {
+    for (const binding of [
+      { targetId: "", generation: 1, runId: "run_one" },
+      { targetId: "runtime_target ", generation: 1, runId: "run_one" },
+      { targetId: "runtime_target", generation: -1, runId: "run_one" },
+      {
+        targetId: "runtime_target",
+        generation: Number.MAX_SAFE_INTEGER + 1,
+        runId: "run_one",
+      },
+      { targetId: "runtime_target", generation: 1 },
+      { targetId: "runtime_target", generation: 1, runId: " run_one" },
+    ]) {
+      await expect(
+        createWorkspaceManagementClient(binding).list()
+      ).rejects.toThrow("bound runtime session")
+    }
+    expect(invokeDesktopRuntimeOperation).not.toHaveBeenCalled()
+  })
   beforeEach(() => {
     vi.mocked(invokeDesktopRuntimeOperation).mockReset()
     vi.mocked(invokeDesktopRuntimeOperation).mockResolvedValue([])

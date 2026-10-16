@@ -67,11 +67,14 @@ export function DesktopWorkspaceManagement({
     connected,
     kind,
     id,
+    selectedWorkspace,
+    selectedContainer,
+    containers,
     navigate,
     refresh,
   })
   const { busy, editor, setEditor, danger, setDanger, apply } = mutationFlow
-  const selectedMissing = Boolean(id && !loading && !chosen)
+  const selectedMissing = Boolean(id && !loading && !error && !chosen)
   return (
     <section data-workspace-management className="flex min-w-0 flex-col gap-4">
       <DesktopPageHeaderActions>
@@ -166,7 +169,9 @@ export function DesktopWorkspaceManagement({
       <OperationDialog
         action={editor}
         onClose={() => setEditor(null)}
-        onApply={(action, value) => apply(action, value)}
+        onApply={(action, value, resolution) =>
+          apply(action, value, id ?? "", resolution)
+        }
         busy={busy}
         selected={selectedWorkspace}
         container={selectedContainer}

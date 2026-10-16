@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop workspace administration now verifies current Go-owned workspace and container records before access changes, membership edits, unregister, purge or relocation. Stale registry reads, session switches and in-flight operations cannot reuse old access data or navigate a replaced workspace. Relocation exposes reviewed Go conflict-resolution policies instead of requiring CLI fallback; all operations retain native target/run binding and Go authorization.
+
 - Fixed System Center's four tabs clipping overflowing content instead of scrolling: the popover now has a bounded resolved height, its tabs and shared ScrollArea own the remaining vertical space, and switching tabs resets scroll position while keeping the header, tab list and footer pinned. Long operation labels and Developer diagnostics wrap within the available width.
 
 - Desktop System Center now presents four compact areas (Overview/Issue Center, Services, Activity, Tools) and the Runtime page shares its searchable, filterable Go-owned service explorer with detailed health and operation progress. Developer-only WSL rebuild data and logs no longer appear in ordinary Overview/Activity or mount on the Runtime page outside Developer Mode. Independent service Restart follows guarded confirmation, fresh scoped Go authorization and observed terminal readiness; ungranted component actions remain inspect-only.

@@ -36,7 +36,7 @@ export function useWorkspaceContext({
       setContextLoading(false)
       setContextProgress(null)
     })
-  }, [id, kind, runId])
+  }, [id, kind, runId, client, selectedWorkspace?.path])
 
   async function readContext() {
     if (!selectedWorkspace || contextLoading) return
