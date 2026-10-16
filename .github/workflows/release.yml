@@ -165,6 +165,9 @@ jobs:
           name: codemcp-release-inputs
           path: .
 
+      - name: Build and verify pinned standalone bootstrap verifiers
+        run: bash scripts/release/build-bootstrap-verifiers.sh
+
       - name: Verify release repository and module vanity
         env:
           RELEASE_REPOSITORY: ${{ github.repository }}

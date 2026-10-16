@@ -336,9 +336,36 @@ func TestVerifyDistRejectsMissingChecksumSignature(t *testing.T) {
 	}
 }
 
+func TestVerifyDistRejectsMissingBootstrapVerifier(t *testing.T) {
+	root := buildDistFixture(t, false)
+	if err := os.Remove(filepath.Join(root, bootstrapVerifierAssets[0])); err != nil {
+		t.Fatal(err)
+	}
+	err := VerifyDist(context.Background(), root, TelemetryUnchecked)
+	if err == nil || !strings.Contains(err.Error(), "bootstrap verifier") {
+		t.Fatalf("missing trusted bootstrap verifier was accepted: %v", err)
+	}
+}
+
+func TestVerifyDistRejectsUnchecksummedBootstrapVerifier(t *testing.T) {
+	root := buildDistFixture(t, false)
+	if err := os.WriteFile(filepath.Join(root, bootstrapVerifierAssets[0]), []byte("modified binary"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	err := VerifyDist(context.Background(), root, TelemetryUnchecked)
+	if err == nil || !strings.Contains(err.Error(), "digest mismatch") {
+		t.Fatalf("unchecksummed bootstrap verifier was accepted: %v", err)
+	}
+}
+
 func buildDistFixture(t *testing.T, includeRetired bool) string {
 	t.Helper()
 	root := t.TempDir()
+	for _, name := range bootstrapVerifierAssets {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("mock verifier "+name), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.WriteFile(filepath.Join(root, "metadata.json"), []byte("{\"project_name\":\"codemcp\",\"tag\":\"v9.9.9\",\"version\":\"1.2.3-next\"}\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -405,6 +432,13 @@ func buildDistFixture(t *testing.T, includeRetired bool) string {
 func writeChecksumFixture(t *testing.T, root string) {
 	t.Helper()
 	lines := make([]string, 0, len(updatepkg.PrimaryReleaseLayout().Artifacts))
+	for _, name := range bootstrapVerifierAssets {
+		content, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, fmt.Sprintf("%x  %s", sha256.Sum256(content), name))
+	}
 	for _, artifact := range updatepkg.PrimaryReleaseLayout().Artifacts {
 		name, err := updatepkg.ArtifactName(artifact.Kind, artifact.OS, artifact.Arch)
 		if err != nil {

@@ -53,7 +53,7 @@ Best when you want a per-user installation managed by CodeMCP itself. `cm upgrad
 **Linux / macOS**
 
 ```bash
-curl -fsSL get.mewis.me/codemcp.sh | sh
+curl -fsSL https://get.mewis.me/codemcp.sh | sh
 ```
 
 **Windows PowerShell**
@@ -62,7 +62,7 @@ curl -fsSL get.mewis.me/codemcp.sh | sh
 irm https://get.mewis.me/codemcp.ps1 | iex
 ```
 
-The Unix shell and Windows PowerShell bootstrap installers require `cosign` on `PATH` before installation. They verify the release SHA-256 checksum **and** the trusted Sigstore signature of its manifest; a valid checksum without a valid publisher signature is not sufficient. Installation stops if Cosign or its bundle is unavailable or signature verification fails. Manually comparing a downloaded file against `codemcp_checksums.txt` provides checksum integrity only, not authenticated publisher provenance.
+Go and Cosign are **not required** on the user's machine. The Unix shell and Windows PowerShell installers download a precompiled, standalone Sigstore verifier for the target platform and compare it against a SHA-256 digest pinned in the installer before executing it. The authenticated verifier then verifies the release checksum manifest against the signed Sigstore bundle and the CodeMCP release workflow identity. Installation stops if either verification fails or any required download is unavailable. Manually checking an archive against `codemcp_checksums.txt` alone provides checksum integrity, **not** authenticated publisher provenance. The installer requires the platform's existing shell, HTTPS download utility and SHA-256 hashing utility.
 
 **Windows setup executables**
 
@@ -131,7 +131,7 @@ For an exact version, pin the tag while keeping the stable filename:
 https://github.com/mewisme/codemcp/releases/download/vX.Y.Z/codemcp_linux_amd64.tar.gz
 ```
 
-Release executable/package/setup assets are covered by `codemcp_checksums.txt`; its Sigstore bundle is `codemcp_checksums.txt.sigstore.json`. Built-in runtime upgrades likewise require verified checksums and a valid trusted Sigstore signature before activation.
+Release executables, packages, setup files and bootstrap verifiers are covered by `codemcp_checksums.txt`; its Sigstore bundle is `codemcp_checksums.txt.sigstore.json`. The standalone verifier hashes are pinned independently in the bootstrap scripts and reproducibly checked in CI. Built-in runtime upgrades likewise require verified checksums and a valid trusted Sigstore signature before activation.
 
 ## 5-minute OpenAI setup
 

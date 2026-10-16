@@ -38,6 +38,13 @@ const (
 
 var retiredExecutableIdentityPattern = regexp.MustCompile(`(?i)(^|[^a-z0-9_])(chatgpt-mcp(?:\.exe)?|cgm(?:\.exe|\.cmd)?|cmcp(?:\.exe|\.cmd)?)([^a-z0-9_]|$)`)
 
+var bootstrapVerifierAssets = []string{
+	"codemcp_verify_linux_amd64",
+	"codemcp_verify_linux_arm64",
+	"codemcp_verify_darwin_amd64",
+	"codemcp_verify_windows_amd64.exe",
+}
+
 func VerifyTelemetryEndpoint(raw string) error {
 	metadata, err := producttelemetry.ParseEndpoint(raw)
 	if err != nil || !metadata.Available || metadata.Product != "codemcp" {
@@ -141,6 +148,9 @@ func verifyGoReleaser(root string) error {
 	}
 	setupExtraFiles := []string{
 		"./.release-staging/windows-setup/codemcp_windows_amd64_setup.exe",
+	}
+	for _, name := range bootstrapVerifierAssets {
+		setupExtraFiles = append(setupExtraFiles, "./.release-staging/bootstrap/"+name)
 	}
 	if !sameStrings(extraFileGlobs(checksum["extra_files"]), setupExtraFiles) {
 		return errors.New("goreleaser checksum extra files do not match the canonical Windows setup artifact")
@@ -485,6 +495,11 @@ func verifyReleaseWorkflows(root string) error {
 	if strings.Contains(release, "goreleaser-pro") {
 		return errors.New("release workflow must use GoReleaser OSS")
 	}
+	bootstrapBuildIndex := strings.Index(release, "bash scripts/release/build-bootstrap-verifiers.sh")
+	signedReleaseIndex := strings.Index(release, "args: release --clean --draft")
+	if bootstrapBuildIndex < 0 || signedReleaseIndex <= bootstrapBuildIndex {
+		return errors.New("release workflow must build and authenticate pinned bootstrap verifiers before signing the release")
+	}
 	// A successful PR or an older run for this commit is not release evidence.
 	// Require the exact checked-in helper and verify its fail-closed selection
 	// contract independently of the release workflow's inline shell.
@@ -793,6 +808,16 @@ func VerifyDist(ctx context.Context, distRoot string, expectation TelemetryExpec
 
 func verifyPublishedArtifactMatrix(root string) error {
 	expected := map[string]struct{}{}
+	for _, name := range bootstrapVerifierAssets {
+		expected[name] = struct{}{}
+		info, err := os.Lstat(filepath.Join(root, name))
+		if err != nil {
+			return fmt.Errorf("release bootstrap verifier %s is unavailable: %w", name, err)
+		}
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() <= 0 {
+			return fmt.Errorf("release bootstrap verifier %s is not a non-empty regular file", name)
+		}
+	}
 	for _, artifact := range updatepkg.PrimaryReleaseLayout().Artifacts {
 		name, err := updatepkg.ArtifactName(artifact.Kind, artifact.OS, artifact.Arch)
 		if err != nil {
@@ -875,6 +900,13 @@ func verifyReleaseChecksums(root string) error {
 		return fmt.Errorf("read release checksum manifest: %w", err)
 	}
 	expected := map[string]string{}
+	for _, name := range bootstrapVerifierAssets {
+		content, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			return fmt.Errorf("read checksummed bootstrap verifier %s: %w", name, err)
+		}
+		expected[name] = fmt.Sprintf("%x", sha256.Sum256(content))
+	}
 	for _, artifact := range updatepkg.PrimaryReleaseLayout().Artifacts {
 		name, err := updatepkg.ArtifactName(artifact.Kind, artifact.OS, artifact.Arch)
 		if err != nil {

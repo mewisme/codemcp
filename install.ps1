@@ -17,10 +17,11 @@ $repo = 'mewisme/codemcp'
 $defaultInstall = Join-Path $HOME '.cm'
 $installDir = if ($env:CM_INSTALL_DIR) { $env:CM_INSTALL_DIR } else { $defaultInstall }
 $current = Join-Path $installDir 'current'
-$oidcIssuer = 'https://token.actions.githubusercontent.com'
 $packageName = 'codemcp'
 $checksumName = "$packageName`_checksums.txt"
 $signatureName = "$checksumName.sigstore.json"
+# Immutable bootstrap verifier pin: never trust a digest fetched from the release.
+$bootstrapSha256WindowsAmd64 = '536bca4364f6989ea4ad1b69467f01bc6ddbd3c38de4e38bdbd0b1ccc6ccf1c6'
 $binaryName = 'cm.exe'
 $maxArchiveEntries = 4096
 $maxBinaryBytes = 268435456
@@ -271,10 +272,12 @@ if (-not $version) {
 if (-not $version) { throw 'cm: could not resolve latest version; set CM_VERSION.' }
 if ($version -notmatch '^v') { $version = "v$version" }
 $asset = "${packageName}_windows_${arch}.zip"
+$verifierAsset = "codemcp_verify_windows_${arch}.exe"
+$verifierSha256 = $bootstrapSha256WindowsAmd64
 $url = "https://github.com/$repo/releases/download/$version/$asset"
+$verifierUrl = "https://github.com/$repo/releases/download/$version/$verifierAsset"
 $checksumsUrl = "https://github.com/$repo/releases/download/$version/$checksumName"
 $signatureUrl = "https://github.com/$repo/releases/download/$version/$signatureName"
-$certIdentity = "https://github.com/$repo/.github/workflows/release.yml@refs/tags/$version"
 Write-Host "Installing CodeMCP $version (windows/$arch)..."
 
 $tmp = Join-Path $env:TEMP ("cm-" + [guid]::NewGuid().ToString('N'))
@@ -283,6 +286,7 @@ try {
   $zip = Join-Path $tmp $asset
   $checksums = Join-Path $tmp $checksumName
   $signature = Join-Path $tmp $signatureName
+  $verifier = Join-Path $tmp $verifierAsset
   Invoke-WebRequest -Uri $url -OutFile $zip
   Invoke-WebRequest -Uri $checksumsUrl -OutFile $checksums
   $expected = Get-Content $checksums | ForEach-Object {
@@ -292,40 +296,29 @@ try {
   $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
   if ($actual -ne $expected) { throw "cm: checksum verification failed for $asset" }
 
-  $cosign = Get-Command cosign -ErrorAction SilentlyContinue
-  if ($cosign) {
-    $sigstoreOk = $false
-    $sigstoreReason = $null
-    try {
-      Invoke-WebRequest -Uri $signatureUrl -OutFile $signature
-    } catch {
-      $sigstoreReason = "could not download $signatureName from $signatureUrl"
-    }
-
-    if (-not $sigstoreReason) {
-      try {
-        & $cosign.Source verify-blob `
-          --bundle=$signature `
-          --certificate-identity=$certIdentity `
-          --certificate-oidc-issuer=$oidcIssuer `
-          $checksums
-        if ($LASTEXITCODE -eq 0) {
-          $sigstoreOk = $true
-          Write-Host "Sigstore signature verified for $checksumName."
-        } else {
-          $sigstoreReason = "Sigstore/cosign verification failed for $signatureName"
-        }
-      } catch {
-        $sigstoreReason = "Sigstore/cosign verification failed for ${signatureName}: $($_.Exception.Message)"
-      }
-    }
-
-    if (-not $sigstoreOk) {
-      throw "cm: $sigstoreReason; refusing to install without trusted Sigstore signature."
-    }
-  } else {
-    throw 'cm: cosign is required to verify the trusted Sigstore release signature.'
+  if ($verifierSha256 -cnotmatch '^[0-9a-fA-F]{64}$') {
+    throw "cm: trusted SHA-256 pin is not configured for $verifierAsset"
   }
+  try { Invoke-WebRequest -Uri $verifierUrl -OutFile $verifier } catch {
+    throw "cm: verifier download failed: $verifierUrl"
+  }
+  $verifierActual = (Get-FileHash -Algorithm SHA256 -LiteralPath $verifier).Hash
+  if ($verifierActual -ine $verifierSha256) {
+    throw "cm: trusted verifier SHA-256 mismatch for $verifierAsset"
+  }
+  try { Invoke-WebRequest -Uri $signatureUrl -OutFile $signature } catch {
+    throw "cm: signature bundle download failed: $signatureUrl"
+  }
+  if (-not (Test-Path -LiteralPath $signature -PathType Leaf) -or (Get-Item -LiteralPath $signature).Length -le 0) {
+    throw "cm: missing or empty signature bundle $signatureName"
+  }
+  try { & $verifier --checksums $checksums --bundle $signature --version $version } catch {
+    throw "cm: trusted Sigstore verifier could not execute: $($_.Exception.Message)"
+  }
+  if ($LASTEXITCODE -ne 0) {
+    throw "cm: trusted Sigstore verifier rejected $signatureName; refusing to install."
+  }
+  Write-Host "Sigstore signature verified for $checksumName."
 
   $extract = Join-Path $tmp 'extract'
   $exe = Expand-CodeMCPBinaryFromZip -ZipPath $zip -DestinationDir $extract -MemberName $binaryName

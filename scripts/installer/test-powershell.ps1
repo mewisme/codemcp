@@ -13,9 +13,9 @@ if ($errors.Count -gt 0) {
 if ($source -match 'INSTALL_ALLOW_CHECKSUM_ONLY') {
   throw 'PowerShell installer still exposes the obsolete checksum-only opt-in.'
 }
-if ($source -notmatch 'refusing to install without trusted Sigstore signature' -or
-    $source -notmatch 'cosign is required to verify the trusted Sigstore release signature') {
-  throw 'PowerShell installer must reject missing or invalid trusted Sigstore signatures.'
+if ($source -match 'Get-Command cosign|cosign\.Source|verify-blob' -or
+    $source -notmatch '\$bootstrapSha256WindowsAmd64\s*=\s*''[0-9a-fA-F]{64}''') {
+  throw 'PowerShell installer must bootstrap from a pinned verifier without external cosign.'
 }
 if ($source -match 'Remove-Item\s+-Recurse\s+-Force\s+\$installDir') {
   throw 'PowerShell installer uninstall still recursively removes the shared CodeMCP root.'
@@ -40,8 +40,25 @@ if ($source -notmatch 'if \(\$null -ne \$installIntegrations\) \{ \$env:CM_INSTA
 }
 $checksumGate = $source.IndexOf('if ($actual -ne $expected) { throw "cm: checksum verification failed for $asset" }')
 $signatureDownload = $source.IndexOf('Invoke-WebRequest -Uri $signatureUrl -OutFile $signature')
-if ($checksumGate -lt 0 -or $signatureDownload -lt 0 -or $checksumGate -gt $signatureDownload) {
-  throw 'PowerShell bootstrap does not enforce SHA-256 before optional signature verification.'
+$verifierDownload = $source.IndexOf('Invoke-WebRequest -Uri $verifierUrl -OutFile $verifier')
+$verifierDigestGate = $source.IndexOf('if ($verifierActual -ine $verifierSha256)')
+$verifierInvocation = $source.IndexOf('& $verifier --checksums $checksums --bundle $signature --version $version')
+if ($checksumGate -lt 0 -or $verifierDownload -lt $checksumGate -or
+    $verifierDigestGate -lt $verifierDownload -or $signatureDownload -lt $verifierDigestGate -or
+    $verifierInvocation -lt $signatureDownload -or $selfInstall -lt $verifierInvocation) {
+  throw 'PowerShell bootstrap must check archive SHA-256 and the pinned verifier digest before invoking verifier and installing.'
+}
+if ($source -notmatch 'trusted SHA-256 pin is not configured' -or
+    $source -notmatch 'verifier download failed' -or
+    $source -notmatch 'trusted verifier SHA-256 mismatch' -or
+    $source -notmatch 'signature bundle download failed' -or
+    $source -notmatch 'missing or empty signature bundle' -or
+    $source -notmatch 'trusted Sigstore verifier rejected') {
+  throw 'PowerShell bootstrap must fail closed on all verifier and signature failure modes.'
+}
+if (-not $source.Contains('$verifierAsset = "codemcp_verify_windows_${arch}.exe"') -or
+    -not $source.Contains('$verifierUrl = "https://github.com/$repo/releases/download/$version/$verifierAsset"')) {
+  throw 'PowerShell verifier download must use the exact resolved release tag and platform asset.'
 }
 
 $names = @(

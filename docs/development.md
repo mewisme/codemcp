@@ -37,6 +37,12 @@ make build LOCAL_ATTRIBUTION_EMAIL=codemcp@example.com
 
 Production release builds inject both telemetry endpoint and verified attribution email through release configuration.
 
+## Standalone release verifier bootstrap
+
+End users do not need Go or Cosign to install CodeMCP. The Unix and PowerShell bootstrap scripts download a small, statically linked verifier from the selected signed release, check its SHA-256 against an independently pinned constant in the script, then execute it to authenticate the signed checksum manifest. The Go CLI contains the same Sigstore verification authority for subsequent upgrades.
+
+The release workflow builds the four `codemcp_verify_*` assets with Go **1.27.0** and deterministic flags, compares each binary against `scripts/release/bootstrap-verifier.sha256`, and includes them in both the published release assets and the signed checksum manifest. To change verifier code or its transitive build dependencies, first rebuild using `bash scripts/release/build-bootstrap-verifiers.sh <isolated-directory> --print-hashes`, review the resulting binary digests, and update the manifest plus the literal pins in `install.sh` and `install.ps1` in the same change. CI will reject any drift. Never obtain bootstrap trust pins from the release under verification. A release must publish these verifier assets before the corresponding bootstrap installer is deployed.
+
 ## Frontend assets
 
 The shared frontend package lives under `desktop/`. Its default Vite build is the Desktop launcher web target:

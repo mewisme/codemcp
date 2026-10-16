@@ -219,11 +219,17 @@ jobs:
 
       - name: Installer lint
         if: needs.changes.outputs.full == 'true'
-        run: shellcheck install.sh scripts/installer/test-unix.sh scripts/release/verify-windows-setup-payload.sh scripts/release/verify-required-ci.sh scripts/release/test-required-ci.sh
+        run: shellcheck install.sh scripts/installer/test-unix.sh scripts/release/verify-windows-setup-payload.sh scripts/release/verify-required-ci.sh scripts/release/test-required-ci.sh scripts/release/build-bootstrap-verifiers.sh scripts/release/test-bootstrap-verifier-pins.sh
 
       - name: Verify exact release CI run selection
         if: needs.changes.outputs.full == 'true'
         run: bash scripts/release/test-required-ci.sh
+
+      - name: Verify standalone bootstrap binaries and pinned digests
+        if: needs.changes.outputs.full == 'true'
+        run: |
+          bash scripts/release/build-bootstrap-verifiers.sh
+          bash scripts/release/test-bootstrap-verifier-pins.sh
 
   race:
     name: Race test

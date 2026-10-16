@@ -15,10 +15,13 @@ set -eu
 REPO="mewisme/codemcp"
 INSTALL_DIR="${CM_INSTALL_DIR:-$HOME/.cm}"
 BIN_DIR="${CM_BIN_DIR:-$HOME/.local/bin}"
-OIDC_ISSUER="https://token.actions.githubusercontent.com"
 PACKAGE_NAME="codemcp"
 CHECKSUM_NAME="${PACKAGE_NAME}_checksums.txt"
 SIGNATURE_NAME="${CHECKSUM_NAME}.sigstore.json"
+# Immutable bootstrap verifier pins: never trust a digest fetched from the release.
+BOOTSTRAP_SHA256_LINUX_AMD64='faa9d582c94321b767238981d6b88c4123da99afa6af9de6a690b076cf1db373'
+BOOTSTRAP_SHA256_LINUX_ARM64='085924e48f8c003175449e6fa8edd1c46f953240a5fbb329f9acb93285fbe28f'
+BOOTSTRAP_SHA256_DARWIN_AMD64='c0773ac74d1ed1b9a9ccd0d7922f3338a65295bb8d913a3007a820f535f6dbe3'
 BINARY_NAME="cm"
 MAX_ARCHIVE_ENTRIES=4096
 MAX_BINARY_BYTES=268435456
@@ -63,7 +66,9 @@ case "$arch" in
 	*) echo "cm: unsupported architecture '$arch'." >&2; exit 1 ;;
 esac
 case "$os/$arch" in
-	linux/amd64|linux/arm64|darwin/amd64) ;;
+	linux/amd64) verifier_sha256="$BOOTSTRAP_SHA256_LINUX_AMD64" ;;
+	linux/arm64) verifier_sha256="$BOOTSTRAP_SHA256_LINUX_ARM64" ;;
+	darwin/amd64) verifier_sha256="$BOOTSTRAP_SHA256_DARWIN_AMD64" ;;
 	*)
 		echo "cm: unsupported release platform '$os/$arch'; supported: linux/amd64, linux/arm64, darwin/amd64." >&2
 		exit 1
@@ -83,10 +88,11 @@ fi
 }
 case "$version" in v*) ;; *) version="v$version" ;; esac
 asset="${PACKAGE_NAME}_${os}_${arch}.tar.gz"
+verifier_asset="codemcp_verify_${os}_${arch}"
 url="https://github.com/$REPO/releases/download/$version/$asset"
+verifier_url="https://github.com/$REPO/releases/download/$version/$verifier_asset"
 checksums_url="https://github.com/$REPO/releases/download/$version/$CHECKSUM_NAME"
 signature_url="https://github.com/$REPO/releases/download/$version/$SIGNATURE_NAME"
-cert_identity="https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$version"
 
 echo "Installing CodeMCP $version ($os/$arch)..."
 tmp="$(mktemp -d)"
@@ -94,6 +100,7 @@ trap 'rm -rf "$tmp"' EXIT
 archive="$tmp/$asset"
 checksums="$tmp/$CHECKSUM_NAME"
 signature="$tmp/$SIGNATURE_NAME"
+verifier="$tmp/$verifier_asset"
 curl -fsSL "$url" -o "$archive" || {
 	echo "cm: download failed: $url" >&2
 	exit 1
@@ -120,31 +127,37 @@ fi
 	exit 1
 }
 
-if command -v cosign >/dev/null 2>&1; then
-	sigstore_ok=0
-	sigstore_reason=""
-	if curl -fsSL "$signature_url" -o "$signature"; then
-		if cosign verify-blob \
-			--bundle="$signature" \
-			--certificate-identity="$cert_identity" \
-			--certificate-oidc-issuer="$OIDC_ISSUER" \
-			"$checksums"; then
-			sigstore_ok=1
-			echo "Sigstore signature verified for $CHECKSUM_NAME."
-		else
-			sigstore_reason="Sigstore/cosign verification failed for $SIGNATURE_NAME"
-		fi
-	else
-		sigstore_reason="could not download $SIGNATURE_NAME from $signature_url"
-	fi
-	if [ "$sigstore_ok" -eq 0 ]; then
-		echo "cm: $sigstore_reason; refusing to install without trusted Sigstore signature." >&2
-		exit 1
-	fi
-else
-	echo 'cm: cosign is required to verify the trusted Sigstore release signature.' >&2
+case "$verifier_sha256" in
+	*[!0-9a-fA-F]*|'') echo "cm: trusted SHA-256 pin is not configured for $verifier_asset" >&2; exit 1 ;;
+esac
+[ "${#verifier_sha256}" -eq 64 ] || {
+	echo "cm: trusted SHA-256 pin is invalid for $verifier_asset" >&2
 	exit 1
+}
+curl -fsSL "$verifier_url" -o "$verifier" || {
+	echo "cm: verifier download failed: $verifier_url" >&2
+	exit 1
+}
+if command -v sha256sum >/dev/null 2>&1; then
+	verifier_actual="$(sha256sum "$verifier" | awk '{print $1}')"
+else
+	verifier_actual="$(shasum -a 256 "$verifier" | awk '{print $1}')"
 fi
+[ "$verifier_actual" = "$verifier_sha256" ] || {
+	echo "cm: trusted verifier SHA-256 mismatch for $verifier_asset" >&2
+	exit 1
+}
+curl -fsSL "$signature_url" -o "$signature" || {
+	echo "cm: signature bundle download failed: $signature_url" >&2
+	exit 1
+}
+[ -s "$signature" ] || { echo "cm: missing or empty signature bundle" >&2; exit 1; }
+chmod +x "$verifier"
+"$verifier" --checksums "$checksums" --bundle "$signature" --version "$version" || {
+	echo "cm: trusted Sigstore verifier rejected $SIGNATURE_NAME; refusing to install." >&2
+	exit 1
+}
+echo "Sigstore signature verified for $CHECKSUM_NAME."
 
 listing="$tmp/listing.txt"
 tar -tzf "$archive" >"$listing"

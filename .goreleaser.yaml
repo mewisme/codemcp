@@ -80,6 +80,10 @@ checksum:
   name_template: codemcp_checksums.txt
   extra_files:
     - glob: ./.release-staging/windows-setup/codemcp_windows_amd64_setup.exe
+    - glob: ./.release-staging/bootstrap/codemcp_verify_linux_amd64
+    - glob: ./.release-staging/bootstrap/codemcp_verify_linux_arm64
+    - glob: ./.release-staging/bootstrap/codemcp_verify_darwin_amd64
+    - glob: ./.release-staging/bootstrap/codemcp_verify_windows_amd64.exe
 
 signs:
   - id: checksums
@@ -101,6 +105,10 @@ release:
     name: codemcp
   extra_files:
     - glob: ./.release-staging/windows-setup/codemcp_windows_amd64_setup.exe
+    - glob: ./.release-staging/bootstrap/codemcp_verify_linux_amd64
+    - glob: ./.release-staging/bootstrap/codemcp_verify_linux_arm64
+    - glob: ./.release-staging/bootstrap/codemcp_verify_darwin_amd64
+    - glob: ./.release-staging/bootstrap/codemcp_verify_windows_amd64.exe
   replace_existing_draft: true
 
 changelog:
