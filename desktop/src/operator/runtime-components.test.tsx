@@ -1,0 +1,220 @@
+import { act, render, screen, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+import { RuntimeClientContext } from "@/lib/runtime-client-context"
+import { invokeDesktopRuntimeOperation } from "@/native/operator"
+import { DesktopRuntimeClient } from "@/runtime/runtime-client"
+import type {
+  RuntimeStatusSnapshot,
+  RuntimeStatusStore,
+} from "@/runtime/status-store"
+import { RuntimeStatusContext } from "@/runtime/status-store-context"
+import type { StatusSyncTarget } from "@/runtime/status-sync"
+
+import { RuntimeComponentsExplorer } from "./runtime-components"
+
+vi.mock("@/native/operator", () => ({
+  invokeDesktopRuntimeOperation: vi.fn(),
+}))
+
+const baseTarget: StatusSyncTarget = {
+  id: "service:telegram",
+  kind: "service",
+  owner: "telegram.Runtime",
+  phase: "ready",
+  health: "healthy",
+  ready: true,
+  stale: false,
+  configured: true,
+  enabled: true,
+  generation: 5,
+  revision: 10,
+  observed_at: "2026-10-16T00:00:00Z",
+  actions: [{ action: "restart", supported: true, allowed: false }],
+}
+
+const initial: RuntimeStatusSnapshot = {
+  source: "go-status-sync",
+  phase: "ready",
+  targetId: "target_good",
+  switchGeneration: 7,
+  runId: "run_good",
+  revision: 10,
+  cursor: "signed",
+  sequence: 1,
+  error: "",
+  targets: { "service:telegram": baseTarget },
+}
+
+function mount(snapshot: RuntimeStatusSnapshot = initial) {
+  let current = snapshot
+  const listeners = new Set<() => void>()
+  const store = {
+    subscribe: (callback: () => void) => {
+      listeners.add(callback)
+      return () => {
+        listeners.delete(callback)
+      }
+    },
+    getSnapshot: () => current,
+  } as RuntimeStatusStore
+  const client = new DesktopRuntimeClient().withBinding({
+    targetId: initial.targetId,
+    generation: initial.switchGeneration,
+    runId: initial.runId,
+  })
+  const view = render(
+    <RuntimeClientContext.Provider value={client}>
+      <RuntimeStatusContext.Provider value={store}>
+        <RuntimeComponentsExplorer />
+      </RuntimeStatusContext.Provider>
+    </RuntimeClientContext.Provider>
+  )
+  const update = (next: RuntimeStatusSnapshot) =>
+    act(() => {
+      current = next
+      for (const notify of listeners) notify()
+    })
+  return { ...view, update }
+}
+
+describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
+  beforeEach(() => vi.mocked(invokeDesktopRuntimeOperation).mockReset())
+
+  it("renders inspect-only detail when the Go owner has not granted action permission", async () => {
+    const user = userEvent.setup()
+    mount()
+    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    expect(screen.getAllByText("telegram.Runtime")).toHaveLength(2)
+    expect(screen.getByText("restart: unavailable")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Restart" })).toBeDisabled()
+    expect(invokeDesktopRuntimeOperation).not.toHaveBeenCalled()
+  })
+
+  it("rechecks live owner authorization and typed run binding before accepting a restart", async () => {
+    const user = userEvent.setup()
+    const allowed: StatusSyncTarget = {
+      ...baseTarget,
+      actions: [{ action: "restart", supported: true, allowed: true }],
+    }
+    vi.mocked(invokeDesktopRuntimeOperation)
+      .mockResolvedValueOnce({
+        schema_version: 1,
+        run_id: "run_good",
+        revision: 10,
+        cursor: "signed",
+        mode: "full",
+        changed: true,
+        resync_required: false,
+        targets: [allowed],
+        removed: [],
+        errors: [],
+      })
+      .mockResolvedValueOnce({ ok: true, name: "telegram", pid: 77 })
+    const view = mount({ ...initial, targets: { [allowed.id]: allowed } })
+    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    await user.click(screen.getByRole("button", { name: "Restart" }))
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "Restart telegram?"
+    )
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Confirm service restart",
+      })
+    )
+    expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
+      "runtime.status.sync",
+      { target: "service:telegram" },
+      false,
+      "target_good",
+      7,
+      "run_good"
+    )
+    expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
+      "runtime.service.restart",
+      { Name: "telegram" },
+      true,
+      "target_good",
+      7,
+      "run_good"
+    )
+    expect(
+      screen.getByText(/waiting for verified terminal readiness/)
+    ).toBeInTheDocument()
+    view.update({
+      ...initial,
+      revision: 11,
+      cursor: "next",
+      targets: {
+        "service:telegram": {
+          ...allowed,
+          revision: 11,
+          generation: 6,
+          ready: true,
+        },
+      },
+    })
+    expect(
+      screen.getByText("Verified ready on a newer Go status revision")
+    ).toBeInTheDocument()
+  })
+
+  it("denies a changed target generation and never dispatches a mutation", async () => {
+    const user = userEvent.setup()
+    const allowed: StatusSyncTarget = {
+      ...baseTarget,
+      actions: [{ action: "restart", supported: true, allowed: true }],
+    }
+    vi.mocked(invokeDesktopRuntimeOperation).mockResolvedValueOnce({
+      schema_version: 1,
+      run_id: "run_good",
+      revision: 11,
+      cursor: "changed",
+      mode: "full",
+      changed: true,
+      resync_required: false,
+      targets: [{ ...allowed, revision: 11 }],
+      removed: [],
+      errors: [],
+    })
+    mount({ ...initial, targets: { [allowed.id]: allowed } })
+    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    await user.click(screen.getByRole("button", { name: "Restart" }))
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Confirm service restart",
+      })
+    )
+    expect(
+      vi
+        .mocked(invokeDesktopRuntimeOperation)
+        .mock.calls.filter(
+          ([operation]) => operation === "runtime.service.restart"
+        )
+    ).toHaveLength(0)
+  })
+
+  it("revokes actions and readiness immediately when the status session becomes stale", async () => {
+    const user = userEvent.setup()
+    const allowed: StatusSyncTarget = {
+      ...baseTarget,
+      actions: [{ action: "restart", supported: true, allowed: true }],
+    }
+    const view = mount({ ...initial, targets: { [allowed.id]: allowed } })
+    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled()
+    view.update({
+      ...initial,
+      phase: "stale",
+      targets: {},
+      error: "connection lost",
+    })
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Component status unknown"
+    )
+    expect(
+      screen.queryByRole("button", { name: "Restart" })
+    ).not.toBeInTheDocument()
+  })
+})

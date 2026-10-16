@@ -38,6 +38,74 @@ const target = {
 const idle: DesktopDevRestartStatus = { phase: "idle" }
 
 describe("System Center status aggregation", () => {
+  it("does not disclose Developer Restart data in normal mode even when native rebuild is active", () => {
+    const restart: DesktopDevRestartStatus = {
+      phase: "building_runtime",
+      target_id: "target_secret",
+      message: "Private development source location",
+      logs: ["Private command output"],
+    }
+    const normal = systemStatusItems({
+      phase: "connected",
+      target,
+      tunnel,
+      restart,
+      developerModeEnabled: false,
+    })
+    expect(normal.some((item) => item.id === "dev-restart")).toBe(false)
+    expect(JSON.stringify(normal)).not.toContain("Private")
+    const developer = systemStatusItems({
+      phase: "connected",
+      target,
+      tunnel,
+      restart,
+      developerModeEnabled: true,
+    })
+    expect(
+      developer.find((item) => item.id === "dev-restart")?.detail
+    ).toContain("Private")
+  })
+
+  it("does not hide a failed Go service behind an active native operation", () => {
+    const normal = systemStatusItems({
+      phase: "connected",
+      target,
+      tunnel,
+      restart: { phase: "building_runtime", message: "Building Go" },
+      developerModeEnabled: true,
+      canonical: {
+        source: "go-status-sync",
+        phase: "ready",
+        targetId: "target_main",
+        switchGeneration: 1,
+        runId: "run_current",
+        revision: 2,
+        cursor: "signed",
+        sequence: 2,
+        error: "",
+        targets: {
+          "service:telegram": {
+            id: "service:telegram",
+            kind: "service",
+            owner: "telegram.Runtime",
+            phase: "failed",
+            health: "unhealthy",
+            ready: false,
+            enabled: true,
+            configured: true,
+            stale: false,
+            revision: 2,
+            generation: 2,
+            observed_at: "2026-10-16T00:00:00Z",
+          },
+        },
+      },
+    })
+    expect(systemStatusSummary(normal)).toMatchObject({
+      label: "1 issue",
+      tone: "error",
+    })
+  })
   it("uses canonical Go component health without duplicating native readiness and preserves source tags", () => {
     const canonical: RuntimeStatusSnapshot = {
       source: "go-status-sync",
@@ -152,13 +220,14 @@ describe("System Center status aggregation", () => {
         target_id: "target_main",
         message: "Building Go",
       },
+      developerModeEnabled: true,
     })
     expect(items.find((item) => item.id === "dev-restart")?.label).toBe(
       "In progress"
     )
     expect(systemStatusSummary(items)).toMatchObject({
-      label: "Building",
-      tone: "active",
+      label: "1 issue",
+      tone: "error",
       issues: 1,
     })
   })

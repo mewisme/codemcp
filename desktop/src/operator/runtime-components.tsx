@@ -1,0 +1,392 @@
+import { CircleAlert, RotateCcw, Search } from "lucide-react"
+import { useContext, useEffect, useMemo, useRef, useState } from "react"
+import { toast } from "sonner"
+
+import { StatusBadge } from "@/components/display/status-badge"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { RuntimeClientContext } from "@/lib/runtime-client-context"
+import { formatUserTime } from "@/lib/user-time"
+import { invokeDesktopRuntimeOperation } from "@/native/operator"
+import { DesktopRuntimeClient } from "@/runtime/runtime-client"
+import { useRuntimeStatusSnapshot } from "@/runtime/status-store-context"
+
+import { DesktopConfirmation } from "../shell/desktop-confirmation"
+import {
+  type ComponentFilter,
+  componentImpact,
+  componentRestartAllowed,
+  componentState,
+  componentTitle,
+  runtimeComponents,
+} from "./runtime-components-model"
+
+type PendingAction = {
+  targetId: string
+  componentId: string
+  runId: string
+  switchGeneration: number
+  revision: number
+  componentGeneration: number
+}
+type Lifecycle = PendingAction & {
+  phase: "verifying" | "unverified"
+}
+
+function statusTone(state: ReturnType<typeof componentState>) {
+  if (state === "issue") return "warn"
+  if (state === "ready") return "success"
+  return "neutral"
+}
+
+export function RuntimeComponentsExplorer({
+  compact = false,
+  initialFilter = "all",
+}: {
+  compact?: boolean
+  initialFilter?: ComponentFilter
+}) {
+  const snapshot = useRuntimeStatusSnapshot()
+  const client = useContext(RuntimeClientContext)
+  const [query, setQuery] = useState("")
+  const [filter, setFilter] = useState<ComponentFilter>(initialFilter)
+  const [selected, setSelected] = useState("")
+  const [limit, setLimit] = useState(100)
+  const [pending, setPending] = useState<PendingAction | null>(null)
+  const [lifecycle, setLifecycle] = useState<Lifecycle | null>(null)
+  const [busy, setBusy] = useState(false)
+  const epoch = useRef(0)
+  const sessionKey = `${snapshot.targetId}/${snapshot.switchGeneration}/${snapshot.runId}`
+  const currentSession = useRef(sessionKey)
+  const rows = useMemo(
+    () => runtimeComponents(snapshot, query, filter),
+    [snapshot, query, filter]
+  )
+  const detail = selected ? snapshot.targets[selected] : null
+  const bound =
+    snapshot.phase === "ready" && client instanceof DesktopRuntimeClient
+  const canRestart = Boolean(
+    detail && bound && componentRestartAllowed(snapshot, detail)
+  )
+  const verified = Boolean(
+    lifecycle &&
+    snapshot.phase === "ready" &&
+    snapshot.targetId === lifecycle.targetId &&
+    snapshot.switchGeneration === lifecycle.switchGeneration &&
+    snapshot.runId === lifecycle.runId &&
+    snapshot.targets[lifecycle.componentId]?.ready &&
+    snapshot.targets[lifecycle.componentId]?.health === "healthy" &&
+    !snapshot.targets[lifecycle.componentId]?.stale &&
+    snapshot.targets[lifecycle.componentId]?.revision > lifecycle.revision &&
+    snapshot.targets[lifecycle.componentId]?.generation >=
+      lifecycle.componentGeneration
+  )
+
+  useEffect(() => {
+    currentSession.current = sessionKey
+    ++epoch.current
+    queueMicrotask(() => {
+      setPending(null)
+      setSelected("")
+      setLimit(100)
+      setLifecycle(null)
+      setBusy(false)
+    })
+  }, [sessionKey])
+
+  useEffect(() => {
+    if (!lifecycle || verified || lifecycle.phase !== "verifying") return
+    const timer = setTimeout(
+      () =>
+        setLifecycle((current) =>
+          current === lifecycle ? { ...current, phase: "unverified" } : current
+        ),
+      60_000
+    )
+    return () => clearTimeout(timer)
+  }, [lifecycle, verified])
+
+  const askRestart = () => {
+    if (!detail || !canRestart || busy) return
+    setPending({
+      targetId: snapshot.targetId,
+      componentId: detail.id,
+      runId: snapshot.runId,
+      switchGeneration: snapshot.switchGeneration,
+      revision: detail.revision,
+      componentGeneration: detail.generation,
+    })
+  }
+
+  const confirm = async () => {
+    const action = pending
+    setPending(null)
+    if (!action || busy || !(client instanceof DesktopRuntimeClient)) return
+    const requestEpoch = epoch.current
+    const validSession = () =>
+      currentSession.current ===
+        `${action.targetId}/${action.switchGeneration}/${action.runId}` &&
+      epoch.current === requestEpoch
+    const current = snapshot.targets[action.componentId]
+    if (
+      !validSession() ||
+      !current ||
+      !componentRestartAllowed(snapshot, current) ||
+      current.revision !== action.revision
+    )
+      return
+    setBusy(true)
+    try {
+      const inspection = await client.syncStatus({ target: action.componentId })
+      if (!validSession()) return
+      const fresh = inspection.targets.find(
+        (item) => item.id === action.componentId
+      )
+      if (
+        inspection.run_id !== action.runId ||
+        inspection.mode !== "full" ||
+        inspection.resync_required ||
+        inspection.targets.length !== 1 ||
+        !fresh ||
+        fresh.revision !== action.revision ||
+        !componentRestartAllowed(snapshot, fresh)
+      )
+        throw new Error(
+          "Component availability or authorization changed. Review the current status."
+        )
+      await invokeDesktopRuntimeOperation(
+        "runtime.service.restart",
+        { Name: action.componentId.slice("service:".length) },
+        true,
+        action.targetId,
+        action.switchGeneration,
+        action.runId
+      )
+      if (!validSession()) return
+      setLifecycle({ ...action, phase: "verifying" })
+      toast.message("Service restart requested", {
+        description:
+          "Waiting for a newer Go-owned service revision and verified readiness.",
+      })
+    } catch (error) {
+      if (validSession())
+        toast.error("Service restart was not completed", {
+          description: error instanceof Error ? error.message : String(error),
+        })
+    } finally {
+      if (validSession()) setBusy(false)
+    }
+  }
+
+  return (
+    <section
+      aria-label="Runtime components explorer"
+      data-runtime-components
+      className="flex min-w-0 flex-col gap-3"
+    >
+      <div className="flex min-w-0 flex-wrap gap-2">
+        <div className="relative min-w-36 flex-1">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            aria-label="Search runtime components"
+            placeholder="Search components"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="h-8 pl-7 text-xs"
+          />
+        </div>
+        <Select
+          value={filter}
+          onValueChange={(value) => setFilter(value as ComponentFilter)}
+        >
+          <SelectTrigger size="default" aria-label="Filter components">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All</SelectItem>
+            <SelectItem value="issues">Issues</SelectItem>
+            <SelectItem value="ready">Ready</SelectItem>
+            <SelectItem value="disabled">Disabled</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      {snapshot.phase !== "ready" ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          Component status unknown.{" "}
+          {snapshot.error ||
+            "Waiting for an authenticated Go runtime snapshot."}
+        </p>
+      ) : rows.length ? (
+        <div className="flex min-w-0 flex-col gap-1">
+          {rows.slice(0, limit).map((item) => (
+            <div
+              key={item.id}
+              className="min-w-0 rounded-lg border"
+              data-component-id={item.id}
+            >
+              <button
+                type="button"
+                aria-label={`Inspect ${componentTitle(item)}`}
+                aria-expanded={selected === item.id}
+                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring"
+                onClick={() => setSelected(selected === item.id ? "" : item.id)}
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-medium">
+                    {componentTitle(item)}
+                  </span>
+                  <span className="block truncate text-[11px] text-muted-foreground">
+                    {item.owner}
+                  </span>
+                </span>
+                <StatusBadge tone={statusTone(componentState(item))}>
+                  {componentState(item)}
+                </StatusBadge>
+              </button>
+              {selected === item.id && detail && (
+                <div
+                  className="flex flex-col gap-2 border-t p-3 text-xs"
+                  data-component-detail
+                >
+                  <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+                    <dt className="text-muted-foreground">Target</dt>
+                    <dd className="break-all">{detail.id}</dd>
+                    <dt className="text-muted-foreground">Phase</dt>
+                    <dd>{detail.phase}</dd>
+                    <dt className="text-muted-foreground">Health</dt>
+                    <dd>
+                      {detail.health}
+                      {detail.stale ? " · Stale" : ""}
+                    </dd>
+                    <dt className="text-muted-foreground">Configured</dt>
+                    <dd>
+                      {detail.configured === null
+                        ? "Unknown"
+                        : detail.configured
+                          ? "Yes"
+                          : "No"}
+                    </dd>
+                    <dt className="text-muted-foreground">Owner</dt>
+                    <dd className="break-all">{detail.owner}</dd>
+                    <dt className="text-muted-foreground">Revision</dt>
+                    <dd>{detail.revision}</dd>
+                    <dt className="text-muted-foreground">Observed</dt>
+                    <dd>
+                      {formatUserTime(detail.observed_at, {
+                        variant: "timeWithSeconds",
+                      })}
+                    </dd>
+                    {detail.operation_id && (
+                      <>
+                        <dt className="text-muted-foreground">Operation</dt>
+                        <dd className="break-all">{detail.operation_id}</dd>
+                      </>
+                    )}
+                    {detail.operation_step && (
+                      <>
+                        <dt className="text-muted-foreground">Progress</dt>
+                        <dd>{detail.operation_step}</dd>
+                      </>
+                    )}
+                  </dl>
+                  {detail.details && Object.keys(detail.details).length > 0 && (
+                    <p className="text-muted-foreground">
+                      {Object.entries(detail.details)
+                        .map(([key, value]) => `${key}: ${value}`)
+                        .join(" · ")}
+                    </p>
+                  )}
+                  {detail.reason_code && (
+                    <p className="flex items-center gap-1 text-muted-foreground">
+                      <CircleAlert className="size-3.5" /> {detail.reason_code}
+                    </p>
+                  )}
+                  <div className="flex items-center justify-between gap-2 border-t pt-2">
+                    <span className="text-muted-foreground">
+                      {!detail.actions?.length
+                        ? "Inspect only"
+                        : detail.actions
+                            .map(
+                              (action) =>
+                                `${action.action}: ${action.allowed && action.supported ? "allowed" : "unavailable"}`
+                            )
+                            .join(" · ")}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!canRestart || busy}
+                      onClick={askRestart}
+                    >
+                      <RotateCcw data-icon="inline-start" /> Restart
+                    </Button>
+                  </div>
+                  {lifecycle?.componentId === item.id && (
+                    <p role="status" data-component-verification>
+                      {verified
+                        ? "Verified ready on a newer Go status revision"
+                        : lifecycle.phase === "unverified"
+                          ? "Readiness not verified. Inspect status before retrying."
+                          : "Restart acknowledged; waiting for verified terminal readiness."}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+          {rows.length > limit && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setLimit((count) => count + 100)}
+            >
+              Show more components ({rows.length - limit} remaining)
+            </Button>
+          )}
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          No components match the current filter.
+        </p>
+      )}
+      {!compact && (
+        <p className="text-xs text-muted-foreground">
+          Component actions require current Go authorization, a fresh target
+          revision and explicit confirmation. Runtime-level controls remain
+          separate.
+        </p>
+      )}
+      <DesktopConfirmation
+        open={pending !== null}
+        onOpenChange={(open) => {
+          if (!open) setPending(null)
+        }}
+        title={
+          pending
+            ? `Restart ${pending.componentId.replace("service:", "")}?`
+            : "Restart service?"
+        }
+        description={
+          pending && snapshot.targets[pending.componentId]
+            ? componentImpact(snapshot.targets[pending.componentId])
+            : "This action may interrupt ongoing work. Confirm only after inspecting current status."
+        }
+        confirmLabel="Confirm service restart"
+        disabled={
+          !pending || busy || !canRestart || pending.componentId !== selected
+        }
+        onConfirm={() => void confirm()}
+      />
+    </section>
+  )
+}

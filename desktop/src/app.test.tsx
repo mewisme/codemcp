@@ -735,7 +735,7 @@ describe("DesktopApp setup gate", () => {
     )
 
     await user.click(screen.getByRole("button", { name: /^System Center:/ }))
-    await user.click(screen.getByRole("tab", { name: "Appearance" }))
+    await user.click(screen.getByRole("tab", { name: "Tools" }))
     const popover = document.querySelector("[data-desktop-system-center]")
     expect(popover).toBeInTheDocument()
     expect(popover).toHaveClass("p-0", "gap-0")
@@ -778,7 +778,7 @@ describe("DesktopApp setup gate", () => {
     expect(screen.getByRole("tab", { name: "Appearance" })).toBeInTheDocument()
   })
 
-  it("widens System Center for all five Developer tabs instead of scrolling the tab bar", async () => {
+  it("keeps four System Center destinations and gates Developer tools inside Tools", async () => {
     window.localStorage.setItem("codemcp-desktop-developer-mode-v1", "true")
     const user = userEvent.setup()
     renderDesktop(setupClient(true))
@@ -793,17 +793,12 @@ describe("DesktopApp setup gate", () => {
     })
     expect(tabList).toHaveClass("w-full", "flex-wrap", "h-auto!")
     expect(tabList.closest("[data-slot='scroll-area']")).toBeNull()
-    for (const label of [
-      "Overview",
-      "Services",
-      "Activity",
-      "Appearance",
-      "Developer",
-    ]) {
+    for (const label of ["Overview", "Services", "Activity", "Tools"]) {
       expect(within(tabList).getByRole("tab", { name: label })).toBeVisible()
     }
 
-    await user.click(within(tabList).getByRole("tab", { name: "Developer" }))
+    expect(within(tabList).queryByRole("tab", { name: "Developer" })).toBeNull()
+    await user.click(within(tabList).getByRole("tab", { name: "Tools" }))
     expect(await screen.findByText("WSL development source")).toBeVisible()
     expect(
       popover?.querySelector("[data-desktop-system-center-scroll]")
@@ -1166,7 +1161,7 @@ describe("DesktopApp setup gate", () => {
         expect(
           await screen.findByText("Desktop & selected runtime")
         ).toBeVisible()
-        await user.click(screen.getByRole("tab", { name: "Appearance" }))
+        await user.click(screen.getByRole("tab", { name: "Tools" }))
         expect(
           screen.getByRole("button", { name: "Appearance settings" })
         ).toBeVisible()

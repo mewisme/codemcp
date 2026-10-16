@@ -24,10 +24,14 @@ import {
 import { Separator } from "@/components/ui/separator"
 import type { RuntimeTargetView } from "@/native/runtime"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
+import { useRuntimeStatusSnapshot } from "@/runtime/status-store-context"
 
+import { useDesktopDeveloperMode } from "../lifecycle/developer-mode"
 import { DesktopConfirmation } from "../shell/desktop-confirmation"
 import { DesktopDevRestartLifecycle } from "./dev-restart-lifecycle"
 import { useRuntimeActions } from "./runtime-actions"
+import { RuntimeComponentsExplorer } from "./runtime-components"
+import { componentState, runtimeComponents } from "./runtime-components-model"
 import { RuntimeReadiness } from "./runtime-readiness"
 
 export function DesktopRuntimeOperatorPage({
@@ -43,6 +47,16 @@ export function DesktopRuntimeOperatorPage({
   runId?: string
   onRefresh: () => Promise<unknown> | void
 }) {
+  const { enabled: developerModeEnabled } = useDesktopDeveloperMode()
+  const canonical = useRuntimeStatusSnapshot()
+  const canonicalReady =
+    canonical.phase === "ready" &&
+    canonical.targetId === target?.target_id &&
+    canonical.runId === runId &&
+    canonical.switchGeneration === generation
+  const componentIssues = canonicalReady
+    ? runtimeComponents(canonical, "", "issues")
+    : []
   const {
     busy,
     action,
@@ -97,7 +111,7 @@ export function DesktopRuntimeOperatorPage({
                 <CircleAlert className="size-3.5" />
               )}
               <span>
-                {connected ? "Ready" : (target?.state ?? "Not selected")}
+                {connected ? "Connected" : (target?.state ?? "Not selected")}
               </span>
             </div>
           </div>
@@ -173,6 +187,7 @@ export function DesktopRuntimeOperatorPage({
             </div>
           </div>
           <Separator className="my-3" />
+          <p className="text-xs font-semibold">Native prerequisites</p>
           <RuntimeReadiness
             readiness={readiness}
             readyCount={readyCount}
@@ -213,7 +228,44 @@ export function DesktopRuntimeOperatorPage({
           )}
         </CardContent>
       </Card>
-      {target && <DesktopDevRestartLifecycle targetId={target.target_id} />}
+      <Card size="sm" data-runtime-components-card>
+        <CardContent className="flex flex-col gap-3 p-3 sm:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold">Runtime components</h2>
+              <p className="text-xs text-muted-foreground">
+                Go-owned service health, independent operations and authorized
+                diagnostics
+              </p>
+            </div>
+            <span role="status" className="text-xs text-muted-foreground">
+              {canonicalReady
+                ? `${runtimeComponents(canonical).length} components`
+                : "Health unknown"}
+            </span>
+          </div>
+          {componentIssues.length > 0 && (
+            <div
+              aria-label="Runtime issue center"
+              className="rounded-lg border p-3"
+            >
+              <p className="text-xs font-semibold">
+                {componentIssues.length} component issues
+              </p>
+              {componentIssues.slice(0, 8).map((item) => (
+                <p className="mt-1 text-xs text-muted-foreground" key={item.id}>
+                  {item.id} · {componentState(item)} ·{" "}
+                  {item.reason_code || item.health}
+                </p>
+              ))}
+            </div>
+          )}
+          <RuntimeComponentsExplorer />
+        </CardContent>
+      </Card>
+      {target && developerModeEnabled && (
+        <DesktopDevRestartLifecycle targetId={target.target_id} />
+      )}
       <DesktopConfirmation
         open={action !== null}
         onOpenChange={(open) => {

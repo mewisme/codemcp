@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop System Center now presents four compact areas (Overview/Issue Center, Services, Activity, Tools) and the Runtime page shares its searchable, filterable Go-owned service explorer with detailed health and operation progress. Developer-only WSL rebuild data and logs no longer appear in ordinary Overview/Activity or mount on the Runtime page outside Developer Mode. Independent service Restart follows guarded confirmation, fresh scoped Go authorization and observed terminal readiness; ungranted component actions remain inspect-only.
+
 - Desktop now shares one runtime-bound, reference-counted Go status-sync store across System Center, Home/Connections, tunnel health and approval change detection. Signed cursor snapshots and deltas replace redundant passive status polling; stale/disconnected health becomes Unknown, while native offline ownership, Developer Restart, approval detail hydration and existing native WebView placement remain separate authorities.
 
 - Desktop now reads the Go runtime's versioned `runtime.status.sync` snapshot/delta/page contract over its existing authenticated native operation transport. Workspace permission filtering and signed cursors stay in the single Go status hub; target/run/generation postflight checks reject stale Desktop responses without exposing the local control bearer, creating another status store, or treating status action hints as mutation authorization.

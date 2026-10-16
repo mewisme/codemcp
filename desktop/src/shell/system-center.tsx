@@ -45,6 +45,7 @@ import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 import { useRuntimeStatusSnapshot } from "@/runtime/status-store-context"
 
 import { useDesktopDeveloperMode } from "../lifecycle/developer-mode"
+import { RuntimeComponentsExplorer } from "../operator/runtime-components"
 import { useDesktopDevRestartStatus } from "../operator/use-dev-restart-status"
 import { DesktopPresentationControls } from "../presentation/controls"
 import { useDesktopPresentation } from "../presentation/state"
@@ -56,7 +57,7 @@ import {
 } from "./system-status-model"
 import type { TunnelReconnectModel } from "./use-tunnel-reconnect"
 
-type Section = "overview" | "services" | "activity" | "appearance" | "developer"
+type Section = "overview" | "services" | "activity" | "tools"
 
 function ItemIcon({ item }: { item: SystemStatusItem }) {
   const Icon =
@@ -170,24 +171,42 @@ export function DesktopSystemCenter({
 }) {
   const { preferences } = useDesktopPresentation()
   const { profile: developerProfile } = useDesktopDeveloperMode()
-  const { status: restart } = useDesktopDevRestartStatus()
+  const { status: restart } = useDesktopDevRestartStatus(undefined, developerModeEnabled)
   const canonical = useRuntimeStatusSnapshot()
   const [tab, setTab] = useState<Section>("overview")
   const items = useMemo(
-    () => systemStatusItems({ phase, target, tunnel, restart, canonical }),
-    [phase, target, tunnel, restart, canonical]
+    () =>
+      systemStatusItems({
+        phase,
+        target,
+        tunnel,
+        restart,
+        canonical,
+        developerModeEnabled,
+      }),
+    [phase, target, tunnel, restart, canonical, developerModeEnabled]
   )
   const summary = useMemo(() => systemStatusSummary(items), [items])
   const services = items.filter((item) => item.group === "services")
   const activity = items.filter((item) => item.group === "activity")
+  const operations =
+    canonical.phase === "ready"
+      ? Object.values(canonical.targets)
+          .filter((item) => Boolean(item.operation_id))
+          .slice(0, 8)
+      : []
+  const issues = items.filter(
+    (item) =>
+      item.priority === 3 || item.priority === 2 || item.label === "Unknown"
+  )
   const selected = (callback: () => void) => {
     onOpenChange(false)
     callback()
   }
-  const indicator = summary.active ? (
-    <LoaderCircle className="animate-spin" aria-hidden="true" />
-  ) : summary.issues ? (
+  const indicator = summary.issues ? (
     <AlertCircle aria-hidden="true" />
+  ) : summary.active ? (
+    <LoaderCircle className="animate-spin" aria-hidden="true" />
   ) : (
     <CheckCircle2 aria-hidden="true" />
   )
@@ -269,14 +288,9 @@ export function DesktopSystemCenter({
               <TabsTrigger className="h-9" value="activity">
                 Activity
               </TabsTrigger>
-              <TabsTrigger className="h-9" value="appearance">
-                Appearance
+              <TabsTrigger className="h-9" value="tools">
+                Tools
               </TabsTrigger>
-              {developerModeEnabled && (
-                <TabsTrigger className="h-9" value="developer">
-                  Developer
-                </TabsTrigger>
-              )}
             </TabsList>
           </div>
           <ScrollArea
@@ -291,7 +305,9 @@ export function DesktopSystemCenter({
                       ? `${summary.issues} status item${summary.issues === 1 ? "" : "s"} need attention`
                       : summary.active
                         ? "System operation in progress"
-                        : "System is operational"}
+                        : summary.label === "Unknown"
+                          ? "Go health is not yet verified"
+                          : "System is operational"}
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {target?.name || "No selected runtime"} ·{" "}
@@ -300,13 +316,33 @@ export function DesktopSystemCenter({
                 </div>
                 <Badge variant="secondary">{items.length} tracked</Badge>
               </div>
+              {issues.length > 0 && (
+                <div
+                  aria-label="Issue Center"
+                  className="mt-2 rounded-lg border p-2"
+                >
+                  <div className="flex items-center justify-between gap-2 px-1 py-1">
+                    <p className="text-xs font-semibold">Issue Center</p>
+                    <Badge variant="secondary">{issues.length}</Badge>
+                  </div>
+                  {issues.slice(0, 6).map((item) => (
+                    <SystemRow key={item.id} item={item} />
+                  ))}
+                  {issues.length > 6 && (
+                    <p className="text-xs text-muted-foreground">
+                      Additional issues are available under Services.
+                    </p>
+                  )}
+                </div>
+              )}
               {items
                 .filter(
                   (item) =>
                     item.id === "runtime" ||
                     item.id === "tunnel" ||
-                    item.id === "dev-restart"
+                    (developerModeEnabled && item.id === "dev-restart")
                 )
+                .filter((item) => !issues.some((issue) => issue.id === item.id))
                 .map((item) => (
                   <SystemRow key={item.id} item={item} />
                 ))}
@@ -323,14 +359,9 @@ export function DesktopSystemCenter({
               )}
             </TabsContent>
             <TabsContent value="services" className="m-0 px-3 py-2">
-              {services.length ? (
-                services.map((item) => <SystemRow key={item.id} item={item} />)
-              ) : (
-                <p className="p-3 text-xs text-muted-foreground">
-                  No service or component readiness data available for this
-                  runtime.
-                </p>
-              )}
+              <RuntimeComponentsExplorer compact />
+              {canonical.phase !== "ready" &&
+                services.map((item) => <SystemRow key={item.id} item={item} />)}
               <Button
                 variant="outline"
                 size="sm"
@@ -341,9 +372,31 @@ export function DesktopSystemCenter({
               </Button>
             </TabsContent>
             <TabsContent value="activity" className="m-0 px-3 py-3">
+              {operations.length > 0 && (
+                <div
+                  aria-label="Go operation preview"
+                  className="mb-2 flex flex-col gap-2"
+                >
+                  <p className="text-xs font-semibold">Runtime operations</p>
+                  {operations.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-lg border p-2 text-xs"
+                    >
+                      <p className="font-medium">{item.id}</p>
+                      <p
+                        className="truncate text-muted-foreground"
+                        title={item.operation_id}
+                      >
+                        {item.operation_step || "In progress"} · {item.owner}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
               {activity.length ? (
                 activity.map((item) => <SystemRow key={item.id} item={item} />)
-              ) : !tunnel.events.length ? (
+              ) : !tunnel.events.length && operations.length === 0 ? (
                 <p className="p-2 text-xs text-muted-foreground">
                   No active native development operation.
                 </p>
@@ -379,7 +432,7 @@ export function DesktopSystemCenter({
                   />
                 </div>
               )}
-              {restart.phase !== "idle" && (
+              {developerModeEnabled && restart.phase !== "idle" && (
                 <div
                   className="mt-2 flex flex-col gap-2"
                   aria-label="Development restart lifecycle"
@@ -414,10 +467,19 @@ export function DesktopSystemCenter({
                 Full runtime lifecycle <ArrowUpRight data-icon="inline-end" />
               </Button>
             </TabsContent>
-            <TabsContent
-              value="appearance"
-              className="m-0 flex flex-col gap-3 p-3"
-            >
+            <TabsContent value="tools" className="m-0 flex flex-col gap-3 p-3">
+              <p className="flex items-center gap-2 text-xs font-semibold">
+                <Settings2 className="size-4" /> System tools
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => selected(onOpenRuntime)}
+              >
+                <Server data-icon="inline-start" /> Runtime management and
+                diagnostics
+              </Button>
+              <Separator />
               <p className="flex items-center gap-2 text-xs font-semibold">
                 <Palette className="size-4" /> Desktop appearance
               </p>
@@ -438,60 +500,58 @@ export function DesktopSystemCenter({
               >
                 <MonitorCog data-icon="inline-start" /> Appearance settings
               </Button>
-            </TabsContent>
-            {developerModeEnabled && (
-              <TabsContent
-                value="developer"
-                className="m-0 flex flex-col gap-3 p-3"
-              >
-                <p className="flex items-center gap-2 text-xs font-semibold">
-                  <Code2 className="size-4" /> Developer tools
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Build and restart operations require a verified WSL source
-                  directory. All lifecycle progress stays in the native
-                  launcher.
-                </p>
-                <div className="rounded-lg border bg-muted/25 p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-medium">
-                      WSL development source
-                    </p>
-                    <StatusBadge
-                      tone={developerProfile.verified ? "success" : "warn"}
-                    >
-                      {developerProfile.verified ? "Verified" : "Unavailable"}
-                    </StatusBadge>
+              {developerModeEnabled && (
+                <>
+                  <Separator />
+                  <p className="flex items-center gap-2 text-xs font-semibold">
+                    <Code2 className="size-4" /> Developer tools
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Build and restart operations require a verified WSL source
+                    directory. All lifecycle progress stays in the native
+                    launcher.
+                  </p>
+                  <div className="rounded-lg border bg-muted/25 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium">
+                        WSL development source
+                      </p>
+                      <StatusBadge
+                        tone={developerProfile.verified ? "success" : "warn"}
+                      >
+                        {developerProfile.verified ? "Verified" : "Unavailable"}
+                      </StatusBadge>
+                    </div>
+                    {developerProfile.source_dir && (
+                      <p className="mt-1 text-xs break-all text-muted-foreground">
+                        {developerProfile.distribution} ·{" "}
+                        {developerProfile.source_dir}
+                      </p>
+                    )}
+                    {developerProfile.reason && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {developerProfile.reason}
+                      </p>
+                    )}
                   </div>
-                  {developerProfile.source_dir && (
-                    <p className="mt-1 text-xs break-all text-muted-foreground">
-                      {developerProfile.distribution} ·{" "}
-                      {developerProfile.source_dir}
-                    </p>
-                  )}
-                  {developerProfile.reason && (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {developerProfile.reason}
-                    </p>
-                  )}
-                </div>
-                {activity.map((item) => (
-                  <SystemRow key={item.id} item={item} />
-                ))}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => selected(onOpenDeveloper)}
-                >
-                  <Settings2 data-icon="inline-start" /> Source & developer
-                  settings
-                </Button>
-                <Button size="sm" onClick={() => selected(onOpenRuntime)}>
-                  <Wrench data-icon="inline-start" /> Runtime development
-                  actions
-                </Button>
-              </TabsContent>
-            )}
+                  {activity.map((item) => (
+                    <SystemRow key={item.id} item={item} />
+                  ))}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => selected(onOpenDeveloper)}
+                  >
+                    <Settings2 data-icon="inline-start" /> Source & developer
+                    settings
+                  </Button>
+                  <Button size="sm" onClick={() => selected(onOpenRuntime)}>
+                    <Wrench data-icon="inline-start" /> Runtime development
+                    actions
+                  </Button>
+                </>
+              )}
+            </TabsContent>
           </ScrollArea>
         </Tabs>
         <div

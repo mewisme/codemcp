@@ -84,7 +84,7 @@ describe("Runtime management card", () => {
     expect(card).toHaveTextContent("WSL Ubuntu-24.04")
     expect(card).toHaveTextContent("linux / amd64")
     expect(card).toHaveTextContent("0.0.1-dev")
-    expect(card).toHaveTextContent("Ready")
+    expect(card).toHaveTextContent("Connected")
     expect(
       screen.queryByRole("button", { name: "Restart" })
     ).not.toBeInTheDocument()
@@ -116,5 +116,21 @@ describe("Runtime management card", () => {
     expect(
       screen.getByRole("button", { name: "More runtime actions" })
     ).toBeDisabled()
+  })
+
+  it("never mounts development lifecycle details with Developer Mode off", () => {
+    window.localStorage.removeItem("codemcp-desktop-developer-mode-v1")
+    render(
+      <DesktopRuntimeOperatorPage
+        target={target}
+        phase="connected"
+        onRefresh={() => {}}
+      />
+    )
+    expect(document.querySelector("[data-dev-restart-lifecycle]")).toBeNull()
+    expect(screen.queryByText("Development rebuild & restart")).toBeNull()
+    expect(
+      screen.getByRole("heading", { name: "Runtime components" })
+    ).toBeInTheDocument()
   })
 })

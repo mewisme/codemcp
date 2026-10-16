@@ -25,12 +25,14 @@ export function systemStatusItems({
   tunnel,
   restart,
   canonical,
+  developerModeEnabled = false,
 }: {
   phase: DesktopShellPhase
   target: RuntimeTargetView | null
   tunnel: TunnelReconnectModel
   restart: DesktopDevRestartStatus
   canonical?: RuntimeStatusSnapshot
+  developerModeEnabled?: boolean
 }): SystemStatusItem[] {
   const disconnected = phase === "disconnected"
   const connecting =
@@ -219,7 +221,7 @@ export function systemStatusItems({
     })
   }
 
-  if (restart.phase !== "idle") {
+  if (developerModeEnabled && restart.phase !== "idle") {
     const active = devRestartActive(restart.phase)
     items.push({
       id: "dev-restart",
@@ -257,23 +259,23 @@ export function systemStatusSummary(items: SystemStatusItem[]) {
     0
   )
   const tone: StatusBadgeTone =
-    highest === 4
-      ? "active"
-      : highest === 3
-        ? "error"
+    highest === 3 || items.some((item) => item.priority === 3)
+      ? "error"
+      : highest === 4
+        ? "active"
         : highest === 2
           ? "warn"
           : unknown
             ? "neutral"
             : "success"
-  const label = active
-    ? running?.id === "dev-restart"
-      ? "Building"
-      : running?.id === "tunnel"
-        ? "Tunnel reconnecting"
-        : (running?.label ?? "Working")
-    : issues
-      ? `${issues} issue${issues === 1 ? "" : "s"}`
+  const label = issues
+    ? `${issues} issue${issues === 1 ? "" : "s"}`
+    : active
+      ? running?.id === "dev-restart"
+        ? "Building"
+        : running?.id === "tunnel"
+          ? "Tunnel reconnecting"
+          : (running?.label ?? "Working")
       : unknown
         ? "Unknown"
         : "Ready"

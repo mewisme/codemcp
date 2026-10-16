@@ -44,7 +44,7 @@ export function useRuntimeActions({
   const { profile: developerProfile, loaded: developerProfileLoaded } =
     useDesktopDeveloperMode()
   const { status: devRestart, refresh: refreshDevRestart } =
-    useDesktopDevRestartStatus()
+    useDesktopDevRestartStatus(undefined, developerProfile.enabled)
   const previousDevRestart = useRef<string | null>(null)
   const devRestartBusy = devRestartActive(devRestart.phase)
   const busy = actionBusy || devRestartBusy
@@ -112,6 +112,7 @@ export function useRuntimeActions({
   ])
 
   useEffect(() => {
+    if (!developerProfile.enabled) return
     if (!devRestart.started_at || !devRestart.target_id) return
     const marker = `${devRestart.target_id}:${devRestart.started_at}`
     const previous = previousDevRestart.current
@@ -126,7 +127,7 @@ export function useRuntimeActions({
         description: devRestart.error || devRestart.message,
       })
     }
-  }, [devRestart, onRefresh])
+  }, [devRestart, developerProfile.enabled, onRefresh])
 
   useStatusToast({
     id: "desktop-runtime-ownership-conflict",
