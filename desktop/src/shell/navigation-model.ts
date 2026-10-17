@@ -2,6 +2,7 @@ import {
   Activity,
   Bot,
   Cable,
+  FileText,
   FolderKanban,
   House,
   Layers3,
@@ -35,6 +36,7 @@ export const primaryNavigation: NavigationItem[] = [
 export const secondaryNavigation: NavigationItem[] = [
   { path: "/connections", label: "Connections", icon: Cable },
   { path: "/activity", label: "Activity", icon: Activity },
+  { path: "/prompts", label: "Prompts", icon: FileText },
   { path: "/approvals", label: "Approvals", icon: ShieldCheck },
   { path: "/runtime", label: "Runtime", icon: ServerCog },
   { path: "/advanced", label: "Advanced", icon: Layers3 },
@@ -50,6 +52,7 @@ export const pageDescriptions: Record<DesktopRoutePath, string> = {
   "/agents": "Canonical managed agents, execution and follow-up actions",
   "/connections": "Live availability of runtime-facing services",
   "/activity": "Canonical journal history and runtime-streamed events",
+  "/prompts": "Go-managed global and workspace Prompt definitions",
   "/approvals": "Permission requests and grants reviewed through Go",
   "/runtime": "Local runtime health and lifecycle",
   "/advanced": "Canonical Go capability inventory and diagnostics",

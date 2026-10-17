@@ -118,6 +118,7 @@ func TestDesktopCoverageKnownBoundaries(t *testing.T) {
 		"desktop.settings": false, "runtime.management": false, "command.center": false,
 		"titlebar.system-center": false, "runtime.routes": false, "sidebar.menus": false,
 		"native.deep-links": false, "advanced.generic-json": false, "direct.invocation": false,
+		"prompt.manager": false,
 	}
 	for _, entry := range report.UIEntryPoints {
 		if _, ok := mandatory[entry.Name]; !ok {

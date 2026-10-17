@@ -1,0 +1,23 @@
+# Desktop Prompt and Skill Management
+
+The canonical `/prompts` Desktop route provides global/workspace Prompt management, GitHub-managed Skills and an explicit authoring-resource classification. All operations go through the bound native Desktop gateway to the existing Go application dispatcher, with selected target, generation, run and workspace ID. No frontend Prompt template renderer, filesystem editor or duplicated Skill authority was added.
+
+## Prompts
+
+`prompt.list/get/create/update/delete` use Go `PromptService` and the existing stable, non-symlink `instructioncontext.PromptStore`. The page reads global and effective workspace definitions to label inherited global Prompts and local overrides. Editing an inherited Prompt explicitly **creates a workspace override**; it never updates the global source. Updating an in-scope definition requires it to exist in that scope. Deletion requires confirmation and removes only the selected exact scope, restoring an inherited global Prompt after local override deletion. Go enforces registered workspace, name/placeholder and argument limits, required arguments and global operator permission.
+
+The editor supports the single-user-text form with per-line argument definitions and separately bound values. Saved-definition preview invokes Go `prompt.get` with explicit arguments; unsaved edits are not rendered by React. Multi-message/assistant-role definitions remain inspect/preview-only in this form rather than destructive conversion into one user message. Large rendered messages can be previewed, but native injection eligibility requires **one nonempty user text message of at most 65,536 characters**. Error messages from Go are displayed rather than hidden. UI selection, runtime and scope epochs discard stale late reads.
+
+The existing quick OpenAI Prompt picker accepts required/optional argument values, calls Go to render, then uses its already verified primary ChatGPT WebView reveal, focus, pending insert, target/run/generation/workspace/surface guards. It **only appends to the composer draft**, preserves existing content and does not click submit. No chat URL targeting, event-triggered injection or automatic submission.
+
+## Skills
+
+The Skills tab uses the existing Go `SkillManagementService` behind `skill.inventory.list/info`, `skill.install`, `skill.update`, and `skill.remove`. It displays Go-provided description, source, scope, installation path, managed/unmanaged and read-only status. A current-scope managed writable Skill can be updated or removed after a destructive confirmation; provider/builtin/unmanaged metadata is inspect-only in this UI. Installation requires an explicit GitHub source and Skill selector, human confirmation and Go source, filesystem, metadata and security assessment. Risky installs that need an additional review callback are rejected by Go; Desktop never bypasses this policy. Go supplies only inventory metadata for `skill.inventory.info` — viewing full SKILL.md content or editing arbitrary Skill settings is **not available** through these operator contracts.
+
+## Rules, memories, plans and future automation
+
+`instruction.rule.create`, `instruction.skill.create`, `rules.path.load`, `memory.get/search/remember/forget/optimize` and `plan.create/archive` are currently agent/protocol capabilities, not regular Desktop human operator authoring operations. The Resources tab classifies them as **agent-only/internal**, with no synthetic Desktop mutation endpoint or unguarded MCP tool invocation. The existing authorized Advanced capability browser remains available for its actual operator inventory. Auto Prompt setup, triggers, Automations and History slots explicitly remain unavailable pending a future Go capability and the final ChatGPT shared-session contract.
+
+## Contract and regression proof
+
+Go dispatcher and Desktop transport tests cover scoped Prompt CRUD, inherited override creation/deletion, global mutation denial, required argument Go rendering, invalid Skill sources, inventory/info, missing Skill removal, and mandatory confirmation of Skill add/remove. Desktop tests cover scope provenance, typed write vs create, Go preview, malformed parameters, single-text and native-size injection eligibility, stale preview, managed/read-only Skill mutation, denied security review, resources classification, picker arguments and inject-only behavior. Existing native WebView bridge tests cover composer draft preservation, parking/restoration, focus and no submit. The capability inventory maps `prompt` and `skill` to `/prompts` without claiming unverified Desktop feature coverage live.

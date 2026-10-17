@@ -447,6 +447,30 @@ describe("DesktopApp setup gate", () => {
     expect(screen.queryByText("Developer options")).not.toBeInTheDocument()
   })
 
+  it("opens the dedicated Prompts, Skills, and classified resources route from navigation", async () => {
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: "Prompts" }))
+    const tabs = await screen.findByRole("tablist", {
+      name: "Authored resources",
+    })
+    expect(within(tabs).getByRole("tab", { name: "Prompts" })).toHaveAttribute(
+      "data-state",
+      "active"
+    )
+    await user.click(within(tabs).getByRole("tab", { name: "Skills" }))
+    expect(
+      await screen.findByRole("region", { name: "Skill Manager" })
+    ).toBeInTheDocument()
+    await user.click(
+      within(tabs).getByRole("tab", { name: "Rules, Memory & Plans" })
+    )
+    expect(
+      screen.getByText(/agent-only tools cannot be promoted/)
+    ).toBeInTheDocument()
+  })
+
   it("renders the Desktop control center and routes between shell areas", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()

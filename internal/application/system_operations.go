@@ -26,6 +26,7 @@ type SystemOperationServices struct {
 	ProjectContext *ProjectContextService
 	Tools          *ToolInventoryService
 	Prompts        *PromptService
+	Skills         *SkillManagementService
 }
 
 func BindSystemOperations(dispatcher *Dispatcher, services SystemOperationServices) error {
@@ -42,10 +43,11 @@ func BindSystemOperations(dispatcher *Dispatcher, services SystemOperationServic
 		services.Prompts = &PromptService{}
 	}
 
-	bindings := []struct {
+	type systemBinding struct {
 		id      capability.ID
 		handler OperationHandler
-	}{
+	}
+	bindings := []systemBinding{
 		{capability.VersionAbout, func(ctx context.Context, _ any) (any, error) { return LoadAbout(ctx) }},
 		{capability.RuntimeUp, typedOperation[RuntimeActionInput](capability.RuntimeUp, func(ctx context.Context, input RuntimeActionInput) (any, error) {
 			return ManagedRuntimeAction(ctx, "up", input.Scope)
@@ -102,6 +104,40 @@ func BindSystemOperations(dispatcher *Dispatcher, services SystemOperationServic
 			}
 			return map[string]any{"deleted": true, "name": input.Name, "scope": input.Scope}, nil
 		})},
+	}
+	if services.Skills != nil {
+		bindings = append(bindings,
+			systemBinding{
+				capability.SkillInventoryList,
+				typedOperation[SkillListRequest](capability.SkillInventoryList, func(_ context.Context, input SkillListRequest) (any, error) {
+					return services.Skills.List(input)
+				}),
+			},
+			systemBinding{
+				capability.SkillInventoryInfo,
+				typedOperation[SkillInfoRequest](capability.SkillInventoryInfo, func(_ context.Context, input SkillInfoRequest) (any, error) {
+					return services.Skills.Info(input)
+				}),
+			},
+			systemBinding{
+				capability.SkillInstall,
+				typedOperation[SkillAddRequest](capability.SkillInstall, func(ctx context.Context, input SkillAddRequest) (any, error) {
+					return services.Skills.Add(ctx, input)
+				}),
+			},
+			systemBinding{
+				capability.SkillUpdate,
+				typedOperation[SkillUpdateRequest](capability.SkillUpdate, func(ctx context.Context, input SkillUpdateRequest) (any, error) {
+					return services.Skills.Update(ctx, input)
+				}),
+			},
+			systemBinding{
+				capability.SkillRemove,
+				typedOperation[SkillRemoveRequest](capability.SkillRemove, func(ctx context.Context, input SkillRemoveRequest) (any, error) {
+					return services.Skills.Remove(ctx, input)
+				}),
+			},
+		)
 	}
 	for _, binding := range bindings {
 		if err := dispatcher.Register(binding.id, binding.handler); err != nil {

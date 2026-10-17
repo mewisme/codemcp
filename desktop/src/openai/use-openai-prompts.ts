@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 import { toast } from "sonner"
 
 import type { ScopedPrompt } from "@/lib/api-types"
@@ -8,6 +14,8 @@ import {
   insertDesktopSurfacePromptText,
   invokeDesktopRuntimeOperation,
 } from "@/native"
+
+import { injectablePromptText } from "../operator/prompt-manager/model"
 
 type Workspace = { id: string; path: string }
 
@@ -96,7 +104,9 @@ export function useOpenAIPrompts({
       void focusDesktopSurface(surfaceId)
         .then(() => {
           if (!stillBound())
-            throw new Error("The active ChatGPT session or Prompt scope changed")
+            throw new Error(
+              "The active ChatGPT session or Prompt scope changed"
+            )
           return insertDesktopSurfacePromptText(surfaceId, insertion.text)
         })
         .then((inserted) => {
@@ -105,7 +115,8 @@ export function useOpenAIPrompts({
         .catch((error: unknown) => {
           if (insertion.epoch === injectionEpoch.current) {
             toast.error("Cannot insert Prompt", {
-              description: error instanceof Error ? error.message : String(error),
+              description:
+                error instanceof Error ? error.message : String(error),
             })
           }
         })
@@ -272,7 +283,10 @@ export function useOpenAIPrompts({
     setPromptWorkspaceId(value)
   }
 
-  const injectPrompt = async (name: string): Promise<boolean> => {
+  const injectPrompt = async (
+    name: string,
+    args: Record<string, string> = {}
+  ): Promise<boolean> => {
     const binding = bindingRef.current
     if (!binding.connected || !binding.synchronized || !binding.primaryId) {
       toast.error("Primary ChatGPT composer is not available")
@@ -292,22 +306,13 @@ export function useOpenAIPrompts({
         messages: { role: string; content: { type: string; text: string } }[]
       }>(
         "prompt.get",
-        { workspace_id: binding.workspaceId, name, arguments: {} },
+        { workspace_id: binding.workspaceId, name, arguments: args },
         false,
         binding.targetId,
         binding.generation,
         binding.runId
       )
-      const message = result?.messages?.[0]
-      if (
-        !Array.isArray(result?.messages) ||
-        result.messages.length !== 1 ||
-        message?.role !== "user" ||
-        message?.content?.type !== "text" ||
-        !message.content.text?.trim()
-      ) {
-        throw new Error("Only single-message text Prompts can be inserted")
-      }
+      const text = injectablePromptText(result)
       const current = bindingRef.current
       if (
         epoch !== injectionEpoch.current ||
@@ -323,7 +328,7 @@ export function useOpenAIPrompts({
       pendingInsertion.current = {
         binding,
         epoch,
-        text: message.content.text,
+        text,
       }
       clearInsertionTimeout()
       pendingInsertionTimeout.current = window.setTimeout(() => {

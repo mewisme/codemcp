@@ -74,6 +74,53 @@ func TestDesktopPromptListAndRenderedGetWirePayload(t *testing.T) {
 	}
 }
 
+func TestDesktopSkillOperatorInventoryAndMutationConfirmation(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
+	item, err := manager.Register(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := application.NewDispatcher()
+	if err := application.BindSystemOperations(dispatcher, application.SystemOperationServices{
+		Skills: application.NewSkillManagementService(manager),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	send := func(id capability.ID, input any, confirmed bool) (any, error) {
+		raw, err := json.Marshal(input)
+		if err != nil {
+			return nil, err
+		}
+		payload, err := json.Marshal(InvokePayload{Input: raw, Confirmed: confirmed})
+		if err != nil {
+			return nil, err
+		}
+		return dispatchDesktopOperation(t.Context(), dispatcher, string(id), payload)
+	}
+	inventory, err := send(capability.SkillInventoryList, application.SkillListRequest{
+		Scope: application.SkillScopeRequest{WorkspaceID: item.ID},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := inventory.(application.SkillListResult); !ok {
+		t.Fatalf("skill inventory result %T", inventory)
+	}
+	remove := application.SkillRemoveRequest{Scope: application.SkillScopeRequest{WorkspaceID: item.ID}, Name: "missing"}
+	if _, err := send(capability.SkillRemove, remove, false); application.ErrorCodeOf(err) != application.ErrorInvalidArgument {
+		t.Fatalf("unconfirmed destructive Skill remove accepted: %v", err)
+	}
+	if _, err := send(capability.SkillRemove, remove, true); err == nil {
+		t.Fatal("confirmed remove of nonexistent Skill returned success")
+	}
+	if _, err := send(capability.SkillInstall, application.SkillAddRequest{
+		Scope: application.SkillScopeRequest{WorkspaceID: item.ID}, Source: "not-a-github-source",
+	}, false); application.ErrorCodeOf(err) != application.ErrorInvalidArgument {
+		t.Fatalf("unconfirmed install accepted: %v", err)
+	}
+}
+
 func TestDesktopActivityViewReturnsCanonicalRequestAndResponse(t *testing.T) {
 	stream := activity.NewStream()
 	stream.Publish(activity.Event{

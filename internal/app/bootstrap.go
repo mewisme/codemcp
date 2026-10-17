@@ -137,6 +137,7 @@ func (a *App) Bootstrap() error {
 				Workspaces:          a.Tools.Workspaces,
 				AllowGlobalMutation: func(context.Context) bool { return true },
 			},
+			Skills: application.NewSkillManagementService(a.Tools.Workspaces),
 		}); err != nil {
 			a.bootstrapErr = err
 			return

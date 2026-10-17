@@ -77,7 +77,7 @@ type Props = ReturnType<typeof useOpenAISession> &
     refresh: () => void
   }
 
-function PromptPickerDialog({
+export function PromptPickerDialog({
   open,
   onOpenChange,
   trigger,
@@ -100,10 +100,17 @@ function PromptPickerDialog({
   injectingPromptName: string | null
   primaryReady: boolean
   onSelectWorkspace: (id: string) => void
-  onInjectPrompt: (name: string) => Promise<boolean>
+  onInjectPrompt: (
+    name: string,
+    args?: Record<string, string>
+  ) => Promise<boolean>
 }) {
   const [workspaceQuery, setWorkspaceQuery] = useState("")
   const [promptQuery, setPromptQuery] = useState("")
+  const [selectedPrompt, setSelectedPrompt] = useState<string | null>(null)
+  const [argumentValues, setArgumentValues] = useState<Record<string, string>>(
+    {}
+  )
   const workspacesFound = workspaces.filter((workspace) =>
     workspace.path.toLowerCase().includes(workspaceQuery.trim().toLowerCase())
   )
@@ -117,17 +124,24 @@ function PromptPickerDialog({
     if (!nextOpen) {
       setWorkspaceQuery("")
       setPromptQuery("")
+      setSelectedPrompt(null)
+      setArgumentValues({})
     }
   }
   const selectScope = (id: string) => {
     onSelectWorkspace(id)
     setPromptQuery("")
+    setSelectedPrompt(null)
+    setArgumentValues({})
   }
-  const insert = (name: string) => {
-    void onInjectPrompt(name).then((success) => {
+  const insert = (name: string, values: Record<string, string> = {}) => {
+    void onInjectPrompt(name, values).then((success) => {
       if (success) changeOpen(false)
     })
   }
+  const chosen = prompts.find(
+    (prompt) => prompt.definition.name === selectedPrompt
+  )
 
   const scrollClass =
     "h-[clamp(6rem,20dvh,10rem)] min-h-0 min-w-0 w-full pr-3 md:h-[min(43dvh,19rem)] [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!"
@@ -256,7 +270,14 @@ function PromptPickerDialog({
                     disabled={
                       !primaryReady || Boolean(injectingPromptName) || loading
                     }
-                    onClick={() => insert(prompt.definition.name)}
+                    onClick={() => {
+                      if ((prompt.definition.arguments ?? []).length === 0) {
+                        insert(prompt.definition.name)
+                      } else {
+                        setSelectedPrompt(prompt.definition.name)
+                        setArgumentValues({})
+                      }
+                    }}
                     aria-label={"Insert Prompt " + prompt.definition.name}
                   >
                     {injectingPromptName === prompt.definition.name ? (
@@ -292,6 +313,51 @@ function PromptPickerDialog({
                 ) : null}
               </div>
             </ScrollArea>
+            {chosen && (chosen.definition.arguments ?? []).length > 0 && (
+              <div
+                className="flex shrink-0 flex-col gap-2 rounded-md border p-3"
+                aria-label="Prompt arguments"
+              >
+                <p className="text-xs font-medium">
+                  /{chosen.definition.name} · Go-rendered arguments
+                </p>
+                {(chosen.definition.arguments ?? []).map((arg) => (
+                  <div className="flex flex-col gap-1" key={arg.name}>
+                    <label
+                      htmlFor={"prompt-picker-" + arg.name}
+                      className="text-xs"
+                    >
+                      {arg.name}
+                      {arg.required ? " · required" : ""}
+                    </label>
+                    <Input
+                      id={"prompt-picker-" + arg.name}
+                      value={argumentValues[arg.name] ?? ""}
+                      placeholder={arg.description}
+                      onChange={(event) =>
+                        setArgumentValues((old) => ({
+                          ...old,
+                          [arg.name]: event.target.value,
+                        }))
+                      }
+                    />
+                  </div>
+                ))}
+                <Button
+                  size="sm"
+                  disabled={
+                    !primaryReady ||
+                    Boolean(injectingPromptName) ||
+                    (chosen.definition.arguments ?? []).some(
+                      (arg) => arg.required && !argumentValues[arg.name]?.trim()
+                    )
+                  }
+                  onClick={() => insert(chosen.definition.name, argumentValues)}
+                >
+                  Insert rendered Prompt into draft
+                </Button>
+              </div>
+            )}
           </section>
         </div>
         <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-xs text-muted-foreground">

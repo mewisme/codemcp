@@ -42,6 +42,11 @@ const DesktopOperationBrowser = lazy(() =>
     default: module.DesktopOperationBrowser,
   }))
 )
+const DesktopPromptManager = lazy(() =>
+  import("../operator/prompt-manager/page").then((module) => ({
+    default: module.DesktopPromptResourcesPage,
+  }))
+)
 const DesktopOpenAIWorkspace = lazy(() =>
   import("../openai/workspace").then((module) => ({
     default: module.DesktopOpenAIWorkspace,
@@ -220,6 +225,20 @@ export function DesktopShellRoutes({
               generation={session?.generation}
               runId={session?.runId}
               connected={runtime.phase === "connected"}
+            />
+          }
+        />
+        <Route
+          path="/prompts"
+          element={
+            <DesktopPromptManager
+              key={operatorKey}
+              binding={{
+                targetId: operatorTarget,
+                generation: session?.generation,
+                runId: session?.runId,
+                connected: runtime.phase === "connected",
+              }}
             />
           }
         />

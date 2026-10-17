@@ -231,7 +231,8 @@ func decodeStrictJSON[T any](raw json.RawMessage) (T, error) {
 }
 
 func requiresDesktopConfirmation(spec capability.Spec) bool {
-	return spec.Confirmation.Mode == capability.ConfirmationRequired || spec.Effects.Destructive
+	return spec.Confirmation.Mode == capability.ConfirmationRequired ||
+		spec.Effects.Destructive || spec.ID == capability.SkillInstall || spec.ID == capability.SkillUpdate
 }
 
 func applicationOperationError(code application.ErrorCode) error {
