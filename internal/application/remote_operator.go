@@ -9,6 +9,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/config"
+	agentcompletion "go.mewis.me/codemcp/internal/history/completion"
 	mcpnetwork "go.mewis.me/codemcp/internal/network"
 	"go.mewis.me/codemcp/internal/notification"
 	mcpoauth "go.mewis.me/codemcp/internal/oauth"
@@ -34,6 +35,17 @@ type HealthStatus struct {
 type ProcessInput struct {
 	WorkspaceID string `json:"workspace_id"`
 	ID          string `json:"id,omitempty"`
+}
+
+type ExecutionOperatorInput struct {
+	WorkspaceID string `json:"workspace_id"`
+	ExecutionID string `json:"execution_id,omitempty"`
+	Limit       int    `json:"limit,omitempty"`
+}
+
+type CompletionDetailInput struct {
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspace_id"`
 }
 
 type ProcessClearResult struct {
@@ -92,6 +104,8 @@ type UpstreamOAuthCompleteInput struct {
 type RemoteOperatorServices struct {
 	Activity      *activity.Stream
 	Processes     *shellruntime.ProcessManager
+	Executions    *shellruntime.ExecutionHub
+	Completions   *agentcompletion.Service
 	Notifications *notification.Coordinator
 	// NotificationConfig is the live config store used by the notification bridges.
 	// When unavailable, notification.status falls back to persisted configuration.
@@ -114,6 +128,91 @@ func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperato
 		id      capability.ID
 		handler OperationHandler
 	}{
+		{capability.ExecutionList, typedOperation[ExecutionOperatorInput](capability.ExecutionList, func(_ context.Context, input ExecutionOperatorInput) (any, error) {
+			if services.Executions == nil {
+				return nil, errors.New("execution history is unavailable")
+			}
+			if strings.TrimSpace(input.WorkspaceID) == "" {
+				return nil, errors.New("workspace_id is required")
+			}
+			if input.Limit < 0 || input.Limit > 500 {
+				return nil, errors.New("execution list limit must be between 0 and 500")
+			}
+			limit := input.Limit
+			if limit == 0 {
+				limit = 100
+			}
+			return services.Executions.List(strings.TrimSpace(input.WorkspaceID), limit), nil
+		})},
+		{capability.ExecutionView, typedOperation[ExecutionOperatorInput](capability.ExecutionView, func(_ context.Context, input ExecutionOperatorInput) (any, error) {
+			if services.Executions == nil {
+				return nil, errors.New("execution history is unavailable")
+			}
+			if strings.TrimSpace(input.WorkspaceID) == "" || strings.TrimSpace(input.ExecutionID) == "" {
+				return nil, errors.New("workspace_id and execution_id are required")
+			}
+			return services.Executions.Get(strings.TrimSpace(input.WorkspaceID), strings.TrimSpace(input.ExecutionID))
+		})},
+		{capability.ExecutionFeed, typedOperation[ExecutionOperatorInput](capability.ExecutionFeed, func(_ context.Context, input ExecutionOperatorInput) (any, error) {
+			if services.Executions == nil {
+				return nil, errors.New("execution history is unavailable")
+			}
+			if strings.TrimSpace(input.WorkspaceID) == "" {
+				return nil, errors.New("workspace_id is required")
+			}
+			if input.Limit < 0 || input.Limit > 500 {
+				return nil, errors.New("execution feed limit must be between 0 and 500")
+			}
+			limit := input.Limit
+			if limit == 0 {
+				limit = 100
+			}
+			subscription, snapshot := services.Executions.SubscribeFeed(strings.TrimSpace(input.WorkspaceID))
+			services.Executions.UnsubscribeFeed(subscription)
+			if len(snapshot.Events) > limit {
+				snapshot.Events = snapshot.Events[len(snapshot.Events)-limit:]
+			}
+			if len(snapshot.Executions) > limit {
+				snapshot.Executions = snapshot.Executions[:limit]
+			}
+			return snapshot, nil
+		})},
+		{capability.CompletionList, typedOperation[CompletionWorkspaceInput](capability.CompletionList, func(_ context.Context, input CompletionWorkspaceInput) (any, error) {
+			if services.Completions == nil {
+				return nil, errors.New("completion history is unavailable")
+			}
+			if strings.TrimSpace(input.WorkspaceID) == "" {
+				return nil, errors.New("workspace_id is required")
+			}
+			if input.Limit < 0 || input.Limit > 500 {
+				return nil, errors.New("completion list limit must be between 0 and 500")
+			}
+			limit := input.Limit
+			if limit == 0 {
+				limit = 100
+			}
+			records, err := services.Completions.RecentWorkspace(strings.TrimSpace(input.WorkspaceID), limit)
+			if records == nil && err == nil {
+				records = []agentcompletion.Record{}
+			}
+			return records, err
+		})},
+		{capability.CompletionView, typedOperation[CompletionDetailInput](capability.CompletionView, func(_ context.Context, input CompletionDetailInput) (any, error) {
+			if services.Completions == nil {
+				return nil, errors.New("completion history is unavailable")
+			}
+			if strings.TrimSpace(input.ID) == "" || strings.TrimSpace(input.WorkspaceID) == "" {
+				return nil, errors.New("completion id and workspace_id are required")
+			}
+			record, exists, err := services.Completions.Get(strings.TrimSpace(input.ID))
+			if err != nil {
+				return nil, err
+			}
+			if !exists || record.WorkspaceID != strings.TrimSpace(input.WorkspaceID) {
+				return nil, errors.New("completion not found in workspace")
+			}
+			return record, nil
+		})},
 		{capability.ActivityView, typedOperation[ActivityViewInput](capability.ActivityView, func(_ context.Context, input ActivityViewInput) (any, error) {
 			id := strings.TrimSpace(input.CallID)
 			if id == "" {
@@ -129,12 +228,54 @@ func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperato
 			return activity.PublicToolCallDetail(detail), nil
 		})},
 		{capability.CompletionCurrent, typedOperation[CompletionWorkspaceInput](capability.CompletionCurrent, func(ctx context.Context, input CompletionWorkspaceInput) (any, error) {
+			if services.Completions != nil {
+				if strings.TrimSpace(input.WorkspaceID) == "" {
+					return nil, errors.New("workspace_id is required")
+				}
+				record, ok, err := services.Completions.CurrentWorkspace(strings.TrimSpace(input.WorkspaceID))
+				if err != nil {
+					return nil, err
+				}
+				if !ok {
+					return nil, errors.New("no current completion in workspace")
+				}
+				return record, nil
+			}
 			return CurrentCompletion(ctx, input.WorkspaceID)
 		})},
 		{capability.CompletionDoctor, typedOperation[CompletionWorkspaceInput](capability.CompletionDoctor, func(ctx context.Context, input CompletionWorkspaceInput) (any, error) {
+			if services.Completions != nil {
+				if strings.TrimSpace(input.WorkspaceID) == "" {
+					return nil, errors.New("workspace_id is required")
+				}
+				return services.Completions.Diagnose(strings.TrimSpace(input.WorkspaceID)), nil
+			}
 			return CompletionHealth(ctx, input.WorkspaceID)
 		})},
 		{capability.CompletionFeed, typedOperation[CompletionWorkspaceInput](capability.CompletionFeed, func(ctx context.Context, input CompletionWorkspaceInput) (any, error) {
+			if services.Completions != nil {
+				workspaceID := strings.TrimSpace(input.WorkspaceID)
+				if workspaceID == "" {
+					return nil, errors.New("workspace_id is required")
+				}
+				if input.Limit < 0 || input.Limit > 500 {
+					return nil, errors.New("completion feed limit must be between 0 and 500")
+				}
+				limit := input.Limit
+				if limit == 0 {
+					limit = 100
+				}
+				sub, events := services.Completions.SubscribeSnapshot(0)
+				services.Completions.Unsubscribe(sub)
+				records, err := services.Completions.RecentWorkspace(workspaceID, limit)
+				if err != nil {
+					return nil, err
+				}
+				if records == nil {
+					records = []agentcompletion.Record{}
+				}
+				return map[string]any{"records": records, "latest_sequence": events.LatestSequence}, nil
+			}
 			subscription, snapshot, err := SubscribeCompletions(ctx, input.WorkspaceID, input.Limit)
 			if subscription != nil {
 				_ = subscription.Close()
@@ -189,11 +330,21 @@ func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperato
 			if services.Processes == nil {
 				return nil, ErrProcessServiceUnavailable
 			}
-			return services.Processes.Status(strings.TrimSpace(input.WorkspaceID), "")
+			if strings.TrimSpace(input.WorkspaceID) == "" {
+				return nil, errors.New("workspace_id is required")
+			}
+			records, err := services.Processes.Status(strings.TrimSpace(input.WorkspaceID), "")
+			if records == nil && err == nil {
+				records = []shellruntime.ProcessInfo{}
+			}
+			return records, err
 		})},
 		{capability.ProcessView, typedOperation[ProcessInput](capability.ProcessView, func(_ context.Context, input ProcessInput) (any, error) {
 			if services.Processes == nil {
 				return nil, ErrProcessServiceUnavailable
+			}
+			if strings.TrimSpace(input.WorkspaceID) == "" || strings.TrimSpace(input.ID) == "" {
+				return nil, errors.New("workspace_id and id are required")
 			}
 			values, err := services.Processes.Status(strings.TrimSpace(input.WorkspaceID), strings.TrimSpace(input.ID))
 			if err != nil {
@@ -205,6 +356,9 @@ func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperato
 			return values[0], nil
 		})},
 		{capability.ProcessClear, typedOperation[ProcessInput](capability.ProcessClear, func(_ context.Context, input ProcessInput) (any, error) {
+			if strings.TrimSpace(input.WorkspaceID) == "" || strings.TrimSpace(input.ID) == "" {
+				return nil, errors.New("workspace_id and id are required")
+			}
 			if err := NewProcessService(services.Processes).ClearFinished(strings.TrimSpace(input.WorkspaceID), strings.TrimSpace(input.ID)); err != nil {
 				return nil, err
 			}

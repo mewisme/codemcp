@@ -151,7 +151,8 @@ func (a *App) Bootstrap() error {
 		}
 		if err := application.BindRemoteOperatorOperations(a.Operations, application.RemoteOperatorServices{
 			Activity:  a.Activity,
-			Processes: a.Tools.Processes, Notifications: a.Notifications, NotificationConfig: a.Config,
+			Processes: a.Tools.Processes, Executions: a.Tools.Executions, Completions: a.Tools.Completions,
+			Notifications: a.Notifications, NotificationConfig: a.Config,
 			OAuth: a.OAuth, OAuthFlows: a.OAuthFlows, Upstream: a.Tools.Upstream,
 		}); err != nil {
 			a.bootstrapErr = err

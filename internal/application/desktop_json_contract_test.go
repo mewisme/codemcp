@@ -62,6 +62,16 @@ func TestDesktopCanonicalInputJSONContracts(t *testing.T) {
 		{capability.ConfigGet, `{"Key":"notifications.enabled","Why":true}`, ConfigGetInput{Key: "notifications.enabled", Why: true}},
 		{capability.ConfigSet, `{"Action":"set","Key":"notifications.enabled","Value":"false"}`, ConfigSetInput{Action: "set", Key: "notifications.enabled", Value: "false"}},
 		{capability.CompletionCurrent, `{"workspace_id":"ws_one"}`, CompletionWorkspaceInput{WorkspaceID: "ws_one"}},
+		{capability.ExecutionList, `{"workspace_id":"ws_one","limit":100}`, ExecutionOperatorInput{WorkspaceID: "ws_one", Limit: 100}},
+		{capability.ExecutionView, `{"workspace_id":"ws_one","execution_id":"exec_one"}`, ExecutionOperatorInput{WorkspaceID: "ws_one", ExecutionID: "exec_one"}},
+		{capability.ExecutionFeed, `{"workspace_id":"ws_one"}`, ExecutionOperatorInput{WorkspaceID: "ws_one"}},
+		{capability.ProcessList, `{"workspace_id":"ws_one"}`, ProcessInput{WorkspaceID: "ws_one"}},
+		{capability.ProcessView, `{"workspace_id":"ws_one","id":"process_one"}`, ProcessInput{WorkspaceID: "ws_one", ID: "process_one"}},
+		{capability.ProcessClear, `{"workspace_id":"ws_one","id":"process_one"}`, ProcessInput{WorkspaceID: "ws_one", ID: "process_one"}},
+		{capability.CompletionList, `{"workspace_id":"ws_one","limit":100}`, CompletionWorkspaceInput{WorkspaceID: "ws_one", Limit: 100}},
+		{capability.CompletionView, `{"workspace_id":"ws_one","id":"completion_one"}`, CompletionDetailInput{WorkspaceID: "ws_one", ID: "completion_one"}},
+		{capability.CompletionDoctor, `{"workspace_id":"ws_one"}`, CompletionWorkspaceInput{WorkspaceID: "ws_one"}},
+		{capability.CompletionFeed, `{"workspace_id":"ws_one","limit":100}`, CompletionWorkspaceInput{WorkspaceID: "ws_one", Limit: 100}},
 		{capability.IntegrationChatGPTWebLogout, `{"force":true}`, ChatGPTWebLogoutInput{Force: true}},
 	}
 	for _, tc := range cases {

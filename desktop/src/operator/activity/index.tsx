@@ -15,6 +15,7 @@ import {
   DesktopPageHeaderActions,
 } from "../../shell/page-header-actions"
 import { useStatusToast } from "../../shell/use-status-toast"
+import { ActivityDomainPanel } from "./domain-panel"
 import { ActivityEventExplorer } from "./event-explorer"
 import { queryHistory, useActivityJournal } from "./journal"
 import { StreamItems } from "./stream-items"
@@ -39,8 +40,11 @@ export interface DesktopActivityPageProps {
 }
 
 export type ActivityTab =
-  "runtime" | "activity" | "tools" | "executions" | "completions"
-const streamTabs: Record<Exclude<ActivityTab, "runtime">, string> = {
+  "runtime" | "activity" | "tools" | "executions" | "processes" | "completions"
+const streamTabs: Record<
+  Exclude<ActivityTab, "runtime" | "processes">,
+  string
+> = {
   activity: "runtime.activity",
   tools: "runtime.tool_calls",
   executions: "runtime.executions",
@@ -164,6 +168,7 @@ export function DesktopActivityPage({
           <TabsTrigger value="activity">Activity</TabsTrigger>
           <TabsTrigger value="tools">Tool calls</TabsTrigger>
           <TabsTrigger value="executions">Executions</TabsTrigger>
+          <TabsTrigger value="processes">Processes</TabsTrigger>
           <TabsTrigger value="completions">Completions</TabsTrigger>
         </TabsList>
         <TabsContent value="runtime">
@@ -178,9 +183,27 @@ export function DesktopActivityPage({
             surface="runtime"
           />
         </TabsContent>
+        <TabsContent value="processes" className="min-w-0">
+          <ActivityDomainPanel
+            key={JSON.stringify([
+              targetId,
+              switchGeneration,
+              connection.run_id,
+              workspaceId,
+            ])}
+            type="processes"
+            binding={{
+              targetId,
+              generation: switchGeneration,
+              runId: connection.run_id ?? undefined,
+              workspaceId,
+              connected: active,
+            }}
+          />
+        </TabsContent>
         {(
           Object.entries(streamTabs) as [
-            Exclude<ActivityTab, "runtime">,
+            Exclude<ActivityTab, "runtime" | "processes">,
             string,
           ][]
         ).map(([name, stream]) => (
@@ -189,6 +212,25 @@ export function DesktopActivityPage({
             value={name}
             className="flex min-w-0 flex-col gap-3"
           >
+            {(name === "executions" || name === "completions") && (
+              <ActivityDomainPanel
+                key={JSON.stringify([
+                  name,
+                  targetId,
+                  switchGeneration,
+                  connection.run_id,
+                  workspaceId,
+                ])}
+                type={name}
+                binding={{
+                  targetId,
+                  generation: switchGeneration,
+                  runId: connection.run_id ?? undefined,
+                  workspaceId,
+                  connected: active,
+                }}
+              />
+            )}
             <StreamItems
               stream={streams[stream]}
               streamName={stream}

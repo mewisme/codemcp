@@ -16,7 +16,7 @@ export function StreamItems({
   stream?: DesktopOperatorStream
   workspaceId?: string
   streamName: string
-  surface: Exclude<ActivityTab, "runtime">
+  surface: Exclude<ActivityTab, "runtime" | "processes">
   selectedKey: string | null
   onSelect: (key: string | null) => void
   readCallDetail: (callId: string) => Promise<unknown>
