@@ -40,7 +40,11 @@ import { DesktopConfirmation } from "../shell/desktop-confirmation"
 import { DesktopDevRestartLifecycle } from "./dev-restart-lifecycle"
 import { useRuntimeActions } from "./runtime-actions"
 import { RuntimeComponentsExplorer } from "./runtime-components"
-import { componentState, runtimeComponents } from "./runtime-components-model"
+import {
+  componentState,
+  runtimeComponents,
+  verifiedReadyCount,
+} from "./runtime-components-model"
 import { RuntimeDiagnosticsPanel } from "./runtime-diagnostics"
 import { RuntimeObservabilityPanel } from "./runtime-observability"
 import { RuntimeReadiness } from "./runtime-readiness"
@@ -322,7 +326,7 @@ export function DesktopRuntimeOperatorPage({
                   </div>
                   <span role="status" className="text-xs text-muted-foreground">
                     {canonicalReady
-                      ? `${runtimeComponents(canonical).length} components`
+                      ? `${runtimeComponents(canonical).length} components · ${verifiedReadyCount(canonical)} verified ready`
                       : "Health unknown"}
                   </span>
                 </div>

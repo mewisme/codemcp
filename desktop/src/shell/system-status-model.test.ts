@@ -360,4 +360,74 @@ describe("System Center status aggregation", () => {
     })
     expect(items.some((item) => item.id === "tunnel")).toBe(false)
   })
+
+  it("preserves unsupported, stale, running and unavailable Go owners without false aggregate readiness", () => {
+    const base = {
+      kind: "service" as const,
+      owner: "Go.Owner",
+      phase: "unknown" as const,
+      health: "unknown" as const,
+      ready: false,
+      enabled: true,
+      configured: true,
+      stale: false,
+      revision: 8,
+      generation: 2,
+      observed_at: "2026-10-17T00:00:00Z",
+    }
+    const canonical: RuntimeStatusSnapshot = {
+      source: "go-status-sync",
+      phase: "ready",
+      targetId: target.target_id,
+      switchGeneration: 7,
+      runId: "run-live",
+      revision: 8,
+      cursor: "safe",
+      sequence: 8,
+      error: "",
+      targets: Object.fromEntries(
+        (
+          [
+            ["unsupported", { phase: "unsupported", health: "unsupported" }],
+            ["stale", { stale: true }],
+            ["running", { phase: "running", health: "unknown" }],
+            ["unavailable", { health: "unavailable" }],
+            ["disabled", { enabled: false }],
+          ] as Array<[string, Record<string, unknown>]>
+        ).map(([name, override]) => {
+          const id = `service:${name}`
+          return [id, { ...base, ...override, id }]
+        })
+      ) as RuntimeStatusSnapshot["targets"],
+    }
+    const statuses = systemStatusItems({
+      phase: "connected",
+      target,
+      tunnel,
+      restart: idle,
+      canonical,
+    })
+    const byId = (name: string) =>
+      statuses.find((item) => item.id === `go:service:${name}`)
+    expect(byId("unsupported")).toMatchObject({
+      label: "Unsupported",
+      priority: 0,
+    })
+    expect(byId("stale")).toMatchObject({ label: "Stale", priority: 0 })
+    expect(byId("running")).toMatchObject({ label: "Not ready", priority: 0 })
+    expect(byId("unavailable")).toMatchObject({
+      label: "Unavailable",
+      priority: 3,
+    })
+    expect(byId("disabled")).toMatchObject({ label: "Disabled", priority: 0 })
+    expect(systemStatusSummary(statuses).issues).toBe(1)
+    const withoutFailure = statuses.filter(
+      (item) => item.id !== "go:service:unavailable"
+    )
+    expect(systemStatusSummary(withoutFailure)).toMatchObject({
+      label: "Unknown",
+      issues: 0,
+      tone: "neutral",
+    })
+  })
 })

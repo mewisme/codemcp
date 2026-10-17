@@ -947,6 +947,72 @@ describe("DesktopApp setup gate", () => {
     ).toHaveClass("min-h-0", "flex-1")
   })
 
+  it("switches System Center to a bounded Dialog in a narrow or short window", async () => {
+    const original = window.matchMedia
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: query.includes("max-width: 580px"),
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    })
+    try {
+      const user = userEvent.setup()
+      renderDesktop(setupClient(true))
+      await screen.findByLabelText("CodeMCP Desktop navigation")
+      const trigger = screen.getByRole("button", { name: /^System Center:/ })
+      await user.click(trigger)
+      const dialog = screen.getByRole("dialog", { name: "System Center" })
+      expect(dialog).toHaveAttribute("data-desktop-system-center")
+      expect(dialog).toHaveClass("min-h-0", "overflow-hidden")
+      expect(
+        dialog.querySelector("[data-desktop-system-center-scroll]")
+      ).toHaveClass("min-h-0", "flex-1", "overflow-hidden")
+      expect(
+        dialog.querySelector("[data-desktop-system-center-footer]")
+      ).toHaveClass("shrink-0")
+      expect(within(dialog).getAllByRole("tab")).toHaveLength(4)
+      await user.keyboard("{Escape}")
+      await waitFor(() => expect(trigger).toHaveFocus())
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: original,
+      })
+    }
+  })
+
+  it("supports keyboard navigation across four System Center sections and restores trigger focus", async () => {
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+
+    const trigger = screen.getByRole("button", { name: /^System Center:/ })
+    await user.click(trigger)
+    const sections = screen.getByRole("tablist", {
+      name: "System Center sections",
+    })
+    const tabs = within(sections).getAllByRole("tab")
+    expect(tabs.map((item) => item.textContent)).toEqual([
+      "Overview",
+      "Services",
+      "Activity",
+      "Tools",
+    ])
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true")
+    tabs[0].focus()
+    await user.keyboard("{ArrowRight}")
+    expect(tabs[1]).toHaveFocus()
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true")
+    await user.keyboard("{End}")
+    expect(tabs[3]).toHaveAttribute("aria-selected", "true")
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(document.querySelector("[data-desktop-system-center]")).toBeNull()
+  })
+
   it("keeps one permanent sidebar trigger and a clickable collapsed logo", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()

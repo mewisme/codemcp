@@ -5,6 +5,10 @@ import type { RuntimeTargetView } from "@/native/runtime"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 import type { RuntimeStatusSnapshot } from "@/runtime/status-store"
 
+import {
+  componentState,
+  componentStateLabel,
+} from "../operator/runtime-components-model"
 import type { TunnelReconnectModel } from "./use-tunnel-reconnect"
 
 export interface SystemStatusItem {
@@ -97,23 +101,23 @@ export function systemStatusItems({
     for (const entry of Object.values(canonical.targets)) {
       if (entry.kind !== "service" && entry.kind !== "integration") continue
       serviceCount++
+      const state = componentState(entry)
       const busy =
         entry.phase === "starting" ||
         entry.phase === "stopping" ||
         (entry.id === "service:tunnel" && tunnel.busy)
-      const disabled = entry.enabled === false || entry.health === "disabled"
-      const healthy =
-        entry.ready &&
-        entry.phase === "ready" &&
-        entry.health === "healthy" &&
-        !entry.stale
-      const degraded = entry.health === "degraded"
-      const stale = entry.stale
+      const ownerBusy =
+        busy &&
+        state !== "disabled" &&
+        state !== "stale" &&
+        state !== "unsupported" &&
+        state !== "failed"
       const failed =
-        !stale &&
-        (entry.health === "unhealthy" ||
-          entry.phase === "failed" ||
-          (entry.id === "service:tunnel" && tunnel.stage === "failed"))
+        state === "failed" ||
+        (state !== "stale" &&
+          state !== "disabled" &&
+          entry.id === "service:tunnel" &&
+          tunnel.stage === "failed")
       items.push({
         id: entry.id === "service:tunnel" ? "tunnel" : `go:${entry.id}`,
         source: "go",
@@ -123,36 +127,34 @@ export function systemStatusItems({
             : entry.id
                 .replace(/^(service|integration):/, "")
                 .replaceAll("-", " "),
-        detail: `${entry.owner} · ${entry.phase}${entry.reason_code ? ` · ${entry.reason_code}` : ""}${stale ? " · stale" : ""}`,
-        label: disabled
-          ? "Disabled"
-          : stale
-            ? "Stale"
-            : busy
-              ? entry.id === "service:tunnel"
-                ? "Reconnecting"
-                : "Working"
-              : failed
-                ? "Failed"
-                : healthy
-                  ? "Ready"
-                  : degraded
-                    ? "Degraded"
-                    : "Unknown",
-        tone: disabled
-          ? "neutral"
-          : stale
-            ? "neutral"
-            : busy
-              ? "active"
-              : healthy
-                ? "success"
-                : failed
-                  ? "error"
-                  : degraded
-                    ? "warn"
-                    : "neutral",
-        priority: stale ? 0 : busy ? 4 : failed ? 3 : degraded ? 2 : 0,
+        detail: `${entry.owner} · ${entry.phase}${entry.reason_code ? ` · ${entry.reason_code}` : ""}${entry.stale ? " · stale" : ""}`,
+        label: ownerBusy
+          ? entry.id === "service:tunnel"
+            ? "Reconnecting"
+            : "Working"
+          : failed
+            ? "Failed"
+            : state === "running"
+              ? "Not ready"
+              : componentStateLabel(state).replace(/^./, (c) =>
+                  c.toUpperCase()
+                ),
+        tone: ownerBusy
+          ? "active"
+          : failed || state === "unavailable"
+            ? "error"
+            : state === "ready"
+              ? "success"
+              : state === "degraded" || state === "running"
+                ? "warn"
+                : "neutral",
+        priority: ownerBusy
+          ? 4
+          : failed || state === "unavailable"
+            ? 3
+            : state === "degraded"
+              ? 2
+              : 0,
         group: "services",
       })
     }
@@ -260,8 +262,10 @@ export function systemStatusSummary(items: SystemStatusItem[]) {
   const issues = items.filter(
     (item) => item.priority === 2 || item.priority === 3
   ).length
-  const unknown = items.some(
-    (item) => item.source === "go" && item.label === "Unknown"
+  const unknown = items.some((item) =>
+    ["Unknown", "Stale", "Unsupported", "Not ready", "Unconfigured"].includes(
+      item.label
+    )
   )
   const highest = items.reduce(
     (value, item) => Math.max(value, item.priority),

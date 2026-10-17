@@ -8,6 +8,7 @@ import {
   componentState,
   componentTitle,
   runtimeComponents,
+  verifiedReadyCount,
 } from "./runtime-components-model"
 
 const target = (
@@ -124,12 +125,12 @@ describe("runtime components canonical action/health projection", () => {
 
   it("never makes unknown, stale, disabled or unobserved health ready", () => {
     expect(componentState(target("service:a"))).toBe("ready")
-    expect(componentState(target("service:a", { stale: true }))).toBe("unknown")
+    expect(componentState(target("service:a", { stale: true }))).toBe("stale")
     expect(componentState(target("service:a", { health: "degraded" }))).toBe(
-      "issue"
+      "degraded"
     )
     expect(componentState(target("service:a", { health: "unhealthy" }))).toBe(
-      "issue"
+      "failed"
     )
     expect(componentState(target("service:a", { health: "unknown" }))).toBe(
       "unknown"
@@ -137,5 +138,69 @@ describe("runtime components canonical action/health projection", () => {
     expect(componentState(target("service:a", { enabled: false }))).toBe(
       "disabled"
     )
+    expect(
+      componentState(
+        target("service:a", {
+          phase: "unsupported",
+          health: "unsupported",
+          ready: false,
+        })
+      )
+    ).toBe("unsupported")
+    expect(
+      componentState(
+        target("service:a", {
+          phase: "running",
+          health: "unknown",
+          ready: false,
+        })
+      )
+    ).toBe("running")
+    expect(
+      componentState(
+        target("service:a", { health: "unavailable", ready: false })
+      )
+    ).toBe("unavailable")
+  })
+  it("keeps unknown and unsupported separate from failures and verified ready count", () => {
+    const all = snapshot([
+      target("service:ready"),
+      target("service:running", {
+        phase: "running",
+        health: "unknown",
+        ready: false,
+      }),
+      target("service:unsupported", {
+        phase: "unsupported",
+        health: "unsupported",
+        ready: false,
+      }),
+      target("service:stale", { stale: true }),
+      target("service:unknown", {
+        phase: "unknown",
+        health: "unknown",
+        ready: false,
+      }),
+      target("service:failed", {
+        phase: "failed",
+        health: "unhealthy",
+        ready: false,
+        reason_code: "worker_start_failed",
+      }),
+    ])
+    expect(runtimeComponents(all)).toHaveLength(6)
+    expect(verifiedReadyCount(all)).toBe(1)
+    expect(runtimeComponents(all, "", "issues").map((item) => item.id)).toEqual(
+      ["service:failed"]
+    )
+    expect(
+      runtimeComponents(all, "", "unsupported").map((item) => item.id)
+    ).toEqual(["service:unsupported"])
+    expect(runtimeComponents(all, "", "stale").map((item) => item.id)).toEqual([
+      "service:stale",
+    ])
+    expect(
+      runtimeComponents(all, "", "running").map((item) => item.id)
+    ).toEqual(["service:running"])
   })
 })

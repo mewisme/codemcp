@@ -179,7 +179,7 @@ export function DesktopShellRoutes({
           }
         />
         <Route
-          path="/agents"
+          path="/agents/*"
           element={
             <DesktopAgentsPage
               key={operatorKey}
@@ -230,14 +230,15 @@ export function DesktopShellRoutes({
           }
         />
         <Route
-          path="/runtime"
+          path="/runtime/*"
           element={
             <DesktopRuntimeOperatorPage
               setupClient={setupClient}
               session={session}
               connection={operatorConnection}
               initialSection={
-                new URLSearchParams(location.search).get("section") ?? undefined
+                new URLSearchParams(location.search).get("section") ??
+                location.pathname.match(/^\/runtime\/([^/]+)/)?.[1]
               }
               onSelectRuntimeTarget={onSelectRuntimeTarget}
               target={runtime.activeTarget}
@@ -261,7 +262,16 @@ export function DesktopShellRoutes({
           }
         />
         <Route
-          path="/prompts"
+          path="/diagnostics/*"
+          element={
+            <Navigate
+              replace
+              to={{ pathname: "/advanced", search: location.search }}
+            />
+          }
+        />
+        <Route
+          path="/prompts/*"
           element={
             <DesktopPromptManager
               key={operatorKey}
@@ -330,7 +340,7 @@ export function DesktopShellRoutes({
             />
           }
         />
-        <Route path="/settings" element={settingsPage} />
+        <Route path="/settings/*" element={settingsPage} />
         <Route path="*" element={<Navigate replace to="/home" />} />
       </Routes>
     </Suspense>

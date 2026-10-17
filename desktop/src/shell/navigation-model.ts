@@ -75,8 +75,18 @@ export const pageDescriptions: Record<DesktopRoutePath, string> = {
 }
 
 export function activeDesktopNavigationPath(pathname: string) {
-  if (pathname.startsWith("/workspaces/")) return "/workspaces"
-  if (pathname.startsWith("/activity/events/")) return "/activity"
+  if (pathname === "/diagnostics" || pathname.startsWith("/diagnostics/"))
+    return "/advanced"
+  for (const base of [
+    "/workspaces",
+    "/agents",
+    "/activity",
+    "/prompts",
+    "/runtime",
+    "/settings",
+  ]) {
+    if (pathname.startsWith(base + "/")) return base
+  }
   return pathname
 }
 

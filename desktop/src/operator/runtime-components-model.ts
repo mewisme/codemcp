@@ -1,27 +1,62 @@
 import type { RuntimeStatusSnapshot } from "@/runtime/status-store"
 import type { StatusSyncTarget } from "@/runtime/status-sync"
 
-export type ComponentFilter = "all" | "issues" | "ready" | "disabled"
-export type ComponentState = "ready" | "issue" | "disabled" | "unknown"
+export type ComponentState =
+  | "ready"
+  | "running"
+  | "failed"
+  | "degraded"
+  | "stale"
+  | "disabled"
+  | "unsupported"
+  | "unavailable"
+  | "unknown"
+export type ComponentFilter =
+  | "all"
+  | "issues"
+  | "ready"
+  | "running"
+  | "failed"
+  | "degraded"
+  | "stale"
+  | "disabled"
+  | "unsupported"
+  | "unavailable"
+  | "unknown"
 
 export function componentState(target: StatusSyncTarget): ComponentState {
   if (target.enabled === false || target.health === "disabled")
     return "disabled"
-  if (
-    target.stale ||
-    target.health === "unknown" ||
-    target.health === "unavailable"
-  )
-    return "unknown"
-  if (
-    target.phase === "failed" ||
-    target.health === "unhealthy" ||
-    target.health === "degraded"
-  )
-    return "issue"
+  if (target.stale) return "stale"
+  if (target.phase === "unsupported" || target.health === "unsupported")
+    return "unsupported"
+  if (target.phase === "failed" || target.health === "unhealthy")
+    return "failed"
+  if (target.health === "unavailable") return "unavailable"
+  if (target.health === "degraded") return "degraded"
   if (target.ready && target.phase === "ready" && target.health === "healthy")
     return "ready"
+  if (
+    target.phase === "running" ||
+    target.phase === "starting" ||
+    target.phase === "stopping"
+  )
+    return "running"
   return "unknown"
+}
+
+export function componentStateLabel(state: ComponentState) {
+  return state === "running" ? "Not ready" : state
+}
+
+export function componentIssue(state: ComponentState) {
+  return state === "failed" || state === "degraded" || state === "unavailable"
+}
+
+export function verifiedReadyCount(snapshot: RuntimeStatusSnapshot) {
+  return runtimeComponents(snapshot).filter(
+    (target) => componentState(target) === "ready"
+  ).length
 }
 
 export function runtimeComponents(
@@ -49,7 +84,9 @@ export function runtimeComponents(
     .filter(
       (target) =>
         filter === "all" ||
-        componentState(target) === (filter === "issues" ? "issue" : filter)
+        (filter === "issues"
+          ? componentIssue(componentState(target))
+          : componentState(target) === filter)
     )
     .sort((a, b) => a.id.localeCompare(b.id))
 }

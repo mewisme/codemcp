@@ -177,10 +177,14 @@ function DesktopControlCenterShell({
 
   useEffect(() => {
     if (
-      isDesktopRoute(location.pathname) &&
-      location.pathname !== layout.route
+      isDesktopRoute(activeDesktopNavigationPath(location.pathname)) &&
+      activeDesktopNavigationPath(location.pathname) !== layout.route
     ) {
-      updateLayout({ route: location.pathname })
+      updateLayout({
+        route: activeDesktopNavigationPath(
+          location.pathname
+        ) as DesktopRoutePath,
+      })
     }
   }, [layout.route, location.pathname, updateLayout])
 

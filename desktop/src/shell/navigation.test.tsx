@@ -20,7 +20,16 @@ describe("Desktop shell navigation", () => {
 
   it("highlights nested workspace and activity routes without changing the URL", () => {
     expect(activeDesktopNavigationPath("/workspaces/alpha")).toBe("/workspaces")
+    expect(activeDesktopNavigationPath("/agents/running")).toBe("/agents")
     expect(activeDesktopNavigationPath("/activity/events/9")).toBe("/activity")
+    expect(activeDesktopNavigationPath("/prompts/global")).toBe("/prompts")
+    expect(activeDesktopNavigationPath("/runtime/diagnostics")).toBe("/runtime")
+    expect(activeDesktopNavigationPath("/diagnostics/advanced")).toBe(
+      "/advanced"
+    )
+    expect(activeDesktopNavigationPath("/settings/appearance")).toBe(
+      "/settings"
+    )
     expect(activeDesktopNavigationPath("/openai")).toBe("/openai")
     expect(activeDesktopNavigationPath("/settings")).toBe("/settings")
     expect(activeDesktopNavigationPath("/upstream")).toBe("/upstream")

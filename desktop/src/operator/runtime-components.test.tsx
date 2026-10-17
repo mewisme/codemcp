@@ -82,6 +82,39 @@ function mount(snapshot: RuntimeStatusSnapshot = initial) {
 describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
   beforeEach(() => vi.mocked(invokeDesktopRuntimeOperation).mockReset())
 
+  it("presents independent component list and inspector scrolling with a keyboard-accessible back", async () => {
+    const user = userEvent.setup()
+    mount()
+    expect(
+      screen.getByText(/1 components · 1 verified ready/)
+    ).toBeInTheDocument()
+    expect(
+      document.querySelector("[data-component-list-scroll]")
+    ).toBeInTheDocument()
+    expect(
+      document.querySelector("[data-component-inspector-scroll]")
+    ).not.toBeInTheDocument()
+
+    const row = screen.getByRole("button", { name: "Inspect telegram" })
+    await user.click(row)
+    expect(row).toHaveAttribute("aria-expanded", "true")
+    expect(row).toHaveAttribute("aria-controls", "runtime-component-inspector")
+    const inspector = document.querySelector(
+      "[data-component-inspector-scroll]"
+    )
+    expect(inspector).toBeInTheDocument()
+    expect(inspector).toHaveClass("max-h-[min(42rem,65vh)]")
+    expect(document.querySelector("[data-component-panes]")).toBeInTheDocument()
+    await user.click(
+      screen.getByRole("button", { name: "Back to component list" })
+    )
+    expect(row).toHaveFocus()
+    expect(row).toHaveAttribute("aria-expanded", "false")
+    expect(
+      document.querySelector("[data-component-inspector-scroll]")
+    ).not.toBeInTheDocument()
+  })
+
   it("renders inspect-only detail when the Go owner has not granted action permission", async () => {
     const user = userEvent.setup()
     mount()
@@ -210,9 +243,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       targets: {},
       error: "connection lost",
     })
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Component status unknown"
-    )
+    expect(screen.getByText(/Component status unknown/)).toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: "Restart" })
     ).not.toBeInTheDocument()
