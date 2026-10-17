@@ -77,6 +77,7 @@ type App struct {
 	running                      bool
 	approvalNotificationsReady   atomic.Bool
 	completionNotificationsReady atomic.Bool
+	backgroundNotificationsReady atomic.Bool
 	bootstrap                    sync.Once
 	bootstrapErr                 error
 }

@@ -52,7 +52,8 @@ func (a *App) Start(ctx context.Context) error {
 		}
 	}
 	a.approvalNotificationsReady.Store(false)
-	a.completionNotificationsReady.Store(a.CompletionNotifications != nil && a.BackgroundNotifications == nil)
+	a.completionNotificationsReady.Store(a.CompletionNotifications != nil)
+	a.backgroundNotificationsReady.Store(false)
 	tasks := make([]runtimeStartupTask, 0, 5)
 	if a.ApprovalExplain != nil {
 		tasks = append(tasks, runtimeStartupTask{fatal: true, run: func() error {
@@ -86,7 +87,7 @@ func (a *App) Start(ctx context.Context) error {
 	if a.BackgroundNotifications != nil {
 		tasks = append(tasks, runtimeStartupTask{run: func() error {
 			err := a.BackgroundNotifications.Start(ctx)
-			a.completionNotificationsReady.Store(err == nil && a.CompletionNotifications != nil)
+			a.backgroundNotificationsReady.Store(err == nil)
 			return err
 		}, onError: func(err error) {
 			if a.Logger != nil {
@@ -231,6 +232,7 @@ func (a *App) rollbackRuntimeStart(ctx context.Context, cause error) error {
 	}
 	a.approvalNotificationsReady.Store(false)
 	a.completionNotificationsReady.Store(false)
+	a.backgroundNotificationsReady.Store(false)
 	a.transitionLifecycle(lifecycleFailed, nil)
 	if a.Tools != nil && a.Tools.Workspaces != nil {
 		cause = errors.Join(cause, a.Tools.Workspaces.Deactivate())
@@ -357,6 +359,7 @@ func (a *App) Stop() error {
 	a.transitionLifecycle(lifecycleStopped, nil)
 	a.approvalNotificationsReady.Store(false)
 	a.completionNotificationsReady.Store(false)
+	a.backgroundNotificationsReady.Store(false)
 	a.recordRuntimeUsage(context.Background(), producttelemetry.EventRuntimeStopped, started, stopErr)
 	if a.ProductTelemetry != nil {
 		flushCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)

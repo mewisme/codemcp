@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.mewis.me/codemcp/internal/explain"
@@ -40,6 +41,7 @@ type BackgroundJobBridge struct {
 	sub         *shellruntime.BackgroundWorkTerminalSubscription
 	stopping    chan struct{}
 	wg          sync.WaitGroup
+	workerAlive atomic.Bool
 }
 
 func NewBackgroundJobBridge(processes *shellruntime.ProcessManager, coordinator *Coordinator, options BackgroundJobBridgeOptions) *BackgroundJobBridge {
@@ -48,6 +50,15 @@ func NewBackgroundJobBridge(processes *shellruntime.ProcessManager, coordinator 
 		policy = func() BackgroundJobPolicy { return BackgroundJobPolicy{} }
 	}
 	return &BackgroundJobBridge{processes: processes, coordinator: coordinator, policy: policy, explainer: options.Explainer}
+}
+
+func (b *BackgroundJobBridge) Snapshot() (running, dependenciesReady, draining bool) {
+	if b == nil {
+		return false, false, false
+	}
+	b.lifecycleMu.Lock()
+	defer b.lifecycleMu.Unlock()
+	return b.cancel != nil && b.sub != nil && b.workerAlive.Load(), b.processes != nil && b.coordinator != nil, b.stopping != nil
 }
 
 func (b *BackgroundJobBridge) Start(parent context.Context) error {
@@ -75,6 +86,7 @@ func (b *BackgroundJobBridge) Start(parent context.Context) error {
 	sub := b.processes.SubscribeTerminal()
 	b.cancel, b.sub = cancel, sub
 	b.wg.Add(1)
+	b.workerAlive.Store(true)
 	go b.run(ctx, sub)
 	return nil
 }
@@ -140,6 +152,7 @@ func (b *BackgroundJobBridge) StopContext(ctx context.Context) error {
 
 func (b *BackgroundJobBridge) run(ctx context.Context, sub *shellruntime.BackgroundWorkTerminalSubscription) {
 	defer b.wg.Done()
+	defer b.workerAlive.Store(false)
 	if sub == nil {
 		return
 	}

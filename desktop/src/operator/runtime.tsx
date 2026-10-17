@@ -10,7 +10,7 @@ import {
   Square,
   Wrench,
 } from "lucide-react"
-import { lazy, Suspense } from "react"
+import { lazy, Suspense, useState } from "react"
 
 import { JsonViewer } from "@/components/display/json-viewer"
 import { Button } from "@/components/ui/button"
@@ -38,6 +38,7 @@ import { DesktopDevRestartLifecycle } from "./dev-restart-lifecycle"
 import { useRuntimeActions } from "./runtime-actions"
 import { RuntimeComponentsExplorer } from "./runtime-components"
 import { componentState, runtimeComponents } from "./runtime-components-model"
+import { RuntimeObservabilityPanel } from "./runtime-observability"
 import { RuntimeReadiness } from "./runtime-readiness"
 import { RuntimeSecurityPanel } from "./runtime-security"
 
@@ -67,6 +68,7 @@ export function DesktopRuntimeOperatorPage({
   onRefresh: () => Promise<unknown> | void
 }) {
   const { enabled: developerModeEnabled } = useDesktopDeveloperMode()
+  const [activeSection, setActiveSection] = useState("components")
   const canonical = useRuntimeStatusSnapshot()
   const canonicalReady =
     canonical.phase === "ready" &&
@@ -99,7 +101,8 @@ export function DesktopRuntimeOperatorPage({
 
   return (
     <Tabs
-      defaultValue="components"
+      value={activeSection}
+      onValueChange={setActiveSection}
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-0"
     >
       <TabsList
@@ -109,6 +112,9 @@ export function DesktopRuntimeOperatorPage({
       >
         <TabsTrigger value="components">Components</TabsTrigger>
         <TabsTrigger value="configuration">Configuration</TabsTrigger>
+        <TabsTrigger value="observability">
+          Telemetry & notifications
+        </TabsTrigger>
         <TabsTrigger value="security">Security & maintenance</TabsTrigger>
         {developerModeEnabled && (
           <TabsTrigger value="developer">Developer</TabsTrigger>
@@ -373,6 +379,22 @@ export function DesktopRuntimeOperatorPage({
               runId: session?.runId,
               connected: phase === "connected",
             }}
+          />
+        </ScrollArea>
+      </TabsContent>
+      <TabsContent value="observability" className="m-0 min-h-0 flex-1">
+        <ScrollArea className="h-full">
+          <RuntimeObservabilityPanel
+            key={`${target?.target_id}:${generation}:${runId}`}
+            binding={{
+              targetId: session?.targetId ?? "",
+              generation: session?.generation,
+              runId: session?.runId,
+              connected: phase === "connected",
+            }}
+            snapshot={canonical}
+            onOpenConfiguration={() => setActiveSection("configuration")}
+            onOpenComponents={() => setActiveSection("components")}
           />
         </ScrollArea>
       </TabsContent>

@@ -67,9 +67,9 @@ func (a *App) componentStatusCandidates(runID string) ([]statussync.BoundTarget,
 		value := a.Tunnel.Snapshot()
 		observations["service:tunnel"] = ownerObservation{
 			known: true, running: value.Status.Running, ready: value.Status.Ready && !value.Status.Restarting,
-			degraded: value.Status.Running && (value.Status.PollFailures > 0 || value.Status.Restarting),
+			degraded:   value.Status.Running && (value.Status.PollFailures > 0 || value.Status.Restarting),
 			generation: value.Generation,
-			details:  map[string]int64{"poll_failures": cappedUint(value.Status.PollFailures)},
+			details:    map[string]int64{"poll_failures": cappedUint(value.Status.PollFailures)},
 		}
 	}
 	if a.Telegram != nil {
@@ -82,15 +82,28 @@ func (a *App) componentStatusCandidates(runID string) ([]statussync.BoundTarget,
 		}
 		observations["service:telegram-topics"] = ownerObservation{
 			known: true, running: value.Running && value.TopicsSupported,
-			ready:    value.TopicsEffective && value.TopicStoreHealthy && !value.TopicReconcilePending,
-			degraded: value.TopicsEffective && (value.TopicReconcilePending || !value.TopicStoreHealthy),
+			ready:    value.Running && value.PollingHealthy && value.TopicsSupported && value.TopicsEffective && value.TopicStoreHealthy && !value.TopicReconcilePending,
+			degraded: value.Running && value.TopicsSupported && (!value.TopicStoreHealthy || value.TopicReconcilePending),
+		}
+		if !value.TopicsSupported && value.Running && value.TopicsConfigured {
+			observations["service:telegram-topics"] = ownerObservation{known: true, reason: "unsupported"}
+		} else if value.TopicsConfigured && !value.TokenConfigured {
+			observations["service:telegram-topics"] = ownerObservation{known: true, reason: "dependency_unavailable"}
+		} else if value.TopicsConfigured && !value.AuthorizationConfigured {
+			observations["service:telegram-topics"] = ownerObservation{known: true, reason: "dependency_unavailable"}
 		}
 		observations["service:telegram-logs-mini-app"] = ownerObservation{
 			known: true, running: value.LogsMiniApp.TunnelRunning,
-			ready:      value.LogsMiniApp.ListenerReady && value.LogsMiniApp.PublicIngressReady,
+			ready:      value.LogsMiniApp.DependencyAvailable && value.LogsMiniApp.ListenerReady && value.LogsMiniApp.PublicIngressReady && value.LogsMiniApp.TunnelRunning,
 			degraded:   value.LogsMiniApp.TunnelRunning && !value.LogsMiniApp.PublicIngressReady,
 			generation: value.LogsMiniApp.Generation,
 		}
+		if !value.LogsMiniApp.DependencyAvailable && value.LogsMiniApp.Enabled {
+			observations["service:telegram-logs-mini-app"] = ownerObservation{known: true, reason: "dependency_unavailable"}
+		}
+	}
+	if a.TelegramPairing != nil {
+		observations["service:telegram-pairing"] = ownerObservation{known: true}
 	}
 	if a.Upstream != nil {
 		// ListStatuses(false) calls CheckHealth/Tools and can CONNECT. This
@@ -167,15 +180,34 @@ func (a *App) componentStatusCandidates(runID string) ([]statussync.BoundTarget,
 			observations["integration:chatgpt-web"] = ownerObservation{
 				known: true, running: profile.Available,
 				details: map[string]int64{
-					"active_count": int64(max(0, profile.ActiveAgents)),
-					"capacity": int64(max(0, profile.Capacity)),
+					"active_count":  int64(max(0, profile.ActiveAgents)),
+					"capacity":      int64(max(0, profile.Capacity)),
 					"profile_ready": boolCounter(profile.Ready),
 				},
 			}
 		}
 	}
-	observations["service:approval-notifications"] = ownerObservation{known: a.ApprovalNotifications != nil, running: a.approvalNotificationsReady.Load(), ready: a.approvalNotificationsReady.Load()}
-	observations["service:completion-notifications"] = ownerObservation{known: a.CompletionNotifications != nil, running: a.completionNotificationsReady.Load(), ready: a.completionNotificationsReady.Load()}
+	if a.ApprovalNotifications != nil {
+		active, dependencies, draining := a.ApprovalNotifications.Snapshot()
+		observations["service:approval-notifications"] = notificationBridgeObservation(active, dependencies, draining, a.approvalNotificationsReady.Load(), running)
+	}
+	if a.BackgroundNotifications != nil {
+		active, dependencies, draining := a.BackgroundNotifications.Snapshot()
+		observations["service:background-notifications"] = notificationBridgeObservation(active, dependencies, draining, a.backgroundNotificationsReady.Load(), running)
+	}
+	if a.CompletionNotifications != nil {
+		ready := running && a.completionNotificationsReady.Load() && a.Tools != nil && a.Tools.CompletionHooks != nil && a.Tools.CompletionHooks.Registered("notification") && a.Notifications != nil
+		observation := ownerObservation{known: true, running: ready, ready: ready}
+		if a.Tools == nil || a.Tools.CompletionHooks == nil || a.Notifications == nil {
+			observation.reason = "dependency_unavailable"
+		} else if !a.Tools.CompletionHooks.Registered("notification") {
+			observation.reason = "registration_failed"
+		}
+		observations["service:completion-notifications"] = observation
+	}
+	if a.ProductTelemetry != nil {
+		observations["service:telemetry"] = ownerObservation{known: true, running: running}
+	}
 	results := make([]statussync.BoundTarget, 0, len(descriptors))
 	for _, descriptor := range descriptors {
 		status, err := componentStatus(descriptor, observations[descriptor.ID], at)
@@ -189,6 +221,19 @@ func (a *App) componentStatusCandidates(runID string) ([]statussync.BoundTarget,
 		results = append(results, statussync.BoundTarget{Target: status, RunID: runID, WorkspaceID: descriptor.WorkspaceID})
 	}
 	return results, nil
+}
+
+func notificationBridgeObservation(active, dependencies, draining, started, runtimeReady bool) ownerObservation {
+	value := ownerObservation{known: true, running: active && !draining, ready: active && !draining && started && runtimeReady && dependencies}
+	switch {
+	case !dependencies:
+		value.reason = "dependency_unavailable"
+	case draining:
+		value.reason = "not_ready"
+	case !active && runtimeReady:
+		value.reason = "worker_start_failed"
+	}
+	return value
 }
 
 func cappedUint(value uint64) int64 {

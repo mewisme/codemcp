@@ -61,8 +61,13 @@ func componentStatus(desc ComponentDescriptor, observed ownerObservation, at tim
 		// Config state wins over an asynchronous owner observation.
 		target.Ready, target.Phase, target.Health, target.ReasonCode = false, statussync.PhaseStopped, statussync.HealthDisabled, "disabled"
 	}
-	if observed.reason == "dependency_unavailable" && !target.Ready && desc.State != ComponentDisabled && desc.State != ComponentUnsupported {
+	if (observed.reason == "dependency_unavailable" || observed.reason == "start_failed" || observed.reason == "registration_failed" || observed.reason == "worker_start_failed" || observed.reason == "unsupported") && !target.Ready && desc.State != ComponentDisabled && desc.State != ComponentUnsupported {
 		target.ReasonCode = observed.reason
+		if observed.reason == "unsupported" {
+			target.Phase, target.Health = statussync.PhaseUnsupported, statussync.HealthUnsupported
+		} else if observed.reason == "registration_failed" || observed.reason == "worker_start_failed" || observed.reason == "start_failed" {
+			target.Phase, target.Health = statussync.PhaseFailed, statussync.HealthUnhealthy
+		}
 	}
 	if !target.Ready && observed.phase != "" && desc.State != ComponentDisabled && desc.State != ComponentUnsupported && desc.State != ComponentUnavailable {
 		target.Phase = observed.phase

@@ -199,6 +199,20 @@ func (b *CompletionHookBus) Health() HookHealth {
 	return health
 }
 
+func (b *CompletionHookBus) Registered(name string) bool {
+	if b == nil {
+		return false
+	}
+	b.lifecycleMu.RLock()
+	defer b.lifecycleMu.RUnlock()
+	if b.stopped {
+		return false
+	}
+	b.hooksMu.RLock()
+	defer b.hooksMu.RUnlock()
+	return b.hooks[name] != nil
+}
+
 func (b *CompletionHookBus) Stop() {
 	if b == nil {
 		return

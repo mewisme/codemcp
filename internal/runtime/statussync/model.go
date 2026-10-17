@@ -158,6 +158,7 @@ var allowedReasonCodes = map[string]bool{
 	"": true, "unknown": true, "disabled": true, "unconfigured": true,
 	"unsupported": true, "unavailable": true, "not_ready": true,
 	"timeout": true, "start_failed": true, "stop_failed": true,
+	"registration_failed": true, "worker_start_failed": true,
 	"restart_failed": true, "dependency_unavailable": true,
 	"stale": true, "cancelled": true, "reconciling": true,
 }

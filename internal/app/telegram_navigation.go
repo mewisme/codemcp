@@ -26,6 +26,15 @@ func (a *App) telegramStatusOverview(ctx context.Context) (application.StatusOve
 	typeSafeService := application.NewTypeSafeService()
 	typeSafeService.LoadConfig = func() (config.Config, error) { return cfg, nil }
 	typeSafeStatus, _ := typeSafeService.Status(ctx)
+	completionHookReady := a.completionNotificationsReady.Load() &&
+		a.CompletionNotifications != nil && a.Notifications != nil &&
+		a.Tools != nil && a.Tools.CompletionHooks != nil &&
+		a.Tools.CompletionHooks.Registered("notification")
+	approvalNotificationsReady := false
+	if a.ApprovalNotifications != nil && a.approvalNotificationsReady.Load() {
+		active, dependencies, draining := a.ApprovalNotifications.Snapshot()
+		approvalNotificationsReady = active && dependencies && !draining
+	}
 	overview := application.StatusOverview{
 		RuntimeRunning:               a.runtimeRunning(),
 		MCPHTTPEnabled:               cfg.HTTP.MCP.Enabled,
@@ -58,8 +67,8 @@ func (a *App) telegramStatusOverview(ctx context.Context) (application.StatusOve
 		TypeSafeAvailable:            semanticHealth.Available && semanticHealth.Provider == typeSafeSemanticProvider,
 		SemanticApprovalEnabled:      cfg.Approval.Semantic.Enabled,
 		SemanticApprovalEffective:    cfg.Approval.Semantic.Enabled && semanticHealth.Available,
-		ApprovalNotificationsReady:   a.approvalNotificationsReady.Load(),
-		CompletionNotificationsReady: a.completionNotificationsReady.Load(),
+		ApprovalNotificationsReady:   approvalNotificationsReady,
+		CompletionNotificationsReady: completionHookReady,
 	}
 	a.applyTelegramCompactStatus(ctx, &overview)
 	return overview, nil

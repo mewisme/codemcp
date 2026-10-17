@@ -157,7 +157,7 @@ func (a *App) RestartService(ctx context.Context, name string) error {
 		if err := a.BackgroundNotifications.ValidateRestart(runtimeCtx); err != nil {
 			return err
 		}
-		a.completionNotificationsReady.Store(false)
+		a.backgroundNotificationsReady.Store(false)
 		stopCtx, stopCancel := context.WithTimeout(runtimeCtx, 8*time.Second)
 		stopErr := a.BackgroundNotifications.StopContext(stopCtx)
 		stopCancel()
@@ -165,7 +165,7 @@ func (a *App) RestartService(ctx context.Context, name string) error {
 			return fmt.Errorf("background notification previous worker did not drain: %w", stopErr)
 		}
 		err := a.BackgroundNotifications.Start(runtimeCtx)
-		a.completionNotificationsReady.Store(err == nil && a.CompletionNotifications != nil)
+		a.backgroundNotificationsReady.Store(err == nil)
 		return err
 	default:
 		id, ok := strings.CutPrefix(name, "upstream:")

@@ -31,6 +31,41 @@ const target: RuntimeTargetView = {
 }
 
 describe("Runtime management card", () => {
+  it("keeps telemetry, notifications, and Telegram in the runtime pane without an offline poller", async () => {
+    const user = userEvent.setup()
+    render(
+      <DesktopRuntimeOperatorPage
+        target={target}
+        phase="disconnected"
+        onRefresh={() => {}}
+      />
+    )
+    const sections = screen.getByRole("tablist", {
+      name: "Runtime management sections",
+    })
+    expect(sections).toHaveAttribute("data-variant", "line")
+    await user.click(
+      screen.getByRole("tab", { name: "Telemetry & notifications" })
+    )
+    expect(
+      await screen.findByRole("region", {
+        name: "Runtime telemetry and notification diagnostics",
+      })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Connect the current Go runtime/)
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Enable telemetry" })
+    ).toBeDisabled()
+    await user.click(
+      screen.getByRole("button", { name: "Open Telegram configuration" })
+    )
+    expect(screen.getByRole("tab", { name: "Configuration" })).toHaveAttribute(
+      "data-state",
+      "active"
+    )
+  })
   it("summarizes readiness and reveals configuration details on demand", async () => {
     const user = userEvent.setup()
     render(

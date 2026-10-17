@@ -18,7 +18,7 @@ func (a *App) applyTelegramCompactStatus(ctx context.Context, overview *applicat
 	if a == nil || overview == nil {
 		return
 	}
-	ids := []statussync.TargetID{"runtime", "service:tunnel", "service:telegram", "service:telegram-topics", "service:telegram-logs-mini-app", "service:approval-notifications", "service:completion-notifications"}
+	ids := []statussync.TargetID{"runtime", "service:tunnel", "service:telegram", "service:telegram-topics", "service:telegram-logs-mini-app", "service:approval-notifications", "service:completion-notifications", "service:background-notifications"}
 	targets, err := a.telegramGlobalStatusTargets(ctx, ids)
 	if err != nil {
 		return
@@ -59,7 +59,7 @@ func (a *App) telegramGlobalStatusTargets(ctx context.Context, requested []statu
 		return nil, errors.New("runtime status hub unavailable")
 	}
 	runID := hub.RunID()
-	ids := []statussync.TargetID{"runtime", "service:tunnel", "service:telegram", "service:telegram-topics", "service:telegram-logs-mini-app", "service:approval-notifications", "service:completion-notifications"}
+	ids := []statussync.TargetID{"runtime", "service:tunnel", "service:telegram", "service:telegram-topics", "service:telegram-logs-mini-app", "service:approval-notifications", "service:completion-notifications", "service:background-notifications"}
 	scope, err := statussync.NewScope(statussync.Grant{
 		SubjectKind: statussync.SubjectRuntimeOperator,
 		PrincipalID: "telegram_status_presentation",

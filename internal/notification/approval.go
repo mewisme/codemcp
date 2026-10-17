@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.mewis.me/codemcp/internal/approval"
@@ -49,6 +50,7 @@ type ApprovalBridge struct {
 	sub         *approval.EventSubscription
 	stopping    chan struct{}
 	wg          sync.WaitGroup
+	workerAlive atomic.Bool
 }
 
 func NewApprovalBridge(events *approval.EventStream, coordinator *Coordinator, options ApprovalBridgeOptions) *ApprovalBridge {
@@ -57,6 +59,15 @@ func NewApprovalBridge(events *approval.EventStream, coordinator *Coordinator, o
 		policy = func() ApprovalPolicy { return ApprovalPolicy{} }
 	}
 	return &ApprovalBridge{events: events, coordinator: coordinator, policy: policy}
+}
+
+func (b *ApprovalBridge) Snapshot() (running, dependenciesReady, draining bool) {
+	if b == nil {
+		return false, false, false
+	}
+	b.lifecycleMu.Lock()
+	defer b.lifecycleMu.Unlock()
+	return b.cancel != nil && b.sub != nil && b.workerAlive.Load(), b.events != nil && b.coordinator != nil, b.stopping != nil
 }
 
 func (b *ApprovalBridge) Start(parent context.Context) error {
@@ -87,6 +98,7 @@ func (b *ApprovalBridge) Start(parent context.Context) error {
 	sub := b.events.Subscribe()
 	b.cancel, b.sub = cancel, sub
 	b.wg.Add(1)
+	b.workerAlive.Store(true)
 	go b.run(ctx, sub)
 	return nil
 }
@@ -154,6 +166,7 @@ func (b *ApprovalBridge) StopContext(ctx context.Context) error {
 
 func (b *ApprovalBridge) run(ctx context.Context, sub *approval.EventSubscription) {
 	defer b.wg.Done()
+	defer b.workerAlive.Store(false)
 	if sub == nil {
 		return
 	}

@@ -44,6 +44,19 @@ func healthyTarget() Target {
 	}
 }
 
+func TestNotificationLifecycleReasonCodesAreSafeAndExplicit(t *testing.T) {
+	for _, reason := range []string{"registration_failed", "worker_start_failed", "dependency_unavailable", "not_ready", "unsupported"} {
+		target := healthyTarget()
+		target.Ready = false
+		target.Phase = PhaseFailed
+		target.Health = HealthUnhealthy
+		target.ReasonCode = reason
+		if err := target.Validate(); err != nil {
+			t.Fatalf("reason %q was not a valid sanitized status code: %v", reason, err)
+		}
+	}
+}
+
 func TestTargetStatusMustBeSafeAndConsistent(t *testing.T) {
 	base := healthyTarget()
 	if err := base.Validate(); err != nil {

@@ -129,7 +129,7 @@ func (a *App) ComponentDescriptors() ([]ComponentDescriptor, error) {
 			if hasConfig {
 				entry.Enabled = boolRef(cfg.Telegram.Enabled)
 			}
-			entry.Impact = []statussync.TargetID{serviceID("telegram-topics"), serviceID("telegram-logs-mini-app")}
+			entry.Impact = []statussync.TargetID{serviceID("telegram-topics"), serviceID("telegram-logs-mini-app"), serviceID("telegram-pairing")}
 		case "approval-explain":
 			if hasConfig {
 				entry.Enabled = boolRef(cfg.Explain.Mode != config.ExplainOff)
@@ -192,7 +192,7 @@ func (a *App) ComponentDescriptors() ([]ComponentDescriptor, error) {
 		{"telegram-pairing", "telegram.PairingStore", nil, ComponentInspectOnly, []statussync.TargetID{serviceID("telegram")}},
 		{"notifications", "notification.Coordinator", nil, ComponentInspectOnly, nil},
 		{"completion-manager", "history.completion.Service", nil, ComponentInspectOnly, nil},
-		{"completion-notifications", "notification.CompletionHook", conditionalBool(hasConfig, cfg.Notifications.Completion.Enabled), ComponentInspectOnly, nil},
+		{"completion-notifications", "notification.CompletionHook", conditionalBool(hasConfig, cfg.Notifications.Completion.Enabled), ComponentInspectOnly, []statussync.TargetID{serviceID("notifications"), serviceID("completion-manager")}},
 		{"agent-manager", "agent.Manager", nil, ComponentInspectOnly, nil},
 		{"approval-manager", "approval.Manager", nil, ComponentInspectOnly, nil},
 		{"execution-hub", "runtime.shell.ExecutionHub", nil, ComponentInspectOnly, nil},
@@ -289,7 +289,7 @@ func (a *App) ComponentDescriptors() ([]ComponentDescriptor, error) {
 			ID: statussync.TargetID("integration:" + integration.id), Kind: statussync.KindIntegration,
 			Owner: integration.owner, State: state, Enabled: conditionalBool(hasConfig && integration.id != integrations.CFTunnelID, integration.enabled),
 			Configured: configured,
-			Actions: actions,
+			Actions:    actions,
 		})
 	}
 	add(ComponentDescriptor{
