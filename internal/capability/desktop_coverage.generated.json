@@ -7382,14 +7382,14 @@
       "state": "gap",
       "mode": "normal",
       "route": "/runtime",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated current Go target/run/generation and one independent service owner; no workspace-scoped restart",
+      "availability": "Go owner currently authorizes restart, but Desktop transport only returns a legacy PID-scoped ACK",
+      "typed_input": "runtime.service.restart {name: string}; confirmed and fenced to current native target/run/generation",
+      "typed_output": "Legacy {ok,name,pid} is an initiation ACK only, not a correlated terminal component operation",
+      "preconditions": "Fresh canonical Go owner permission/revision check, destructive confirmation, and native session binding",
+      "progress": "Unverified until an authenticated Go component-action operation ID and matching terminal status are provided",
+      "source_evidence": "desktop/src/operator/runtime-components.tsx; desktop/src-tauri/src/native/runtime/manager/gateway.rs; internal/runtime/desktoptransport/service_catalog_transport_test.go; internal/app/component_action.go",
+      "reason": "Go has a separate component-action ledger, but Desktop's bound restart dispatcher still uses legacy /services/restart with no operation ID. Newer Ready/healthy owner revision or ACK alone cannot certify terminal success."
     },
     {
       "operation": "runtime.status.sync",

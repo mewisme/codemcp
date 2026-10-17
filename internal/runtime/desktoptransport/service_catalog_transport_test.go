@@ -3,6 +3,7 @@ package desktoptransport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"reflect"
 	"testing"
@@ -13,6 +14,76 @@ import (
 	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
 	"go.mewis.me/codemcp/internal/runtime/controlserver"
 )
+
+func TestDesktopRuntimeServiceRestartOperatorIntentAndAcknowledgementBoundary(t *testing.T) {
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	var requests []string
+	denied := false
+	server, err := controlserver.Start(controlserver.Options{
+		Status: func() runtimecontrol.RuntimeStatus { return runtimecontrol.RuntimeStatus{PID: os.Getpid()} },
+		Reload: func(context.Context) (runtimecontrol.ReloadResult, error) {
+			return runtimecontrol.ReloadResult{PID: os.Getpid()}, nil
+		},
+		Restart: func() {},
+		RestartService: func(_ context.Context, name string) error {
+			requests = append(requests, name)
+			if denied {
+				return errors.New("owner denied restart")
+			}
+			return nil
+		},
+		Shutdown:            func() {},
+		ClearLogs:           func() error { return nil },
+		RestartableServices: func() []string { return []string{"tunnel"} },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	dispatcher := application.NewDispatcher()
+	if err := application.BindSystemOperations(dispatcher, application.SystemOperationServices{}); err != nil {
+		t.Fatal(err)
+	}
+	spec, ok := capability.Lookup(capability.RuntimeServiceRestart)
+	if !ok || spec.Audience != capability.AudienceOperator || spec.Authorization != capability.AuthorizationOperator ||
+		!spec.Confirmation.ControlApproval || spec.Kind != capability.KindRuntime || spec.Effects.ReadOnly {
+		t.Fatalf("restart lacks operator control approval metadata: %+v", spec)
+	}
+	invoke := func(input any, confirmed bool) (any, error) {
+		return dispatchDesktopOperation(t.Context(), dispatcher, string(capability.RuntimeServiceRestart), mustJSON(t, InvokePayload{Input: mustJSON(t, input), Confirmed: confirmed}))
+	}
+	for _, input := range []any{map[string]string{"name": ""}, map[string]string{"name": "tunnel", "workspace_id": "ws_other"}, map[string]string{"name": "tunnel", "run_id": "run_old"}} {
+		if _, err := invoke(input, true); err == nil {
+			t.Fatalf("invalid or spoofed restart target accepted: %#v", input)
+		}
+	}
+	if len(requests) != 0 {
+		t.Fatalf("invalid requests reached Go owner: %v", requests)
+	}
+	value, err := invoke(application.RuntimeServiceRestartInput{Name: " tunnel "}, true)
+	ack, ok := value.(application.RuntimeServiceRestartResult)
+	if err != nil || !ok || !ack.OK || ack.Name != "tunnel" || ack.PID != os.Getpid() || !reflect.DeepEqual(requests, []string{"tunnel"}) {
+		t.Fatalf("authenticated Go restart intent: value=%#v err=%v calls=%v", value, err, requests)
+	}
+	encoded, err := json.Marshal(ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"operation_id", "run_id", "target", "workspace_id", "generation", "step", "terminal", "ready"} {
+		if _, exists := fields[key]; exists {
+			t.Fatalf("restart ACK must not masquerade as verified terminal receipt: %s=%#v", key, fields[key])
+		}
+	}
+	denied = true
+	value, err = invoke(application.RuntimeServiceRestartInput{Name: "tunnel"}, true)
+	if value != nil || err == nil || len(requests) != 2 {
+		t.Fatalf("owner denial propagated incorrectly: value=%#v err=%v requests=%v", value, err, requests)
+	}
+}
 
 func TestDesktopRuntimeServiceListAuthenticatedOwnerTransportAndPID(t *testing.T) {
 	t.Setenv(configformat.EnvConfigDir, t.TempDir())

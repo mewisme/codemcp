@@ -28,6 +28,8 @@ import {
   componentState,
   componentStateLabel,
   componentTitle,
+  restartOperationReceipt,
+  restartTerminalOutcome,
   runtimeComponents,
   verifiedReadyCount,
 } from "./runtime-components-model"
@@ -42,6 +44,8 @@ type PendingAction = {
   componentGeneration: number
 }
 type Lifecycle = PendingAction & {
+  operationId: string | null
+  runGeneration: number | null
   phase: "verifying" | "unverified"
 }
 
@@ -97,19 +101,8 @@ export function RuntimeComponentsExplorer({
   const canRestart = Boolean(
     detail && bound && componentRestartAllowed(snapshot, detail)
   )
-  const verified = Boolean(
-    lifecycle &&
-    snapshot.phase === "ready" &&
-    snapshot.targetId === lifecycle.targetId &&
-    snapshot.switchGeneration === lifecycle.switchGeneration &&
-    snapshot.runId === lifecycle.runId &&
-    snapshot.targets[lifecycle.componentId]?.ready &&
-    snapshot.targets[lifecycle.componentId]?.health === "healthy" &&
-    !snapshot.targets[lifecycle.componentId]?.stale &&
-    snapshot.targets[lifecycle.componentId]?.revision > lifecycle.revision &&
-    snapshot.targets[lifecycle.componentId]?.generation >=
-      lifecycle.componentGeneration
-  )
+  const terminal = lifecycle && restartTerminalOutcome(snapshot, lifecycle)
+  const verified = terminal === "ready"
 
   useEffect(() => {
     currentSession.current = sessionKey
@@ -124,7 +117,7 @@ export function RuntimeComponentsExplorer({
   }, [sessionKey])
 
   useEffect(() => {
-    if (!lifecycle || verified || lifecycle.phase !== "verifying") return
+    if (!lifecycle || terminal || lifecycle.phase !== "verifying") return
     const timer = setTimeout(
       () =>
         setLifecycle((current) =>
@@ -133,10 +126,16 @@ export function RuntimeComponentsExplorer({
       60_000
     )
     return () => clearTimeout(timer)
-  }, [lifecycle, verified])
+  }, [lifecycle, terminal])
 
   const askRestart = () => {
-    if (!detail || !canRestart || busy) return
+    if (
+      !detail ||
+      !canRestart ||
+      busy ||
+      (lifecycle?.phase === "verifying" && !terminal)
+    )
+      return
     setPending({
       targetId: snapshot.targetId,
       componentId: detail.id,
@@ -161,10 +160,12 @@ export function RuntimeComponentsExplorer({
       !validSession() ||
       !current ||
       !componentRestartAllowed(snapshot, current) ||
-      current.revision !== action.revision
+      current.revision !== action.revision ||
+      current.generation !== action.componentGeneration
     )
       return
     setBusy(true)
+    let acknowledged = false
     try {
       const inspection = await client.syncStatus({ target: action.componentId })
       if (!validSession()) return
@@ -178,12 +179,13 @@ export function RuntimeComponentsExplorer({
         inspection.targets.length !== 1 ||
         !fresh ||
         fresh.revision !== action.revision ||
+        fresh.generation !== action.componentGeneration ||
         !componentRestartAllowed(snapshot, fresh)
       )
         throw new Error(
           "Component availability or authorization changed. Review the current status."
         )
-      await invokeDesktopRuntimeOperation(
+      const receipt = await invokeDesktopRuntimeOperation<unknown>(
         "runtime.service.restart",
         { Name: action.componentId.slice("service:".length) },
         true,
@@ -192,16 +194,43 @@ export function RuntimeComponentsExplorer({
         action.runId
       )
       if (!validSession()) return
-      setLifecycle({ ...action, phase: "verifying" })
-      toast.message("Service restart requested", {
-        description:
-          "Waiting for a newer Go-owned service revision and verified readiness.",
+      acknowledged = true
+      const operation = restartOperationReceipt(receipt, {
+        runId: action.runId,
+        runGeneration: action.switchGeneration,
+        targetId: action.componentId,
+        targetGeneration: action.componentGeneration,
       })
-    } catch (error) {
-      if (validSession())
-        toast.error("Service restart was not completed", {
-          description: error instanceof Error ? error.message : String(error),
-        })
+      setLifecycle({
+        ...action,
+        operationId: operation?.id ?? null,
+        runGeneration: operation?.runGeneration ?? null,
+        phase: operation ? "verifying" : "unverified",
+      })
+      toast.message("Service restart request acknowledged", {
+        description: operation
+          ? "Waiting for the exact Go operation terminal result and owner readiness."
+          : "Go returned an ACK without an operation receipt. Terminal outcome is unverified.",
+      })
+    } catch {
+      if (validSession()) {
+        if (acknowledged)
+          setLifecycle({
+            ...action,
+            operationId: null,
+            runGeneration: null,
+            phase: "unverified",
+          })
+        toast.error(
+          acknowledged
+            ? "Restart acknowledged, but terminal outcome could not be verified"
+            : "Service restart request failed",
+          {
+            description:
+              "Review the current Go-owned component status before retrying.",
+          }
+        )
+      }
     } finally {
       if (validSession()) setBusy(false)
     }
@@ -283,7 +312,11 @@ export function RuntimeComponentsExplorer({
           <Button
             size="sm"
             variant="outline"
-            disabled={!canRestart || busy}
+            disabled={
+              !canRestart ||
+              busy ||
+              (lifecycle?.phase === "verifying" && !terminal)
+            }
             onClick={askRestart}
           >
             <RotateCcw data-icon="inline-start" /> Restart
@@ -292,10 +325,12 @@ export function RuntimeComponentsExplorer({
         {lifecycle?.componentId === detail.id && (
           <p role="status" data-component-verification>
             {verified
-              ? "Verified ready on a newer Go status revision"
-              : lifecycle.phase === "unverified"
-                ? "Readiness not verified. Inspect status before retrying."
-                : "Restart acknowledged; waiting for verified terminal readiness."}
+              ? "Verified terminal ready for this Go operation"
+              : terminal
+                ? `Go operation ended: ${terminal}. Verify owner health before retrying.`
+                : lifecycle.phase === "unverified"
+                  ? "Terminal outcome unverified. Inspect Go status before retrying."
+                  : "Restart acknowledged; waiting for the matching Go operation terminal result."}
           </p>
         )}
       </div>

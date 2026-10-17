@@ -7,6 +7,8 @@ import {
   componentRestartAllowed,
   componentState,
   componentTitle,
+  restartOperationReceipt,
+  restartTerminalOutcome,
   runtimeComponents,
   verifiedReadyCount,
 } from "./runtime-components-model"
@@ -39,7 +41,7 @@ const snapshot = (
   targetId: "target_bound",
   switchGeneration: 7,
   runId: "run_bound",
-  revision: 6,
+  revision: Math.max(6, ...items.map((item) => item.revision)),
   cursor: "signed",
   sequence: 1,
   error: "",
@@ -202,5 +204,99 @@ describe("runtime components canonical action/health projection", () => {
     expect(
       runtimeComponents(all, "", "running").map((item) => item.id)
     ).toEqual(["service:running"])
+  })
+
+  it("never treats an ACK, a forged operation identity or a different Go run as a terminal receipt", () => {
+    const expected = {
+      runId: "run_bound",
+      runGeneration: 12,
+      targetId: "service:tunnel",
+      targetGeneration: 4,
+    }
+    const record = {
+      id: `op_${"a".repeat(24)}`,
+      run_id: "run_bound",
+      target: "service:tunnel",
+      target_generation: 4,
+      run_generation: 12,
+      action: "restart",
+      step: "verifying",
+    }
+    expect(
+      restartOperationReceipt({ ok: true, name: "tunnel", pid: 123 }, expected)
+    ).toBeNull()
+    expect(restartOperationReceipt(record, expected)).toEqual({
+      id: record.id,
+      runGeneration: 12,
+    })
+    for (const forged of [
+      { ...record, run_id: "another-run" },
+      { ...record, target: "service:telegram" },
+      { ...record, target_generation: 5 },
+      { ...record, id: "op_invalid" },
+      { ...record, run_generation: 0 },
+      { ...record, step: "success" },
+    ]) {
+      expect(() => restartOperationReceipt(forged, expected)).toThrow(
+        /does not match/
+      )
+    }
+  })
+
+  it("confirms only the correlated terminal Go operation and never another ready revision", () => {
+    const op = `op_${"b".repeat(24)}`
+    const lifecycle = {
+      targetId: "target_bound",
+      componentId: "service:tunnel",
+      runId: "run_bound",
+      switchGeneration: 7,
+      runGeneration: 7,
+      revision: 6,
+      componentGeneration: 4,
+      operationId: op,
+    }
+    const ready = target("service:tunnel", {
+      revision: 7,
+      generation: 5,
+      operation_id: op,
+      operation_step: "ready",
+    })
+    expect(restartTerminalOutcome(snapshot([ready]), lifecycle)).toBe("ready")
+    expect(
+      restartTerminalOutcome(snapshot([ready]), {
+        ...lifecycle,
+        operationId: null,
+      })
+    ).toBeNull()
+    expect(
+      restartTerminalOutcome(snapshot([ready]), {
+        ...lifecycle,
+        runId: "old_run",
+      })
+    ).toBeNull()
+    for (const wrong of [
+      { ...ready, operation_id: `op_${"c".repeat(24)}` },
+      { ...ready, operation_step: "verifying" },
+      { ...ready, revision: 6 },
+      { ...ready, generation: 3 },
+      { ...ready, stale: true },
+      { ...ready, ready: false },
+    ]) {
+      expect(restartTerminalOutcome(snapshot([wrong]), lifecycle)).toBeNull()
+    }
+    const failed = {
+      ...ready,
+      phase: "failed",
+      health: "unhealthy",
+      ready: false,
+      operation_step: "failed",
+    }
+    expect(restartTerminalOutcome(snapshot([failed]), lifecycle)).toBe("failed")
+    expect(
+      restartTerminalOutcome(snapshot([{ ...failed, stale: true }]), lifecycle)
+    ).toBeNull()
+    expect(
+      restartTerminalOutcome(snapshot([failed], "stale"), lifecycle)
+    ).toBeNull()
   })
 })

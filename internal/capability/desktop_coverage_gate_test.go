@@ -166,3 +166,23 @@ func TestDesktopCoverageCertifiesOnlyReviewedDesktopOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDesktopRestartRequiresCorrelatedGoTerminalProof(t *testing.T) {
+	report, err := DesktopCoverageSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range report.Operations {
+		if row.Operation != RuntimeServiceRestart {
+			continue
+		}
+		if row.State != DesktopCoverageGap ||
+			!strings.Contains(row.TypedOutput, "ACK only") ||
+			!strings.Contains(row.Progress, "operation ID") ||
+			!strings.Contains(row.Reason, "legacy /services/restart") {
+			t.Fatalf("unproven restart was improperly certified as a terminal result: %+v", row)
+		}
+		return
+	}
+	t.Fatal("restart capability missing from canonical desktop coverage")
+}

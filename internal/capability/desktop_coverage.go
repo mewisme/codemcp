@@ -305,6 +305,17 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.SourceEvidence = "desktop/src/operator/runtime-diagnostics-model.ts; internal/application/runtime.go; internal/runtime/controlserver/server.go; internal/runtime/desktoptransport/operations.go"
 				row.Reason = "The canonical Go service-list query has authenticated loopback transport, live PID ownership and safe Desktop projection proof; it does not imply individual service health."
 			}
+		case RuntimeServiceRestart:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.ResourceScope = "Authenticated current Go target/run/generation and one independent service owner; no workspace-scoped restart"
+				row.Availability = "Go owner currently authorizes restart, but Desktop transport only returns a legacy PID-scoped ACK"
+				row.TypedInput = "runtime.service.restart {name: string}; confirmed and fenced to current native target/run/generation"
+				row.TypedOutput = "Legacy {ok,name,pid} is an initiation ACK only, not a correlated terminal component operation"
+				row.Preconditions = "Fresh canonical Go owner permission/revision check, destructive confirmation, and native session binding"
+				row.Progress = "Unverified until an authenticated Go component-action operation ID and matching terminal status are provided"
+				row.SourceEvidence = "desktop/src/operator/runtime-components.tsx; desktop/src-tauri/src/native/runtime/manager/gateway.rs; internal/runtime/desktoptransport/service_catalog_transport_test.go; internal/app/component_action.go"
+				row.Reason = "Go has a separate component-action ledger, but Desktop's bound restart dispatcher still uses legacy /services/restart with no operation ID. Newer Ready/healthy owner revision or ACK alone cannot certify terminal success."
+			}
 		case TelemetryStatus, NotificationStatus:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
 				row.State = DesktopCoverageLive

@@ -102,6 +102,7 @@ export function componentRestartAllowed(
     target.id.length > "service:".length &&
     target.id in snapshot.targets &&
     snapshot.targets[target.id].revision === target.revision &&
+    snapshot.targets[target.id].generation === target.generation &&
     target.enabled !== false &&
     !target.stale &&
     target.configured !== false &&
@@ -124,4 +125,87 @@ export function componentImpact(target: StatusSyncTarget): string {
       ? "Active OpenAI sessions may disconnect."
       : "Active work using this component may be interrupted."
   return `Restart ${componentTitle(target)} independently via the Go runtime. ${affected} This action may replace the current service generation.`
+}
+
+export function restartOperationReceipt(
+  response: unknown,
+  expected: {
+    runId: string
+    runGeneration: number
+    targetId: string
+    targetGeneration: number
+  }
+): { id: string; runGeneration: number } | null {
+  if (!response || typeof response !== "object" || Array.isArray(response))
+    return null
+  const value = response as Record<string, unknown>
+  if (!("id" in value)) return null
+  if (
+    typeof value.id !== "string" ||
+    !/^op_[a-f0-9]{24}$/.test(value.id) ||
+    value.run_id !== expected.runId ||
+    value.target !== expected.targetId ||
+    value.action !== "restart" ||
+    value.target_generation !== expected.targetGeneration ||
+    value.run_generation !== expected.runGeneration ||
+    ![
+      "accepted",
+      "preflight",
+      "draining",
+      "replacing",
+      "verifying",
+      "ready",
+      "degraded",
+      "failed",
+      "cancelled",
+    ].includes(String(value.step))
+  ) {
+    throw new Error(
+      "Go component operation receipt does not match the authorized restart"
+    )
+  }
+  return { id: value.id, runGeneration: expected.runGeneration }
+}
+
+export function restartTerminalOutcome(
+  snapshot: RuntimeStatusSnapshot,
+  lifecycle: {
+    targetId: string
+    componentId: string
+    runId: string
+    switchGeneration: number
+    revision: number
+    componentGeneration: number
+    operationId: string | null
+    runGeneration: number | null
+  }
+): "ready" | "failed" | "degraded" | "cancelled" | null {
+  const status = snapshot.targets[lifecycle.componentId]
+  const correlated =
+    lifecycle.operationId !== null &&
+    lifecycle.runGeneration === lifecycle.switchGeneration &&
+    snapshot.phase === "ready" &&
+    snapshot.targetId === lifecycle.targetId &&
+    snapshot.switchGeneration === lifecycle.switchGeneration &&
+    snapshot.runId === lifecycle.runId &&
+    status?.operation_id === lifecycle.operationId &&
+    !status.stale &&
+    status.revision > lifecycle.revision &&
+    status.generation >= lifecycle.componentGeneration &&
+    snapshot.revision >= status.revision
+  if (!correlated || !status) return null
+  if (
+    status.operation_step === "ready" &&
+    status.ready &&
+    status.health === "healthy" &&
+    !status.stale
+  )
+    return "ready"
+  if (
+    status.operation_step === "failed" ||
+    status.operation_step === "degraded" ||
+    status.operation_step === "cancelled"
+  )
+    return status.operation_step
+  return null
 }

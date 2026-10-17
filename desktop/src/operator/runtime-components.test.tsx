@@ -172,7 +172,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
     expect(invokeDesktopRuntimeOperation).not.toHaveBeenCalled()
   })
 
-  it("rechecks live owner authorization and typed run binding before accepting a restart", async () => {
+  it("rechecks owner authority and never promotes a legacy restart ACK into verified terminal success", async () => {
     const user = userEvent.setup()
     const allowed: StatusSyncTarget = {
       ...baseTarget,
@@ -219,9 +219,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       7,
       "run_good"
     )
-    expect(
-      screen.getByText(/waiting for verified terminal readiness/)
-    ).toBeInTheDocument()
+    expect(screen.getByText(/Terminal outcome unverified/)).toBeInTheDocument()
     view.update({
       ...initial,
       revision: 11,
@@ -236,8 +234,143 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       },
     })
     expect(
-      screen.getByText("Verified ready on a newer Go status revision")
+      screen.queryByText("Verified terminal ready for this Go operation")
+    ).not.toBeInTheDocument()
+    expect(screen.getByText(/Terminal outcome unverified/)).toBeInTheDocument()
+  })
+
+  it("verifies only matching Go operation receipts and exact terminal status with current binding", async () => {
+    const user = userEvent.setup()
+    const allowed: StatusSyncTarget = {
+      ...baseTarget,
+      actions: [{ action: "restart", supported: true, allowed: true }],
+    }
+    const id = `op_${"a".repeat(24)}`
+    vi.mocked(invokeDesktopRuntimeOperation)
+      .mockResolvedValueOnce({
+        schema_version: 1,
+        run_id: "run_good",
+        revision: 10,
+        cursor: "signed",
+        mode: "full",
+        changed: true,
+        resync_required: false,
+        targets: [allowed],
+        removed: [],
+        errors: [],
+      })
+      .mockResolvedValueOnce({
+        id,
+        run_id: "run_good",
+        target: "service:telegram",
+        action: "restart",
+        target_generation: 5,
+        run_generation: 7,
+        step: "verifying",
+      })
+    const view = mount({ ...initial, targets: { [allowed.id]: allowed } })
+    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    await user.click(screen.getByRole("button", { name: "Restart" }))
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Confirm service restart",
+      })
+    )
+    expect(
+      screen.getByText(/waiting for the matching Go operation terminal result/)
     ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Restart" })).toBeDisabled()
+    view.update({
+      ...initial,
+      revision: 11,
+      targets: {
+        [allowed.id]: {
+          ...allowed,
+          operation_id: `op_${"b".repeat(24)}`,
+          operation_step: "ready",
+          revision: 11,
+          generation: 6,
+        },
+      },
+    })
+    expect(
+      screen.queryByText("Verified terminal ready for this Go operation")
+    ).not.toBeInTheDocument()
+    view.update({
+      ...initial,
+      revision: 12,
+      targets: {
+        [allowed.id]: {
+          ...allowed,
+          operation_id: id,
+          operation_step: "ready",
+          revision: 12,
+          generation: 6,
+        },
+      },
+    })
+    expect(
+      screen.getByText("Verified terminal ready for this Go operation")
+    ).toBeInTheDocument()
+  })
+
+  it("reports failed terminal Go operations without falsely claiming ready", async () => {
+    const user = userEvent.setup()
+    const allowed = {
+      ...baseTarget,
+      actions: [{ action: "restart", supported: true, allowed: true }],
+    }
+    const id = `op_${"c".repeat(24)}`
+    vi.mocked(invokeDesktopRuntimeOperation)
+      .mockResolvedValueOnce({
+        schema_version: 1,
+        run_id: "run_good",
+        revision: 10,
+        cursor: "signed",
+        mode: "full",
+        changed: true,
+        resync_required: false,
+        targets: [allowed],
+        removed: [],
+        errors: [],
+      })
+      .mockResolvedValueOnce({
+        id,
+        run_id: "run_good",
+        target: "service:telegram",
+        action: "restart",
+        target_generation: 5,
+        run_generation: 7,
+        step: "verifying",
+      })
+    const view = mount({ ...initial, targets: { [allowed.id]: allowed } })
+    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    await user.click(screen.getByRole("button", { name: "Restart" }))
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Confirm service restart",
+      })
+    )
+    view.update({
+      ...initial,
+      revision: 12,
+      targets: {
+        [allowed.id]: {
+          ...allowed,
+          phase: "failed",
+          health: "unhealthy",
+          ready: false,
+          operation_id: id,
+          operation_step: "failed",
+          revision: 12,
+          generation: 6,
+        },
+      },
+    })
+    expect(screen.getByText(/Go operation ended: failed/)).toBeInTheDocument()
+    expect(
+      screen.queryByText("Verified terminal ready for this Go operation")
+    ).not.toBeInTheDocument()
   })
 
   it("denies a changed target generation and never dispatches a mutation", async () => {
