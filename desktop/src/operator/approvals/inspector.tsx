@@ -7,6 +7,7 @@ import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
 import { Button } from "@/components/ui/button"
 import { CopyButton } from "@/components/ui/localmode/copy-button"
 import { ToolApproval } from "@/components/ui/localmode/tool-approval"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import type { ApprovalRequest } from "@/lib/api-types"
 import { formatUserTime } from "@/lib/user-time"
@@ -160,9 +161,9 @@ export function ApprovalInspector({
     <aside
       aria-label="Approval inspect"
       data-slot="card"
-      className="min-w-0 rounded-xl border bg-card p-4 shadow-sm"
+      className="flex min-h-0 min-w-0 flex-col rounded-xl border bg-card p-4 shadow-sm"
     >
-      <div className="mb-4 flex items-start justify-between gap-3 border-b pb-3">
+      <div className="mb-4 flex shrink-0 items-start justify-between gap-3 border-b pb-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold">Approval review</h2>
           <p className="mt-1 text-xs break-all text-muted-foreground">
@@ -179,12 +180,17 @@ export function ApprovalInspector({
           <X className="size-4" />
         </Button>
       </div>
-      <ApprovalInspectContent
-        request={detail}
-        targetId={targetId}
-        binding={binding}
-        active={active}
-      />
+      <ScrollArea
+        aria-label="Approval inspector content"
+        className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!"
+      >
+        <ApprovalInspectContent
+          request={detail}
+          targetId={targetId}
+          binding={binding}
+          active={active}
+        />
+      </ScrollArea>
     </aside>
   )
 }

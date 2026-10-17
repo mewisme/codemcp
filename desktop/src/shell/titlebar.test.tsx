@@ -125,6 +125,73 @@ describe("DesktopTitlebar", () => {
     }
   )
 
+  it.each(["header", "titlebar"] as const)(
+    "renders the same page title in the titlebar for %s mode",
+    (headerLayout) => {
+      render(
+        <DesktopTitlebar
+          headerLayout={headerLayout}
+          pageLabel="OpenAI Workspace"
+          onOpenCommand={() => {}}
+        />
+      )
+      const titlebar = document.querySelector("[data-desktop-titlebar]")
+      expect(titlebar).toHaveAttribute("data-header-layout", headerLayout)
+      expect(titlebar).toHaveClass("h-9")
+      expect(
+        titlebar?.querySelector("[data-desktop-titlebar-page-label]")
+      ).toHaveTextContent("OpenAI Workspace")
+      expect(
+        titlebar?.querySelector("[data-desktop-current-page]")
+      ).toHaveTextContent("Current page: OpenAI Workspace")
+      expect(screen.getByRole("button", { name: "Jump to" })).toHaveTextContent(
+        /CodeMCP Desktop\s*\/\s*OpenAI Workspace/
+      )
+    }
+  )
+
+  it("preserves the page title on small header-mode windows without overlapping controls", async () => {
+    let width = 440
+    const bounds = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.hasAttribute("data-desktop-titlebar"))
+          return { left: 0, right: width, width } as DOMRect
+        if (
+          this.getAttribute("aria-hidden") === "true" &&
+          this.tagName === "SPAN"
+        )
+          return { left: 0, right: 335, width: 335 } as DOMRect
+        return { left: 0, right: 0, width: 0 } as DOMRect
+      })
+    try {
+      render(
+        <DesktopTitlebar
+          headerLayout="header"
+          pageLabel="OpenAI Workspace"
+          onOpenCommand={() => {}}
+        />
+      )
+      const command = screen.getByRole("button", { name: "Jump to" })
+      await waitFor(() =>
+        expect(command).toHaveAttribute("data-compact", "true")
+      )
+      expect(command).toHaveTextContent("OpenAI Workspace")
+      expect(command.querySelector("span")).toHaveClass("hidden")
+      expect(command.parentElement).toHaveStyle({ maxWidth: "136px" })
+      width = 1100
+      fireEvent(window, new Event("resize"))
+      await waitFor(() =>
+        expect(command).toHaveAttribute("data-compact", "false")
+      )
+      expect(command).toHaveTextContent(
+        /CodeMCP Desktop\s*\/\s*OpenAI Workspace/
+      )
+    } finally {
+      bounds.mockRestore()
+    }
+  })
+
   it("opens command navigation from the combined title without dragging", async () => {
     windowMock.native = true
     const onOpenCommand = vi.fn()
@@ -144,7 +211,7 @@ describe("DesktopTitlebar", () => {
     expect(windowMock.startDragging).toHaveBeenCalledOnce()
   })
 
-  it("keeps the command centered and drops page/shortcut when the side controls need room", async () => {
+  it("keeps the command centered and preserves the page title when side controls need room", async () => {
     const onOpenCommand = vi.fn()
     let width = 1000
     let rightStart = 650
@@ -179,8 +246,8 @@ describe("DesktopTitlebar", () => {
       await waitFor(() =>
         expect(button).toHaveAttribute("data-compact", "true")
       )
-      expect(button).toHaveTextContent("CodeMCP Desktop")
-      expect(button).not.toHaveTextContent("OpenAI Workspace")
+      expect(button).toHaveTextContent("OpenAI Workspace")
+      expect(button.querySelector("span")).toHaveClass("hidden")
       expect(button).not.toHaveTextContent("Ctrl K")
 
       width = 1500
@@ -198,7 +265,7 @@ describe("DesktopTitlebar", () => {
       await waitFor(() =>
         expect(button).toHaveAttribute("data-compact", "true")
       )
-      expect(button).not.toHaveTextContent("OpenAI Workspace")
+      expect(button).toHaveTextContent("OpenAI Workspace")
       leftWidth = 36
       fireEvent(window, new Event("resize"))
       await waitFor(() =>

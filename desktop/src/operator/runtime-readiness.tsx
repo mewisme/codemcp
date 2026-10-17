@@ -68,7 +68,7 @@ export function RuntimeReadiness({
               style={{ width: `${(readyCount / readiness.length) * 100}%` }}
             />
           </div>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-3 grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
             {[...readiness]
               .sort(
                 (a, b) =>

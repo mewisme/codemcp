@@ -10,7 +10,6 @@ import { AgentInspector } from "./agent-inspector"
 import { AgentList } from "./agent-list"
 import { useAgentDetails } from "./details-state"
 import { useAgentFilters, useAgentList } from "./list-state"
-import { AgentSpawn } from "./spawn"
 
 export interface DesktopAgentsPageProps {
   agents?: readonly DesktopAgentSnapshot[]
@@ -128,33 +127,28 @@ export function DesktopAgentsPage({
   const selectedState = String(details?.state ?? selected?.state ?? "")
 
   return (
-    <>
-      <div className="mb-3 flex min-w-0 items-center justify-end">
-        <AgentSpawn
-          active={active}
-          targetId={targetId}
-          generation={generation}
-          runId={runId}
-          workspaceId={workspaceId}
-          onCreated={() => setRefreshCount((value) => value + 1)}
-        />
-      </div>
+    <section className="flex h-full min-h-0 min-w-0 flex-col">
       <div
         className={
           selected
-            ? "grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(22rem,0.9fr)]"
-            : "min-w-0"
+            ? "grid min-h-0 min-w-0 flex-1 items-stretch gap-4 @min-[56rem]/panes:grid-cols-[minmax(0,1fr)_minmax(22rem,0.9fr)]"
+            : "min-h-0 min-w-0 flex-1"
         }
       >
         <AgentList
           selected={selected}
           filters={filters}
           active={active}
+          targetId={targetId}
+          generation={generation}
+          runId={runId}
+          workspaceId={workspaceId}
           loading={loading}
           externalLoading={externalLoading}
           onInspect={(agent) => void showDetails(agent)}
           onCancel={setCancelTarget}
           onRefresh={() => setRefreshCount((value) => value + 1)}
+          onCreated={() => setRefreshCount((value) => value + 1)}
         />
         {selected ? (
           <AgentInspector
@@ -194,6 +188,6 @@ export function DesktopAgentsPage({
         destructive
         onConfirm={() => void cancelAgent()}
       />
-    </>
+    </section>
   )
 }

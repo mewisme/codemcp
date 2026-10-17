@@ -54,8 +54,6 @@ import { ActivityEventDetail, type ActivitySurface } from "./event-detail"
 import type { ActivityEvent } from "./model"
 import { type ActivityRecord, activityRecords, activityStatus } from "./records"
 
-const eventHeight = "h-[max(16rem,calc(100dvh-22rem))] max-h-[72rem]"
-
 const sections = {
   runtime: {
     title: "Runtime logs",
@@ -294,18 +292,18 @@ export function ActivityEventExplorer({
       data-activity-explorer
       data-activity-surface={surface}
       className={cn(
-        "grid min-w-0 gap-4",
+        "grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4 overflow-hidden",
         selectedKey &&
-          "min-[1800px]:grid-cols-[minmax(0,1.2fr)_minmax(24rem,0.8fr)]"
+          "@min-[56rem]/activity:grid-cols-[minmax(0,1.2fr)_minmax(24rem,0.8fr)]"
       )}
     >
       <Card
         data-activity-event-list
+        data-desktop-list-pane
         size="sm"
         className={cn(
-          "flex min-w-0 flex-col gap-0 overflow-hidden py-0",
-          eventHeight,
-          selectedKey && "hidden min-[1800px]:flex"
+          "flex min-h-0 min-w-0 flex-col gap-0 overflow-hidden py-0",
+          selectedKey && "hidden @min-[56rem]/activity:flex"
         )}
       >
         <CardHeader className="shrink-0 gap-3 border-b py-4">

@@ -18,7 +18,6 @@ import {
   CanvasPortalHost,
   CanvasPortalProvider,
 } from "@/components/ui/canvas-portal"
-import { Card } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 
@@ -149,10 +148,12 @@ export function DesktopCanvasPageEffect({
   children,
   className,
   nativeSurface = false,
+  paneOwned = false,
 }: {
   children: ReactNode
   className?: string
   nativeSurface?: boolean
+  paneOwned?: boolean
 }) {
   const {
     preferences,
@@ -172,7 +173,17 @@ export function DesktopCanvasPageEffect({
   const variant = `${effect ?? "none"}:${renderer ?? "none"}`
   const running = pageBound && active && renderer !== null && effect !== null
   const Effect = effect && renderer ? components[effect][renderer] : null
-  const fallback = <ScrollArea className={className}>{children}</ScrollArea>
+  const fallback = (
+    <ScrollArea
+      data-desktop-page-scroll
+      className={cn(
+        "[&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:h-full! [&_[data-slot=scroll-area-viewport]>div]:min-h-full [&_[data-slot=scroll-area-viewport]>div]:w-full!",
+        className
+      )}
+    >
+      {children}
+    </ScrollArea>
+  )
   // Child WebView2 windows are placed in window coordinates, outside the DOM.
   // A scrolling page (or a scroll-bound Canvas effect) moves DOM placeholders
   // ahead of the native child IPC, exposing a stale underlay. Native routes
@@ -182,7 +193,20 @@ export function DesktopCanvasPageEffect({
       <div
         data-desktop-native-viewport
         className={cn(
-          "relative flex min-h-0 flex-col overflow-hidden [&_[data-desktop-page-title]]:shrink-0",
+          "relative flex min-h-0 flex-col overflow-hidden",
+          className
+        )}
+      >
+        {children}
+      </div>
+    )
+  }
+  if (paneOwned) {
+    return (
+      <div
+        data-desktop-pane-viewport
+        className={cn(
+          "relative flex min-h-0 flex-col overflow-hidden",
           className
         )}
       >
@@ -238,30 +262,21 @@ function ArtContent({
   effect,
   compact,
   target,
-  sectionLabel,
   transparent = false,
-  condensed = false,
 }: {
   title: string
   subtitle: string
   effect: CanvasEffect
   compact: boolean
   target?: string
-  sectionLabel?: string
   transparent?: boolean
-  condensed?: boolean
 }) {
   return (
     <div
       data-canvas-art={effect}
       className={cn(
         "relative flex h-full w-full min-w-0 flex-col justify-between overflow-hidden rounded-xl bg-card",
-        condensed && "sm:flex-row sm:items-center sm:gap-4",
-        condensed
-          ? "p-3 sm:px-5"
-          : compact
-            ? "p-4 sm:px-6 sm:py-5"
-            : "p-5 sm:px-7 sm:py-6",
+        compact ? "p-4 sm:px-6 sm:py-5" : "p-5 sm:px-7 sm:py-6",
         transparent && "bg-transparent",
         !transparent &&
           effect === "ripple" &&
@@ -324,14 +339,10 @@ function ArtContent({
           data-desktop-cm-watermark
           className={cn(
             "pointer-events-none absolute leading-none font-black tracking-tighter text-foreground/5 select-none",
-            sectionLabel === "DESKTOP"
-              ? "right-4 bottom-0 translate-y-9 text-[6.5rem] sm:right-6 sm:translate-y-12 sm:text-[8rem]"
-              : cn(
-                  "-right-6 -bottom-12",
-                  compact
-                    ? "text-[9rem] sm:text-[11rem]"
-                    : "text-[11rem] sm:text-[15rem]"
-                ),
+            "-right-6 -bottom-12",
+            compact
+              ? "text-[9rem] sm:text-[11rem]"
+              : "text-[11rem] sm:text-[15rem]",
             effect === "retro-dither" &&
               "font-mono tracking-[-0.18em] text-foreground/10",
             effect === "glitch" && "-translate-x-1 text-foreground/10"
@@ -340,106 +351,34 @@ function ArtContent({
           CM
         </div>
       ) : null}
-      <div
-        className={cn(
-          "relative flex items-center justify-between gap-3",
-          condensed && "shrink-0 justify-end sm:order-2 sm:max-w-[65%]"
-        )}
-      >
-        <span
-          className={cn(
-            "flex items-center gap-2 font-mono text-[10px] font-semibold tracking-[0.2em] text-muted-foreground uppercase",
-            condensed && "hidden"
-          )}
-        >
+      <div className="relative flex items-center justify-between gap-3">
+        <span className="flex items-center gap-2 font-mono text-[10px] font-semibold tracking-[0.2em] text-muted-foreground uppercase">
           <Blocks className="size-3.5" />
           CODEMCP <span className="text-foreground/60">/</span>{" "}
-          {sectionLabel ?? effect.toUpperCase().replace("-", " ")}
+          {effect.toUpperCase().replace("-", " ")}
         </span>
-        {sectionLabel !== "DESKTOP" ? (
-          <ArrowUpRight className="size-4 text-muted-foreground" />
-        ) : null}
+        <ArrowUpRight className="size-4 text-muted-foreground" />
       </div>
-      <div
-        className={cn(
-          "relative flex min-w-0 flex-col gap-1",
-          condensed && "min-h-0 flex-1 justify-center sm:order-1"
-        )}
-      >
+      <div className="relative flex min-w-0 flex-col gap-1">
         <strong
           className={cn(
             "truncate leading-none font-semibold tracking-[-0.04em]",
-            condensed
-              ? "text-lg sm:text-xl"
-              : compact
-                ? "text-2xl sm:text-3xl"
-                : "text-2xl sm:text-4xl"
+            compact ? "text-2xl sm:text-3xl" : "text-2xl sm:text-4xl"
           )}
         >
           {title}
         </strong>
-        <span
-          className={cn(
-            "truncate text-xs text-muted-foreground sm:text-sm",
-            condensed && "text-xs"
-          )}
-        >
+        <span className="truncate text-xs text-muted-foreground sm:text-sm">
           {subtitle}
         </span>
       </div>
-      <div
-        className={cn(
-          "relative flex items-center gap-3 text-[10px] font-medium tracking-wider text-muted-foreground uppercase",
-          condensed && "hidden"
-        )}
-      >
+      <div className="relative flex items-center gap-3 text-[10px] font-medium tracking-wider text-muted-foreground uppercase">
         <Activity className="size-3" />
         {target ? `TARGET: ${target}` : "NATIVE OPERATIONS"}
         <span className="size-1 rounded-full bg-foreground/50" />
         LOCAL CONTROL
       </div>
     </div>
-  )
-}
-
-/**
- * Shared editorial title card. The selected Canvas effect is rendered once by
- * DesktopCanvasShell (or DesktopCanvasPageEffect for scroll-bound effects).
- * Never couple this artwork to the selected effect: doing so previously made
- * Ripple, Glitch, Retro Dither and Canvas appear to affect only the title card.
- */
-export function DesktopPageTitle({
-  title,
-  subtitle,
-  target,
-}: {
-  title: string
-  subtitle: string
-  target?: string
-}) {
-  const { preferences } = useDesktopPresentation()
-  const condensed = preferences.compactPageHeader
-  return (
-    <Card
-      size="sm"
-      data-desktop-page-title
-      aria-label={`${title} page title`}
-      className={cn(
-        "mb-5 gap-0 py-0 transition-[height] duration-200",
-        condensed ? "h-24" : "h-44"
-      )}
-    >
-      <ArtContent
-        title={title}
-        subtitle={subtitle}
-        target={target}
-        sectionLabel="DESKTOP"
-        effect="grid"
-        compact
-        condensed={condensed}
-        transparent={preferences.mode === "canvas"}
-      />
-    </Card>
   )
 }
 

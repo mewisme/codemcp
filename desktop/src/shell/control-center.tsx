@@ -38,10 +38,7 @@ import { useDesktopDeveloperMode } from "../lifecycle/developer-mode"
 import { useDesktopNativeNavigation } from "../lifecycle/navigation"
 import { setDesktopSurfaceRouteActive } from "../native"
 import { DesktopApprovalAttentionWithStatus } from "../operator/approvals/attention-status"
-import {
-  DesktopCanvasPageEffect,
-  DesktopPageTitle,
-} from "../presentation/canvas-hero"
+import { DesktopCanvasPageEffect } from "../presentation/canvas-hero"
 import { useDesktopPresentation } from "../presentation/state"
 import type { DesktopSetupClient } from "../setup/client"
 import { DesktopCommandPalette } from "./command-palette"
@@ -53,12 +50,7 @@ import {
   useDesktopLayoutState,
 } from "./layout-state"
 import { DesktopSidebar } from "./navigation"
-import {
-  activeDesktopNavigationPath,
-  navigation,
-  pageDescriptions,
-  primaryNavigation,
-} from "./navigation-model"
+import { activeDesktopNavigationPath } from "./navigation-model"
 import { DesktopShellRoutes } from "./routes"
 import { type SettingsSection, settingsSections } from "./settings-model"
 import { DesktopSettingsPage } from "./settings-page"
@@ -115,6 +107,14 @@ function DesktopControlCenterShell({
   const { preferences } = useDesktopPresentation()
   const titlebarSlots = useDesktopTitlebarSlots()
   const titlebarMode = preferences.headerLayout === "titlebar"
+  const setPageTitle = titlebarSlots.setPageTitle
+  useEffect(() => {
+    setPageTitle?.(
+      location.pathname === "/settings"
+        ? { path: "/settings", label: settingsSections[settingsSection].label }
+        : null
+    )
+  }, [location.pathname, settingsSection, setPageTitle])
 
   const runtime = useDesktopRuntimeShell(setupClient)
   const sessionTargetId = runtime.session?.targetId ?? ""
@@ -182,6 +182,13 @@ function DesktopControlCenterShell({
   }, [layout.route, location.pathname, updateLayout])
 
   const activePath = activeDesktopNavigationPath(location.pathname)
+  const paneOwnedPage = [
+    "/activity",
+    "/workspaces",
+    "/agents",
+    "/approvals",
+    "/advanced",
+  ].includes(activePath)
   useEffect(() => {
     onNativeWebviewPageChange(activePath === "/openai")
     return () => onNativeWebviewPageChange(false)
@@ -241,15 +248,6 @@ function DesktopControlCenterShell({
       window.clearTimeout(retryTimer)
     }
   }, [activePath, webviewObscured])
-  const current = useMemo(
-    () =>
-      navigation.find((item) => item.path === activePath) ??
-      primaryNavigation[0],
-    [activePath]
-  )
-  const settingsContext =
-    location.pathname === "/settings" ? settingsSections[settingsSection] : null
-
   const go = useCallback(
     (path: DesktopRoutePath, search = "") => {
       setCommandOpen(false)
@@ -387,6 +385,7 @@ function DesktopControlCenterShell({
 
               <DesktopCanvasPageEffect
                 nativeSurface={location.pathname === "/openai"}
+                paneOwned={paneOwnedPage}
                 className={cn(
                   "min-h-0 flex-1 bg-muted/25",
                   preferences.mode === "canvas" && "bg-transparent"
@@ -394,11 +393,14 @@ function DesktopControlCenterShell({
               >
                 <div
                   data-desktop-page-content
-                  className={
+                  className={cn(
+                    "mx-auto flex w-full min-w-0 flex-col",
                     location.pathname === "/openai"
-                      ? "mx-auto flex h-full min-h-0 w-full flex-col p-3 sm:p-4"
-                      : "mx-auto flex min-h-full w-full min-w-0 flex-col p-4 sm:p-6 xl:px-8"
-                  }
+                      ? "h-full min-h-0 p-3 sm:p-4"
+                      : paneOwnedPage
+                        ? "h-full min-h-0 p-4 sm:p-6 xl:px-8"
+                        : "min-h-full p-4 sm:p-6 xl:px-8"
+                  )}
                 >
                   <DesktopRuntimeToast
                     phase={runtime.phase}
@@ -413,68 +415,59 @@ function DesktopControlCenterShell({
                     onRefresh={() => void runtime.refresh()}
                     onNavigate={go}
                   />
-                  {!titlebarMode ? (
-                    <DesktopPageTitle
-                      title={settingsContext?.label ?? current.label}
-                      subtitle={
-                        settingsContext?.description ??
-                        pageDescriptions[current.path]
-                      }
-                      target={runtime.activeTarget?.name}
-                    />
-                  ) : null}
                   <div
                     data-desktop-route-surface
                     className={cn(
-                      "flex min-w-0 flex-1 flex-col",
-                      location.pathname === "/openai" && "min-h-0"
+                      "@container/panes flex min-w-0 flex-1 flex-col",
+                      (location.pathname === "/openai" || paneOwnedPage) &&
+                        "min-h-0"
                     )}
                   >
                     <DesktopShellRoutes
-                    activePath={activePath}
-                    layout={layout}
-                    updateLayout={updateLayout}
-                    runtime={runtime}
-                    boundRuntimeClient={boundRuntimeClient}
-                    session={session}
-                    operatorConnection={operatorConnection}
-                    webviewObscured={webviewObscured}
-                    overlayReady={overlayReady}
-                    onWorkspaceMenuOpenChange={setWorkspaceMenuOpen}
-                    settingsPage={
-                      <DesktopSettingsPage
-                        setupClient={boundSetupClient}
-                        session={session}
-                        onSelectRuntimeTarget={selectTarget}
-                        section={settingsSection}
-                        onSectionChange={setSettingsSection}
-                        developerModeEnabled={developerModeEnabled}
-                        onDeveloperModeUnlock={() => {
-                          void setDeveloperModeEnabled(true)
-                            .then(() =>
-                              toast.success("Developer mode unlocked")
-                            )
-                            .catch((error) =>
+                      activePath={activePath}
+                      layout={layout}
+                      updateLayout={updateLayout}
+                      runtime={runtime}
+                      boundRuntimeClient={boundRuntimeClient}
+                      session={session}
+                      operatorConnection={operatorConnection}
+                      webviewObscured={webviewObscured}
+                      overlayReady={overlayReady}
+                      onWorkspaceMenuOpenChange={setWorkspaceMenuOpen}
+                      settingsPage={
+                        <DesktopSettingsPage
+                          setupClient={boundSetupClient}
+                          session={session}
+                          onSelectRuntimeTarget={selectTarget}
+                          section={settingsSection}
+                          onSectionChange={setSettingsSection}
+                          developerModeEnabled={developerModeEnabled}
+                          onDeveloperModeUnlock={() => {
+                            void setDeveloperModeEnabled(true)
+                              .then(() =>
+                                toast.success("Developer mode unlocked")
+                              )
+                              .catch((error) =>
+                                toast.error(
+                                  "Developer mode could not be enabled",
+                                  {
+                                    description: String(error),
+                                  }
+                                )
+                              )
+                          }}
+                          onDeveloperModeDisable={() => {
+                            void setDeveloperModeEnabled(false).catch((error) =>
                               toast.error(
-                                "Developer mode could not be enabled",
+                                "Developer mode could not be disabled",
                                 {
                                   description: String(error),
                                 }
                               )
                             )
-                        }}
-                        onDeveloperModeDisable={() => {
-                          void setDeveloperModeEnabled(false).catch((error) =>
-                            toast.error(
-                              "Developer mode could not be disabled",
-                              {
-                                description: String(error),
-                              }
-                            )
-                          )
-                        }}
-                      />
-                    }
+                          }}
+                        />
+                      }
                     />
                   </div>
                 </div>

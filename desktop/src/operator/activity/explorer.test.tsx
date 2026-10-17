@@ -9,8 +9,10 @@ import {
 } from "react-router-dom"
 import { describe, expect, it, vi } from "vitest"
 
+import { TooltipProvider } from "@/components/ui/tooltip"
 import type { DesktopOperatorState } from "@/native/operator"
 import type { DesktopConnectionSnapshot } from "@/native/runtime"
+import { DesktopTitlebarSlotContext } from "@/shell/titlebar-slots"
 
 import { DesktopActivityRoute } from "./route"
 
@@ -190,7 +192,11 @@ function LocationStatus() {
   )
 }
 
-function setup(initial = "/activity", detailFailure = false) {
+function setup(
+  initial = "/activity",
+  detailFailure = false,
+  shellActions?: { node: HTMLDivElement; layout: "header" | "titlebar" }
+) {
   const query = vi.fn().mockResolvedValue({ events: journal, has_more: false })
   const readOperator = vi.fn().mockResolvedValue(operator)
   const readCallDetail = vi.fn().mockResolvedValue({
@@ -214,29 +220,111 @@ function setup(initial = "/activity", detailFailure = false) {
     readCallDetail.mockRejectedValue(new Error("Unsupported capability"))
   }
   render(
-    <MemoryRouter initialEntries={[initial]}>
-      <LocationStatus />
-      <Routes>
-        <Route
-          path="/activity/*"
-          element={
-            <DesktopActivityRoute
-              targetId="target_a"
-              switchGeneration={1}
-              connection={connection}
-              query={query}
-              readOperator={readOperator}
-              readCallDetail={readCallDetail}
+    <DesktopTitlebarSlotContext.Provider
+      value={{
+        left: null,
+        pageActions:
+          shellActions?.layout === "titlebar" ? shellActions.node : null,
+        headerPageActions:
+          shellActions?.layout === "header" ? shellActions.node : null,
+        pageLeading: null,
+        right: null,
+      }}
+    >
+      <TooltipProvider>
+        <MemoryRouter initialEntries={[initial]}>
+          <LocationStatus />
+          <Routes>
+            <Route
+              path="/activity/*"
+              element={
+                <DesktopActivityRoute
+                  targetId="target_a"
+                  switchGeneration={1}
+                  connection={connection}
+                  query={query}
+                  readOperator={readOperator}
+                  readCallDetail={readCallDetail}
+                />
+              }
             />
-          }
-        />
-      </Routes>
-    </MemoryRouter>
+          </Routes>
+        </MemoryRouter>
+      </TooltipProvider>
+    </DesktopTitlebarSlotContext.Provider>
   )
   return { query, readOperator, readCallDetail }
 }
 
 describe("Desktop Activity event explorer", () => {
+  it.each(["titlebar", "header"] as const)(
+    "keeps a single active tab action group in the %s shell slot",
+    async (layout) => {
+      const user = userEvent.setup()
+      const node = document.createElement("div")
+      document.body.appendChild(node)
+      try {
+        setup("/activity?tab=executions", false, { node, layout })
+        const actionGroup = () =>
+          node.querySelector("[data-desktop-page-actions]")
+        expect(actionGroup()).toHaveAttribute(
+          "data-desktop-page-actions-layout",
+          layout
+        )
+        expect(
+          node.querySelectorAll("[data-desktop-page-actions]")
+        ).toHaveLength(1)
+        expect(
+          within(node).getByRole("button", { name: "Refresh executions" })
+        ).toBeInTheDocument()
+        expect(
+          within(node).queryByRole("button", { name: "Refresh activity" })
+        ).toBeNull()
+        await user.click(screen.getByRole("tab", { name: "Completions" }))
+        expect(
+          within(node).getByRole("button", { name: "Current / Doctor" })
+        ).toBeInTheDocument()
+        expect(
+          node.querySelectorAll("[data-desktop-page-actions]")
+        ).toHaveLength(1)
+        await user.click(screen.getByRole("tab", { name: "Processes" }))
+        expect(
+          within(node).getByRole("button", { name: "Refresh processes" })
+        ).toBeInTheDocument()
+        expect(
+          within(node).queryByRole("button", { name: "Current / Doctor" })
+        ).toBeNull()
+        await user.click(screen.getByRole("tab", { name: "Activity" }))
+        expect(
+          within(node).getByRole("button", { name: "Refresh activity" })
+        ).toBeInTheDocument()
+        expect(
+          within(node).queryByRole("button", { name: "Refresh processes" })
+        ).toBeNull()
+        expect(
+          node.querySelectorAll("[data-desktop-page-actions]")
+        ).toHaveLength(1)
+      } finally {
+        node.remove()
+      }
+    }
+  )
+  it.each(["executions", "completions"] as const)(
+    "keeps the %s event list filling the page when the Go records section is empty",
+    async (tab) => {
+      setup(`/activity?tab=${tab}`)
+      const records = await screen.findByRole("region", {
+        name: `${tab} Go records`,
+      })
+      expect(records).toHaveClass("shrink-0")
+      expect(records.querySelector("[data-activity-domain-panes]")).toBeNull()
+      expect(document.querySelector("[data-activity-explorer]")).toHaveClass(
+        "flex-1",
+        "min-h-0"
+      )
+    }
+  )
+
   it("resolves a direct Processes deep link without resetting to Runtime", async () => {
     setup("/activity?tab=processes")
     expect(screen.getByRole("tab", { name: "Processes" })).toHaveAttribute(
@@ -273,14 +361,16 @@ describe("Desktop Activity event explorer", () => {
     const scroll = document.querySelector("[data-activity-event-scroll]")
     expect(scroll).toHaveAttribute("data-slot", "scroll-area")
     expect(document.querySelector("[data-activity-event-list]")).toHaveClass(
-      "min-h-64", "flex-col"
+      "min-h-0",
+      "flex-col"
     )
     expect(document.querySelector("[data-activity-explorer]")).toHaveClass(
-      "flex-1", "min-h-0"
+      "flex-1",
+      "min-h-0"
     )
-    expect(screen.getByRole("region", { name: "Desktop activity" })).toHaveClass(
-      "min-h-full"
-    )
+    expect(
+      screen.getByRole("region", { name: "Desktop activity" })
+    ).toHaveClass("h-full", "overflow-hidden", "@container/activity")
 
     await user.type(
       screen.getByRole("textbox", { name: "Search event logs" }),
@@ -302,14 +392,16 @@ describe("Desktop Activity event explorer", () => {
     const detail = document.querySelector(
       "[data-activity-event-detail]"
     ) as HTMLElement
-    expect(detail).toHaveClass("min-h-64")
+    expect(detail).toHaveClass("min-h-0", "overflow-hidden")
+    expect(detail).toHaveAttribute("data-desktop-inspector-pane")
+    expect(detail.querySelector('[data-slot="scroll-area"]')).not.toBeNull()
     expect(within(detail).getByText("Runtime unavailable")).toBeInTheDocument()
     expect(detail).toHaveTextContent("result_type")
     expect(detail).toHaveTextContent("failure")
     expect(within(detail).queryByText("SECRET_NOT_FOR_DESKTOP")).toBeNull()
     expect(document.querySelector("[data-activity-event-list]")).toHaveClass(
       "hidden",
-      "min-[1800px]:flex"
+      "@min-[56rem]/activity:flex"
     )
     await user.click(screen.getByRole("button", { name: "Browser back" }))
     expect(screen.getByTestId("route")).toHaveTextContent("/activity")

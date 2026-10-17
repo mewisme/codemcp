@@ -81,10 +81,18 @@ describe("Runtime management card", () => {
     )
 
     const card = document.querySelector("[data-runtime-management-card]")
+    const header = card?.querySelector("[data-slot=card-header]") as HTMLElement
     expect(card).toHaveTextContent("WSL Ubuntu-24.04")
     expect(card).toHaveTextContent("linux / amd64")
     expect(card).toHaveTextContent("0.0.1-dev")
     expect(card).toHaveTextContent("Connected")
+    expect(header.querySelector("[data-slot=card-action]")).not.toBeNull()
+    expect(
+      header.querySelector("[aria-label='Refresh runtime']")
+    ).not.toBeNull()
+    expect(
+      header.querySelector("[aria-label='More runtime actions']")
+    ).not.toBeNull()
     expect(
       screen.queryByRole("button", { name: "Restart" })
     ).not.toBeInTheDocument()

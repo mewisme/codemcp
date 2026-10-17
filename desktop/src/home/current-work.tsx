@@ -42,7 +42,7 @@ export function CurrentWorkCard({
 }) {
   const navigate = useNavigate()
   return (
-    <Card size="sm" data-home-active-work className="min-w-0">
+    <Card size="sm" data-home-active-work className="min-w-0 flex-1">
       <CardHeader>
         <div className="flex items-center gap-2">
           <Bot className="size-4 text-muted-foreground" />

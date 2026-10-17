@@ -35,7 +35,7 @@ export function DesktopOperationBrowser({
   return (
     <section
       aria-label="Desktop advanced operations"
-      className="flex flex-col gap-4"
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-4"
     >
       <DesktopPageHeaderActions>
         <DesktopPageActionTooltip label="Refresh operations">

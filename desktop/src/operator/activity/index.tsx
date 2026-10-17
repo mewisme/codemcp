@@ -166,25 +166,31 @@ export function DesktopActivityPage({
     (event) => !event.event.trim().toLowerCase().startsWith("tool.call.")
   )
   return (
-    <section aria-label="Desktop activity" className="flex min-h-full min-w-0 flex-col gap-4">
-      <DesktopPageHeaderActions>
-        <DesktopPageActionTooltip label="Refresh activity">
-          <DesktopPageActionButton
-            size="icon-sm"
-            variant="outline"
-            aria-label="Refresh activity"
-            title="Refresh activity"
-            disabled={!active || loading}
-            onClick={() => setRevision((value) => value + 1)}
-          >
-            <RefreshCw />
-          </DesktopPageActionButton>
-        </DesktopPageActionTooltip>
-      </DesktopPageHeaderActions>
+    <section
+      aria-label="Desktop activity"
+      className="@container/activity flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-hidden"
+    >
+      {tab !== "executions" && tab !== "processes" && tab !== "completions" && (
+        <DesktopPageHeaderActions>
+          <DesktopPageActionTooltip label="Refresh activity">
+            <DesktopPageActionButton
+              size="sm"
+              variant="outline"
+              aria-label="Refresh activity"
+              title="Refresh activity"
+              disabled={!active || loading}
+              onClick={() => setRevision((value) => value + 1)}
+            >
+              <RefreshCw data-icon="inline-start" />
+              <span data-desktop-action-label>Refresh activity</span>
+            </DesktopPageActionButton>
+          </DesktopPageActionTooltip>
+        </DesktopPageHeaderActions>
+      )}
       <Tabs
         value={tab}
         onValueChange={(value) => changeTab(value as ActivityTab)}
-        className="min-h-0 min-w-0 flex-1 gap-4"
+        className="min-h-0 min-w-0 flex-1 gap-4 overflow-hidden"
       >
         <TabsList
           variant="line"
@@ -198,7 +204,10 @@ export function DesktopActivityPage({
           <TabsTrigger value="processes">Processes</TabsTrigger>
           <TabsTrigger value="completions">Completions</TabsTrigger>
         </TabsList>
-        <TabsContent value="runtime" className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <TabsContent
+          value="runtime"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        >
           <div
             className="mb-3 flex min-w-0 flex-wrap items-center gap-2"
             aria-label="Canonical Go log filters"
@@ -275,7 +284,10 @@ export function DesktopActivityPage({
             surface="runtime"
           />
         </TabsContent>
-        <TabsContent value="processes" className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <TabsContent
+          value="processes"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        >
           <ActivityDomainPanel
             key={JSON.stringify([
               targetId,
@@ -302,7 +314,7 @@ export function DesktopActivityPage({
           <TabsContent
             key={name}
             value={name}
-            className="flex min-h-0 min-w-0 flex-1 flex-col gap-3"
+            className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden"
           >
             {(name === "executions" || name === "completions") && (
               <ActivityDomainPanel
@@ -314,6 +326,7 @@ export function DesktopActivityPage({
                   workspaceId,
                 ])}
                 type={name}
+                compactWhenEmpty
                 binding={{
                   targetId,
                   generation: switchGeneration,

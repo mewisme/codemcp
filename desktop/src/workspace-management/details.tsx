@@ -1,5 +1,5 @@
 import { cn } from "cn"
-import { ArrowLeft, Copy, Plus, Trash2, X } from "lucide-react"
+import { ArrowLeft, Copy, MoreHorizontal, Plus, Trash2, X } from "lucide-react"
 import { useState } from "react"
 
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
@@ -12,6 +12,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import type { Workspace } from "@/lib/runtime-domain"
@@ -91,7 +98,7 @@ export function WorkspaceDetail({
             size="icon-sm"
             variant="ghost"
             aria-label="Back to workspaces"
-            className="min-[1800px]:hidden"
+            className="@min-[56rem]/panes:hidden"
             onClick={onClose}
           >
             <ArrowLeft />
@@ -107,6 +114,47 @@ export function WorkspaceDetail({
           >
             {workspace.available === false ? "Unavailable" : "Available"}
           </StatusBadge>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Workspace actions"
+                title="Workspace actions"
+              >
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-44">
+              <DropdownMenuItem
+                onSelect={() =>
+                  void navigator.clipboard?.writeText(workspace.id)
+                }
+              >
+                <Copy /> Copy ID
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={busy}
+                onSelect={() => onEdit("relocate")}
+              >
+                Relocate
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={busy}
+                onSelect={() => onDanger("unregister")}
+              >
+                Unregister
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={busy}
+                onSelect={() => onDanger("purge")}
+              >
+                <Trash2 /> Purge state
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             variant="ghost"
             size="icon-sm"
@@ -171,39 +219,6 @@ export function WorkspaceDetail({
                   ))}
                 </div>
               ) : null}
-            </div>
-            <div className="flex min-w-0 flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => navigator.clipboard?.writeText(workspace.id)}
-              >
-                <Copy /> Copy ID
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => onEdit("relocate")}
-                disabled={busy}
-              >
-                Relocate
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => onDanger("unregister")}
-                disabled={busy}
-              >
-                Unregister
-              </Button>
-              <Button
-                size="sm"
-                variant="destructive"
-                onClick={() => onDanger("purge")}
-                disabled={busy}
-              >
-                Purge state
-              </Button>
             </div>
           </TabsContent>
           <TabsContent value="access" className="m-0 flex flex-col gap-4 p-4">
@@ -353,7 +368,7 @@ export function ContainerDetail({
             size="icon-sm"
             variant="ghost"
             aria-label="Back to containers"
-            className="min-[1800px]:hidden"
+            className="@min-[56rem]/panes:hidden"
             onClick={onClose}
           >
             <ArrowLeft />
@@ -365,6 +380,41 @@ export function ContainerDetail({
             </CardDescription>
           </div>
           <Badge variant="outline">{members.size} members</Badge>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Container actions"
+                title="Container actions"
+              >
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-44">
+              <DropdownMenuItem
+                disabled={busy}
+                onSelect={() => onEdit("container-rename")}
+              >
+                Rename
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() =>
+                  void navigator.clipboard?.writeText(container.id)
+                }
+              >
+                <Copy /> Copy ID
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={busy}
+                onSelect={() => onDanger("container-delete")}
+              >
+                <Trash2 /> Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             size="sm"
             variant="ghost"
@@ -397,31 +447,6 @@ export function ContainerDetail({
               A container groups registered workspaces; deleting it does not
               delete those workspaces.
             </p>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => onEdit("container-rename")}
-                disabled={busy}
-              >
-                Rename
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => navigator.clipboard?.writeText(container.id)}
-              >
-                <Copy /> Copy ID
-              </Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => onDanger("container-delete")}
-                disabled={busy}
-              >
-                <Trash2 /> Delete
-              </Button>
-            </div>
           </TabsContent>
           <TabsContent value="members" className="m-0 flex flex-col gap-3 p-4">
             <p className="text-sm text-muted-foreground">

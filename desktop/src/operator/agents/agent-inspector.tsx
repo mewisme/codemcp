@@ -124,7 +124,7 @@ export function AgentInspector({
       role="complementary"
       aria-label="Agent inspect"
       data-agent-inspect
-      className="flex h-[max(16rem,calc(100dvh-22rem))] max-h-[72rem] min-w-0 flex-col gap-0 overflow-hidden py-0 lg:sticky lg:top-3 lg:self-start"
+      className="flex h-full min-h-0 min-w-0 flex-col gap-0 overflow-hidden py-0"
     >
       <CardHeader className="shrink-0 border-b py-4">
         <div className="flex min-w-0 items-center gap-2">
@@ -133,7 +133,7 @@ export function AgentInspector({
             size="icon-sm"
             aria-label="Back to agents"
             title="Back to agents"
-            className="lg:hidden"
+            className="@min-[56rem]/panes:hidden"
             onClick={onClose}
           >
             <ArrowLeft />

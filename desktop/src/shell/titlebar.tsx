@@ -180,19 +180,19 @@ export function DesktopTitlebar({
   // The command button must stay centered in the WINDOW, not the gap between
   // asymmetric native controls and application actions.
   useLayoutEffect(() => {
-    if (!combined || !onOpenCommand) {
-      return
-    }
+    if (!onOpenCommand) return
     const titlebar = titlebarRef.current
     if (!titlebar) return
     const measure = () => {
       const box = titlebar.getBoundingClientRect()
       if (box.width <= 0) return
       const center = box.left + box.width / 2
-      const leftEdge =
-        leftGroupRef.current?.getBoundingClientRect().right ?? box.left
-      const rightEdge =
-        rightGroupRef.current?.getBoundingClientRect().left ?? box.right
+      const leftEdge = combined
+        ? (leftGroupRef.current?.getBoundingClientRect().right ?? box.left)
+        : box.left + (macos ? 96 : 12)
+      const rightEdge = combined
+        ? (rightGroupRef.current?.getBoundingClientRect().left ?? box.right)
+        : box.right - (macos ? 12 : 144)
       const available = Math.max(
         0,
         Math.floor(2 * Math.min(center - leftEdge, rightEdge - center) - 16)
@@ -309,12 +309,9 @@ export function DesktopTitlebar({
         {onOpenCommand ? (
           <div
             data-titlebar-command-container
-            className={cn(
-              "pointer-events-none absolute inset-y-0 left-1/2 z-10 flex -translate-x-1/2 items-center justify-center",
-              !combined && "max-w-[calc(100%-18rem)]"
-            )}
+            className="pointer-events-none absolute inset-y-0 left-1/2 z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center justify-center"
             style={
-              combined && commandMaxWidth !== null
+              commandMaxWidth !== null
                 ? { maxWidth: commandMaxWidth }
                 : undefined
             }
@@ -325,22 +322,37 @@ export function DesktopTitlebar({
               aria-label="Jump to"
               onClick={onOpenCommand}
               data-titlebar-command
-              data-compact={combined && compact}
+              data-compact={compact}
               className="pointer-events-auto h-7 max-w-full min-w-0 gap-2 px-2 text-foreground/70 hover:text-foreground"
             >
               <DesktopAppIcon className="pointer-events-none size-4 shrink-0 object-contain" />
-              <span className="shrink-0">CodeMCP Desktop</span>
-              {combined && pageLabel && !compact ? (
+              <span
+                className={cn("shrink-0", compact && pageLabel && "hidden")}
+              >
+                CodeMCP Desktop
+              </span>
+              {pageLabel ? (
                 <>
-                  <span className="shrink-0 text-muted-foreground">/</span>
-                  <span className="truncate">{pageLabel}</span>
+                  <span
+                    className={cn(
+                      "shrink-0 text-muted-foreground",
+                      compact && "hidden"
+                    )}
+                  >
+                    /
+                  </span>
+                  <span
+                    data-desktop-titlebar-page-label
+                    className="min-w-0 truncate"
+                    title={pageLabel}
+                  >
+                    {pageLabel}
+                  </span>
                 </>
               ) : null}
-              {(!combined || !compact) && (
-                <Kbd className="shrink-0">Ctrl K</Kbd>
-              )}
+              {!compact && <Kbd className="shrink-0">Ctrl K</Kbd>}
             </Button>
-            {combined && pageLabel ? (
+            {pageLabel ? (
               <span
                 ref={fullLabelRef}
                 aria-hidden="true"
@@ -354,6 +366,15 @@ export function DesktopTitlebar({
               </span>
             ) : null}
           </div>
+        ) : null}
+        {pageLabel ? (
+          <span
+            className="sr-only"
+            aria-live="polite"
+            data-desktop-current-page
+          >
+            Current page: {pageLabel}
+          </span>
         ) : null}
         {!macos ? (
           <div

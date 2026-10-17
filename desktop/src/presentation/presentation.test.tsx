@@ -144,7 +144,6 @@ describe("Desktop presentation preferences", () => {
   it("loads and persists Desktop header layout through appearance preferences", () => {
     const { unmount } = renderFixture({
       mode: "standard",
-      compactPageHeader: true,
       headerLayout: "titlebar",
     })
     const layout = screen.getByRole("radiogroup", {
@@ -161,12 +160,11 @@ describe("Desktop presentation preferences", () => {
     ).toMatchObject({
       headerLayout: "header",
       mode: "standard",
-      compactPageHeader: true,
     })
     fireEvent.click(screen.getByRole("radio", { name: "Titlebar" }))
     expect(
       JSON.parse(window.localStorage.getItem(PRESENTATION_STORAGE_KEY) ?? "{}")
-    ).toMatchObject({ headerLayout: "titlebar", compactPageHeader: true })
+    ).toMatchObject({ headerLayout: "titlebar" })
 
     unmount()
     renderFixture()

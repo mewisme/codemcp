@@ -202,6 +202,28 @@ function setup({
 }
 
 describe("Desktop workspace management", () => {
+  it("fills the page with flexible resource panels without viewport height caps", async () => {
+    setup({ initial: "/workspaces/ws_alpha" })
+    await screen.findByText("Legacy workspace IDs")
+    const page = document.querySelector("[data-workspace-management]")
+    const columns = page?.querySelector("[data-workspace-management-columns]")
+    const list = page?.querySelector("[data-workspace-list]")
+    const inspector = page?.querySelector("[data-workspace-inspector]")
+    const inspectorHeader = inspector?.querySelector(
+      "[data-slot=card-header]"
+    ) as HTMLElement
+
+    expect(page).toHaveClass("h-full", "min-h-0")
+    expect(columns).toHaveClass("flex-1", "items-stretch")
+    expect(list).toHaveClass("h-full", "min-h-0")
+    expect(inspector).toHaveClass("h-full", "min-h-0")
+    expect(
+      within(inspectorHeader).getByRole("button", { name: "Workspace actions" })
+    ).toBeInTheDocument()
+    expect(list?.className).not.toContain("100dvh")
+    expect(inspector?.className).not.toContain("max-h-")
+  })
+
   it("does not claim access was granted when Go rejects the operator mutation", async () => {
     const { client, mutate } = createClient()
     mutate.mockRejectedValueOnce(new Error("permission_denied"))
@@ -237,7 +259,8 @@ describe("Desktop workspace management", () => {
     )
     const { user } = setup({ client, initial: "/workspaces/ws_alpha" })
     await screen.findByText("Legacy workspace IDs")
-    await user.click(screen.getByRole("button", { name: "Unregister" }))
+    await user.click(screen.getByRole("button", { name: "Workspace actions" }))
+    await user.click(screen.getByRole("menuitem", { name: "Unregister" }))
     await user.click(
       within(screen.getByRole("alertdialog")).getByRole("button", {
         name: "Unregister",
@@ -259,7 +282,8 @@ describe("Desktop workspace management", () => {
   it("requires explicit review before a conflict-resolution relocation", async () => {
     const { user, mutate } = setup({ initial: "/workspaces/ws_alpha" })
     await screen.findByText("Legacy workspace IDs")
-    await user.click(screen.getByRole("button", { name: "Relocate" }))
+    await user.click(screen.getByRole("button", { name: "Workspace actions" }))
+    await user.click(screen.getByRole("menuitem", { name: "Relocate" }))
     const path = screen.getByRole("textbox", { name: "New workspace path" })
     await user.clear(path)
     await user.type(path, "/projects/merged")
@@ -294,7 +318,8 @@ describe("Desktop workspace management", () => {
     vi.mocked(client.show).mockRejectedValueOnce(new Error("not_found"))
     const { user } = setup({ client, initial: "/workspaces/ws_alpha" })
     await screen.findByText("Legacy workspace IDs")
-    await user.click(screen.getByRole("button", { name: "Unregister" }))
+    await user.click(screen.getByRole("button", { name: "Workspace actions" }))
+    await user.click(screen.getByRole("menuitem", { name: "Unregister" }))
     await user.click(
       within(screen.getByRole("alertdialog")).getByRole("button", {
         name: "Unregister",
@@ -469,7 +494,8 @@ describe("Desktop workspace management", () => {
     const { user, mutate } = setup({ initial: "/workspaces/ws_alpha" })
     const detail = await screen.findByTestId("workspace-route")
     expect(detail).toHaveTextContent("/workspaces/ws_alpha")
-    await user.click(screen.getByRole("button", { name: "Relocate" }))
+    await user.click(screen.getByRole("button", { name: "Workspace actions" }))
+    await user.click(screen.getByRole("menuitem", { name: "Relocate" }))
     const pathInput = screen.getByRole("textbox", {
       name: "New workspace path",
     })
@@ -518,7 +544,8 @@ describe("Desktop workspace management", () => {
   it("distinguishes unregister from purge and requires typed ID before purging", async () => {
     const { user, mutate } = setup({ initial: "/workspaces/ws_alpha" })
     expect(await screen.findByText("Legacy workspace IDs")).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Purge state" }))
+    await user.click(screen.getByRole("button", { name: "Workspace actions" }))
+    await user.click(screen.getByRole("menuitem", { name: "Purge state" }))
     expect(
       screen.getByRole("button", { name: "Purge local state" })
     ).toBeDisabled()
@@ -570,7 +597,8 @@ describe("Desktop workspace management", () => {
     await user.click(
       screen.getByRole("button", { name: "Inspect container container_new" })
     )
-    await user.click(screen.getByRole("button", { name: "Rename" }))
+    await user.click(screen.getByRole("button", { name: "Container actions" }))
+    await user.click(screen.getByRole("menuitem", { name: "Rename" }))
     const field = screen.getByRole("textbox", { name: "Container name" })
     await user.clear(field)
     await user.type(field, "Platform Core")
@@ -580,7 +608,8 @@ describe("Desktop workspace management", () => {
         screen.getAllByText("Platform Core").length
       ).toBeGreaterThanOrEqual(1)
     )
-    await user.click(screen.getByRole("button", { name: "Delete" }))
+    await user.click(screen.getByRole("button", { name: "Container actions" }))
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }))
     await user.click(screen.getByRole("button", { name: "Delete container" }))
     await waitFor(() =>
       expect(mutate).toHaveBeenCalledWith(

@@ -32,8 +32,15 @@ function DesktopShellFrameContent({ children }: { children: ReactNode }) {
   const [headerPageActions, setHeaderPageActions] =
     useState<HTMLDivElement | null>(null)
   const [right, setRight] = useState<HTMLDivElement | null>(null)
+  const [pageTitle, setPageTitle] = useState<{
+    path: string
+    label: string
+  } | null>(null)
   const activePath = activeDesktopNavigationPath(location.pathname)
-  const pageLabel = navigation.find((item) => item.path === activePath)?.label
+  const pageLabel =
+    pageTitle?.path === location.pathname
+      ? pageTitle.label
+      : navigation.find((item) => item.path === activePath)?.label
 
   return (
     <DesktopTitlebarSlotContext.Provider
@@ -45,6 +52,7 @@ function DesktopShellFrameContent({ children }: { children: ReactNode }) {
         headerPageActions,
         setHeaderPageActions,
         setPageLeading,
+        setPageTitle,
       }}
     >
       <div className="flex h-full min-h-0 flex-col">

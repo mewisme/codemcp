@@ -12,7 +12,6 @@ import {
   DesktopCanvasHero,
   DesktopCanvasPageEffect,
   DesktopCanvasShell,
-  DesktopPageTitle,
 } from "./canvas-hero"
 import { DEFAULT_CANVAS_BACKGROUND, PRESENTATION_STORAGE_KEY } from "./model"
 import { DesktopPresentationProvider, useDesktopPresentation } from "./state"
@@ -337,10 +336,7 @@ describe("Canvas renderer recovery", () => {
       <DesktopPresentationProvider>
         <DesktopCanvasShell>
           <DesktopCanvasPageEffect nativeSurface className="flex-1">
-            <DesktopPageTitle
-              title="OpenAI Workspace"
-              subtitle="Native session"
-            />
+            <div data-testid="native-route-content">Native session</div>
             <div data-testid="native-surface-anchor">Native placeholder</div>
           </DesktopCanvasPageEffect>
         </DesktopCanvasShell>
@@ -355,13 +351,49 @@ describe("Canvas renderer recovery", () => {
     expect(
       screen.queryByTestId("particle-scroll-page-effect")
     ).not.toBeInTheDocument()
-    expect(
-      viewport?.querySelector("[data-desktop-page-title]")
-    ).toBeInTheDocument()
+    expect(viewport).toContainElement(
+      screen.getByTestId("native-route-content")
+    )
+  })
+
+  it("fills the scrollable page viewport without constraining longer content", () => {
+    render(
+      <DesktopPresentationProvider>
+        <DesktopCanvasPageEffect className="min-h-0 flex-1">
+          <main data-testid="page-content" className="flex min-h-full flex-col">
+            Page content
+          </main>
+        </DesktopCanvasPageEffect>
+      </DesktopPresentationProvider>
+    )
+    const pageScroll = document.querySelector("[data-desktop-page-scroll]")
+    const viewport = pageScroll?.querySelector(
+      '[data-slot="scroll-area-viewport"]'
+    )
+    expect(pageScroll).toHaveClass("min-h-0", "flex-1")
+    expect(pageScroll?.className).toContain(
+      "[&_[data-slot=scroll-area-viewport]>div]:h-full!"
+    )
+    expect(viewport).toContainElement(screen.getByTestId("page-content"))
+    expect(pageScroll).not.toHaveClass("overflow-hidden")
+  })
+
+  it("keeps pane-owned pages inside the viewport without a shell scroll area", () => {
+    render(
+      <DesktopPresentationProvider>
+        <DesktopCanvasPageEffect paneOwned className="min-h-0 flex-1">
+          <section data-testid="pane-page">Independent panes</section>
+        </DesktopCanvasPageEffect>
+      </DesktopPresentationProvider>
+    )
+    const viewport = document.querySelector("[data-desktop-pane-viewport]")
+    expect(viewport).toHaveClass("flex", "min-h-0", "overflow-hidden")
+    expect(viewport).toContainElement(screen.getByTestId("pane-page"))
+    expect(document.querySelector("[data-desktop-page-scroll]")).toBeNull()
   })
 
   it.each(["ripple", "glitch", "retro-dither", "canvas", "glyph-rain"])(
-    "renders %s at the screen level without synthetic artwork in the title",
+    "renders %s at the screen level without inserting title artwork",
     async (effect) => {
       window.localStorage.setItem(
         PRESENTATION_STORAGE_KEY,
@@ -375,50 +407,18 @@ describe("Canvas renderer recovery", () => {
       render(
         <DesktopPresentationProvider>
           <DesktopCanvasShell>
-            <DesktopPageTitle
-              title="Agents"
-              subtitle="Managed agents and follow-up actions"
-            />
+            <main data-testid="canvas-page-content">Agents</main>
           </DesktopCanvasShell>
         </DesktopPresentationProvider>
       )
       const shell = document.querySelector("[data-desktop-canvas-shell]")
-      const title = document.querySelector("[data-desktop-page-title]")
       await waitFor(() =>
         expect(shell).toHaveAttribute("data-canvas-effect", effect)
       )
-      expect(title?.querySelector("[data-canvas-art]")).toHaveAttribute(
-        "data-canvas-art",
-        "grid"
-      )
-      expect(title?.querySelector("[data-desktop-cm-watermark]")).toBeNull()
-      expect(title?.querySelector("[data-canvas-art]")).toHaveClass(
-        "bg-transparent"
-      )
-      expect(title?.querySelector("[data-canvas-art]")).not.toHaveClass(
-        "bg-[repeating-linear-gradient(0deg,var(--color-card)_0px,var(--color-card)_5px,var(--color-muted)_6px)]"
-      )
+      expect(shell).toContainElement(screen.getByTestId("canvas-page-content"))
+      expect(shell?.querySelector("[data-desktop-page-title]")).toBeNull()
     }
   )
-
-  it("keeps page title and subtitle visible with compact headers enabled", () => {
-    window.localStorage.setItem(
-      PRESENTATION_STORAGE_KEY,
-      JSON.stringify({ mode: "standard", compactPageHeader: true })
-    )
-    render(
-      <DesktopPresentationProvider>
-        <DesktopPageTitle title="Agents" subtitle="Managed agents" />
-      </DesktopPresentationProvider>
-    )
-    const title = screen.getByLabelText("Agents page title")
-    expect(title).toHaveClass("h-24")
-    expect(screen.getByText("Agents")).toBeVisible()
-    expect(screen.getByText("Managed agents")).toBeVisible()
-    expect(title.querySelector("[data-canvas-art]")).toContainElement(
-      screen.getByText("Managed agents")
-    )
-  })
 
   it.each([
     ["peel", "peel-page-effect"],
@@ -459,7 +459,7 @@ describe("Canvas renderer recovery", () => {
     }
   )
 
-  it("changes the screen effect live while keeping the title neutral", async () => {
+  it("changes the screen effect live without inserting page title artwork", async () => {
     window.localStorage.setItem(
       PRESENTATION_STORAGE_KEY,
       JSON.stringify({ mode: "canvas", renderer: "webgl", effect: "ripple" })
@@ -467,7 +467,7 @@ describe("Canvas renderer recovery", () => {
     render(
       <DesktopPresentationProvider>
         <DesktopCanvasShell>
-          <DesktopPageTitle title="Home" subtitle="Local operations" />
+          <main data-testid="canvas-page-content">Local operations</main>
           <SwitchCanvasEffect />
         </DesktopCanvasShell>
       </DesktopPresentationProvider>
@@ -483,14 +483,8 @@ describe("Canvas renderer recovery", () => {
         document.querySelector("[data-desktop-canvas-shell]")
       ).toHaveAttribute("data-canvas-effect", "glitch")
     )
-    expect(
-      document.querySelector("[data-desktop-page-title] [data-canvas-art]")
-    ).toHaveAttribute("data-canvas-art", "grid")
-    expect(
-      document.querySelector(
-        "[data-desktop-page-title] [data-desktop-cm-watermark]"
-      )
-    ).toBeNull()
+    expect(screen.getByTestId("canvas-page-content")).toBeInTheDocument()
+    expect(document.querySelector("[data-desktop-page-title]")).toBeNull()
   })
 
   it("falls back to matching WebGL effect after a WebGPU render exception and permits a manual retry", async () => {

@@ -134,6 +134,12 @@ export function useCatalogBrowser({
     setError("")
   }
 
+  function clearSelection() {
+    setSelection(null)
+    setResult(null)
+    setError("")
+  }
+
   async function run(confirmed = false) {
     if (
       !selected ||
@@ -245,6 +251,7 @@ export function useCatalogBrowser({
     setConfirmation,
     setRevision,
     pick,
+    clearSelection,
     run,
     matching,
     visible,

@@ -1,3 +1,4 @@
+import { RadioTower, RefreshCw, Stethoscope, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { JsonViewer } from "@/components/display/json-viewer"
@@ -5,8 +6,14 @@ import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { cn } from "@/lib/utils"
 import { useRuntimeStatusSnapshot } from "@/runtime/status-store-context"
 import { DesktopConfirmation } from "@/shell/desktop-confirmation"
+import {
+  DesktopPageActionButton,
+  DesktopPageActionTooltip,
+  DesktopPageHeaderActions,
+} from "@/shell/page-header-actions"
 
 import {
   clearFinishedProcess,
@@ -37,9 +44,11 @@ function stateFor(record: DomainRecord) {
 export function ActivityDomainPanel({
   type,
   binding,
+  compactWhenEmpty = false,
 }: {
   type: DomainType
   binding: DomainBinding
+  compactWhenEmpty?: boolean
 }) {
   const [rows, setRows] = useState<DomainRecord[]>([])
   const [limit, setLimit] = useState(100)
@@ -248,50 +257,72 @@ export function ActivityDomainPanel({
       ? (detail as unknown as { stdout: string; stderr: string })
       : null
   const MAX_OUTPUT = 100000
+  const inspectorOpen = Boolean(selected || doctor !== null || feed !== null)
+  const showPanes = !compactWhenEmpty || rows.length > 0 || inspectorOpen
+  const closeInspector = () => {
+    setSelected("")
+    setDetail(null)
+    setDoctor(null)
+    setFeed(null)
+  }
   return (
     <section
-      className="flex min-w-0 flex-col gap-3"
+      className={cn(
+        "flex min-h-0 min-w-0 flex-col gap-3",
+        showPanes ? "flex-1" : "shrink-0"
+      )}
       aria-label={`${type} Go records`}
     >
-      <p className="text-xs text-muted-foreground">
-        Canonical Go {type} records. Live events below remain separate from
-        retained history and process state.
-      </p>
+      <DesktopPageHeaderActions>
+        <DesktopPageActionTooltip label={`Refresh ${type}`}>
+          <DesktopPageActionButton
+            size="sm"
+            variant="outline"
+            aria-label={`Refresh ${type}`}
+            title={`Refresh ${type}`}
+            disabled={!ready || loading || working}
+            onClick={() => void refresh(epoch.current, limit)}
+          >
+            <RefreshCw data-icon="inline-start" />
+            <span data-desktop-action-label>Refresh {type}</span>
+          </DesktopPageActionButton>
+        </DesktopPageActionTooltip>
+        {type !== "processes" && (
+          <DesktopPageActionTooltip label="Inspect Go feed snapshot">
+            <DesktopPageActionButton
+              size="sm"
+              variant="outline"
+              aria-label="Inspect Go feed snapshot"
+              title="Inspect Go feed snapshot"
+              disabled={!ready || loading || working}
+              onClick={() => void inspect("feed")}
+            >
+              <RadioTower data-icon="inline-start" />
+              <span data-desktop-action-label>Inspect Go feed snapshot</span>
+            </DesktopPageActionButton>
+          </DesktopPageActionTooltip>
+        )}
+        {type === "completions" && (
+          <DesktopPageActionTooltip label="Current / Doctor">
+            <DesktopPageActionButton
+              size="sm"
+              variant="outline"
+              aria-label="Current / Doctor"
+              title="Current / Doctor"
+              disabled={!ready || loading || working}
+              onClick={() => void inspect("health")}
+            >
+              <Stethoscope data-icon="inline-start" />
+              <span data-desktop-action-label>Current / Doctor</span>
+            </DesktopPageActionButton>
+          </DesktopPageActionTooltip>
+        )}
+      </DesktopPageHeaderActions>
       {!ready && (
         <p role="status" className="text-xs text-muted-foreground">
           Select a registered workspace and connected runtime to inspect {type}.
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!ready || loading || working}
-          onClick={() => void refresh(epoch.current, limit)}
-        >
-          Refresh {type}
-        </Button>
-        {type !== "processes" && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!ready || loading || working}
-            onClick={() => void inspect("feed")}
-          >
-            Inspect Go feed snapshot
-          </Button>
-        )}
-        {type === "completions" && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!ready || loading || working}
-            onClick={() => void inspect("health")}
-          >
-            Current / Doctor
-          </Button>
-        )}
-      </div>
       {loading && (
         <p role="status" className="text-xs">
           Loading {type}…
@@ -307,147 +338,190 @@ export function ActivityDomainPanel({
           No retained {type} for this workspace.
         </p>
       )}
-      {rows.length > 0 && (
-        <>
-          <Input
-            aria-label={`Search ${type}`}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder={`Search ${type}`}
-          />
-          <p className="text-xs text-muted-foreground">
-            Showing {visible.length} of {rows.length} returned records
-            {type !== "processes" && rows.length >= limit
-              ? " · history may contain older entries"
-              : ""}
-          </p>
-          <ScrollArea className="h-56 w-full min-w-0 rounded-md border">
-            <div className="flex min-w-0 flex-col p-1">
-              {visible.map((row) => (
-                <button
-                  type="button"
-                  key={row.id}
-                  aria-label={`Inspect ${type === "processes" ? "process" : type.slice(0, -1)} ${row.id}`}
-                  onClick={() => void show(row.id)}
-                  className="flex min-w-0 items-center justify-between gap-3 rounded p-2 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="truncate text-xs font-medium">
-                      {labelFor(row)}
-                    </span>
-                    <span className="font-mono text-[11px] break-all text-muted-foreground">
-                      {row.id}
-                    </span>
-                  </span>
-                  <SemanticStatusBadge status={stateFor(row)} />
-                </button>
-              ))}
-            </div>
-          </ScrollArea>
-          {type !== "processes" && rows.length >= limit && limit < 500 && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={loading || working}
-              onClick={() => {
-                const next = Math.min(500, limit + 100)
-                setLimit(next)
-                void refresh(epoch.current, next)
-              }}
-            >
-              Load older records
-            </Button>
-          )}
-          {type !== "processes" && limit === 500 && rows.length >= 500 && (
-            <p role="status" className="text-xs text-muted-foreground">
-              History capped at 500 recent records; older pages are unavailable
-              through this Go operation.
-            </p>
-          )}
-        </>
-      )}
-      {selected && (
+      {showPanes && (
         <div
-          className="flex min-w-0 flex-col gap-2 rounded-md border p-3"
-          data-domain-detail
+          data-activity-domain-panes
+          className={cn(
+            "grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] gap-3 overflow-hidden",
+            inspectorOpen &&
+              "@min-[56rem]/activity:grid-cols-[minmax(0,1fr)_minmax(22rem,1fr)]"
+          )}
         >
-          <div className="flex items-center justify-between gap-2 text-sm font-medium">
-            <span className="min-w-0 break-all">Detail · {selected}</span>
-            {type === "processes" &&
-              activeRow &&
-              !("status" in activeRow) &&
-              !activeRow.running && (
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  disabled={working || !ready}
-                  onClick={() => setPendingClear(activeRow as ProcessRecord)}
+          <div
+            data-activity-domain-list
+            className={cn(
+              "flex min-h-0 min-w-0 flex-col gap-2 overflow-hidden",
+              inspectorOpen && "hidden @min-[56rem]/activity:flex"
+            )}
+          >
+            {rows.length > 0 && (
+              <>
+                <Input
+                  aria-label={`Search ${type}`}
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                  placeholder={`Search ${type}`}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Showing {visible.length} of {rows.length} returned records
+                  {type !== "processes" && rows.length >= limit
+                    ? " · history may contain older entries"
+                    : ""}
+                </p>
+                <ScrollArea
+                  data-activity-domain-scroll
+                  className="min-h-0 min-w-0 flex-1 rounded-md border [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!"
                 >
-                  Clear finished
-                </Button>
-              )}
+                  <div className="flex min-w-0 flex-col p-1">
+                    {visible.map((row) => (
+                      <button
+                        type="button"
+                        key={row.id}
+                        aria-label={`Inspect ${type === "processes" ? "process" : type.slice(0, -1)} ${row.id}`}
+                        onClick={() => void show(row.id)}
+                        className="flex min-w-0 items-center justify-between gap-3 rounded p-2 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <span className="flex min-w-0 flex-col gap-0.5">
+                          <span className="truncate text-xs font-medium">
+                            {labelFor(row)}
+                          </span>
+                          <span className="font-mono text-[11px] break-all text-muted-foreground">
+                            {row.id}
+                          </span>
+                        </span>
+                        <SemanticStatusBadge status={stateFor(row)} />
+                      </button>
+                    ))}
+                  </div>
+                </ScrollArea>
+                {type !== "processes" &&
+                  rows.length >= limit &&
+                  limit < 500 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={loading || working}
+                      onClick={() => {
+                        const next = Math.min(500, limit + 100)
+                        setLimit(next)
+                        void refresh(epoch.current, next)
+                      }}
+                    >
+                      Load older records
+                    </Button>
+                  )}
+                {type !== "processes" &&
+                  limit === 500 &&
+                  rows.length >= 500 && (
+                    <p role="status" className="text-xs text-muted-foreground">
+                      History capped at 500 recent records; older pages are
+                      unavailable through this Go operation.
+                    </p>
+                  )}
+              </>
+            )}
           </div>
-          {working && (
-            <p role="status" className="text-xs">
-              Checking Go detail…
-            </p>
-          )}
-          {detail !== null && (
-            <ScrollArea className="h-64 w-full min-w-0 rounded-md border p-2">
-              <JsonViewer
-                value={
-                  type === "executions" &&
-                  detail &&
-                  typeof detail === "object" &&
-                  "execution" in detail
-                    ? (detail as { execution: unknown }).execution
-                    : detail
-                }
-              />
-            </ScrollArea>
-          )}
-          {output && (
-            <>
-              {(["stdout", "stderr"] as const).map(
-                (channel) =>
-                  output[channel] && (
-                    <div key={channel} className="min-w-0">
-                      <p className="text-xs font-medium">
-                        {channel} ·{" "}
-                        {output[channel].length > MAX_OUTPUT
-                          ? "preview truncated"
-                          : "retained Go output"}
-                      </p>
-                      <ScrollArea className="h-32 w-full min-w-0 rounded-md border">
-                        <pre className="p-2 text-xs break-all whitespace-pre-wrap">
-                          {output[channel].slice(0, MAX_OUTPUT)}
-                        </pre>
-                      </ScrollArea>
+          {inspectorOpen && (
+            <div
+              data-domain-detail
+              className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border"
+            >
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2 text-sm font-medium">
+                <span className="min-w-0 truncate">
+                  {selected ? `Detail · ${selected}` : "Go diagnostics"}
+                </span>
+                <div className="flex shrink-0 items-center gap-1">
+                  {type === "processes" &&
+                    activeRow &&
+                    !("status" in activeRow) &&
+                    !activeRow.running && (
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={working || !ready}
+                        onClick={() =>
+                          setPendingClear(activeRow as ProcessRecord)
+                        }
+                      >
+                        Clear finished
+                      </Button>
+                    )}
+                  <Button
+                    aria-label="Close Go inspector"
+                    size="icon-sm"
+                    variant="ghost"
+                    onClick={closeInspector}
+                  >
+                    <X />
+                  </Button>
+                </div>
+              </div>
+              <ScrollArea
+                data-activity-domain-inspector-scroll
+                className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!"
+              >
+                <div className="flex min-w-0 flex-col gap-3 p-3">
+                  {working && (
+                    <p role="status" className="text-xs">
+                      Checking Go detail…
+                    </p>
+                  )}
+                  {detail !== null && (
+                    <div className="min-w-0 rounded-md border p-2">
+                      <JsonViewer
+                        value={
+                          type === "executions" &&
+                          detail &&
+                          typeof detail === "object" &&
+                          "execution" in detail
+                            ? (detail as { execution: unknown }).execution
+                            : detail
+                        }
+                      />
                     </div>
-                  )
-              )}
-            </>
+                  )}
+                  {output &&
+                    (["stdout", "stderr"] as const).map(
+                      (channel) =>
+                        output[channel] && (
+                          <div key={channel} className="min-w-0">
+                            <p className="text-xs font-medium">
+                              {channel} ·{" "}
+                              {output[channel].length > MAX_OUTPUT
+                                ? "preview truncated"
+                                : "retained Go output"}
+                            </p>
+                            <pre className="rounded-md border p-2 text-xs break-all whitespace-pre-wrap">
+                              {output[channel].slice(0, MAX_OUTPUT)}
+                            </pre>
+                          </div>
+                        )
+                    )}
+                  {doctor !== null && (
+                    <div className="min-w-0 rounded-md border p-3 text-xs">
+                      <p className="font-medium">
+                        Completion current and doctor snapshot
+                      </p>
+                      <JsonViewer value={doctor} />
+                    </div>
+                  )}
+                  {feed !== null && (
+                    <div className="min-w-0 rounded-md border p-3 text-xs">
+                      <p className="font-medium">
+                        Feed snapshot · sequence{" "}
+                        {feed.latest_sequence ?? "unknown"}
+                      </p>
+                      <p className="text-muted-foreground">
+                        Point-in-time Go snapshot; not a subscription. Live
+                        event stream remains below.
+                      </p>
+                      <JsonViewer value={feed} />
+                    </div>
+                  )}
+                </div>
+              </ScrollArea>
+            </div>
           )}
-        </div>
-      )}
-      {doctor !== null && (
-        <div className="min-w-0 rounded-md border p-3 text-xs">
-          <p className="font-medium">Completion current and doctor snapshot</p>
-          <JsonViewer value={doctor} />
-        </div>
-      )}
-      {feed !== null && (
-        <div className="min-w-0 rounded-md border p-3 text-xs">
-          <p className="font-medium">
-            Feed snapshot · sequence {feed.latest_sequence ?? "unknown"}
-          </p>
-          <p className="text-muted-foreground">
-            Point-in-time Go snapshot; not a subscription. Live event stream
-            remains below.
-          </p>
-          <ScrollArea className="h-40 w-full min-w-0">
-            <JsonViewer value={feed} />
-          </ScrollArea>
         </div>
       )}
       <DesktopConfirmation

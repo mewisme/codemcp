@@ -9,6 +9,9 @@ import {
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
+import { TooltipProvider } from "@/components/ui/tooltip"
+
+import { DesktopTitlebarSlotContext } from "../../shell/titlebar-slots"
 import type { OperatorAgent } from "../client"
 import * as operatorClient from "../client"
 import { DesktopAgentsPage } from "./index"
@@ -21,6 +24,7 @@ vi.mock("../client", async (importOriginal) => {
     waitOperatorAgent: vi.fn(),
     cancelOperatorAgent: vi.fn(),
     listOperatorAgents: vi.fn(),
+    spawnOperatorAgent: vi.fn(),
   }
 })
 
@@ -40,6 +44,71 @@ describe("DesktopAgentsPage", () => {
     vi.mocked(operatorClient.waitOperatorAgent).mockReset()
     vi.mocked(operatorClient.cancelOperatorAgent).mockReset()
     vi.mocked(operatorClient.listOperatorAgents).mockReset()
+    vi.mocked(operatorClient.spawnOperatorAgent).mockReset()
+  })
+
+  it("keeps one Spawn action in the titlebar when a narrow inspector hides the list", async () => {
+    const user = userEvent.setup()
+    const titlebar = document.createElement("div")
+    document.body.appendChild(titlebar)
+    vi.mocked(operatorClient.getOperatorAgent).mockResolvedValue(agent)
+    const { unmount } = render(
+      <TooltipProvider>
+        <DesktopTitlebarSlotContext.Provider
+          value={{
+            left: null,
+            right: null,
+            pageLeading: null,
+            pageActions: titlebar,
+          }}
+        >
+          <DesktopAgentsPage
+            agents={[agent]}
+            targetId="runtime_one"
+            generation={1}
+            runId="run_one"
+            connected
+            workspaceId="ws_one"
+          />
+        </DesktopTitlebarSlotContext.Provider>
+      </TooltipProvider>
+    )
+    expect(
+      titlebar.querySelectorAll("[data-desktop-page-actions]")
+    ).toHaveLength(1)
+    expect(
+      within(titlebar).getByRole("button", { name: "Spawn agent" })
+    ).toBeEnabled()
+    await user.click(
+      screen.getByRole("button", { name: "Inspect agent agent_one" })
+    )
+    expect(screen.getByRole("region", { name: "Desktop agents" })).toHaveClass(
+      "hidden"
+    )
+    expect(
+      within(titlebar).getAllByRole("button", { name: "Spawn agent" })
+    ).toHaveLength(1)
+    await user.click(
+      within(titlebar).getByRole("button", { name: "Spawn agent" })
+    )
+    expect(
+      screen.getByRole("dialog", { name: "Spawn managed agent" })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("textbox", { name: "Agent workspace ID" })
+    ).toHaveValue("ws_one")
+    expect(
+      screen.getByRole("textbox", { name: "Agent workspace ID" })
+    ).toBeDisabled()
+    unmount()
+    titlebar.remove()
+  })
+
+  it("keeps Spawn disabled without a complete runtime binding", () => {
+    render(
+      <DesktopAgentsPage agents={[agent]} targetId="runtime_one" connected />
+    )
+    expect(screen.getByRole("button", { name: "Spawn agent" })).toBeDisabled()
   })
 
   it("filters agent projections by workspace", () => {
@@ -97,8 +166,13 @@ describe("DesktopAgentsPage", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     expect(screen.getByRole("region", { name: "Desktop agents" })).toHaveClass(
       "hidden",
-      "lg:flex"
+      "@min-[56rem]/panes:flex"
     )
+    expect(container.querySelector("[data-agent-list-scroll]")).toHaveClass(
+      "flex-1",
+      "min-h-0"
+    )
+    expect(panel).toHaveClass("h-full")
     expect(panel).toHaveAttribute("data-slot", "card")
     expect(
       screen.getByRole("button", { name: "Inspect agent agent_one" })

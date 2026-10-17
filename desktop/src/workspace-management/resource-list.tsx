@@ -94,7 +94,7 @@ export function WorkspaceResourceList({
       className={cn(
         "flex min-w-0 flex-col gap-0 overflow-hidden py-0",
         panelHeight,
-        id && "hidden min-[1800px]:flex"
+        id && "hidden @min-[56rem]/panes:flex"
       )}
     >
       <CardHeader className="shrink-0 gap-3 border-b py-4">

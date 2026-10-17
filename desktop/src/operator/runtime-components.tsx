@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import { StatusBadge } from "@/components/display/status-badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Select,
   SelectContent,
@@ -49,9 +50,11 @@ function statusTone(state: ReturnType<typeof componentState>) {
 export function RuntimeComponentsExplorer({
   compact = false,
   initialFilter = "all",
+  className = "",
 }: {
   compact?: boolean
   initialFilter?: ComponentFilter
+  className?: string
 }) {
   const snapshot = useRuntimeStatusSnapshot()
   const client = useContext(RuntimeClientContext)
@@ -189,7 +192,7 @@ export function RuntimeComponentsExplorer({
     <section
       aria-label="Runtime components explorer"
       data-runtime-components
-      className="flex min-w-0 flex-col gap-3"
+      className={`flex min-h-0 w-full min-w-0 flex-col gap-3 ${className}`}
     >
       <div className="flex min-w-0 flex-wrap gap-2">
         <div className="relative min-w-36 flex-1">
@@ -227,133 +230,139 @@ export function RuntimeComponentsExplorer({
             "Waiting for an authenticated Go runtime snapshot."}
         </p>
       ) : rows.length ? (
-        <div className="flex min-w-0 flex-col gap-1">
-          {rows.slice(0, limit).map((item) => (
-            <div
-              key={item.id}
-              className="min-w-0 rounded-lg border"
-              data-component-id={item.id}
-            >
-              <button
-                type="button"
-                aria-label={`Inspect ${componentTitle(item)}`}
-                aria-expanded={selected === item.id}
-                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring"
-                onClick={() => setSelected(selected === item.id ? "" : item.id)}
+        <ScrollArea className="min-h-0 w-full min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!">
+          <div className="flex w-full min-w-0 flex-col gap-1">
+            {rows.slice(0, limit).map((item) => (
+              <div
+                key={item.id}
+                className="min-w-0 rounded-lg border"
+                data-component-id={item.id}
               >
-                <span className="min-w-0">
-                  <span className="block truncate text-xs font-medium">
-                    {componentTitle(item)}
-                  </span>
-                  <span className="block truncate text-[11px] text-muted-foreground">
-                    {item.owner}
-                  </span>
-                </span>
-                <StatusBadge tone={statusTone(componentState(item))}>
-                  {componentState(item)}
-                </StatusBadge>
-              </button>
-              {selected === item.id && detail && (
-                <div
-                  className="flex flex-col gap-2 border-t p-3 text-xs"
-                  data-component-detail
+                <button
+                  type="button"
+                  aria-label={`Inspect ${componentTitle(item)}`}
+                  aria-expanded={selected === item.id}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring"
+                  onClick={() =>
+                    setSelected(selected === item.id ? "" : item.id)
+                  }
                 >
-                  <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-                    <dt className="text-muted-foreground">Target</dt>
-                    <dd className="break-all">{detail.id}</dd>
-                    <dt className="text-muted-foreground">Phase</dt>
-                    <dd>{detail.phase}</dd>
-                    <dt className="text-muted-foreground">Health</dt>
-                    <dd>
-                      {detail.health}
-                      {detail.stale ? " · Stale" : ""}
-                    </dd>
-                    <dt className="text-muted-foreground">Configured</dt>
-                    <dd>
-                      {detail.configured === null
-                        ? "Unknown"
-                        : detail.configured
-                          ? "Yes"
-                          : "No"}
-                    </dd>
-                    <dt className="text-muted-foreground">Owner</dt>
-                    <dd className="break-all">{detail.owner}</dd>
-                    <dt className="text-muted-foreground">Revision</dt>
-                    <dd>{detail.revision}</dd>
-                    <dt className="text-muted-foreground">Observed</dt>
-                    <dd>
-                      {formatUserTime(detail.observed_at, {
-                        variant: "timeWithSeconds",
-                      })}
-                    </dd>
-                    {detail.operation_id && (
-                      <>
-                        <dt className="text-muted-foreground">Operation</dt>
-                        <dd className="break-all">{detail.operation_id}</dd>
-                      </>
-                    )}
-                    {detail.operation_step && (
-                      <>
-                        <dt className="text-muted-foreground">Progress</dt>
-                        <dd>{detail.operation_step}</dd>
-                      </>
-                    )}
-                  </dl>
-                  {detail.details && Object.keys(detail.details).length > 0 && (
-                    <p className="text-muted-foreground">
-                      {Object.entries(detail.details)
-                        .map(([key, value]) => `${key}: ${value}`)
-                        .join(" · ")}
-                    </p>
-                  )}
-                  {detail.reason_code && (
-                    <p className="flex items-center gap-1 text-muted-foreground">
-                      <CircleAlert className="size-3.5" /> {detail.reason_code}
-                    </p>
-                  )}
-                  <div className="flex items-center justify-between gap-2 border-t pt-2">
-                    <span className="text-muted-foreground">
-                      {!detail.actions?.length
-                        ? "Inspect only"
-                        : detail.actions
-                            .map(
-                              (action) =>
-                                `${action.action}: ${action.allowed && action.supported ? "allowed" : "unavailable"}`
-                            )
-                            .join(" · ")}
+                  <span className="min-w-0">
+                    <span className="block truncate text-xs font-medium">
+                      {componentTitle(item)}
                     </span>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!canRestart || busy}
-                      onClick={askRestart}
-                    >
-                      <RotateCcw data-icon="inline-start" /> Restart
-                    </Button>
+                    <span className="block truncate text-[11px] text-muted-foreground">
+                      {item.owner}
+                    </span>
+                  </span>
+                  <StatusBadge tone={statusTone(componentState(item))}>
+                    {componentState(item)}
+                  </StatusBadge>
+                </button>
+                {selected === item.id && detail && (
+                  <div
+                    className="flex flex-col gap-2 border-t p-3 text-xs"
+                    data-component-detail
+                  >
+                    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+                      <dt className="text-muted-foreground">Target</dt>
+                      <dd className="break-all">{detail.id}</dd>
+                      <dt className="text-muted-foreground">Phase</dt>
+                      <dd>{detail.phase}</dd>
+                      <dt className="text-muted-foreground">Health</dt>
+                      <dd>
+                        {detail.health}
+                        {detail.stale ? " · Stale" : ""}
+                      </dd>
+                      <dt className="text-muted-foreground">Configured</dt>
+                      <dd>
+                        {detail.configured === null
+                          ? "Unknown"
+                          : detail.configured
+                            ? "Yes"
+                            : "No"}
+                      </dd>
+                      <dt className="text-muted-foreground">Owner</dt>
+                      <dd className="break-all">{detail.owner}</dd>
+                      <dt className="text-muted-foreground">Revision</dt>
+                      <dd>{detail.revision}</dd>
+                      <dt className="text-muted-foreground">Observed</dt>
+                      <dd>
+                        {formatUserTime(detail.observed_at, {
+                          variant: "timeWithSeconds",
+                        })}
+                      </dd>
+                      {detail.operation_id && (
+                        <>
+                          <dt className="text-muted-foreground">Operation</dt>
+                          <dd className="break-all">{detail.operation_id}</dd>
+                        </>
+                      )}
+                      {detail.operation_step && (
+                        <>
+                          <dt className="text-muted-foreground">Progress</dt>
+                          <dd>{detail.operation_step}</dd>
+                        </>
+                      )}
+                    </dl>
+                    {detail.details &&
+                      Object.keys(detail.details).length > 0 && (
+                        <p className="text-muted-foreground">
+                          {Object.entries(detail.details)
+                            .map(([key, value]) => `${key}: ${value}`)
+                            .join(" · ")}
+                        </p>
+                      )}
+                    {detail.reason_code && (
+                      <p className="flex items-center gap-1 text-muted-foreground">
+                        <CircleAlert className="size-3.5" />{" "}
+                        {detail.reason_code}
+                      </p>
+                    )}
+                    <div className="flex items-center justify-between gap-2 border-t pt-2">
+                      <span className="text-muted-foreground">
+                        {!detail.actions?.length
+                          ? "Inspect only"
+                          : detail.actions
+                              .map(
+                                (action) =>
+                                  `${action.action}: ${action.allowed && action.supported ? "allowed" : "unavailable"}`
+                              )
+                              .join(" · ")}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!canRestart || busy}
+                        onClick={askRestart}
+                      >
+                        <RotateCcw data-icon="inline-start" /> Restart
+                      </Button>
+                    </div>
+                    {lifecycle?.componentId === item.id && (
+                      <p role="status" data-component-verification>
+                        {verified
+                          ? "Verified ready on a newer Go status revision"
+                          : lifecycle.phase === "unverified"
+                            ? "Readiness not verified. Inspect status before retrying."
+                            : "Restart acknowledged; waiting for verified terminal readiness."}
+                      </p>
+                    )}
                   </div>
-                  {lifecycle?.componentId === item.id && (
-                    <p role="status" data-component-verification>
-                      {verified
-                        ? "Verified ready on a newer Go status revision"
-                        : lifecycle.phase === "unverified"
-                          ? "Readiness not verified. Inspect status before retrying."
-                          : "Restart acknowledged; waiting for verified terminal readiness."}
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-          ))}
-          {rows.length > limit && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setLimit((count) => count + 100)}
-            >
-              Show more components ({rows.length - limit} remaining)
-            </Button>
-          )}
-        </div>
+                )}
+              </div>
+            ))}
+            {rows.length > limit && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setLimit((count) => count + 100)}
+              >
+                Show more components ({rows.length - limit} remaining)
+              </Button>
+            )}
+          </div>
+        </ScrollArea>
       ) : (
         <p className="text-xs text-muted-foreground">
           No components match the current filter.

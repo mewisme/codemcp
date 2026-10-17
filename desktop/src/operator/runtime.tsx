@@ -13,7 +13,7 @@ import {
 
 import { JsonViewer } from "@/components/display/json-viewer"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
+import { Card, CardAction, CardContent, CardHeader } from "@/components/ui/card"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -79,9 +79,13 @@ export function DesktopRuntimeOperatorPage({
   } = useRuntimeActions({ target, phase, generation, runId, onRefresh })
 
   return (
-    <div className="flex flex-col gap-3">
-      <Card size="sm" data-runtime-management-card className="gap-0 py-0">
-        <CardContent className="flex flex-col gap-0 p-3 sm:p-4">
+    <div className="flex min-h-full min-w-0 flex-col gap-3">
+      <Card
+        size="sm"
+        data-runtime-management-card
+        className="min-w-0 shrink-0 gap-0 py-0"
+      >
+        <CardHeader className="flex flex-row flex-wrap items-center gap-3 border-b p-3 sm:p-4">
           <div className="flex min-w-0 flex-wrap items-center gap-3 py-1">
             <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted text-foreground">
               <Server className="size-5" aria-hidden="true" />
@@ -115,78 +119,73 @@ export function DesktopRuntimeOperatorPage({
               </span>
             </div>
           </div>
-          <Separator className="my-3" />
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-muted-foreground">
-              Runtime management
-            </span>
-            <div className="flex items-center gap-1.5">
-              <Button
-                aria-label="Refresh runtime"
-                title="Refresh runtime"
-                size="icon-sm"
-                variant="ghost"
-                onClick={() => void onRefresh()}
-                disabled={busy}
-              >
-                <RefreshCw className="size-4" />
+          <CardAction className="ml-auto flex shrink-0 items-center gap-1.5 self-center">
+            <Button
+              aria-label="Refresh runtime"
+              title="Refresh runtime"
+              size="icon-sm"
+              variant="ghost"
+              onClick={() => void onRefresh()}
+              disabled={busy}
+            >
+              <RefreshCw className="size-4" />
+            </Button>
+            {canStart && (
+              <Button size="sm" onClick={() => void launch()} disabled={busy}>
+                <ArrowUpCircle data-icon="inline-start" /> Start runtime
               </Button>
-              {canStart && (
-                <Button size="sm" onClick={() => void launch()} disabled={busy}>
-                  <ArrowUpCircle data-icon="inline-start" /> Start runtime
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="icon-sm"
+                  variant="outline"
+                  aria-label="More runtime actions"
+                  disabled={busy || !target}
+                >
+                  <MoreHorizontal className="size-4" />
                 </Button>
-              )}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    size="icon-sm"
-                    variant="outline"
-                    aria-label="More runtime actions"
-                    disabled={busy || !target}
-                  >
-                    <MoreHorizontal className="size-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-48">
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-48">
+                <DropdownMenuItem
+                  disabled={!canStart || busy}
+                  onSelect={() => void launch()}
+                >
+                  <ArrowUpCircle /> Start runtime
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!canRestart || busy}
+                  onSelect={() => setAction("restart")}
+                >
+                  <RotateCcw /> Restart runtime
+                </DropdownMenuItem>
+                {canDevRestart && (
                   <DropdownMenuItem
-                    disabled={!canStart || busy}
-                    onSelect={() => void launch()}
+                    disabled={!canDevRestart || busy}
+                    onSelect={() => setAction("dev-restart")}
                   >
-                    <ArrowUpCircle /> Start runtime
+                    <Hammer /> Dev rebuild & restart
                   </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={!canRestart || busy}
-                    onSelect={() => setAction("restart")}
-                  >
-                    <RotateCcw /> Restart runtime
-                  </DropdownMenuItem>
-                  {canDevRestart && (
-                    <DropdownMenuItem
-                      disabled={!canDevRestart || busy}
-                      onSelect={() => setAction("dev-restart")}
-                    >
-                      <Hammer /> Dev rebuild & restart
-                    </DropdownMenuItem>
-                  )}
-                  <DropdownMenuItem
-                    disabled={!canRetry || busy}
-                    onSelect={() => void retry()}
-                  >
-                    <Wrench /> Retry attachment
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    disabled={!canStop || busy}
-                    onSelect={() => setAction("down")}
-                  >
-                    <Square /> Stop runtime
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          </div>
-          <Separator className="my-3" />
+                )}
+                <DropdownMenuItem
+                  disabled={!canRetry || busy}
+                  onSelect={() => void retry()}
+                >
+                  <Wrench /> Retry attachment
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  disabled={!canStop || busy}
+                  onSelect={() => setAction("down")}
+                >
+                  <Square /> Stop runtime
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </CardAction>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-0 p-3 sm:p-4">
           <p className="text-xs font-semibold">Native prerequisites</p>
           <RuntimeReadiness
             readiness={readiness}
@@ -228,8 +227,12 @@ export function DesktopRuntimeOperatorPage({
           )}
         </CardContent>
       </Card>
-      <Card size="sm" data-runtime-components-card>
-        <CardContent className="flex flex-col gap-3 p-3 sm:p-4">
+      <Card
+        size="sm"
+        data-runtime-components-card
+        className="min-h-0 min-w-0 flex-1"
+      >
+        <CardContent className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-3 sm:p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold">Runtime components</h2>
@@ -260,7 +263,7 @@ export function DesktopRuntimeOperatorPage({
               ))}
             </div>
           )}
-          <RuntimeComponentsExplorer />
+          <RuntimeComponentsExplorer className="flex-1" />
         </CardContent>
       </Card>
       {target && developerModeEnabled && (

@@ -12,4 +12,4 @@ export type Action =
   | "access-remove"
   | "container-add"
   | "container-remove"
-export const panelHeight = "h-[max(20rem,calc(100dvh-21rem))] max-h-[74rem]"
+export const panelHeight = "h-full min-h-0"

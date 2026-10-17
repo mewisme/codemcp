@@ -47,7 +47,7 @@ export function DesktopSettingsPage({
     <Tabs
       value={section}
       onValueChange={(value) => onSectionChange(value as SettingsSection)}
-      className="min-w-0 gap-4"
+      className="min-h-full min-w-0 gap-4"
     >
       <TabsList
         variant="line"

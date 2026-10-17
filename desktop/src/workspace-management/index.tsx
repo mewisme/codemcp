@@ -76,7 +76,10 @@ export function DesktopWorkspaceManagement({
   const { busy, editor, setEditor, danger, setDanger, apply } = mutationFlow
   const selectedMissing = Boolean(id && !loading && !error && !chosen)
   return (
-    <section data-workspace-management className="flex min-w-0 flex-col gap-4">
+    <section
+      data-workspace-management
+      className="flex h-full min-h-0 min-w-0 flex-col gap-4"
+    >
       <DesktopPageHeaderActions>
         <DesktopPageActionTooltip label="Refresh workspaces">
           <DesktopPageActionButton
@@ -134,8 +137,9 @@ export function DesktopWorkspaceManagement({
       <div
         data-workspace-management-columns
         className={cn(
-          "grid min-w-0 gap-4",
-          id && "min-[1800px]:grid-cols-[minmax(0,1.1fr)_minmax(28rem,0.9fr)]"
+          "grid min-h-0 min-w-0 flex-1 items-stretch gap-4",
+          id &&
+            "@min-[56rem]/panes:grid-cols-[minmax(0,1.1fr)_minmax(25rem,0.9fr)]"
         )}
       >
         <WorkspaceResourceList

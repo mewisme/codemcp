@@ -8,6 +8,7 @@ export type DesktopTitlebarSlots = {
   headerPageActions?: HTMLDivElement | null
   setHeaderPageActions?: (node: HTMLDivElement | null) => void
   setPageLeading?: (node: HTMLDivElement | null) => void
+  setPageTitle?: (title: { path: string; label: string } | null) => void
 }
 
 export const DesktopTitlebarSlotContext = createContext<DesktopTitlebarSlots>({

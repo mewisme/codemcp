@@ -75,19 +75,19 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
 
   const canModify = Boolean(active || props.onResolve || props.onRevoke)
   return (
-    <>
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         className={
           detail
-            ? "grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(22rem,0.9fr)]"
-            : "min-w-0"
+            ? "grid min-h-0 min-w-0 flex-1 items-stretch gap-4 @min-[56rem]/panes:grid-cols-[minmax(0,1fr)_minmax(22rem,0.9fr)]"
+            : "flex min-h-0 min-w-0 flex-1 flex-col"
         }
       >
         <div
           className={
             detail
-              ? "hidden min-w-0 flex-col gap-4 lg:flex"
-              : "flex min-w-0 flex-col gap-4"
+              ? "hidden min-h-0 min-w-0 flex-col gap-4 @min-[56rem]/panes:flex"
+              : "flex min-h-0 min-w-0 flex-1 flex-col gap-4"
           }
         >
           <ApprovalQueue
@@ -131,6 +131,6 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
         onCancel={() => setConfirmation(null)}
         onConfirm={() => void execute()}
       />
-    </>
+    </section>
   )
 }

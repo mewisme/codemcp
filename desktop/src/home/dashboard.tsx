@@ -78,7 +78,7 @@ export function DesktopHomeDashboard({
   return (
     <section
       data-desktop-home-dashboard
-      className="flex min-w-0 flex-col gap-4"
+      className="flex min-h-full min-w-0 flex-col gap-4"
     >
       <div data-home-snapshot className="grid gap-3 sm:grid-cols-3">
         <MetricLink
@@ -123,7 +123,7 @@ export function DesktopHomeDashboard({
 
       <div
         data-desktop-home-columns
-        className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(19rem,1fr)]"
+        className="grid min-w-0 flex-1 items-stretch gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(19rem,1fr)]"
       >
         <div className="flex min-w-0 flex-col gap-4">
           <AttentionCard

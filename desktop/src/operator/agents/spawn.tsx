@@ -1,3 +1,4 @@
+import { Plus } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
@@ -15,6 +16,7 @@ import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Textarea } from "@/components/ui/textarea"
 
+import { DesktopPageActionButton } from "../../shell/page-header-actions"
 import { spawnOperatorAgent } from "../client"
 
 export function AgentSpawn({
@@ -93,12 +95,16 @@ export function AgentSpawn({
       }}
     >
       <DialogTrigger asChild>
-        <Button
+        <DesktopPageActionButton
           size="sm"
+          variant="outline"
+          aria-label="Spawn agent"
+          title="Spawn agent"
           disabled={!active || !runId || !Number.isSafeInteger(generation)}
         >
-          Spawn agent
-        </Button>
+          <Plus />
+          <span data-desktop-action-label>Spawn agent</span>
+        </DesktopPageActionButton>
       </DialogTrigger>
       <DialogContent className="flex h-[min(38rem,90dvh)] min-w-0 flex-col overflow-hidden">
         <DialogHeader>

@@ -50,6 +50,31 @@ describe("Desktop catalog session boundaries", () => {
     )
   })
 
+  it("keeps operation list and inspector in independently scrollable panes", async () => {
+    render(
+      <DesktopOperationBrowser
+        targetId="target_one"
+        connected
+        generation={1}
+        runId="run_one"
+        initialScope="Tools"
+      />
+    )
+    expect(
+      await screen.findByRole("button", { name: /tools.read_one/ })
+    ).toBeInTheDocument()
+    const list = screen.getByLabelText("Operation list")
+    expect(list).toHaveAttribute("data-slot", "scroll-area")
+    fireEvent.click(screen.getByRole("button", { name: /tools.read_one/ }))
+    const inspector = screen.getByLabelText("Operation inspector")
+    expect(inspector.querySelector('[data-slot="scroll-area"]')).not.toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Back to operations" }))
+    expect(
+      screen.queryByLabelText("Operation inspector")
+    ).not.toBeInTheDocument()
+    expect(list).toBeInTheDocument()
+  })
+
   it("ignores an operation response from the previous bound run", async () => {
     let resolveOld!: (value: unknown) => void
     vi.mocked(invokeDesktopRuntimeOperation).mockImplementationOnce(

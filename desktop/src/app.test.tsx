@@ -100,7 +100,12 @@ describe("DesktopApp setup gate", () => {
     ).toHaveAttribute("data-variant", "line")
     await user.click(screen.getByRole("tab", { name: "Setup" }))
 
-    expect(await screen.findByLabelText("Setup page title")).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-desktop-titlebar-page-label]")
+      ).toHaveTextContent("Setup")
+    )
+    expect(document.querySelector("[data-desktop-page-title]")).toBeNull()
     const toolbar = document.querySelector("[data-desktop-canvas-header]")
     expect(toolbar).not.toHaveTextContent("Setup")
     expect(toolbar?.querySelector("[data-slot='breadcrumb']")).toBeNull()
@@ -150,7 +155,11 @@ describe("DesktopApp setup gate", () => {
     await user.click(screen.getByRole("tab", { name: "Setup" }))
     await screen.findByText("Runtime target")
     await user.click(screen.getByRole("button", { name: "Runtime" }))
-    await screen.findByLabelText("Runtime page title")
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-desktop-titlebar-page-label]")
+      ).toHaveTextContent("Runtime")
+    )
 
     // Route changes do not create or switch a runtime session.
     expect(bindings).toHaveLength(initialBindings)
@@ -251,22 +260,38 @@ describe("DesktopApp setup gate", () => {
 
     await screen.findByLabelText("CodeMCP Desktop navigation")
     await user.click(screen.getByRole("button", { name: "Settings" }))
-    expect(await screen.findByLabelText("Appearance page title")).toBeVisible()
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-desktop-titlebar-page-label]")
+      ).toHaveTextContent("Appearance")
+    )
     expect(screen.getByText("Display mode")).toBeInTheDocument()
     await user.click(screen.getByRole("tab", { name: "Setup" }))
-    expect(await screen.findByLabelText("Setup page title")).toBeVisible()
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-desktop-titlebar-page-label]")
+      ).toHaveTextContent("Setup")
+    )
     expect(
       screen.queryByLabelText("Loading setup status")
     ).not.toBeInTheDocument()
     const inspections = inspect.mock.calls.length
 
     await user.click(screen.getByRole("tab", { name: "Desktop" }))
-    expect(screen.getByLabelText("Desktop page title")).toBeVisible()
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-desktop-titlebar-page-label]")
+      ).toHaveTextContent("Desktop")
+    )
     expect(
       document.querySelector("[data-desktop-canvas-header]")
     ).not.toHaveTextContent("Launcher, startup and window preferences")
     await user.click(screen.getByRole("tab", { name: "Setup" }))
-    expect(screen.getByLabelText("Setup page title")).toBeVisible()
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-desktop-titlebar-page-label]")
+      ).toHaveTextContent("Setup")
+    )
     expect(
       screen.queryByLabelText("Loading setup status")
     ).not.toBeInTheDocument()
@@ -442,28 +467,10 @@ describe("DesktopApp setup gate", () => {
       "grid"
     )
     expect(document.getElementById("desktop-home-layout")).toBeNull()
+    expect(document.querySelector("[data-desktop-page-title]")).toBeNull()
     expect(
-      document.querySelector("[data-desktop-page-title]")
-    ).toHaveTextContent("CM")
-    expect(
-      document.querySelector(
-        "[data-desktop-page-title] [data-desktop-cm-watermark]"
-      )
-    ).toHaveClass("right-4", "bottom-0", "sm:right-6")
-    expect(
-      document.querySelector(
-        "[data-desktop-page-title] [data-desktop-cm-watermark]"
-      )
-    ).toHaveClass(
-      "translate-y-9",
-      "sm:translate-y-12",
-      "text-[6.5rem]",
-      "sm:text-[8rem]"
-    )
-    expect(document.querySelector("[data-desktop-page-title]")).toHaveAttribute(
-      "aria-label",
-      "Home page title"
-    )
+      document.querySelector("[data-desktop-titlebar-page-label]")
+    ).toHaveTextContent("Home")
     expect(screen.getByText("Current work")).toBeInTheDocument()
     expect(screen.getByText("Project access")).toBeInTheDocument()
     expect(screen.queryByText("Running work")).not.toBeInTheDocument()
@@ -498,10 +505,10 @@ describe("DesktopApp setup gate", () => {
     expect(
       screen.queryByRole("button", { name: /OpenAI Tunnel:/ })
     ).not.toBeInTheDocument()
-    expect(document.querySelector("[data-desktop-page-title]")).toHaveAttribute(
-      "aria-label",
-      "Agents page title"
-    )
+    expect(
+      document.querySelector("[data-desktop-titlebar-page-label]")
+    ).toHaveTextContent("Agents")
+    expect(document.querySelector("[data-desktop-page-title]")).toBeNull()
     expect(
       await screen.findByRole("button", { name: "Refresh agents" })
     ).toBeInTheDocument()
@@ -937,10 +944,10 @@ describe("DesktopApp setup gate", () => {
       "group-data-[collapsible=icon]:hidden"
     )
     await user.click(runtimeButton)
-    expect(document.querySelector("[data-desktop-page-title]")).toHaveAttribute(
-      "aria-label",
-      "Runtime page title"
-    )
+    expect(
+      document.querySelector("[data-desktop-titlebar-page-label]")
+    ).toHaveTextContent("Runtime")
+    expect(document.querySelector("[data-desktop-page-title]")).toBeNull()
   })
 
   it("moves the same shell actions into the titlebar, tracks the current page, and restores Header mode", async () => {
@@ -986,7 +993,7 @@ describe("DesktopApp setup gate", () => {
     ).toHaveLength(1)
     expect(
       within(titlebar).getByRole("button", { name: "Jump to" })
-    ).toHaveTextContent(/CodeMCP Desktop\s*\/\s*Settings/)
+    ).toHaveTextContent(/CodeMCP Desktop\s*\/\s*Appearance/)
     expect(
       document.querySelectorAll("[data-desktop-system-center-trigger]")
     ).toHaveLength(1)
@@ -1041,9 +1048,10 @@ describe("DesktopApp setup gate", () => {
     expect(
       document.querySelector("[data-desktop-canvas-header]")
     ).toBeInTheDocument()
+    expect(document.querySelector("[data-desktop-page-title]")).toBeNull()
     expect(
-      document.querySelector("[data-desktop-page-title]")
-    ).toBeInTheDocument()
+      within(titlebar).getByRole("button", { name: "Jump to" })
+    ).toHaveTextContent(/CodeMCP Desktop\s*\/\s*Appearance/)
     expect(
       document.querySelector("[data-desktop-titlebar-page-actions]")
     ).toBeNull()

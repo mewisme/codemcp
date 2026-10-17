@@ -1,4 +1,3 @@
-import { cn } from "cn"
 import { ArrowLeft, X } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 
@@ -38,8 +37,6 @@ import {
   toolCallArguments,
 } from "./public-json"
 import { type ActivityRecord, activityStatus } from "./records"
-
-const height = "h-[max(16rem,calc(100dvh-22rem))] max-h-[72rem]"
 
 export type ActivitySurface =
   "runtime" | "activity" | "tools" | "executions" | "completions"
@@ -147,8 +144,9 @@ export function ActivityEventDetail({
     <Card
       size="sm"
       data-activity-event-detail
+      data-desktop-inspector-pane
       data-activity-detail-surface={surface}
-      className={cn("flex min-w-0 flex-col gap-0 overflow-hidden py-0", height)}
+      className="flex min-h-0 min-w-0 flex-col gap-0 overflow-hidden py-0"
     >
       <CardHeader className="shrink-0 border-b py-4">
         <div className="flex min-w-0 items-center gap-2">
@@ -157,7 +155,7 @@ export function ActivityEventDetail({
             size="icon-sm"
             aria-label="Back to event logs"
             title="Back to event logs"
-            className="min-[1800px]:hidden"
+            className="@min-[56rem]/activity:hidden"
             onClick={onClose}
           >
             <ArrowLeft />
@@ -203,7 +201,7 @@ export function ActivityEventDetail({
             <TabsTrigger value="overview">Overview</TabsTrigger>
             <TabsTrigger value="json">Raw JSON</TabsTrigger>
           </DetailTabsList>
-          <ScrollArea className="min-h-0 flex-1">
+          <ScrollArea className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!">
             <TabsContent
               value="overview"
               className="m-0 flex flex-col gap-5 p-4"

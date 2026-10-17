@@ -64,7 +64,7 @@ describe("DesktopApprovalsPage", () => {
     ).not.toBeInTheDocument()
     expect(
       screen.getByRole("region", { name: "Desktop approvals" })
-    ).toHaveClass("hidden", "lg:flex")
+    ).toHaveClass("hidden", "@min-[56rem]/panes:flex")
     expect(
       screen.getByRole("button", { name: "Close approval inspect" })
     ).toBeInTheDocument()

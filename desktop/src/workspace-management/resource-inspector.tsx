@@ -84,7 +84,7 @@ export function WorkspaceResourceDetails({
         ) : selectedWorkspace ? (
           <MatchCut
             id={`workspace-resource:${selectedWorkspace.id}`}
-            className="min-w-0"
+            className="h-full min-w-0"
           >
             <WorkspaceDetail
               key={selectedWorkspace.id}
@@ -111,7 +111,7 @@ export function WorkspaceResourceDetails({
         ) : selectedContainer ? (
           <MatchCut
             id={`workspace-resource:${selectedContainer.id}`}
-            className="min-w-0"
+            className="h-full min-w-0"
           >
             <ContainerDetail
               key={selectedContainer.id}

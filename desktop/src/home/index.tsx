@@ -113,7 +113,7 @@ export function DesktopConnectionsPage({
 }) {
   const overview = useDesktopOverview(runtimeClient, phase)
   return (
-    <section className="flex flex-col gap-4">
+    <section className="flex min-h-full flex-col gap-4">
       <ConnectionsSummary
         status={overview.status}
         phase={phase}
@@ -185,7 +185,7 @@ function ConnectionsSummary({
     : []
 
   return (
-    <Card size="sm" className={expanded ? "w-full" : undefined}>
+    <Card size="sm" className={expanded ? "w-full flex-1" : undefined}>
       <CardHeader className="pb-2">
         <CardTitle className="flex items-center gap-2 text-sm">
           <Cable data-icon="inline-start" />
