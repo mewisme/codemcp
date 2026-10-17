@@ -79,6 +79,37 @@ describe("native primary slash Prompt inline autocomplete", () => {
     dom.window.close()
   })
 
+  it("finds a nested composer editor without editing its outer wrapper", () => {
+    const { dom, bridge, editor } = setup()
+    const wrapper = dom.window.document.createElement("div")
+    wrapper.id = "prompt-textarea"
+    const editable = dom.window.document.createElement("div")
+    editable.setAttribute("contenteditable", "true")
+    editable.setAttribute("role", "textbox")
+    editable.textContent = "Draft"
+    Object.defineProperty(editable, "isContentEditable", { value: true })
+    wrapper.appendChild(editable)
+    editor.replaceWith(wrapper)
+    const execCommand = vi.fn(
+      (_command: string, _ui: boolean, text: string) => {
+        editable.textContent += text
+        return true
+      }
+    )
+    Object.defineProperty(dom.window.document, "execCommand", {
+      value: execCommand,
+      configurable: true,
+    })
+    expect(bridge?.inject("New Prompt")).toBe(true)
+    expect(execCommand).toHaveBeenCalledWith(
+      "insertText",
+      false,
+      "\n\nNew Prompt"
+    )
+    expect(editable.textContent).toBe("Draft\n\nNew Prompt")
+    dom.window.close()
+  })
+
   it("installs only on the primary ChatGPT origin", () => {
     const { dom, bridge } = setup("https://example.com/")
     expect(bridge).toBeUndefined()

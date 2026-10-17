@@ -20,6 +20,7 @@ import type {
   DesktopChatGPTStatus,
 } from "@/native"
 import {
+  focusDesktopSurface,
   insertDesktopSurfacePromptText,
   invokeDesktopRuntimeOperation,
   readDesktopOpenAIState,
@@ -226,6 +227,7 @@ describe("Desktop native OpenAI child binding", () => {
 
   it("inserts a selected workspace or global Prompt into the primary draft without submitting", async () => {
     vi.mocked(insertDesktopSurfacePromptText).mockClear()
+    vi.mocked(focusDesktopSurface).mockClear()
     vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(
       async (operation, input) => {
         if (operation === "workspace.list") {
@@ -317,6 +319,29 @@ describe("Desktop native OpenAI child binding", () => {
       </TooltipProvider>
     )
     try {
+      const primaryRegion = await screen.findByLabelText(
+        "Primary ChatGPT surface"
+      )
+      vi.spyOn(primaryRegion, "getBoundingClientRect").mockImplementation(
+        () =>
+          ({
+            x: 40,
+            y: 100,
+            left: 40,
+            top: 100,
+            right: 840,
+            bottom: 700,
+            width: 800,
+            height: 600,
+          }) as DOMRect
+      )
+      window.dispatchEvent(new Event("resize"))
+      await waitFor(() =>
+        expect(setDesktopSurfaceVisible).toHaveBeenCalledWith(
+          "surface_prompt_primary",
+          true
+        )
+      )
       await user.click(
         await screen.findByRole("button", { name: "Browse Prompts" })
       )
@@ -335,14 +360,39 @@ describe("Desktop native OpenAI child binding", () => {
           "[data-prompt-scope-dialog] [data-slot='scroll-area']"
         )
       ).toHaveLength(2)
+      let releaseReveal: () => void = () => {}
+      const revealGate = new Promise<void>((resolve) => {
+        releaseReveal = resolve
+      })
+      let blockReveal = true
+      vi.mocked(setDesktopSurfaceVisible).mockImplementation(
+        async (_surfaceId, visible) => {
+          if (visible && blockReveal) await revealGate
+        }
+      )
       await user.click(
         screen.getByRole("button", { name: "Insert Prompt commit" })
       )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", { name: "Insert Prompt" })
+        ).not.toBeInTheDocument()
+      )
+      expect(insertDesktopSurfacePromptText).not.toHaveBeenCalled()
+      expect(focusDesktopSurface).not.toHaveBeenCalled()
+      blockReveal = false
+      releaseReveal()
       await waitFor(() =>
         expect(insertDesktopSurfacePromptText).toHaveBeenCalledWith(
           "surface_prompt_primary",
           "Commit changes"
         )
+      )
+      expect(focusDesktopSurface).toHaveBeenCalledWith("surface_prompt_primary")
+      expect(
+        vi.mocked(focusDesktopSurface).mock.invocationCallOrder[0]
+      ).toBeLessThan(
+        vi.mocked(insertDesktopSurfacePromptText).mock.invocationCallOrder[0]
       )
       expect(
         screen.queryByRole("dialog", { name: "Insert Prompt" })
@@ -369,6 +419,7 @@ describe("Desktop native OpenAI child binding", () => {
       )
     } finally {
       view.unmount()
+      vi.mocked(setDesktopSurfaceVisible).mockResolvedValue(undefined)
     }
   })
   it("syncs an opted-in Canvas effect to primary and managed surfaces, then cleans up", async () => {

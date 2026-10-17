@@ -18,7 +18,12 @@
   const selectors = [
     '#prompt-textarea[contenteditable="true"]',
     '[data-testid="prompt-textarea"][contenteditable="true"]',
+    '#prompt-textarea [contenteditable="true"]',
+    '[data-testid="prompt-textarea"] [contenteditable="true"]',
+    'form [data-testid="composer-input"][contenteditable="true"]',
+    'form [role="textbox"][contenteditable="true"]',
     'textarea#prompt-textarea',
+    'textarea[data-testid="prompt-textarea"]',
   ];
   let pending = "";
   let waiting = "";

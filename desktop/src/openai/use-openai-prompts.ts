@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import type { ScopedPrompt } from "@/lib/api-types"
 import {
   type DesktopOpenAIState,
+  focusDesktopSurface,
   insertDesktopSurfacePromptText,
   invokeDesktopRuntimeOperation,
 } from "@/native"
@@ -46,9 +47,75 @@ export function useOpenAIPrompts({
     runId: data?.run_id,
   }
   const bindingRef = useRef(currentBinding)
+  const pendingInsertion = useRef<{
+    binding: typeof currentBinding
+    epoch: number
+    text: string
+  } | null>(null)
+  const pendingInsertionTimeout = useRef<number | null>(null)
   useLayoutEffect(() => {
     bindingRef.current = currentBinding
   })
+
+  const clearInsertionTimeout = useCallback(() => {
+    if (pendingInsertionTimeout.current !== null) {
+      window.clearTimeout(pendingInsertionTimeout.current)
+      pendingInsertionTimeout.current = null
+    }
+  }, [])
+
+  useEffect(() => () => clearInsertionTimeout(), [clearInsertionTimeout])
+
+  const onPrimarySurfaceReady = useCallback(
+    (surfaceId: string) => {
+      const insertion = pendingInsertion.current
+      if (!insertion || insertion.binding.primaryId !== surfaceId) return
+      pendingInsertion.current = null
+      clearInsertionTimeout()
+      const binding = insertion.binding
+      const stillBound = () => {
+        const current = bindingRef.current
+        return (
+          insertion.epoch === injectionEpoch.current &&
+          current.primaryId === binding.primaryId &&
+          current.targetId === binding.targetId &&
+          current.workspaceId === binding.workspaceId &&
+          current.generation === binding.generation &&
+          current.runId === binding.runId &&
+          current.connected &&
+          current.synchronized
+        )
+      }
+      if (!stillBound()) {
+        if (insertion.epoch === injectionEpoch.current) {
+          setInjectingPromptName(null)
+          toast.error("The active ChatGPT session or Prompt scope changed")
+        }
+        return
+      }
+      void focusDesktopSurface(surfaceId)
+        .then(() => {
+          if (!stillBound())
+            throw new Error("The active ChatGPT session or Prompt scope changed")
+          return insertDesktopSurfacePromptText(surfaceId, insertion.text)
+        })
+        .then((inserted) => {
+          if (!inserted) throw new Error("The ChatGPT composer is not ready")
+        })
+        .catch((error: unknown) => {
+          if (insertion.epoch === injectionEpoch.current) {
+            toast.error("Cannot insert Prompt", {
+              description: error instanceof Error ? error.message : String(error),
+            })
+          }
+        })
+        .finally(() => {
+          if (insertion.epoch === injectionEpoch.current)
+            setInjectingPromptName(null)
+        })
+    },
+    [clearInsertionTimeout]
+  )
 
   useEffect(() => {
     if (!connected || !data?.synchronized) return
@@ -195,6 +262,8 @@ export function useOpenAIPrompts({
   const selectPromptWorkspace = (value: string) => {
     if (value === promptWorkspaceId) return
     injectionEpoch.current++
+    pendingInsertion.current = null
+    clearInsertionTimeout()
     bindingRef.current = { ...bindingRef.current, workspaceId: value }
     promptScopeExplicit.current = true
     setInjectingPromptName(null)
@@ -251,11 +320,21 @@ export function useOpenAIPrompts({
       ) {
         throw new Error("The active ChatGPT session or Prompt scope changed")
       }
-      const inserted = await insertDesktopSurfacePromptText(
-        binding.primaryId,
-        message.content.text
-      )
-      if (!inserted) throw new Error("The ChatGPT composer is not ready")
+      pendingInsertion.current = {
+        binding,
+        epoch,
+        text: message.content.text,
+      }
+      clearInsertionTimeout()
+      pendingInsertionTimeout.current = window.setTimeout(() => {
+        if (pendingInsertion.current?.epoch !== epoch) return
+        pendingInsertion.current = null
+        pendingInsertionTimeout.current = null
+        setInjectingPromptName(null)
+        toast.error(`Cannot insert Prompt /${name}`, {
+          description: "Primary ChatGPT WebView did not become visible again",
+        })
+      }, 8000)
       return true
     } catch (error) {
       if (epoch === injectionEpoch.current) {
@@ -265,11 +344,13 @@ export function useOpenAIPrompts({
       }
       return false
     } finally {
-      if (epoch === injectionEpoch.current) setInjectingPromptName(null)
+      if (epoch === injectionEpoch.current && !pendingInsertion.current)
+        setInjectingPromptName(null)
     }
   }
 
   const cancelPendingPromptInjection = () => {
+    if (pendingInsertion.current) return
     injectionEpoch.current++
     setInjectingPromptName(null)
   }
@@ -283,6 +364,7 @@ export function useOpenAIPrompts({
     promptsLoading,
     injectingPromptName,
     injectPrompt,
+    onPrimarySurfaceReady,
     cancelPendingPromptInjection,
     selectPromptWorkspace,
   }

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useState } from "react"
 
 import { type DesktopOpenAIState, resyncDesktopOpenAIState } from "@/native"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
@@ -67,7 +67,7 @@ function TargetOpenAIWorkspace({
     data,
     targetId,
   })
-  const { promptScopeMenuOpen } = prompts
+  const { promptScopeMenuOpen, onPrimarySurfaceReady } = prompts
   const appearance = useOpenAIAppearance({
     connected,
     primaryId,
@@ -92,6 +92,13 @@ function TargetOpenAIWorkspace({
       : undefined
   const { resizePhase, beginResize, endResize, nativeSurfaceReady } =
     useNativeSurfaceResize({ primaryId, activeChildId, connected, obscured })
+  const onNativeSurfaceReady = useCallback(
+    (surfaceId: string) => {
+      nativeSurfaceReady(surfaceId)
+      if (surfaceId === primaryId) onPrimarySurfaceReady(surfaceId)
+    },
+    [nativeSurfaceReady, primaryId, onPrimarySurfaceReady]
+  )
 
   return (
     <section
@@ -145,7 +152,7 @@ function TargetOpenAIWorkspace({
         resizePhase={resizePhase}
         beginResize={beginResize}
         endResize={endResize}
-        nativeSurfaceReady={nativeSurfaceReady}
+        nativeSurfaceReady={onNativeSurfaceReady}
         tabMenuOpen={tabMenuOpen}
         setTabMenuOpen={setTabMenuOpen}
       />
