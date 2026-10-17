@@ -175,4 +175,76 @@ describe("Desktop Command Center", () => {
     fireEvent.keyDown(pinButton, { key: "h" })
     expect(onNavigate).not.toHaveBeenCalled()
   })
+
+  it("drops removed developer commands from stale recent and pinned lists", () => {
+    window.localStorage.setItem(
+      "codemcp-desktop-command-recent-v1",
+      JSON.stringify([
+        "page:/runtime/developer",
+        "action:dev-restart",
+        "action:refresh-runtime",
+      ])
+    )
+    window.localStorage.setItem(
+      "codemcp-desktop-command-pinned-v1",
+      JSON.stringify([
+        "action:dev-restart",
+        "page:/runtime/developer",
+        "page:/home",
+      ])
+    )
+    const { onNavigate, onRefreshRuntime } = mountCommandCenter()
+    const dialog = screen.getByRole("dialog")
+    expect(
+      within(dialog).queryByText("Development restart")
+    ).not.toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole("option", { name: /developer/i })
+    ).not.toBeInTheDocument()
+    expect(
+      within(dialog).getByRole("option", { name: /Refresh runtime/ })
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole("option", { name: /Home/ })
+    ).toBeInTheDocument()
+    fireEvent.change(within(dialog).getByRole("combobox"), {
+      target: { value: "developer" },
+    })
+    expect(
+      within(dialog).queryByRole("option", { name: /developer/i })
+    ).not.toBeInTheDocument()
+    expect(onNavigate).not.toHaveBeenCalled()
+    expect(onRefreshRuntime).not.toHaveBeenCalled()
+  })
+
+  it("does not create a hidden developer command from a direct runtime deep link", () => {
+    window.history.replaceState({}, "", "/runtime?section=developer")
+    const { onNavigate } = mountCommandCenter()
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "/developer" },
+    })
+    expect(
+      screen.queryByRole("option", { name: /developer/i })
+    ).not.toBeInTheDocument()
+    expect(onNavigate).not.toHaveBeenCalled()
+    window.history.replaceState({}, "", "/")
+  })
+
+  it("keeps search scoped to navigation rather than exposing a developer route", () => {
+    const { onNavigate } = mountCommandCenter()
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "/runtime" },
+    })
+    expect(
+      screen.getByRole("option", { name: /^RuntimeGo runtime health/ })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("option", { name: /developer/i })
+    ).not.toBeInTheDocument()
+    fireEvent.click(
+      screen.getByRole("option", { name: /^RuntimeGo runtime health/ })
+    )
+    expect(onNavigate).toHaveBeenCalledWith("/runtime")
+    expect(onNavigate).not.toHaveBeenCalledWith("/runtime/developer")
+  })
 })

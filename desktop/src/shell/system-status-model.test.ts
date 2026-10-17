@@ -38,6 +38,121 @@ const target = {
 const idle: DesktopDevRestartStatus = { phase: "idle" }
 
 describe("System Center status aggregation", () => {
+  it("never includes developer build details in normal mode, including native activity and summary", () => {
+    const restart: DesktopDevRestartStatus = {
+      phase: "failed",
+      target_id: "target_main",
+      message: "PRIVATE_SOURCE_PATH",
+      error: "PRIVATE_BUILD_ERROR",
+    }
+    const normal = systemStatusItems({
+      phase: "connected",
+      target,
+      tunnel,
+      restart,
+      developerModeEnabled: false,
+    })
+    expect(normal.some((item) => item.group === "activity")).toBe(false)
+    expect(
+      JSON.stringify({ normal, summary: systemStatusSummary(normal) })
+    ).not.toMatch(/PRIVATE_|dev-restart/)
+    const dev = systemStatusItems({
+      phase: "connected",
+      target,
+      tunnel,
+      restart,
+      developerModeEnabled: true,
+    })
+    expect(dev.find((item) => item.id === "dev-restart")).toMatchObject({
+      source: "native",
+      label: "Failed",
+      priority: 3,
+    })
+    expect(systemStatusSummary(dev).issues).toBe(
+      systemStatusSummary(normal).issues + 1
+    )
+  })
+
+  it("rejects the entire five-service Go snapshot on target, run or generation mismatch without native overlay promotion", () => {
+    const states = [
+      "ready",
+      "failed",
+      "degraded",
+      "stale",
+      "unsupported",
+      "unavailable",
+    ] as const
+    const canonical: RuntimeStatusSnapshot = {
+      source: "go-status-sync",
+      phase: "ready",
+      targetId: "target_main",
+      switchGeneration: 12,
+      runId: "run_old",
+      revision: 12,
+      cursor: "cursor",
+      sequence: 12,
+      error: "",
+      targets: Object.fromEntries(
+        states.map((name) => [
+          `service:${name}`,
+          {
+            id: `service:${name}`,
+            kind: "service",
+            owner: "Go.Owner",
+            phase:
+              name === "failed"
+                ? "failed"
+                : name === "degraded"
+                  ? "running"
+                  : "ready",
+            health:
+              name === "failed"
+                ? "unhealthy"
+                : name === "degraded"
+                  ? "degraded"
+                  : "healthy",
+            ready: name === "ready",
+            enabled: true,
+            configured: true,
+            stale: name === "stale",
+            revision: 12,
+            generation: 12,
+            observed_at: "2026-10-17T00:00:00Z",
+          },
+        ])
+      ) as RuntimeStatusSnapshot["targets"],
+    }
+    const baseline = {
+      phase: "connected" as const,
+      target,
+      tunnel,
+      restart: idle,
+      canonical,
+      expectedRunId: "run_old",
+      expectedGeneration: 12,
+    }
+    const valid = systemStatusItems(baseline)
+    expect(valid.filter((item) => item.source === "go")).toHaveLength(6)
+    expect(valid.find((item) => item.id === "go:service:failed")).toMatchObject(
+      { priority: 3, source: "go" }
+    )
+    for (const mismatch of [
+      { target: { ...target, target_id: "other" } },
+      { expectedRunId: "run_new" },
+      { expectedGeneration: 13 },
+      { phase: "reconnecting" as const },
+    ]) {
+      const items = systemStatusItems({ ...baseline, ...mismatch })
+      expect(
+        items.filter((item) => item.id.startsWith("go:service:"))
+      ).toHaveLength(0)
+      expect(
+        items.find((item) => item.id === "go-status-unavailable")
+      ).toMatchObject({ source: "go", priority: 0, label: "Unknown" })
+      expect(items.some((item) => item.id.startsWith("readiness:"))).toBe(false)
+      expect(systemStatusSummary(items).issues).toBe(0)
+    }
+  })
   it("does not disclose Developer Restart data in normal mode even when native rebuild is active", () => {
     const restart: DesktopDevRestartStatus = {
       phase: "building_runtime",

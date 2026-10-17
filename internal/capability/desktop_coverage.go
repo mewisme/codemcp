@@ -104,7 +104,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 		},
 		UIEntryPoints: []DesktopCoverageEntryPoint{
 			{"llm.management", "desktop/src/operator/llm/index.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Conventional Go LLM provider/model/credential operator parity requires verified session-bound, managed-secret and UI test evidence.", nil},
-			{Name: "prompt.manager", Source: "desktop/src/operator/prompt-manager/page.tsx", Mode: DesktopModeNormal, Owner: "go-runtime", Status: DesktopCoverageLive, Requirement: "Go-bound global and workspace Prompt CRUD, argument-aware render preview, inherited override policy, native target/run/generation binding and skill boundaries.", TestEvidence: []string{"desktop/src/operator/prompt-manager/manager.test.tsx#Prompt Manager Go scope and Preview", "desktop/src/operator/prompt-manager/manager.test.tsx#passes supplied required arguments to Go renderer", "desktop/src/operator/prompt-manager/manager.test.tsx#guards invalid scope binding before any mutation"}},
+			{Name: "prompt.manager", Source: "desktop/src/operator/prompt-manager/page.tsx", Mode: DesktopModeNormal, Owner: "go-runtime", Status: DesktopCoverageLive, Requirement: "Go-bound global and workspace Prompt CRUD, argument-aware render preview, inherited override policy, native target/run/generation binding and skill boundaries.", TestEvidence: []string{"desktop/src/operator/prompt-manager/manager.test.tsx#keeps global Prompt inherited and explicitly creates workspace override", "desktop/src/operator/prompt-manager/manager.test.tsx#passes supplied required arguments to Go renderer, never interpolates in React", "desktop/src/operator/prompt-manager/manager.test.tsx#guards invalid scope binding before any mutation"}},
 			{Name: "auto-prompt.session-automation", Source: "desktop/src/openai/use-openai-prompts.ts", Mode: DesktopModeNormal, Owner: "chatgpt-web-shared-sessions", Status: DesktopCoverageGap, Requirement: "Deferred future session-specific Auto Prompt scheduling and injection. Prompt CRUD/preview does not certify session automation or close this gap."},
 			{"desktop.settings", "desktop/src/shell/settings-page.tsx", DesktopModeNormal, "desktop-local", DesktopCoverageGap, "Only Desktop-local settings; runtime configuration must move to /runtime.", nil},
 			{"runtime.management", "desktop/src/operator/runtime.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Go management and source diagnostics require distinct operator/developer modes.", nil},
@@ -151,7 +151,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 		if state == DesktopCoverageGap && contract.State != SurfacePlanned {
 			return DesktopCoverageReport{}, fmt.Errorf("operation %s has unexpected inactive Desktop state %s", spec.ID, contract.State)
 		}
-		report.Operations = append(report.Operations, DesktopCoverageRow{
+		row := DesktopCoverageRow{
 			Operation: spec.ID, ResourceKind: domain, CanonicalOwner: owner,
 			Kind: spec.Kind, Audience: spec.Audience, Authorization: spec.Authorization,
 			Risk: spec.Risk, Confirmation: spec.Confirmation, Effects: spec.Effects,
@@ -165,7 +165,44 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 			Progress:       "unverified; owner operation receipt required",
 			SourceEvidence: "internal/capability (canonical Go operation and surface registries)",
 			Reason:         reason,
-		})
+		}
+		switch spec.ID {
+		case PromptList:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Go runtime target/run/generation; global or selected workspace scope"
+				row.Availability = "Connected authenticated Go runtime; explicit error when unavailable"
+				row.TypedInput = "prompt.list {workspace_id: string}"
+				row.TypedOutput = "ScopedPrompt[] with parsed global/workspace definitions"
+				row.Preconditions = "Operator authorization and current target/run/generation; selected workspace validated by Go"
+				row.Progress = "Bound Go query resolves a validated prompt inventory or an error"
+				row.TestEvidence = []string{
+					"desktop/src/operator/prompt-manager/manager.test.tsx#keeps global Prompt inherited and explicitly creates workspace override",
+					"desktop/src/operator/prompt-manager/manager.test.tsx#guards invalid scope binding before any mutation",
+					"internal/runtime/desktoptransport/operations_test.go#TestDesktopPromptListAndRenderedGetWirePayload",
+				}
+				row.SourceEvidence = "desktop/src/operator/prompt-manager/model.ts; internal/runtime/desktoptransport/operations.go"
+				row.Reason = "Scoped Go Prompt list is a dedicated typed Desktop query with run-bound tests."
+			}
+		case PromptGet:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Go runtime target/run/generation; global or selected workspace scope"
+				row.Availability = "Connected authenticated Go runtime; explicit error when unavailable"
+				row.TypedInput = "prompt.get {workspace_id: string, name: string, arguments?: Record<string,string>}"
+				row.TypedOutput = "Go-rendered validated PromptMessage[] with user/assistant text content"
+				row.Preconditions = "Operator authorization and current target/run/generation; Go resolves scope and arguments"
+				row.Progress = "Bound Go query resolves rendered messages or a coded failure; no React interpolation"
+				row.TestEvidence = []string{
+					"desktop/src/operator/prompt-manager/manager.test.tsx#passes supplied required arguments to Go renderer, never interpolates in React",
+					"desktop/src/operator/prompt-manager/manager.test.tsx#does not show an old Go preview after selecting another Prompt",
+					"internal/runtime/desktoptransport/operations_test.go#TestDesktopPromptListAndRenderedGetWirePayload",
+				}
+				row.SourceEvidence = "desktop/src/operator/prompt-manager/model.ts; internal/runtime/desktoptransport/operations.go"
+				row.Reason = "Scoped Go Prompt rendering and stale-preview rejection have dedicated typed Desktop evidence."
+			}
+		}
+		report.Operations = append(report.Operations, row)
 	}
 	sort.Slice(report.Operations, func(i, j int) bool { return report.Operations[i].Operation < report.Operations[j].Operation })
 	return report, nil

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,10 +21,10 @@ func TestCanonicalGoCatalogHasCurrentFixedOwnersAndMatchesStatus(t *testing.T) {
 		t.Fatalf("fixed Go catalog changed: got %d entries, want 32", len(descriptors))
 	}
 	scope, err := statussync.NewScope(statussync.Grant{
-		SubjectKind: statussync.SubjectRuntimeOperator,
-		PrincipalID: "catalog_regression",
-		RunID: "run_catalog",
-		AllTargets: true,
+		SubjectKind:   statussync.SubjectRuntimeOperator,
+		PrincipalID:   "catalog_regression",
+		RunID:         "run_catalog",
+		AllTargets:    true,
 		IncludeGlobal: true,
 	})
 	if err != nil {
@@ -49,16 +51,71 @@ func TestCanonicalGoCatalogHasCurrentFixedOwnersAndMatchesStatus(t *testing.T) {
 	}
 }
 
+func TestCanonicalCatalogSeparatesCompletionBackgroundAndNativeAuthority(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	a := &App{Config: config.NewRuntimeStore(config.Default())}
+	descriptors, err := a.ComponentDescriptors()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := make(map[statussync.TargetID]ComponentDescriptor, len(descriptors))
+	for _, descriptor := range descriptors {
+		byID[descriptor.ID] = descriptor
+	}
+	for _, item := range []struct {
+		id    statussync.TargetID
+		owner string
+	}{
+		{"service:completion-manager", "history.completion.Service"},
+		{"service:completion-notifications", "notification.CompletionHook"},
+		{"service:background-notifications", "notification.BackgroundJobBridge"},
+		{"desktop:native-webviews", "desktop.tauri.native"},
+	} {
+		got, ok := byID[item.id]
+		if !ok || got.Owner != item.owner {
+			t.Fatalf("canonical owner for %s missing or changed: %+v", item.id, got)
+		}
+		if got.ID == "desktop:native-webviews" {
+			if !got.NativeOwner || len(got.Actions) != 0 || got.LegacyService != "" {
+				t.Fatalf("Rust-native authority was advertised as Go executable: %+v", got)
+			}
+		} else if got.NativeOwner {
+			t.Fatalf("Go-owned component incorrectly marked native: %+v", got)
+		}
+	}
+	if byID["service:completion-manager"].LegacyService != "" ||
+		byID["service:completion-notifications"].LegacyService != "" {
+		t.Fatal("completion lifecycle incorrectly added to legacy restart service catalog")
+	}
+	if got := byID["service:background-notifications"]; got.LegacyService != "" && got.LegacyService != "background-notifications" {
+		t.Fatalf("background compatibility owner drifted: %+v", got)
+	}
+	ctx := context.Background()
+	a.transitionLifecycle(lifecycleReady, ctx)
+	statuses, err := a.componentStatusCandidates("run_authority_proof")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range statuses {
+		if item.Target.ID == "desktop:native-webviews" && (item.Target.Ready || item.Target.Phase == statussync.PhaseReady) {
+			t.Fatalf("Go runtime readiness implied Rust-native lifecycle readiness: %+v", item.Target)
+		}
+		if strings.HasPrefix(string(item.Target.ID), "service:completion-") && item.Target.Ready {
+			t.Fatalf("runtime lifecycle alone implied completion service readiness: %+v", item.Target)
+		}
+	}
+}
+
 func TestComponentStatusAvailabilityAndStartupReasonCodes(t *testing.T) {
 	now := time.Now().UTC()
 	for _, tc := range []struct {
-		name string
-		state ComponentAvailability
-		enabled *bool
+		name     string
+		state    ComponentAvailability
+		enabled  *bool
 		observed ownerObservation
-		phase statussync.Phase
-		health statussync.Health
-		reason string
+		phase    statussync.Phase
+		health   statussync.Health
+		reason   string
 	}{
 		{"absent", ComponentInspectOnly, nil, ownerObservation{}, statussync.PhaseUnknown, statussync.HealthUnknown, "unknown"},
 		{"stale owner", ComponentSupported, nil, ownerObservation{known: true, running: false}, statussync.PhaseStopped, statussync.HealthUnknown, "not_ready"},

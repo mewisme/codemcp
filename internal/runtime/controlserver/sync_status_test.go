@@ -165,6 +165,43 @@ func TestSyncStatusControlClientUsesExistingBearerAndValidatesRun(t *testing.T) 
 	}
 }
 
+func TestLegacyAndCanonicalStatusRemainDistinctUnderSameAuthenticatedRun(t *testing.T) {
+	server, hub, _ := setupSyncStatusServer(t)
+	legacyCode, legacyData, _ := syncHTTP(t, server, http.MethodGet, "/status", server.State().Token)
+	if legacyCode != http.StatusOK {
+		t.Fatalf("legacy /status returned %d: %s", legacyCode, legacyData)
+	}
+	var legacy runtimecontrol.RuntimeStatus
+	if err := json.Unmarshal(legacyData, &legacy); err != nil {
+		t.Fatal(err)
+	}
+	canonicalCode, canonicalData, _ := syncHTTP(t, server, http.MethodGet, "/sync/status?target=runtime", server.State().Token)
+	if canonicalCode != http.StatusOK {
+		t.Fatalf("canonical /sync/status returned %d: %s", canonicalCode, canonicalData)
+	}
+	var canonical statussync.Response
+	if err := json.Unmarshal(canonicalData, &canonical); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.RunID != canonical.RunID || canonical.RunID != hub.RunID() || legacy.Lifecycle != "ready" {
+		t.Fatalf("run or lifecycle drift: legacy=%+v canonical=%+v", legacy, canonical)
+	}
+	if len(canonical.Targets) != 1 || canonical.Targets[0].ID != "runtime" || canonical.Targets[0].Ready ||
+		canonical.Targets[0].Phase != statussync.PhaseUnknown {
+		t.Fatalf("canonical owner evidence was incorrectly inferred from legacy readiness: %+v", canonical.Targets)
+	}
+	if strings.Contains(string(legacyData), "targets") || strings.Contains(string(legacyData), "cursor") ||
+		strings.Contains(string(canonicalData), "lifecycle") || strings.Contains(string(canonicalData), "pid") {
+		t.Fatalf("legacy and canonical response schemas were merged: legacy=%s canonical=%s", legacyData, canonicalData)
+	}
+	if code, _, _ := syncHTTP(t, server, http.MethodGet, "/status", ""); code != http.StatusUnauthorized {
+		t.Fatalf("legacy bearer bypass: %d", code)
+	}
+	if code, _, _ := syncHTTP(t, server, http.MethodGet, "/sync/status", ""); code != http.StatusUnauthorized {
+		t.Fatalf("canonical bearer bypass: %d", code)
+	}
+}
+
 func TestSyncStatusControlClientLongPollExceedsLegacyFifteenSeconds(t *testing.T) {
 	_, _, _ = setupSyncStatusServer(t)
 	full, err := runtimecontrol.QuerySyncStatusAt(t.Context(), configformat.RootPath(), runtimecontrol.SyncStatusQuery{Target: "runtime"})

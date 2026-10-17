@@ -57,6 +57,8 @@ func TestDesktopParityProofRejectsMissingAndForgedEvidence(t *testing.T) {
 			"untracked-file": {"desktop/src/operator/prompt-manager/not-a-test.tsx#CRUD"},
 			"traversal":      {"../../../../etc/passwd#root"},
 			"generic":        {"desktop/src/operator/prompt-manager/manager.test.tsx"},
+			"describe-only":  {"desktop/src/operator/prompt-manager/manager.test.tsx#Prompt Manager Go scope and Preview"},
+			"partial-label":  {"desktop/src/operator/prompt-manager/manager.test.tsx#passes supplied required arguments to Go renderer"},
 		} {
 			t.Run(label, func(t *testing.T) {
 				report.UIEntryPoints[i].TestEvidence = evidence
@@ -70,6 +72,35 @@ func TestDesktopParityProofRejectsMissingAndForgedEvidence(t *testing.T) {
 	}
 	if err := CheckDesktopCoverageEvidence(root, report); err != nil {
 		t.Fatalf("baseline legitimate proof denied: %v", err)
+	}
+}
+
+func TestDesktopParityProofMatchesExecutableTestDeclarations(t *testing.T) {
+	source := []byte(`package capability
+// func TestFake(t *testing.T) {}
+func TestReal(t *testing.T) {}
+`)
+	if !desktopTestCaseDeclared("coverage_test.go", "TestReal", source) ||
+		desktopTestCaseDeclared("coverage_test.go", "TestFake", source) {
+		t.Fatal("Go test proof must resolve a real exported test function")
+	}
+	vitest := []byte(`describe("Human suite", () => {
+  // it("Forged from comment", () => {})
+  it("Full active check", async () => {})
+  it.skip("Skipped cannot certify", () => {})
+  const fake = "it(\\"Forged from literal\\", () => {})"
+})`)
+	for label, accepted := range map[string]bool{
+		"Human suite":            false,
+		"Full active check":      true,
+		"active check":           false,
+		"Forged from comment":    false,
+		"Forged from literal":    false,
+		"Skipped cannot certify": false,
+	} {
+		if got := desktopTestCaseDeclared("view.test.tsx", label, vitest); got != accepted {
+			t.Fatalf("executable test proof %q accepted=%t, want %t", label, got, accepted)
+		}
 	}
 }
 
@@ -88,5 +119,41 @@ func TestDesktopParityProofDisallowsFalseActivationEvenWhenCanonicalGapsHidden(t
 	}
 	if err := CheckDesktopActivationReady(mutated); err == nil {
 		t.Fatal("accepted fabricated live evidence and incomplete native/UI activation")
+	}
+}
+
+func TestDesktopCoverageCertifiesOnlyReviewedPromptQueries(t *testing.T) {
+	report, err := DesktopCoverageSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := map[ID]DesktopCoverageState{
+		PromptList:   DesktopCoverageLive,
+		PromptGet:    DesktopCoverageLive,
+		PromptCreate: DesktopCoverageGap,
+		PromptUpdate: DesktopCoverageGap,
+		PromptDelete: DesktopCoverageGap,
+	}
+	for _, row := range report.Operations {
+		want, ok := expected[row.Operation]
+		if !ok {
+			continue
+		}
+		if row.State != want || row.Route != "/prompts" {
+			t.Errorf("%s reviewed query state=%s route=%s, want %s /prompts", row.Operation, row.State, row.Route, want)
+		}
+		if row.State == DesktopCoverageLive {
+			if row.ResourceScope == "" || row.TypedInput == "" || row.TypedOutput == "" ||
+				row.Preconditions == "" || len(row.TestEvidence) < 2 {
+				t.Fatalf("certified read lacks typed contract or test proof: %+v", row)
+			}
+		}
+		delete(expected, row.Operation)
+	}
+	if len(expected) != 0 {
+		t.Fatalf("missing Prompt capabilities: %v", expected)
+	}
+	if err := CheckDesktopCoverageEvidence(capabilityRepositoryRoot(t), report); err != nil {
+		t.Fatal(err)
 	}
 }

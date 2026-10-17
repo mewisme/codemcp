@@ -6645,17 +6645,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/prompts",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Go runtime target/run/generation; global or selected workspace scope",
+      "availability": "Connected authenticated Go runtime; explicit error when unavailable",
+      "typed_input": "prompt.get {workspace_id: string, name: string, arguments?: Record\u003cstring,string\u003e}",
+      "typed_output": "Go-rendered validated PromptMessage[] with user/assistant text content",
+      "preconditions": "Operator authorization and current target/run/generation; Go resolves scope and arguments",
+      "progress": "Bound Go query resolves rendered messages or a coded failure; no React interpolation",
+      "test_evidence": [
+        "desktop/src/operator/prompt-manager/manager.test.tsx#passes supplied required arguments to Go renderer, never interpolates in React",
+        "desktop/src/operator/prompt-manager/manager.test.tsx#does not show an old Go preview after selecting another Prompt",
+        "internal/runtime/desktoptransport/operations_test.go#TestDesktopPromptListAndRenderedGetWirePayload"
+      ],
+      "source_evidence": "desktop/src/operator/prompt-manager/model.ts; internal/runtime/desktoptransport/operations.go",
+      "reason": "Scoped Go Prompt rendering and stale-preview rejection have dedicated typed Desktop evidence."
     },
     {
       "operation": "prompt.list",
@@ -6684,17 +6689,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/prompts",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Go runtime target/run/generation; global or selected workspace scope",
+      "availability": "Connected authenticated Go runtime; explicit error when unavailable",
+      "typed_input": "prompt.list {workspace_id: string}",
+      "typed_output": "ScopedPrompt[] with parsed global/workspace definitions",
+      "preconditions": "Operator authorization and current target/run/generation; selected workspace validated by Go",
+      "progress": "Bound Go query resolves a validated prompt inventory or an error",
+      "test_evidence": [
+        "desktop/src/operator/prompt-manager/manager.test.tsx#keeps global Prompt inherited and explicitly creates workspace override",
+        "desktop/src/operator/prompt-manager/manager.test.tsx#guards invalid scope binding before any mutation",
+        "internal/runtime/desktoptransport/operations_test.go#TestDesktopPromptListAndRenderedGetWirePayload"
+      ],
+      "source_evidence": "desktop/src/operator/prompt-manager/model.ts; internal/runtime/desktoptransport/operations.go",
+      "reason": "Scoped Go Prompt list is a dedicated typed Desktop query with run-bound tests."
     },
     {
       "operation": "prompt.update",
@@ -10478,8 +10488,8 @@
       "status": "live",
       "requirement": "Go-bound global and workspace Prompt CRUD, argument-aware render preview, inherited override policy, native target/run/generation binding and skill boundaries.",
       "test_evidence": [
-        "desktop/src/operator/prompt-manager/manager.test.tsx#Prompt Manager Go scope and Preview",
-        "desktop/src/operator/prompt-manager/manager.test.tsx#passes supplied required arguments to Go renderer",
+        "desktop/src/operator/prompt-manager/manager.test.tsx#keeps global Prompt inherited and explicitly creates workspace override",
+        "desktop/src/operator/prompt-manager/manager.test.tsx#passes supplied required arguments to Go renderer, never interpolates in React",
         "desktop/src/operator/prompt-manager/manager.test.tsx#guards invalid scope binding before any mutation"
       ]
     },

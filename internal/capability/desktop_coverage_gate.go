@@ -2,10 +2,16 @@ package capability
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
+
+var desktopVitestCase = regexp.MustCompile("(?m)^\\s*(?:it|test)\\s*\\(\\s*[\"'`]([^\"'`\\r\\n]+)[\"'`]")
 
 type DesktopCoverageReadiness struct {
 	OperationsLive   int
@@ -102,11 +108,34 @@ func checkDesktopTestEvidence(root string, evidence []string) error {
 		if err != nil {
 			return err
 		}
-		if !strings.Contains(string(data), testName) {
+		if !desktopTestCaseDeclared(path, testName, data) {
 			return fmt.Errorf("declared test %q missing from %s", testName, path)
 		}
 	}
 	return nil
+}
+
+func desktopTestCaseDeclared(path, name string, source []byte) bool {
+	if strings.HasSuffix(path, "_test.go") {
+		file, err := parser.ParseFile(token.NewFileSet(), path, source, 0)
+		if err != nil {
+			return false
+		}
+		for _, declaration := range file.Decls {
+			fn, ok := declaration.(*ast.FuncDecl)
+			if ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") &&
+				fn.Name.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+	for _, match := range desktopVitestCase.FindAllSubmatch(source, -1) {
+		if string(match[1]) == name {
+			return true
+		}
+	}
+	return false
 }
 
 func checkDesktopEvidenceFile(root, name string) error {
