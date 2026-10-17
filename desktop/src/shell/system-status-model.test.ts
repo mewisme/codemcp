@@ -190,6 +190,37 @@ describe("System Center status aggregation", () => {
     expect(
       stale.find((item) => item.id === "go-status-unavailable")?.source
     ).toBe("go")
+    const wrongTarget = systemStatusItems({
+      phase: "connected",
+      target: { ...target, target_id: "target_next" },
+      tunnel,
+      restart: idle,
+      canonical,
+    })
+    expect(wrongTarget.some((item) => item.id === "go:service:telegram")).toBe(
+      false
+    )
+    expect(
+      wrongTarget.find((item) => item.id === "go-status-unavailable")?.label
+    ).toBe("Unknown")
+    const staleOwner = systemStatusItems({
+      phase: "connected",
+      target,
+      tunnel,
+      restart: idle,
+      canonical: {
+        ...canonical,
+        targets: {
+          "service:telegram": {
+            ...canonical.targets["service:telegram"],
+            stale: true,
+          },
+        },
+      },
+    })
+    expect(
+      staleOwner.find((item) => item.id === "go:service:telegram")
+    ).toMatchObject({ label: "Stale", priority: 0, source: "go" })
   })
   it("shows only configured readiness and verified tunnel state", () => {
     const items = systemStatusItems({

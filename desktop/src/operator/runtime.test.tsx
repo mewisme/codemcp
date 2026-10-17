@@ -31,6 +31,30 @@ const target: RuntimeTargetView = {
 }
 
 describe("Runtime management card", () => {
+  it("offers a dedicated diagnostics and tools pane without reading Go while offline", async () => {
+    const user = userEvent.setup()
+    render(
+      <DesktopRuntimeOperatorPage
+        target={target}
+        phase="disconnected"
+        onRefresh={() => {}}
+      />
+    )
+    await user.click(screen.getByRole("tab", { name: "Diagnostics & tools" }))
+    expect(
+      await screen.findByRole("region", {
+        name: "Runtime diagnostics and tools",
+      })
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Run Go doctor" })).toBeDisabled()
+    await user.click(
+      screen.getByRole("button", { name: "Go component inspector" })
+    )
+    expect(screen.getByRole("tab", { name: "Components" })).toHaveAttribute(
+      "data-state",
+      "active"
+    )
+  })
   it("keeps telemetry, notifications, and Telegram in the runtime pane without an offline poller", async () => {
     const user = userEvent.setup()
     render(

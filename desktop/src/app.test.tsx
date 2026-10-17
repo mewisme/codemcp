@@ -824,6 +824,22 @@ describe("DesktopApp setup gate", () => {
     expect(
       screen.getByRole("radio", { name: "System theme" })
     ).toHaveTextContent("System")
+    expect(
+      document.querySelector("[data-desktop-notifications-page]")
+    ).not.toBeInTheDocument()
+    await user.click(
+      screen.getByRole("button", {
+        name: "Desktop notification quick settings",
+      })
+    )
+    expect(
+      await screen.findByRole("switch", {
+        name: "Enable Desktop system notifications",
+      })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Copy safe system summary" })
+    ).toBeEnabled()
     await user.click(
       screen.getByRole("button", { name: "Appearance settings" })
     )

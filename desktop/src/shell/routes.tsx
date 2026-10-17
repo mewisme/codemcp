@@ -235,6 +235,10 @@ export function DesktopShellRoutes({
             <DesktopRuntimeOperatorPage
               setupClient={setupClient}
               session={session}
+              connection={operatorConnection}
+              initialSection={
+                new URLSearchParams(location.search).get("section") ?? undefined
+              }
               onSelectRuntimeTarget={onSelectRuntimeTarget}
               target={runtime.activeTarget}
               phase={runtime.phase}

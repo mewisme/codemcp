@@ -10,7 +10,7 @@ import {
   Square,
   Wrench,
 } from "lucide-react"
-import { lazy, Suspense, useState } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 
 import { JsonViewer } from "@/components/display/json-viewer"
 import { Button } from "@/components/ui/button"
@@ -25,7 +25,10 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import type { RuntimeTargetView } from "@/native/runtime"
+import type {
+  DesktopConnectionSnapshot,
+  RuntimeTargetView,
+} from "@/native/runtime"
 import type { DesktopRuntimeBinding } from "@/runtime/runtime-client"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 import { useRuntimeStatusSnapshot } from "@/runtime/status-store-context"
@@ -38,6 +41,7 @@ import { DesktopDevRestartLifecycle } from "./dev-restart-lifecycle"
 import { useRuntimeActions } from "./runtime-actions"
 import { RuntimeComponentsExplorer } from "./runtime-components"
 import { componentState, runtimeComponents } from "./runtime-components-model"
+import { RuntimeDiagnosticsPanel } from "./runtime-diagnostics"
 import { RuntimeObservabilityPanel } from "./runtime-observability"
 import { RuntimeReadiness } from "./runtime-readiness"
 import { RuntimeSecurityPanel } from "./runtime-security"
@@ -51,6 +55,8 @@ const DesktopSetupDashboard = lazy(() =>
 export function DesktopRuntimeOperatorPage({
   setupClient,
   session,
+  connection,
+  initialSection,
   onSelectRuntimeTarget,
   target,
   phase,
@@ -60,6 +66,8 @@ export function DesktopRuntimeOperatorPage({
 }: {
   setupClient?: DesktopSetupClient
   session?: DesktopRuntimeBinding | null
+  connection?: DesktopConnectionSnapshot
+  initialSection?: string
   onSelectRuntimeTarget?: (targetId: string) => Promise<boolean>
   target: RuntimeTargetView | null
   phase: DesktopShellPhase
@@ -68,7 +76,24 @@ export function DesktopRuntimeOperatorPage({
   onRefresh: () => Promise<unknown> | void
 }) {
   const { enabled: developerModeEnabled } = useDesktopDeveloperMode()
-  const [activeSection, setActiveSection] = useState("components")
+  const [activeSection, setActiveSection] = useState(() => {
+    const requested = initialSection
+    return requested === "developer" && developerModeEnabled
+      ? "developer"
+      : requested === "diagnostics"
+        ? "diagnostics"
+        : "components"
+  })
+  useEffect(() => {
+    if (!initialSection) return
+    const requested =
+      initialSection === "developer" && developerModeEnabled
+        ? "developer"
+        : initialSection === "diagnostics"
+          ? "diagnostics"
+          : "components"
+    queueMicrotask(() => setActiveSection(requested))
+  }, [initialSection, developerModeEnabled])
   const canonical = useRuntimeStatusSnapshot()
   const canonicalReady =
     canonical.phase === "ready" &&
@@ -108,13 +133,14 @@ export function DesktopRuntimeOperatorPage({
       <TabsList
         variant="line"
         aria-label="Runtime management sections"
-        className="w-full shrink-0 justify-start border-b"
+        className="h-auto min-h-10 w-full shrink-0 flex-wrap justify-start gap-x-2 gap-y-0 border-b"
       >
         <TabsTrigger value="components">Components</TabsTrigger>
         <TabsTrigger value="configuration">Configuration</TabsTrigger>
         <TabsTrigger value="observability">
           Telemetry & notifications
         </TabsTrigger>
+        <TabsTrigger value="diagnostics">Diagnostics & tools</TabsTrigger>
         <TabsTrigger value="security">Security & maintenance</TabsTrigger>
         {developerModeEnabled && (
           <TabsTrigger value="developer">Developer</TabsTrigger>
@@ -235,7 +261,9 @@ export function DesktopRuntimeOperatorPage({
                 </CardAction>
               </CardHeader>
               <CardContent className="flex flex-col gap-0 p-3 sm:p-4">
-                <p className="text-xs font-semibold">Native prerequisites</p>
+                <p className="text-xs font-semibold">
+                  Go runtime prerequisites
+                </p>
                 <RuntimeReadiness
                   readiness={readiness}
                   readyCount={readyCount}
@@ -379,6 +407,33 @@ export function DesktopRuntimeOperatorPage({
               runId: session?.runId,
               connected: phase === "connected",
             }}
+          />
+        </ScrollArea>
+      </TabsContent>
+      <TabsContent value="diagnostics" className="m-0 min-h-0 flex-1">
+        <ScrollArea className="h-full">
+          <RuntimeDiagnosticsPanel
+            key={`${target?.target_id}:${generation}:${runId}`}
+            binding={{
+              targetId: session?.targetId ?? "",
+              generation: session?.generation,
+              runId: session?.runId,
+              connected: phase === "connected",
+            }}
+            target={target}
+            connection={
+              connection ?? {
+                phase: "disconnected",
+                control_connected: false,
+                stream_connected: false,
+                reconnect_attempt: 0,
+                runtime_replacements: 0,
+              }
+            }
+            snapshot={canonical}
+            onOpenComponents={() => setActiveSection("components")}
+            onOpenMaintenance={() => setActiveSection("components")}
+            onRefresh={() => void onRefresh()}
           />
         </ScrollArea>
       </TabsContent>

@@ -75,7 +75,10 @@ export function systemStatusItems({
     },
   ]
 
-  const canonicalReady = canonical?.phase === "ready" && !remoteUncertain
+  const canonicalReady =
+    canonical?.phase === "ready" &&
+    canonical.targetId === target?.target_id &&
+    !remoteUncertain
   const status = canonical ? null : tunnel.status
   if (canonical && !canonicalReady) {
     items.push({
@@ -105,10 +108,12 @@ export function systemStatusItems({
         entry.health === "healthy" &&
         !entry.stale
       const degraded = entry.health === "degraded"
+      const stale = entry.stale
       const failed =
-        entry.health === "unhealthy" ||
-        entry.phase === "failed" ||
-        (entry.id === "service:tunnel" && tunnel.stage === "failed")
+        !stale &&
+        (entry.health === "unhealthy" ||
+          entry.phase === "failed" ||
+          (entry.id === "service:tunnel" && tunnel.stage === "failed"))
       items.push({
         id: entry.id === "service:tunnel" ? "tunnel" : `go:${entry.id}`,
         source: "go",
@@ -118,32 +123,36 @@ export function systemStatusItems({
             : entry.id
                 .replace(/^(service|integration):/, "")
                 .replaceAll("-", " "),
-        detail: `${entry.owner} · ${entry.phase}`,
+        detail: `${entry.owner} · ${entry.phase}${entry.reason_code ? ` · ${entry.reason_code}` : ""}${stale ? " · stale" : ""}`,
         label: disabled
           ? "Disabled"
-          : busy
-            ? entry.id === "service:tunnel"
-              ? "Reconnecting"
-              : "Working"
-            : failed
-              ? "Failed"
-              : healthy
-                ? "Ready"
-                : degraded
-                  ? "Degraded"
-                  : "Unknown",
+          : stale
+            ? "Stale"
+            : busy
+              ? entry.id === "service:tunnel"
+                ? "Reconnecting"
+                : "Working"
+              : failed
+                ? "Failed"
+                : healthy
+                  ? "Ready"
+                  : degraded
+                    ? "Degraded"
+                    : "Unknown",
         tone: disabled
           ? "neutral"
-          : busy
-            ? "active"
-            : healthy
-              ? "success"
-              : failed
-                ? "error"
-                : degraded
-                  ? "warn"
-                  : "neutral",
-        priority: busy ? 4 : failed ? 3 : degraded ? 2 : 0,
+          : stale
+            ? "neutral"
+            : busy
+              ? "active"
+              : healthy
+                ? "success"
+                : failed
+                  ? "error"
+                  : degraded
+                    ? "warn"
+                    : "neutral",
+        priority: stale ? 0 : busy ? 4 : failed ? 3 : degraded ? 2 : 0,
         group: "services",
       })
     }
@@ -213,7 +222,7 @@ export function systemStatusItems({
       id: `readiness:${part.id}`,
       source: "native",
       title: part.label || part.id,
-      detail: "Runtime readiness",
+      detail: "Go prerequisite · reported by native runtime target inspection",
       label: remoteUncertain ? "Unknown" : part.ready ? "Ready" : "Not ready",
       tone: remoteUncertain ? "neutral" : part.ready ? "success" : "warn",
       priority: remoteUncertain || part.ready ? 0 : 2,

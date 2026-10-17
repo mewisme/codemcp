@@ -49,7 +49,7 @@ describe("Desktop recovery presentations", () => {
       )
     ).toBeNull()
   })
-  it("routes missing runtime setup to Settings and incompatible protocol to Runtime", () => {
+  it("routes missing runtime setup and incompatible protocol to Runtime", () => {
     expect(
       desktopRecovery(
         "disconnected",
@@ -57,7 +57,7 @@ describe("Desktop recovery presentations", () => {
         { ...target, recovery: "setup_required" },
         connection
       )?.action
-    ).toBe("settings")
+    ).toBe("runtime")
     expect(
       desktopRecovery(
         "degraded",
@@ -103,7 +103,7 @@ describe("Desktop recovery presentations", () => {
         },
         connection
       )?.message
-    ).toContain("native host")
+    ).toContain("native target diagnostics")
     expect(
       desktopRecovery(
         "connected",
@@ -115,10 +115,10 @@ describe("Desktop recovery presentations", () => {
         },
         connection
       )?.message
-    ).toContain("native host")
+    ).toContain("ownership conflict")
     expect(
       desktopRecovery("degraded", "", target, connection)?.message
-    ).toContain("Runtime connection is degraded")
+    ).toContain("Go runtime connection is degraded")
     expect(
       desktopRecovery("reconnecting", "", target, {
         ...connection,

@@ -345,8 +345,7 @@ function DesktopControlCenterShell({
                     }}
                     onOpenDeveloper={() => {
                       setSystemOpen(false)
-                      setSettingsSection("desktop")
-                      go("/settings")
+                      go("/runtime", "?section=developer")
                     }}
                   />,
                   titlebarSlots.right
@@ -389,8 +388,7 @@ function DesktopControlCenterShell({
                   }}
                   onOpenDeveloper={() => {
                     setSystemOpen(false)
-                    setSettingsSection("desktop")
-                    go("/settings")
+                    go("/runtime", "?section=developer")
                   }}
                 />
               ) : null}

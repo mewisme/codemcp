@@ -37,7 +37,7 @@ export function desktopRecovery(
   if (target?.recovery === "setup_required" || target?.state === "missing") {
     return {
       message: "This runtime requires initial setup before it can be attached.",
-      action: "settings",
+      action: "runtime",
       severity: "default",
     }
   }
@@ -92,9 +92,15 @@ export function desktopRecovery(
   }
   if (nativeDegraded || phase === "degraded") {
     return {
-      message: nativeDegraded
-        ? "The runtime is connected, but native host capabilities are degraded. Some OpenAI surfaces may be unavailable."
-        : "Runtime connection is degraded. Some operations may fail.",
+      message: target?.ownership_conflict
+        ? "The selected runtime has a native ownership conflict. Managed lifecycle operations are unavailable; inspect the target before retrying."
+        : nativeDegraded
+          ? "The selected runtime reports native target diagnostics. Review the recorded codes in Runtime Diagnostics; OpenAI WebView health has not been established."
+          : !connection.control_connected
+            ? "Go runtime control transport is degraded. Native WebView readiness is not determined by this connection."
+            : !connection.stream_connected
+              ? "Go runtime event stream is degraded. Service status may be stale; native WebView readiness is not determined by this stream."
+              : "Go runtime connection is degraded. Check authenticated transport and status freshness.",
       action: "runtime",
       severity: "destructive",
     }

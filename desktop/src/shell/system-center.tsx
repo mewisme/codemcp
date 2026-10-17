@@ -2,8 +2,10 @@ import {
   Activity,
   AlertCircle,
   ArrowUpRight,
+  Bell,
   CheckCircle2,
   Circle,
+  ClipboardCopy,
   Code2,
   Laptop,
   LoaderCircle,
@@ -17,6 +19,7 @@ import {
   Wrench,
 } from "lucide-react"
 import { useMemo, useRef, useState } from "react"
+import { toast } from "sonner"
 
 import { LifecycleTimeline } from "@/components/display/lifecycle-timeline"
 import { StatusBadge } from "@/components/display/status-badge"
@@ -24,6 +27,11 @@ import { statusToneColorClasses } from "@/components/display/status-badge-tone"
 import { useTheme } from "@/components/layout/theme-provider"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import {
   Popover,
   PopoverContent,
@@ -45,6 +53,7 @@ import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 import { useRuntimeStatusSnapshot } from "@/runtime/status-store-context"
 
 import { useDesktopDeveloperMode } from "../lifecycle/developer-mode"
+import { DesktopNotificationSettings } from "../lifecycle/notification-settings"
 import { RuntimeComponentsExplorer } from "../operator/runtime-components"
 import { useDesktopDevRestartStatus } from "../operator/use-dev-restart-status"
 import { DesktopPresentationControls } from "../presentation/controls"
@@ -180,6 +189,7 @@ export function DesktopSystemCenter({
   )
   const canonical = useRuntimeStatusSnapshot()
   const [tab, setTab] = useState<Section>("overview")
+  const [quickNotificationsOpen, setQuickNotificationsOpen] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const selectTab = (next: Section) => {
     setTab(next)
@@ -590,6 +600,61 @@ export function DesktopSystemCenter({
               <Separator />
               <p className="text-xs font-medium">Theme</p>
               <SystemThemeToggle />
+              <Separator />
+              <Collapsible
+                open={quickNotificationsOpen}
+                onOpenChange={setQuickNotificationsOpen}
+                className="min-w-0"
+              >
+                <CollapsibleTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full justify-start"
+                  >
+                    <Bell data-icon="inline-start" /> Desktop notification quick
+                    settings
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent className="min-w-0 pt-2">
+                  {quickNotificationsOpen && <DesktopNotificationSettings />}
+                </CollapsibleContent>
+              </Collapsible>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const rows = items.slice(0, 120).map((item) => ({
+                    id: item.id,
+                    source: item.source,
+                    state: item.label,
+                    priority: item.priority,
+                  }))
+                  const report = {
+                    schema_version: 1,
+                    target_id: target?.target_id ?? null,
+                    phase,
+                    go_status: canonical.phase,
+                    go_revision:
+                      canonical.phase === "ready" &&
+                      canonical.targetId === target?.target_id
+                        ? canonical.revision
+                        : null,
+                    rows,
+                  }
+                  if (!navigator.clipboard?.writeText) {
+                    toast.error("Clipboard is unavailable")
+                    return
+                  }
+                  void navigator.clipboard
+                    .writeText(JSON.stringify(report, null, 2))
+                    .then(() => toast.success("Safe system status copied"))
+                    .catch(() => toast.error("Unable to copy system status"))
+                }}
+              >
+                <ClipboardCopy data-icon="inline-start" /> Copy safe system
+                summary
+              </Button>
               <Separator />
               <Button
                 variant="outline"
