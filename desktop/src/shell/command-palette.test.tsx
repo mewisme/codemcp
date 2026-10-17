@@ -230,6 +230,41 @@ describe("Desktop Command Center", () => {
     window.history.replaceState({}, "", "/")
   })
 
+  it("does not execute saved developer commands through the Command Center run action", () => {
+    window.localStorage.setItem(
+      "codemcp-desktop-command-pinned-v1",
+      JSON.stringify(["action:dev-restart", "page:/runtime/developer"])
+    )
+    window.localStorage.setItem(
+      "codemcp-desktop-command-recent-v1",
+      JSON.stringify(["page:/runtime/developer"])
+    )
+    const { onNavigate, onRefreshRuntime, onOpenChange } = mountCommandCenter()
+    const dialog = screen.getByRole("dialog")
+    fireEvent.change(within(dialog).getByRole("combobox"), {
+      target: { value: "/developer" },
+    })
+    expect(
+      within(dialog).queryByRole("option", { name: /developer/i })
+    ).toBeNull()
+    expect(
+      within(dialog).queryByRole("button", { name: "Run command" })
+    ).toBeNull()
+    fireEvent.keyDown(within(dialog).getByRole("combobox"), { key: "Enter" })
+    expect(onNavigate).not.toHaveBeenCalled()
+    expect(onRefreshRuntime).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
+  it("routes Desktop settings locally while runtime setup never invokes local settings", () => {
+    const { onNavigate, onOpenSettings } = mountCommandCenter()
+    const input = screen.getByRole("combobox")
+    fireEvent.change(input, { target: { value: "#desktop settings" } })
+    fireEvent.click(screen.getByRole("option", { name: /Desktop settings/ }))
+    expect(onOpenSettings).toHaveBeenCalledWith("desktop")
+    expect(onNavigate).not.toHaveBeenCalledWith("/runtime")
+  })
+
   it("keeps search scoped to navigation rather than exposing a developer route", () => {
     const { onNavigate } = mountCommandCenter()
     fireEvent.change(screen.getByRole("combobox"), {

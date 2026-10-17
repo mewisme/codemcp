@@ -171,17 +171,26 @@ func TestDesktopCoverageCertifiesOnlyReviewedDesktopOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := map[ID]string{
-		PromptList:         "/prompts",
-		PromptGet:          "/prompts",
-		PromptCreate:       "/prompts",
-		PromptUpdate:       "/prompts",
-		PromptDelete:       "/prompts",
-		SkillInventoryList: "/prompts",
-		DoctorRead:         "/runtime",
-		ToolInventoryRead:  "/runtime",
-		RuntimeServiceList: "/runtime",
-		TelemetryStatus:    "/runtime",
-		NotificationStatus: "/runtime",
+		PromptList:                 "/prompts",
+		PromptGet:                  "/prompts",
+		PromptCreate:               "/prompts",
+		PromptUpdate:               "/prompts",
+		PromptDelete:               "/prompts",
+		SkillInventoryList:         "/prompts",
+		DoctorRead:                 "/runtime",
+		ToolInventoryRead:          "/runtime",
+		RuntimeServiceList:         "/runtime",
+		TelemetryStatus:            "/runtime",
+		NotificationStatus:         "/runtime",
+		WorkspaceList:              "/workspaces",
+		WorkspaceShow:              "/workspaces",
+		WorkspaceAccessList:        "/workspaces",
+		LLMStatus:                  "/llm",
+		LLMProviderModels:          "/llm",
+		LLMProviderAdd:             "/llm",
+		LLMProviderConfigure:       "/llm",
+		LLMProviderCredentialSet:   "/llm",
+		LLMProviderCredentialClear: "/llm",
 	}
 	for _, row := range report.Operations {
 		route, ok := expected[row.Operation]

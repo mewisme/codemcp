@@ -305,6 +305,84 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.SourceEvidence = "desktop/src/operator/runtime-diagnostics-model.ts; internal/application/runtime.go; internal/runtime/controlserver/server.go; internal/runtime/desktoptransport/operations.go"
 				row.Reason = "The canonical Go service-list query has authenticated loopback transport, live PID ownership and safe Desktop projection proof; it does not imply individual service health."
 			}
+		case LLMStatus, LLMProviderModels, LLMProviderAdd, LLMProviderConfigure, LLMProviderCredentialSet, LLMProviderCredentialClear:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go target/run/generation and selected conventional LLM provider; managed credentials remain Go-owned"
+				row.Availability = "Bound connected Go runtime; stale session, invalid provider, denied operation and missing model results produce errors"
+				row.Preconditions = "Current operator session, Go provider ownership and validated typed input; protected credential set and Desktop credential clear require user confirmation"
+				row.Progress = "Go owner result or coded denial; credential writes are verified through Go managed-secret state and only masked metadata is returned"
+				row.SourceEvidence = "desktop/src/operator/llm/model.ts; desktop/src/operator/llm/index.tsx; desktop/src-tauri/src/native/mod.rs; internal/application/llm_operations.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"desktop/src/operator/llm/index.test.tsx#blocks all Go and protected credential operations on a stale session and rejects foreign model catalog",
+					"internal/runtime/desktoptransport/desktop_llm_parity_test.go#TestDesktopLLMAuthenticatedOperatorCredentialParity",
+				}
+				switch spec.ID {
+				case LLMStatus:
+					row.TypedInput = "llm.status {} bound to the current authenticated Desktop Go session"
+					row.TypedOutput = "LLMStatusResult with active provider, provider inventory and redacted credential previews"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/llm/index.test.tsx#ignores a late provider status response after changing the target")
+					row.Reason = "Go-bound provider status page and authenticated redacted owner response are independently tested, including stale-target rejection."
+				case LLMProviderModels:
+					row.TypedInput = "llm.provider.models {id,query:{search,offset,limit,refresh,check_access}}"
+					row.TypedOutput = "LLMModelCatalog {provider_id,models[],matched,has_more} with matching provider identity"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/llm/index.test.tsx#sends model search through Go and probes provider readiness without changing selection")
+					row.Reason = "Explicit provider-scoped Go model query, bounded validated result and authenticated offline fixture are proven."
+				case LLMProviderAdd:
+					row.TypedInput = "llm.provider.add {id,config:LLMProviderConfig} without credential fields"
+					row.TypedOutput = "LLMProviderResult from canonical Go custom-provider registration"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/llm/index.test.tsx#adds a provider via Go after local validation and never serializes secret into the config")
+					row.Reason = "Custom provider form and authenticated Go registration are tested without sending secrets in provider configuration."
+				case LLMProviderConfigure:
+					row.TypedInput = "llm.provider.configure {id,config?:LLMProviderConfig,model?:string} without credentials"
+					row.TypedOutput = "LLMProviderResult reflecting Go-owned provider/model configuration"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/llm/index.test.tsx#loads a provider list, status, core guards, model discovery and selection through bound runtime")
+					row.Reason = "Typed provider/model form, authenticated Go configuration and secret-field rejection are proven."
+				case LLMProviderCredentialSet:
+					row.TypedInput = "Trusted native desktop_llm_credential_set {provider_id,credential,expected_target_id,expected_generation,expected_run_id}; Go protected dispatch requires confirmed=true"
+					row.TypedOutput = "LLMCredentialResult {provider_id,configured,preview} with masked preview, no raw credential"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/llm/index.test.tsx#sets a credential only via privileged one-time native command with target/run fencing and masked result")
+					row.Reason = "One-time native credential command invokes the authenticated Go managed-secret owner with confirmation, masking and denied malformed writes."
+				case LLMProviderCredentialClear:
+					row.TypedInput = "llm.provider.credential.clear {id}; Desktop requires explicit destructive dialog confirmation"
+					row.TypedOutput = "LLMCredentialResult with configured=false and redacted preview after Go secret removal"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/llm/index.test.tsx#requires destructive confirmation before removing custom provider or clearing a managed credential")
+					row.Reason = "Desktop clear confirmation and authenticated Go managed-secret terminal removal are verified without raw credential output."
+				}
+			}
+		case WorkspaceList, WorkspaceShow, WorkspaceAccessList:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go target/run/generation and canonical workspace registry; detail/access constrained to the selected workspace ID"
+				row.Availability = "Connected operator-bound Go workspace owner; missing workspace, invalid scope, unauthorized bootstrap or replaced run return coded denial"
+				row.Preconditions = "Current trusted native session and Go operator authorization; workspace detail and access reads require a registered workspace ID"
+				row.Progress = "Read-only canonical Go workspace result or a coded error; a stale native run cannot publish an old query result"
+				row.SourceEvidence = "desktop/src/workspace-management/client.ts; desktop/src/workspace-management/index.tsx; internal/application/workspaces.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"desktop/src/workspace-management/client.test.ts#refuses unbound runtime sessions before native operations",
+					"desktop/src/workspace-management/workspace-management.test.tsx#opens a workspace child route with overview, access, containers and context",
+					"desktop/src/workspace-management/workspace-management.test.tsx#drops delayed workspace verification after switching the inspected resource",
+					"internal/runtime/desktoptransport/workspace_reads_transport_test.go#TestDesktopWorkspaceReadsAuthenticatedCanonicalOwnerTransport",
+					"internal/runtime/desktoptransport/workspace_reads_transport_test.go#TestDesktopWorkspaceReadsRejectUnauthorizedOrStaleControlBinding",
+				}
+				switch spec.ID {
+				case WorkspaceList:
+					row.TypedInput = "workspace.list {} bound to authenticated runtime; no caller-supplied target or workspace impersonation"
+					row.TypedOutput = "WorkspaceView[] {id,path,allow_dirs?,legacy_ids?,available,error?} from Go workspace manager"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/client.test.ts#binds reads, chunked context snapshot and mutations to the current runtime identity")
+					row.Reason = "Dedicated workspace inventory UI, exact session binding and authenticated Go workspace list with injected-target rejection are proven."
+				case WorkspaceShow:
+					row.TypedInput = "workspace.show {ID: string} bound to current runtime target/run/generation"
+					row.TypedOutput = "WorkspaceView from Go workspace manager; not_found for missing ID"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/client.test.ts#uses canonical Go workspace detail and membership read contracts")
+					row.Reason = "Workspace detail route and typed current-session query are backed by authenticated Go show and missing/invalid-ID denial."
+				case WorkspaceAccessList:
+					row.TypedInput = "workspace.access.list {ID: string} bound to current runtime target/run/generation"
+					row.TypedOutput = "string[] of canonical workspace allowed-directory roots"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/client.test.ts#uses canonical Go workspace detail and membership read contracts")
+					row.Reason = "Workspace Access tab and typed current-session read are backed by canonical Go directory roots and invalid/cross-run denial."
+				}
+			}
 		case RuntimeServiceRestart:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
 				row.ResourceScope = "Authenticated current Go target/run/generation and one independent service owner; no workspace-scoped restart"
