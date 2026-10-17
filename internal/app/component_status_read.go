@@ -49,6 +49,20 @@ func (a *App) componentStatusCandidates(runID string) ([]statussync.BoundTarget,
 		runtimeObserved.phase = statussync.PhaseStopped
 	}
 	observations["runtime"] = runtimeObserved
+	if a.Config != nil {
+		observations["service:configuration"] = ownerObservation{known: true, running: true}
+	}
+	if a.OAuth != nil {
+		observations["service:oauth"] = ownerObservation{known: true, running: true}
+	}
+	if a.Tools != nil {
+		if a.Tools.Workspaces != nil {
+			observations["service:workspace-containers"] = ownerObservation{known: true, running: true}
+		}
+		if a.Tools.Shell != nil {
+			observations["service:shell-sessions"] = ownerObservation{known: true, running: true}
+		}
+	}
 	if a.Tunnel != nil {
 		value := a.Tunnel.Snapshot()
 		observations["service:tunnel"] = ownerObservation{

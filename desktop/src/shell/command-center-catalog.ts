@@ -171,7 +171,8 @@ export function createDesktopCommands({
             ? Settings2
             : SlidersHorizontal,
       keywords: ["configure", "preferences", "options", section],
-      run: () => onOpenSettings(section),
+      run: () =>
+        section === "setup" ? onNavigate("/runtime") : onOpenSettings(section),
     })),
   ]
 }

@@ -117,7 +117,7 @@ describe("DesktopApp setup gate", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("opens Settings Setup with the same canonical inventory after completion", async () => {
+  it("opens Runtime Configuration with the canonical inventory after completion", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()
 
@@ -128,16 +128,18 @@ describe("DesktopApp setup gate", () => {
     expect(
       await screen.findByRole("tablist", { name: "Settings sections" })
     ).toHaveAttribute("data-variant", "line")
-    await user.click(screen.getByRole("tab", { name: "Setup" }))
+    expect(screen.queryByRole("tab", { name: "Setup" })).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Runtime" }))
+    await user.click(await screen.findByRole("tab", { name: "Configuration" }))
 
     await waitFor(() =>
       expect(
         document.querySelector("[data-desktop-titlebar-page-label]")
-      ).toHaveTextContent("Setup")
+      ).toHaveTextContent("Runtime")
     )
     expect(document.querySelector("[data-desktop-page-title]")).toBeNull()
     const toolbar = document.querySelector("[data-desktop-canvas-header]")
-    expect(toolbar).not.toHaveTextContent("Setup")
+    expect(toolbar).not.toHaveTextContent("Runtime")
     expect(toolbar?.querySelector("[data-slot='breadcrumb']")).toBeNull()
     expect(toolbar?.querySelector("[data-slot='separator']")).toHaveClass(
       "h-5!",
@@ -146,11 +148,11 @@ describe("DesktopApp setup gate", () => {
     expect(
       screen.queryByRole("heading", { name: "Setup" })
     ).not.toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: "Setup" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Configuration" })).toHaveAttribute(
       "data-state",
       "active"
     )
-    expect(screen.getByText("Runtime target")).toBeInTheDocument()
+    expect(await screen.findByText("Runtime target")).toBeInTheDocument()
     expect(screen.getByText("CodeMCP runtime")).toBeInTheDocument()
     expect(screen.getByText("Cloudflare Quick Tunnel")).toBeInTheDocument()
   })
@@ -181,14 +183,14 @@ describe("DesktopApp setup gate", () => {
 
     await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
     await screen.findByText("Native ChatGPT surface unavailable")
-    await user.click(screen.getByRole("button", { name: "Settings" }))
-    await user.click(screen.getByRole("tab", { name: "Setup" }))
-    await screen.findByText("Runtime target")
     await user.click(screen.getByRole("button", { name: "Runtime" }))
+    await user.click(await screen.findByRole("tab", { name: "Configuration" }))
+    await screen.findByText("Runtime target")
+    await user.click(screen.getByRole("button", { name: "Settings" }))
     await waitFor(() =>
       expect(
         document.querySelector("[data-desktop-titlebar-page-label]")
-      ).toHaveTextContent("Runtime")
+      ).toHaveTextContent("Appearance")
     )
 
     // Route changes do not create or switch a runtime session.
@@ -196,7 +198,7 @@ describe("DesktopApp setup gate", () => {
     expect(bindings.at(-1)).toEqual(active)
   })
 
-  it("loads and edits canonical Settings configuration through the active native session binding", async () => {
+  it("loads and edits canonical Runtime configuration through the active native session binding", async () => {
     const client = setupClient(true)
     let items = configSettingsFixture()
     const calls: Array<{
@@ -242,8 +244,8 @@ describe("DesktopApp setup gate", () => {
     await screen.findByLabelText("CodeMCP Desktop navigation")
     await user.click(screen.getByRole("button", { name: "OpenAI Workspace" }))
     await screen.findByText("Native ChatGPT surface unavailable")
-    await user.click(screen.getByRole("button", { name: "Settings" }))
-    await user.click(screen.getByRole("tab", { name: "Setup" }))
+    await user.click(screen.getByRole("button", { name: "Runtime" }))
+    await user.click(await screen.findByRole("tab", { name: "Configuration" }))
     await screen.findByText("MCP HTTP port")
     await user.clear(screen.getByRole("textbox", { name: "Value" }))
     await user.type(screen.getByRole("textbox", { name: "Value" }), "40130")
@@ -261,7 +263,7 @@ describe("DesktopApp setup gate", () => {
     ).toBe(true)
   })
 
-  it("does not invoke Setup configuration while a native session has no run ID", async () => {
+  it("does not invoke Runtime configuration while a native session has no run ID", async () => {
     const client = setupClient(true)
     const targets = client.targets.bind(client)
     client.targets = async () => {
@@ -274,15 +276,15 @@ describe("DesktopApp setup gate", () => {
     renderDesktop(client)
 
     await screen.findByLabelText("CodeMCP Desktop navigation")
-    await user.click(screen.getByRole("button", { name: "Settings" }))
-    await user.click(screen.getByRole("tab", { name: "Setup" }))
+    await user.click(screen.getByRole("button", { name: "Runtime" }))
+    await user.click(await screen.findByRole("tab", { name: "Configuration" }))
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Runtime session is not ready"
+      "Configuration is unavailable"
     )
     expect(settings).not.toHaveBeenCalled()
   })
 
-  it("keeps Setup mounted across settings tabs without reloading its initial inventory", async () => {
+  it("places runtime configuration only in Runtime and keeps Settings desktop-only", async () => {
     const client = setupClient(true)
     const inspect = vi.spyOn(client, "inspect")
     const user = userEvent.setup()
@@ -290,42 +292,17 @@ describe("DesktopApp setup gate", () => {
 
     await screen.findByLabelText("CodeMCP Desktop navigation")
     await user.click(screen.getByRole("button", { name: "Settings" }))
-    await waitFor(() =>
-      expect(
-        document.querySelector("[data-desktop-titlebar-page-label]")
-      ).toHaveTextContent("Appearance")
-    )
-    expect(screen.getByText("Display mode")).toBeInTheDocument()
-    await user.click(screen.getByRole("tab", { name: "Setup" }))
-    await waitFor(() =>
-      expect(
-        document.querySelector("[data-desktop-titlebar-page-label]")
-      ).toHaveTextContent("Setup")
-    )
+    expect(screen.queryByRole("tab", { name: "Setup" })).not.toBeInTheDocument()
+    expect(inspect).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "Runtime" }))
     expect(
-      screen.queryByLabelText("Loading setup status")
-    ).not.toBeInTheDocument()
-    const inspections = inspect.mock.calls.length
-
-    await user.click(screen.getByRole("tab", { name: "Desktop" }))
-    await waitFor(() =>
-      expect(
-        document.querySelector("[data-desktop-titlebar-page-label]")
-      ).toHaveTextContent("Desktop")
-    )
-    expect(
-      document.querySelector("[data-desktop-canvas-header]")
-    ).not.toHaveTextContent("Launcher, startup and window preferences")
-    await user.click(screen.getByRole("tab", { name: "Setup" }))
-    await waitFor(() =>
-      expect(
-        document.querySelector("[data-desktop-titlebar-page-label]")
-      ).toHaveTextContent("Setup")
-    )
-    expect(
-      screen.queryByLabelText("Loading setup status")
-    ).not.toBeInTheDocument()
-    expect(inspect).toHaveBeenCalledTimes(inspections)
+      screen.getByRole("tablist", { name: "Runtime management sections" })
+    ).toBeInTheDocument()
+    await user.click(await screen.findByRole("tab", { name: "Configuration" }))
+    await screen.findByText("Runtime target")
+    expect(inspect).toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    expect(screen.queryByRole("tab", { name: "Setup" })).not.toBeInTheDocument()
   })
 
   it("groups native notifications under Desktop subtabs without changing their settings", async () => {
@@ -405,7 +382,7 @@ describe("DesktopApp setup gate", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("shows Developer options beneath Desktop General only after seven Build number clicks", async () => {
+  it("unlocks Developer Mode in Settings but keeps source/profile controls under Runtime", async () => {
     const client = setupClient(true)
     const setSetting = vi.spyOn(client, "setSetting")
     const user = userEvent.setup()
@@ -429,17 +406,9 @@ describe("DesktopApp setup gate", () => {
     }
 
     await user.click(buildNumber)
-    const developerCard = (
-      await screen.findByText("Developer options")
-    ).closest('[data-slot="card"]')
-    const generalCard = screen
-      .getByText("Desktop preferences")
-      .closest('[data-slot="card"]')
-    expect(developerCard).not.toBeNull()
-    expect(generalCard).not.toBeNull()
-    expect(generalCard?.compareDocumentPosition(developerCard!)).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING
-    )
+    expect(
+      await screen.findByRole("button", { name: "Disable Developer Mode" })
+    ).toBeInTheDocument()
     expect(
       screen.queryByRole("tab", { name: "Developer" })
     ).not.toBeInTheDocument()
@@ -451,19 +420,25 @@ describe("DesktopApp setup gate", () => {
     await user.click(screen.getByRole("tab", { name: "Notifications" }))
     expect(screen.queryByText("Developer options")).not.toBeInTheDocument()
     await user.click(screen.getByRole("tab", { name: "General" }))
-    expect(screen.getByText("Developer options")).toBeInTheDocument()
+    expect(screen.queryByText("Developer options")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Runtime" }))
+    await user.click(screen.getByRole("tab", { name: "Developer" }))
+    expect(await screen.findByText("Developer options")).toBeInTheDocument()
 
     unmount()
     const remounted = renderDesktop(client)
     await screen.findByLabelText("CodeMCP Desktop navigation")
     await user.click(screen.getByRole("button", { name: "Settings" }))
     await user.click(screen.getByRole("tab", { name: "Desktop" }))
-    expect(await screen.findByText("Developer options")).toBeInTheDocument()
+    expect(screen.queryByText("Developer options")).not.toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Disable Developer Mode" })
+    ).toBeVisible()
     expect(
       screen.queryByRole("tab", { name: "Developer" })
     ).not.toBeInTheDocument()
     await user.click(
-      screen.getByRole("button", { name: "Turn off Developer Mode" })
+      screen.getByRole("button", { name: "Disable Developer Mode" })
     )
     expect(screen.queryByText("Developer options")).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Build number" })).toBeVisible()

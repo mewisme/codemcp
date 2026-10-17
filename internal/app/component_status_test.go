@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"go.mewis.me/codemcp/internal/agent"
 	"go.mewis.me/codemcp/internal/approval"
 	"go.mewis.me/codemcp/internal/config"
+	mcpoauth "go.mewis.me/codemcp/internal/oauth"
 	"go.mewis.me/codemcp/internal/runtime/activity"
 	"go.mewis.me/codemcp/internal/runtime/shell"
 	"go.mewis.me/codemcp/internal/runtime/statussync"
@@ -37,7 +39,9 @@ func TestComponentStatusProjectsRealOwnersWithoutConnecting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &App{Config: config.NewRuntimeStore(config.Default()), Tunnel: tunnel.NewConfigured(tunnel.Config{}, nil), Upstream: manager, Tools: &tools.Runtime{Workspaces: ws}}
+	shellRoot := t.TempDir()
+	oauthPath := t.TempDir() + "/oauth.json"
+	a := &App{Config: config.NewRuntimeStore(config.Default()), Tunnel: tunnel.NewConfigured(tunnel.Config{}, nil), Upstream: manager, OAuth: mcpoauth.NewStore(oauthPath), Tools: &tools.Runtime{Workspaces: ws, Shell: shell.NewManager(ws, shellRoot)}}
 	a.transitionLifecycle(lifecycleReady, nil) // no active generation ctx: never claim runtime ready
 	scope, err := statussync.NewScope(statussync.Grant{SubjectKind: statussync.SubjectRuntimeOperator, PrincipalID: "local_operator", RunID: "run_a", AllTargets: true, IncludeGlobal: true, WorkspaceIDs: []string{item.ID}})
 	if err != nil {
@@ -59,6 +63,20 @@ func TestComponentStatusProjectsRealOwnersWithoutConnecting(t *testing.T) {
 	}
 	if seen["upstream:disabled"].Health != statussync.HealthDisabled {
 		t.Fatal("disabled upstream projected as active")
+	}
+	for _, id := range []statussync.TargetID{
+		"service:configuration", "service:oauth", "service:shell-sessions", "service:workspace-containers",
+	} {
+		item := seen[id]
+		if item.Phase != statussync.PhaseRunning || item.Ready || item.Health == statussync.HealthHealthy {
+			t.Fatalf("manager registration incorrectly reported readiness for %s: %+v", id, item)
+		}
+	}
+	if seen["service:mcp-http"].Ready || seen["service:mcp-http"].Health == statussync.HealthHealthy {
+		t.Fatal("MCP HTTP socket readiness inferred from configuration")
+	}
+	if _, err := os.Stat(oauthPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("passive status read touched OAuth state: %v", err)
 	}
 	if _, ok := seen[statussync.TargetID("workspace:"+item.ID)]; !ok {
 		t.Fatal("workspace status missing")

@@ -68,6 +68,19 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 			}
 			return ConfigExportDocument{FileName: filepath.Base(path), Data: data}, nil
 		}},
+		{capability.ConfigMigrate, func(ctx context.Context, _ any) (any, error) {
+			if err := MigrateLegacySecretsContext(ctx); err != nil {
+				return nil, err
+			}
+			return map[string]bool{"migrated": true}, nil
+		}},
+		{capability.ConfigMigrateSecrets, func(ctx context.Context, _ any) (any, error) {
+			count, err := MigrateSecretEnvelopesContext(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]int{"migrated_files": count}, nil
+		}},
 		{capability.ConfigList, typedOperation[ConfigListInput](capability.ConfigList, func(ctx context.Context, input ConfigListInput) (any, error) {
 			items, err := service.List(ctx, input.Prefix)
 			if input.IncludeCatalog {

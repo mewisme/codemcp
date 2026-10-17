@@ -5,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import type { RuntimeClient } from "@/lib/runtime-client"
 import type { DesktopRuntimeBinding } from "@/runtime/runtime-client"
 import type { useDesktopRuntimeShell } from "@/runtime/runtime-shell"
+import type { DesktopSetupClient } from "@/setup/client"
 
 import { DesktopConnectionsPage, DesktopHomePage } from "../home"
 import type { DesktopConnectionSnapshot } from "../native/runtime"
@@ -85,6 +86,8 @@ type DesktopShellRoutesProps = {
   overlayReady: boolean
   onWorkspaceMenuOpenChange: (open: boolean) => void
   settingsPage: ReactNode
+  setupClient: DesktopSetupClient
+  onSelectRuntimeTarget: (targetId: string) => Promise<boolean>
 }
 
 export function DesktopShellRoutes({
@@ -99,6 +102,8 @@ export function DesktopShellRoutes({
   overlayReady,
   onWorkspaceMenuOpenChange: setWorkspaceMenuOpen,
   settingsPage,
+  setupClient,
+  onSelectRuntimeTarget,
 }: DesktopShellRoutesProps) {
   const location = useLocation()
   const deepLinkParams = new URLSearchParams(location.search)
@@ -228,6 +233,9 @@ export function DesktopShellRoutes({
           path="/runtime"
           element={
             <DesktopRuntimeOperatorPage
+              setupClient={setupClient}
+              session={session}
+              onSelectRuntimeTarget={onSelectRuntimeTarget}
               target={runtime.activeTarget}
               phase={runtime.phase}
               onRefresh={runtime.refresh}

@@ -1,39 +1,23 @@
-import { lazy, useState } from "react"
+import { useState } from "react"
 
+import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import type { DesktopRuntimeBinding } from "@/runtime/runtime-client"
 
-import {
-  DesktopAboutSection,
-  DesktopDeveloperSettings,
-} from "../lifecycle/developer-options"
+import { DesktopAboutSection } from "../lifecycle/developer-options"
 import { DesktopNotificationSettings } from "../lifecycle/notification-settings"
 import { DesktopLauncherSettings } from "../lifecycle/settings"
 import { DesktopPresentationSettings } from "../presentation/controls"
-import type { DesktopSetupClient } from "../setup/client"
 import type { SettingsSection } from "./settings-model"
-
-const DesktopSetupDashboard = lazy(() =>
-  import("../setup/dashboard").then((module) => ({
-    default: module.DesktopSetupDashboard,
-  }))
-)
 
 type DesktopSettingsSection = "general" | "notifications"
 
 export function DesktopSettingsPage({
-  setupClient,
-  session,
-  onSelectRuntimeTarget,
   section,
   onSectionChange,
   developerModeEnabled,
   onDeveloperModeUnlock,
   onDeveloperModeDisable,
 }: {
-  setupClient: DesktopSetupClient
-  session: DesktopRuntimeBinding | null
-  onSelectRuntimeTarget: (targetId: string) => Promise<boolean>
   section: SettingsSection
   onSectionChange: (section: SettingsSection) => void
   developerModeEnabled: boolean
@@ -56,7 +40,6 @@ export function DesktopSettingsPage({
       >
         <TabsTrigger value="appearance">Appearance</TabsTrigger>
         <TabsTrigger value="desktop">Desktop</TabsTrigger>
-        <TabsTrigger value="setup">Setup</TabsTrigger>
       </TabsList>
       <TabsContent value="appearance">
         <DesktopPresentationSettings />
@@ -92,7 +75,14 @@ export function DesktopSettingsPage({
                 }
               />
               {developerModeEnabled && (
-                <DesktopDeveloperSettings onDisable={onDeveloperModeDisable} />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="self-start"
+                  onClick={onDeveloperModeDisable}
+                >
+                  Disable Developer Mode
+                </Button>
               )}
             </div>
           </TabsContent>
@@ -100,28 +90,6 @@ export function DesktopSettingsPage({
             <DesktopNotificationSettings />
           </TabsContent>
         </Tabs>
-      </TabsContent>
-      <TabsContent
-        forceMount
-        value="setup"
-        className="data-[state=inactive]:hidden"
-      >
-        {session ? (
-          <DesktopSetupDashboard
-            key={`${session.targetId}:${session.generation}:${session.runId}`}
-            client={setupClient}
-            session={session}
-            onSelectRuntimeTarget={onSelectRuntimeTarget}
-          />
-        ) : (
-          <div
-            role="status"
-            className="rounded-lg border bg-card p-4 text-sm text-muted-foreground"
-          >
-            Runtime session is not ready. Configuration becomes available after
-            the active runtime reconnects.
-          </div>
-        )}
       </TabsContent>
     </Tabs>
   )

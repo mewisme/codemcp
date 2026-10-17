@@ -14,7 +14,7 @@ func TestSettingOperationsUseCanonicalMetadataSearchAndAtomicApply(t *testing.T)
 	if err := BindSettingOperations(dispatcher, NewSettingService()); err != nil {
 		t.Fatal(err)
 	}
-	for _, operation := range []capability.ID{capability.ConfigExport, capability.ConfigList, capability.ConfigGet, capability.ConfigSet} {
+	for _, operation := range []capability.ID{capability.ConfigExport, capability.ConfigList, capability.ConfigGet, capability.ConfigSet, capability.ConfigMigrate, capability.ConfigMigrateSecrets} {
 		if _, ok := dispatcher.handlers[operation]; !ok {
 			t.Fatalf("missing canonical setting binding %s", operation)
 		}

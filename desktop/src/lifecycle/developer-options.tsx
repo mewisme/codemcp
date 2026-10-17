@@ -97,7 +97,7 @@ export function DesktopAboutSection({
 export function DesktopDeveloperSettings({
   onDisable,
 }: {
-  onDisable: () => void
+  onDisable?: () => void
 }) {
   const { profile, save, refresh, loaded } = useDesktopDeveloperMode()
   const [mode, setMode] = useState<"auto" | "manual">("auto")
@@ -306,9 +306,11 @@ export function DesktopDeveloperSettings({
             Export Diagnostics
           </Button>
         </div>
-        <Button type="button" variant="outline" onClick={onDisable}>
-          Turn off Developer Mode
-        </Button>
+        {onDisable && (
+          <Button type="button" variant="outline" onClick={onDisable}>
+            Turn off Developer Mode
+          </Button>
+        )}
       </CardContent>
     </Card>
   )

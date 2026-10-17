@@ -1,4 +1,4 @@
-export type SettingsSection = "appearance" | "desktop" | "setup"
+export type SettingsSection = "appearance" | "desktop"
 
 export const settingsSections: Record<
   SettingsSection,
@@ -11,9 +11,5 @@ export const settingsSections: Record<
   desktop: {
     label: "Desktop",
     description: "Launcher, notifications and window preferences",
-  },
-  setup: {
-    label: "Setup",
-    description: "Runtime configuration and readiness",
   },
 }

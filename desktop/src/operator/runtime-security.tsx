@@ -1,0 +1,373 @@
+import { ClipboardCopy, RefreshCw } from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
+
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import { Separator } from "@/components/ui/separator"
+import { Skeleton } from "@/components/ui/skeleton"
+
+import {
+  changeMCPAuth,
+  exportConfiguration,
+  type MCPAuthStatus,
+  migrateSecrets,
+  type NotificationEvidence,
+  readNotifications,
+  readSecurity,
+  type RuntimeSecurityBinding,
+  verifyConfiguration,
+} from "./runtime-security-model"
+
+type Action =
+  "auth.enable" | "auth.disable" | "migrate.legacy" | "migrate.envelopes"
+const reason = (value: unknown) =>
+  value instanceof Error ? value.message : "Go operation unavailable"
+function State({ title, value }: { title: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-md border p-3">
+      <span className="text-xs text-muted-foreground">{title}</span>
+      <Badge variant="outline">{value}</Badge>
+    </div>
+  )
+}
+export function RuntimeSecurityPanel({
+  binding,
+}: {
+  binding: RuntimeSecurityBinding
+}) {
+  const { targetId, runId, generation, connected } = binding
+  const bound = useMemo(
+    () => ({ targetId, runId, generation, connected }),
+    [targetId, runId, generation, connected]
+  )
+  const ready =
+    connected && Boolean(targetId && runId && Number.isSafeInteger(generation))
+  const [auth, setAuth] = useState<MCPAuthStatus | null>(null)
+  const [notifications, setNotifications] =
+    useState<NotificationEvidence | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
+  const [revision, setRevision] = useState(0)
+  const [confirmation, setConfirmation] = useState<Action | null>(null)
+  const epoch = useRef(0)
+
+  useEffect(() => {
+    const token = ++epoch.current
+    const ref = epoch
+    queueMicrotask(() => {
+      if (ref.current !== token) return
+      setAuth(null)
+      setNotifications(null)
+      setLoading(ready)
+      setError("")
+    })
+    if (ready)
+      void Promise.allSettled([readSecurity(bound), readNotifications(bound)])
+        .then(([a, n]) => {
+          if (ref.current !== token) return
+          if (a.status === "fulfilled") setAuth(a.value)
+          if (n.status === "fulfilled") setNotifications(n.value)
+          if (a.status === "rejected" || n.status === "rejected")
+            setError("Go security or notification snapshot is unavailable")
+        })
+        .finally(() => {
+          if (ref.current === token) setLoading(false)
+        })
+    return () => {
+      ref.current++
+    }
+  }, [ready, bound, revision])
+
+  async function run(action: () => Promise<string>) {
+    if (!ready || busy) return
+    const token = epoch.current
+    setBusy(true)
+    setError("")
+    setNotice("")
+    try {
+      const result = await action()
+      if (epoch.current === token) {
+        setNotice(result)
+        setRevision((value) => value + 1)
+      }
+    } catch (err) {
+      if (epoch.current === token) setError(reason(err))
+    } finally {
+      if (epoch.current === token) setBusy(false)
+    }
+  }
+  function confirmAction(action: Action) {
+    void run(async () => {
+      if (action === "auth.enable" || action === "auth.disable") {
+        await changeMCPAuth(bound, action === "auth.enable")
+        return "MCP authentication policy updated by Go"
+      }
+      return migrateSecrets(
+        bound,
+        action === "migrate.legacy" ? "legacy" : "envelopes"
+      )
+    })
+  }
+  return (
+    <section
+      className="flex min-w-0 flex-col gap-3 p-3"
+      aria-label="Runtime security and maintenance"
+    >
+      {!ready && (
+        <Alert role="status">
+          <AlertDescription>
+            Connect the current Go runtime to manage security.
+          </AlertDescription>
+        </Alert>
+      )}
+      {loading && <Skeleton className="h-16 w-full" />}
+      {error && (
+        <Alert role="alert" variant="destructive">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      {notice && (
+        <Alert role="status">
+          <AlertDescription>{notice}</AlertDescription>
+        </Alert>
+      )}
+      <Card size="sm">
+        <CardHeader>
+          <CardTitle>MCP authentication</CardTitle>
+          <CardDescription>
+            Read-only policy evidence from Go. Raw tokens and token hashes never
+            enter this screen.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          {auth ? (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <State
+                title="Auth"
+                value={auth.enabled ? "Enabled" : "Disabled"}
+              />
+              <State
+                title="Token"
+                value={auth.configured ? "Configured" : "Missing"}
+              />
+              <State
+                title="Legacy bearer"
+                value={auth.legacyBearer ? "Enabled" : "Disabled"}
+              />
+              <State
+                title="Unauthenticated loopback"
+                value={auth.unauthenticatedLoopback ? "Active" : "Not active"}
+              />
+              <State
+                title="Cleartext HTTP"
+                value={auth.cleartextHTTP ? "Active" : "Not active"}
+              />
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Authentication state has not been observed.
+            </p>
+          )}
+          {auth?.cleartextHTTP && (
+            <Alert>
+              <AlertDescription>
+                MCP cleartext HTTP is active. Review exposure in Runtime
+                Configuration.
+              </AlertDescription>
+            </Alert>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!ready || busy || !auth || auth.enabled}
+              onClick={() => setConfirmation("auth.enable")}
+            >
+              Enable MCP authentication
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={!ready || busy || !auth || !auth.enabled}
+              onClick={() => setConfirmation("auth.disable")}
+            >
+              Disable MCP authentication
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!ready || busy}
+              onClick={() => setRevision((value) => value + 1)}
+            >
+              <RefreshCw data-icon="inline-start" />
+              Refresh
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Token rotation requires trusted local CLI delivery. The Go operation
+            returns raw token material; it must not be dispatched into generic
+            Desktop UI state.
+          </p>
+        </CardContent>
+      </Card>
+      <Card size="sm">
+        <CardHeader>
+          <CardTitle>Go notification providers</CardTitle>
+          <CardDescription>
+            Go provider configuration uses canonical FieldSpec keys in Runtime
+            Configuration. Desktop OS notifications remain in Desktop Settings.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-2">
+          {notifications ? (
+            <>
+              <State
+                title="Coordinator"
+                value={notifications.stopped ? "Stopped" : "Present"}
+              />
+              {notifications.providers.map((provider) => (
+                <State
+                  key={provider.id}
+                  title={provider.id}
+                  value={provider.enabled ? provider.health : "Disabled"}
+                />
+              ))}
+              {!notifications.providers.length && (
+                <p className="text-xs text-muted-foreground">
+                  No registered Go provider observed.
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Provider health not observed.
+            </p>
+          )}
+        </CardContent>
+      </Card>
+      <Card size="sm">
+        <CardHeader>
+          <CardTitle>Configuration maintenance</CardTitle>
+          <CardDescription>
+            Go verification, portable secret-excluded export and released
+            credential migrations.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!ready || busy}
+              onClick={() =>
+                void run(async () => {
+                  const v = await verifyConfiguration(bound)
+                  return (
+                    "Verified configuration: " +
+                    (v.files ?? "unknown") +
+                    " files (" +
+                    v.format +
+                    ")"
+                  )
+                })
+              }
+            >
+              Verify configuration
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!ready || busy}
+              onClick={() =>
+                void run(async () => {
+                  const content = await exportConfiguration(bound)
+                  await navigator.clipboard.writeText(content)
+                  return "Secret-excluded configuration bundle copied"
+                })
+              }
+            >
+              <ClipboardCopy data-icon="inline-start" />
+              Copy safe export
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!ready || busy}
+              onClick={() => setConfirmation("migrate.legacy")}
+            >
+              Migrate legacy credentials
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!ready || busy}
+              onClick={() => setConfirmation("migrate.envelopes")}
+            >
+              Migrate secret envelopes
+            </Button>
+          </div>
+          <Separator />
+          <p className="text-xs text-muted-foreground">
+            FieldSpec configuration editing and patching are provided by the
+            canonical Runtime Configuration dashboard, including notification
+            provider settings.
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Config import remains offline CLI-only: the Go owner refuses imports
+            while the runtime is active and Desktop has no trusted
+            stopped-target file import channel.
+          </p>
+        </CardContent>
+      </Card>
+      <AlertDialog
+        open={confirmation !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmation(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Confirm Go security change</AlertDialogTitle>
+            <AlertDialogDescription>
+              This may modify MCP access or persisted credential data. Existing
+              clients could be disconnected. Go remains the authorization
+              authority.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const action = confirmation
+                setConfirmation(null)
+                if (action) confirmAction(action)
+              }}
+            >
+              Confirm
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
+  )
+}

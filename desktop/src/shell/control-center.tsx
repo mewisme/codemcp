@@ -448,9 +448,6 @@ function DesktopControlCenterShell({
                       onWorkspaceMenuOpenChange={setWorkspaceMenuOpen}
                       settingsPage={
                         <DesktopSettingsPage
-                          setupClient={boundSetupClient}
-                          session={session}
-                          onSelectRuntimeTarget={selectTarget}
                           section={settingsSection}
                           onSectionChange={setSettingsSection}
                           developerModeEnabled={developerModeEnabled}
@@ -480,6 +477,8 @@ function DesktopControlCenterShell({
                           }}
                         />
                       }
+                      setupClient={boundSetupClient}
+                      onSelectRuntimeTarget={selectTarget}
                     />
                   </div>
                 </div>

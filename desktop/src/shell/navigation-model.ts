@@ -63,12 +63,15 @@ export const pageDescriptions: Record<DesktopRoutePath, string> = {
   "/prompts": "Go-managed global and workspace Prompt definitions",
   "/llm": "Conventional LLM providers, models and managed credentials",
   "/upstream": "Go-managed upstream MCP servers, tools and OAuth authorization",
-  "/integrations": "RTK, CodeGraph, TypeSafe, Cloudflare binaries and Go integration diagnostics",
-  "/openai-admin": "Browser and ChatGPT Web integration, OpenAI tunnel and managed resources",
+  "/integrations":
+    "RTK, CodeGraph, TypeSafe, Cloudflare binaries and Go integration diagnostics",
+  "/openai-admin":
+    "Browser and ChatGPT Web integration, OpenAI tunnel and managed resources",
   "/approvals": "Permission requests and grants reviewed through Go",
-  "/runtime": "Local runtime health and lifecycle",
+  "/runtime": "Go runtime health, configuration, security and maintenance",
   "/advanced": "Canonical Go capability inventory and diagnostics",
-  "/settings": "Desktop preferences and runtime setup",
+  "/settings":
+    "Desktop appearance, launcher and local notification preferences",
 }
 
 export function activeDesktopNavigationPath(pathname: string) {

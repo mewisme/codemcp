@@ -1,5 +1,5 @@
 import { Check, ChevronLeft, ChevronRight, RotateCcw, Save } from "lucide-react"
-import { useId, useState } from "react"
+import { useId, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { StatusBadge } from "@/components/display/status-badge"
@@ -15,6 +15,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import {
   Item,
   ItemContent,
@@ -212,6 +213,8 @@ function ConfigSettingEditor({
 }) {
   const { Spec: spec } = item
   const inputId = useId()
+  const secretInput = useRef<HTMLInputElement>(null)
+  const [secretEntered, setSecretEntered] = useState(false)
   const [value, setValue] = useState(
     spec.Secret ? "" : (pending?.value ?? item.Value)
   )
@@ -219,11 +222,25 @@ function ConfigSettingEditor({
   const dynamic = Boolean(spec.Selector)
   const derived = Boolean(spec.Derived || spec.ValueRole === "derived")
   const writable = spec.Writable && !dynamic && !derived
-  const dirty = spec.Secret ? value.trim() !== "" : value !== item.Value
+  const dirty = spec.Secret
+    ? deferred
+      ? value.trim() !== ""
+      : secretEntered
+    : value !== item.Value
 
   async function save(action: "set" | "unset" | "rotate" | "verify" = "set") {
     if (busy || disabled) return
-    const ok = await onSave(item, value, action)
+    const submitted =
+      spec.Secret && !deferred ? (secretInput.current?.value ?? "") : value
+    let ok: boolean
+    try {
+      ok = await onSave(item, submitted, action)
+    } finally {
+      if (spec.Secret && !deferred) {
+        if (secretInput.current) secretInput.current.value = ""
+        setSecretEntered(false)
+      }
+    }
     if (ok) {
       if (spec.Secret) setValue("")
       toast.success(
@@ -287,13 +304,28 @@ function ConfigSettingEditor({
                   : "Credential"
                 : "Value"}
             </FieldLabel>
-            <CanonicalSettingInput
-              spec={spec}
-              id={inputId}
-              value={value}
-              onChange={setValue}
-              disabled={disabled}
-            />
+            {spec.Secret && !deferred ? (
+              <Input
+                id={inputId}
+                type="password"
+                autoComplete="off"
+                defaultValue=""
+                ref={secretInput}
+                disabled={disabled}
+                placeholder="Enter replacement secret"
+                onInput={(event) =>
+                  setSecretEntered(event.currentTarget.value.trim().length > 0)
+                }
+              />
+            ) : (
+              <CanonicalSettingInput
+                spec={spec}
+                id={inputId}
+                value={value}
+                onChange={setValue}
+                disabled={disabled}
+              />
+            )}
             {spec.Guidance ? (
               <FieldDescription>{spec.Guidance}</FieldDescription>
             ) : null}
