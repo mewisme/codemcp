@@ -253,6 +253,35 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 					row.Reason = "Go-authorized Prompt deletion requires explicit user confirmation and scoped owner checks."
 				}
 			}
+		case DoctorRead, ToolInventoryRead:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go runtime target/run/generation; no workspace mutation"
+				row.Availability = "Only on explicit Desktop request with bound Go control; rejected, unavailable or switched sessions yield no current report"
+				row.Preconditions = "Current operator authorization and bound target/run/generation; owner query requires no confirmation"
+				row.Progress = "One read-only typed Go response or a coded error, not a background probe or action receipt"
+				row.SourceEvidence = "desktop/src/operator/runtime-diagnostics.tsx; desktop/src/operator/runtime-diagnostics-model.ts; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"desktop/src/operator/runtime-diagnostics-model.test.ts#read operations are bound to the current target and do not mutate or create tools",
+					"internal/runtime/desktoptransport/operations_test.go#TestDesktopCanonicalReadOwnersAndTypedPayloads",
+					"internal/runtime/desktoptransport/operations_test.go#TestDesktopCanonicalReadsRejectMalformedUnauthorizedAndUnavailable",
+				}
+				if spec.ID == DoctorRead {
+					row.TypedInput = "doctor.read {}, with authenticated target/run/generation at native invocation boundary"
+					row.TypedOutput = "Sanitized DiagnosticReport {healthy,warnings,errors,checks[]} without raw provider errors or credentials"
+					row.TestEvidence = append(row.TestEvidence,
+						"desktop/src/operator/runtime-diagnostics.test.tsx#reads Go doctor only on explicit click, bound to target/run/generation",
+						"desktop/src/operator/runtime-diagnostics-model.test.ts#restricts doctor output to owner IDs, state, severity and remediation operation names")
+					row.Reason = "Explicit Desktop Doctor read, typed Go owner report and fail-closed sanitized projection have reviewed independent test evidence."
+				} else {
+					row.TypedInput = "tools.inventory.read {}, with authenticated target/run/generation at native invocation boundary"
+					row.TypedOutput = "Sanitized ToolEntry[] name/title/description/workspace scope only, no input/output schemas"
+					row.TestEvidence = append(row.TestEvidence,
+						"desktop/src/operator/runtime-diagnostics.test.tsx#loads the Go tool inventory on demand without showing native tool schemas",
+						"desktop/src/operator/runtime-diagnostics-model.test.ts#never returns tool schemas, unbounded error strings or resource internals")
+					row.Reason = "Explicit Desktop tool inventory read uses the bound Go owner and sanitized metadata projection, without exposing raw tool schemas."
+				}
+			}
 		}
 		report.Operations = append(report.Operations, row)
 	}

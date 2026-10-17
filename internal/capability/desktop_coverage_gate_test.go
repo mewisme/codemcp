@@ -122,29 +122,31 @@ func TestDesktopParityProofDisallowsFalseActivationEvenWhenCanonicalGapsHidden(t
 	}
 }
 
-func TestDesktopCoverageCertifiesOnlyReviewedAuthoredOperations(t *testing.T) {
+func TestDesktopCoverageCertifiesOnlyReviewedDesktopOperations(t *testing.T) {
 	report, err := DesktopCoverageSnapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := map[ID]DesktopCoverageState{
-		PromptList:   DesktopCoverageLive,
-		PromptGet:    DesktopCoverageLive,
-		PromptCreate: DesktopCoverageLive,
-		PromptUpdate: DesktopCoverageLive,
-		PromptDelete: DesktopCoverageLive,
-		SkillInventoryList: DesktopCoverageLive,
+	expected := map[ID]string{
+		PromptList:         "/prompts",
+		PromptGet:          "/prompts",
+		PromptCreate:       "/prompts",
+		PromptUpdate:       "/prompts",
+		PromptDelete:       "/prompts",
+		SkillInventoryList: "/prompts",
+		DoctorRead:         "/runtime",
+		ToolInventoryRead:  "/runtime",
 	}
 	for _, row := range report.Operations {
-		want, ok := expected[row.Operation]
+		route, ok := expected[row.Operation]
 		if !ok {
 			if row.State == DesktopCoverageLive {
 				t.Errorf("unexpected Desktop parity certification without reviewed proof: %s", row.Operation)
 			}
 			continue
 		}
-		if row.State != want || row.Route != "/prompts" {
-			t.Errorf("%s reviewed operation state=%s route=%s, want %s /prompts", row.Operation, row.State, row.Route, want)
+		if row.State != DesktopCoverageLive || row.Route != route {
+			t.Errorf("%s reviewed operation state=%s route=%s, want live %s", row.Operation, row.State, row.Route, route)
 		}
 		if row.State == DesktopCoverageLive {
 			if row.ResourceScope == "" || row.TypedInput == "" || row.TypedOutput == "" ||
@@ -155,7 +157,12 @@ func TestDesktopCoverageCertifiesOnlyReviewedAuthoredOperations(t *testing.T) {
 		delete(expected, row.Operation)
 	}
 	if len(expected) != 0 {
-		t.Fatalf("missing authored operations: %v", expected)
+		t.Fatalf("missing reviewed Desktop operations: %v", expected)
+	}
+	for _, row := range report.Operations {
+		if row.Operation == RuntimeServiceList && row.State != DesktopCoverageGap {
+			t.Fatal("runtime.service.list lacks a verified Go /services success/PID transport fixture and must remain a gap")
+		}
 	}
 	if err := CheckDesktopCoverageEvidence(capabilityRepositoryRoot(t), report); err != nil {
 		t.Fatal(err)

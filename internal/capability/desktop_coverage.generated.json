@@ -2113,17 +2113,24 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/runtime",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Go runtime target/run/generation; no workspace mutation",
+      "availability": "Only on explicit Desktop request with bound Go control; rejected, unavailable or switched sessions yield no current report",
+      "typed_input": "doctor.read {}, with authenticated target/run/generation at native invocation boundary",
+      "typed_output": "Sanitized DiagnosticReport {healthy,warnings,errors,checks[]} without raw provider errors or credentials",
+      "preconditions": "Current operator authorization and bound target/run/generation; owner query requires no confirmation",
+      "progress": "One read-only typed Go response or a coded error, not a background probe or action receipt",
+      "test_evidence": [
+        "desktop/src/operator/runtime-diagnostics-model.test.ts#read operations are bound to the current target and do not mutate or create tools",
+        "internal/runtime/desktoptransport/operations_test.go#TestDesktopCanonicalReadOwnersAndTypedPayloads",
+        "internal/runtime/desktoptransport/operations_test.go#TestDesktopCanonicalReadsRejectMalformedUnauthorizedAndUnavailable",
+        "desktop/src/operator/runtime-diagnostics.test.tsx#reads Go doctor only on explicit click, bound to target/run/generation",
+        "desktop/src/operator/runtime-diagnostics-model.test.ts#restricts doctor output to owner IDs, state, severity and remediation operation names"
+      ],
+      "source_evidence": "desktop/src/operator/runtime-diagnostics.tsx; desktop/src/operator/runtime-diagnostics-model.ts; internal/runtime/desktoptransport/operations.go",
+      "reason": "Explicit Desktop Doctor read, typed Go owner report and fail-closed sanitized projection have reviewed independent test evidence."
     },
     {
       "operation": "execution.feed",
@@ -8286,17 +8293,24 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/runtime",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Go runtime target/run/generation; no workspace mutation",
+      "availability": "Only on explicit Desktop request with bound Go control; rejected, unavailable or switched sessions yield no current report",
+      "typed_input": "tools.inventory.read {}, with authenticated target/run/generation at native invocation boundary",
+      "typed_output": "Sanitized ToolEntry[] name/title/description/workspace scope only, no input/output schemas",
+      "preconditions": "Current operator authorization and bound target/run/generation; owner query requires no confirmation",
+      "progress": "One read-only typed Go response or a coded error, not a background probe or action receipt",
+      "test_evidence": [
+        "desktop/src/operator/runtime-diagnostics-model.test.ts#read operations are bound to the current target and do not mutate or create tools",
+        "internal/runtime/desktoptransport/operations_test.go#TestDesktopCanonicalReadOwnersAndTypedPayloads",
+        "internal/runtime/desktoptransport/operations_test.go#TestDesktopCanonicalReadsRejectMalformedUnauthorizedAndUnavailable",
+        "desktop/src/operator/runtime-diagnostics.test.tsx#loads the Go tool inventory on demand without showing native tool schemas",
+        "desktop/src/operator/runtime-diagnostics-model.test.ts#never returns tool schemas, unbounded error strings or resource internals"
+      ],
+      "source_evidence": "desktop/src/operator/runtime-diagnostics.tsx; desktop/src/operator/runtime-diagnostics-model.ts; internal/runtime/desktoptransport/operations.go",
+      "reason": "Explicit Desktop tool inventory read uses the bound Go owner and sanitized metadata projection, without exposing raw tool schemas."
     },
     {
       "operation": "tunnel.admin.key.remove",

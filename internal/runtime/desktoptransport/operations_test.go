@@ -6,14 +6,17 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
+	"go.mewis.me/codemcp/internal/doctor"
 	"go.mewis.me/codemcp/internal/instructioncontext"
 	"go.mewis.me/codemcp/internal/runtime/activity"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
+	"go.mewis.me/codemcp/internal/tools"
 	"go.mewis.me/codemcp/internal/workspace"
 )
 
@@ -701,6 +704,130 @@ func TestApplicationErrorsMapToStableDesktopProtocolErrors(t *testing.T) {
 			}
 			if got.Message == "" || got.Message == test.err.Error() {
 				t.Fatalf("protocol error leaked or omitted raw error: %#v", got)
+			}
+		})
+	}
+}
+
+func TestDesktopCanonicalReadOwnersAndTypedPayloads(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	definition, ok := doctor.DefinitionFor(doctor.ComponentConfigOverview)
+	if !ok {
+		t.Fatal("doctor definition missing")
+	}
+	probes := 0
+	service, err := application.NewDoctorServiceWithProviders(doctor.ProviderFunc{
+		Definition: definition.ProviderSpec(),
+		Run: func(context.Context) (doctor.Component, error) {
+			probes++
+			return doctor.Component{State: doctor.StateHealthy, Severity: doctor.SeverityInfo, Summary: "isolated config probe"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := tools.NewRuntimeChecked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := application.NewDispatcher()
+	if err := application.BindDoctorOperations(dispatcher, service); err != nil {
+		t.Fatal(err)
+	}
+	if err := application.BindSystemOperations(dispatcher, application.SystemOperationServices{
+		Tools: application.NewToolInventoryServiceWithRuntime(runtime),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ids := []capability.ID{capability.DoctorRead, capability.RuntimeServiceList, capability.ToolInventoryRead}
+	for _, id := range ids {
+		spec, found := capability.Lookup(id)
+		owner, owned := capability.CanonicalOwnerFor(id)
+		if !found || !owned || owner == "" || !dispatcher.Bound(id) || spec.Kind != capability.KindQuery ||
+			!spec.Effects.ReadOnly || !spec.Effects.Idempotent ||
+			spec.Authorization != capability.AuthorizationOperator || requiresDesktopConfirmation(spec) {
+			t.Fatalf("invalid owner or read semantics for %s: owner=%q spec=%#v", id, owner, spec)
+		}
+	}
+	invoke := func(id capability.ID) (any, error) {
+		return dispatchDesktopOperation(t.Context(), dispatcher, string(id), mustJSON(t, InvokePayload{
+			Input: json.RawMessage(`{}`),
+		}))
+	}
+	value, err := invoke(capability.DoctorRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, ok := value.(doctor.Report)
+	if !ok || len(report.Components) != 1 || report.Components[0].ID != doctor.ComponentConfigOverview ||
+		report.Components[0].Summary != "isolated config probe" || !report.Healthy || probes != 1 {
+		t.Fatalf("doctor owner payload=%#v probes=%d", value, probes)
+	}
+	value, err = invoke(capability.ToolInventoryRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory, ok := value.([]tools.Schema)
+	if !ok || len(inventory) == 0 || !reflect.DeepEqual(inventory, runtime.ListTools()) {
+		t.Fatalf("tool owner payload=%T %#v", value, value)
+	}
+	for _, schema := range inventory {
+		if schema.Name == "" || !json.Valid(schema.InputSchema) {
+			t.Fatalf("invalid tool schema=%#v", schema)
+		}
+	}
+	if probes != 1 {
+		t.Fatalf("tool read executed doctor provider: %d", probes)
+	}
+	// The real runtime service owner requires a live runtimecontrol /services endpoint.
+	value, err = invoke(capability.RuntimeServiceList)
+	if err == nil {
+		if _, ok := value.(application.RuntimeServiceListResult); !ok {
+			t.Fatalf("service list payload=%T", value)
+		}
+	} else if value != nil {
+		t.Fatalf("unavailable runtime returned partial value=%#v err=%v", value, err)
+	}
+	if probes != 1 {
+		t.Fatalf("service list executed doctor provider: %d", probes)
+	}
+}
+
+func TestDesktopCanonicalReadsRejectMalformedUnauthorizedAndUnavailable(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	dispatcher := application.NewDispatcher()
+	service, err := application.NewDoctorServiceWithProviders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := application.BindDoctorOperations(dispatcher, service); err != nil {
+		t.Fatal(err)
+	}
+	if err := application.BindSystemOperations(dispatcher, application.SystemOperationServices{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []capability.ID{capability.DoctorRead, capability.RuntimeServiceList, capability.ToolInventoryRead} {
+		t.Run(string(id), func(t *testing.T) {
+			for _, tc := range []struct {
+				name string
+				raw  json.RawMessage
+			}{
+				{"trailing envelope", json.RawMessage(`{"input":{}} true`)},
+				{"unauthorized operator spoof", json.RawMessage(`{"input":{},"authorization":"operator"}`)},
+				{"interface spoof", json.RawMessage(`{"input":{},"interface":"mcp"}`)},
+				{"invalid confirmation", json.RawMessage(`{"confirmed":"true"}`)},
+				{"malformed JSON", json.RawMessage(`{"input":{invalid}}`)},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					value, err := dispatchDesktopOperation(t.Context(), dispatcher, string(id), tc.raw)
+					if value != nil || application.ErrorCodeOf(err) != application.ErrorInvalidArgument {
+						t.Fatalf("invalid request dispatched: value=%#v err=%v", value, err)
+					}
+				})
+			}
+			value, err := dispatchDesktopOperation(t.Context(), application.NewDispatcher(), string(id), nil)
+			if value != nil || application.ErrorCodeOf(err) != application.ErrorUnsupported {
+				t.Fatalf("unbound operation dispatched: value=%#v err=%v", value, err)
 			}
 		})
 	}
