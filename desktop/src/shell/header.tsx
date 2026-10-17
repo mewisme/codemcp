@@ -25,6 +25,7 @@ interface SystemActionsProps {
   developerModeEnabled: boolean
   onRefresh: () => void
   onOpenRuntime: () => void
+  onOpenActivity: () => void
   onOpenAppearance: () => void
   onOpenDeveloper: () => void
 }
@@ -47,6 +48,7 @@ export function DesktopHeader({
   developerModeEnabled,
   onRefresh,
   onOpenRuntime,
+  onOpenActivity,
   onOpenAppearance,
   onOpenDeveloper,
 }: HeaderProps) {
@@ -103,6 +105,7 @@ export function DesktopHeader({
         developerModeEnabled={developerModeEnabled}
         onRefresh={onRefresh}
         onOpenRuntime={onOpenRuntime}
+        onOpenActivity={onOpenActivity}
         onOpenAppearance={onOpenAppearance}
         onOpenDeveloper={onOpenDeveloper}
       />
@@ -119,6 +122,7 @@ export function DesktopHeaderActions({
   developerModeEnabled,
   onRefresh,
   onOpenRuntime,
+  onOpenActivity,
   onOpenAppearance,
   onOpenDeveloper,
   className,
@@ -139,6 +143,7 @@ export function DesktopHeaderActions({
         developerModeEnabled={developerModeEnabled}
         onRefresh={onRefresh}
         onOpenRuntime={onOpenRuntime}
+        onOpenActivity={onOpenActivity}
         onOpenAppearance={onOpenAppearance}
         onOpenDeveloper={onOpenDeveloper}
       />

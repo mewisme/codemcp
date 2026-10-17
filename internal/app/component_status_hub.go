@@ -43,13 +43,18 @@ func (a *App) AttachStatusHub(ctx context.Context, runID string) (*statussync.Hu
 		return nil, nil, err
 	}
 	sub, _ := a.Activity.SubscribeDetailed(0)
+	owners := a.subscribeStatusOwners()
 	if err := hub.Refresh(ctx); err != nil {
 		a.Activity.UnsubscribeDetailed(sub)
+		owners.close()
 		hub.Close()
 		return nil, nil, err
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	wake := make(chan struct{}, 1)
+	var ownerWait sync.WaitGroup
+	a.watchStatusOwners(workerCtx, hub, owners, wake, &ownerWait)
 	var once sync.Once
 	go func() {
 		defer close(done)
@@ -58,6 +63,8 @@ func (a *App) AttachStatusHub(ctx context.Context, runID string) (*statussync.Hu
 			select {
 			case <-workerCtx.Done():
 				return
+			case <-wake:
+				_ = hub.Refresh(workerCtx)
 			case _, open := <-sub.Overflow:
 				if !open {
 					return
@@ -90,6 +97,8 @@ func (a *App) AttachStatusHub(ctx context.Context, runID string) (*statussync.Hu
 		once.Do(func() {
 			cancel()
 			<-done
+			ownerWait.Wait()
+			owners.close()
 			hub.Close()
 			a.statusHubMu.Lock()
 			a.componentActionMu.Lock()

@@ -16,8 +16,29 @@ const LIMIT = 100
 const MAX_EVENTS = 500
 const POLL_INTERVAL_MS = 1250
 
+export type JournalFilters = {
+  level: string
+  source: string
+  grep: string
+}
+
+function filterInput(filters: JournalFilters) {
+  return {
+    ...(filters.level ? { level: filters.level } : {}),
+    ...(filters.source.trim() ? { source: filters.source.trim() } : {}),
+    ...(filters.grep.trim() ? { grep: filters.grep.trim() } : {}),
+  }
+}
+
 export function queryHistory(
-  input: { limit: number; workspace?: string; cursor?: string },
+  input: {
+    limit: number
+    workspace?: string
+    cursor?: string
+    level?: string
+    source?: string
+    grep?: string
+  },
   targetId?: string,
   expectedGeneration?: number,
   expectedRunId?: string
@@ -55,6 +76,7 @@ export function useActivityJournal({
   switchGeneration,
   connection,
   workspaceId,
+  filters,
   query,
   readOperator,
 }: {
@@ -62,6 +84,7 @@ export function useActivityJournal({
   switchGeneration?: number
   connection: DesktopConnectionSnapshot
   workspaceId?: string
+  filters: JournalFilters
   query: NonNullable<DesktopActivityPageProps["query"]>
   readOperator: NonNullable<DesktopActivityPageProps["readOperator"]>
 }) {
@@ -73,6 +96,8 @@ export function useActivityJournal({
   const [error, setError] = useState<string>()
   const [operator, setOperator] = useState<DesktopOperatorState>()
   const [gapNotice, setGapNotice] = useState("")
+  const [omitted, setOmitted] = useState(0)
+  const [historyGap, setHistoryGap] = useState("")
   const [revision, setRevision] = useState(0)
   const generation = useRef(0)
   const lastStreamRef = useRef({
@@ -98,6 +123,7 @@ export function useActivityJournal({
             {
               limit: LIMIT,
               ...(workspaceId ? { workspace: workspaceId } : {}),
+              ...filterInput(filters),
             },
             targetId,
             switchGeneration,
@@ -110,6 +136,8 @@ export function useActivityJournal({
         )
         setCursor(next.next_cursor)
         setMore(Boolean(next.has_more && next.next_cursor))
+        setOmitted(next.oversized_omitted ?? 0)
+        if (!keepHistory) setHistoryGap("")
         setError(undefined)
         return true
       } catch (reason) {
@@ -119,7 +147,15 @@ export function useActivityJournal({
         if (generation.current === current) setLoading(false)
       }
     },
-    [active, query, targetId, workspaceId, switchGeneration, connection.run_id]
+    [
+      active,
+      query,
+      targetId,
+      workspaceId,
+      switchGeneration,
+      connection.run_id,
+      filters,
+    ]
   )
 
   useEffect(() => {
@@ -139,6 +175,8 @@ export function useActivityJournal({
       setVisibleLimit(LIMIT)
       setCursor(undefined)
       setMore(false)
+      setOmitted(0)
+      setHistoryGap("")
       setError(undefined)
       if (active) void refresh(current, false)
     })
@@ -235,6 +273,7 @@ export function useActivityJournal({
             limit: LIMIT,
             cursor,
             ...(workspaceId ? { workspace: workspaceId } : {}),
+            ...filterInput(filters),
           },
           targetId,
           switchGeneration,
@@ -246,8 +285,19 @@ export function useActivityJournal({
       setVisibleLimit((value) => Math.min(value + LIMIT, MAX_EVENTS))
       setCursor(next.next_cursor)
       setMore(Boolean(next.has_more && next.next_cursor))
+      setOmitted((value) => value + (next.oversized_omitted ?? 0))
     } catch (reason) {
-      if (generation.current === current) setError(formatError(reason))
+      if (generation.current === current) {
+        const message = formatError(reason)
+        if (/cursor|expired|stale|conflict/i.test(message)) {
+          setCursor(undefined)
+          setMore(false)
+          setHistoryGap(
+            "The history cursor expired or became invalid. Refresh to start a new bounded query."
+          )
+        }
+        setError(message)
+      }
     } finally {
       if (generation.current === current) setLoading(false)
     }
@@ -260,6 +310,8 @@ export function useActivityJournal({
     error,
     operator,
     gapNotice,
+    historyGap,
+    omitted,
     more,
     loadMore,
     setRevision,

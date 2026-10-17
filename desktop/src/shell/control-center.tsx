@@ -251,10 +251,10 @@ function DesktopControlCenterShell({
     location.pathname === "/settings" ? settingsSections[settingsSection] : null
 
   const go = useCallback(
-    (path: DesktopRoutePath) => {
+    (path: DesktopRoutePath, search = "") => {
       setCommandOpen(false)
       setTunnelOpen(false)
-      navigate(path)
+      navigate({ pathname: path, search })
     },
     [navigate, setCommandOpen]
   )
@@ -336,6 +336,7 @@ function DesktopControlCenterShell({
                     developerModeEnabled={developerModeEnabled}
                     onRefresh={() => void runtime.refresh()}
                     onOpenRuntime={() => go("/runtime")}
+                    onOpenActivity={() => go("/activity", "?tab=activity")}
                     onOpenAppearance={() => {
                       setSystemOpen(false)
                       setSettingsSection("appearance")
@@ -367,6 +368,7 @@ function DesktopControlCenterShell({
                   developerModeEnabled={developerModeEnabled}
                   onRefresh={() => void runtime.refresh()}
                   onOpenRuntime={() => go("/runtime")}
+                  onOpenActivity={() => go("/activity", "?tab=activity")}
                   tunnelOpen={tunnelOpen && overlayReady}
                   onTunnelOpenChange={setTunnelOpen}
                   showTunnel={activePath === "/openai"}
@@ -391,10 +393,11 @@ function DesktopControlCenterShell({
                 )}
               >
                 <div
+                  data-desktop-page-content
                   className={
                     location.pathname === "/openai"
                       ? "mx-auto flex h-full min-h-0 w-full flex-col p-3 sm:p-4"
-                      : "mx-auto w-full max-w-[92rem] p-4 sm:p-6 xl:px-8"
+                      : "mx-auto flex min-h-full w-full min-w-0 flex-col p-4 sm:p-6 xl:px-8"
                   }
                 >
                   <DesktopRuntimeToast
@@ -420,7 +423,14 @@ function DesktopControlCenterShell({
                       target={runtime.activeTarget?.name}
                     />
                   ) : null}
-                  <DesktopShellRoutes
+                  <div
+                    data-desktop-route-surface
+                    className={cn(
+                      "flex min-w-0 flex-1 flex-col",
+                      location.pathname === "/openai" && "min-h-0"
+                    )}
+                  >
+                    <DesktopShellRoutes
                     activePath={activePath}
                     layout={layout}
                     updateLayout={updateLayout}
@@ -465,7 +475,8 @@ function DesktopControlCenterShell({
                         }}
                       />
                     }
-                  />
+                    />
+                  </div>
                 </div>
               </DesktopCanvasPageEffect>
             </SidebarInset>

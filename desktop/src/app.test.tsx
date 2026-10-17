@@ -831,6 +831,27 @@ describe("DesktopApp setup gate", () => {
     }
   })
 
+  it("opens the full canonical Activity journal from the source-tagged Operation Center", async () => {
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: /^System Center:/ }))
+    await user.click(screen.getByRole("tab", { name: "Activity" }))
+    expect(screen.getByText("Operation Center")).toBeInTheDocument()
+    expect(screen.getByText(/no automatic retries/)).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Full activity" }))
+    expect(
+      document.querySelector("[data-desktop-system-center]")
+    ).not.toBeInTheDocument()
+    expect(
+      await screen.findByRole("tab", { name: "Tool calls" })
+    ).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "Activity" })).toHaveAttribute(
+      "data-state",
+      "active"
+    )
+  })
+
   it("keeps four System Center destinations and gates Developer tools inside Tools", async () => {
     window.localStorage.setItem("codemcp-desktop-developer-mode-v1", "true")
     const user = userEvent.setup()

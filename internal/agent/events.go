@@ -69,6 +69,12 @@ func (manager *Manager) LatestEventSequence() uint64 {
 	return manager.events.LatestSequence()
 }
 
+func (manager *Manager) AcknowledgeEventOverflow(sub *EventSubscription) {
+	if manager != nil && manager.events != nil {
+		manager.events.AcknowledgeOverflow(sub)
+	}
+}
+
 func (manager *Manager) publishAgentLocked(item *entry) {
 	if manager == nil || manager.events == nil || item == nil {
 		return

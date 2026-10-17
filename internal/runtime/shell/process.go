@@ -202,6 +202,12 @@ func (m *ProcessManager) UnsubscribeTerminal(sub *BackgroundWorkTerminalSubscrip
 	}
 }
 
+func (m *ProcessManager) AcknowledgeTerminalOverflow(sub *BackgroundWorkTerminalSubscription) {
+	if m != nil && m.terminal != nil {
+		m.terminal.AcknowledgeOverflow(sub)
+	}
+}
+
 func (m *ProcessManager) CloseSubscriptions() {
 	if m == nil {
 		return

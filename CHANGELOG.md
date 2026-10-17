@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- System Center's Activity tab now presents source-tagged Go operation receipts and separate Rust Developer Restart/Tunnel progress, with guarded terminal verification and links to full runtime/activity inspection. The Activity journal adds Go-side level/source/text filters and explicit bounded-history omission/cursor-gap messages. Go runtime status now refreshes on committed agent, approval, execution, process and completion events with scoped, coalesced passive observations rather than waiting for generic Activity events or adding domain reads to status queries.
+
 - Desktop Activity now includes workspace-scoped Go execution history and output previews, running/finished process inspection with confirmed finished-only cleanup, and completion history/current/doctor/feed snapshots. Execution, process, tool-call and completion states remain separate; retained history is bounded, rejects stale session or foreign workspace results and marks snapshot and output limits explicitly.
 
 - Desktop Managed Agents now supports Go-bound Spawn and bounded Wait actions, with an inspector showing parent/child tree, execution attempts, recovery state and revision updates. Approvals adds advisory Go explanations with retry, explicit opt-in runtime-session grants for eligible similar commands, and expiration-aware approval and grant controls. Go retains all scheduling, ACL, retry and final decision authority.

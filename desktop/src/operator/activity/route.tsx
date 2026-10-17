@@ -12,6 +12,7 @@ export function DesktopActivityRoute(props: DesktopActivityPageProps) {
     requestedTab === "activity" ||
     requestedTab === "tools" ||
     requestedTab === "executions" ||
+    requestedTab === "processes" ||
     requestedTab === "completions"
       ? requestedTab
       : "runtime"

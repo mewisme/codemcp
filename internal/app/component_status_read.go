@@ -97,10 +97,16 @@ func (a *App) componentStatusCandidates(runID string) ([]statussync.BoundTarget,
 	}
 	if a.Tools != nil {
 		if a.Tools.Agents != nil {
-			observations["service:agent-manager"] = ownerObservation{known: true, running: true}
+			observations["service:agent-manager"] = ownerObservation{
+				known: true, running: true,
+				details: map[string]int64{"event_sequence": cappedUint(a.Tools.Agents.LatestEventSequence())},
+			}
 		}
 		if a.Tools.Completions != nil {
-			observations["service:completion-manager"] = ownerObservation{known: true, running: true}
+			observations["service:completion-manager"] = ownerObservation{
+				known: true, running: true,
+				details: map[string]int64{"event_sequence": cappedUint(a.Tools.Completions.LatestSequence())},
+			}
 		}
 		if a.Tools.Approvals != nil {
 			value := a.Tools.Approvals.Diagnostics()

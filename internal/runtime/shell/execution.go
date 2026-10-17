@@ -363,6 +363,12 @@ func (h *ExecutionHub) UnsubscribeFeed(sub *ExecutionFeedSubscription) {
 	}
 }
 
+func (h *ExecutionHub) AcknowledgeFeedOverflow(sub *ExecutionFeedSubscription) {
+	if h != nil && h.feed != nil {
+		h.feed.AcknowledgeOverflow(sub)
+	}
+}
+
 func (h *ExecutionHub) Diagnostics() ExecutionDiagnostics {
 	if h == nil {
 		return ExecutionDiagnostics{}

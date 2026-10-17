@@ -50,6 +50,7 @@ import { useDesktopDevRestartStatus } from "../operator/use-dev-restart-status"
 import { DesktopPresentationControls } from "../presentation/controls"
 import { useDesktopPresentation } from "../presentation/state"
 import { phaseLabel } from "./navigation-model"
+import { operationReceipts } from "./operation-center-model"
 import {
   type SystemStatusItem,
   systemStatusItems,
@@ -154,6 +155,7 @@ export function DesktopSystemCenter({
   developerModeEnabled,
   onRefresh,
   onOpenRuntime,
+  onOpenActivity,
   onOpenAppearance,
   onOpenDeveloper,
 }: {
@@ -166,6 +168,7 @@ export function DesktopSystemCenter({
   developerModeEnabled: boolean
   onRefresh: () => void
   onOpenRuntime: () => void
+  onOpenActivity: () => void
   onOpenAppearance: () => void
   onOpenDeveloper: () => void
 }) {
@@ -200,12 +203,13 @@ export function DesktopSystemCenter({
   const summary = useMemo(() => systemStatusSummary(items), [items])
   const services = items.filter((item) => item.group === "services")
   const activity = items.filter((item) => item.group === "activity")
-  const operations =
-    canonical.phase === "ready"
-      ? Object.values(canonical.targets)
-          .filter((item) => Boolean(item.operation_id))
-          .slice(0, 8)
-      : []
+  const operations = operationReceipts(
+    canonical,
+    target?.target_id,
+    restart,
+    tunnel,
+    developerModeEnabled
+  )
   const issues = items.filter(
     (item) =>
       item.priority === 3 || item.priority === 2 || item.label === "Unknown"
@@ -384,24 +388,102 @@ export function DesktopSystemCenter({
               </Button>
             </TabsContent>
             <TabsContent value="activity" className="m-0 min-w-0 px-3 py-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold">Operation Center</p>
+                  <p className="text-xs text-muted-foreground">
+                    Source-bound receipts and native progress · no automatic
+                    retries
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => selected(onOpenActivity)}
+                >
+                  Full activity <ArrowUpRight data-icon="inline-end" />
+                </Button>
+              </div>
               {operations.length > 0 && (
                 <div
-                  aria-label="Go operation preview"
+                  aria-label="Operation Center receipts"
                   className="mb-2 flex flex-col gap-2"
                 >
-                  <p className="text-xs font-semibold">Runtime operations</p>
                   {operations.map((item) => (
                     <div
-                      key={item.id}
-                      className="rounded-lg border p-2 text-xs"
+                      key={item.key}
+                      className="flex min-w-0 flex-col gap-1 rounded-lg border p-2 text-xs"
+                      data-operation-source={item.source}
+                      data-operation-outcome={item.outcome}
                     >
-                      <p className="font-medium break-all">{item.id}</p>
-                      <p
-                        className="truncate text-muted-foreground"
-                        title={item.operation_id}
-                      >
-                        {item.operation_step || "In progress"} · {item.owner}
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Badge variant="outline" className="shrink-0">
+                          {item.source === "go"
+                            ? "Go"
+                            : item.source === "native"
+                              ? "Rust"
+                              : "Tunnel"}
+                        </Badge>
+                        <span className="min-w-0 flex-1 font-medium break-all">
+                          {item.label}
+                        </span>
+                        <StatusBadge
+                          tone={
+                            item.outcome === "verified"
+                              ? "success"
+                              : item.outcome === "failed"
+                                ? "error"
+                                : item.outcome === "active"
+                                  ? "active"
+                                  : "neutral"
+                          }
+                        >
+                          {item.outcome === "verified"
+                            ? "Verified"
+                            : item.outcome === "failed"
+                              ? "Failed"
+                              : item.outcome === "active"
+                                ? "Working"
+                                : "Unverified"}
+                        </StatusBadge>
+                      </div>
+                      {item.operationId && (
+                        <p className="font-mono break-all text-muted-foreground">
+                          Operation · {item.operationId}
+                        </p>
+                      )}
+                      <p className="break-words text-muted-foreground">
+                        {item.stage.replaceAll("_", " ")}
+                        {item.details ? ` · ${item.details}` : ""}
+                        {item.runId ? ` · run ${item.runId}` : ""}
                       </p>
+                      {item.observedAt && (
+                        <p className="text-muted-foreground">
+                          {formatUserTime(item.observedAt, {
+                            variant: "dateTimeWithSeconds",
+                          })}
+                        </p>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="self-end"
+                        onClick={() =>
+                          selected(
+                            item.source === "native" || item.source === "go"
+                              ? onOpenRuntime
+                              : onOpenActivity
+                          )
+                        }
+                      >
+                        Inspect{" "}
+                        {item.source === "go"
+                          ? "runtime"
+                          : item.source === "native"
+                            ? "restart"
+                            : "tunnel events"}
+                        <ArrowUpRight data-icon="inline-end" />
+                      </Button>
                     </div>
                   ))}
                 </div>
@@ -410,7 +492,8 @@ export function DesktopSystemCenter({
                 activity.map((item) => <SystemRow key={item.id} item={item} />)
               ) : !tunnel.events.length && operations.length === 0 ? (
                 <p className="p-2 text-xs text-muted-foreground">
-                  No active native development operation.
+                  No operation receipts in the current runtime status window.
+                  Older records may be unavailable.
                 </p>
               ) : null}
               {tunnel.events.length > 0 && (

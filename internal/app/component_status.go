@@ -152,9 +152,9 @@ func ProjectExecutionStatus(runID string, value shell.ExecutionInfo, at time.Tim
 	}
 	phase := statussync.PhaseRunning
 	switch value.Status {
-	case "completed", "cancelled", "stopped":
+	case shell.ExecutionStatusSuccess, shell.ExecutionStatusCancelled:
 		phase = statussync.PhaseStopped
-	case "failed", "timed_out":
+	case shell.ExecutionStatusFailed, shell.ExecutionStatusTimedOut, shell.ExecutionStatusInterrupted:
 		phase = statussync.PhaseFailed
 	}
 	status := statussync.Target{ID: id, Kind: statussync.KindExecution, Owner: "runtime.shell.ExecutionHub", Phase: phase, Health: statussync.HealthUnknown, ObservedAt: at.UTC()}

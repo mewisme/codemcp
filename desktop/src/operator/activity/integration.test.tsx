@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { toast } from "sonner"
 import { describe, expect, it, vi } from "vitest"
 vi.mock("sonner", () => ({
@@ -55,6 +56,58 @@ function operator(
 }
 
 describe("Desktop Activity live recovery", () => {
+  it("passes canonical Go journal filters to logs.query, resets cursor and shows omission", async () => {
+    const user = userEvent.setup()
+    const query = vi.fn().mockResolvedValue({
+      events: [],
+      has_more: false,
+      oversized_omitted: 3,
+    })
+    render(
+      <DesktopActivityPage
+        targetId="target_a"
+        switchGeneration={1}
+        connection={connection("target_a", "run_a")}
+        query={query}
+        readOperator={vi
+          .fn()
+          .mockResolvedValue(
+            operator({ synchronized: true, resync_required: false })
+          )}
+      />
+    )
+    await waitFor(() =>
+      expect(query).toHaveBeenCalledWith({ limit: 100 }, "target_a", 1, "run_a")
+    )
+    expect(
+      await screen.findByText(/3 oversized log entries omitted/)
+    ).toBeInTheDocument()
+    await user.type(
+      screen.getByRole("textbox", { name: "Search canonical Go logs" }),
+      "error"
+    )
+    await waitFor(() =>
+      expect(query).toHaveBeenCalledWith(
+        { limit: 100, grep: "error" },
+        "target_a",
+        1,
+        "run_a"
+      )
+    )
+    await user.type(
+      screen.getByRole("textbox", { name: "Filter log source on Go" }),
+      "runtime"
+    )
+    await waitFor(() =>
+      expect(query).toHaveBeenCalledWith(
+        { limit: 100, grep: "error", source: "runtime" },
+        "target_a",
+        1,
+        "run_a"
+      )
+    )
+    expect(query.mock.calls.every(([input]) => !input.cursor)).toBe(true)
+  })
   it("shows synthetic overflow and clears the toast only after journal and snapshot reconciliation", async () => {
     const overflow = operator({})
     const recovered = operator({ synchronized: true, resync_required: false })

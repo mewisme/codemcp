@@ -1,6 +1,14 @@
 import { RefreshCw } from "lucide-react"
 import { useCallback, useState } from "react"
 
+import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { DesktopOperatorState } from "@/native/operator"
 import {
@@ -17,7 +25,11 @@ import {
 import { useStatusToast } from "../../shell/use-status-toast"
 import { ActivityDomainPanel } from "./domain-panel"
 import { ActivityEventExplorer } from "./event-explorer"
-import { queryHistory, useActivityJournal } from "./journal"
+import {
+  type JournalFilters,
+  queryHistory,
+  useActivityJournal,
+} from "./journal"
 import { StreamItems } from "./stream-items"
 
 export interface DesktopActivityPageProps {
@@ -26,7 +38,14 @@ export interface DesktopActivityPageProps {
   connection: DesktopConnectionSnapshot
   workspaceId?: string
   query?: (
-    input: { limit: number; workspace?: string; cursor?: string },
+    input: {
+      limit: number
+      workspace?: string
+      cursor?: string
+      level?: string
+      source?: string
+      grep?: string
+    },
     expectedTargetId?: string,
     expectedGeneration?: number,
     expectedRunId?: string
@@ -66,6 +85,11 @@ export function DesktopActivityPage({
 }: DesktopActivityPageProps) {
   const [localSelected, setLocalSelected] = useState<string | null>(null)
   const [localTab, setLocalTab] = useState<ActivityTab>("runtime")
+  const [filters, setFilters] = useState<JournalFilters>({
+    level: "",
+    source: "",
+    grep: "",
+  })
   const selectedKey = onSelectEvent ? (selectedEventKey ?? null) : localSelected
   const selectEvent = onSelectEvent ?? setLocalSelected
   const tab = controlledTab ?? localTab
@@ -101,6 +125,8 @@ export function DesktopActivityPage({
     error,
     operator,
     gapNotice,
+    historyGap,
+    omitted,
     more,
     loadMore,
     setRevision,
@@ -109,6 +135,7 @@ export function DesktopActivityPage({
     switchGeneration,
     connection,
     workspaceId,
+    filters,
     query,
     readOperator,
   })
@@ -139,7 +166,7 @@ export function DesktopActivityPage({
     (event) => !event.event.trim().toLowerCase().startsWith("tool.call.")
   )
   return (
-    <section aria-label="Desktop activity" className="flex flex-col gap-4">
+    <section aria-label="Desktop activity" className="flex min-h-full min-w-0 flex-col gap-4">
       <DesktopPageHeaderActions>
         <DesktopPageActionTooltip label="Refresh activity">
           <DesktopPageActionButton
@@ -157,7 +184,7 @@ export function DesktopActivityPage({
       <Tabs
         value={tab}
         onValueChange={(value) => changeTab(value as ActivityTab)}
-        className="min-w-0 gap-4"
+        className="min-h-0 min-w-0 flex-1 gap-4"
       >
         <TabsList
           variant="line"
@@ -171,7 +198,72 @@ export function DesktopActivityPage({
           <TabsTrigger value="processes">Processes</TabsTrigger>
           <TabsTrigger value="completions">Completions</TabsTrigger>
         </TabsList>
-        <TabsContent value="runtime">
+        <TabsContent value="runtime" className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div
+            className="mb-3 flex min-w-0 flex-wrap items-center gap-2"
+            aria-label="Canonical Go log filters"
+          >
+            <Select
+              value={filters.level || "all"}
+              onValueChange={(level) => {
+                selectEvent(null)
+                setFilters((previous) => ({
+                  ...previous,
+                  level: level === "all" ? "" : level,
+                }))
+              }}
+            >
+              <SelectTrigger aria-label="Minimum log level" className="w-36">
+                <SelectValue placeholder="All levels" />
+              </SelectTrigger>
+              <SelectContent>
+                {["all", "debug", "info", "warn", "error"].map((level) => (
+                  <SelectItem key={level} value={level}>
+                    {level === "all" ? "All levels" : level}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Input
+              aria-label="Filter log source on Go"
+              className="min-w-32 flex-1"
+              value={filters.source}
+              maxLength={128}
+              placeholder="Source (Go)…"
+              onChange={(event) => {
+                selectEvent(null)
+                setFilters((previous) => ({
+                  ...previous,
+                  source: event.target.value,
+                }))
+              }}
+            />
+            <Input
+              aria-label="Search canonical Go logs"
+              className="min-w-32 flex-[2]"
+              value={filters.grep}
+              maxLength={256}
+              placeholder="Search Go journal…"
+              onChange={(event) => {
+                selectEvent(null)
+                setFilters((previous) => ({
+                  ...previous,
+                  grep: event.target.value,
+                }))
+              }}
+            />
+          </div>
+          {(omitted > 0 || historyGap) && (
+            <p
+              role="status"
+              className="mb-3 rounded-md border p-2 text-xs text-muted-foreground"
+            >
+              {omitted > 0
+                ? `${omitted} oversized log entries omitted from bounded history. `
+                : ""}
+              {historyGap}
+            </p>
+          )}
           <ActivityEventExplorer
             events={runtimeEvents}
             visibleLimit={visibleLimit}
@@ -183,7 +275,7 @@ export function DesktopActivityPage({
             surface="runtime"
           />
         </TabsContent>
-        <TabsContent value="processes" className="min-w-0">
+        <TabsContent value="processes" className="flex min-h-0 min-w-0 flex-1 flex-col">
           <ActivityDomainPanel
             key={JSON.stringify([
               targetId,
@@ -210,7 +302,7 @@ export function DesktopActivityPage({
           <TabsContent
             key={name}
             value={name}
-            className="flex min-w-0 flex-col gap-3"
+            className="flex min-h-0 min-w-0 flex-1 flex-col gap-3"
           >
             {(name === "executions" || name === "completions") && (
               <ActivityDomainPanel

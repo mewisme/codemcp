@@ -237,6 +237,21 @@ function setup(initial = "/activity", detailFailure = false) {
 }
 
 describe("Desktop Activity event explorer", () => {
+  it("resolves a direct Processes deep link without resetting to Runtime", async () => {
+    setup("/activity?tab=processes")
+    expect(screen.getByRole("tab", { name: "Processes" })).toHaveAttribute(
+      "data-state",
+      "active"
+    )
+    expect(screen.getByTestId("route")).toHaveTextContent(
+      "/activity?tab=processes"
+    )
+    expect(
+      await screen.findByText(
+        /Select a registered workspace and connected runtime/
+      )
+    ).toBeInTheDocument()
+  })
   it("filters journal entries, opens a real child URL and supports browser history without reloading logs", async () => {
     const user = userEvent.setup()
     const { query } = setup()
@@ -258,7 +273,13 @@ describe("Desktop Activity event explorer", () => {
     const scroll = document.querySelector("[data-activity-event-scroll]")
     expect(scroll).toHaveAttribute("data-slot", "scroll-area")
     expect(document.querySelector("[data-activity-event-list]")).toHaveClass(
-      "h-[max(16rem,calc(100dvh-22rem))]"
+      "min-h-64", "flex-col"
+    )
+    expect(document.querySelector("[data-activity-explorer]")).toHaveClass(
+      "flex-1", "min-h-0"
+    )
+    expect(screen.getByRole("region", { name: "Desktop activity" })).toHaveClass(
+      "min-h-full"
     )
 
     await user.type(
@@ -281,6 +302,7 @@ describe("Desktop Activity event explorer", () => {
     const detail = document.querySelector(
       "[data-activity-event-detail]"
     ) as HTMLElement
+    expect(detail).toHaveClass("min-h-64")
     expect(within(detail).getByText("Runtime unavailable")).toBeInTheDocument()
     expect(detail).toHaveTextContent("result_type")
     expect(detail).toHaveTextContent("failure")
