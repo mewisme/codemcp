@@ -17,6 +17,7 @@ export const desktopRoutePaths = [
   "/activity",
   "/prompts",
   "/llm",
+  "/upstream",
   "/settings",
 ] as const
 

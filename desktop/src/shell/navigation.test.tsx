@@ -23,6 +23,7 @@ describe("Desktop shell navigation", () => {
     expect(activeDesktopNavigationPath("/activity/events/9")).toBe("/activity")
     expect(activeDesktopNavigationPath("/openai")).toBe("/openai")
     expect(activeDesktopNavigationPath("/settings")).toBe("/settings")
+    expect(activeDesktopNavigationPath("/upstream")).toBe("/upstream")
     expect(activeDesktopNavigationPath("/unknown")).toBe("/unknown")
   })
 })

@@ -205,6 +205,7 @@ export type UpstreamServer = {
   tools?: string[]
   disabled_tools?: string[]
   idle_timeout_sec?: number
+  allow_private_network?: boolean
 }
 export type UpstreamServerStatus = {
   id: string
@@ -221,7 +222,7 @@ export type UpstreamServerStatus = {
   pid?: number
 }
 export type UpstreamServerTools = {
-  server_id: string
+  server: UpstreamServer
   tools: Tool[]
   proxied_tools: string[]
 }
@@ -238,7 +239,7 @@ export type UpstreamOAuthStatus = {
   expired: boolean
 }
 export type UpstreamOAuthLogin = {
-  redirect_origin: string
+  redirect_uri?: string
   issuer?: string
   client_id?: string
   client_secret_env_var?: string

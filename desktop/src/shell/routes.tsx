@@ -52,6 +52,11 @@ const DesktopLLMPage = lazy(() =>
     default: module.DesktopLLMPage,
   }))
 )
+const DesktopUpstreamPage = lazy(() =>
+  import("../operator/upstream").then((module) => ({
+    default: module.DesktopUpstreamPage,
+  }))
+)
 const DesktopOpenAIWorkspace = lazy(() =>
   import("../openai/workspace").then((module) => ({
     default: module.DesktopOpenAIWorkspace,
@@ -251,6 +256,20 @@ export function DesktopShellRoutes({
           path="/llm"
           element={
             <DesktopLLMPage
+              key={operatorKey}
+              binding={{
+                targetId: operatorTarget,
+                generation: session?.generation,
+                runId: session?.runId,
+                connected: runtime.phase === "connected",
+              }}
+            />
+          }
+        />
+        <Route
+          path="/upstream"
+          element={
+            <DesktopUpstreamPage
               key={operatorKey}
               binding={{
                 targetId: operatorTarget,
