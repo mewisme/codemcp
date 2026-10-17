@@ -141,6 +141,116 @@ describe("Go observability projection", () => {
     ])
     expect(invoke.mock.calls.every((call) => call[0] === binding)).toBe(true)
   })
+  it("binds one initial read per operation to the selected target, run and generation", async () => {
+    const current = {
+      ...binding,
+      targetId: "go-secondary",
+      runId: "run-24",
+      generation: 24,
+    }
+    invoke.mockResolvedValueOnce(telemetry)
+    invoke.mockResolvedValueOnce({ stopped: false, providers: [] })
+    invoke.mockResolvedValueOnce(telegramFlags)
+    const result = await readObservability(current)
+    expect(result.errors).toEqual([])
+    expect(result.telemetry?.source).toBe("env")
+    expect(result.notifications).toEqual({ stopped: false, providers: [] })
+    expect(invoke.mock.calls).toEqual([
+      [current, "telemetry.status"],
+      [current, "notification.status"],
+      [current, "status.overview"],
+    ])
+    expect(invoke).toHaveBeenCalledTimes(3)
+    expect(
+      invoke.mock.calls.every(
+        ([, id]) => id.endsWith(".status") || id === "status.overview"
+      )
+    ).toBe(true)
+  })
+  it("does not leak sensitive telemetry or notification owner fields", async () => {
+    invoke.mockResolvedValueOnce({
+      ...telemetry,
+      source: "secret/unsafe",
+      endpoint_host: "PRIVATE_ENDPOINT",
+      identity_id: "PRIVATE_ID",
+    })
+    invoke.mockResolvedValueOnce({
+      stopped: false,
+      providers: [
+        {
+          provider: "telegram",
+          enabled: true,
+          registered: true,
+          available: false,
+          health: "degraded",
+          last_status: "failed",
+          last_error: "PRIVATE_TOKEN",
+          last_event: "PRIVATE_EVENT",
+        },
+      ],
+      secret: "PRIVATE_METADATA",
+    })
+    invoke.mockResolvedValueOnce(telegramFlags)
+    const output = await readObservability(binding)
+    expect(output.errors).toEqual([])
+    expect(output.telemetry?.source).toBe("unknown")
+    expect(output.notifications?.providers[0]?.lastStatus).toBe("failed")
+    expect(JSON.stringify(output)).not.toMatch(
+      /PRIVATE_|secret\/unsafe|DO_NOT_LEAK/
+    )
+  })
+  it("keeps successful reads when another owner fails validation or rejects", async () => {
+    invoke.mockResolvedValueOnce({ ...telemetry, persisted_enabled: "false" })
+    invoke.mockResolvedValueOnce({ stopped: false, providers: [] })
+    invoke.mockRejectedValueOnce(new Error("PRIVATE_OVERVIEW_FAILURE"))
+    const output = await readObservability(binding)
+    expect(output).toEqual({
+      telemetry: null,
+      notifications: { stopped: false, providers: [] },
+      overview: null,
+      errors: ["telemetry", "telegram"],
+    })
+    expect(JSON.stringify(output)).not.toContain("PRIVATE_OVERVIEW_FAILURE")
+    expect(invoke).toHaveBeenCalledTimes(3)
+  })
+  it("preserves the original run binding across an in-flight read", async () => {
+    let release!: (value: unknown) => void
+    const pending = new Promise<unknown>((resolve) => {
+      release = resolve
+    })
+    const captured = {
+      ...binding,
+      targetId: "old-target",
+      runId: "old-run",
+      generation: 2,
+    }
+    invoke.mockImplementation((_binding, operation) =>
+      operation === "telemetry.status"
+        ? pending
+        : Promise.resolve(
+            operation === "notification.status"
+              ? { stopped: false, providers: [] }
+              : telegramFlags
+          )
+    )
+    const result = readObservability(captured)
+    const current = {
+      ...binding,
+      targetId: "new-target",
+      runId: "new-run",
+      generation: 3,
+    }
+    release(telemetry)
+    const response = await result
+    expect(response.telemetry?.effective).toBe(true)
+    expect(invoke.mock.calls.map((call) => call[0])).toEqual([
+      captured,
+      captured,
+      captured,
+    ])
+    expect(invoke.mock.calls.some(([sent]) => sent === current)).toBe(false)
+    expect(invoke).toHaveBeenCalledTimes(3)
+  })
   it("requires confirmed telemetry mutation through Go metadata boundary", async () => {
     invoke.mockResolvedValueOnce(telemetry)
     await changeTelemetry(binding, true)

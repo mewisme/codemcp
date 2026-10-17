@@ -282,6 +282,62 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 					row.Reason = "Explicit Desktop tool inventory read uses the bound Go owner and sanitized metadata projection, without exposing raw tool schemas."
 				}
 			}
+		case RuntimeServiceList:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go runtime target/run/generation; local managed control server PID"
+				row.Availability = "Bound connected Go runtime; unavailable service catalog or invalid/stale PID rejects the read without partial service data"
+				row.TypedInput = "runtime.service.list {}, with native target/run/generation binding and authenticated local GET /services"
+				row.TypedOutput = "RuntimeServices {services: safe service IDs[], pidObserved: boolean} after Go response PID validation"
+				row.Preconditions = "Current operator authorization and native target/run/generation; control server authentication and validated process ownership"
+				row.Progress = "Read-only Go control-server catalog query; success requires matching live PID, otherwise an error without service readiness inference"
+				row.TestEvidence = []string{
+					"desktop/src/operator/runtime-diagnostics-model.test.ts#reads the authenticated runtime service inventory with only safe identifiers and PID evidence",
+					"desktop/src/operator/runtime-diagnostics-model.test.ts#read operations are bound to the current target and do not mutate or create tools",
+					"internal/runtime/desktoptransport/operations_test.go#TestDesktopCanonicalReadOwnersAndTypedPayloads",
+					"internal/runtime/desktoptransport/operations_test.go#TestDesktopCanonicalReadsRejectMalformedUnauthorizedAndUnavailable",
+					"internal/runtime/desktoptransport/service_catalog_transport_test.go#TestDesktopRuntimeServiceListAuthenticatedOwnerTransportAndPID",
+					"internal/application/runtime_services_transport_test.go#TestListRuntimeServicesAuthenticatedCatalogAndPID",
+					"internal/application/runtime_services_transport_test.go#TestListRuntimeServicesUnavailableReturnsNoCatalog",
+					"internal/runtime/controlserver/services_catalog_transport_test.go#TestRuntimeServicesCatalogAuthenticatedLocalReadAndPID",
+					"internal/runtime/controlserver/services_catalog_transport_test.go#TestRuntimeServicesCatalogUnavailableIsNotSuccess",
+				}
+				row.SourceEvidence = "desktop/src/operator/runtime-diagnostics-model.ts; internal/application/runtime.go; internal/runtime/controlserver/server.go; internal/runtime/desktoptransport/operations.go"
+				row.Reason = "The canonical Go service-list query has authenticated loopback transport, live PID ownership and safe Desktop projection proof; it does not imply individual service health."
+			}
+		case TelemetryStatus, NotificationStatus:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go runtime target/run/generation; owner status only, not native WebView health"
+				row.Availability = "Connected and currently bound Go owner; unavailable or invalid domain responses remain unobserved, not healthy"
+				row.Preconditions = "Operator read authorization and fresh native target/run/generation binding; no background mutation or confirmation"
+				row.Progress = "One run-bound Go status read with independent domain failure projection; no terminal mutation receipt"
+				row.SourceEvidence = "desktop/src/operator/runtime-observability-model.ts; desktop/src/operator/runtime-observability.tsx; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"desktop/src/operator/runtime-observability-model.test.ts#binds one initial read per operation to the selected target, run and generation",
+					"desktop/src/operator/runtime-observability-model.test.ts#does not leak sensitive telemetry or notification owner fields",
+					"desktop/src/operator/runtime-observability-model.test.ts#keeps successful reads when another owner fails validation or rejects",
+					"desktop/src/operator/runtime-observability.test.tsx#does not use status from previous run and preserves unobserved label",
+					"desktop/src/operator/runtime-observability.test.tsx#discards late telemetry and notification data after an actual runtime run switch",
+					"internal/runtime/desktoptransport/observability_reads_test.go#TestDesktopObservabilityReadTypedOwnerPayloadAndCapability",
+					"internal/runtime/desktoptransport/observability_reads_test.go#TestDesktopObservabilityReadsRejectMalformedEnvelopeAndUnbound",
+				}
+				if spec.ID == TelemetryStatus {
+					row.TypedInput = "telemetry.status {}, scoped to current Go target/run/generation"
+					row.TypedOutput = "TelemetrySnapshot {effective,persisted,source,environmentOverride,endpointAvailable,identityPresent}, never raw identity or endpoint"
+					row.TestEvidence = append(row.TestEvidence,
+						"desktop/src/operator/runtime-observability-model.test.ts#distinguishes effective telemetry override from persisted preference",
+						"internal/runtime/desktoptransport/observability_reads_test.go#TestDesktopObservabilityTelemetryEffectiveOverrideAndReadOnly")
+					row.Reason = "Go telemetry owner read distinguishes effective environment override from persisted setting without creating an identity or leaking endpoints."
+				} else {
+					row.TypedInput = "notification.status {}, scoped to current Go target/run/generation"
+					row.TypedOutput = "NotificationsSnapshot {stopped,providers[]} with sanitized live/persisted provider metadata; no tokens or raw errors"
+					row.TestEvidence = append(row.TestEvidence,
+						"desktop/src/operator/runtime-observability-model.test.ts#keeps notification provider read sanitized",
+						"internal/runtime/desktoptransport/observability_reads_test.go#TestDesktopObservabilityNotificationLivePersistedAndUnavailable")
+					row.Reason = "Go notification owner read distinguishes live coordinator config, persisted fallback and absent coordinator; it never claims provider availability from fallback."
+				}
+			}
 		}
 		report.Operations = append(report.Operations, row)
 	}

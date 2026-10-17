@@ -108,6 +108,31 @@ describe("Go diagnostic and tool projection", () => {
       services: ["telegram"],
     })
   })
+  it("reads the authenticated runtime service inventory with only safe identifiers and PID evidence", async () => {
+    const payload = {
+      pid: 3499,
+      services: ["tunnel", "telegram", "untrusted secret material"],
+      authorization: "DO_NOT_EXPOSE",
+      token: "DO_NOT_EXPOSE",
+    }
+    gateway.mockResolvedValueOnce(payload)
+    const actual = await readServices(binding)
+    expect(gateway).toHaveBeenCalledExactlyOnceWith(
+      binding,
+      "runtime.service.list"
+    )
+    expect(actual).toEqual({
+      pidObserved: true,
+      services: ["tunnel", "telegram"],
+    })
+    expect(JSON.stringify(actual)).not.toContain("DO_NOT_EXPOSE")
+    gateway.mockRejectedValueOnce(new Error("PRIVATE_UNAUTHORIZED_TOKEN"))
+    await expect(readServices(binding)).rejects.toThrow()
+    expect(gateway).toHaveBeenCalledTimes(2)
+    expect(() => parseRuntimeServices({ services: "wrong type" })).toThrow(
+      /service/
+    )
+  })
 
   it("read operations are bound to the current target and do not mutate or create tools", async () => {
     gateway.mockResolvedValueOnce({

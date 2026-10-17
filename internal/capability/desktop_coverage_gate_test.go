@@ -136,6 +136,9 @@ func TestDesktopCoverageCertifiesOnlyReviewedDesktopOperations(t *testing.T) {
 		SkillInventoryList: "/prompts",
 		DoctorRead:         "/runtime",
 		ToolInventoryRead:  "/runtime",
+		RuntimeServiceList: "/runtime",
+		TelemetryStatus:    "/runtime",
+		NotificationStatus: "/runtime",
 	}
 	for _, row := range report.Operations {
 		route, ok := expected[row.Operation]
@@ -158,11 +161,6 @@ func TestDesktopCoverageCertifiesOnlyReviewedDesktopOperations(t *testing.T) {
 	}
 	if len(expected) != 0 {
 		t.Fatalf("missing reviewed Desktop operations: %v", expected)
-	}
-	for _, row := range report.Operations {
-		if row.Operation == RuntimeServiceList && row.State != DesktopCoverageGap {
-			t.Fatal("runtime.service.list lacks a verified Go /services success/PID transport fixture and must remain a gap")
-		}
 	}
 	if err := CheckDesktopCoverageEvidence(capabilityRepositoryRoot(t), report); err != nil {
 		t.Fatal(err)

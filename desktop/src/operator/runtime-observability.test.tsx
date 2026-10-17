@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -183,6 +183,62 @@ describe("Runtime observability panel", () => {
     await screen.findByText("Completion hook registration")
     expect(screen.queryByText("registration_failed")).not.toBeInTheDocument()
     expect(screen.getAllByText("unobserved").length).toBeGreaterThan(0)
+  })
+  it("discards late telemetry and notification data after an actual runtime run switch", async () => {
+    let releaseOld!: (value: unknown) => void
+    invoke.mockImplementation((current, id) => {
+      if (id === "telemetry.status" && current.runId === binding.runId)
+        return new Promise((resolve) => {
+          releaseOld = resolve
+        })
+      if (id === "telemetry.status")
+        return Promise.resolve({
+          ...telemetry,
+          effective_enabled: false,
+          persisted_enabled: false,
+        })
+      if (id === "notification.status")
+        return Promise.resolve({ stopped: false, providers: [] })
+      return Promise.resolve(overview)
+    })
+    const view = render(
+      <RuntimeObservabilityPanel
+        binding={binding}
+        snapshot={snapshot}
+        onOpenComponents={vi.fn()}
+        onOpenConfiguration={vi.fn()}
+      />
+    )
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(3))
+    const nextBinding = { ...binding, runId: "run10", generation: 10 }
+    view.rerender(
+      <RuntimeObservabilityPanel
+        binding={nextBinding}
+        snapshot={{
+          ...snapshot,
+          runId: nextBinding.runId,
+          switchGeneration: nextBinding.generation,
+          targets: {},
+        }}
+        onOpenComponents={vi.fn()}
+        onOpenConfiguration={vi.fn()}
+      />
+    )
+    expect(
+      await screen.findByRole("button", { name: "Enable telemetry" })
+    ).toBeInTheDocument()
+    await act(async () => {
+      releaseOld(telemetry)
+    })
+    expect(
+      screen.getByRole("button", { name: "Enable telemetry" })
+    ).toBeEnabled()
+    expect(
+      screen.getByRole("button", { name: "Disable telemetry" })
+    ).toBeDisabled()
+    expect(
+      invoke.mock.calls.filter(([current]) => current.runId === "run10")
+    ).toHaveLength(3)
   })
   it("keeps Go owner evidence visible but stale through resync and rejects a different run", async () => {
     const view = render(
