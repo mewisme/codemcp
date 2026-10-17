@@ -87,6 +87,7 @@ fn valid_route(value: &str) -> bool {
             | "/activity"
             | "/settings"
             | "/upstream"
+            | "/integrations"
     )
 }
 
@@ -201,6 +202,12 @@ mod tests {
     fn links_accept_only_known_routes_and_sanitized_resource_ids() {
         let valid = Url::parse("codemcp://desktop/approvals?target_id=target_abc123&workspace_id=ws_a&resource_id=req_1").unwrap();
         assert_eq!(parse_url(&valid).unwrap().route, "/approvals");
+        assert_eq!(
+            parse_url(&Url::parse("codemcp://desktop/integrations").unwrap())
+                .unwrap()
+                .route,
+            "/integrations"
+        );
         assert_eq!(
             parse_url(&Url::parse("codemcp://desktop/upstream").unwrap())
                 .unwrap()

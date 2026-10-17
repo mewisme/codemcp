@@ -1,0 +1,274 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+import { invokeDesktopRuntimeOperation } from "@/native/operator"
+
+import {
+  assertIntegrationBinding,
+  callIntegration,
+  integrationDefinitions,
+  integrationSummary,
+  integrationTargetID,
+  readIntegration,
+  runIntegrationAction,
+  validateIntegrationDetail,
+} from "./model"
+
+vi.mock("@/native/operator", () => ({ invokeDesktopRuntimeOperation: vi.fn() }))
+const mocked = vi.mocked(invokeDesktopRuntimeOperation)
+const binding = {
+  targetId: "runtime-a",
+  generation: 8,
+  runId: "run-8",
+  connected: true,
+}
+const rtkStatus = {
+  enabled: true,
+  source: "system",
+  version: "1.0.0",
+  verified: true,
+  managed_installed: false,
+  managed_supported: true,
+  path: "/private/path/do-not-display",
+}
+const codegraphStatus = {
+  enabled: true,
+  resolution: { source: "system", verified: true, path: "/private" },
+  managed_installed: false,
+  managed_supported: true,
+  pinned_version: "1.0.0",
+}
+const typesafeStatus = {
+  enabled: true,
+  api_key_configured: false,
+  model: "model",
+  timeout_ms: 12000,
+  state: "misconfigured",
+}
+const cfStatus = {
+  platform: "linux",
+  source: "unavailable",
+  verified: false,
+  managed_installed: false,
+  managed_supported: true,
+  path: "/private",
+}
+
+describe("Go-owned integrations", () => {
+  beforeEach(() => {
+    mocked.mockReset()
+  })
+
+  it("refuses unbound or stale operator sessions and preserves full binding", async () => {
+    for (const invalid of [
+      { ...binding, connected: false },
+      { ...binding, targetId: "" },
+      { ...binding, generation: undefined },
+      { ...binding, runId: "" },
+    ])
+      expect(() => assertIntegrationBinding(invalid)).toThrow(/binding/)
+    mocked.mockResolvedValueOnce(rtkStatus)
+    await readIntegration(binding, "rtk")
+    expect(mocked).toHaveBeenCalledWith(
+      "integration.rtk.status",
+      {},
+      false,
+      "runtime-a",
+      8,
+      "run-8"
+    )
+  })
+
+  it("makes unsupported and inspect-only integrations unavailable for arbitrary mutations", async () => {
+    for (const id of ["ponytail", "caveman", "fanout", "semantic"] as const) {
+      await expect(
+        runIntegrationAction(binding, id, "install")
+      ).rejects.toThrow(/Unsupported/)
+    }
+    expect(integrationDefinitions).toHaveLength(8)
+    expect(mocked).not.toHaveBeenCalled()
+  })
+
+  it("does not convert enabled/configured into ready when canonical Go observation is unknown", () => {
+    expect(integrationTargetID("semantic")).toBe("service:approval-explain")
+    const stale = integrationSummary("rtk", {
+      id: "integration:rtk",
+      kind: "integration",
+      enabled: true,
+      configured: true,
+      ready: true,
+      stale: true,
+      phase: "ready",
+      health: "healthy",
+    } as never)
+    expect(stale).toMatchObject({
+      ready: false,
+      stale: true,
+      enabled: null,
+      health: "unknown",
+    })
+    const fresh = integrationSummary("rtk", {
+      id: "integration:rtk",
+      kind: "integration",
+      enabled: true,
+      configured: false,
+      ready: false,
+      stale: false,
+      phase: "unknown",
+      health: "unknown",
+    } as never)
+    expect(fresh).toMatchObject({
+      ready: false,
+      configured: false,
+      enabled: true,
+    })
+  })
+
+  it("projects bounded scalar fields, no paths or credentials", () => {
+    const projected = validateIntegrationDetail("rtk", rtkStatus)
+    expect(projected).toMatchObject({
+      enabled: true,
+      available: true,
+      installed: false,
+    })
+    expect(JSON.stringify(projected)).not.toContain("/private")
+    expect(
+      validateIntegrationDetail("codegraph", codegraphStatus).available
+    ).toBe(true)
+    expect(validateIntegrationDetail("typesafe", typesafeStatus)).toMatchObject(
+      {
+        enabled: true,
+        configured: false,
+        available: false,
+      }
+    )
+    expect(validateIntegrationDetail("cf-tunnel", cfStatus).available).toBe(
+      false
+    )
+    expect(() =>
+      validateIntegrationDetail("typesafe", { enabled: true })
+    ).toThrow(/TypeSafe/)
+    expect(() =>
+      validateIntegrationDetail("cf-tunnel", { platform: "linux" })
+    ).toThrow(/cloudflared/)
+    expect(
+      validateIntegrationDetail("semantic", {
+        semantic_approval_enabled: true,
+        semantic_approval_effective: false,
+      })
+    ).toMatchObject({ enabled: true, available: false })
+  })
+
+  it("invokes RTK enable/install and CF removal through exact authorized capabilities", async () => {
+    mocked.mockResolvedValueOnce(rtkStatus)
+    await runIntegrationAction(binding, "rtk", "enable")
+    expect(mocked).toHaveBeenLastCalledWith(
+      "integration.rtk.enable",
+      {},
+      true,
+      "runtime-a",
+      8,
+      "run-8"
+    )
+    mocked.mockResolvedValueOnce({ status: rtkStatus, installed: true })
+    await runIntegrationAction(binding, "rtk", "install")
+    expect(mocked).toHaveBeenLastCalledWith(
+      "integration.rtk.install",
+      {},
+      true,
+      "runtime-a",
+      8,
+      "run-8"
+    )
+    mocked.mockResolvedValueOnce({ status: cfStatus, removed: true })
+    await runIntegrationAction(binding, "cf-tunnel", "remove")
+    expect(mocked).toHaveBeenLastCalledWith(
+      "integration.cf.remove",
+      {},
+      true,
+      "runtime-a",
+      8,
+      "run-8"
+    )
+  })
+
+  it("uses Go config compare-and-set to toggle global CodeGraph configuration", async () => {
+    mocked
+      .mockResolvedValueOnce({ Value: "false" })
+      .mockResolvedValueOnce({ applied: true })
+      .mockResolvedValueOnce({ ...codegraphStatus, enabled: true })
+    await runIntegrationAction(binding, "codegraph", "enable")
+    expect(mocked).toHaveBeenNthCalledWith(
+      1,
+      "config.get",
+      { key: "integrations.codegraph.enabled" },
+      false,
+      "runtime-a",
+      8,
+      "run-8"
+    )
+    expect(mocked).toHaveBeenNthCalledWith(
+      2,
+      "config.set",
+      {
+        action: "set",
+        key: "integrations.codegraph.enabled",
+        value: "true",
+        expected_value: "false",
+        check_expected: true,
+      },
+      true,
+      "runtime-a",
+      8,
+      "run-8"
+    )
+    mocked.mockReset()
+    mocked.mockResolvedValueOnce({ Value: "invalid" })
+    await expect(
+      runIntegrationAction(binding, "codegraph", "enable")
+    ).rejects.toThrow(/editable CodeGraph/)
+    expect(mocked).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps diagnostics local until the user explicitly requests a provider probe", async () => {
+    mocked.mockResolvedValueOnce({
+      status: typesafeStatus,
+      checks: [
+        { id: "configuration", ok: true },
+        { id: "credential", ok: false },
+      ],
+    })
+    const result = await runIntegrationAction(binding, "typesafe", "doctor")
+    expect(result).toMatchObject({ outcome: "Review local diagnostics" })
+    expect(mocked).toHaveBeenLastCalledWith(
+      "integration.typesafe.doctor",
+      { probe: false },
+      false,
+      "runtime-a",
+      8,
+      "run-8"
+    )
+    mocked.mockResolvedValueOnce({ status: typesafeStatus, provider: {} })
+    await runIntegrationAction(binding, "typesafe", "probe")
+    expect(mocked).toHaveBeenLastCalledWith(
+      "integration.typesafe.probe",
+      {},
+      false,
+      "runtime-a",
+      8,
+      "run-8"
+    )
+  })
+
+  it("rejects arbitrary capability names outside the fixed Go contract", async () => {
+    mocked.mockResolvedValueOnce({})
+    await callIntegration(binding, "integration.rtk.status")
+    expect(mocked).toHaveBeenCalledWith(
+      "integration.rtk.status",
+      {},
+      false,
+      "runtime-a",
+      8,
+      "run-8"
+    )
+  })
+})

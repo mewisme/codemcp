@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Desktop now has a dedicated **Integrations** management page for Go-owned RTK, global CodeGraph, TypeSafe and cloudflared executable status, probing and authorized lifecycle actions, alongside inspect-only Ponytail, Caveman, Fanout and semantic diagnostics. The shared runtime status catalog now reports configured RTK/CodeGraph executable-path presence as sanitized scalar evidence without probing, inferring installation or granting implicit readiness; Cloudflare binary state stays separate from active tunnels and CodeGraph workspace indexes.
+
 - Desktop now has a full-window bottom status bar spanning beneath the sidebar and page content, including setup and loading screens. It shows the active runtime connection and target without additional polling, and uses the same neutral background as the titlebar regardless of Canvas Mode.
 
 - Desktop now includes a dedicated **MCP Servers** management page for Go-owned upstream HTTP and stdio servers, with searchable inventory, independent list/inspector scrolling, confirmed configuration and lifecycle actions, on-demand health/tool discovery, and single-server JSON import. HTTP servers can complete and revoke OAuth using Go-issued manual authorization sessions and protected callback submission, without reviving the retired Browser Admin callback listener. Sensitive environment/header values are excluded from the UI.

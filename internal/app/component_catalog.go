@@ -260,6 +260,15 @@ func (a *App) ComponentDescriptors() ([]ComponentDescriptor, error) {
 		if hasConfig && integration.id != integrations.CFTunnelID && !integration.enabled {
 			state = ComponentDisabled
 		}
+		var configured *bool
+		if hasConfig {
+			switch integration.id {
+			case integrations.RTKID:
+				configured = boolRef(strings.TrimSpace(cfg.Integrations.RTK.Path) != "")
+			case integrations.CodeGraphID:
+				configured = boolRef(strings.TrimSpace(cfg.Integrations.CodeGraph.Path) != "")
+			}
+		}
 		var actions []ComponentAction
 		// CodeGraph's canonical sync operation refreshes ONE authorized
 		// workspace index. It is not a restart or an action executable by the
@@ -279,6 +288,7 @@ func (a *App) ComponentDescriptors() ([]ComponentDescriptor, error) {
 		add(ComponentDescriptor{
 			ID: statussync.TargetID("integration:" + integration.id), Kind: statussync.KindIntegration,
 			Owner: integration.owner, State: state, Enabled: conditionalBool(hasConfig && integration.id != integrations.CFTunnelID, integration.enabled),
+			Configured: configured,
 			Actions: actions,
 		})
 	}

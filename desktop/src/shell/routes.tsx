@@ -57,6 +57,11 @@ const DesktopUpstreamPage = lazy(() =>
     default: module.DesktopUpstreamPage,
   }))
 )
+const DesktopIntegrationsPage = lazy(() =>
+  import("../operator/integrations").then((module) => ({
+    default: module.DesktopIntegrationsPage,
+  }))
+)
 const DesktopOpenAIWorkspace = lazy(() =>
   import("../openai/workspace").then((module) => ({
     default: module.DesktopOpenAIWorkspace,
@@ -270,6 +275,20 @@ export function DesktopShellRoutes({
           path="/upstream"
           element={
             <DesktopUpstreamPage
+              key={operatorKey}
+              binding={{
+                targetId: operatorTarget,
+                generation: session?.generation,
+                runId: session?.runId,
+                connected: runtime.phase === "connected",
+              }}
+            />
+          }
+        />
+        <Route
+          path="/integrations"
+          element={
+            <DesktopIntegrationsPage
               key={operatorKey}
               binding={{
                 targetId: operatorTarget,

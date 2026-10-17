@@ -29,6 +29,47 @@ func catalogByID(t *testing.T, descriptors []ComponentDescriptor, id statussync.
 	return ComponentDescriptor{}
 }
 
+func TestIntegrationCatalogProjectsConfigurationWithoutInventingAvailability(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	cfg := config.Default()
+	cfg.Integrations.RTK.Enabled = true
+	cfg.Integrations.RTK.Path = "/path/not/probed/rtk"
+	cfg.Integrations.CodeGraph.Enabled = true
+	cfg.Integrations.CodeGraph.Path = ""
+	cfg.Integrations.TypeSafe.Enabled = true
+	a := &App{Config: config.NewRuntimeStore(cfg)}
+	descriptors, err := a.ComponentDescriptors()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rtk := catalogByID(t, descriptors, "integration:rtk")
+	codegraph := catalogByID(t, descriptors, "integration:codegraph")
+	typesafe := catalogByID(t, descriptors, "integration:typesafe")
+	if rtk.Configured == nil || !*rtk.Configured || rtk.State != ComponentInspectOnly {
+		t.Fatalf("RTK path presence is only configuration evidence: %+v", rtk)
+	}
+	projected, err := componentStatus(rtk, ownerObservation{}, time.Now())
+	if err != nil || projected.Ready || projected.Health == statussync.HealthHealthy || projected.Phase == statussync.PhaseReady {
+		t.Fatalf("configured RTK path fabricated executable health: %+v, %v", projected, err)
+	}
+	encoded, err := json.Marshal(projected)
+	if err != nil || strings.Contains(string(encoded), "/path/not/probed/rtk") {
+		t.Fatalf("integration status exposed raw executable configuration: %s, %v", encoded, err)
+	}
+	if codegraph.Configured == nil || *codegraph.Configured || codegraph.State != ComponentInspectOnly {
+		t.Fatalf("CodeGraph absent path should not imply executable availability: %+v", codegraph)
+	}
+	if typesafe.Configured != nil || typesafe.State != ComponentInspectOnly {
+		t.Fatalf("TypeSafe credential readiness cannot be inferred from config: %+v", typesafe)
+	}
+	for _, id := range []statussync.TargetID{"integration:ponytail", "integration:caveman", "integration:fanout", "integration:cf-tunnel"} {
+		item := catalogByID(t, descriptors, id)
+		if item.Configured != nil || item.State == ComponentSupported {
+			t.Fatalf("passive inspection fabricated availability for %s: %+v", id, item)
+		}
+	}
+}
+
 func TestComponentCatalogExtendsLegacyServiceOwnersWithoutNewRestartAuthority(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg := config.Default()
