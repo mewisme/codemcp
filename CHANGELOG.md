@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Desktop now has a full-window bottom status bar spanning beneath the sidebar and page content, including setup and loading screens. It shows the active runtime connection and target without additional polling, and uses the same neutral background as the titlebar regardless of Canvas Mode.
+
 - Desktop now includes a dedicated **MCP Servers** management page for Go-owned upstream HTTP and stdio servers, with searchable inventory, independent list/inspector scrolling, confirmed configuration and lifecycle actions, on-demand health/tool discovery, and single-server JSON import. HTTP servers can complete and revoke OAuth using Go-issued manual authorization sessions and protected callback submission, without reviving the retired Browser Admin callback listener. Sensitive environment/header values are excluded from the UI.
 
 - Desktop now provides a dedicated **LLM Providers** page for Go-managed conventional providers, core Ollama local/cloud setup, model discovery/search/probe and selection, with explicit confirmation for provider removal and API key clearing. A protected one-time native credential entry stores provider keys through the authenticated Go secret store without exposing raw secrets to generic operation JSON, settings, activity or response screens. ChatGPT Web browser inference and fallback remain reserved for the later shared-session implementation.

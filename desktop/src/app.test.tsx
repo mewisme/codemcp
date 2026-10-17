@@ -29,6 +29,36 @@ describe("DesktopApp setup gate", () => {
     Element.prototype.scrollIntoView = vi.fn()
   })
 
+  it("keeps one full-width status bar beneath the sidebar and page across routes", async () => {
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    const statusBar = document.querySelector<HTMLElement>(
+      "[data-desktop-statusbar]"
+    )
+    const sidebar = screen.getByLabelText("CodeMCP Desktop navigation")
+
+    expect(statusBar).toHaveClass("h-7", "w-full", "shrink-0")
+    expect(statusBar?.closest("[data-slot=sidebar-wrapper]")).toBeNull()
+    expect(statusBar?.previousElementSibling).toContainElement(sidebar)
+    expect(statusBar?.parentElement?.firstElementChild).toHaveAttribute(
+      "data-desktop-titlebar"
+    )
+    expect(
+      await within(statusBar!).findByText("Runtime Connected")
+    ).toBeVisible()
+    expect(statusBar).toHaveTextContent("Native CodeMCP")
+
+    await user.click(screen.getByRole("button", { name: "Agents" }))
+    expect(document.querySelectorAll("[data-desktop-statusbar]")).toHaveLength(
+      1
+    )
+    expect(
+      document.querySelector("[data-desktop-statusbar-runtime]")
+    ).toHaveAttribute("data-runtime-phase", "connected")
+  })
+
   it("uses a closer top-right toast only on native WebView pages", async () => {
     const user = userEvent.setup()
     renderDesktop(setupClient(true))
@@ -1334,6 +1364,13 @@ describe("DesktopApp setup gate", () => {
         "data-desktop-presentation-mode",
         "canvas"
       )
+      expect(document.querySelector("[data-desktop-titlebar]")).toHaveClass(
+        "bg-background/95"
+      )
+      const statusBar = document.querySelector("[data-desktop-statusbar]")
+      expect(statusBar).toHaveClass("bg-background/95")
+      expect(statusBar).not.toHaveAttribute("data-canvas-mode")
+      expect(statusBar).not.toHaveAttribute("style")
       expect(
         document.body.style.getPropertyValue("--desktop-canvas-surface-opacity")
       ).toBe("76%")

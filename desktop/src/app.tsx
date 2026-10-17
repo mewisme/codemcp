@@ -7,6 +7,7 @@ import { DesktopMotionProvider } from "./motion/state"
 import { type DesktopSetupClient, desktopSetupClient } from "./setup/client"
 import { DesktopSetupWizard } from "./setup/wizard"
 import { DesktopControlCenter } from "./shell/control-center"
+import { DesktopStatusBar } from "./shell/statusbar"
 import { DesktopTitlebar } from "./shell/titlebar"
 
 export function DesktopApp({
@@ -80,6 +81,7 @@ function DesktopAppContent({
         <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-muted-foreground">
           Loading Desktop setup...
         </div>
+        <DesktopStatusBar label="Initializing" />
       </>
     )
 
@@ -93,6 +95,7 @@ function DesktopAppContent({
             onComplete={() => setReady(true)}
           />
         </div>
+        <DesktopStatusBar label="Desktop setup" />
       </>
     )
 

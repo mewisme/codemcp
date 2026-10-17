@@ -54,6 +54,8 @@ import { activeDesktopNavigationPath } from "./navigation-model"
 import { DesktopShellRoutes } from "./routes"
 import { type SettingsSection, settingsSections } from "./settings-model"
 import { DesktopSettingsPage } from "./settings-page"
+import { DesktopRuntimeStatusBarItem } from "./statusbar"
+import { useDesktopStatusBarLeftSlot } from "./statusbar-slots"
 import { useDesktopTitlebarSlots } from "./titlebar-slots"
 import { DesktopTunnelReconnectControl } from "./tunnel-reconnect-control"
 import { useDesktopCommandPalette } from "./use-command-palette"
@@ -106,6 +108,7 @@ function DesktopControlCenterShell({
     useDesktopDeveloperMode()
   const { preferences } = useDesktopPresentation()
   const titlebarSlots = useDesktopTitlebarSlots()
+  const statusBarLeftSlot = useDesktopStatusBarLeftSlot()
   const titlebarMode = preferences.headerLayout === "titlebar"
   const setPageTitle = titlebarSlots.setPageTitle
   useEffect(() => {
@@ -347,6 +350,15 @@ function DesktopControlCenterShell({
                     }}
                   />,
                   titlebarSlots.right
+                )
+              : null}
+            {statusBarLeftSlot
+              ? createPortal(
+                  <DesktopRuntimeStatusBarItem
+                    phase={runtime.phase}
+                    targetName={runtime.activeTarget?.name}
+                  />,
+                  statusBarLeftSlot
                 )
               : null}
 
