@@ -147,6 +147,192 @@ beforeEach(() => {
 })
 
 describe("Prompt Manager Go scope and Preview", () => {
+  it("creates a global Prompt with the active run, target and generation", async () => {
+    const user = userEvent.setup()
+    render(<DesktopPromptManager binding={binding} />)
+    await screen.findByRole("button", { name: /review/ })
+    await user.click(screen.getByRole("button", { name: "New Prompt" }))
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "draft")
+    await user.type(
+      screen.getByRole("textbox", { name: "User message template" }),
+      "Draft {{subject}}"
+    )
+    await user.type(
+      screen.getByRole("textbox", { name: /Arguments/ }),
+      "subject | required | Subject"
+    )
+    await user.click(screen.getByRole("button", { name: "Create Prompt" }))
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "prompt.create",
+        {
+          scope: "global",
+          workspace_id: "",
+          definition: expect.objectContaining({
+            name: "draft",
+            arguments: [
+              { name: "subject", required: true, description: "Subject" },
+            ],
+          }),
+        },
+        false,
+        "target_one",
+        3,
+        "run_one"
+      )
+    )
+  })
+  it("updates an existing workspace Prompt without creating a duplicate", async () => {
+    const user = userEvent.setup()
+    render(<DesktopPromptManager binding={binding} />)
+    await screen.findByRole("button", { name: /review/ })
+    await user.click(
+      screen.getByRole("combobox", { name: "Prompt manager workspace scope" })
+    )
+    await user.keyboard("{ArrowDown}{Enter}")
+    await user.click(await screen.findByRole("button", { name: /local/ }))
+    await user.clear(
+      screen.getByRole("textbox", { name: "User message template" })
+    )
+    await user.type(
+      screen.getByRole("textbox", { name: "User message template" }),
+      "Updated local"
+    )
+    await user.click(screen.getByRole("button", { name: "Save Prompt" }))
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "prompt.update",
+        {
+          scope: "workspace",
+          workspace_id: "ws_one",
+          definition: expect.objectContaining({
+            name: "local",
+            messages: [
+              {
+                role: "user",
+                content: { type: "text", text: "Updated local" },
+              },
+            ],
+          }),
+        },
+        false,
+        "target_one",
+        3,
+        "run_one"
+      )
+    )
+    expect(
+      invoke.mock.calls.some(([operation]) => operation === "prompt.create")
+    ).toBe(false)
+  })
+  it("denies inherited deletion and requires confirmation before scoped delete", async () => {
+    const user = userEvent.setup()
+    render(<DesktopPromptManager binding={binding} />)
+    await screen.findByRole("button", { name: /review/ })
+    await user.click(
+      screen.getByRole("combobox", { name: "Prompt manager workspace scope" })
+    )
+    await user.keyboard("{ArrowDown}{Enter}")
+    await user.click(
+      await screen.findByRole("button", { name: /review.*Inherited/ })
+    )
+    expect(
+      screen.queryByRole("button", { name: "Delete this scope" })
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /local/ }))
+    await user.click(screen.getByRole("button", { name: "Delete this scope" }))
+    expect(
+      within(screen.getByRole("alertdialog")).getByText(
+        /global source will not be deleted/
+      )
+    ).toBeInTheDocument()
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Cancel",
+      })
+    )
+    expect(
+      invoke.mock.calls.some(([operation]) => operation === "prompt.delete")
+    ).toBe(false)
+    await user.click(screen.getByRole("button", { name: "Delete this scope" }))
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Delete Prompt",
+      })
+    )
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "prompt.delete",
+        { scope: "workspace", workspace_id: "ws_one", name: "local" },
+        true,
+        "target_one",
+        3,
+        "run_one"
+      )
+    )
+    expect(
+      invoke.mock.calls.filter(([operation]) => operation === "prompt.delete")
+    ).toHaveLength(1)
+  })
+  it("rejects failed Go Prompt writes and scoped deletes without success feedback", async () => {
+    invoke.mockImplementation(async (operation, input) => {
+      if (operation === "workspace.list") return workspaces
+      if (operation === "prompt.list")
+        return (input as { workspace_id: string }).workspace_id
+          ? [globalPrompt, workspacePrompt]
+          : [globalPrompt]
+      if (operation === "prompt.update")
+        throw new Error("Go rejected stale Prompt update")
+      if (operation === "prompt.delete")
+        throw new Error("Go denied scoped Prompt deletion")
+      return {}
+    })
+    const user = userEvent.setup()
+    render(<DesktopPromptManager binding={binding} />)
+    await screen.findByRole("button", { name: /review/ })
+    await user.click(
+      screen.getByRole("combobox", { name: "Prompt manager workspace scope" })
+    )
+    await user.keyboard("{ArrowDown}{Enter}")
+    await user.click(await screen.findByRole("button", { name: /local/ }))
+    await user.click(screen.getByRole("button", { name: "Save Prompt" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Go rejected stale Prompt update"
+    )
+    expect(screen.queryByText("Prompt saved by Go")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Delete this scope" }))
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Delete Prompt",
+      })
+    )
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Go denied scoped Prompt deletion"
+    )
+    expect(screen.getByRole("button", { name: /local/ })).toBeInTheDocument()
+  })
+  it("blocks mutation when runtime generation or run binding is unavailable", async () => {
+    const stale = { ...binding, generation: undefined }
+    const missingRun = { ...binding, runId: "" }
+    expect(() =>
+      savePrompt(
+        stale,
+        "workspace",
+        "ws_one",
+        "create",
+        workspacePrompt.definition
+      )
+    ).toThrow("Runtime binding")
+    expect(() =>
+      removePrompt(missingRun, "workspace", "ws_one", "local")
+    ).toThrow("Runtime binding")
+    render(<DesktopPromptManager binding={{ ...binding, connected: false }} />)
+    expect(screen.getByRole("button", { name: "New Prompt" })).toBeDisabled()
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Connect to a runtime"
+    )
+    expect(invoke).not.toHaveBeenCalled()
+  })
   it("keeps global Prompt inherited and explicitly creates workspace override", async () => {
     const user = userEvent.setup()
     render(<DesktopPromptManager binding={binding} />)

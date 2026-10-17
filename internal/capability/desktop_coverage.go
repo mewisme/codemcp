@@ -201,6 +201,58 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.SourceEvidence = "desktop/src/operator/prompt-manager/model.ts; internal/runtime/desktoptransport/operations.go"
 				row.Reason = "Scoped Go Prompt rendering and stale-preview rejection have dedicated typed Desktop evidence."
 			}
+		case SkillInventoryList:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go target/run/generation; global or explicitly selected workspace Skill scope"
+				row.Availability = "Bound connected Go owner and canonical Skill service; missing scope or runtime returns a denial"
+				row.TypedInput = "skill.inventory.list {scope: {global?: boolean, workspace_id?: string}}"
+				row.TypedOutput = "SkillListResult {effective: boolean, skills: SkillMetadata[]} with managed and read-only provenance"
+				row.Preconditions = "Operator authorization, current target/run/generation and Go workspace lookup"
+				row.Progress = "Read-only Go inventory response or coded error; no GitHub install, update or probe"
+				row.TestEvidence = []string{
+					"desktop/src/operator/prompt-manager/manager.test.tsx#shows Go provenance, prevents provider remove, and confirms scoped managed updates",
+					"internal/runtime/desktoptransport/operations_test.go#TestDesktopSkillOperatorInventoryAndMutationConfirmation",
+				}
+				row.SourceEvidence = "desktop/src/operator/prompt-manager/skills.tsx; internal/runtime/desktoptransport/operations.go"
+				row.Reason = "Dedicated Skill inventory UI and Go operation transport prove authenticated scoped read-only Skill listing."
+			}
+		case PromptCreate, PromptUpdate, PromptDelete:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go target/run/generation; global or selected workspace Prompt owner"
+				row.Availability = "Bound Go owner with operator authorization; Go rejects absent workspace and unauthorized global changes"
+				row.Preconditions = "Current session binding, scope validation, Go operator authorization, and explicit confirmation for destructive deletion"
+				row.Progress = "One Go mutation receipt or coded error; false success, inherited deletion and stale runtime writes are rejected"
+				row.SourceEvidence = "desktop/src/operator/prompt-manager/model.ts; desktop/src/operator/prompt-manager/manager.tsx; internal/application/prompts.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"desktop/src/operator/prompt-manager/manager.test.tsx#blocks mutation when runtime generation or run binding is unavailable",
+					"desktop/src/operator/prompt-manager/manager.test.tsx#rejects failed Go Prompt writes and scoped deletes without success feedback",
+					"internal/runtime/desktoptransport/operations_test.go#TestDesktopPromptMutationCanonicalDispatchAndScope",
+					"internal/runtime/desktoptransport/operations_test.go#TestDesktopPromptMutationMalformedDenialAndNativeOwner",
+				}
+				switch spec.ID {
+				case PromptCreate:
+					row.TypedInput = "prompt.create {scope: global|workspace, workspace_id: string, definition: PromptDefinition}"
+					row.TypedOutput = "ScopedPrompt written by the canonical Go Prompt owner"
+					row.TestEvidence = append(row.TestEvidence,
+						"desktop/src/operator/prompt-manager/manager.test.tsx#creates a global Prompt with the active run, target and generation",
+						"desktop/src/operator/prompt-manager/manager.test.tsx#keeps global Prompt inherited and explicitly creates workspace override")
+					row.Reason = "Scoped Prompt create has validated Go persistence and Desktop run-bound form, global authorization and inherited override proof."
+				case PromptUpdate:
+					row.TypedInput = "prompt.update {scope: global|workspace, workspace_id: string, definition: PromptDefinition}"
+					row.TypedOutput = "Updated ScopedPrompt from canonical Go owner; denied write never reports success"
+					row.TestEvidence = append(row.TestEvidence,
+						"desktop/src/operator/prompt-manager/manager.test.tsx#updates an existing workspace Prompt without creating a duplicate")
+					row.Reason = "Scoped Prompt update has Go owner authorization, workspace identity and Desktop mutation/error proofs."
+				case PromptDelete:
+					row.TypedInput = "prompt.delete {scope: global|workspace, workspace_id: string, name: string}; confirmed=true"
+					row.TypedOutput = "Go-acknowledged delete receipt {deleted: boolean}"
+					row.TestEvidence = append(row.TestEvidence,
+						"desktop/src/operator/prompt-manager/manager.test.tsx#denies inherited deletion and requires confirmation before scoped delete")
+					row.Reason = "Go-authorized Prompt deletion requires explicit user confirmation and scoped owner checks."
+				}
+			}
 		}
 		report.Operations = append(report.Operations, row)
 	}

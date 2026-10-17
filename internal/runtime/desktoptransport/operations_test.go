@@ -74,6 +74,152 @@ func TestDesktopPromptListAndRenderedGetWirePayload(t *testing.T) {
 	}
 }
 
+func TestDesktopPromptMutationCanonicalDispatchAndScope(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
+	item, err := manager.Register(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorized := false
+	dispatcher := application.NewDispatcher()
+	service := &application.PromptService{Workspaces: manager, AllowGlobalMutation: func(ctx context.Context) bool {
+		if application.OperationInterfaceFromContext(ctx) != application.OperationInterfaceDesktop {
+			t.Error("global authorization did not receive Desktop interface")
+		}
+		return authorized
+	}}
+	if err := application.BindSystemOperations(dispatcher, application.SystemOperationServices{Prompts: service}); err != nil {
+		t.Fatal(err)
+	}
+	invoke := func(op capability.ID, input any, confirmed bool) (any, error) {
+		return dispatchDesktopOperation(t.Context(), dispatcher, string(op), mustJSON(t, InvokePayload{Input: mustJSON(t, input), Confirmed: confirmed}))
+	}
+	definition := instructioncontext.PromptDefinition{Version: 1, Name: "desktop-review", Messages: []instructioncontext.PromptMessage{{Role: "user", Content: instructioncontext.PromptTextContent{Type: "text", Text: "Original"}}}}
+	global := application.PromptWriteRequest{Scope: instructioncontext.PromptScopeGlobal, Definition: definition}
+	local := application.PromptWriteRequest{Scope: instructioncontext.PromptScopeWorkspace, WorkspaceID: item.ID, Definition: definition}
+	for _, op := range []capability.ID{capability.PromptCreate, capability.PromptUpdate, capability.PromptDelete} {
+		spec, ok := capability.Lookup(op)
+		if !ok || spec.Audience != capability.AudienceOperator || spec.Authorization != capability.AuthorizationOperator || !dispatcher.Bound(op) {
+			t.Fatalf("%s lacks canonical operator binding", op)
+		}
+		contract, ok := spec.Surface(capability.SurfaceDesktop)
+		if !ok || contract.State == capability.SurfaceExempt {
+			t.Fatalf("%s unavailable to native Desktop", op)
+		}
+	}
+	if _, err := invoke(capability.PromptCreate, global, false); err == nil {
+		t.Fatal("unauthorized global create succeeded")
+	}
+	if _, err := invoke(capability.PromptCreate, local, false); err != nil {
+		t.Fatalf("workspace create: %v", err)
+	}
+	if _, err := invoke(capability.PromptUpdate, global, false); err == nil {
+		t.Fatal("unauthorized global update succeeded")
+	}
+	local.Definition.Messages[0].Content.Text = "Updated"
+	if _, err := invoke(capability.PromptUpdate, local, false); err != nil {
+		t.Fatalf("workspace update: %v", err)
+	}
+	got, err := service.Definition(item.ID, definition.Name)
+	if err != nil || got.Scope != instructioncontext.PromptScopeWorkspace || got.Definition.Messages[0].Content.Text != "Updated" {
+		t.Fatalf("workspace persistence: %#v %v", got, err)
+	}
+	remove := application.PromptDeleteRequest{Scope: instructioncontext.PromptScopeWorkspace, WorkspaceID: item.ID, Name: definition.Name}
+	if _, err := invoke(capability.PromptDelete, remove, false); application.ErrorCodeOf(err) != application.ErrorInvalidArgument {
+		t.Fatalf("unconfirmed delete: %v", err)
+	}
+	if _, err := service.Definition(item.ID, definition.Name); err != nil {
+		t.Fatalf("unconfirmed delete changed state: %v", err)
+	}
+	if _, err := invoke(capability.PromptDelete, remove, true); err != nil {
+		t.Fatalf("confirmed delete: %v", err)
+	}
+	if _, err := service.Definition(item.ID, definition.Name); err == nil {
+		t.Fatal("workspace delete retained prompt")
+	}
+	globalRemove := application.PromptDeleteRequest{Scope: instructioncontext.PromptScopeGlobal, Name: definition.Name}
+	if _, err := invoke(capability.PromptDelete, globalRemove, true); err == nil {
+		t.Fatal("unauthorized global delete succeeded")
+	}
+	authorized = true
+	if _, err := invoke(capability.PromptCreate, global, false); err != nil {
+		t.Fatalf("global create: %v", err)
+	}
+	global.Definition.Messages[0].Content.Text = "Global updated"
+	if _, err := invoke(capability.PromptUpdate, global, false); err != nil {
+		t.Fatalf("global update: %v", err)
+	}
+	got, err = service.Definition("", definition.Name)
+	if err != nil || got.Scope != instructioncontext.PromptScopeGlobal || got.Definition.Messages[0].Content.Text != "Global updated" {
+		t.Fatalf("global persistence: %#v %v", got, err)
+	}
+	if _, err := invoke(capability.PromptDelete, globalRemove, true); err != nil {
+		t.Fatalf("global delete: %v", err)
+	}
+	if _, err := service.Definition("", definition.Name); err == nil {
+		t.Fatal("global delete retained prompt")
+	}
+}
+
+func TestDesktopPromptMutationMalformedDenialAndNativeOwner(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
+	item, err := manager.Register(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := application.NewDispatcher()
+	if err := application.BindSystemOperations(dispatcher, application.SystemOperationServices{Prompts: &application.PromptService{Workspaces: manager, AllowGlobalMutation: func(context.Context) bool { return true }}}); err != nil {
+		t.Fatal(err)
+	}
+	definition := instructioncontext.PromptDefinition{Version: 1, Name: "denied", Messages: []instructioncontext.PromptMessage{{Role: "user", Content: instructioncontext.PromptTextContent{Type: "text", Text: "Safe"}}}}
+	for _, tc := range []struct {
+		name      string
+		operation capability.ID
+		wire      []byte
+	}{
+		{"malformed envelope", capability.PromptCreate, []byte(`{"input":{}} trailing`)},
+		{"spoofed interface", capability.PromptUpdate, []byte(`{"input":{},"interface":"mcp"}`)},
+		{"malformed body", capability.PromptCreate, mustJSON(t, InvokePayload{Input: json.RawMessage(`{"scope":42}`)})},
+		{"unknown body field", capability.PromptUpdate, mustJSON(t, InvokePayload{Input: json.RawMessage(`{"scope":"workspace","unexpected":true}`)})},
+		{"unconfirmed destructive", capability.PromptDelete, mustJSON(t, InvokePayload{Input: mustJSON(t, application.PromptDeleteRequest{Scope: "workspace", WorkspaceID: item.ID, Name: definition.Name})})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := dispatchDesktopOperation(t.Context(), dispatcher, string(tc.operation), tc.wire); application.ErrorCodeOf(err) != application.ErrorInvalidArgument {
+				t.Fatalf("expected invalid argument, got %v", err)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name      string
+		operation capability.ID
+		input     any
+	}{
+		{"missing workspace", capability.PromptCreate, application.PromptWriteRequest{Scope: "workspace", Definition: definition}},
+		{"unknown workspace", capability.PromptUpdate, application.PromptWriteRequest{Scope: "workspace", WorkspaceID: "ws_missing", Definition: definition}},
+		{"invalid scope", capability.PromptCreate, application.PromptWriteRequest{Scope: "invalid", Definition: definition}},
+		{"global workspace spoof", capability.PromptCreate, application.PromptWriteRequest{Scope: "global", WorkspaceID: item.ID, Definition: definition}},
+		{"global delete spoof", capability.PromptDelete, application.PromptDeleteRequest{Scope: "global", WorkspaceID: item.ID, Name: definition.Name}},
+		{"missing delete workspace", capability.PromptDelete, application.PromptDeleteRequest{Scope: "workspace", Name: definition.Name}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := dispatchDesktopOperation(t.Context(), dispatcher, string(tc.operation), mustJSON(t, InvokePayload{Input: mustJSON(t, tc.input), Confirmed: true})); err == nil {
+				t.Fatal("invalid target accepted")
+			}
+		})
+	}
+	unbound := &fakeOperationDispatcher{bound: map[capability.ID]bool{}}
+	for _, op := range []capability.ID{capability.PromptCreate, capability.PromptUpdate, capability.PromptDelete} {
+		if _, err := dispatchDesktopOperation(t.Context(), unbound, string(op), mustJSON(t, InvokePayload{Input: mustJSON(t, application.PromptWriteRequest{Scope: "workspace", WorkspaceID: item.ID, Definition: definition}), Confirmed: true})); application.ErrorCodeOf(err) != application.ErrorUnsupported {
+			t.Fatalf("unbound %s: %v", op, err)
+		}
+	}
+	if unbound.callCount() != 0 {
+		t.Fatal("unbound operation reached Go owner")
+	}
+}
+
 func TestDesktopSkillOperatorInventoryAndMutationConfirmation(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))

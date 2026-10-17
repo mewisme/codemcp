@@ -122,7 +122,7 @@ func TestDesktopParityProofDisallowsFalseActivationEvenWhenCanonicalGapsHidden(t
 	}
 }
 
-func TestDesktopCoverageCertifiesOnlyReviewedPromptQueries(t *testing.T) {
+func TestDesktopCoverageCertifiesOnlyReviewedAuthoredOperations(t *testing.T) {
 	report, err := DesktopCoverageSnapshot()
 	if err != nil {
 		t.Fatal(err)
@@ -130,28 +130,32 @@ func TestDesktopCoverageCertifiesOnlyReviewedPromptQueries(t *testing.T) {
 	expected := map[ID]DesktopCoverageState{
 		PromptList:   DesktopCoverageLive,
 		PromptGet:    DesktopCoverageLive,
-		PromptCreate: DesktopCoverageGap,
-		PromptUpdate: DesktopCoverageGap,
-		PromptDelete: DesktopCoverageGap,
+		PromptCreate: DesktopCoverageLive,
+		PromptUpdate: DesktopCoverageLive,
+		PromptDelete: DesktopCoverageLive,
+		SkillInventoryList: DesktopCoverageLive,
 	}
 	for _, row := range report.Operations {
 		want, ok := expected[row.Operation]
 		if !ok {
+			if row.State == DesktopCoverageLive {
+				t.Errorf("unexpected Desktop parity certification without reviewed proof: %s", row.Operation)
+			}
 			continue
 		}
 		if row.State != want || row.Route != "/prompts" {
-			t.Errorf("%s reviewed query state=%s route=%s, want %s /prompts", row.Operation, row.State, row.Route, want)
+			t.Errorf("%s reviewed operation state=%s route=%s, want %s /prompts", row.Operation, row.State, row.Route, want)
 		}
 		if row.State == DesktopCoverageLive {
 			if row.ResourceScope == "" || row.TypedInput == "" || row.TypedOutput == "" ||
 				row.Preconditions == "" || len(row.TestEvidence) < 2 {
-				t.Fatalf("certified read lacks typed contract or test proof: %+v", row)
+				t.Fatalf("certified operation lacks typed contract or test proof: %+v", row)
 			}
 		}
 		delete(expected, row.Operation)
 	}
 	if len(expected) != 0 {
-		t.Fatalf("missing Prompt capabilities: %v", expected)
+		t.Fatalf("missing authored operations: %v", expected)
 	}
 	if err := CheckDesktopCoverageEvidence(capabilityRepositoryRoot(t), report); err != nil {
 		t.Fatal(err)
