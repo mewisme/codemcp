@@ -12,6 +12,7 @@ vi.mock("../client", async (importOriginal) => {
   return {
     ...actual,
     viewOperatorRequest: vi.fn(),
+    resolveOperatorRequest: vi.fn(),
     listOperatorRequests: vi.fn(),
     listOperatorGrants: vi.fn(),
   }
@@ -182,6 +183,80 @@ describe("DesktopApprovalsPage", () => {
     expect(onResolve).not.toHaveBeenCalled()
     fireEvent.click(screen.getByText("Confirm"))
     expect(onResolve).toHaveBeenCalledWith(request, "approve")
+  })
+
+  it("offers a temporary similar-command grant only as an explicit opt-in", async () => {
+    const user = userEvent.setup()
+    const onResolve = vi.fn().mockResolvedValue(undefined)
+    render(
+      <DesktopApprovalsPage
+        requests={[
+          { ...request, target_tool: "run_command", command: "git status" },
+        ]}
+        switchGeneration={1}
+        targetId="runtime_one"
+        onResolve={onResolve}
+      />
+    )
+    await user.click(screen.getByRole("button", { name: "Approve" }))
+    const grant = screen.getByRole("checkbox", {
+      name: /Request a temporary Go runtime-session grant/,
+    })
+    expect(grant).not.toBeChecked()
+    await user.click(grant)
+    expect(grant).toBeChecked()
+    await user.click(screen.getByRole("button", { name: "Cancel" }))
+    await user.click(screen.getByRole("button", { name: "Approve" }))
+    expect(
+      screen.getByRole("checkbox", {
+        name: /Request a temporary Go runtime-session grant/,
+      })
+    ).not.toBeChecked()
+  })
+
+  it("never offers approve/deny for a request whose deadline has already passed", () => {
+    render(
+      <DesktopApprovalsPage
+        requests={[{ ...request, expires_at: "2020-01-01T00:00:00Z" }]}
+        switchGeneration={1}
+        targetId="runtime_one"
+        connected
+      />
+    )
+    expect(screen.getByText(/Deadline passed/)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Deny" })).toBeNull()
+  })
+
+  it("revalidates the Go request before a native approval and blocks a changed deadline", async () => {
+    vi.mocked(operatorClient.viewOperatorRequest)
+      .mockReset()
+      .mockResolvedValueOnce({
+        ...request,
+        status: "expired",
+      })
+    vi.mocked(operatorClient.resolveOperatorRequest).mockReset()
+    const user = userEvent.setup()
+    render(
+      <DesktopApprovalsPage
+        requests={[request]}
+        switchGeneration={7}
+        targetId="runtime_one"
+        generation={7}
+        runId="run_one"
+        connected
+      />
+    )
+    await user.click(screen.getByRole("button", { name: "Approve" }))
+    await user.click(screen.getByRole("button", { name: "Confirm" }))
+    await waitFor(() =>
+      expect(operatorClient.viewOperatorRequest).toHaveBeenCalledWith(
+        "runtime_one",
+        request.id,
+        { generation: 7, runId: "run_one" }
+      )
+    )
+    expect(operatorClient.resolveOperatorRequest).not.toHaveBeenCalled()
   })
 
   it("rejects confirmation after target generation changes", () => {

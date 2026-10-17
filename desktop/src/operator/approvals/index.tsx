@@ -52,6 +52,8 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
     setConfirmation,
     reason,
     setReason,
+    allowSimilar,
+    setAllowSimilar,
     pending,
     valid,
     selectedRequest,
@@ -107,7 +109,14 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
           />
         </div>
         {detail ? (
-          <ApprovalInspector detail={detail} onClose={closeDetail} />
+          <ApprovalInspector
+            key={`${props.targetId}:${props.generation}:${props.runId}:${detail.id}`}
+            detail={detail}
+            onClose={closeDetail}
+            targetId={props.targetId}
+            binding={{ generation: props.generation, runId: props.runId }}
+            active={active}
+          />
         ) : null}
       </div>
       <ApprovalConfirmation
@@ -117,6 +126,8 @@ export function DesktopApprovalsPage(props: DesktopApprovalsPageProps) {
         pending={pending}
         reason={reason}
         setReason={setReason}
+        allowSimilar={allowSimilar}
+        setAllowSimilar={setAllowSimilar}
         onCancel={() => setConfirmation(null)}
         onConfirm={() => void execute()}
       />

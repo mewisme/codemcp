@@ -7,11 +7,16 @@ vi.mock("@/native", () => ({
 
 import {
   cancelOperatorAgent,
+  getApprovalExplainStatus,
   listOperatorAgents,
   listOperatorRequests,
   resolveOperatorRequest,
   revokeOperatorGrant,
   sendOperatorAgent,
+  spawnOperatorAgent,
+  triggerApprovalExplanation,
+  viewApprovalExplanation,
+  waitOperatorAgent,
 } from "./client"
 
 describe("Desktop canonical operator target binding", () => {
@@ -43,6 +48,104 @@ describe("Desktop canonical operator target binding", () => {
       sendOperatorAgent("target_a", "agent_a", " ", binding)
     ).rejects.toThrow("Agent message is required")
     expect(invoke).toHaveBeenCalledTimes(2)
+  })
+
+  it("binds managed-agent spawn and bounded revision wait without inventing retries", async () => {
+    invoke.mockResolvedValue({
+      id: "agent_new",
+      workspace_id: "ws_one",
+      state: "starting",
+    })
+    await spawnOperatorAgent(
+      "target_a",
+      {
+        workspaceId: "ws_one",
+        prompt: " Review files ",
+        backend: "codex",
+      },
+      binding
+    )
+    expect(invoke).toHaveBeenLastCalledWith(
+      "managed-agent.spawn",
+      {
+        workspace_id: "ws_one",
+        prompt: "Review files",
+        backend: "codex",
+      },
+      false,
+      "target_a",
+      7,
+      "run_current"
+    )
+    await waitOperatorAgent("target_a", "agent_new", 4, binding)
+    expect(invoke).toHaveBeenLastCalledWith(
+      "managed-agent.wait",
+      {
+        agent_id: "agent_new",
+        after_revision: 4,
+        timeout_ms: 1000,
+      },
+      false,
+      "target_a",
+      7,
+      "run_current"
+    )
+    expect(() =>
+      spawnOperatorAgent("target_a", { workspaceId: "", prompt: "hi" }, binding)
+    ).toThrow("registered workspace")
+    expect(() =>
+      spawnOperatorAgent(
+        "target_a",
+        { workspaceId: "ws_one", prompt: "x".repeat(65537) },
+        binding
+      )
+    ).toThrow("65536 bytes")
+    expect(() =>
+      waitOperatorAgent("target_a", "agent_new", -1, binding)
+    ).toThrow("valid agent ID")
+    expect(invoke).toHaveBeenCalledTimes(2)
+  })
+
+  it("preserves reviewer-bound explanation status, view, trigger and explicit grant approval", async () => {
+    invoke.mockResolvedValue({})
+    await getApprovalExplainStatus("target_a", binding)
+    await viewApprovalExplanation("target_a", "approval_one", binding)
+    await triggerApprovalExplanation("target_a", "approval_one", true, binding)
+    await resolveOperatorRequest(
+      "target_a",
+      "approval_one",
+      "approve",
+      "",
+      binding,
+      true
+    )
+    expect(invoke.mock.calls).toEqual([
+      ["request.explain.status", {}, false, "target_a", 7, "run_current"],
+      [
+        "request.explanation.view",
+        { id: "approval_one" },
+        false,
+        "target_a",
+        7,
+        "run_current",
+      ],
+      [
+        "request.explain",
+        { id: "approval_one", retry: true },
+        true,
+        "target_a",
+        7,
+        "run_current",
+      ],
+      [
+        "request.approve",
+        { ID: "approval_one", Reason: "", AllowSimilar: true },
+        true,
+        "target_a",
+        7,
+        "run_current",
+      ],
+    ])
   })
 
   it("keeps reviewer confirmation on the canonical operation", async () => {

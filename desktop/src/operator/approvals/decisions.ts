@@ -4,8 +4,17 @@ import { toast } from "sonner"
 
 import type { ApprovalRequest } from "@/lib/api-types"
 
-import { resolveOperatorRequest, revokeOperatorGrant } from "../client"
+import {
+  resolveOperatorRequest,
+  revokeOperatorGrant,
+  viewOperatorRequest,
+} from "../client"
 import type { Confirmation, Decision } from "./confirmation"
+import {
+  approvalCanRequestSimilarGrant,
+  approvalGrantLive,
+  approvalPendingLive,
+} from "./eligibility"
 import type { DesktopApprovalsPageProps } from "./index"
 
 function errorText(cause: unknown) {
@@ -31,11 +40,13 @@ export function useApprovalDecisions({
 }) {
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const [reason, setReason] = useState("")
+  const [allowSimilar, setAllowSimilar] = useState(false)
   const binding = JSON.stringify([
     props.targetId,
     props.generation,
     props.runId,
     props.switchGeneration,
+    props.workspaceId,
   ])
   const [pendingBinding, setPendingBinding] = useState<string | null>(null)
   const pending = pendingBinding === binding
@@ -44,7 +55,13 @@ export function useApprovalDecisions({
     confirmation?.generation === props.switchGeneration &&
     confirmation?.targetId === props.targetId &&
     confirmation?.runtimeGeneration === props.generation &&
-    confirmation?.runId === props.runId
+    confirmation?.runId === props.runId &&
+    confirmation?.workspaceId === props.workspaceId &&
+    ((confirmation?.action === "revoke"
+      ? Boolean(props.onRevoke)
+      : Boolean(props.onResolve)) ||
+      (Boolean(active && props.runId) &&
+        Number.isSafeInteger(props.generation)))
   const selectedRequest = [...scoped, ...grants].find(
     (item) => item.id === confirmation?.id
   )
@@ -57,12 +74,20 @@ export function useApprovalDecisions({
     )
     if (
       !request ||
-      (selected.action !== "revoke" && request.status !== "pending")
+      (selected.action !== "revoke" && !approvalPendingLive(request))
     ) {
       setConfirmation(null)
       return
     }
-    if (selected.action === "revoke" && !request.runtime_session_grant) {
+    if (selected.action === "revoke" && !approvalGrantLive(request)) {
+      setConfirmation(null)
+      return
+    }
+    if (
+      allowSimilar &&
+      (selected.action !== "approve" ||
+        !approvalCanRequestSimilarGrant(request))
+    ) {
       setConfirmation(null)
       return
     }
@@ -71,6 +96,29 @@ export function useApprovalDecisions({
     setError("")
     const current = epoch.current
     try {
+      if (
+        props.targetId &&
+        active &&
+        !(selected.action === "revoke" ? props.onRevoke : props.onResolve)
+      ) {
+        const fresh = await viewOperatorRequest(props.targetId, request.id, {
+          generation: props.generation,
+          runId: props.runId,
+        })
+        if (epoch.current !== current) return
+        if (
+          fresh.id !== request.id ||
+          fresh.workspace_id !== request.workspace_id ||
+          fresh.target_tool !== request.target_tool ||
+          (selected.action === "revoke"
+            ? !approvalGrantLive(fresh)
+            : !approvalPendingLive(fresh))
+        ) {
+          throw new Error(
+            "Approval state changed. Refresh the Go request before deciding."
+          )
+        }
+      }
       if (selected.action === "revoke") {
         if (props.onRevoke) await props.onRevoke(request)
         else if (props.targetId && active)
@@ -89,13 +137,15 @@ export function useApprovalDecisions({
             request.id,
             selected.action,
             reason,
-            { generation: props.generation, runId: props.runId }
+            { generation: props.generation, runId: props.runId },
+            allowSimilar
           )
         else throw new Error("Runtime is not connected")
       }
       if (epoch.current !== current) return
       setConfirmation(null)
       setReason("")
+      setAllowSimilar(false)
       setRevision((value) => value + 1)
       toast.success(
         selected.action === "revoke"
@@ -114,6 +164,7 @@ export function useApprovalDecisions({
 
   function ask(request: ApprovalRequest, action: Decision) {
     setReason("")
+    setAllowSimilar(false)
     setConfirmation({
       id: request.id,
       action,
@@ -121,6 +172,7 @@ export function useApprovalDecisions({
       targetId: props.targetId,
       runtimeGeneration: props.generation,
       runId: props.runId,
+      workspaceId: props.workspaceId,
     })
   }
 
@@ -129,6 +181,8 @@ export function useApprovalDecisions({
     setConfirmation,
     reason,
     setReason,
+    allowSimilar,
+    setAllowSimilar,
     pending,
     valid,
     selectedRequest,

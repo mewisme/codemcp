@@ -1,14 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 
 import type { DesktopAgentSnapshot } from "@/native/operator"
+import {
+  RuntimeStatusContext,
+  useRuntimeStatusSnapshot,
+} from "@/runtime/status-store-context"
 
 import { listOperatorAgents, type OperatorAgent } from "../client"
 
 function errorText(value: unknown) {
   return value instanceof Error ? value.message : String(value)
 }
-
-const POLL_INTERVAL_MS = 5000
 
 export function useAgentList({
   provided,
@@ -25,9 +34,28 @@ export function useAgentList({
   runId?: string
   connected: boolean
 }) {
+  const statusStore = useContext(RuntimeStatusContext)
+  const canonical = useRuntimeStatusSnapshot()
+  const agentSignal = useMemo(() => {
+    if (!statusStore) return ""
+    if (canonical.phase !== "ready") return canonical.phase
+    return Object.values(canonical.targets)
+      .filter((item) => item.kind === "agent")
+      .map(
+        (item) => `${item.id}:${item.revision}:${item.generation}:${item.phase}`
+      )
+      .sort()
+      .join("|")
+  }, [statusStore, canonical])
   const [agents, setAgents] = useState<readonly OperatorAgent[]>([])
   const [loadedBinding, setLoadedBinding] = useState("")
-  const binding = `${targetId ?? ""}:${generation ?? ""}:${runId ?? ""}:${connected}`
+  const binding = JSON.stringify([
+    targetId,
+    generation,
+    runId,
+    workspaceId,
+    connected,
+  ])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [refreshCount, setRefreshCount] = useState(0)
@@ -47,7 +75,11 @@ export function useAgentList({
         setLoadedBinding(binding)
         setError("")
       } catch (cause) {
-        if (epoch.current === current) setError(errorText(cause))
+        if (epoch.current === current) {
+          setAgents([])
+          setLoadedBinding(binding)
+          setError(errorText(cause))
+        }
       } finally {
         if (epoch.current === current) setLoading(false)
       }
@@ -58,12 +90,33 @@ export function useAgentList({
   useEffect(() => {
     const current = ++epoch.current
     if (active && !provided) {
-      void refresh(current)
+      let busy = false
+      let repeat = false
+      let disposed = false
+      const poll = async () => {
+        if (disposed) return
+        if (busy) {
+          if (statusStore) repeat = true
+          return
+        }
+        busy = true
+        try {
+          await refresh(current)
+        } finally {
+          busy = false
+          if (repeat && !disposed) {
+            repeat = false
+            queueMicrotask(() => void poll())
+          }
+        }
+      }
+      void poll()
       const timer = window.setInterval(
-        () => void refresh(current),
-        POLL_INTERVAL_MS
+        () => void poll(),
+        statusStore ? 30000 : 5000
       )
       return () => {
+        disposed = true
         epoch.current += 1
         window.clearInterval(timer)
       }
@@ -71,7 +124,7 @@ export function useAgentList({
     return () => {
       epoch.current += 1
     }
-  }, [active, provided, refresh, refreshCount])
+  }, [active, provided, refresh, refreshCount, statusStore, agentSignal])
 
   return {
     agents: loadedBinding === binding ? agents : [],

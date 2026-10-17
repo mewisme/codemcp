@@ -1,5 +1,11 @@
-import { ArrowLeft, Send, X } from "lucide-react"
-import type { Dispatch, SetStateAction } from "react"
+import { ArrowLeft, RefreshCw, Send, X } from "lucide-react"
+import {
+  type Dispatch,
+  type SetStateAction,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 
 import { AgentResultInspect } from "@/components/display/agent-result-inspect"
 import { DetailSummary } from "@/components/display/detail-row"
@@ -22,7 +28,11 @@ import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { formatUserTime } from "@/lib/user-time"
 
-import type { OperatorAgent } from "../client"
+import {
+  assertMatchingAgentDetail,
+  type OperatorAgent,
+  waitOperatorAgent,
+} from "../client"
 
 export function AgentInspector({
   selected,
@@ -37,6 +47,11 @@ export function AgentInspector({
   onClose,
   onRetry,
   onSend,
+  targetId,
+  generation,
+  runId,
+  onWaitResult,
+  relatedAgents = [],
 }: {
   selected: OperatorAgent
   details: Record<string, unknown> | null
@@ -50,7 +65,58 @@ export function AgentInspector({
   onClose: () => void
   onRetry: () => void
   onSend: () => void
+  targetId?: string
+  generation?: number
+  runId?: string
+  onWaitResult: (result: Record<string, unknown>) => void
+  relatedAgents?: readonly OperatorAgent[]
 }) {
+  const [waiting, setWaiting] = useState(false)
+  const [waitError, setWaitError] = useState("")
+  const epoch = useRef(0)
+  useEffect(() => {
+    const generationRef = epoch
+    ++generationRef.current
+    queueMicrotask(() => {
+      setWaiting(false)
+      setWaitError("")
+    })
+    return () => {
+      ++generationRef.current
+    }
+  }, [targetId, generation, runId, selected.id])
+  const waitForRevision = async () => {
+    const revision = Number(details?.revision ?? selected.revision)
+    if (
+      !targetId ||
+      !active ||
+      !runId ||
+      !Number.isSafeInteger(generation) ||
+      !details ||
+      waiting ||
+      !Number.isSafeInteger(revision) ||
+      revision < 0
+    )
+      return
+    const current = epoch.current
+    setWaiting(true)
+    setWaitError("")
+    try {
+      const result = assertMatchingAgentDetail(
+        (await waitOperatorAgent(targetId, selected.id, revision, {
+          generation,
+          runId,
+        })) as unknown as Record<string, unknown>,
+        selected
+      )
+      if (epoch.current === current) onWaitResult(result)
+    } catch (cause) {
+      if (epoch.current === current)
+        setWaitError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (epoch.current === current) setWaiting(false)
+    }
+  }
   return (
     <Card
       key={selected.id}
@@ -173,6 +239,45 @@ export function AgentInspector({
                   value: String(details?.revision ?? selected.revision ?? "-"),
                 },
                 {
+                  label: "Attempt generation",
+                  value: String(
+                    details?.attempt_generation ??
+                      selected.attempt_generation ??
+                      "-"
+                  ),
+                },
+                {
+                  label: "Recovery state",
+                  value: String(
+                    details?.recovery_state ?? selected.recovery_state ?? "-"
+                  ),
+                },
+                {
+                  label: "Recovery reason",
+                  value: String(
+                    details?.recovery_reason ?? selected.recovery_reason ?? "-"
+                  ),
+                },
+                {
+                  label: "In-flight tools",
+                  value: String(
+                    details?.inflight_tool_calls ??
+                      selected.inflight_tool_calls ??
+                      "0"
+                  ),
+                },
+                {
+                  label: "Attempt started",
+                  value: formatUserTime(
+                    String(
+                      details?.attempt_started_at ??
+                        selected.attempt_started_at ??
+                        ""
+                    ),
+                    { variant: "full", fallback: "-" }
+                  ),
+                },
+                {
                   label: "Created",
                   value: formatUserTime(
                     String(details?.created_at ?? selected.created_at ?? ""),
@@ -188,6 +293,59 @@ export function AgentInspector({
                 },
               ]}
             />
+            <div className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+              <h3 className="text-sm font-medium text-foreground">
+                Managed tree
+              </h3>
+              <p>
+                Parent:{" "}
+                {String(
+                  details?.parent_id ?? selected.parent_id ?? "Root agent"
+                )}
+              </p>
+              <p>
+                Children:{" "}
+                {
+                  relatedAgents.filter((item) => item.parent_id === selected.id)
+                    .length
+                }
+              </p>
+              {relatedAgents
+                .filter((item) => item.parent_id === selected.id)
+                .slice(0, 20)
+                .map((item) => (
+                  <p key={item.id} className="break-all">
+                    {item.id} · {item.state} · attempt{" "}
+                    {item.attempt_generation ?? "–"}
+                  </p>
+                ))}
+            </div>
+            <div className="flex flex-col items-start gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={
+                  !active ||
+                  !runId ||
+                  !Number.isSafeInteger(generation) ||
+                  !details ||
+                  waiting
+                }
+                onClick={() => void waitForRevision()}
+              >
+                <RefreshCw data-icon="inline-start" />
+                {waiting ? "Observing Go revision…" : "Wait for next revision"}
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                Bounded Go wait observes one revision change. Retry and
+                scheduling remain Go-owned.
+              </p>
+              {waitError && (
+                <p role="alert" className="text-xs text-destructive">
+                  {waitError}
+                </p>
+              )}
+            </div>
             {details?.error || selected.error ? (
               <div className="flex min-w-0 flex-col gap-2">
                 <h3 className="text-sm font-medium text-destructive">Error</h3>

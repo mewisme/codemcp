@@ -10,6 +10,7 @@ import { AgentInspector } from "./agent-inspector"
 import { AgentList } from "./agent-list"
 import { useAgentDetails } from "./details-state"
 import { useAgentFilters, useAgentList } from "./list-state"
+import { AgentSpawn } from "./spawn"
 
 export interface DesktopAgentsPageProps {
   agents?: readonly DesktopAgentSnapshot[]
@@ -128,6 +129,16 @@ export function DesktopAgentsPage({
 
   return (
     <>
+      <div className="mb-3 flex min-w-0 items-center justify-end">
+        <AgentSpawn
+          active={active}
+          targetId={targetId}
+          generation={generation}
+          runId={runId}
+          workspaceId={workspaceId}
+          onCreated={() => setRefreshCount((value) => value + 1)}
+        />
+      </div>
       <div
         className={
           selected
@@ -147,7 +158,7 @@ export function DesktopAgentsPage({
         />
         {selected ? (
           <AgentInspector
-            key={selected.id}
+            key={`${targetId}:${generation}:${runId}:${selected.id}`}
             selected={selected}
             details={details}
             detailsBusy={detailsBusy}
@@ -160,6 +171,14 @@ export function DesktopAgentsPage({
             onClose={closeDetails}
             onRetry={() => void retryDetails()}
             onSend={() => void send()}
+            targetId={targetId}
+            generation={generation}
+            runId={runId}
+            onWaitResult={(result) => {
+              setDetails(result)
+              setRefreshCount((value) => value + 1)
+            }}
+            relatedAgents={sourceAgents}
           />
         ) : null}
       </div>

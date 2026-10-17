@@ -18,6 +18,7 @@ vi.mock("../client", async (importOriginal) => {
   return {
     ...actual,
     getOperatorAgent: vi.fn(),
+    waitOperatorAgent: vi.fn(),
     cancelOperatorAgent: vi.fn(),
     listOperatorAgents: vi.fn(),
   }
@@ -36,6 +37,7 @@ const agent = {
 describe("DesktopAgentsPage", () => {
   beforeEach(() => {
     vi.mocked(operatorClient.getOperatorAgent).mockReset()
+    vi.mocked(operatorClient.waitOperatorAgent).mockReset()
     vi.mocked(operatorClient.cancelOperatorAgent).mockReset()
     vi.mocked(operatorClient.listOperatorAgents).mockReset()
   })
@@ -118,6 +120,50 @@ describe("DesktopAgentsPage", () => {
     expect(
       screen.getByRole("region", { name: "Desktop agents" })
     ).not.toHaveClass("hidden")
+  })
+
+  it("observes a newer Go attempt revision without spawning another agent or losing focus", async () => {
+    const user = userEvent.setup()
+    vi.mocked(operatorClient.getOperatorAgent).mockResolvedValue({
+      ...agent,
+      revision: 2,
+      attempt_generation: 1,
+      recovery_state: "backoff",
+    })
+    vi.mocked(operatorClient.waitOperatorAgent).mockResolvedValue({
+      ...agent,
+      revision: 3,
+      attempt_generation: 2,
+      recovery_state: "spawning",
+    })
+    render(
+      <DesktopAgentsPage
+        agents={[agent]}
+        targetId="target_one"
+        generation={7}
+        runId="run_one"
+        connected
+      />
+    )
+    await user.click(
+      screen.getByRole("button", { name: "Inspect agent agent_one" })
+    )
+    expect(await screen.findByText("backoff")).toBeInTheDocument()
+    await user.click(
+      screen.getByRole("button", { name: "Wait for next revision" })
+    )
+    await waitFor(() =>
+      expect(operatorClient.waitOperatorAgent).toHaveBeenCalledWith(
+        "target_one",
+        "agent_one",
+        2,
+        { generation: 7, runId: "run_one" }
+      )
+    )
+    expect(await screen.findByText("spawning")).toBeInTheDocument()
+    expect(
+      screen.getByRole("complementary", { name: "Agent inspect" })
+    ).toHaveTextContent("agent_one")
   })
 
   it.each([

@@ -1,5 +1,5 @@
 import { RefreshCw, Search, ShieldCheck } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 
 import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
 import { Badge } from "@/components/ui/badge"
@@ -33,6 +33,7 @@ import {
   DesktopPageActionTooltip,
   DesktopPageHeaderActions,
 } from "../../shell/page-header-actions"
+import { approvalPendingLive } from "./eligibility"
 
 export function ApprovalQueue({
   detail,
@@ -60,6 +61,12 @@ export function ApprovalQueue({
   const [visibleLimit, setVisibleLimit] = useState(100)
   const [query, setQuery] = useState("")
   const [statusFilter, setStatusFilter] = useState("all")
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!requests.some((request) => request.status === "pending")) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [requests])
   const filtered = requests
     .filter((item) => statusFilter === "all" || item.status === statusFilter)
     .filter((item) =>
@@ -193,7 +200,13 @@ export function ApprovalQueue({
               >
                 Review
               </Button>
-              {request.status === "pending" && canModify ? (
+              {request.status === "pending" &&
+                !approvalPendingLive(request, now) && (
+                  <span className="text-xs text-destructive">
+                    Deadline passed · Awaiting Go status
+                  </span>
+                )}
+              {approvalPendingLive(request, now) && canModify ? (
                 <>
                   <Button
                     size="sm"

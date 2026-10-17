@@ -11,8 +11,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Textarea } from "@/components/ui/textarea"
 import type { ApprovalRequest } from "@/lib/api-types"
+
+import { approvalCanRequestSimilarGrant } from "./eligibility"
 
 export type Decision = "approve" | "deny" | "revoke"
 export type Confirmation = {
@@ -22,6 +25,7 @@ export type Confirmation = {
   targetId?: string
   runtimeGeneration?: number
   runId?: string
+  workspaceId?: string
 }
 
 export function ApprovalConfirmation({
@@ -31,6 +35,8 @@ export function ApprovalConfirmation({
   pending,
   reason,
   setReason,
+  allowSimilar,
+  setAllowSimilar,
   onCancel,
   onConfirm,
 }: {
@@ -40,6 +46,8 @@ export function ApprovalConfirmation({
   pending: boolean
   reason: string
   setReason: (value: string) => void
+  allowSimilar: boolean
+  setAllowSimilar: (value: boolean) => void
   onCancel: () => void
   onConfirm: () => void
 }) {
@@ -61,13 +69,29 @@ export function ApprovalConfirmation({
           </AlertDialogDescription>
         </AlertDialogHeader>
         {confirmation?.action !== "revoke" ? (
-          <Textarea
-            aria-label="Decision reason"
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-            placeholder="Optional decision reason"
-            rows={2}
-          />
+          <>
+            <Textarea
+              aria-label="Decision reason"
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              placeholder="Optional decision reason"
+              rows={2}
+            />
+            {confirmation?.action === "approve" &&
+              selectedRequest &&
+              approvalCanRequestSimilarGrant(selectedRequest) && (
+                <label className="flex items-start gap-2 text-xs text-muted-foreground">
+                  <Checkbox
+                    checked={allowSimilar}
+                    onCheckedChange={(value) => setAllowSimilar(value === true)}
+                    disabled={pending}
+                  />
+                  Request a temporary Go runtime-session grant for similar
+                  commands (Go checks eligibility, scope and expiry). Off by
+                  default.
+                </label>
+              )}
+          </>
         ) : null}
         {!valid ? (
           <Alert variant="destructive">

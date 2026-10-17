@@ -1,4 +1,8 @@
-import type { ApprovalRequest } from "@/lib/api-types"
+import type {
+  ApprovalExplainStatus,
+  ApprovalExplanationResult,
+  ApprovalRequest,
+} from "@/lib/api-types"
 import type { DesktopAgentSnapshot } from "@/native"
 import { invokeDesktopRuntimeOperation } from "@/native"
 
@@ -9,6 +13,115 @@ export type OperatorAgent = DesktopAgentSnapshot & {
   model?: string
   created_at?: string
   error?: string
+  recovery_state?: string
+  recovery_reason?: string
+  attempt_started_at?: string
+  last_activity_at?: string
+  provider_active?: boolean
+  inflight_tool_calls?: number
+}
+
+export type AgentSpawnInput = {
+  workspaceId: string
+  prompt: string
+  backend?: string
+  model?: string
+}
+
+export function spawnOperatorAgent(
+  targetId: string,
+  input: AgentSpawnInput,
+  binding?: OperatorBinding
+) {
+  if (
+    !input.workspaceId.trim() ||
+    !input.prompt.trim() ||
+    new TextEncoder().encode(input.prompt).length > 65536
+  )
+    throw new Error(
+      "A registered workspace and prompt of at most 65536 bytes are required"
+    )
+  return invokeDesktopRuntimeOperation<OperatorAgent>(
+    "managed-agent.spawn",
+    {
+      workspace_id: input.workspaceId.trim(),
+      prompt: input.prompt.trim(),
+      ...(input.backend?.trim() ? { backend: input.backend.trim() } : {}),
+      ...(input.model?.trim() ? { model: input.model.trim() } : {}),
+    },
+    false,
+    targetId,
+    binding?.generation,
+    binding?.runId
+  )
+}
+
+export function waitOperatorAgent(
+  targetId: string,
+  agentId: string,
+  afterRevision: number,
+  binding?: OperatorBinding
+) {
+  if (!agentId || !Number.isSafeInteger(afterRevision) || afterRevision < 0)
+    throw new Error("A valid agent ID and revision are required")
+  return invokeDesktopRuntimeOperation<OperatorAgent>(
+    "managed-agent.wait",
+    { agent_id: agentId, after_revision: afterRevision, timeout_ms: 1000 },
+    false,
+    targetId,
+    binding?.generation,
+    binding?.runId
+  )
+}
+
+export type {
+  ApprovalExplainStatus,
+  ApprovalExplanationResult,
+} from "@/lib/api-types"
+
+export function getApprovalExplainStatus(
+  targetId: string,
+  binding?: OperatorBinding
+) {
+  return invokeDesktopRuntimeOperation<ApprovalExplainStatus>(
+    "request.explain.status",
+    {},
+    false,
+    targetId,
+    binding?.generation,
+    binding?.runId
+  )
+}
+
+export function viewApprovalExplanation(
+  targetId: string,
+  id: string,
+  binding?: OperatorBinding
+) {
+  return invokeDesktopRuntimeOperation<ApprovalExplanationResult>(
+    "request.explanation.view",
+    { id },
+    false,
+    targetId,
+    binding?.generation,
+    binding?.runId
+  )
+}
+
+export function triggerApprovalExplanation(
+  targetId: string,
+  id: string,
+  retry: boolean,
+  binding?: OperatorBinding
+) {
+  return invokeDesktopRuntimeOperation<ApprovalExplanationResult>(
+    "request.explain",
+    { id, retry },
+    true,
+    targetId,
+    binding?.generation,
+    binding?.runId
+  )
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -69,6 +182,12 @@ export async function listOperatorAgents(
       updated_at,
       created_at,
       error,
+      recovery_state,
+      recovery_reason,
+      attempt_started_at,
+      last_activity_at,
+      provider_active,
+      inflight_tool_calls,
     }): OperatorAgent => ({
       id,
       backend,
@@ -84,6 +203,12 @@ export async function listOperatorAgents(
       updated_at,
       created_at,
       error,
+      recovery_state,
+      recovery_reason,
+      attempt_started_at,
+      last_activity_at,
+      provider_active,
+      inflight_tool_calls,
     })
   )
 }
@@ -198,7 +323,9 @@ export async function listOperatorRequests(
       reason,
       runtime_session_grant,
       grant_expires_at,
-    }) => ({
+      retry_until,
+      consumed_at,
+    }): ApprovalRequest => ({
       id,
       title,
       status,
@@ -216,6 +343,8 @@ export async function listOperatorRequests(
       reason,
       runtime_session_grant,
       grant_expires_at,
+      retry_until,
+      consumed_at,
     })
   )
 }
@@ -240,11 +369,16 @@ export function resolveOperatorRequest(
   id: string,
   decision: "approve" | "deny",
   reason = "",
-  binding?: OperatorBinding
+  binding?: OperatorBinding,
+  allowSimilar = false
 ) {
   return invokeDesktopRuntimeOperation<unknown>(
     decision === "approve" ? "request.approve" : "request.deny",
-    { ID: id, Reason: reason, AllowSimilar: false },
+    {
+      ID: id,
+      Reason: reason,
+      AllowSimilar: decision === "approve" && allowSimilar,
+    },
     true,
     targetId,
     binding?.generation,

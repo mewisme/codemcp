@@ -11,10 +11,19 @@ import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import type { ApprovalRequest } from "@/lib/api-types"
 import { formatUserTime } from "@/lib/user-time"
 
+import type { OperatorBinding } from "../client"
+import { ApprovalExplanation } from "./explanation"
+
 export function ApprovalInspectContent({
   request: detail,
+  targetId,
+  binding,
+  active = false,
 }: {
   request: ApprovalRequest
+  targetId?: string
+  binding?: OperatorBinding
+  active?: boolean
 }) {
   return (
     <Tabs defaultValue="overview">
@@ -22,6 +31,7 @@ export function ApprovalInspectContent({
         <TabsTrigger value="overview">Overview</TabsTrigger>
         <TabsTrigger value="request">Request</TabsTrigger>
         <TabsTrigger value="metadata">Metadata</TabsTrigger>
+        {targetId && <TabsTrigger value="explanation">Explanation</TabsTrigger>}
         <TabsTrigger value="raw">Raw</TabsTrigger>
       </DetailTabsList>
       <TabsContent className="mt-4" value="overview">
@@ -97,12 +107,38 @@ export function ApprovalInspectContent({
                 fallback: "-",
               }),
             },
+            {
+              label: "Exact retry until",
+              value: formatUserTime(detail.retry_until, {
+                variant: "full",
+                fallback: "-",
+              }),
+            },
+            {
+              label: "Session grant until",
+              value: detail.runtime_session_grant
+                ? formatUserTime(detail.grant_expires_at, {
+                    variant: "full",
+                    fallback: "Runtime scoped",
+                  })
+                : "No session grant",
+            },
           ]}
         />
       </TabsContent>
       <TabsContent className="mt-4" value="raw">
         <JsonViewer value={detail} />
       </TabsContent>
+      {targetId && (
+        <TabsContent className="mt-4" value="explanation">
+          <ApprovalExplanation
+            id={detail.id}
+            targetId={targetId}
+            binding={binding ?? {}}
+            active={active}
+          />
+        </TabsContent>
+      )}
     </Tabs>
   )
 }
@@ -110,9 +146,15 @@ export function ApprovalInspectContent({
 export function ApprovalInspector({
   detail,
   onClose,
+  targetId,
+  binding,
+  active = false,
 }: {
   detail: ApprovalRequest
   onClose: () => void
+  targetId?: string
+  binding?: OperatorBinding
+  active?: boolean
 }) {
   return (
     <aside
@@ -137,7 +179,12 @@ export function ApprovalInspector({
           <X className="size-4" />
         </Button>
       </div>
-      <ApprovalInspectContent request={detail} />
+      <ApprovalInspectContent
+        request={detail}
+        targetId={targetId}
+        binding={binding}
+        active={active}
+      />
     </aside>
   )
 }
