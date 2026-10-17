@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 var desktopVitestCase = regexp.MustCompile("(?m)^\\s*(?:it|test)\\s*\\(\\s*[\"'`]([^\"'`\\r\\n]+)[\"'`]")
@@ -123,8 +125,7 @@ func desktopTestCaseDeclared(path, name string, source []byte) bool {
 		}
 		for _, declaration := range file.Decls {
 			fn, ok := declaration.(*ast.FuncDecl)
-			if ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") &&
-				fn.Name.Name == name {
+			if ok && isRunnableGoTest(fn, name) {
 				return true
 			}
 		}
@@ -136,6 +137,37 @@ func desktopTestCaseDeclared(path, name string, source []byte) bool {
 		}
 	}
 	return false
+}
+
+func isRunnableGoTest(fn *ast.FuncDecl, name string) bool {
+	if fn.Recv != nil || fn.Body == nil || fn.Name.Name != name ||
+		!strings.HasPrefix(name, "Test") || name == "TestMain" ||
+		fn.Type.Results != nil || fn.Type.TypeParams != nil ||
+		fn.Type.Params == nil || len(fn.Type.Params.List) != 1 {
+		return false
+	}
+	suffix := strings.TrimPrefix(name, "Test")
+	if suffix == "" {
+		return false
+	}
+	first, _ := utf8.DecodeRuneInString(suffix)
+	if unicode.IsLower(first) {
+		return false
+	}
+	parameter := fn.Type.Params.List[0]
+	if len(parameter.Names) != 1 {
+		return false
+	}
+	pointer, ok := parameter.Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	selector, ok := pointer.X.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "T" {
+		return false
+	}
+	packageName, ok := selector.X.(*ast.Ident)
+	return ok && packageName.Name == "testing"
 }
 
 func checkDesktopEvidenceFile(root, name string) error {
@@ -160,6 +192,18 @@ func checkDesktopEvidencePath(root, name string) error {
 	path := filepath.Join(root, filepath.FromSlash(name))
 	if _, err := os.Stat(path); err != nil {
 		return fmt.Errorf("evidence file %s: %w", name, err)
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	resolvedPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("evidence file %s: %w", name, err)
+	}
+	relative, err := filepath.Rel(resolvedRoot, resolvedPath)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("evidence file escapes repository: %s", name)
 	}
 	return nil
 }

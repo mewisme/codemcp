@@ -38,6 +38,59 @@ const target = {
 const idle: DesktopDevRestartStatus = { phase: "idle" }
 
 describe("System Center status aggregation", () => {
+  it("does not turn a full owner catalog into fabricated healthy services", () => {
+    const catalog = Object.fromEntries(
+      Array.from({ length: 32 }, (_, index) => {
+        const id = `service:owner-${index}`
+        return [
+          id,
+          {
+            id,
+            kind: "service",
+            owner: `Go.Owner${index}`,
+            phase: "unknown",
+            health: "unknown",
+            ready: false,
+            configured: true,
+            enabled: true,
+            stale: false,
+            revision: 4,
+            generation: 1,
+            observed_at: "",
+          },
+        ]
+      })
+    ) as RuntimeStatusSnapshot["targets"]
+    const items = systemStatusItems({
+      phase: "connected",
+      target,
+      tunnel,
+      restart: idle,
+      canonical: {
+        source: "go-status-sync",
+        phase: "ready",
+        targetId: target.target_id,
+        switchGeneration: 5,
+        runId: "run_current",
+        revision: 4,
+        cursor: "cursor",
+        sequence: 4,
+        error: "",
+        targets: catalog,
+      },
+      expectedRunId: "run_current",
+      expectedGeneration: 5,
+    })
+    expect(items.filter((item) => item.source === "go")).toHaveLength(32)
+    expect(items.filter((item) => item.label === "Ready")).toHaveLength(0)
+    expect(items.some((item) => item.id.startsWith("readiness:"))).toBe(false)
+    expect(systemStatusSummary(items)).toMatchObject({
+      label: "Unknown",
+      tone: "neutral",
+      issues: 0,
+    })
+  })
+
   it("never includes developer build details in normal mode, including native activity and summary", () => {
     const restart: DesktopDevRestartStatus = {
       phase: "failed",

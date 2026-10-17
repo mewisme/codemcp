@@ -247,4 +247,19 @@ describe("Desktop Command Center", () => {
     expect(onNavigate).toHaveBeenCalledWith("/runtime")
     expect(onNavigate).not.toHaveBeenCalledWith("/runtime/developer")
   })
+
+  it("exposes the scoped Prompt Manager as an accessible page command", () => {
+    const { onNavigate } = mountCommandCenter()
+    const dialog = screen.getByRole("dialog")
+    fireEvent.change(within(dialog).getByRole("combobox"), {
+      target: { value: "/prompts" },
+    })
+    const command = within(dialog).getByRole("option", {
+      name: /PromptsGo-managed global and workspace Prompt definitions/,
+    })
+    expect(command).toHaveAttribute("aria-selected")
+    fireEvent.click(command)
+    expect(onNavigate).toHaveBeenCalledWith("/prompts")
+    expect(onNavigate).not.toHaveBeenCalledWith("/runtime/developer")
+  })
 })

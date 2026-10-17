@@ -283,4 +283,61 @@ mod tests {
             Some((parked_surface_bounds(), false))
         );
     }
+
+    #[test]
+    fn stale_bounds_and_route_callbacks_cannot_restore_occluded_surface() {
+        let mut state = PresentationState::default();
+        state.surfaces.insert(
+            "primary".into(),
+            SurfacePresentation {
+                primary: true,
+                ..Default::default()
+            },
+        );
+        let initial = SurfaceBounds {
+            x: 25.0,
+            y: 40.0,
+            width: 800.0,
+            height: 600.0,
+        };
+        let updated = SurfaceBounds {
+            x: 38.0,
+            y: 51.0,
+            width: 900.0,
+            height: 650.0,
+        };
+        state.set_route_active(true);
+        assert_eq!(
+            state
+                .surfaces
+                .get_mut("primary")
+                .unwrap()
+                .update_bounds(initial),
+            None
+        );
+        state.set_requested("primary", true);
+        assert_eq!(state.placement("primary"), Some((initial, true)));
+        state.set_route_active(false);
+        assert_eq!(
+            state
+                .surfaces
+                .get_mut("primary")
+                .unwrap()
+                .update_bounds(updated),
+            None
+        );
+        assert_eq!(
+            state.placement("primary"),
+            Some((parked_surface_bounds(), false))
+        );
+        assert!(state.surfaces["primary"].requested);
+        state.set_requested("primary", false);
+        state.set_route_active(true);
+        assert_eq!(
+            state.placement("primary"),
+            Some((parked_surface_bounds(), false))
+        );
+        state.set_requested("primary", true);
+        assert_eq!(state.placement("primary"), Some((updated, true)));
+    }
 }

@@ -1,6 +1,8 @@
 package capability
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -79,10 +81,26 @@ func TestDesktopParityProofMatchesExecutableTestDeclarations(t *testing.T) {
 	source := []byte(`package capability
 // func TestFake(t *testing.T) {}
 func TestReal(t *testing.T) {}
+func TestNoParameter() {}
+func TestWrongParameter(value string) {}
+func TestWrongReturn(t *testing.T) error { return nil }
+func Testbad(t *testing.T) {}
+func TestMain(m *testing.M) {}
+func TestGeneric[T any](t *testing.T) {}
 `)
-	if !desktopTestCaseDeclared("coverage_test.go", "TestReal", source) ||
-		desktopTestCaseDeclared("coverage_test.go", "TestFake", source) {
-		t.Fatal("Go test proof must resolve a real exported test function")
+	for name, accepted := range map[string]bool{
+		"TestReal":           true,
+		"TestFake":           false,
+		"TestNoParameter":    false,
+		"TestWrongParameter": false,
+		"TestWrongReturn":    false,
+		"Testbad":            false,
+		"TestMain":           false,
+		"TestGeneric":        false,
+	} {
+		if got := desktopTestCaseDeclared("coverage_test.go", name, source); got != accepted {
+			t.Fatalf("Go test proof %s accepted=%t, want %t", name, got, accepted)
+		}
 	}
 	vitest := []byte(`describe("Human suite", () => {
   // it("Forged from comment", () => {})
@@ -101,6 +119,31 @@ func TestReal(t *testing.T) {}
 		if got := desktopTestCaseDeclared("view.test.tsx", label, vitest); got != accepted {
 			t.Fatalf("executable test proof %q accepted=%t, want %t", label, got, accepted)
 		}
+	}
+}
+
+func TestDesktopParityProofRejectsExternalSymlinkEvidence(t *testing.T) {
+	root := t.TempDir()
+	external := filepath.Join(t.TempDir(), "outside.test.ts")
+	if err := os.WriteFile(external, []byte(`it("pretend coverage", () => {})`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "desktop"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := "desktop/forged.test.ts"
+	if err := os.Symlink(external, filepath.Join(root, filepath.FromSlash(name))); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := checkDesktopTestEvidence(root, []string{name + "#pretend coverage"}); err == nil || !strings.Contains(err.Error(), "escapes repository") {
+		t.Fatalf("accepted external proof evidence: %v", err)
+	}
+	internal := filepath.Join(root, "desktop", "real.test.ts")
+	if err := os.WriteFile(internal, []byte(`it("verified coverage", () => {})`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDesktopTestEvidence(root, []string{"desktop/real.test.ts#verified coverage"}); err != nil {
+		t.Fatalf("rejected valid in-repository evidence: %v", err)
 	}
 }
 

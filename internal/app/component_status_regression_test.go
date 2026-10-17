@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -141,5 +142,86 @@ func TestComponentStatusAvailabilityAndStartupReasonCodes(t *testing.T) {
 	got, err := componentStatus(ComponentDescriptor{ID: "service:tunnel", Kind: statussync.KindService, Owner: "tunnel.Client", State: ComponentSupported, Enabled: &enabled}, ownerObservation{known: true, running: true, ready: true}, now)
 	if err != nil || got.Ready || got.ReasonCode != "disabled" {
 		t.Fatalf("disabled configuration overrode owner health incorrectly: %+v %v", got, err)
+	}
+}
+
+func TestOwnerObservationMatrixDoesNotInventReadinessOrExposeActions(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name     string
+		state    ComponentAvailability
+		observed ownerObservation
+		phase    statussync.Phase
+		health   statussync.Health
+		reason   string
+	}{
+		{"missing observation", ComponentSupported, ownerObservation{}, statussync.PhaseUnknown, statussync.HealthUnknown, "unknown"},
+		{"running without ready", ComponentSupported, ownerObservation{known: true, running: true}, statussync.PhaseRunning, statussync.HealthUnknown, "not_ready"},
+		{"degraded owner", ComponentSupported, ownerObservation{known: true, running: true, ready: true, degraded: true}, statussync.PhaseRunning, statussync.HealthDegraded, "not_ready"},
+		{"background dependency absent", ComponentSupported, notificationBridgeObservation(true, false, false, true, true), statussync.PhaseRunning, statussync.HealthUnknown, "dependency_unavailable"},
+		{"background worker did not start", ComponentSupported, notificationBridgeObservation(false, true, false, true, true), statussync.PhaseFailed, statussync.HealthUnhealthy, "worker_start_failed"},
+		{"background still draining", ComponentSupported, notificationBridgeObservation(true, true, true, true, true), statussync.PhaseStopped, statussync.HealthUnknown, "not_ready"},
+		{"background owner unconfirmed", ComponentSupported, notificationBridgeObservation(true, true, false, false, true), statussync.PhaseRunning, statussync.HealthUnknown, "not_ready"},
+		{"background runtime stopped", ComponentSupported, notificationBridgeObservation(true, true, false, true, false), statussync.PhaseRunning, statussync.HealthUnknown, "not_ready"},
+		{"unsupported despite healthy probe", ComponentUnsupported, ownerObservation{known: true, running: true, ready: true}, statussync.PhaseUnsupported, statussync.HealthUnsupported, "unsupported"},
+		{"disabled despite healthy probe", ComponentDisabled, ownerObservation{known: true, running: true, ready: true}, statussync.PhaseStopped, statussync.HealthDisabled, "disabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, err := componentStatus(ComponentDescriptor{
+				ID: "service:background-notifications", Kind: statussync.KindService,
+				Owner: "notification.BackgroundJobBridge", State: tc.state,
+				Actions: []ComponentAction{{Name: statussync.ActionRestart, Supported: true}},
+			}, tc.observed, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status.Ready || status.Phase != tc.phase || status.Health != tc.health || status.ReasonCode != tc.reason {
+				t.Fatalf("unverified owner readiness: %+v", status)
+			}
+			if len(status.Actions) != 1 || status.Actions[0].Allowed {
+				t.Fatalf("status read granted mutation authority: %+v", status.Actions)
+			}
+		})
+	}
+}
+
+func TestCompletionAndNativeStatusStayUnobservedInHealthyGoRuntime(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	a := &App{Config: config.NewRuntimeStore(config.Default())}
+	a.transitionLifecycle(lifecycleReady, context.Background())
+	candidates, err := a.componentStatusCandidates("run_completion_truth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := make(map[statussync.TargetID]statussync.Target, len(candidates))
+	for _, candidate := range candidates {
+		byID[candidate.Target.ID] = candidate.Target
+	}
+	for _, id := range []statussync.TargetID{
+		"service:completion-manager", "service:completion-notifications",
+		"service:background-notifications", "desktop:native-webviews",
+	} {
+		status, exists := byID[id]
+		if !exists || status.Ready || status.Health == statussync.HealthHealthy || status.Phase == statussync.PhaseReady {
+			t.Fatalf("Go lifecycle asserted owner readiness for %s: %+v", id, status)
+		}
+		if status.ObservedAt.IsZero() {
+			t.Fatalf("missing observation timestamp for %s", id)
+		}
+		for _, action := range status.Actions {
+			if action.Allowed {
+				t.Fatalf("unobserved owner %s advertised allowed action: %+v", id, action)
+			}
+		}
+	}
+	encoded, err := json.Marshal(candidates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"CM_CONFIG_DIR", "run_completion_truth/private", "api_key", "password"} {
+		if strings.Contains(string(encoded), forbidden) {
+			t.Fatalf("private owner data leaked: %s", forbidden)
+		}
 	}
 }

@@ -359,6 +359,32 @@ mod terminal_result_error_tests {
     }
 
     #[test]
+    fn operation_reply_rejects_cross_target_and_missing_session_fields() {
+        let target = "target_0123456789abcdef";
+        let run = "run_0123456789abcdef";
+        let check = |expected_target, expected_generation, expected_run, active_target| {
+            validate_operation_reply_binding(
+                true,
+                ConnectionPhase::Connected,
+                expected_target,
+                expected_generation,
+                expected_run,
+                active_target,
+                9,
+                Some(run),
+            )
+        };
+        assert!(check(Some(target), Some(9), Some(run), target).is_ok());
+        assert!(check(Some(target), Some(9), Some(run), "target_replaced").is_err());
+        assert!(check(Some("target_replaced"), Some(9), Some(run), target).is_err());
+        assert!(check(None, Some(9), Some(run), target).is_err());
+        assert!(check(Some(target), None, Some(run), target).is_err());
+        assert!(check(Some(target), Some(9), None, target).is_err());
+        assert!(check(Some(""), Some(9), Some(run), target).is_err());
+        assert!(check(Some(target), Some(9), Some(""), target).is_err());
+    }
+
+    #[test]
     fn restart_ack_validates_identity_but_never_claims_terminal_readiness() {
         let input = serde_json::json!({"name": "tunnel"});
         let ack = serde_json::json!({"ok": true, "name": "tunnel", "pid": 42});
@@ -383,6 +409,26 @@ mod terminal_result_error_tests {
         );
         assert!(validate_restart_ack("doctor.read", &Value::Null, &Value::Null).is_ok());
         assert!(ack.get("ready").is_none());
+    }
+
+    #[test]
+    fn restart_ack_rejects_ambiguous_identity_and_unproven_terminal_fields() {
+        let input = serde_json::json!({"Name": "tunnel"});
+        for response in [
+            serde_json::json!({"ok": true, "name": "tunnel", "pid": -1}),
+            serde_json::json!({"ok": true, "name": "tunnel", "pid": "42"}),
+            serde_json::json!({"ok": 1, "name": "tunnel", "pid": 42}),
+            serde_json::json!({"ok": true, "name": "tunnel ", "pid": 42}),
+            serde_json::json!({"ok": true, "name": "tunnel", "pid": 42.5}),
+        ] {
+            assert!(validate_restart_ack("runtime.service.restart", &response, &input).is_err());
+        }
+        assert!(validate_restart_ack(
+            "runtime.service.restart",
+            &serde_json::json!({"ok":true,"name":"tunnel","pid":42,"ready":false,"terminal":false}),
+            &input,
+        )
+        .is_ok());
     }
 
     #[test]
