@@ -23,7 +23,10 @@ export function desktopRecovery(
 ): DesktopRecovery | null {
   if (error && phase !== "connected")
     return { message: error, action: "refresh", severity: "destructive" }
-  if (target?.recovery === "prerequisite_required" || target?.binary_installed === false) {
+  if (
+    target?.recovery === "prerequisite_required" ||
+    target?.binary_installed === false
+  ) {
     return {
       message:
         "No verified CodeMCP runtime executable is available for this target. Native startup and installation require a trusted executable; setup cannot bootstrap an unverified binary.",
@@ -66,7 +69,11 @@ export function desktopRecovery(
       severity: "default",
     }
   }
-  if (phase === "connected" && !target?.degraded) return null
+  const nativeDegraded = Boolean(
+    target?.ownership_conflict ||
+    target?.diagnostics?.some((diagnostic) => Boolean(diagnostic.code))
+  )
+  if (phase === "connected" && !nativeDegraded) return null
   if (phase === "connecting" && attachment && attachment.stage !== "idle") {
     const stages: Record<string, string> = {
       inspecting: "Inspecting selected runtime",
@@ -83,9 +90,9 @@ export function desktopRecovery(
       }
     }
   }
-  if (target?.degraded || phase === "degraded") {
+  if (nativeDegraded || phase === "degraded") {
     return {
-      message: target?.degraded
+      message: nativeDegraded
         ? "The runtime is connected, but native host capabilities are degraded. Some OpenAI surfaces may be unavailable."
         : "Runtime connection is degraded. Some operations may fail.",
       action: "runtime",

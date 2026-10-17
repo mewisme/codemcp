@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/runtime/statussync"
 )
@@ -17,7 +18,7 @@ func (a *App) applyTelegramCompactStatus(ctx context.Context, overview *applicat
 	if a == nil || overview == nil {
 		return
 	}
-	ids := []statussync.TargetID{"runtime", "service:tunnel", "service:telegram", "service:telegram-topics", "service:telegram-logs-mini-app", "service:approval-notifications", "service:background-notifications"}
+	ids := []statussync.TargetID{"runtime", "service:tunnel", "service:telegram", "service:telegram-topics", "service:telegram-logs-mini-app", "service:approval-notifications", "service:completion-notifications"}
 	targets, err := a.telegramGlobalStatusTargets(ctx, ids)
 	if err != nil {
 		return
@@ -38,7 +39,7 @@ func (a *App) applyTelegramCompactStatus(ctx context.Context, overview *applicat
 			overview.LogsMiniAppEffective = target.Ready
 		case "service:approval-notifications":
 			overview.ApprovalNotificationsReady = target.Ready
-		case "service:background-notifications":
+		case "service:completion-notifications":
 			overview.CompletionNotificationsReady = target.Ready
 		}
 	}
@@ -58,7 +59,7 @@ func (a *App) telegramGlobalStatusTargets(ctx context.Context, requested []statu
 		return nil, errors.New("runtime status hub unavailable")
 	}
 	runID := hub.RunID()
-	ids := []statussync.TargetID{"runtime", "service:tunnel", "service:telegram", "service:telegram-topics", "service:telegram-logs-mini-app", "service:approval-notifications", "service:background-notifications"}
+	ids := []statussync.TargetID{"runtime", "service:tunnel", "service:telegram", "service:telegram-topics", "service:telegram-logs-mini-app", "service:approval-notifications", "service:completion-notifications"}
 	scope, err := statussync.NewScope(statussync.Grant{
 		SubjectKind: statussync.SubjectRuntimeOperator,
 		PrincipalID: "telegram_status_presentation",

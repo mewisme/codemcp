@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Go runtime readiness now reports completion-notification availability from its own completion hook instead of incorrectly substituting the background-notification bridge status, preventing false Pending prerequisites in Desktop and Telegram status summaries. Desktop recovery warnings now distinguish pending Go service prerequisites from actual native host or runtime connection degradation.
+
 - Desktop OpenAI Prompt insertion now waits for the primary native ChatGPT WebView to become visible after its picker dialog closes, restores focus before inserting, and rejects stale runtime/session bindings. The composer bridge also recognizes nested editable fields, preserving drafts without submitting messages.
 
 - Desktop workspace administration now verifies current Go-owned workspace and container records before access changes, membership edits, unregister, purge or relocation. Stale registry reads, session switches and in-flight operations cannot reuse old access data or navigate a replaced workspace. Relocation exposes reviewed Go conflict-resolution policies instead of requiring CLI fallback; all operations retain native target/run binding and Go authorization.

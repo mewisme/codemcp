@@ -26,6 +26,29 @@ describe("Desktop recovery presentations", () => {
   it("keeps a healthy connected runtime free of recovery warnings", () => {
     expect(desktopRecovery("connected", "", target, connection)).toBeNull()
   })
+  it("does not mistake configured Go service prerequisites for native degradation", () => {
+    expect(
+      desktopRecovery(
+        "connected",
+        "",
+        {
+          ...target,
+          degraded: true,
+          readiness: [
+            {
+              id: "openai-tunnel",
+              label: "OpenAI Tunnel",
+              configured: true,
+              ready: false,
+            },
+          ],
+          diagnostics: [],
+          ownership_conflict: false,
+        },
+        connection
+      )
+    ).toBeNull()
+  })
   it("routes missing runtime setup to Settings and incompatible protocol to Runtime", () => {
     expect(
       desktopRecovery(
@@ -68,9 +91,34 @@ describe("Desktop recovery presentations", () => {
   })
   it("distinguishes native host degradation and runtime replacement from a healthy session", () => {
     expect(
-      desktopRecovery("degraded", "", { ...target, degraded: true }, connection)
-        ?.message
+      desktopRecovery(
+        "connected",
+        "",
+        {
+          ...target,
+          degraded: true,
+          diagnostics: [
+            { code: "native_endpoint_unavailable", retryable: true },
+          ],
+        },
+        connection
+      )?.message
     ).toContain("native host")
+    expect(
+      desktopRecovery(
+        "connected",
+        "",
+        {
+          ...target,
+          degraded: false,
+          ownership_conflict: true,
+        },
+        connection
+      )?.message
+    ).toContain("native host")
+    expect(
+      desktopRecovery("degraded", "", target, connection)?.message
+    ).toContain("Runtime connection is degraded")
     expect(
       desktopRecovery("reconnecting", "", target, {
         ...connection,
