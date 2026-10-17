@@ -336,6 +336,8 @@ function DesktopControlCenterShell({
                     compact
                     phase={runtime.phase}
                     target={runtime.activeTarget ?? null}
+                    statusRunId={session?.runId ?? ""}
+                    statusGeneration={session?.generation ?? -1}
                     tunnel={tunnel}
                     systemOpen={systemOpen && overlayReady}
                     onSystemOpenChange={setSystemOpen}
@@ -376,6 +378,8 @@ function DesktopControlCenterShell({
                 <DesktopHeader
                   phase={runtime.phase}
                   target={runtime.activeTarget ?? null}
+                  statusRunId={session?.runId ?? ""}
+                  statusGeneration={session?.generation ?? -1}
                   tunnel={tunnel}
                   systemOpen={systemOpen && overlayReady}
                   onSystemOpenChange={setSystemOpen}

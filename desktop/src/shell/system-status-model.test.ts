@@ -66,6 +66,98 @@ describe("System Center status aggregation", () => {
     ).toContain("Private")
   })
 
+  it("keeps 6 independent Go services visible, prioritizes failures and never promotes configured prerequisites to native failure", () => {
+    const states = [
+      ["ready", "ready", "healthy", true, false],
+      ["failed", "failed", "unhealthy", false, false],
+      ["degraded", "running", "degraded", false, false],
+      ["unsupported", "unsupported", "unsupported", false, false],
+      ["disabled", "stopped", "disabled", false, false],
+      ["stale", "ready", "healthy", true, true],
+    ] as const
+    const canonical: RuntimeStatusSnapshot = {
+      source: "go-status-sync",
+      phase: "ready",
+      targetId: target.target_id,
+      switchGeneration: 9,
+      runId: "run_live",
+      revision: 12,
+      cursor: "signed-live",
+      sequence: 12,
+      error: "",
+      targets: Object.fromEntries(
+        states.map(([name, phase, health, ready, stale]) => [
+          `service:${name}`,
+          {
+            id: `service:${name}`,
+            kind: "service",
+            owner: "Go.Owner",
+            phase,
+            health,
+            ready,
+            enabled: name !== "disabled",
+            configured: true,
+            stale,
+            revision: 12,
+            generation: 1,
+            observed_at: "2026-10-17T00:00:00Z",
+          },
+        ])
+      ),
+    }
+    const items = systemStatusItems({
+      phase: "connected",
+      target: {
+        ...target,
+        degraded: true,
+        readiness: [
+          {
+            id: "completion-notifications",
+            label: "Completion",
+            configured: true,
+            ready: false,
+          },
+        ],
+      },
+      tunnel,
+      restart: idle,
+      canonical,
+      expectedRunId: "run_live",
+      expectedGeneration: 9,
+    })
+    expect(items).toHaveLength(7)
+    expect(items.filter((item) => item.source === "go")).toHaveLength(6)
+    expect(items[0]).toMatchObject({
+      source: "native",
+      label: "Connected",
+      tone: "success",
+    })
+    expect(
+      items.some((item) => item.id === "readiness:completion-notifications")
+    ).toBe(false)
+    expect(new Set(items.map((item) => item.id)).size).toBe(items.length)
+    expect(items.find((item) => item.id === "go:service:failed")).toMatchObject(
+      { label: "Failed", priority: 3 }
+    )
+    expect(
+      items.find((item) => item.id === "go:service:degraded")
+    ).toMatchObject({ label: "Degraded", priority: 2 })
+    expect(
+      items.find((item) => item.id === "go:service:unsupported")
+    ).toMatchObject({ label: "Unsupported", priority: 0 })
+    expect(items.find((item) => item.id === "go:service:stale")).toMatchObject({
+      label: "Stale",
+      priority: 0,
+    })
+    expect(
+      items.find((item) => item.id === "go:service:disabled")
+    ).toMatchObject({ label: "Disabled", priority: 0 })
+    expect(systemStatusSummary(items)).toMatchObject({
+      issues: 2,
+      tone: "error",
+    })
+  })
+
   it("does not hide a failed Go service behind an active native operation", () => {
     const normal = systemStatusItems({
       phase: "connected",
@@ -202,6 +294,35 @@ describe("System Center status aggregation", () => {
     )
     expect(
       wrongTarget.find((item) => item.id === "go-status-unavailable")?.label
+    ).toBe("Unknown")
+    const previousRun = systemStatusItems({
+      phase: "connected",
+      target,
+      tunnel,
+      restart: idle,
+      canonical,
+      expectedRunId: "run_replacement",
+      expectedGeneration: 3,
+    })
+    expect(previousRun.some((item) => item.id === "tunnel")).toBe(false)
+    expect(
+      previousRun.find((item) => item.id === "go-status-unavailable")
+    ).toMatchObject({ source: "go", label: "Unknown" })
+    const previousGeneration = systemStatusItems({
+      phase: "connected",
+      target,
+      tunnel,
+      restart: idle,
+      canonical,
+      expectedRunId: canonical.runId,
+      expectedGeneration: 4,
+    })
+    expect(
+      previousGeneration.some((item) => item.id === "go:service:telegram")
+    ).toBe(false)
+    expect(
+      previousGeneration.find((item) => item.id === "go-status-unavailable")
+        ?.label
     ).toBe("Unknown")
     const staleOwner = systemStatusItems({
       phase: "connected",

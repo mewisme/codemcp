@@ -171,6 +171,8 @@ function SystemThemeToggle() {
 export function DesktopSystemCenter({
   phase,
   target,
+  statusRunId,
+  statusGeneration,
   tunnel,
   open,
   onOpenChange,
@@ -184,6 +186,8 @@ export function DesktopSystemCenter({
 }: {
   phase: DesktopShellPhase
   target: RuntimeTargetView | null
+  statusRunId?: string
+  statusGeneration?: number
   tunnel: TunnelReconnectModel
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -204,7 +208,11 @@ export function DesktopSystemCenter({
   const canonical = useRuntimeStatusSnapshot()
   const lastObserved = useRuntimeComponentObservation(canonical)
   const currentComponents =
-    canonical.phase === "ready" && canonical.targetId === target?.target_id
+    canonical.phase === "ready" &&
+    canonical.targetId === target?.target_id &&
+    (statusRunId === undefined || canonical.runId === statusRunId) &&
+    (statusGeneration === undefined ||
+      canonical.switchGeneration === statusGeneration)
   const [tab, setTab] = useState<Section>("overview")
   const [compactWindow, setCompactWindow] = useState(false)
   useEffect(() => {
@@ -224,10 +232,14 @@ export function DesktopSystemCenter({
   const backRef = useRef<HTMLButtonElement>(null)
   const componentRows = useMemo(
     () =>
-      lastObserved && lastObserved.targetId === target?.target_id
+      lastObserved &&
+      lastObserved.targetId === target?.target_id &&
+      (statusRunId === undefined || lastObserved.runId === statusRunId) &&
+      (statusGeneration === undefined ||
+        lastObserved.switchGeneration === statusGeneration)
         ? runtimeComponents(lastObserved)
         : [],
-    [lastObserved, target?.target_id]
+    [lastObserved, target?.target_id, statusRunId, statusGeneration]
   )
   const verifiedCount = currentComponents
     ? componentRows.filter((component) => componentState(component) === "ready")
@@ -267,9 +279,20 @@ export function DesktopSystemCenter({
         tunnel,
         restart,
         canonical,
+        expectedRunId: statusRunId,
+        expectedGeneration: statusGeneration,
         developerModeEnabled,
       }),
-    [phase, target, tunnel, restart, canonical, developerModeEnabled]
+    [
+      phase,
+      target,
+      tunnel,
+      restart,
+      canonical,
+      developerModeEnabled,
+      statusRunId,
+      statusGeneration,
+    ]
   )
   const summary = useMemo(() => systemStatusSummary(items), [items])
   const services = items.filter((item) => item.group === "services")

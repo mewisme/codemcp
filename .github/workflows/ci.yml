@@ -203,6 +203,14 @@ jobs:
           CM_CONFIG_DIR: ${{ runner.temp }}/cm-generated-verification
         run: make check-generated
 
+      - name: Enforce Desktop parity evidence and activation guards
+        if: needs.changes.outputs.full == 'true'
+        env:
+          CM_CONFIG_DIR: ${{ runner.temp }}/cm-desktop-parity
+        run: |
+          go run ./cmd/desktopcoverage -check
+          go test -count=1 -run '^TestDesktopCoverage|^TestDesktopParity' ./internal/capability
+
       - name: Go coverage gate
         if: needs.changes.outputs.full == 'true'
         env:

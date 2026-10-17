@@ -12,6 +12,7 @@ import (
 func main() {
 	write := flag.Bool("write", false, "write reviewed coverage snapshot")
 	check := flag.Bool("check", false, "fail when the committed snapshot differs from canonical source")
+	requireActive := flag.Bool("require-active", false, "require fully certified Desktop activation")
 	output := flag.String("output", "internal/capability/desktop_coverage.generated.json", "contract path")
 	flag.Parse()
 	if *write == *check {
@@ -21,6 +22,18 @@ func main() {
 	data, err := capability.DesktopCoverageJSON()
 	if err != nil {
 		fail(err)
+	}
+	report, err := capability.DesktopCoverageSnapshot()
+	if err != nil {
+		fail(err)
+	}
+	if err := capability.CheckDesktopCoverageEvidence(".", report); err != nil {
+		fail(err)
+	}
+	if *requireActive || report.DesktopActive {
+		if err := capability.CheckDesktopActivationReady(report); err != nil {
+			fail(err)
+		}
 	}
 	if *write {
 		if err := os.WriteFile(*output, data, 0644); err != nil {
@@ -35,6 +48,10 @@ func main() {
 	if !bytes.Equal(prior, data) {
 		fail(fmt.Errorf("Desktop coverage drift: review canonical changes and run go run ./cmd/desktopcoverage -write"))
 	}
+	counts := capability.DesktopCoverageReadinessOf(report)
+	fmt.Fprintf(os.Stderr, "Desktop parity: active=%t; live=%d exempt=%d unproven=%d; native gaps=%d; UI gaps=%d\n",
+		report.DesktopActive, counts.OperationsLive, counts.OperationsExempt,
+		counts.OperationsGap, counts.NativeGap, counts.UIEntryGap)
 }
 
 func fail(err error) {

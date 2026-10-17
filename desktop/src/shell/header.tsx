@@ -19,6 +19,8 @@ import type { TunnelReconnectModel } from "./use-tunnel-reconnect"
 interface SystemActionsProps {
   phase: DesktopShellPhase
   target: RuntimeTargetView | null
+  statusRunId?: string
+  statusGeneration?: number
   tunnel: TunnelReconnectModel
   systemOpen: boolean
   onSystemOpenChange: (open: boolean) => void
@@ -39,6 +41,8 @@ interface HeaderProps extends SystemActionsProps {
 export function DesktopHeader({
   phase,
   target,
+  statusRunId,
+  statusGeneration,
   tunnel,
   tunnelOpen,
   onTunnelOpenChange,
@@ -99,6 +103,8 @@ export function DesktopHeader({
         className="ml-auto"
         phase={phase}
         target={target}
+        statusRunId={statusRunId}
+        statusGeneration={statusGeneration}
         tunnel={tunnel}
         systemOpen={systemOpen}
         onSystemOpenChange={onSystemOpenChange}
@@ -116,6 +122,8 @@ export function DesktopHeader({
 export function DesktopHeaderActions({
   phase,
   target,
+  statusRunId,
+  statusGeneration,
   tunnel,
   systemOpen,
   onSystemOpenChange,
@@ -136,6 +144,8 @@ export function DesktopHeaderActions({
       <DesktopSystemCenter
         phase={phase}
         target={target}
+        statusRunId={statusRunId}
+        statusGeneration={statusGeneration}
         tunnel={tunnel}
         open={systemOpen}
         onOpenChange={onSystemOpenChange}

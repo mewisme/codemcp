@@ -29,6 +29,8 @@ export function systemStatusItems({
   tunnel,
   restart,
   canonical,
+  expectedRunId,
+  expectedGeneration,
   developerModeEnabled = false,
 }: {
   phase: DesktopShellPhase
@@ -36,6 +38,8 @@ export function systemStatusItems({
   tunnel: TunnelReconnectModel
   restart: DesktopDevRestartStatus
   canonical?: RuntimeStatusSnapshot
+  expectedRunId?: string
+  expectedGeneration?: number
   developerModeEnabled?: boolean
 }): SystemStatusItem[] {
   const disconnected = phase === "disconnected"
@@ -82,6 +86,9 @@ export function systemStatusItems({
   const canonicalReady =
     canonical?.phase === "ready" &&
     canonical.targetId === target?.target_id &&
+    (expectedRunId === undefined || canonical.runId === expectedRunId) &&
+    (expectedGeneration === undefined ||
+      canonical.switchGeneration === expectedGeneration) &&
     !remoteUncertain
   const status = canonical ? null : tunnel.status
   if (canonical && !canonicalReady) {

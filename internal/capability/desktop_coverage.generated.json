@@ -10475,8 +10475,21 @@
       "source": "desktop/src/operator/prompt-manager/page.tsx",
       "mode": "normal",
       "owner": "go-runtime",
+      "status": "live",
+      "requirement": "Go-bound global and workspace Prompt CRUD, argument-aware render preview, inherited override policy, native target/run/generation binding and skill boundaries.",
+      "test_evidence": [
+        "desktop/src/operator/prompt-manager/manager.test.tsx#Prompt Manager Go scope and Preview",
+        "desktop/src/operator/prompt-manager/manager.test.tsx#passes supplied required arguments to Go renderer",
+        "desktop/src/operator/prompt-manager/manager.test.tsx#guards invalid scope binding before any mutation"
+      ]
+    },
+    {
+      "name": "auto-prompt.session-automation",
+      "source": "desktop/src/openai/use-openai-prompts.ts",
+      "mode": "normal",
+      "owner": "chatgpt-web-shared-sessions",
       "status": "gap",
-      "requirement": "Go-bound scoped CRUD, skill management, and authoring classification require typed operator and UI validation."
+      "requirement": "Deferred future session-specific Auto Prompt scheduling and injection. Prompt CRUD/preview does not certify session automation or close this gap."
     },
     {
       "name": "desktop.settings",

@@ -53,12 +53,13 @@ type DesktopCoverageRow struct {
 }
 
 type DesktopCoverageEntryPoint struct {
-	Name        string               `json:"name"`
-	Source      string               `json:"source"`
-	Mode        DesktopCoverageMode  `json:"mode"`
-	Owner       string               `json:"owner"`
-	Status      DesktopCoverageState `json:"status"`
-	Requirement string               `json:"requirement"`
+	Name         string               `json:"name"`
+	Source       string               `json:"source"`
+	Mode         DesktopCoverageMode  `json:"mode"`
+	Owner        string               `json:"owner"`
+	Status       DesktopCoverageState `json:"status"`
+	Requirement  string               `json:"requirement"`
+	TestEvidence []string             `json:"test_evidence,omitempty"`
 }
 
 type DesktopCoverageReport struct {
@@ -94,25 +95,26 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 		InventoryVersion: InventoryVersion,
 		DesktopActive:    SurfaceActive(SurfaceDesktop),
 		Native: []DesktopCoverageEntryPoint{
-			{"native.runtime.discovery", "desktop/src-tauri/src/native/runtime/launcher/discovery.rs", DesktopModeNormal, "rust-native", DesktopCoverageGap, "Missing, stopped and invalid runtime targets need typed, tested status evidence."},
-			{"native.runtime.bootstrap", "desktop/src-tauri/src/native/runtime/launcher/bootstrap.rs", DesktopModeNormal, "rust-native/go-install", DesktopCoverageGap, "Only verified existing executable single-target bootstrap; no clean-machine supply claim."},
-			{"native.runtime.lifecycle", "desktop/src-tauri/src/native/runtime/launcher", DesktopModeNormal, "rust-native/go-runtime", DesktopCoverageGap, "Target-bound operation and verified terminal outcome are not yet certified."},
-			{"native.runtime.dev-restart", "desktop/src/shell/system-center.tsx", DesktopModeDeveloper, "rust-native", DesktopCoverageGap, "Developer-only source build and Dev Restart must be mode-gated at every entry point."},
-			{"native.webview.lifecycle", "desktop/src-tauri/src/native", DesktopModeNormal, "rust-native", DesktopCoverageGap, "Native WebView overlay geometry and lifecycle are Rust-owned."},
-			{"native.tunnel.reconnect", "desktop/src/shell/system-center.tsx", DesktopModeNormal, "rust-native/go-tunnel", DesktopCoverageGap, "Manual reconnection must not report Go readiness from a native ACK."},
+			{"native.runtime.discovery", "desktop/src-tauri/src/native/runtime/launcher/discovery.rs", DesktopModeNormal, "rust-native", DesktopCoverageGap, "Missing, stopped and invalid runtime targets need typed, tested status evidence.", nil},
+			{"native.runtime.bootstrap", "desktop/src-tauri/src/native/runtime/launcher/bootstrap.rs", DesktopModeNormal, "rust-native/go-install", DesktopCoverageGap, "Only verified existing executable single-target bootstrap; no clean-machine supply claim.", nil},
+			{"native.runtime.lifecycle", "desktop/src-tauri/src/native/runtime/launcher", DesktopModeNormal, "rust-native/go-runtime", DesktopCoverageGap, "Target-bound operation and verified terminal outcome are not yet certified.", nil},
+			{"native.runtime.dev-restart", "desktop/src/shell/system-center.tsx", DesktopModeDeveloper, "rust-native", DesktopCoverageGap, "Developer-only source build and Dev Restart must be mode-gated at every entry point.", nil},
+			{"native.webview.lifecycle", "desktop/src-tauri/src/native", DesktopModeNormal, "rust-native", DesktopCoverageGap, "Native WebView overlay geometry and lifecycle are Rust-owned.", nil},
+			{"native.tunnel.reconnect", "desktop/src/shell/system-center.tsx", DesktopModeNormal, "rust-native/go-tunnel", DesktopCoverageGap, "Manual reconnection must not report Go readiness from a native ACK.", nil},
 		},
 		UIEntryPoints: []DesktopCoverageEntryPoint{
-			{"llm.management", "desktop/src/operator/llm/index.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Conventional Go LLM provider/model/credential operator parity requires verified session-bound, managed-secret and UI test evidence."},
-			{"prompt.manager", "desktop/src/operator/prompt-manager/page.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Go-bound scoped CRUD, skill management, and authoring classification require typed operator and UI validation."},
-			{"desktop.settings", "desktop/src/shell/settings-page.tsx", DesktopModeNormal, "desktop-local", DesktopCoverageGap, "Only Desktop-local settings; runtime configuration must move to /runtime."},
-			{"runtime.management", "desktop/src/operator/runtime.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Go management and source diagnostics require distinct operator/developer modes."},
-			{"command.center", "desktop/src/shell/command-center-catalog.ts", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Filter every developer-only command and stale recent/pinned entry on mode changes."},
-			{"titlebar.system-center", "desktop/src/shell/system-center.tsx", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Do not leak developer-only progress/logs through Overview and Activity."},
-			{"runtime.routes", "desktop/src/shell/routes.tsx", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Guard direct deep links, not only visible menus."},
-			{"sidebar.menus", "desktop/src/shell/navigation-model.ts", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Classify normal/developer menus and keep runtime settings outside Desktop Settings."},
-			{"native.deep-links", "desktop/src-tauri/src/native", DesktopModeNormal, "rust-native", DesktopCoverageGap, "Native desktop/setup entry must not bypass route or developer-mode guards."},
-			{"advanced.generic-json", "desktop/src/shell/routes.tsx", DesktopModeDeveloper, "desktop-shell", DesktopCoverageGap, "Generic Advanced JSON does not count as operator coverage and must be disabled in normal mode."},
-			{"direct.invocation", "desktop/src/lib/runtime-client.ts", DesktopModeNormal, "go-runtime/rust-native", DesktopCoverageGap, "Typed target, run, principal and workspace checks are required before live proof."},
+			{"llm.management", "desktop/src/operator/llm/index.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Conventional Go LLM provider/model/credential operator parity requires verified session-bound, managed-secret and UI test evidence.", nil},
+			{Name: "prompt.manager", Source: "desktop/src/operator/prompt-manager/page.tsx", Mode: DesktopModeNormal, Owner: "go-runtime", Status: DesktopCoverageLive, Requirement: "Go-bound global and workspace Prompt CRUD, argument-aware render preview, inherited override policy, native target/run/generation binding and skill boundaries.", TestEvidence: []string{"desktop/src/operator/prompt-manager/manager.test.tsx#Prompt Manager Go scope and Preview", "desktop/src/operator/prompt-manager/manager.test.tsx#passes supplied required arguments to Go renderer", "desktop/src/operator/prompt-manager/manager.test.tsx#guards invalid scope binding before any mutation"}},
+			{Name: "auto-prompt.session-automation", Source: "desktop/src/openai/use-openai-prompts.ts", Mode: DesktopModeNormal, Owner: "chatgpt-web-shared-sessions", Status: DesktopCoverageGap, Requirement: "Deferred future session-specific Auto Prompt scheduling and injection. Prompt CRUD/preview does not certify session automation or close this gap."},
+			{"desktop.settings", "desktop/src/shell/settings-page.tsx", DesktopModeNormal, "desktop-local", DesktopCoverageGap, "Only Desktop-local settings; runtime configuration must move to /runtime.", nil},
+			{"runtime.management", "desktop/src/operator/runtime.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Go management and source diagnostics require distinct operator/developer modes.", nil},
+			{"command.center", "desktop/src/shell/command-center-catalog.ts", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Filter every developer-only command and stale recent/pinned entry on mode changes.", nil},
+			{"titlebar.system-center", "desktop/src/shell/system-center.tsx", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Do not leak developer-only progress/logs through Overview and Activity.", nil},
+			{"runtime.routes", "desktop/src/shell/routes.tsx", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Guard direct deep links, not only visible menus.", nil},
+			{"sidebar.menus", "desktop/src/shell/navigation-model.ts", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Classify normal/developer menus and keep runtime settings outside Desktop Settings.", nil},
+			{"native.deep-links", "desktop/src-tauri/src/native", DesktopModeNormal, "rust-native", DesktopCoverageGap, "Native desktop/setup entry must not bypass route or developer-mode guards.", nil},
+			{"advanced.generic-json", "desktop/src/shell/routes.tsx", DesktopModeDeveloper, "desktop-shell", DesktopCoverageGap, "Generic Advanced JSON does not count as operator coverage and must be disabled in normal mode.", nil},
+			{"direct.invocation", "desktop/src/lib/runtime-client.ts", DesktopModeNormal, "go-runtime/rust-native", DesktopCoverageGap, "Typed target, run, principal and workspace checks are required before live proof.", nil},
 		},
 	}
 	for _, spec := range All() {
