@@ -25,6 +25,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import type { RuntimeStatusSnapshot } from "@/runtime/status-store"
 import type { StatusSyncTarget } from "@/runtime/status-sync"
 
+import { useRuntimeComponentObservation } from "./runtime-components-presentation"
 import {
   changeTelemetry,
   type NotificationsSnapshot,
@@ -74,9 +75,11 @@ const telegramRows = [
 function CanonicalRows({
   snapshot,
   entries,
+  stale,
 }: {
   snapshot: RuntimeStatusSnapshot | null
   entries: ReadonlyArray<readonly [string, string]>
+  stale: boolean
 }) {
   return (
     <div
@@ -91,9 +94,11 @@ function CanonicalRows({
           <StatusRow
             key={id}
             label={label}
-            value={current.state}
+            value={stale && target ? "stale" : current.state}
             reason={
-              current.reason +
+              (stale && target
+                ? "Last observed: " + current.state
+                : current.reason) +
               " · " +
               (target?.owner ?? "Go owner not observed")
             }
@@ -228,13 +233,15 @@ export function RuntimeObservabilityPanel({
   const [confirm, setConfirm] = useState<boolean | null>(null)
   const [revision, setRevision] = useState(0)
   const epoch = useRef(0)
+  const lastObserved = useRuntimeComponentObservation(snapshot)
   const canonical =
-    snapshot.phase === "ready" &&
-    snapshot.targetId === targetId &&
-    snapshot.runId === runId &&
-    snapshot.switchGeneration === generation
-      ? snapshot
+    lastObserved &&
+    lastObserved.targetId === targetId &&
+    lastObserved.runId === runId &&
+    lastObserved.switchGeneration === generation
+      ? lastObserved
       : null
+  const ownerStatusStale = snapshot.phase !== "ready"
 
   useEffect(() => {
     const id = ++epoch.current
@@ -320,6 +327,15 @@ export function RuntimeObservabilityPanel({
           </AlertDescription>
         </Alert>
       ) : null}
+      {canonical && ownerStatusStale && (
+        <Alert role="status" data-observability-owner-stale>
+          <AlertDescription>
+            Go owner status is {snapshot.phase}. Showing last observed
+            components as stale until the current runtime snapshot is verified.
+            These observations do not authorize service actions.
+          </AlertDescription>
+        </Alert>
+      )}
       <Card size="sm">
         <CardHeader>
           <CardTitle>Product telemetry</CardTitle>
@@ -400,7 +416,11 @@ export function RuntimeObservabilityPanel({
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          <CanonicalRows snapshot={canonical} entries={serviceRows} />
+          <CanonicalRows
+            snapshot={canonical}
+            entries={serviceRows}
+            stale={ownerStatusStale}
+          />
           {data?.overview && (
             <div className="grid gap-2 sm:grid-cols-2">
               <StatusRow
@@ -446,7 +466,11 @@ export function RuntimeObservabilityPanel({
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          <CanonicalRows snapshot={canonical} entries={telegramRows} />
+          <CanonicalRows
+            snapshot={canonical}
+            entries={telegramRows}
+            stale={ownerStatusStale}
+          />
           {data?.overview ? (
             <TelegramDetail detail={data.overview.telegram} />
           ) : (

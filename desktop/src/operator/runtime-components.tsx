@@ -17,6 +17,7 @@ import { RuntimeClientContext } from "@/lib/runtime-client-context"
 import { formatUserTime } from "@/lib/user-time"
 import { invokeDesktopRuntimeOperation } from "@/native/operator"
 import { DesktopRuntimeClient } from "@/runtime/runtime-client"
+import type { RuntimeStatusSnapshot } from "@/runtime/status-store"
 import { useRuntimeStatusSnapshot } from "@/runtime/status-store-context"
 
 import { DesktopConfirmation } from "../shell/desktop-confirmation"
@@ -30,6 +31,7 @@ import {
   runtimeComponents,
   verifiedReadyCount,
 } from "./runtime-components-model"
+import { useRuntimeComponentObservation } from "./runtime-components-presentation"
 
 type PendingAction = {
   targetId: string
@@ -53,13 +55,18 @@ function statusTone(state: ReturnType<typeof componentState>) {
 export function RuntimeComponentsExplorer({
   compact = false,
   initialFilter = "all",
+  observedSnapshot,
   className = "",
 }: {
   compact?: boolean
   initialFilter?: ComponentFilter
+  observedSnapshot?: RuntimeStatusSnapshot | null
   className?: string
 }) {
   const snapshot = useRuntimeStatusSnapshot()
+  const observed = useRuntimeComponentObservation(snapshot)
+  const display = observedSnapshot === undefined ? observed : observedSnapshot
+  const stale = snapshot.phase !== "ready"
   const client = useContext(RuntimeClientContext)
   const [query, setQuery] = useState("")
   const [filter, setFilter] = useState<ComponentFilter>(initialFilter)
@@ -73,13 +80,13 @@ export function RuntimeComponentsExplorer({
   const sessionKey = `${snapshot.targetId}/${snapshot.switchGeneration}/${snapshot.runId}`
   const currentSession = useRef(sessionKey)
   const rows = useMemo(
-    () => runtimeComponents(snapshot, query, filter),
-    [snapshot, query, filter]
+    () => (display ? runtimeComponents(display, query, filter) : []),
+    [display, query, filter]
   )
-  const inventory = runtimeComponents(snapshot)
-  const readyCount = verifiedReadyCount(snapshot)
+  const inventory = display ? runtimeComponents(display) : []
+  const readyCount = display ? verifiedReadyCount(display) : 0
   const visibleSelected = rows.some((item) => item.id === selected)
-  const detail = selected && visibleSelected ? snapshot.targets[selected] : null
+  const detail = selected && visibleSelected ? display?.targets[selected] : null
   const backToList = () => {
     const previous = selected
     setSelected("")
@@ -262,14 +269,16 @@ export function RuntimeComponentsExplorer({
         )}
         <div className="flex items-center justify-between gap-2 border-t pt-2">
           <span className="text-muted-foreground">
-            {!detail.actions?.length
-              ? "Inspect only"
-              : detail.actions
-                  .map(
-                    (action) =>
-                      `${action.action}: ${action.allowed && action.supported ? "allowed" : "unavailable"}`
-                  )
-                  .join(" · ")}
+            {stale
+              ? "Authorization unverified until Go status refreshes"
+              : !detail.actions?.length
+                ? "Inspect only"
+                : detail.actions
+                    .map(
+                      (action) =>
+                        `${action.action}: ${action.allowed && action.supported ? "allowed" : "unavailable"}`
+                    )
+                    .join(" · ")}
           </span>
           <Button
             size="sm"
@@ -299,8 +308,10 @@ export function RuntimeComponentsExplorer({
       className={`flex min-h-0 w-full min-w-0 flex-col gap-3 ${className}`}
     >
       <p role="status" className="text-xs text-muted-foreground">
-        {snapshot.phase === "ready"
-          ? `${inventory.length} components · ${readyCount} verified ready · ${inventory.length - readyCount} not verified ready`
+        {display
+          ? stale
+            ? `${inventory.length} last observed components · current readiness unverified (${snapshot.phase})`
+            : `${inventory.length} components · ${readyCount} verified ready · ${inventory.length - readyCount} not verified ready`
           : "Go component inventory and readiness unobserved"}
       </p>
       <div className="flex min-w-0 flex-wrap gap-2">
@@ -339,19 +350,26 @@ export function RuntimeComponentsExplorer({
           </SelectContent>
         </Select>
       </div>
-      {snapshot.phase !== "ready" ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          Component status unknown.{" "}
+      {stale && (
+        <p
+          role="status"
+          className="shrink-0 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+          data-component-status-refreshing
+        >
+          {display
+            ? "Displaying last observed Go status. Not current; service actions are unavailable."
+            : "Component status unknown."}{" "}
           {snapshot.error ||
             "Waiting for an authenticated Go runtime snapshot."}
         </p>
-      ) : rows.length ? (
+      )}
+      {rows.length ? (
         <div
-          className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 md:flex-row"
+          className="flex h-0 min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden md:flex-row"
           data-component-panes
         >
           <ScrollArea
-            className={`max-h-[min(42rem,65vh)] min-h-0 w-full min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full! ${!compact && detail ? "hidden md:block" : ""}`}
+            className={`h-full min-h-0 w-full min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full! ${!compact && detail ? "hidden md:block" : ""}`}
             data-component-list-scroll
           >
             <div className="flex w-full min-w-0 flex-col gap-1">
@@ -387,8 +405,14 @@ export function RuntimeComponentsExplorer({
                         {item.owner}
                       </span>
                     </span>
-                    <StatusBadge tone={statusTone(componentState(item))}>
-                      {componentStateLabel(componentState(item))}
+                    <StatusBadge
+                      tone={
+                        stale ? "neutral" : statusTone(componentState(item))
+                      }
+                    >
+                      {stale
+                        ? "Stale"
+                        : componentStateLabel(componentState(item))}
                     </StatusBadge>
                   </button>
                   {compact && selected === item.id && detailPanel}
@@ -407,7 +431,7 @@ export function RuntimeComponentsExplorer({
           </ScrollArea>
           {!compact && detail && (
             <ScrollArea
-              className="max-h-[min(42rem,65vh)] min-h-0 w-full min-w-0 flex-1 rounded-lg border md:w-[45%]"
+              className="h-full min-h-0 w-full min-w-0 flex-1 rounded-lg border md:w-[45%]"
               data-component-inspector-scroll
             >
               <div className="flex min-w-0 items-center justify-between gap-2 border-b p-2">
@@ -429,9 +453,14 @@ export function RuntimeComponentsExplorer({
           )}
         </div>
       ) : (
-        <p className="text-xs text-muted-foreground">
-          No components match the current filter.
-        </p>
+        <div
+          className="flex min-h-0 flex-1 items-center justify-center rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground"
+          data-component-empty
+        >
+          {display
+            ? "No components match the current filter."
+            : "Waiting for Go-owned component status. Native prerequisites do not establish component health."}
+        </div>
       )}
       {!compact && (
         <p className="text-xs text-muted-foreground">

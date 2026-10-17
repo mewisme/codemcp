@@ -29,6 +29,35 @@ describe("DesktopApp setup gate", () => {
     Element.prototype.scrollIntoView = vi.fn()
   })
 
+  it("keeps Runtime Components inside the pane-owned viewport instead of page scrolling", async () => {
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: "Runtime" }))
+
+    const layout = await waitFor(() => {
+      const layout = document.querySelector("[data-runtime-component-layout]")
+      expect(layout).toBeInTheDocument()
+      return layout
+    })
+    expect(layout).toHaveClass("h-full", "min-h-0", "overflow-hidden")
+    expect(layout?.closest("[data-desktop-pane-viewport]")).toBeInTheDocument()
+    expect(layout?.closest("[data-desktop-page-scroll]")).toBeNull()
+    expect(layout?.querySelector("[data-runtime-overview-scroll]")).toHaveClass(
+      "min-h-0",
+      "shrink-0"
+    )
+    expect(layout?.querySelector("[data-runtime-components-card]")).toHaveClass(
+      "min-h-0",
+      "flex-1",
+      "overflow-hidden"
+    )
+    expect(layout?.querySelector("[data-component-list-scroll]")).toBeNull()
+    expect(
+      screen.getByText(/Go component inventory and readiness unobserved/)
+    ).toBeInTheDocument()
+  })
+
   it("keeps one full-width status bar beneath the sidebar and page across routes", async () => {
     const user = userEvent.setup()
     renderDesktop(setupClient(true))

@@ -162,7 +162,7 @@ describe("RuntimeStatusStore", () => {
     leave()
   })
 
-  it("drops stale snapshots on explicit resync and replaces them only after a new full read", async () => {
+  it("atomically adopts a complete verified resync snapshot without clearing component health", async () => {
     const { client, pending } = controlledClient()
     const store = new RuntimeStatusStore(client, {
       targetId: "target_one",
@@ -174,7 +174,78 @@ describe("RuntimeStatusStore", () => {
     await drain()
     expect(store.getSnapshot().targets["service:old"]).toBeDefined()
     pending[1].resolve(
-      response("cursor2", 4, [], { mode: "full", resync_required: true })
+      response("cursor2", 4, [target("service:new", 4)], {
+        mode: "full",
+        resync_required: true,
+      })
+    )
+    await drain()
+    expect(store.getSnapshot().phase).toBe("ready")
+    expect(store.getSnapshot().revision).toBe(4)
+    expect(store.getSnapshot().targets["service:old"]).toBeUndefined()
+    expect(store.getSnapshot().targets["service:new"]).toBeDefined()
+    expect(pending[2].query).toEqual({ since: "cursor2", wait_ms: 15000 })
+    leave()
+  })
+
+  it("stays ready across repeated cursor evictions with complete verified full replies", async () => {
+    const { client, pending } = controlledClient()
+    const store = new RuntimeStatusStore(client, {
+      targetId: "target_one",
+      generation: 7,
+      runId,
+    })
+    const phases: string[] = []
+    const leave = store.subscribe(() => {
+      phases.push(store.getSnapshot().phase)
+    })
+    pending[0].resolve(
+      response("cursor0", 10, [target("service:notification", 10)])
+    )
+    await drain()
+    for (let i = 1; i <= 8; i++) {
+      const revision = 10 + i
+      expect(pending[i].query).toEqual({
+        since: "cursor" + (i - 1),
+        wait_ms: 15000,
+      })
+      pending[i].resolve(
+        response(
+          "cursor" + i,
+          revision,
+          [target("service:notification", revision)],
+          { mode: "full", resync_required: true }
+        )
+      )
+      await drain()
+      expect(store.getSnapshot().phase).toBe("ready")
+      expect(Object.keys(store.getSnapshot().targets)).toEqual([
+        "service:notification",
+      ])
+    }
+    expect(phases.filter((phase) => phase === "loading")).toHaveLength(1)
+    expect(
+      phases.filter((phase) => phase !== "ready" && phase !== "loading")
+    ).toHaveLength(0)
+    leave()
+  })
+
+  it("never treats a paginated or regressed full resync as an actionable partial snapshot", async () => {
+    const { client, pending } = controlledClient()
+    const store = new RuntimeStatusStore(client, {
+      targetId: "target_one",
+      generation: 7,
+      runId,
+    })
+    const leave = store.subscribe(() => {})
+    pending[0].resolve(response("cursor1", 3, [target("service:old", 3)]))
+    await drain()
+    pending[1].resolve(
+      response("cursor2", 4, [target("service:partial", 4)], {
+        mode: "full",
+        resync_required: true,
+        next_page: "service:partial",
+      })
     )
     await drain()
     expect(store.getSnapshot().phase).toBe("loading")
@@ -182,8 +253,18 @@ describe("RuntimeStatusStore", () => {
     expect(pending[2].query).toEqual({})
     pending[2].resolve(response("cursor3", 5, [target("service:new", 5)]))
     await drain()
-    expect(store.getSnapshot().targets["service:old"]).toBeUndefined()
-    expect(store.getSnapshot().targets["service:new"]).toBeDefined()
+    expect(store.getSnapshot().phase).toBe("ready")
+    expect(Object.keys(store.getSnapshot().targets)).toEqual(["service:new"])
+    pending[3].resolve(
+      response("cursorRegressed", 2, [target("service:regressed", 2)], {
+        mode: "full",
+        resync_required: true,
+      })
+    )
+    await drain()
+    expect(store.getSnapshot().phase).toBe("loading")
+    expect(store.getSnapshot().targets).toEqual({})
+    expect(pending[4].query).toEqual({})
     leave()
   })
 

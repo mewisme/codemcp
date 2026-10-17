@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Runtime Telemetry & notifications no longer changes Go-owned service cards to `not_observed` during a same-run status resynchronization. A complete validated full-resync reply replaces the canonical status snapshot atomically, without an intermediate empty loading state; paginated or regressed replies still fail closed and require a fresh full read. During actual status transport failures, notification and Telegram owner cards retain only same-target/run/generation last-observed evidence explicitly marked Stale, with no implied current readiness or authorization. The independently read Go telemetry, provider and legacy prerequisite states remain separate.
+
+- Desktop Runtime Components no longer uses a page-level scrollbar around nested panes. The Runtime shell now provides a fixed-height viewport, an independently bounded runtime overview, and full-height list/inspector ScrollAreas so long component inventories fit the window. Temporary Go status resynchronization no longer collapses the component list or inspector: last observed entries remain visible with an explicit Stale state, while restart authorization stays disabled until current run-bound Go evidence returns. Genuine runtime switches invalidate cached observations. System Center applies the same read-only stale presentation without introducing another Go status poller.
+
 - Go runtime readiness now reports completion-notification availability from its own completion hook instead of incorrectly substituting the background-notification bridge status, preventing false Pending prerequisites in Desktop and Telegram status summaries. Desktop recovery warnings now distinguish pending Go service prerequisites from actual native host or runtime connection degradation.
 
 - Desktop OpenAI Prompt insertion now waits for the primary native ChatGPT WebView to become visible after its picker dialog closes, restores focus before inserting, and rejects stale runtime/session bindings. The composer bridge also recognizes nested editable fields, preserving drafts without submitting messages.

@@ -47,7 +47,7 @@ const initial: RuntimeStatusSnapshot = {
   targets: { "service:telegram": baseTarget },
 }
 
-function mount(snapshot: RuntimeStatusSnapshot = initial) {
+function mount(snapshot: RuntimeStatusSnapshot = initial, compact = false) {
   let current = snapshot
   const listeners = new Set<() => void>()
   const store = {
@@ -67,7 +67,7 @@ function mount(snapshot: RuntimeStatusSnapshot = initial) {
   const view = render(
     <RuntimeClientContext.Provider value={client}>
       <RuntimeStatusContext.Provider value={store}>
-        <RuntimeComponentsExplorer />
+        <RuntimeComponentsExplorer compact={compact} />
       </RuntimeStatusContext.Provider>
     </RuntimeClientContext.Provider>
   )
@@ -81,6 +81,53 @@ function mount(snapshot: RuntimeStatusSnapshot = initial) {
 
 describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
   beforeEach(() => vi.mocked(invokeDesktopRuntimeOperation).mockReset())
+
+  it("bounds a large Go component inventory inside the list pane and exposes more rows on demand", async () => {
+    const user = userEvent.setup()
+    const targets: Record<string, StatusSyncTarget> = {}
+    for (let i = 0; i < 135; i++) {
+      const id = `service:component-${String(i).padStart(3, "0")}`
+      targets[id] = {
+        ...baseTarget,
+        id,
+        ready: i % 3 === 0,
+        health: i % 3 === 0 ? "healthy" : "unknown",
+        phase: i % 3 === 0 ? "ready" : "running",
+      }
+    }
+    mount({ ...initial, targets })
+    expect(
+      screen.getByText(/135 components · 45 verified ready/)
+    ).toBeInTheDocument()
+    const list = document.querySelector("[data-component-list-scroll]")
+    expect(list).toHaveClass("h-full", "min-h-0", "flex-1")
+    expect(
+      list?.querySelector("[data-slot='scroll-area-viewport']")
+    ).toBeInTheDocument()
+    expect(
+      screen.getAllByRole("button", { name: /^Inspect component / })
+    ).toHaveLength(100)
+    await user.click(
+      screen.getByRole("button", { name: /Show more components/ })
+    )
+    expect(
+      screen.getAllByRole("button", { name: /^Inspect component / })
+    ).toHaveLength(135)
+  })
+
+  it("uses an inline detail within one list ScrollArea in compact mode", async () => {
+    const user = userEvent.setup()
+    mount(initial, true)
+    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    expect(
+      document.querySelector(
+        "[data-component-list-scroll] [data-component-detail]"
+      )
+    ).toBeInTheDocument()
+    expect(
+      document.querySelector("[data-component-inspector-scroll]")
+    ).not.toBeInTheDocument()
+  })
 
   it("presents independent component list and inspector scrolling with a keyboard-accessible back", async () => {
     const user = userEvent.setup()
@@ -103,7 +150,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       "[data-component-inspector-scroll]"
     )
     expect(inspector).toBeInTheDocument()
-    expect(inspector).toHaveClass("max-h-[min(42rem,65vh)]")
+    expect(inspector).toHaveClass("h-full", "min-h-0")
     expect(document.querySelector("[data-component-panes]")).toBeInTheDocument()
     await user.click(
       screen.getByRole("button", { name: "Back to component list" })
@@ -228,7 +275,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
     ).toHaveLength(0)
   })
 
-  it("revokes actions and readiness immediately when the status session becomes stale", async () => {
+  it("preserves the last observed list and inspector during resync but revokes mutations", async () => {
     const user = userEvent.setup()
     const allowed: StatusSyncTarget = {
       ...baseTarget,
@@ -237,12 +284,61 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
     const view = mount({ ...initial, targets: { [allowed.id]: allowed } })
     await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
     expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled()
+    const selectedRow = screen.getByRole("button", { name: "Inspect telegram" })
+    const inspector = document.querySelector(
+      "[data-component-inspector-scroll]"
+    )
     view.update({
       ...initial,
       phase: "stale",
       targets: {},
       error: "connection lost",
     })
+    expect(
+      screen.getByText(/Displaying last observed Go status/)
+    ).toBeInTheDocument()
+    expect(screen.getByText(/current readiness unverified/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Inspect telegram" })).toBe(
+      selectedRow
+    )
+    expect(document.querySelector("[data-component-inspector-scroll]")).toBe(
+      inspector
+    )
+    expect(screen.getByRole("button", { name: "Restart" })).toBeDisabled()
+    expect(screen.getByText("Stale")).toBeInTheDocument()
+    expect(invokeDesktopRuntimeOperation).not.toHaveBeenCalled()
+    view.update({
+      ...initial,
+      phase: "loading",
+      targets: {},
+    })
+    expect(screen.getByRole("button", { name: "Inspect telegram" })).toBe(
+      selectedRow
+    )
+    view.update({
+      ...initial,
+      phase: "ready",
+      revision: 11,
+      targets: { [allowed.id]: { ...allowed, revision: 11 } },
+    })
+    expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled()
+  })
+
+  it("does not show a cached component inventory after an actual run switch", async () => {
+    const user = userEvent.setup()
+    const view = mount()
+    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    view.update({
+      ...initial,
+      phase: "loading",
+      targetId: "different-target",
+      runId: "different-run",
+      switchGeneration: 8,
+      targets: {},
+    })
+    expect(
+      screen.queryByRole("button", { name: "Inspect telegram" })
+    ).not.toBeInTheDocument()
     expect(screen.getByText(/Component status unknown/)).toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: "Restart" })

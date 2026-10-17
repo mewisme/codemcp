@@ -184,4 +184,54 @@ describe("Runtime observability panel", () => {
     expect(screen.queryByText("registration_failed")).not.toBeInTheDocument()
     expect(screen.getAllByText("unobserved").length).toBeGreaterThan(0)
   })
+  it("keeps Go owner evidence visible but stale through resync and rejects a different run", async () => {
+    const view = render(
+      <RuntimeObservabilityPanel
+        binding={binding}
+        snapshot={snapshot}
+        onOpenComponents={vi.fn()}
+        onOpenConfiguration={vi.fn()}
+      />
+    )
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(3))
+    const groups = screen.getAllByRole("group", {
+      name: "Go owner component status",
+    })
+    expect(within(groups[0]).getByText("ready")).toBeInTheDocument()
+    view.rerender(
+      <RuntimeObservabilityPanel
+        binding={binding}
+        snapshot={{ ...snapshot, phase: "loading", targets: {}, revision: 0 }}
+        onOpenComponents={vi.fn()}
+        onOpenConfiguration={vi.fn()}
+      />
+    )
+    expect(
+      screen.getByText(/Showing last observed components as stale/)
+    ).toBeInTheDocument()
+    expect(
+      within(groups[0]).getByText(/Last observed: ready/)
+    ).toBeInTheDocument()
+    expect(within(groups[0]).getAllByText("stale")).toHaveLength(2)
+    expect(invoke).toHaveBeenCalledTimes(3)
+    view.rerender(
+      <RuntimeObservabilityPanel
+        binding={binding}
+        snapshot={{
+          ...snapshot,
+          phase: "loading",
+          runId: "new-run",
+          targets: {},
+        }}
+        onOpenComponents={vi.fn()}
+        onOpenConfiguration={vi.fn()}
+      />
+    )
+    expect(
+      screen.queryByText(/Showing last observed components as stale/)
+    ).not.toBeInTheDocument()
+    expect(
+      within(groups[0]).queryByText(/Last observed: ready/)
+    ).not.toBeInTheDocument()
+  })
 })

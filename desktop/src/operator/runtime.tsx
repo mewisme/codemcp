@@ -45,6 +45,7 @@ import {
   runtimeComponents,
   verifiedReadyCount,
 } from "./runtime-components-model"
+import { useRuntimeComponentObservation } from "./runtime-components-presentation"
 import { RuntimeDiagnosticsPanel } from "./runtime-diagnostics"
 import { RuntimeObservabilityPanel } from "./runtime-observability"
 import { RuntimeReadiness } from "./runtime-readiness"
@@ -99,11 +100,19 @@ export function DesktopRuntimeOperatorPage({
     queueMicrotask(() => setActiveSection(requested))
   }, [initialSection, developerModeEnabled])
   const canonical = useRuntimeStatusSnapshot()
+  const latestObservation = useRuntimeComponentObservation(canonical)
   const canonicalReady =
     canonical.phase === "ready" &&
     canonical.targetId === target?.target_id &&
     canonical.runId === runId &&
     canonical.switchGeneration === generation
+  const displayObservation =
+    latestObservation &&
+    latestObservation.targetId === target?.target_id &&
+    latestObservation.runId === runId &&
+    latestObservation.switchGeneration === generation
+      ? latestObservation
+      : null
   const componentIssues = canonicalReady
     ? runtimeComponents(canonical, "", "issues")
     : []
@@ -132,7 +141,7 @@ export function DesktopRuntimeOperatorPage({
     <Tabs
       value={activeSection}
       onValueChange={setActiveSection}
-      className="flex min-h-0 min-w-0 flex-1 flex-col gap-0"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden"
     >
       <TabsList
         variant="line"
@@ -150,13 +159,22 @@ export function DesktopRuntimeOperatorPage({
           <TabsTrigger value="developer">Developer</TabsTrigger>
         )}
       </TabsList>
-      <TabsContent value="components" className="m-0 min-h-0 flex-1">
-        <ScrollArea className="h-full">
-          <div className="flex min-h-full min-w-0 flex-col gap-3 p-3">
+      <TabsContent
+        value="components"
+        className="m-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
+        <div
+          data-runtime-component-layout
+          className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden p-3"
+        >
+          <ScrollArea
+            data-runtime-overview-scroll
+            className="max-h-[min(19rem,44%)] min-h-0 w-full min-w-0 shrink-0"
+          >
             <Card
               size="sm"
               data-runtime-management-card
-              className="min-w-0 shrink-0 gap-0 py-0"
+              className="min-w-0 gap-0 py-0"
             >
               <CardHeader className="flex flex-row flex-wrap items-center gap-3 border-b p-3 sm:p-4">
                 <div className="flex min-w-0 flex-wrap items-center gap-3 py-1">
@@ -308,75 +326,78 @@ export function DesktopRuntimeOperatorPage({
                 )}
               </CardContent>
             </Card>
-            <Card
-              size="sm"
-              data-runtime-components-card
-              className="min-h-0 min-w-0 flex-1"
-            >
-              <CardContent className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-3 sm:p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-semibold">
-                      Runtime components
-                    </h2>
-                    <p className="text-xs text-muted-foreground">
-                      Go-owned service health, independent operations and
-                      authorized diagnostics
-                    </p>
-                  </div>
-                  <span role="status" className="text-xs text-muted-foreground">
-                    {canonicalReady
-                      ? `${runtimeComponents(canonical).length} components · ${verifiedReadyCount(canonical)} verified ready`
-                      : "Health unknown"}
-                  </span>
+          </ScrollArea>
+          <Card
+            size="sm"
+            data-runtime-components-card
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            <CardContent className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden p-3 sm:p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold">Runtime components</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Go-owned service health, independent operations and
+                    authorized diagnostics
+                  </p>
                 </div>
-                {componentIssues.length > 0 && (
-                  <div
-                    aria-label="Runtime issue center"
-                    className="rounded-lg border p-3"
-                  >
-                    <p className="text-xs font-semibold">
-                      {componentIssues.length} component issues
+                <span role="status" className="text-xs text-muted-foreground">
+                  {canonicalReady
+                    ? `${runtimeComponents(canonical).length} components · ${verifiedReadyCount(canonical)} verified ready`
+                    : displayObservation
+                      ? `${runtimeComponents(displayObservation).length} last observed · health unverified`
+                      : "Health unobserved"}
+                </span>
+              </div>
+              {componentIssues.length > 0 && (
+                <div
+                  aria-label="Runtime issue center"
+                  className="rounded-lg border p-3"
+                >
+                  <p className="text-xs font-semibold">
+                    {componentIssues.length} component issues
+                  </p>
+                  {componentIssues.slice(0, 8).map((item) => (
+                    <p
+                      className="mt-1 text-xs text-muted-foreground"
+                      key={item.id}
+                    >
+                      {item.id} · {componentState(item)} ·{" "}
+                      {item.reason_code || item.health}
                     </p>
-                    {componentIssues.slice(0, 8).map((item) => (
-                      <p
-                        className="mt-1 text-xs text-muted-foreground"
-                        key={item.id}
-                      >
-                        {item.id} · {componentState(item)} ·{" "}
-                        {item.reason_code || item.health}
-                      </p>
-                    ))}
-                  </div>
-                )}
-                <RuntimeComponentsExplorer className="flex-1" />
-              </CardContent>
-            </Card>
-            <DesktopConfirmation
-              open={action !== null}
-              onOpenChange={(open) => {
-                if (!open) setAction(null)
-              }}
-              title={
-                action === "down"
-                  ? "Stop managed runtime?"
-                  : action === "dev-restart"
-                    ? "Rebuild and restart development runtime?"
-                    : action === "restart"
-                      ? "Restart managed runtime?"
-                      : "Update managed runtime?"
-              }
-              description={
-                action === "dev-restart"
-                  ? "Rebuild the embedded frontend and Go binary from the configured WSL development source, restart the managed service, then verify readiness. Active sessions will be interrupted. Desktop remains open to show progress."
-                  : "This command is executed through CodeMCP's canonical runtime lifecycle. It may interrupt Desktop sessions and active work. The launcher itself will not be updated."
-              }
-              confirmLabel={`Confirm ${action === "down" ? "stop" : action === "dev-restart" ? "rebuild & restart" : action === "restart" ? "restart" : "update"}`}
-              destructive={action === "down"}
-              onConfirm={() => void confirmAction()}
-            />
-          </div>
-        </ScrollArea>
+                  ))}
+                </div>
+              )}
+              <RuntimeComponentsExplorer
+                className="flex-1"
+                observedSnapshot={displayObservation}
+              />
+            </CardContent>
+          </Card>
+          <DesktopConfirmation
+            open={action !== null}
+            onOpenChange={(open) => {
+              if (!open) setAction(null)
+            }}
+            title={
+              action === "down"
+                ? "Stop managed runtime?"
+                : action === "dev-restart"
+                  ? "Rebuild and restart development runtime?"
+                  : action === "restart"
+                    ? "Restart managed runtime?"
+                    : "Update managed runtime?"
+            }
+            description={
+              action === "dev-restart"
+                ? "Rebuild the embedded frontend and Go binary from the configured WSL development source, restart the managed service, then verify readiness. Active sessions will be interrupted. Desktop remains open to show progress."
+                : "This command is executed through CodeMCP's canonical runtime lifecycle. It may interrupt Desktop sessions and active work. The launcher itself will not be updated."
+            }
+            confirmLabel={`Confirm ${action === "down" ? "stop" : action === "dev-restart" ? "rebuild & restart" : action === "restart" ? "restart" : "update"}`}
+            destructive={action === "down"}
+            onConfirm={() => void confirmAction()}
+          />
+        </div>
       </TabsContent>
       <TabsContent value="configuration" className="m-0 min-h-0 flex-1">
         <ScrollArea className="h-full">

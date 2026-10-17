@@ -218,6 +218,30 @@ export class RuntimeStatusStore {
         if (!this.current(generation)) return
         assertSafeStatusResponse(response)
         if (response.resync_required || response.mode !== "delta") {
+          if (
+            response.mode === "full" &&
+            !response.next_page &&
+            response.removed.length === 0 &&
+            response.revision >= current.revision
+          ) {
+            const targets: Record<string, StatusSyncTarget> = {}
+            for (const item of response.targets) {
+              if (item.id in targets)
+                throw new Error("Canonical full resync has duplicate targets")
+              targets[item.id] = item
+            }
+            this.publish({
+              ...current,
+              phase: "ready",
+              revision: response.revision,
+              cursor: response.cursor,
+              targets,
+              error: "",
+              sequence: current.sequence + 1,
+            })
+            failures = 0
+            continue
+          }
           this.publish(initialSnapshot(this.binding, "loading"))
           continue
         }

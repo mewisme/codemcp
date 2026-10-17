@@ -68,6 +68,7 @@ import {
   componentTitle,
   runtimeComponents,
 } from "../operator/runtime-components-model"
+import { useRuntimeComponentObservation } from "../operator/runtime-components-presentation"
 import { useDesktopDevRestartStatus } from "../operator/use-dev-restart-status"
 import { DesktopPresentationControls } from "../presentation/controls"
 import { useDesktopPresentation } from "../presentation/state"
@@ -201,6 +202,9 @@ export function DesktopSystemCenter({
     developerModeEnabled
   )
   const canonical = useRuntimeStatusSnapshot()
+  const lastObserved = useRuntimeComponentObservation(canonical)
+  const currentComponents =
+    canonical.phase === "ready" && canonical.targetId === target?.target_id
   const [tab, setTab] = useState<Section>("overview")
   const [compactWindow, setCompactWindow] = useState(false)
   useEffect(() => {
@@ -220,14 +224,15 @@ export function DesktopSystemCenter({
   const backRef = useRef<HTMLButtonElement>(null)
   const componentRows = useMemo(
     () =>
-      canonical.phase === "ready" && canonical.targetId === target?.target_id
-        ? runtimeComponents(canonical)
+      lastObserved && lastObserved.targetId === target?.target_id
+        ? runtimeComponents(lastObserved)
         : [],
-    [canonical, target?.target_id]
+    [lastObserved, target?.target_id]
   )
-  const verifiedCount = componentRows.filter(
-    (component) => componentState(component) === "ready"
-  ).length
+  const verifiedCount = currentComponents
+    ? componentRows.filter((component) => componentState(component) === "ready")
+        .length
+    : null
   const inspectedComponent = inspectedComponentId
     ? componentRows.find((component) => component.id === inspectedComponentId)
     : null
@@ -412,8 +417,7 @@ export function DesktopSystemCenter({
                 </p>
               </div>
               <Badge variant="secondary">
-                {canonical.phase === "ready" &&
-                canonical.targetId === target?.target_id
+                {verifiedCount !== null
                   ? `${verifiedCount} / ${componentRows.length} verified ready`
                   : "Component health unobserved"}
               </Badge>
@@ -482,14 +486,18 @@ export function DesktopSystemCenter({
                   </span>
                   <StatusBadge
                     tone={
-                      componentState(inspectedComponent) === "ready"
-                        ? "success"
-                        : componentState(inspectedComponent) === "failed"
-                          ? "error"
-                          : "neutral"
+                      !currentComponents
+                        ? "neutral"
+                        : componentState(inspectedComponent) === "ready"
+                          ? "success"
+                          : componentState(inspectedComponent) === "failed"
+                            ? "error"
+                            : "neutral"
                     }
                   >
-                    {componentStateLabel(componentState(inspectedComponent))}
+                    {currentComponents
+                      ? componentStateLabel(componentState(inspectedComponent))
+                      : "Stale"}
                   </StatusBadge>
                 </div>
                 <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs">
@@ -564,45 +572,47 @@ export function DesktopSystemCenter({
                 className="flex min-w-0 flex-col gap-2"
                 data-system-center-component-list
               >
-                {canonical.phase === "ready" ? (
-                  componentRows.length ? (
-                    componentRows.map((component) => (
-                      <button
-                        key={component.id}
-                        type="button"
-                        data-system-center-component={component.id}
-                        aria-label={`Inspect ${componentTitle(component)}`}
-                        className="flex min-w-0 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring"
-                        onClick={(event) =>
-                          inspectComponent(component.id, event.currentTarget)
-                        }
-                      >
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-xs font-medium">
-                            {componentTitle(component)}
-                          </span>
-                          <span className="block truncate text-xs text-muted-foreground">
-                            {component.owner}
-                          </span>
+                {componentRows.length ? (
+                  componentRows.map((component) => (
+                    <button
+                      key={component.id}
+                      type="button"
+                      data-system-center-component={component.id}
+                      aria-label={`Inspect ${componentTitle(component)}`}
+                      className="flex min-w-0 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring"
+                      onClick={(event) =>
+                        inspectComponent(component.id, event.currentTarget)
+                      }
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-medium">
+                          {componentTitle(component)}
                         </span>
-                        <StatusBadge
-                          tone={
-                            componentState(component) === "ready"
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {component.owner}
+                        </span>
+                      </span>
+                      <StatusBadge
+                        tone={
+                          !currentComponents
+                            ? "neutral"
+                            : componentState(component) === "ready"
                               ? "success"
                               : componentState(component) === "failed"
                                 ? "error"
                                 : "neutral"
-                          }
-                        >
-                          {componentState(component)}
-                        </StatusBadge>
-                      </button>
-                    ))
-                  ) : (
-                    <p className="p-2 text-xs text-muted-foreground">
-                      No runtime components available.
-                    </p>
-                  )
+                        }
+                      >
+                        {currentComponents
+                          ? componentStateLabel(componentState(component))
+                          : "Stale"}
+                      </StatusBadge>
+                    </button>
+                  ))
+                ) : currentComponents ? (
+                  <p className="p-2 text-xs text-muted-foreground">
+                    No runtime components available.
+                  </p>
                 ) : (
                   <p
                     role="status"

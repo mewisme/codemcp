@@ -194,6 +194,7 @@ function DesktopControlCenterShell({
     "/workspaces",
     "/agents",
     "/approvals",
+    "/runtime",
     "/advanced",
   ].includes(activePath)
   useEffect(() => {
@@ -412,8 +413,8 @@ function DesktopControlCenterShell({
                     location.pathname === "/openai"
                       ? "h-full min-h-0 p-3 sm:p-4"
                       : paneOwnedPage
-                        ? "h-full min-h-0 p-4 sm:p-6 xl:px-8"
-                        : "min-h-full p-4 sm:p-6 xl:px-8"
+                        ? "h-full min-h-0 p-4 sm:p-6 sm:pb-2 xl:px-8"
+                        : "min-h-full p-4 sm:p-6 sm:pb-2 xl:px-8"
                   )}
                 >
                   <DesktopRuntimeToast
