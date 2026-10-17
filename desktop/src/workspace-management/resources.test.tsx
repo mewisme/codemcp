@@ -16,6 +16,8 @@ function client(
     showContainer: vi.fn(),
     memberships: vi.fn(),
     context: vi.fn(),
+    codeGraphStatus: vi.fn(),
+    codeGraphAction: vi.fn(),
     mutate: vi.fn(),
   }
 }
@@ -51,9 +53,11 @@ describe("Workspace registry source identity and read failures", () => {
     ) => void
     const oldRead = vi.fn(
       () =>
-        new Promise<Awaited<ReturnType<WorkspaceManagementClient["list"]>>>((resolve) => {
-          finish = resolve
-        })
+        new Promise<Awaited<ReturnType<WorkspaceManagementClient["list"]>>>(
+          (resolve) => {
+            finish = resolve
+          }
+        )
     )
     const old = client(oldRead)
     const newer = client(async () => [

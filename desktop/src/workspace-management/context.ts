@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 
 import type { Workspace } from "@/lib/runtime-domain"
 
-import type { WorkspaceManagementClient } from "./client"
+import type { ProjectContextOptions, WorkspaceManagementClient } from "./client"
 import { displayError } from "./errors"
 import type { ResourceKind } from "./model"
 
@@ -38,7 +38,7 @@ export function useWorkspaceContext({
     })
   }, [id, kind, runId, client, selectedWorkspace?.path])
 
-  async function readContext() {
+  async function readContext(options?: ProjectContextOptions) {
     if (!selectedWorkspace || contextLoading) return
     const epoch = ++contextEpoch.current
     const controller = new AbortController()
@@ -54,7 +54,8 @@ export function useWorkspaceContext({
             setContextProgress(Math.floor((received / total) * 100))
           }
         },
-        controller.signal
+        controller.signal,
+        options
       )
       if (epoch === contextEpoch.current) setContext(result)
     } catch (cause) {

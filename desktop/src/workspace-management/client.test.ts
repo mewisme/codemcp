@@ -68,6 +68,117 @@ describe("Workspace management canonical operation client", () => {
       ],
     ])
   })
+  it("binds workspace CodeGraph status and mutations to the exact Go project and run", async () => {
+    const client = createWorkspaceManagementClient({
+      targetId: "runtime_target",
+      generation: 8,
+      runId: "run_14",
+    })
+    await client.codeGraphStatus("ws_one")
+    await client.codeGraphStatus("ws_one", "src/app")
+    await client.codeGraphAction("init", "ws_one", "src/app")
+    await client.codeGraphAction("sync", "ws_one")
+    expect(vi.mocked(invokeDesktopRuntimeOperation).mock.calls).toEqual([
+      [
+        "integration.codegraph.workspace.status",
+        { workspace_id: "ws_one" },
+        false,
+        "runtime_target",
+        8,
+        "run_14",
+      ],
+      [
+        "integration.codegraph.workspace.status",
+        { workspace_id: "ws_one", path: "src/app" },
+        false,
+        "runtime_target",
+        8,
+        "run_14",
+      ],
+      [
+        "integration.codegraph.workspace.init",
+        { workspace_id: "ws_one", path: "src/app" },
+        false,
+        "runtime_target",
+        8,
+        "run_14",
+      ],
+      [
+        "integration.codegraph.workspace.sync",
+        { workspace_id: "ws_one" },
+        false,
+        "runtime_target",
+        8,
+        "run_14",
+      ],
+    ])
+  })
+
+  it("fails closed on CodeGraph action without a complete target/run/generation binding", async () => {
+    const client = createWorkspaceManagementClient({
+      targetId: "runtime_target",
+      generation: 0,
+    })
+    await expect(client.codeGraphAction("init", "ws_one")).rejects.toThrow(
+      "bound runtime session"
+    )
+    expect(invokeDesktopRuntimeOperation).not.toHaveBeenCalled()
+  })
+
+  it("sends parameterized bounded project context options through the existing verified transfer", async () => {
+    const client = createWorkspaceManagementClient({
+      targetId: "runtime_target",
+      generation: 8,
+      runId: "run_14",
+    })
+    const result = JSON.stringify({
+      workspace_id: "ws_one",
+      summary: { instruction_bytes: 123 },
+    })
+    const bytes = new TextEncoder().encode(result)
+    vi.mocked(invokeDesktopRuntimeOperation)
+      .mockResolvedValueOnce({
+        transfer_id: "context-options",
+        total_bytes: bytes.length,
+        sha256: await hash(bytes),
+        chunk_bytes: 24 * 1024,
+      })
+      .mockResolvedValueOnce({
+        data: btoa(result),
+        next_offset: bytes.length,
+        total_bytes: bytes.length,
+      })
+    const options = {
+      Path: "src",
+      IncludeGit: false,
+      IncludeMemory: true,
+      IncludeSkills: true,
+      MaxInstructionBytes: 32768,
+      MaxSectionBytes: 16384,
+      MaxLinesPerSection: 200,
+      MaxMemoryEntries: 12,
+      MaxMemoryBytes: 8192,
+      MemoryQuery: "security",
+    }
+    expect(
+      await client.context("ws_one", undefined, undefined, options)
+    ).toEqual(JSON.parse(result))
+    expect(invokeDesktopRuntimeOperation).toHaveBeenNthCalledWith(
+      1,
+      "transfer.open",
+      {
+        operation: "project.context.read",
+        input: {
+          WorkspaceID: "ws_one",
+          Options: options,
+        },
+      },
+      false,
+      "runtime_target",
+      8,
+      "run_14"
+    )
+  })
   it("refuses unbound runtime sessions before native operations", async () => {
     for (const binding of [
       { targetId: "", generation: 1, runId: "run_one" },

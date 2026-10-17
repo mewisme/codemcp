@@ -150,6 +150,8 @@ function createClient() {
       tools: ["project_context"],
       rules: 4,
     })),
+    codeGraphStatus: vi.fn(),
+    codeGraphAction: vi.fn(),
     mutate,
   }
   return { client, mutate }
@@ -207,15 +209,22 @@ describe("Desktop workspace management", () => {
     await screen.findByText("Legacy workspace IDs")
     await user.click(screen.getByRole("tab", { name: "Access" }))
     await user.click(screen.getByRole("button", { name: "Allow directory" }))
-    await user.type(screen.getByRole("textbox", { name: "Directory path" }), "/restricted")
+    await user.type(
+      screen.getByRole("textbox", { name: "Directory path" }),
+      "/restricted"
+    )
     await user.click(screen.getByRole("button", { name: "Allow directory" }))
-    await waitFor(() => expect(mutate).toHaveBeenCalledWith(
-      "workspace.access.add",
-      { ID: "ws_alpha", Path: "/restricted" },
-      false
-    ))
+    await waitFor(() =>
+      expect(mutate).toHaveBeenCalledWith(
+        "workspace.access.add",
+        { ID: "ws_alpha", Path: "/restricted" },
+        false
+      )
+    )
     expect(screen.queryByText("/restricted")).not.toBeInTheDocument()
-    expect(screen.getByRole("dialog", { name: "Allow directory" })).toBeInTheDocument()
+    expect(
+      screen.getByRole("dialog", { name: "Allow directory" })
+    ).toBeInTheDocument()
   })
   it("drops delayed workspace verification after switching the inspected resource", async () => {
     const { client, mutate } = createClient()
@@ -416,7 +425,12 @@ describe("Desktop workspace management", () => {
     expect(client.context).toHaveBeenCalledWith(
       "ws_alpha",
       expect.any(Function),
-      expect.any(AbortSignal)
+      expect.any(AbortSignal),
+      expect.objectContaining({
+        IncludeGit: true,
+        IncludeMemory: true,
+        IncludeSkills: true,
+      })
     )
     await user.click(
       within(detail).getByRole("button", { name: "Close workspace inspector" })

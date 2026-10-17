@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Desktop Workspace inspector now provides parameterized, checksum-verified Project Context previews with Go-reported truncation and integration diagnostics, plus workspace-scoped CodeGraph status, initialize and synchronize controls. CodeGraph actions require explicit confirmation, current Go index/executable eligibility, session-bound native transport and terminal status verification; global CodeGraph installation remains a separate operation.
+
 ### Fixed
 
 - Desktop workspace administration now verifies current Go-owned workspace and container records before access changes, membership edits, unregister, purge or relocation. Stale registry reads, session switches and in-flight operations cannot reuse old access data or navigate a replaced workspace. Relocation exposes reviewed Go conflict-resolution policies instead of requiring CLI fallback; all operations retain native target/run binding and Go authorization.

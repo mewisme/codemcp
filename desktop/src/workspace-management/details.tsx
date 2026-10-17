@@ -1,17 +1,8 @@
 import { cn } from "cn"
-import {
-  ArrowLeft,
-  Copy,
-  LoaderCircle,
-  Plus,
-  RefreshCw,
-  Trash2,
-  X,
-} from "lucide-react"
+import { ArrowLeft, Copy, Plus, Trash2, X } from "lucide-react"
 import { useState } from "react"
 
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
-import { JsonViewer } from "@/components/display/json-viewer"
 import { StatusBadge } from "@/components/display/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -21,17 +12,24 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { Progress } from "@/components/ui/progress"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import type { Workspace } from "@/lib/runtime-domain"
 
 import { useStatusToast } from "../shell/use-status-toast"
-import type { WorkspaceContainer } from "./client"
+import type {
+  ProjectContextOptions,
+  WorkspaceContainer,
+  WorkspaceManagementClient,
+} from "./client"
+import { WorkspaceCodeGraph } from "./codegraph"
+import { WorkspaceContextControls } from "./context-controls"
 import { type DangerAction, type EditorAction, panelHeight } from "./model"
 
 export function WorkspaceDetail({
   workspace,
+  client,
+  connected,
   containers,
   busy,
   onEdit,
@@ -47,6 +45,8 @@ export function WorkspaceDetail({
   contextError,
 }: {
   workspace: Workspace
+  client: WorkspaceManagementClient
+  connected: boolean
   containers: WorkspaceContainer[]
   busy: boolean
   onEdit: (action: EditorAction) => void
@@ -57,7 +57,7 @@ export function WorkspaceDetail({
     action: "container-add" | "container-remove"
   ) => void
   onClose: () => void
-  onContext: () => void
+  onContext: (options?: ProjectContextOptions) => void
   onCancelContext: () => void
   context: unknown
   contextLoading: boolean
@@ -137,6 +137,9 @@ export function WorkspaceDetail({
           </TabsTrigger>
           <TabsTrigger value="context" className="text-xs sm:text-sm">
             Context
+          </TabsTrigger>
+          <TabsTrigger value="codegraph" className="text-xs sm:text-sm">
+            CodeGraph
           </TabsTrigger>
         </DetailTabsList>
         <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!">
@@ -291,51 +294,21 @@ export function WorkspaceDetail({
             )}
           </TabsContent>
           <TabsContent value="context" className="m-0 flex flex-col gap-3 p-4">
-            <p className="text-sm text-muted-foreground">
-              Build the canonical project context from the selected runtime on
-              demand.
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy || contextLoading}
-                onClick={onContext}
-              >
-                {contextLoading ? (
-                  <LoaderCircle className="animate-spin" />
-                ) : (
-                  <RefreshCw />
-                )}
-                Build context
-              </Button>
-              {contextLoading ? (
-                <Button variant="ghost" size="sm" onClick={onCancelContext}>
-                  Cancel transfer
-                </Button>
-              ) : null}
-            </div>
-            {contextLoading ? (
-              <div
-                role="status"
-                className="flex flex-col gap-2 text-xs text-muted-foreground"
-              >
-                {contextProgress === null
-                  ? "Building context on the runtime…"
-                  : `Receiving context · ${contextProgress}%`}
-                {contextProgress !== null ? (
-                  <Progress
-                    value={contextProgress}
-                    aria-label="Context transfer progress"
-                  />
-                ) : null}
-              </div>
-            ) : null}
-            {context !== null && context !== undefined ? (
-              <div data-workspace-context>
-                <JsonViewer value={context} />
-              </div>
-            ) : null}
+            <WorkspaceContextControls
+              value={context}
+              loading={contextLoading}
+              progress={contextProgress}
+              onRead={onContext}
+              onCancel={onCancelContext}
+            />
+          </TabsContent>
+          <TabsContent value="codegraph" className="m-0 min-w-0 p-4">
+            <WorkspaceCodeGraph
+              client={client}
+              workspaceId={workspace.id}
+              workspacePath={workspace.path}
+              available={connected && workspace.available !== false}
+            />
           </TabsContent>
         </ScrollArea>
       </Tabs>

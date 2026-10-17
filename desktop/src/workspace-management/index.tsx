@@ -154,6 +154,8 @@ export function DesktopWorkspaceManagement({
         />
 
         <WorkspaceResourceDetails
+          client={client}
+          connected={connected}
           kind={kind}
           id={id}
           selectedMissing={selectedMissing}

@@ -36,7 +36,7 @@ describe("Desktop JSON rendering contract", () => {
       "operator/activity/event-detail.tsx",
       "operator/approvals/inspector.tsx",
       "operator/runtime.tsx",
-      "workspace-management/details.tsx",
+      "workspace-management/context-controls.tsx",
     ]) {
       const consumer = Object.entries(sourceFiles).find(([file]) =>
         file.endsWith(path)

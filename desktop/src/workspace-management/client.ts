@@ -10,6 +10,57 @@ export type WorkspaceContainer = {
   workspace_ids?: string[]
 }
 
+export type ProjectContextOptions = {
+  Path?: string
+  MaxInstructionBytes?: number
+  MaxSectionBytes?: number
+  MaxLinesPerSection?: number
+  MemoryQuery?: string
+  MaxMemoryEntries?: number
+  MaxMemoryBytes?: number
+  IncludeGit?: boolean
+  IncludeMemory?: boolean
+  IncludeSkills?: boolean
+}
+
+export const defaultProjectContextOptions: ProjectContextOptions = {
+  MaxInstructionBytes: 65536,
+  MaxSectionBytes: 16384,
+  MaxLinesPerSection: 200,
+  MaxMemoryEntries: 12,
+  MaxMemoryBytes: 8192,
+  IncludeGit: true,
+  IncludeMemory: true,
+  IncludeSkills: true,
+}
+
+export type CodeGraphWorkspaceStatus = {
+  runtime: {
+    enabled: boolean
+    resolution: { source: string; verified: boolean; path?: string }
+    managed_installed: boolean
+    managed_supported: boolean
+  }
+  workspace_id: string
+  project_path: string
+  relative_path: string
+  index_state: "indexed" | "unindexed"
+  freshness: "fresh" | "dirty" | "unknown"
+  dirty_reason?: string
+  last_initialized_at?: string
+  last_synced_at?: string
+  diagnostic?: string
+}
+
+export type CodeGraphWorkspaceActionResult = {
+  status: CodeGraphWorkspaceStatus
+  output?: string
+  skipped?: boolean
+  reason?: string
+}
+
+export type CodeGraphWorkspaceAction = "init" | "sync"
+
 export type WorkspaceOperation =
   | "workspace.register"
   | "workspace.relocate"
@@ -33,8 +84,18 @@ export interface WorkspaceManagementClient {
   context(
     workspaceId: string,
     onProgress?: TransferProgress,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: ProjectContextOptions
   ): Promise<unknown>
+  codeGraphStatus(
+    workspaceId: string,
+    path?: string
+  ): Promise<CodeGraphWorkspaceStatus>
+  codeGraphAction(
+    action: CodeGraphWorkspaceAction,
+    workspaceId: string,
+    path?: string
+  ): Promise<CodeGraphWorkspaceActionResult>
   mutate(
     operation: WorkspaceOperation,
     input: Record<string, unknown>,
@@ -97,13 +158,29 @@ export function createWorkspaceManagementClient({
       invoke<WorkspaceContainer[]>("workspace.container.membership.list", {
         WorkspaceID: workspaceId,
       }),
-    context: (workspaceId, onProgress, signal) =>
+    context: (workspaceId, onProgress, signal, options = {}) =>
       readDesktopTransfer(
         invoke,
         "project.context.read",
-        { WorkspaceID: workspaceId, Options: {} },
+        { WorkspaceID: workspaceId, Options: options },
         onProgress,
         signal
+      ),
+    codeGraphStatus: (workspaceId, path) =>
+      invoke<CodeGraphWorkspaceStatus>(
+        "integration.codegraph.workspace.status",
+        {
+          workspace_id: workspaceId,
+          ...(path?.trim() ? { path: path.trim() } : {}),
+        }
+      ),
+    codeGraphAction: (action, workspaceId, path) =>
+      invoke<CodeGraphWorkspaceActionResult>(
+        `integration.codegraph.workspace.${action}`,
+        {
+          workspace_id: workspaceId,
+          ...(path?.trim() ? { path: path.trim() } : {}),
+        }
       ),
     mutate: (operation, input, confirmed) =>
       invoke(operation, input, confirmed),

@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/empty"
 import type { Workspace } from "@/lib/runtime-domain"
 
-import type { WorkspaceContainer } from "./client"
+import type { WorkspaceContainer, WorkspaceManagementClient } from "./client"
 import type { useWorkspaceContext } from "./context"
 import { ContainerDetail, WorkspaceDetail } from "./details"
 import { panelHeight, type ResourceKind } from "./model"
@@ -20,6 +20,8 @@ import type { useWorkspaceMutations } from "./mutations"
 import { resourcePath } from "./route"
 
 export function WorkspaceResourceDetails({
+  client,
+  connected,
   kind,
   id,
   selectedMissing,
@@ -30,6 +32,8 @@ export function WorkspaceResourceDetails({
   mutationFlow,
   contextFlow,
 }: {
+  client: WorkspaceManagementClient
+  connected: boolean
   kind: ResourceKind
   id: string | null
   selectedMissing: boolean
@@ -84,6 +88,8 @@ export function WorkspaceResourceDetails({
           >
             <WorkspaceDetail
               key={selectedWorkspace.id}
+              client={client}
+              connected={connected}
               workspace={selectedWorkspace}
               containers={containers}
               busy={busy}
@@ -94,7 +100,7 @@ export function WorkspaceResourceDetails({
                 void apply(action, selectedWorkspace.id, container.id)
               }
               onClose={() => navigate(resourcePath(kind))}
-              onContext={() => void readContext()}
+              onContext={(options) => void readContext(options)}
               onCancelContext={cancelContext}
               context={context}
               contextLoading={contextLoading}

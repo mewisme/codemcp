@@ -9,6 +9,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/instructioncontext"
+	"go.mewis.me/codemcp/internal/projectcontext"
 )
 
 // These fixtures mirror the concrete JSON payloads sent by the Desktop
@@ -35,6 +36,10 @@ func TestDesktopCanonicalInputJSONContracts(t *testing.T) {
 		{capability.WorkspaceContainerAdd, `{"ContainerID":"wsc_one","WorkspaceIDs":["ws_one"]}`, WorkspaceContainerMembershipInput{ContainerID: "wsc_one", WorkspaceIDs: []string{"ws_one"}}},
 		{capability.WorkspaceContainerRemove, `{"ContainerID":"wsc_one","WorkspaceIDs":["ws_one"]}`, WorkspaceContainerMembershipInput{ContainerID: "wsc_one", WorkspaceIDs: []string{"ws_one"}}},
 		{capability.ProjectContextRead, `{"WorkspaceID":"ws_one","Options":{}}`, ProjectContextInput{WorkspaceID: "ws_one"}},
+		{capability.ProjectContextRead, `{"WorkspaceID":"ws_one","Options":{"Path":"src","MaxInstructionBytes":32768,"MaxSectionBytes":16384,"MaxLinesPerSection":200,"MemoryQuery":"security","MaxMemoryEntries":12,"MaxMemoryBytes":8192,"IncludeGit":false,"IncludeMemory":true,"IncludeSkills":true}}`, ProjectContextInput{WorkspaceID: "ws_one", Options: projectcontext.Options{Path: "src", MaxInstructionBytes: 32768, MaxSectionBytes: 16384, MaxLinesPerSection: 200, MemoryQuery: "security", MaxMemoryEntries: 12, MaxMemoryBytes: 8192, IncludeGit: false, IncludeMemory: true, IncludeSkills: true}}},
+		{capability.IntegrationCodeGraphWorkspaceStatus, `{"workspace_id":"ws_one","path":"src"}`, CodeGraphWorkspaceInput{WorkspaceID: "ws_one", Path: "src"}},
+		{capability.IntegrationCodeGraphWorkspaceInit, `{"workspace_id":"ws_one"}`, CodeGraphWorkspaceInput{WorkspaceID: "ws_one"}},
+		{capability.IntegrationCodeGraphWorkspaceSync, `{"workspace_id":"ws_one","path":"src"}`, CodeGraphWorkspaceInput{WorkspaceID: "ws_one", Path: "src"}},
 		{capability.PromptList, `{"workspace_id":"ws_one"}`, PromptListInput{WorkspaceID: "ws_one"}},
 		{capability.PromptGet, `{"workspace_id":"ws_one","name":"commit","arguments":{}}`, PromptGetInput{WorkspaceID: "ws_one", Name: "commit", Arguments: map[string]string{}}},
 		{capability.ManagedAgentList, `{"workspace_id":"ws_one"}`, ManagedAgentListInput{WorkspaceID: "ws_one"}},
