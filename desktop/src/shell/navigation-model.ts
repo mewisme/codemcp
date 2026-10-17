@@ -1,6 +1,7 @@
 import {
   Activity,
   Bot,
+  BrainCircuit,
   Cable,
   FileText,
   FolderKanban,
@@ -37,6 +38,7 @@ export const secondaryNavigation: NavigationItem[] = [
   { path: "/connections", label: "Connections", icon: Cable },
   { path: "/activity", label: "Activity", icon: Activity },
   { path: "/prompts", label: "Prompts", icon: FileText },
+  { path: "/llm", label: "LLM Providers", icon: BrainCircuit },
   { path: "/approvals", label: "Approvals", icon: ShieldCheck },
   { path: "/runtime", label: "Runtime", icon: ServerCog },
   { path: "/advanced", label: "Advanced", icon: Layers3 },
@@ -53,6 +55,7 @@ export const pageDescriptions: Record<DesktopRoutePath, string> = {
   "/connections": "Live availability of runtime-facing services",
   "/activity": "Canonical journal history and runtime-streamed events",
   "/prompts": "Go-managed global and workspace Prompt definitions",
+  "/llm": "Conventional LLM providers, models and managed credentials",
   "/approvals": "Permission requests and grants reviewed through Go",
   "/runtime": "Local runtime health and lifecycle",
   "/advanced": "Canonical Go capability inventory and diagnostics",

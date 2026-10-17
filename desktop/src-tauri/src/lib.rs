@@ -71,6 +71,7 @@ pub fn run() {
             native::desktop_runtime_dev_restart_available,
             native::desktop_runtime_retry,
             native::desktop_runtime_invoke,
+            native::desktop_llm_credential_set,
             native::desktop_operator_state,
             native::desktop_operation_catalog,
             native::desktop_surface_set_bounds,

@@ -209,6 +209,39 @@ func dispatchDesktopOperation(ctx context.Context, dispatcher OperationDispatche
 	return result.Value, nil
 }
 
+type desktopProtectedLLMCredential struct {
+	ID         string `json:"id"`
+	Credential string `json:"credential"`
+}
+
+func dispatchDesktopLLMCredentialSet(ctx context.Context, dispatcher OperationDispatcher, raw json.RawMessage) (any, error) {
+	const id = capability.LLMProviderCredentialSet
+	spec, ok := capability.Lookup(id)
+	if !ok || spec.Audience != capability.AudienceOperator ||
+		spec.Authorization != capability.AuthorizationOperator || dispatcher == nil || !dispatcher.Bound(id) {
+		return nil, applicationOperationError(application.ErrorUnsupported)
+	}
+	payload, err := decodeStrictJSON[InvokePayload](raw)
+	if err != nil || !payload.Confirmed {
+		return nil, applicationOperationError(application.ErrorInvalidArgument)
+	}
+	input, err := decodeStrictJSON[desktopProtectedLLMCredential](payload.Input)
+	if err != nil || strings.TrimSpace(input.ID) == "" ||
+		strings.TrimSpace(input.Credential) == "" || len(input.Credential) > 8192 {
+		return nil, applicationOperationError(application.ErrorInvalidArgument)
+	}
+	result, err := dispatcher.Dispatch(
+		application.WithOperationInterface(ctx, application.OperationInterfaceDesktop),
+		application.DispatchRequest{Operation: id, Input: application.LLMProviderCredentialInput{
+			ID: input.ID, APIKey: input.Credential,
+		}},
+	)
+	if err != nil {
+		return nil, err
+	}
+	return result.Value, nil
+}
+
 func decodeStrictJSON[T any](raw json.RawMessage) (T, error) {
 	var value T
 	trimmed := bytes.TrimSpace(raw)

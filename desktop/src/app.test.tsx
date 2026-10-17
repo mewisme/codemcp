@@ -471,6 +471,22 @@ describe("DesktopApp setup gate", () => {
     ).toBeInTheDocument()
   })
 
+  it("opens the conventional LLM management route with provider, models and credential sections", async () => {
+    const user = userEvent.setup()
+    renderDesktop(setupClient(true))
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: "LLM Providers" }))
+    expect(
+      await screen.findByRole("region", { name: "LLM providers" })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Add provider" })
+    ).toBeInTheDocument()
+    expect(
+      document.querySelector("[data-desktop-titlebar-page-label]")
+    ).toHaveTextContent("LLM Providers")
+  })
+
   it("renders the Desktop control center and routes between shell areas", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()

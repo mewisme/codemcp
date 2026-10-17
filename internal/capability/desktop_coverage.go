@@ -75,7 +75,7 @@ var desktopResourceRoutes = map[string]string{
 	"config": "/runtime", "directory": "/workspaces", "doctor": "/runtime",
 	"execution": "/activity", "file": "/workspaces", "git": "/workspaces",
 	"health": "/runtime", "history": "/runtime", "install": "/runtime",
-	"instruction": "/workspaces", "integration": "/connections", "llm": "/connections",
+	"instruction": "/workspaces", "integration": "/connections", "llm": "/llm",
 	"logs": "/activity", "managed-agent": "/agents", "mcp": "/runtime",
 	"memory": "/workspaces", "network": "/runtime", "node": "/runtime",
 	"notification": "/runtime", "patch": "/workspaces", "plan": "/workspaces",
@@ -102,6 +102,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 			{"native.tunnel.reconnect", "desktop/src/shell/system-center.tsx", DesktopModeNormal, "rust-native/go-tunnel", DesktopCoverageGap, "Manual reconnection must not report Go readiness from a native ACK."},
 		},
 		UIEntryPoints: []DesktopCoverageEntryPoint{
+			{"llm.management", "desktop/src/operator/llm/index.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Conventional Go LLM provider/model/credential operator parity requires verified session-bound, managed-secret and UI test evidence."},
 			{"prompt.manager", "desktop/src/operator/prompt-manager/page.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Go-bound scoped CRUD, skill management, and authoring classification require typed operator and UI validation."},
 			{"desktop.settings", "desktop/src/shell/settings-page.tsx", DesktopModeNormal, "desktop-local", DesktopCoverageGap, "Only Desktop-local settings; runtime configuration must move to /runtime."},
 			{"runtime.management", "desktop/src/operator/runtime.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Go management and source diagnostics require distinct operator/developer modes."},

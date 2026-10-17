@@ -91,7 +91,9 @@ impl RuntimeTargetManager {
         expected_generation: Option<u64>,
         expected_run_id: Option<&str>,
     ) -> Result<Value, String> {
-        validate_operation_name(operation)?;
+        if operation != "desktop.llm.credential.set" {
+            validate_operation_name(operation)?;
+        }
         let _guard = self.switch_lock.lock().await;
         let client = {
             let active = self.active.lock().await;

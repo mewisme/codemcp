@@ -238,6 +238,9 @@ pub async fn desktop_runtime_invoke(
     expected_generation: Option<u64>,
     expected_run_id: Option<String>,
 ) -> Result<Value, String> {
+    if operation == "desktop.llm.credential.set" {
+        return Err("LLM credentials require the protected native entry".into());
+    }
     if operation == "runtime.status.sync" && webview.label() != SHELL_WEBVIEW_LABEL {
         return Err("runtime status sync requires the trusted Desktop shell".into());
     }
@@ -250,6 +253,35 @@ pub async fn desktop_runtime_invoke(
             expected_target_id.as_deref(),
             expected_generation,
             expected_run_id.as_deref(),
+        )
+        .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_llm_credential_set(
+    state: State<'_, NativeState>,
+    webview: tauri::Webview,
+    provider_id: String,
+    credential: String,
+    expected_target_id: String,
+    expected_generation: u64,
+    expected_run_id: String,
+) -> Result<Value, String> {
+    if webview.label() != SHELL_WEBVIEW_LABEL {
+        return Err("LLM credential entry requires the trusted Desktop shell".into());
+    }
+    if credential.trim().is_empty() || credential.len() > 8192 {
+        return Err("LLM credential is empty or exceeds the supported limit".into());
+    }
+    state
+        .runtime_targets()
+        .invoke_operation(
+            "desktop.llm.credential.set",
+            Some(serde_json::json!({"id":provider_id,"credential":credential})),
+            true,
+            Some(&expected_target_id),
+            Some(expected_generation),
+            Some(&expected_run_id),
         )
         .await
 }
