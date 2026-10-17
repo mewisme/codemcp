@@ -339,6 +339,10 @@ func (service *ChatGPTWebService) desktopProfile() chatgptweb.DesktopProfileStat
 	return runtime.ProfileStatus()
 }
 
+func (service *ChatGPTWebService) PassiveDesktopProfile() chatgptweb.DesktopProfileStatus {
+	return service.desktopProfile()
+}
+
 func (service *ChatGPTWebService) Status(ctx context.Context) (ChatGPTWebStatus, error) {
 	return service.status(ctx, false)
 }

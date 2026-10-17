@@ -19,6 +19,7 @@ export const desktopRoutePaths = [
   "/llm",
   "/upstream",
   "/integrations",
+  "/openai-admin",
   "/settings",
 ] as const
 

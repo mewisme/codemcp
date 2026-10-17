@@ -125,6 +125,7 @@ type Status struct {
 type RuntimeSnapshot struct {
 	Configured bool   `json:"configured"`
 	Status     Status `json:"status"`
+	Generation uint64 `json:"generation"`
 }
 
 type Metadata struct {
@@ -1368,7 +1369,7 @@ func (c *Client) Snapshot() RuntimeSnapshot {
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return RuntimeSnapshot{Configured: Configured(c.config), Status: c.statusLocked()}
+	return RuntimeSnapshot{Configured: Configured(c.config), Status: c.statusLocked(), Generation: c.generation}
 }
 
 func (c *Client) statusLocked() Status {

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Desktop now provides a dedicated **OpenAI Services** management page for Go-owned browser diagnostics, ChatGPT Web login/doctor/logout, secure tunnel runtime configuration, admin scope/key controls and managed tunnel resources (list/get/create/update/use/delete). Remote inventory, live browser verification and control-plane operations are explicit actions rather than status polling; trusted Tauri shell IPC handles one-time tunnel credentials. Passive Go status includes tunnel generation and sanitized Go-owned browser/Desktop-profile evidence without treating physical Rust WebViews, attached leases or an enabled flag as proof of authentication or service readiness.
+
 - Desktop now has a dedicated **Integrations** management page for Go-owned RTK, global CodeGraph, TypeSafe and cloudflared executable status, probing and authorized lifecycle actions, alongside inspect-only Ponytail, Caveman, Fanout and semantic diagnostics. The shared runtime status catalog now reports configured RTK/CodeGraph executable-path presence as sanitized scalar evidence without probing, inferring installation or granting implicit readiness; Cloudflare binary state stays separate from active tunnels and CodeGraph workspace indexes.
 
 - Desktop now has a full-window bottom status bar spanning beneath the sidebar and page content, including setup and loading screens. It shows the active runtime connection and target without additional polling, and uses the same neutral background as the titlebar regardless of Canvas Mode.

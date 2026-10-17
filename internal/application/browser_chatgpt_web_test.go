@@ -1637,3 +1637,23 @@ func applicationTestCapabilityWithExecutable(profile browser.ProfileRef, executa
 		ProfileHostPlatform: profile.HostPlatform, Profile: &profile, Candidate: &candidate,
 	}
 }
+
+func TestChatGPTWebPassiveDesktopProfileDoesNotProbeOrStartBrowser(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	service := NewChatGPTWebService()
+	service.Detect = func(context.Context, browser.Options) browser.Capability {
+		t.Fatal("passive desktop read called browser detection")
+		return browser.Capability{}
+	}
+	service.Probe = nil
+	if profile := service.PassiveDesktopProfile(); profile.Available || profile.Ready {
+		t.Fatalf("missing desktop owner was reported ready: %+v", profile)
+	}
+	service.SetDesktopRuntime(newFakeDesktopChatGPTRuntime(chatgptweb.DesktopProfileStatus{
+		Available: true, Ready: false, Capacity: 3, ActiveAgents: 1,
+	}))
+	profile := service.PassiveDesktopProfile()
+	if !profile.Available || profile.Ready || profile.Capacity != 3 || profile.ActiveAgents != 1 {
+		t.Fatalf("passive desktop evidence incorrect: %+v", profile)
+	}
+}

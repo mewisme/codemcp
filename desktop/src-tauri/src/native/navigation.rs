@@ -88,6 +88,7 @@ fn valid_route(value: &str) -> bool {
             | "/settings"
             | "/upstream"
             | "/integrations"
+            | "/openai-admin"
     )
 }
 
@@ -207,6 +208,12 @@ mod tests {
                 .unwrap()
                 .route,
             "/integrations"
+        );
+        assert_eq!(
+            parse_url(&Url::parse("codemcp://desktop/openai-admin").unwrap())
+                .unwrap()
+                .route,
+            "/openai-admin"
         );
         assert_eq!(
             parse_url(&Url::parse("codemcp://desktop/upstream").unwrap())

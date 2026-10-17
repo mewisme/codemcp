@@ -25,6 +25,7 @@ describe("Desktop shell navigation", () => {
     expect(activeDesktopNavigationPath("/settings")).toBe("/settings")
     expect(activeDesktopNavigationPath("/upstream")).toBe("/upstream")
     expect(activeDesktopNavigationPath("/integrations")).toBe("/integrations")
+    expect(activeDesktopNavigationPath("/openai-admin")).toBe("/openai-admin")
     expect(activeDesktopNavigationPath("/unknown")).toBe("/unknown")
   })
 })

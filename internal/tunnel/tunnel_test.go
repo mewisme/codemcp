@@ -238,6 +238,10 @@ func TestTunnelRestartContextReplacesBackendWithoutRestartingRuntime(t *testing.
 	if err := client.WaitUntilReady(readyCtx); err != nil {
 		t.Fatal(err)
 	}
+	firstGeneration := client.Snapshot().Generation
+	if firstGeneration == 0 {
+		t.Fatal("active tunnel must expose a nonzero generation")
+	}
 	if err := client.RestartContext(parent); err != nil {
 		t.Fatal(err)
 	}
@@ -256,6 +260,9 @@ func TestTunnelRestartContextReplacesBackendWithoutRestartingRuntime(t *testing.
 	}
 	if status := client.Status(); !status.Running || !status.Ready {
 		t.Fatalf("restarted tunnel state: %+v", status)
+	}
+	if snapshot := client.Snapshot(); snapshot.Generation <= firstGeneration || !snapshot.Status.Ready {
+		t.Fatalf("restart did not advance passive generation: %+v", snapshot)
 	}
 	if err := client.Stop(); err != nil {
 		t.Fatal(err)

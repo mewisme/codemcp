@@ -54,6 +54,7 @@ func (a *App) componentStatusCandidates(runID string) ([]statussync.BoundTarget,
 		observations["service:tunnel"] = ownerObservation{
 			known: true, running: value.Status.Running, ready: value.Status.Ready && !value.Status.Restarting,
 			degraded: value.Status.Running && (value.Status.PollFailures > 0 || value.Status.Restarting),
+			generation: value.Generation,
 			details:  map[string]int64{"poll_failures": cappedUint(value.Status.PollFailures)},
 		}
 	}
@@ -135,11 +136,28 @@ func (a *App) componentStatusCandidates(runID string) ([]statussync.BoundTarget,
 		// not invoke individual provider Availability callbacks on a read.
 		observations["service:notifications"] = ownerObservation{known: true, running: true}
 	}
-	if a.chatGPTWeb != nil && a.chatGPTWeb.OwnedManager != nil {
-		value := a.chatGPTWeb.OwnedManager.Snapshot()
-		observations["integration:chatgpt-web"] = ownerObservation{
-			known: true, running: value.Running, generation: value.Generation,
-			details: map[string]int64{"active_count": int64(value.ActiveLeases)},
+	if a.chatGPTWeb != nil {
+		if a.chatGPTWeb.OwnedManager != nil {
+			value := a.chatGPTWeb.OwnedManager.Snapshot()
+			observations["integration:browser"] = ownerObservation{
+				known: true, running: value.Running, generation: value.Generation,
+				details: map[string]int64{"active_count": int64(value.ActiveLeases)},
+			}
+			observations["integration:chatgpt-web"] = ownerObservation{
+				known: true, running: value.Running, generation: value.Generation,
+				details: map[string]int64{"active_count": int64(value.ActiveLeases)},
+			}
+		}
+		profile := a.chatGPTWeb.PassiveDesktopProfile()
+		if profile.Available {
+			observations["integration:chatgpt-web"] = ownerObservation{
+				known: true, running: profile.Available,
+				details: map[string]int64{
+					"active_count": int64(max(0, profile.ActiveAgents)),
+					"capacity": int64(max(0, profile.Capacity)),
+					"profile_ready": boolCounter(profile.Ready),
+				},
+			}
 		}
 	}
 	observations["service:approval-notifications"] = ownerObservation{known: a.ApprovalNotifications != nil, running: a.approvalNotificationsReady.Load(), ready: a.approvalNotificationsReady.Load()}
@@ -165,4 +183,11 @@ func cappedUint(value uint64) int64 {
 		return int64(maxInt64)
 	}
 	return int64(value)
+}
+
+func boolCounter(value bool) int64 {
+	if value {
+		return 1
+	}
+	return 0
 }

@@ -287,6 +287,46 @@ pub async fn desktop_llm_credential_set(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_tunnel_credential_set(
+    state: State<'_, NativeState>,
+    webview: tauri::Webview,
+    kind: String,
+    credential: String,
+    expected_target_id: String,
+    expected_generation: u64,
+    expected_run_id: String,
+) -> Result<Value, String> {
+    if webview.label() != SHELL_WEBVIEW_LABEL {
+        return Err("Tunnel credential entry requires the trusted Desktop shell".into());
+    }
+    if credential.trim().is_empty() || credential.len() > 8192 {
+        return Err("Tunnel credential is empty or exceeds the supported limit".into());
+    }
+    let (operation, input) = match kind.as_str() {
+        "admin" => (
+            "tunnel.admin.key.set",
+            serde_json::json!({"Key":credential,"KeySource":"desktop-protected"}),
+        ),
+        "runtime" => (
+            "tunnel.configure",
+            serde_json::json!({"Runtime":{"APIKey":credential}}),
+        ),
+        _ => return Err("Unsupported tunnel credential kind".into()),
+    };
+    state
+        .runtime_targets()
+        .invoke_operation(
+            operation,
+            Some(input),
+            true,
+            Some(&expected_target_id),
+            Some(expected_generation),
+            Some(&expected_run_id),
+        )
+        .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn desktop_surface_set_bounds(
     state: State<'_, NativeState>,
     surface_id: String,
