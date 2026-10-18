@@ -3,6 +3,7 @@ package chatgptweb
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -295,6 +296,17 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 		}
 		*value = tab.paidSlider
 		return nil
+	case strings.Contains(expression, "/*codemcp:paid-slider-focus*/"):
+		tab.sliderAdjustmentCalls++
+		if tab.sliderAdjustmentErr != nil {
+			return tab.sliderAdjustmentErr
+		}
+		value, ok := result.(*focusedPaidSlider)
+		if !ok {
+			return errors.New("paid slider focus result type mismatch")
+		}
+		*value = focusedPaidSlider{Focused: tab.paidSlider.Available, Minimum: tab.paidSlider.Minimum, Maximum: tab.paidSlider.Maximum, Current: tab.paidSlider.Current}
+		return nil
 	case strings.Contains(expression, "/*codemcp:paid-slider-set*/"):
 		tab.sliderAdjustmentCalls++
 		if tab.sliderAdjustmentErr != nil {
@@ -519,6 +531,25 @@ func (tab *driverFakeTab) PressKey(_ context.Context, key string) error {
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
 	tab.keyboardKeys = append(tab.keyboardKeys, key)
+	if key == "ArrowLeft" || key == "ArrowRight" {
+		if tab.keyboardErr != nil {
+			return tab.keyboardErr
+		}
+		if tab.sliderAdjustmentErr != nil {
+			return tab.sliderAdjustmentErr
+		}
+		if tab.sliderAdjustment.Verified {
+			value, err := strconv.Atoi(tab.paidSlider.Current)
+			if err == nil {
+				if key == "ArrowLeft" {
+					value--
+				} else {
+					value++
+				}
+				tab.paidSlider.Current = strconv.Itoa(value)
+			}
+		}
+	}
 	if key == "\x1b" && tab.modelPopoverOpen {
 		tab.modelPopoverEscapes++
 		if tab.keyboardErr == nil {

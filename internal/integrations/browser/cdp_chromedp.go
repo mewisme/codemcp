@@ -21,6 +21,7 @@ import (
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 type chromedpConnector struct{}
@@ -305,6 +306,12 @@ var _ DocumentScriptTab = (*chromedpBrowserTab)(nil)
 func (tab *chromedpBrowserTab) PressKey(ctx context.Context, key string) error {
 	if key == "" {
 		return errors.New("keyboard key is required")
+	}
+	switch key {
+	case "ArrowLeft":
+		key = kb.ArrowLeft
+	case "ArrowRight":
+		key = kb.ArrowRight
 	}
 	return tab.run(ctx, chromedp.KeyEvent(key))
 }

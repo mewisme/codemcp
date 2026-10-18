@@ -1974,7 +1974,7 @@ async fn native_keyboard_callbacks_are_scoped_and_cdp_methods_are_fixed() {
         .await
         .unwrap();
 
-    for key in ["@", " ", "\u{1b}"] {
+    for key in ["@", " ", "\u{1b}", "ArrowLeft", "ArrowRight"] {
         callback
             .handle(
                 SURFACE_KEY_CALLBACK,
@@ -1992,7 +1992,7 @@ async fn native_keyboard_callbacks_are_scoped_and_cdp_methods_are_fixed() {
         .unwrap();
 
     let events = adapter.state.lock().unwrap().input_events.clone();
-    assert_eq!(events.len(), 9); // three events each for @ and Space, two for Escape, one insertText
+    assert_eq!(events.len(), 13);
     let native_label = host.surface_label(RUNTIME_A, SURFACE).unwrap();
     assert!(events.iter().all(|(label, _, _)| label == &native_label));
     assert_eq!(events[0].1, "Input.dispatchKeyEvent");
@@ -2013,8 +2013,16 @@ async fn native_keyboard_callbacks_are_scoped_and_cdp_methods_are_fixed() {
     assert_eq!(events[6].2["type"], "keyDown");
     assert_eq!(events[6].2["key"], "Escape");
     assert_eq!(events[7].2["type"], "keyUp");
-    assert_eq!(events[8].1, "Input.insertText");
-    assert_eq!(events[8].2["text"], "WSL");
+    assert_eq!(events[8].2["key"], "ArrowLeft");
+    assert_eq!(events[8].2["windowsVirtualKeyCode"], 37);
+    assert_eq!(events[8].2["type"], "keyDown");
+    assert_eq!(events[9].2["type"], "keyUp");
+    assert_eq!(events[10].2["key"], "ArrowRight");
+    assert_eq!(events[10].2["windowsVirtualKeyCode"], 39);
+    assert_eq!(events[10].2["type"], "keyDown");
+    assert_eq!(events[11].2["type"], "keyUp");
+    assert_eq!(events[12].1, "Input.insertText");
+    assert_eq!(events[12].2["text"], "WSL");
 
     let previous = events.len();
     for invalid in [

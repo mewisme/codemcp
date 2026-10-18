@@ -714,8 +714,7 @@ impl DesktopSurfaceHost {
         })
     }
 
-    // Only the three composer-control keys used by ChatGPT can cross this
-    // callback. CDP method names and parameters never come from the caller.
+    // Only allowlisted ChatGPT composer and effort keys cross this callback.
     pub(super) fn press_key_surface(
         &self,
         runtime_id: &str,
@@ -732,6 +731,8 @@ impl DesktopSurfaceHost {
                 "@" => ("@", "Digit2", 50, 8, Some("@"), "2", 64),
                 " " => (" ", "Space", 32, 0, Some(" "), " ", 32),
                 "\u{1b}" => ("Escape", "Escape", 27, 0, None, "", 27),
+                "ArrowLeft" => ("ArrowLeft", "ArrowLeft", 37, 0, None, "", 37),
+                "ArrowRight" => ("ArrowRight", "ArrowRight", 39, 0, None, "", 39),
                 _ => {
                     return Err(callback_error(
                         ErrorCode::InvalidArgument,

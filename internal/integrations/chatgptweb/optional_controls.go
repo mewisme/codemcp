@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"go.mewis.me/codemcp/internal/integrations/browser"
 )
 
 // optionalControlDiagnostic contains only capability metadata and fixed reason
@@ -75,8 +77,12 @@ func optionalAdjustmentTimeout(controlTimeout time.Duration) time.Duration {
 
 // configurePaidControls adjusts only the existing model's effort slider.
 // Explicit model selection is handled separately.
-func (driver *Driver) configurePaidControls(ctx context.Context, capabilities controlCapabilities) {
+func (driver *Driver) configurePaidControls(ctx context.Context, capabilities controlCapabilities, managed bool) {
 	if capabilities.ModelControlCount != 1 {
+		return
+	}
+	if _, native := driver.tab.(browser.KeyboardInputTab); managed && !native {
+		driver.recordOptionalControlDiagnostic("skipped", "native_keyboard_unavailable")
 		return
 	}
 	controlCtx, cancel := context.WithTimeout(ctx, optionalAdjustmentTimeout(driver.controlTimeout))
@@ -98,6 +104,9 @@ func (driver *Driver) configurePaidControls(ctx context.Context, capabilities co
 	driver.mu.Lock()
 	effort := driver.effortIntent
 	driver.mu.Unlock()
+	if managed && effort == EffortLow {
+		effort = EffortMedium
+	}
 	target, ok := effortSliderTarget(effort, ticks)
 	if !ok {
 		driver.recordOptionalControlDiagnostic("skipped", "slider_effort_unavailable")
@@ -113,7 +122,7 @@ func (driver *Driver) configurePaidControls(ctx context.Context, capabilities co
 // configureStandaloneThink only applies when the DOM exposes a single Think
 // control without a visible paid effort slider. It never derives behavior
 // from account labels and never alters retained follow-up turns.
-func (driver *Driver) configureStandaloneThink(ctx context.Context, capabilities controlCapabilities) {
+func (driver *Driver) configureStandaloneThink(ctx context.Context, capabilities controlCapabilities, managed bool) {
 	if capabilities.ThinkControlCount != 1 || capabilities.SliderCount != 0 {
 		return
 	}
@@ -121,6 +130,9 @@ func (driver *Driver) configureStandaloneThink(ctx context.Context, capabilities
 	effort := driver.effortIntent
 	driver.mu.Unlock()
 	enabled, ok := effortThinkState(effort)
+	if managed {
+		enabled = true
+	}
 	if !ok {
 		driver.recordOptionalControlDiagnostic("skipped", "think_effort_unavailable")
 		return
@@ -181,9 +193,9 @@ func (driver *Driver) prepareControlsAndComposer(ctx context.Context, request Tu
 	// selection remains a separate strict operation.
 	if initial && selectionErr == nil && capabilityAvailable && ctx.Err() == nil {
 		if capabilities.ThinkControlCount == 1 && capabilities.SliderCount == 0 {
-			driver.configureStandaloneThink(ctx, capabilities)
+			driver.configureStandaloneThink(ctx, capabilities, request.RequireConnector)
 		} else {
-			driver.configurePaidControls(ctx, capabilities)
+			driver.configurePaidControls(ctx, capabilities, request.RequireConnector)
 		}
 	}
 
@@ -200,6 +212,15 @@ func (driver *Driver) prepareControlsAndComposer(ctx context.Context, request Tu
 	}
 	if selectionErr != nil {
 		return selectionErr
+	}
+	if initial && request.RequireConnector && capabilityAvailable &&
+		(capabilities.ModelControlCount == 1 || capabilities.ThinkControlCount == 1) {
+		driver.mu.Lock()
+		verified := driver.optionalControls.Status == "adjusted"
+		driver.mu.Unlock()
+		if !verified {
+			return driverError(ErrorUIContract, "effort", "managed ChatGPT Web effort could not be verified; prompt was not submitted", nil)
+		}
 	}
 	if recoveryErr != nil {
 		return driverError(ErrorUIContract, "composer", "model popover could not be closed or composer focus could not be verified", recoveryErr)

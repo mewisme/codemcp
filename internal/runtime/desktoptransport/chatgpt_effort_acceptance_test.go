@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -40,17 +41,17 @@ type desktopEffortScenario struct {
 type desktopEffortRecorder struct {
 	mu sync.Mutex
 
-	sendCount      int
-	attached       int
-	controls       int
-	autoModel      int
-	slider         int
-	think          int
-	recoveries     int
-	focusChecks    int
-	lastSliderCode string
-	lastThinkCode  string
-	observations   int
+	sendCount     int
+	attached      int
+	controls      int
+	slider        int
+	sliderCurrent int
+	arrowKeys     []string
+	think         int
+	recoveries    int
+	focusChecks   int
+	lastThinkCode string
+	observations  int
 }
 
 func runDesktopEffortProtocol(t *testing.T, scenario desktopEffortScenario) (chatgptweb.TurnResult, *desktopEffortRecorder, error) {
@@ -75,7 +76,23 @@ func runDesktopEffortProtocol(t *testing.T, scenario desktopEffortScenario) (cha
 		switch name {
 		case SurfaceCreateCallback:
 			return json.Marshal(SurfaceCreateResponse{Created: true})
-		case SurfaceNavigateCallback, SurfaceCloseCallback, SurfaceKeyCallback, SurfaceInsertTextCallback:
+		case SurfaceKeyCallback:
+			var request SurfaceKeyRequest
+			if err := json.Unmarshal(payload, &request); err != nil {
+				return nil, err
+			}
+			recorder.mu.Lock()
+			if request.Key == "ArrowRight" || request.Key == "ArrowLeft" {
+				recorder.arrowKeys = append(recorder.arrowKeys, request.Key)
+				if request.Key == "ArrowRight" {
+					recorder.sliderCurrent++
+				} else {
+					recorder.sliderCurrent--
+				}
+			}
+			recorder.mu.Unlock()
+			return json.RawMessage("{}"), nil
+		case SurfaceNavigateCallback, SurfaceCloseCallback, SurfaceInsertTextCallback:
 			return json.RawMessage("{}"), nil
 		case SurfaceEvaluateCallback:
 			var request SurfaceEvaluateRequest
@@ -141,18 +158,14 @@ func runDesktopEffortProtocol(t *testing.T, scenario desktopEffortScenario) (cha
 				value, _ = json.Marshal(map[string]any{"model_verified": !scenario.modelMismatch})
 			case strings.Contains(request.Expression, "/*codemcp:prefer-chat-mode*/"):
 				value = json.RawMessage(`{"verified":true}`)
-			case strings.Contains(request.Expression, "/*codemcp:auto-model*/"):
-				recorder.autoModel++
-				if scenario.optionalError {
-					return nil, errors.New("optional model picker changed")
-				}
-				value = json.RawMessage(`{"selected":true,"changed":true}`)
 			case strings.Contains(request.Expression, "/*codemcp:paid-slider-inspect*/"):
-				value = json.RawMessage(`{"available":true,"minimum":"0","maximum":"2","step":"1","current":"0","description":"Instant"}`)
-			case strings.Contains(request.Expression, "/*codemcp:paid-slider-set*/"):
+				if scenario.optionalError {
+					return nil, errors.New("optional effort slider changed")
+				}
+				value, _ = json.Marshal(map[string]any{"available": true, "minimum": "0", "maximum": "2", "step": "1", "current": strconv.Itoa(recorder.sliderCurrent)})
+			case strings.Contains(request.Expression, "/*codemcp:paid-slider-focus*/"):
 				recorder.slider++
-				recorder.lastSliderCode = request.Expression
-				value = json.RawMessage(`{"verified":true,"changed":true}`)
+				value, _ = json.Marshal(map[string]any{"focused": true, "minimum": "0", "maximum": "2", "current": strconv.Itoa(recorder.sliderCurrent)})
 			case strings.Contains(request.Expression, "/*codemcp:free-think*/"):
 				recorder.think++
 				recorder.lastThinkCode = request.Expression
@@ -264,34 +277,31 @@ func runDesktopEffortProtocol(t *testing.T, scenario desktopEffortScenario) (cha
 
 func TestManagedDesktopAdaptiveEffortProtocolRoundTrip(t *testing.T) {
 	for _, scenario := range []struct {
-		name                                                           string
-		input                                                          desktopEffortScenario
-		wantModelCalls, wantSliderCalls, wantThinkCalls, wantSendCount int
+		name                                           string
+		input                                          desktopEffortScenario
+		wantSliderCalls, wantThinkCalls, wantSendCount int
 	}{
-		{"paid audit medium", desktopEffortScenario{paid: true, prompt: "Audit the runtime", wantSliderTick: "1"}, 1, 1, 0, 1},
-		{"paid architecture high", desktopEffortScenario{paid: true, prompt: "Migrate an entire distributed architecture", wantSliderTick: "2"}, 1, 1, 0, 1},
-		{"paid explicit model", desktopEffortScenario{paid: true, prompt: "Audit the runtime", requestModel: "GPT-6", wantSliderTick: "1"}, 0, 1, 0, 1},
-		{"paid optional control drift", desktopEffortScenario{paid: true, prompt: "Audit the runtime", optionalError: true}, 1, 0, 0, 1},
-		{"Free simple Think off", desktopEffortScenario{prompt: "What is Go?", wantThinkOn: false}, 0, 0, 1, 1},
-		{"Free audit Think on", desktopEffortScenario{prompt: "Audit the runtime", wantThinkOn: true}, 0, 0, 1, 1},
-		{"Free disabled Think", desktopEffortScenario{prompt: "Audit the runtime", thinkDisabled: true, wantThinkOn: true}, 0, 0, 1, 1},
-		{"Free optional control drift", desktopEffortScenario{prompt: "Audit the runtime", optionalError: true, wantThinkOn: true}, 0, 0, 1, 1},
-		{"follow up retains paid controls", desktopEffortScenario{paid: true, prompt: "Audit the runtime", followUp: true, wantSliderTick: "1"}, 1, 1, 0, 2},
-		{"follow up retains Free Think", desktopEffortScenario{prompt: "Audit the runtime", followUp: true, wantThinkOn: true}, 0, 0, 1, 2},
+		{"paid audit medium", desktopEffortScenario{paid: true, prompt: "Audit the runtime", wantSliderTick: "1"}, 1, 0, 1},
+		{"paid architecture high", desktopEffortScenario{paid: true, prompt: "Migrate an entire distributed architecture", wantSliderTick: "2"}, 2, 0, 1},
+		{"paid explicit model", desktopEffortScenario{paid: true, prompt: "Audit the runtime", requestModel: "GPT-6", wantSliderTick: "1"}, 1, 0, 1},
+		{"Free simple Think on", desktopEffortScenario{prompt: "What is Go?", wantThinkOn: true}, 0, 1, 1},
+		{"Free audit Think on", desktopEffortScenario{prompt: "Audit the runtime", wantThinkOn: true}, 0, 1, 1},
+		{"follow up retains paid controls", desktopEffortScenario{paid: true, prompt: "Audit the runtime", followUp: true, wantSliderTick: "1"}, 1, 0, 2},
+		{"follow up retains Free Think", desktopEffortScenario{prompt: "Audit the runtime", followUp: true, wantThinkOn: true}, 0, 1, 2},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			result, rec, err := runDesktopEffortProtocol(t, scenario.input)
 			if err != nil || result.State != chatgptweb.TurnFinal || result.Text != "accepted final answer" {
 				t.Fatalf("managed native callback turn failed: result=%+v err=%v", result, err)
 			}
-			if rec.autoModel != scenario.wantModelCalls || rec.slider != scenario.wantSliderCalls ||
+			if rec.slider != scenario.wantSliderCalls ||
 				rec.think != scenario.wantThinkCalls || rec.sendCount != scenario.wantSendCount ||
 				rec.attached != scenario.wantSendCount || rec.recoveries == 0 || rec.focusChecks == 0 {
 				t.Fatalf("unexpected native callback order: %+v", rec)
 			}
 			if scenario.input.wantSliderTick != "" &&
-				!strings.Contains(rec.lastSliderCode, ",target="+scenario.input.wantSliderTick+";") {
-				t.Fatalf("wrong bounded paid slider intent: %q", rec.lastSliderCode)
+				strconv.Itoa(rec.sliderCurrent) != scenario.input.wantSliderTick {
+				t.Fatalf("wrong verified paid slider tick: %d arrows=%v", rec.sliderCurrent, rec.arrowKeys)
 			}
 			if scenario.wantThinkCalls > 0 {
 				want := "const desired=false;"
@@ -315,6 +325,9 @@ func TestManagedDesktopAdaptiveEffortNeverBypassesHardGates(t *testing.T) {
 		wantSend   int
 	}{
 		{"model mismatch", desktopEffortScenario{paid: true, prompt: "task", requestModel: "unavailable", modelMismatch: true}, chatgptweb.ErrorModelMismatch, 0, 0},
+		{"paid control drift blocks managed prompt", desktopEffortScenario{paid: true, prompt: "task", optionalError: true}, chatgptweb.ErrorUIContract, 0, 0},
+		{"Free disabled Think blocks managed prompt", desktopEffortScenario{prompt: "task", thinkDisabled: true}, chatgptweb.ErrorUIContract, 0, 0},
+		{"Free optional Think drift blocks managed prompt", desktopEffortScenario{prompt: "task", optionalError: true}, chatgptweb.ErrorUIContract, 0, 0},
 		{"popup cannot close after optional failure", desktopEffortScenario{paid: true, prompt: "task", optionalError: true, popoverStuck: true}, chatgptweb.ErrorUIContract, 0, 0},
 		{"focus cannot be verified", desktopEffortScenario{prompt: "task", focusBlocked: true}, chatgptweb.ErrorUIContract, 0, 0},
 		{"composer ambiguous", desktopEffortScenario{prompt: "task", composerCount: 2}, chatgptweb.ErrorUIContract, 0, 0},

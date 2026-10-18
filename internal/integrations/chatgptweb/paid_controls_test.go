@@ -32,10 +32,23 @@ func TestPaidControlsPreserveDefaultModelAndAdjustTaskEffort(t *testing.T) {
 			if err != nil {
 				t.Fatalf("paid adjustment interrupted safe turn: %v", err)
 			}
-			if tab.paidSliderCalls != 1 || tab.sliderAdjustmentCalls != 1 ||
+			steps := 0
+			if tc.effort == EffortMedium {
+				steps = 3
+			} else if tc.effort == EffortHigh {
+				steps = 5
+			}
+			focuses := steps
+			if focuses == 0 {
+				focuses = 1
+			}
+			if tab.paidSliderCalls != 1+steps || tab.sliderAdjustmentCalls != focuses ||
 				tab.recoveryCalls < 1 || tab.focusCalls < 1 || tab.attachCalls != 1 || tab.sendCalls != 1 {
 				t.Fatalf("bad sequence: inspect=%d adjust=%d recover=%d focus=%d attach=%d send=%d",
 					tab.paidSliderCalls, tab.sliderAdjustmentCalls, tab.recoveryCalls, tab.focusCalls, tab.attachCalls, tab.sendCalls)
+			}
+			if len(tab.keyboardKeys) != steps {
+				t.Fatalf("native slider keyboard was not used: %+v", tab.keyboardKeys)
 			}
 			if (tc.model != "" && tab.chatModeCalls != 1) || (tc.model == "" && tab.chatModeCalls != 0) {
 				t.Fatalf("unexpected Chat mode preference call count: %d", tab.chatModeCalls)
@@ -85,6 +98,40 @@ func TestPaidControlFailuresSoftSkipWithoutUnsafeSubmission(t *testing.T) {
 	}
 }
 
+func TestManagedAgentRefusesPromptWhenEffortCannotBeVerified(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*driverFakeTab)
+	}{
+		{"slider inspection unavailable", func(tab *driverFakeTab) { tab.paidSliderErr = errors.New("slider unavailable") }},
+		{"native arrow blocked", func(tab *driverFakeTab) { tab.keyboardErr = errors.New("key blocked") }},
+		{"native arrow did not move slider", func(tab *driverFakeTab) { tab.sliderAdjustment.Verified = false }},
+		{"slider missing", func(tab *driverFakeTab) { tab.paidSlider.Available = false }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tab := paidReadyTab()
+			tc.setup(tab)
+			driver := testDriver(t, tab)
+			_, err := driver.Start(context.Background(), TurnRequest{Prompt: "Audit the backend", WorkspaceID: "ws_test", RequireConnector: true, ConnectorName: testConnectorName})
+			if !IsDriverErrorCode(err, ErrorUIContract) || tab.attachCalls != 0 || tab.plainAttachCalls != 0 || tab.sendCalls != 0 {
+				t.Fatalf("unverified managed effort submitted prompt: err=%v attach=%d plain=%d send=%d", err, tab.attachCalls, tab.plainAttachCalls, tab.sendCalls)
+			}
+		})
+	}
+}
+
+func TestManagedAgentAvoidsFirstSliderTick(t *testing.T) {
+	tab := paidReadyTab()
+	driver := testDriver(t, tab)
+	driver.effortIntent = EffortLow
+	if err := driver.prepareControlsAndComposer(context.Background(), TurnRequest{RequireConnector: true}, true); err != nil {
+		t.Fatalf("managed medium effort unavailable: %v", err)
+	}
+	if tab.paidSlider.Current != "3" || len(tab.keyboardKeys) != 3 {
+		t.Fatalf("managed agent used first tick or did not use native keys: slider=%s keys=%v", tab.paidSlider.Current, tab.keyboardKeys)
+	}
+}
+
 func TestPaidControlSoftFailureDoesNotBypassComposerSafety(t *testing.T) {
 	tab := paidReadyTab()
 	tab.paidSliderErr = errors.New("selector mismatch")
@@ -128,7 +175,7 @@ func TestPaidDOMScriptsFitDesktopTransportAndAvoidDirectAPIs(t *testing.T) {
 	if !ok {
 		t.Fatal("64-tick slider should be supported")
 	}
-	for _, expression := range []string{preferChatModeExpression(), inspectPaidSliderExpression(), adjustPaidSliderExpression(63, ticks)} {
+	for _, expression := range []string{preferChatModeExpression(), inspectPaidSliderExpression(), focusPaidSliderExpression(), adjustPaidSliderExpression(63, ticks)} {
 		if len(expression) >= 32*1024 {
 			t.Fatalf("Desktop WebSurface Evaluate expression exceeds 32 KiB: %d", len(expression))
 		}

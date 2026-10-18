@@ -3,8 +3,10 @@ package chatgptweb
 import (
 	"context"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.mewis.me/codemcp/internal/integrations/browser"
 )
@@ -125,6 +127,95 @@ type sliderAdjustmentResult struct {
 	Changed  bool `json:"changed"`
 }
 
+type focusedPaidSlider struct {
+	Focused bool   `json:"focused"`
+	Current string `json:"current"`
+	Minimum string `json:"minimum"`
+	Maximum string `json:"maximum"`
+}
+
+func focusPaidSliderExpression() string {
+	return fmt.Sprintf(`/*codemcp:paid-slider-focus*/(async()=>{%s
+const menu=await openPicker();
+const sliders=[...menu.querySelectorAll('[role="slider"][aria-valuenow]')].filter(visible);
+if(sliders.length!==1||disabled(sliders[0]))throw new Error('slider unavailable or ambiguous');
+const slider=sliders[0];
+slider.focus();
+return {focused:document.activeElement===slider,current:slider.getAttribute('aria-valuenow')||'',minimum:slider.getAttribute('aria-valuemin')||'',maximum:slider.getAttribute('aria-valuemax')||''};
+})()`, paidPickerPrelude())
+}
+
+func adjustPaidSliderNative(ctx context.Context, tab browser.BrowserTab, keyboard browser.KeyboardInputTab, target float64, ticks []float64) (sliderAdjustmentResult, error) {
+	indexOf := func(raw string) int {
+		value, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return -1
+		}
+		for index, tick := range ticks {
+			if math.Abs(value-tick) < 1e-7 {
+				return index
+			}
+		}
+		return -1
+	}
+	var focus focusedPaidSlider
+	if err := tab.Evaluate(ctx, focusPaidSliderExpression(), &focus); err != nil {
+		return sliderAdjustmentResult{}, err
+	}
+	if !focus.Focused || indexOf(focus.Minimum) != 0 || indexOf(focus.Maximum) != len(ticks)-1 {
+		return sliderAdjustmentResult{}, fmt.Errorf("paid slider focus or bounds could not be verified")
+	}
+	current := indexOf(focus.Current)
+	targetIndex := -1
+	for index, tick := range ticks {
+		if math.Abs(tick-target) < 1e-7 {
+			targetIndex = index
+			break
+		}
+	}
+	if current < 0 || targetIndex < 0 {
+		return sliderAdjustmentResult{}, fmt.Errorf("paid slider tick is unknown")
+	}
+	changed := false
+	for current != targetIndex {
+		key, expected := "ArrowRight", current+1
+		if targetIndex < current {
+			key, expected = "ArrowLeft", current-1
+		}
+		if err := keyboard.PressKey(ctx, key); err != nil {
+			return sliderAdjustmentResult{}, err
+		}
+		deadline := time.Now().Add(550 * time.Millisecond)
+		for {
+			observed, err := inspectPaidSlider(ctx, tab)
+			if err != nil || !observed.Available || indexOf(observed.Minimum) != 0 || indexOf(observed.Maximum) != len(ticks)-1 {
+				return sliderAdjustmentResult{}, fmt.Errorf("native paid slider state could not be verified")
+			}
+			next := indexOf(observed.Current)
+			if next == expected {
+				break
+			}
+			if next != current || time.Now().After(deadline) {
+				return sliderAdjustmentResult{}, fmt.Errorf("native paid slider step could not be verified")
+			}
+			select {
+			case <-ctx.Done():
+				return sliderAdjustmentResult{}, ctx.Err()
+			case <-time.After(65 * time.Millisecond):
+			}
+		}
+		changed = true
+		current = expected
+		if current != targetIndex {
+			focus = focusedPaidSlider{}
+			if err := tab.Evaluate(ctx, focusPaidSliderExpression(), &focus); err != nil || !focus.Focused || indexOf(focus.Current) != current {
+				return sliderAdjustmentResult{}, fmt.Errorf("paid slider lost focus between steps")
+			}
+		}
+	}
+	return sliderAdjustmentResult{Verified: true, Changed: changed}, nil
+}
+
 func adjustPaidSliderExpression(target float64, ticks []float64) string {
 	// The numeric tick sequence was checked by sliderTicks and effortSliderTarget.
 	// Copy only bounded numeric arguments into browser JavaScript, never task text.
@@ -185,6 +276,9 @@ return {verified:true,changed:true};
 }
 
 func adjustPaidSlider(ctx context.Context, tab browser.BrowserTab, target float64, ticks []float64) (sliderAdjustmentResult, error) {
+	if keyboard, ok := tab.(browser.KeyboardInputTab); ok {
+		return adjustPaidSliderNative(ctx, tab, keyboard, target, ticks)
+	}
 	var result sliderAdjustmentResult
 	if err := tab.Evaluate(ctx, adjustPaidSliderExpression(target, ticks), &result); err != nil {
 		return sliderAdjustmentResult{}, err

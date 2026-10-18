@@ -71,6 +71,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- ChatGPT Web managed subagents now adjust the paid effort slider with trusted browser keyboard Arrow keys and verify each DOM-reported step instead of relying on ignored synthetic key events. When a detected paid slider or standalone Think control cannot be verified, the managed turn stops before prompt submission rather than silently falling back to the default effort.
+
 - Desktop Activity now offers a bounded, authenticated Go runtime journal inspector with cursor-safe log reads and explicit stale-session refusal; approval stream projections suppress expired pending decisions. Deep-linked workspace and approval routes require the selected runtime target, run and generation before exposing resource context, and System Center regressions cover unknown/disabled/foreign component states.
 
 - Runtime telemetry preference changes now verify the saved Go state and re-read the effective policy before displaying confirmation; managed Skill review freezes the selected scope/source/name and checks the returned Go result before showing completion. Process list/detail Desktop parity is backed by authenticated workspace-isolated Go control transport regressions.
