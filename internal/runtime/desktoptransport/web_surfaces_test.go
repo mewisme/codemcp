@@ -57,7 +57,7 @@ func TestRemoteWebSurfaceNativeKeyboardAllowlistAndLeaseBinding(t *testing.T) {
 		return json.RawMessage("{}"), nil
 	}}
 	tab := newRemoteWebSurfaceTab("surface_keyboard", "dsk_keyboard", desktopprotocol.SurfaceCapabilities{Keyboard: true}, caller)
-	for _, key := range []string{"@", " ", "\x1b"} {
+	for _, key := range []string{"@", " ", "\x1b", "ArrowRight", "ArrowLeft"} {
 		if err := tab.PressKey(t.Context(), key); err != nil {
 			t.Fatal(err)
 		}
@@ -65,7 +65,7 @@ func TestRemoteWebSurfaceNativeKeyboardAllowlistAndLeaseBinding(t *testing.T) {
 	if err := tab.InsertText(t.Context(), "WSL"); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(calls, "|") != "key:@|key: |key:\x1b|text:WSL" {
+	if strings.Join(calls, "|") != "key:@|key: |key:\x1b|key:ArrowRight|key:ArrowLeft|text:WSL" {
 		t.Fatalf("keyboard callback sequence=%q", calls)
 	}
 	for _, key := range []string{"Enter", "Tab", "x", ""} {
@@ -79,7 +79,7 @@ func TestRemoteWebSurfaceNativeKeyboardAllowlistAndLeaseBinding(t *testing.T) {
 	if err := tab.InsertText(t.Context(), string([]byte{0xff})); err == nil {
 		t.Fatal("accepted invalid UTF-8")
 	}
-	if len(calls) != 4 {
+	if len(calls) != 6 {
 		t.Fatalf("rejected keyboard input reached host: %v", calls)
 	}
 	oldHost := newRemoteWebSurfaceTab("surface_keyboard", "dsk_keyboard", desktopprotocol.SurfaceCapabilities{}, caller)
@@ -93,7 +93,7 @@ func TestRemoteWebSurfaceNativeKeyboardAllowlistAndLeaseBinding(t *testing.T) {
 	if err := tab.PressKey(t.Context(), "@"); err == nil {
 		t.Fatal("closed tab received keyboard input")
 	}
-	if len(calls) != 4 {
+	if len(calls) != 6 {
 		t.Fatalf("closed tab sent callback: %v", calls)
 	}
 }

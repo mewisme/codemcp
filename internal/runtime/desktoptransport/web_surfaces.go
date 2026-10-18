@@ -968,7 +968,7 @@ func (tab *RemoteWebSurfaceTab) PressKey(ctx context.Context, key string) error 
 	if !tab.caps.Keyboard {
 		return errors.New("desktop WebSurface host does not support native keyboard")
 	}
-	if key != "@" && key != " " && key != "\x1b" {
+	if key != "@" && key != " " && key != "\x1b" && key != "ArrowLeft" && key != "ArrowRight" {
 		return errors.New("desktop WebSurface keyboard key is not allowlisted")
 	}
 	if err := tab.ensureOpen(); err != nil {

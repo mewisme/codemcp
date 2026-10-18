@@ -31,32 +31,56 @@ func (driver *Driver) recordOptionalControlDiagnostic(status, reason string) {
 	slog.Debug("ChatGPT Web optional control discovery", "status", status, "reason", reason)
 }
 
-func (driver *Driver) discoverOptionalControls(ctx context.Context) (controlCapabilities, bool) {
-	probeCtx, cancel := context.WithTimeout(ctx, optionalProbeTimeout(driver.controlTimeout))
+func (driver *Driver) discoverOptionalControls(ctx context.Context, managed bool) (controlCapabilities, bool) {
+	budget := optionalProbeTimeout(driver.controlTimeout)
+	if managed {
+		budget = min(driver.controlTimeout, 6*time.Second)
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	capabilities, err := inspectControlCapabilities(probeCtx, driver.tab)
-	if err != nil {
-		reason := "probe_unavailable"
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
-			reason = "probe_timeout"
+	for {
+		capabilities, err := inspectControlCapabilities(probeCtx, driver.tab)
+		if err != nil && !managed {
+			reason := "probe_unavailable"
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+				reason = "probe_timeout"
+			}
+			driver.recordOptionalControlDiagnostic("skipped", reason)
+			return controlCapabilities{}, false
 		}
-		driver.recordOptionalControlDiagnostic("skipped", reason)
-		return controlCapabilities{}, false
+		if err == nil {
+			if capabilities.Origin != "https://chatgpt.com" {
+				driver.recordOptionalControlDiagnostic("skipped", "unexpected_origin")
+				return controlCapabilities{}, false
+			}
+			if capabilities.ComposerCount > 1 || capabilities.ModelControlCount > 1 || capabilities.ThinkControlCount > 1 || capabilities.SliderCount > 1 || capabilities.ModelMenuCount > 1 {
+				driver.recordOptionalControlDiagnostic("skipped", "ambiguous_controls")
+				return controlCapabilities{}, false
+			}
+			if capabilities.ComposerCount == 1 && (capabilities.ModelControlCount == 1 || capabilities.ThinkControlCount == 1) {
+				driver.recordOptionalControlDiagnostic("available", "capabilities_detected")
+				return capabilities, true
+			}
+			if !managed {
+				driver.recordOptionalControlDiagnostic("skipped", "controls_unavailable")
+				return controlCapabilities{}, false
+			}
+		}
+		if !managed || probeCtx.Err() != nil {
+			break
+		}
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-probeCtx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+		if probeCtx.Err() != nil {
+			break
+		}
 	}
-	if capabilities.Origin != "https://chatgpt.com" {
-		driver.recordOptionalControlDiagnostic("skipped", "unexpected_origin")
-		return controlCapabilities{}, false
-	}
-	if capabilities.ComposerCount != 1 || capabilities.ModelControlCount > 1 || capabilities.ThinkControlCount > 1 || capabilities.SliderCount > 1 || capabilities.ModelMenuCount > 1 {
-		driver.recordOptionalControlDiagnostic("skipped", "ambiguous_controls")
-		return controlCapabilities{}, false
-	}
-	if capabilities.ModelControlCount == 0 && capabilities.ThinkControlCount == 0 {
-		driver.recordOptionalControlDiagnostic("skipped", "controls_unavailable")
-		return controlCapabilities{}, false
-	}
-	driver.recordOptionalControlDiagnostic("available", "capabilities_detected")
-	return capabilities, true
+	driver.recordOptionalControlDiagnostic("skipped", "controls_unavailable")
+	return controlCapabilities{}, false
 }
 
 func optionalAdjustmentTimeout(controlTimeout time.Duration) time.Duration {
@@ -74,7 +98,11 @@ func (driver *Driver) configurePaidControls(ctx context.Context, request TurnReq
 	if capabilities.ModelControlCount != 1 {
 		return false
 	}
-	controlCtx, cancel := context.WithTimeout(ctx, optionalAdjustmentTimeout(driver.controlTimeout))
+	budget := optionalAdjustmentTimeout(driver.controlTimeout)
+	if request.RequireNonInstant {
+		budget = min(driver.controlTimeout, 8*time.Second)
+	}
+	controlCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	driver.mu.Lock()
 	effort := driver.effortIntent
@@ -166,7 +194,7 @@ func (driver *Driver) prepareControlsAndComposer(ctx context.Context, request Tu
 	capabilityAvailable := false
 	nonInstantVerified := !initial || !request.RequireNonInstant
 	if initial {
-		capabilities, capabilityAvailable = driver.discoverOptionalControls(ctx)
+		capabilities, capabilityAvailable = driver.discoverOptionalControls(ctx, request.RequireNonInstant)
 	}
 	if initial && capabilityAvailable && capabilities.ModelControlCount == 1 &&
 		strings.TrimSpace(request.Model) != "" && ctx.Err() == nil {

@@ -70,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Managed ChatGPT Web effort selection now waits for the composer model control to hydrate, then uses trusted CDP/native ArrowLeft/ArrowRight input with ARIA verification for Medium/High sliders rather than synthetic JavaScript keyboard events. Chromium CDP acceptance and browser/transport/driver regressions cover the corrected behavior; temporary Go DOM trace instrumentation has been removed.
+
 - Desktop reviewer approval and denial now enforce the native confirmation boundary for review-classified mutations; authenticated Go reviewer tests prove no unconfirmed dispatch. Canonical Desktop coverage now certifies Go-bound approve/deny terminals, explanation status/detail, signed Runtime status synchronization, and the full LLM management UI after independent transport, stale-session, redaction and first-class UI regression checks.
 
 - ChatGPT Web managed subagents now use task-selected Medium/High effort without separate capability probes, cached inventories, ordinal effort parameters or special Desktop probe surfaces. The owned child tab verifies the selected paid effort (slider or supported ordered menu), while Free sessions enable Think; unverified selections cannot submit a managed-agent prompt.

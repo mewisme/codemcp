@@ -5,12 +5,45 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestManagedControlsWaitForDelayedHydration(t *testing.T) {
+	tab := paidReadyTab()
+	tab.probeUnavailableUntil = 3
+	driver := testDriver(t, tab)
+	driver.controlTimeout = 750 * time.Millisecond
+	capabilities, available := driver.discoverOptionalControls(context.Background(), true)
+	if !available || capabilities.ModelControlCount != 1 || tab.probeCalls < 4 {
+		t.Fatalf("managed control hydration not retried: available=%t probe=%+v calls=%d", available, capabilities, tab.probeCalls)
+	}
+}
+
+func TestManagedPaidSliderUsesNativeArrowKeys(t *testing.T) {
+	tab := paidReadyTab()
+	tab.paidSlider.Maximum = "2"
+	tab.attachText = "Migrate distributed architecture"
+	driver := testDriver(t, tab)
+	_, err := driver.Start(context.Background(), TurnRequest{Prompt: tab.attachText, RequireNonInstant: true})
+	if err != nil || tab.paidSlider.Current != "2" || tab.sendCalls != 1 || tab.attachCalls != 1 {
+		t.Fatalf("native slider could not verify high effort: err=%v current=%s attach=%d send=%d", err, tab.paidSlider.Current, tab.attachCalls, tab.sendCalls)
+	}
+	count := 0
+	for _, key := range tab.keyboardKeys {
+		if key == "ArrowRight" {
+			count++
+		}
+	}
+	if count != 2 || tab.sliderAdjustmentCalls != 2 {
+		t.Fatalf("high effort did not use two native arrows: %v moves=%d", tab.keyboardKeys, tab.sliderAdjustmentCalls)
+	}
+}
 
 func paidReadyTab() *driverFakeTab {
 	tab := readyComposerTurnTab()
 	tab.probe = controlCapabilities{Origin: "https://chatgpt.com", ComposerCount: 1, ModelControlCount: 1}
 	tab.paidSlider = paidSliderSnapshot{Available: true, Minimum: "0", Maximum: "5", Current: "0", Description: "Instant"}
+	tab.nativeSlider = true
 	return tab
 }
 
@@ -33,7 +66,7 @@ func TestPaidControlsApplyAutomaticModelAndTaskEffort(t *testing.T) {
 			if err != nil {
 				t.Fatalf("paid adjustment interrupted safe turn: %v", err)
 			}
-			if tab.autoModelCalls != tc.wantAuto || tab.paidSliderCalls != 1 || tab.sliderAdjustmentCalls != 1 ||
+			if tab.autoModelCalls != tc.wantAuto || tab.paidSliderCalls < 2 || tab.sliderAdjustmentCalls < 1 ||
 				tab.recoveryCalls < 1 || tab.focusCalls < 1 || tab.attachCalls != 1 || tab.sendCalls != 1 {
 				t.Fatalf("bad sequence: auto=%d inspect=%d adjust=%d recover=%d focus=%d attach=%d send=%d",
 					tab.autoModelCalls, tab.paidSliderCalls, tab.sliderAdjustmentCalls, tab.recoveryCalls, tab.focusCalls, tab.attachCalls, tab.sendCalls)
