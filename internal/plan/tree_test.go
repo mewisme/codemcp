@@ -194,3 +194,98 @@ func TestTypedPlanTreeCompletedAcceptanceCannotRegress(t *testing.T) {
 		t.Fatalf("terminal acceptance regression = %v", err)
 	}
 }
+
+func TestTypedPlanTreeUpdateKeepsCompletedHistoryImmutable(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(*PlanTree)
+	}{
+		{"completed task title", func(next *PlanTree) { next.Phases[0].Tasks[0].Title = "Renamed behavior" }},
+		{"completed task detail reference", func(next *PlanTree) { next.Phases[0].Tasks[0].DetailsRef = "other-contract" }},
+		{"completed task order", func(next *PlanTree) {
+			next.Phases[0].Tasks[0], next.Phases[0].Tasks[1] = next.Phases[0].Tasks[1], next.Phases[0].Tasks[0]
+		}},
+		{"completed phase overview", func(next *PlanTree) { next.Phases[0].Overview = "Changed completed requirements" }},
+		{"completed phase title", func(next *PlanTree) { next.Phases[0].Title = "Renamed completed capability" }},
+		{"append completed task", func(next *PlanTree) {
+			next.Phases[0].Tasks = append(next.Phases[0].Tasks, TreeTask{ID: "1A.7", Title: "Extra completed task", Status: TaskCompleted})
+		}},
+		{"append pending task to closed phase", func(next *PlanTree) {
+			next.Phases[0].Tasks = append(next.Phases[0].Tasks, TreeTask{ID: "1A.7", Title: "Reopened work", Status: TaskPending})
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			prior := fixturePlanTree()
+			next := fixturePlanTree()
+			tc.edit(&next)
+			if err := ValidatePlanTreeUpdate(prior, next); !IsErrorCode(err, ErrorStateRegression) {
+				t.Fatalf("completed work changed without state regression: %v", err)
+			}
+		})
+	}
+}
+
+func TestTypedPlanTreeUpdateProtectsCompletedTaskPositionWithinActivePhase(t *testing.T) {
+	prior := fixturePlanTree()
+	prior.Phases[1].Tasks[0].Status = TaskCompleted
+	next := fixturePlanTree()
+	next.Phases[1].Tasks[0].Status = TaskCompleted
+	next.Phases[1].Tasks = append([]TreeTask{
+		{ID: "21.2", Title: "Inserted before completed task", Status: TaskCompleted},
+	}, next.Phases[1].Tasks...)
+	if err := next.Validate(); err != nil {
+		t.Fatalf("reordered task model must be otherwise valid: %v", err)
+	}
+	if err := ValidatePlanTreeUpdate(prior, next); !IsErrorCode(err, ErrorStateRegression) {
+		t.Fatalf("moved completed task = %v", err)
+	}
+	clean := fixturePlanTree()
+	clean.Phases[1].Tasks[0].Status = TaskCompleted
+	clean.Phases[1].Tasks = append(clean.Phases[1].Tasks,
+		TreeTask{ID: "21.9", Title: "Additional unfinished coverage", Status: TaskPending})
+	if err := ValidatePlanTreeUpdate(prior, clean); err != nil {
+		t.Fatalf("append pending task after completed prefix: %v", err)
+	}
+}
+
+func TestTypedPlanTreeUpdateProtectsCompletedAcceptance(t *testing.T) {
+	prior := treeFromTerminal(t)
+	prior.Acceptance = append(prior.Acceptance,
+		TreeAcceptance{ID: "A2", Title: "Operator acceptance", Status: TaskPending})
+	if err := prior.Validate(); err != nil {
+		t.Fatalf("partially accepted tree: %v", err)
+	}
+	copyTree := func() PlanTree {
+		next := prior
+		next.Acceptance = append([]TreeAcceptance(nil), prior.Acceptance...)
+		return next
+	}
+	next := copyTree()
+	next.Acceptance[0].Title = "Altered accepted requirement"
+	if err := ValidatePlanTreeUpdate(prior, next); !IsErrorCode(err, ErrorStateRegression) {
+		t.Fatalf("modified accepted gate = %v", err)
+	}
+	next = copyTree()
+	next.Acceptance[0], next.Acceptance[1] = next.Acceptance[1], next.Acceptance[0]
+	if err := ValidatePlanTreeUpdate(prior, next); !IsErrorCode(err, ErrorStateRegression) {
+		t.Fatalf("reordered completed acceptance = %v", err)
+	}
+	next = copyTree()
+	next.Acceptance[1].Status = TaskCompleted
+	if err := ValidatePlanTreeUpdate(prior, next); err != nil {
+		t.Fatalf("legal terminal acceptance = %v", err)
+	}
+}
+
+func TestTypedPlanTreeUpdateRejectsTerminalStructuralMutations(t *testing.T) {
+	prior := treeFromTerminal(t)
+	next := treeFromTerminal(t)
+	if err := ValidatePlanTreeUpdate(prior, next); err != nil {
+		t.Fatalf("terminal no-op should be idempotent: %v", err)
+	}
+	next.Overview = "Rewrite completed plan overview"
+	if err := ValidatePlanTreeUpdate(prior, next); !IsErrorCode(err, ErrorStateRegression) {
+		t.Fatalf("completed plan reopened through metadata: %v", err)
+	}
+}

@@ -2,6 +2,7 @@ package plan
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -170,6 +171,7 @@ func (tree PlanTree) Validate() error {
 		}
 	}
 	acceptanceIDs := make(map[string]struct{}, len(tree.Acceptance))
+	seenIncompleteAcceptance := false
 	for index, gate := range tree.Acceptance {
 		field := fmt.Sprintf("acceptance[%d]", index)
 		if !treeAcceptancePattern.MatchString(gate.ID) || len(gate.ID) > MaxTreeTaskIDLength {
@@ -187,6 +189,12 @@ func (tree PlanTree) Validate() error {
 		}
 		if gate.Status == TaskCompleted && incompletePhase {
 			return validationError(ErrorStateRegression, field+".status", 0, "acceptance cannot complete before all phases")
+		}
+		if gate.Status == TaskCompleted && seenIncompleteAcceptance {
+			return validationError(ErrorStateRegression, field+".status", 0, "completed acceptance gates must form an ordered prefix")
+		}
+		if gate.Status != TaskCompleted {
+			seenIncompleteAcceptance = true
 		}
 	}
 	return nil
@@ -213,59 +221,66 @@ func ValidatePlanTreeUpdate(previous, next PlanTree) error {
 	if previous.Name != next.Name || previous.Worktree != next.Worktree {
 		return validationError(ErrorStateRegression, "name", 0, "plan or worktree identity cannot change")
 	}
-	nextPhases := make(map[string]TreePhase, len(next.Phases))
-	for _, phase := range next.Phases {
-		nextPhases[phase.ID] = phase
+	if previous.DerivedV2Status() == StatusCompleted && !reflect.DeepEqual(previous, next) {
+		return validationError(ErrorStateRegression, "plan", 0, "completed plans cannot be modified")
+	}
+	nextPhases := make(map[string]int, len(next.Phases))
+	for index, phase := range next.Phases {
+		nextPhases[phase.ID] = index
 	}
 	for index, priorPhase := range previous.Phases {
-		updated, exists := nextPhases[priorPhase.ID]
+		nextIndex, exists := nextPhases[priorPhase.ID]
 		completedPhase := true
+		hasCompletedTasks := false
 		for _, task := range priorPhase.Tasks {
 			if task.Status != TaskCompleted {
 				completedPhase = false
+			} else {
+				hasCompletedTasks = true
 			}
 		}
-		if completedPhase && (!exists || updated.Title != priorPhase.Title || index >= len(next.Phases) || next.Phases[index].ID != priorPhase.ID) {
-			return validationError(ErrorStateRegression, "phases", 0, "completed phase identity and order cannot change")
-		}
 		if !exists {
-			for _, task := range priorPhase.Tasks {
-				if task.Status == TaskCompleted {
-					return validationError(ErrorStateRegression, "phases", 0, "phase with completed tasks cannot be removed")
-				}
+			if hasCompletedTasks {
+				return validationError(ErrorStateRegression, "phases", 0, "phase with completed tasks cannot be removed")
 			}
 			continue
 		}
-		currentTasks := make(map[string]TreeTask, len(updated.Tasks))
-		for _, task := range updated.Tasks {
-			currentTasks[task.ID] = task
+		updated := next.Phases[nextIndex]
+		if hasCompletedTasks && (nextIndex != index || updated.Title != priorPhase.Title) {
+			return validationError(ErrorStateRegression, "phases", 0, "phase with completed work cannot change identity or position")
 		}
-		for _, task := range priorPhase.Tasks {
+		if completedPhase && !reflect.DeepEqual(priorPhase, updated) {
+			return validationError(ErrorStateRegression, "phases", 0, "completed phase cannot change its contents")
+		}
+		currentTasks := make(map[string]int, len(updated.Tasks))
+		for taskIndex, task := range updated.Tasks {
+			currentTasks[task.ID] = taskIndex
+		}
+		for taskIndex, task := range priorPhase.Tasks {
 			if task.Status != TaskCompleted {
 				continue
 			}
-			current, ok := currentTasks[task.ID]
-			if !ok || current.Status != TaskCompleted || current.Title != task.Title {
-				return validationError(ErrorStateRegression, "phases.tasks", 0, "completed task identity or state cannot regress")
+			currentIndex, ok := currentTasks[task.ID]
+			if !ok || currentIndex != taskIndex || !reflect.DeepEqual(updated.Tasks[currentIndex], task) {
+				return validationError(ErrorStateRegression, "phases.tasks", 0, "completed task identity, position or state cannot change")
 			}
 		}
 	}
-	currentAcceptance := make(map[string]TreeAcceptance, len(next.Acceptance))
-	for _, gate := range next.Acceptance {
-		currentAcceptance[gate.ID] = gate
+	currentAcceptance := make(map[string]int, len(next.Acceptance))
+	for index, gate := range next.Acceptance {
+		currentAcceptance[gate.ID] = index
 	}
-	for _, gate := range previous.Acceptance {
+	for index, gate := range previous.Acceptance {
 		if gate.Status != TaskCompleted {
 			continue
 		}
-		current, ok := currentAcceptance[gate.ID]
-		if !ok || current.Status != TaskCompleted || current.Title != gate.Title {
-			return validationError(ErrorStateRegression, "acceptance", 0, "completed acceptance identity or state cannot regress")
+		currentIndex, ok := currentAcceptance[gate.ID]
+		if !ok || currentIndex != index || !reflect.DeepEqual(next.Acceptance[currentIndex], gate) {
+			return validationError(ErrorStateRegression, "acceptance", 0, "completed acceptance identity, position or state cannot change")
 		}
 	}
 	return nil
 }
-
 func validateTaskState(status TaskState, reason, field string) error {
 	switch status {
 	case TaskPending, TaskInProgress, TaskBlocked, TaskCompleted:
