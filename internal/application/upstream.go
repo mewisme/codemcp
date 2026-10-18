@@ -124,29 +124,37 @@ func RedactUpstreamServer(server upstream.Server) upstream.Server {
 	return upstream.RedactServer(server)
 }
 
-func (service *UpstreamService) validateExpected(ctx context.Context, operation capability.ID, id, expected string) error {
+func (service *UpstreamService) mutationExpected(ctx context.Context, operation capability.ID, expected string) (upstream.MutationPrecondition, error) {
 	expected = strings.TrimSpace(expected)
 	if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop && expected == "" {
-		return operationError(operation, ErrorInvalidArgument, errors.New("Desktop upstream mutation requires a fresh Go owner precondition"))
+		return nil, operationError(operation, ErrorInvalidArgument, errors.New("Desktop upstream mutation requires a fresh Go owner precondition"))
 	}
 	if expected == "" {
-		return nil
+		return nil, nil
 	}
-	current, err := service.get(operation, id)
-	if err != nil {
-		return err
-	}
-	actual := UpstreamFingerprint(current)
-	if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop {
-		actual, err = desktopUpstreamFingerprint(current)
-		if err != nil {
-			return operationError(operation, ErrorUnavailable, errors.New("Desktop upstream precondition unavailable"))
+	desktop := OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop
+	return func(current upstream.Server) (bool, error) {
+		actual := UpstreamFingerprint(current)
+		if desktop {
+			var err error
+			actual, err = desktopUpstreamFingerprint(current)
+			if err != nil {
+				return false, operationError(operation, ErrorUnavailable, errors.New("Desktop upstream precondition unavailable"))
+			}
 		}
-	}
-	if !hmac.Equal([]byte(actual), []byte(expected)) {
+		return hmac.Equal([]byte(actual), []byte(expected)), nil
+	}, nil
+}
+
+func classifyConditionalUpstreamError(operation capability.ID, err error) error {
+	switch {
+	case errors.Is(err, upstream.ErrMutationNotFound):
+		return operationError(operation, ErrorNotFound, err)
+	case errors.Is(err, upstream.ErrMutationConflict):
 		return operationError(operation, ErrorConflict, errors.New("upstream server changed since this view was rendered"))
+	default:
+		return classifyUpstreamRuntimeError(operation, err)
 	}
-	return nil
 }
 
 func NewUpstreamService(manager *upstream.Manager, reconcile ...func(context.Context) error) *UpstreamService {
@@ -259,11 +267,16 @@ func (service *UpstreamService) CreateBatch(ctx context.Context, servers []upstr
 }
 
 func (service *UpstreamService) Update(ctx context.Context, id string, server upstream.Server) (Result[upstream.Server], error) {
+	return service.updateExpected(ctx, id, server, "")
+}
+
+func (service *UpstreamService) updateExpected(ctx context.Context, id string, server upstream.Server, fingerprint string) (Result[upstream.Server], error) {
 	return runOperation(ctx, "UPSTREAM", capability.UpstreamServerConfigure, "Updating Upstream server", upstreamOperationFields(id), func() (upstream.Server, error) {
 		if err := service.require(capability.UpstreamServerConfigure); err != nil {
 			return upstream.Server{}, err
 		}
-		if _, err := service.get(capability.UpstreamServerConfigure, id); err != nil {
+		expected, err := service.mutationExpected(ctx, capability.UpstreamServerConfigure, fingerprint)
+		if err != nil {
 			return upstream.Server{}, err
 		}
 		serverID := strings.TrimSpace(server.ID)
@@ -275,13 +288,18 @@ func (service *UpstreamService) Update(ctx context.Context, id string, server up
 		if err != nil {
 			return upstream.Server{}, err
 		}
-		if err := service.manager.Add(normalized); err != nil {
-			return upstream.Server{}, classifyUpstreamRuntimeError(capability.UpstreamServerConfigure, err)
+		value, err := service.manager.UpdateConditional(normalized.ID, expected, func(current upstream.Server) (upstream.Server, error) {
+			if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop {
+				normalized = restoreDesktopUpstreamSecrets(current, normalized)
+			}
+			return normalized, nil
+		})
+		if err != nil {
+			return upstream.Server{}, classifyConditionalUpstreamError(capability.UpstreamServerConfigure, err)
 		}
 		if err := service.reconcileOnce(ctx, capability.UpstreamServerConfigure); err != nil {
 			return upstream.Server{}, err
 		}
-		value, _ := service.manager.Get(normalized.ID)
 		return value, nil
 	})
 }
@@ -354,16 +372,24 @@ func ReloadUpstreams(ctx context.Context) (runtimecontrol.UpstreamReloadResult, 
 }
 
 func (service *UpstreamService) Remove(ctx context.Context, id string) (Result[upstream.Server], error) {
+	return service.removeExpected(ctx, id, "")
+}
+
+func (service *UpstreamService) removeExpected(ctx context.Context, id, fingerprint string) (Result[upstream.Server], error) {
 	return runOperation(ctx, "UPSTREAM", capability.UpstreamServerRemove, "Removing Upstream server", upstreamOperationFields(id), func() (upstream.Server, error) {
 		if err := service.require(capability.UpstreamServerRemove); err != nil {
+			return upstream.Server{}, err
+		}
+		expected, err := service.mutationExpected(ctx, capability.UpstreamServerRemove, fingerprint)
+		if err != nil {
 			return upstream.Server{}, err
 		}
 		current, err := service.get(capability.UpstreamServerRemove, id)
 		if err != nil {
 			return upstream.Server{}, err
 		}
-		if err := service.manager.Remove(current.ID); err != nil {
-			return upstream.Server{}, classifyUpstreamRuntimeError(capability.UpstreamServerRemove, err)
+		if err := service.manager.RemoveConditional(current.ID, expected); err != nil {
+			return upstream.Server{}, classifyConditionalUpstreamError(capability.UpstreamServerRemove, err)
 		}
 		if err := service.reconcileOnce(ctx, capability.UpstreamServerRemove); err != nil {
 			return upstream.Server{}, err
@@ -373,11 +399,11 @@ func (service *UpstreamService) Remove(ctx context.Context, id string) (Result[u
 }
 
 func (service *UpstreamService) Enable(ctx context.Context, id string) (Result[upstream.Server], error) {
-	return service.setEnabled(ctx, capability.UpstreamServerEnable, id, true)
+	return service.setEnabled(ctx, capability.UpstreamServerEnable, id, true, "")
 }
 
 func (service *UpstreamService) Disable(ctx context.Context, id string) (Result[upstream.Server], error) {
-	return service.setEnabled(ctx, capability.UpstreamServerDisable, id, false)
+	return service.setEnabled(ctx, capability.UpstreamServerDisable, id, false, "")
 }
 
 func (service *UpstreamService) Status(ctx context.Context, id string, refresh bool) (Result[upstream.Status], error) {
@@ -425,7 +451,7 @@ func (service *UpstreamService) Disconnect(id string) error {
 	return service.manager.Disconnect(value.ID)
 }
 
-func (service *UpstreamService) setEnabled(ctx context.Context, operation capability.ID, id string, enabled bool) (Result[upstream.Server], error) {
+func (service *UpstreamService) setEnabled(ctx context.Context, operation capability.ID, id string, enabled bool, fingerprint string) (Result[upstream.Server], error) {
 	message := "Enabling Upstream server"
 	if !enabled {
 		message = "Disabling Upstream server"
@@ -434,22 +460,21 @@ func (service *UpstreamService) setEnabled(ctx context.Context, operation capabi
 		if err := service.require(operation); err != nil {
 			return upstream.Server{}, err
 		}
-		value, err := service.get(operation, id)
+		expected, err := service.mutationExpected(ctx, operation, fingerprint)
 		if err != nil {
 			return upstream.Server{}, err
 		}
-		if value.Enabled == enabled {
-			return value, nil
+		value, changed, err := service.manager.SetEnabledConditional(strings.TrimSpace(id), enabled, expected)
+		if err != nil {
+			return upstream.Server{}, classifyConditionalUpstreamError(operation, err)
 		}
-		value.Enabled = enabled
-		if err := service.manager.Add(value); err != nil {
-			return upstream.Server{}, classifyUpstreamRuntimeError(operation, err)
+		if !changed {
+			return value, nil
 		}
 		if err := service.reconcileOnce(ctx, operation); err != nil {
 			return upstream.Server{}, err
 		}
-		updated, _ := service.manager.Get(value.ID)
-		return updated, nil
+		return value, nil
 	})
 }
 
@@ -538,38 +563,19 @@ func BindUpstreamOperations(dispatcher *Dispatcher, service *UpstreamService) er
 			return desktopUpstreamResult(ctx, result.Value), err
 		})},
 		{capability.UpstreamServerConfigure, typedOperation[UpstreamUpdateInput](capability.UpstreamServerConfigure, func(ctx context.Context, input UpstreamUpdateInput) (any, error) {
-			if err := service.validateExpected(ctx, capability.UpstreamServerConfigure, input.ID, input.ExpectedFingerprint); err != nil {
-				return nil, err
-			}
-			if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop {
-				current, err := service.get(capability.UpstreamServerConfigure, input.ID)
-				if err != nil {
-					return nil, err
-				}
-				input.Server = restoreDesktopUpstreamSecrets(current, input.Server)
-			}
-			result, err := service.Update(ctx, input.ID, input.Server)
+			result, err := service.updateExpected(ctx, input.ID, input.Server, input.ExpectedFingerprint)
 			return desktopUpstreamResult(ctx, result.Value), err
 		})},
 		{capability.UpstreamServerRemove, typedOperation[UpstreamIDInput](capability.UpstreamServerRemove, func(ctx context.Context, input UpstreamIDInput) (any, error) {
-			if err := service.validateExpected(ctx, capability.UpstreamServerRemove, input.ID, input.ExpectedFingerprint); err != nil {
-				return nil, err
-			}
-			result, err := service.Remove(ctx, input.ID)
+			result, err := service.removeExpected(ctx, input.ID, input.ExpectedFingerprint)
 			return desktopUpstreamResult(ctx, result.Value), err
 		})},
 		{capability.UpstreamServerEnable, typedOperation[UpstreamIDInput](capability.UpstreamServerEnable, func(ctx context.Context, input UpstreamIDInput) (any, error) {
-			if err := service.validateExpected(ctx, capability.UpstreamServerEnable, input.ID, input.ExpectedFingerprint); err != nil {
-				return nil, err
-			}
-			result, err := service.Enable(ctx, input.ID)
+			result, err := service.setEnabled(ctx, capability.UpstreamServerEnable, input.ID, true, input.ExpectedFingerprint)
 			return desktopUpstreamResult(ctx, result.Value), err
 		})},
 		{capability.UpstreamServerDisable, typedOperation[UpstreamIDInput](capability.UpstreamServerDisable, func(ctx context.Context, input UpstreamIDInput) (any, error) {
-			if err := service.validateExpected(ctx, capability.UpstreamServerDisable, input.ID, input.ExpectedFingerprint); err != nil {
-				return nil, err
-			}
-			result, err := service.Disable(ctx, input.ID)
+			result, err := service.setEnabled(ctx, capability.UpstreamServerDisable, input.ID, false, input.ExpectedFingerprint)
 			return desktopUpstreamResult(ctx, result.Value), err
 		})},
 		{capability.UpstreamServerStatus, typedOperation[UpstreamStatusInput](capability.UpstreamServerStatus, func(ctx context.Context, input UpstreamStatusInput) (any, error) {

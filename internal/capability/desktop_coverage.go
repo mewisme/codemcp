@@ -106,12 +106,30 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 			{"llm.management", "desktop/src/operator/llm/index.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Conventional Go LLM provider/model/credential operator parity requires verified session-bound, managed-secret and UI test evidence.", nil},
 			{Name: "prompt.manager", Source: "desktop/src/operator/prompt-manager/page.tsx", Mode: DesktopModeNormal, Owner: "go-runtime", Status: DesktopCoverageLive, Requirement: "Go-bound global and workspace Prompt CRUD, argument-aware render preview, inherited override policy, native target/run/generation binding and skill boundaries.", TestEvidence: []string{"desktop/src/operator/prompt-manager/manager.test.tsx#keeps global Prompt inherited and explicitly creates workspace override", "desktop/src/operator/prompt-manager/manager.test.tsx#passes supplied required arguments to Go renderer, never interpolates in React", "desktop/src/operator/prompt-manager/manager.test.tsx#guards invalid scope binding before any mutation"}},
 			{Name: "auto-prompt.session-automation", Source: "desktop/src/openai/use-openai-prompts.ts", Mode: DesktopModeNormal, Owner: "chatgpt-web-shared-sessions", Status: DesktopCoverageGap, Requirement: "Deferred future session-specific Auto Prompt scheduling and injection. Prompt CRUD/preview does not certify session automation or close this gap."},
-			{"desktop.settings", "desktop/src/shell/settings-page.tsx", DesktopModeNormal, "desktop-local", DesktopCoverageGap, "Only Desktop-local settings; runtime configuration must move to /runtime.", nil},
+			{Name: "desktop.settings", Source: "desktop/src/shell/settings-page.tsx", Mode: DesktopModeNormal, Owner: "desktop-local", Status: DesktopCoverageLive, Requirement: "The Desktop-only appearance, notifications, preference and Developer toggle screens never invoke Go runtime configuration; runtime config and developer source controls live under /runtime.", TestEvidence: []string{
+				"desktop/src/app.test.tsx#places runtime configuration only in Runtime and keeps Settings desktop-only",
+				"desktop/src/app.test.tsx#unlocks Developer Mode in Settings but keeps source/profile controls under Runtime",
+				"desktop/src/shell/command-palette.test.tsx#routes Desktop settings locally while runtime setup never invokes local settings",
+			}},
 			{"runtime.management", "desktop/src/operator/runtime.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Go management and source diagnostics require distinct operator/developer modes.", nil},
-			{"command.center", "desktop/src/shell/command-center-catalog.ts", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Filter every developer-only command and stale recent/pinned entry on mode changes.", nil},
+			{Name: "command.center", Source: "desktop/src/shell/command-center-catalog.ts", Mode: DesktopModeNormal, Owner: "desktop-shell", Status: DesktopCoverageLive, Requirement: "The keyboard-accessible bound Command Center filters developer commands and stale recent/pinned entries, keeps runtime-target actions distinct from Desktop settings and never dispatches hidden controls.", TestEvidence: []string{
+				"desktop/src/shell/command-palette.test.tsx#hides Advanced commands without Developer Mode, then exposes them only when enabled",
+				"desktop/src/shell/command-palette.test.tsx#drops removed developer commands from stale recent and pinned lists",
+				"desktop/src/shell/command-palette.test.tsx#does not execute saved developer commands through the Command Center run action",
+				"desktop/src/shell/command-palette.test.tsx#routes Desktop settings locally while runtime setup never invokes local settings",
+			}},
 			{"titlebar.system-center", "desktop/src/shell/system-center.tsx", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Do not leak developer-only progress/logs through Overview and Activity.", nil},
-			{"runtime.routes", "desktop/src/shell/routes.tsx", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Guard direct deep links, not only visible menus.", nil},
-			{"sidebar.menus", "desktop/src/shell/navigation-model.ts", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Classify normal/developer menus and keep runtime settings outside Desktop Settings.", nil},
+			{Name: "runtime.routes", Source: "desktop/src/shell/routes.tsx", Mode: DesktopModeNormal, Owner: "desktop-shell", Status: DesktopCoverageLive, Requirement: "The shell rejects persisted invalid developer routes, redirects direct /advanced deep links while Developer Mode is off and keeps Desktop-local Settings distinct from Go Runtime management.", TestEvidence: []string{
+				"desktop/src/app.test.tsx#rejects a direct Advanced deep link while Developer Mode is disabled",
+				"desktop/src/app.test.tsx#unlocks Developer Mode in Settings but keeps source/profile controls under Runtime",
+				"desktop/src/shell/navigation.test.tsx#rejects developer deep links and invalid persisted routes without promoting them to sidebar routes",
+			}},
+			{Name: "sidebar.menus", Source: "desktop/src/shell/navigation-model.ts", Mode: DesktopModeNormal, Owner: "desktop-shell", Status: DesktopCoverageLive, Requirement: "Stable shared sidebar/command route registry with independent Runtime and Desktop Settings, active nested routes, mode-gated Advanced visibility and working responsive navigation.", TestEvidence: []string{
+				"desktop/src/shell/navigation.test.tsx#keeps every persisted route in the shared sidebar/command registry",
+				"desktop/src/shell/navigation.test.tsx#highlights nested workspace and activity routes without changing the URL",
+				"desktop/src/shell/navigation.test.tsx#keeps Desktop-local settings separate from runtime setup and rejects route lookalikes",
+				"desktop/src/app.test.tsx#renders the Desktop control center and routes between shell areas",
+			}},
 			{"native.deep-links", "desktop/src-tauri/src/native", DesktopModeNormal, "rust-native", DesktopCoverageGap, "Native desktop/setup entry must not bypass route or developer-mode guards.", nil},
 			{"advanced.generic-json", "desktop/src/shell/routes.tsx", DesktopModeDeveloper, "desktop-shell", DesktopCoverageGap, "Generic Advanced JSON does not count as operator coverage and must be disabled in normal mode.", nil},
 			{"direct.invocation", "desktop/src/lib/runtime-client.ts", DesktopModeNormal, "go-runtime/rust-native", DesktopCoverageGap, "Typed target, run, principal and workspace checks are required before live proof.", nil},
@@ -426,6 +444,41 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/workspace-management.test.tsx#distinguishes unregister from purge and requires typed ID before purging")
 					row.Reason = "Typed-ID dialog and dual Go/native confirmation enforce destructive state removal while preserving project files."
 				}
+			}
+		case UpstreamServerConfigure, UpstreamServerEnable, UpstreamServerDisable, UpstreamServerRemove:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Current authenticated Go Desktop target/run/generation, selected server ID and owner-issued opaque HMAC precondition"
+				row.Availability = "Go upstream manager enforces per-ID serialized compare-and-mutate; unavailable/stale/missing server returns a coded error"
+				row.Preconditions = "Current bound Desktop operator session, fresh sanitized show/snapshot, Go owner 64-hex fingerprint and explicit UI confirmation before mutation"
+				row.Progress = "Canonical per-server Go committed configuration result or conflict/denial, never a client-inferred success from stale view"
+				row.SourceEvidence = "desktop/src/operator/upstream/model.ts; desktop/src/operator/upstream/index.tsx; internal/application/upstream.go; internal/upstream/manager.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"desktop/src/operator/upstream/model.test.ts#refuses stale changes and preserves the same selected server",
+					"desktop/src/operator/upstream/atomic-precondition-phase21.test.ts#uses fresh Go precondition and current runtime binding for each operation",
+					"desktop/src/operator/upstream/atomic-precondition-phase21.test.ts#does not dispatch mutation if current Go state differs from selected sanitized snapshot",
+					"internal/runtime/desktoptransport/upstream_parity_phase21_test.go#TestDesktopUpstreamAuthenticatedOfflineOwnerParity",
+					"internal/application/upstream_test.go#TestDesktopUpstreamShowProvidesOwnerFingerprint",
+					"internal/upstream/manager_conditional_test.go#TestConditionalMutationSerializesCompetingWriters",
+					"internal/upstream/manager_conditional_test.go#TestConditionalMutationRejectsStaleAndMissingWithoutCleanup",
+				}
+				switch spec.ID {
+				case UpstreamServerConfigure:
+					row.TypedInput = "upstream.server.configure {id:string,server:UpstreamServer,ExpectedFingerprint:string}, confirmed=true"
+					row.TypedOutput = "Go persisted and redacted UpstreamServer; preserved existing protected env and headers or atomic conflict"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/upstream/model.test.ts#uses canonical add/configure operation envelopes and Go confirmation")
+				case UpstreamServerEnable:
+					row.TypedInput = "upstream.server.enable {id:string,ExpectedFingerprint:string}, confirmed=true"
+					row.TypedOutput = "Go committed redacted UpstreamServer with enabled:true or atomic conflict"
+				case UpstreamServerDisable:
+					row.TypedInput = "upstream.server.disable {id:string,ExpectedFingerprint:string}, confirmed=true"
+					row.TypedOutput = "Go committed redacted UpstreamServer with enabled:false or atomic conflict"
+				case UpstreamServerRemove:
+					row.TypedInput = "upstream.server.remove {id:string,ExpectedFingerprint:string}, confirmed=true after destructive dialog"
+					row.TypedOutput = "Go-removed redacted UpstreamServer ID or atomic conflict; cleanup result remains explicit"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/upstream/index.test.tsx#confirms deletion and binds it to the selected Go server")
+				}
+				row.Reason = "Desktop's Go-issued opaque precondition is checked inside the same canonical per-server manager mutation gate as persistence, with independently verified UI binding, credential redaction and stale-writer rejection."
 			}
 		case UpstreamServerList, UpstreamServerShow, UpstreamServerAdd:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {

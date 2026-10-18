@@ -210,6 +210,39 @@ func (m *Manager) RestoreRuntimeSnapshot(ctx context.Context, servers []Server) 
 }
 
 func (m *Manager) Add(server Server) error {
+	return m.AddConditional(server, nil)
+}
+
+var ErrMutationConflict = errors.New("upstream server precondition conflict")
+var ErrMutationNotFound = errors.New("upstream server not found")
+
+type MutationPrecondition func(Server) (bool, error)
+
+func (m *Manager) AddConditional(server Server, expected MutationPrecondition) error {
+	normalized, err := NormalizeServer(server)
+	if err != nil {
+		return err
+	}
+	gate := m.mutationGate(normalized.ID)
+	gate.Lock()
+	defer gate.Unlock()
+	if expected != nil {
+		previous, exists := m.Get(normalized.ID)
+		if !exists {
+			return ErrMutationNotFound
+		}
+		valid, err := expected(previous)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return ErrMutationConflict
+		}
+	}
+	return m.addUnderGate(normalized)
+}
+
+func (m *Manager) addUnderGate(server Server) error {
 	span := tracepkg.StartObserver(m.trace, "UPSTREAM", "upstream.server.save", "Saving Upstream server", upstreamServerTraceFields(server)...)
 	normalized, err := NormalizeServer(server)
 	if err != nil {
@@ -217,9 +250,6 @@ func (m *Manager) Add(server Server) error {
 		return err
 	}
 	normalized = cloneConnectionServer(normalized)
-	gate := m.mutationGate(normalized.ID)
-	gate.Lock()
-	defer gate.Unlock()
 	m.mu.Lock()
 	previous, existed := m.servers[normalized.ID]
 	changed := changedServerFields(previous, normalized, existed)
@@ -272,6 +302,63 @@ func (m *Manager) Add(server Server) error {
 	return nil
 }
 
+func (m *Manager) UpdateConditional(id string, expected MutationPrecondition, update func(Server) (Server, error)) (Server, error) {
+	gate := m.mutationGate(id)
+	gate.Lock()
+	defer gate.Unlock()
+	current, ok := m.Get(id)
+	if !ok {
+		return Server{}, ErrMutationNotFound
+	}
+	if expected != nil {
+		valid, err := expected(current)
+		if err != nil {
+			return Server{}, err
+		}
+		if !valid {
+			return Server{}, ErrMutationConflict
+		}
+	}
+	server, err := update(current)
+	if err != nil {
+		return Server{}, err
+	}
+	server.ID = id
+	if err := m.addUnderGate(server); err != nil {
+		return Server{}, err
+	}
+	result, _ := m.Get(id)
+	return result, nil
+}
+
+func (m *Manager) SetEnabledConditional(id string, enabled bool, expected MutationPrecondition) (Server, bool, error) {
+	gate := m.mutationGate(id)
+	gate.Lock()
+	defer gate.Unlock()
+	current, ok := m.Get(id)
+	if !ok {
+		return Server{}, false, ErrMutationNotFound
+	}
+	if expected != nil {
+		valid, err := expected(current)
+		if err != nil {
+			return Server{}, false, err
+		}
+		if !valid {
+			return Server{}, false, ErrMutationConflict
+		}
+	}
+	if current.Enabled == enabled {
+		return current, false, nil
+	}
+	current.Enabled = enabled
+	if err := m.addUnderGate(current); err != nil {
+		return Server{}, false, err
+	}
+	result, _ := m.Get(id)
+	return result, true, nil
+}
+
 func (m *Manager) CreateBatch(servers []Server) error {
 	normalized := make([]Server, 0, len(servers))
 	seen := map[string]bool{}
@@ -318,12 +405,30 @@ func (m *Manager) CreateBatch(servers []Server) error {
 }
 
 func (m *Manager) Remove(id string) error {
+	return m.RemoveConditional(id, nil)
+}
+
+func (m *Manager) RemoveConditional(id string, expected MutationPrecondition) error {
 	gate := m.mutationGate(id)
 	gate.Lock()
 	defer gate.Unlock()
 	span := tracepkg.StartObserver(m.trace, "UPSTREAM", "upstream.server.remove", "Removing Upstream server", tracepkg.String("server", id))
 	m.mu.Lock()
 	previous, existed := m.servers[id]
+	if expected != nil {
+		if !existed {
+			m.mu.Unlock()
+			return ErrMutationNotFound
+		}
+		valid, err := expected(cloneConnectionServer(previous))
+		if err != nil || !valid {
+			m.mu.Unlock()
+			if err != nil {
+				return err
+			}
+			return ErrMutationConflict
+		}
+	}
 	delete(m.servers, id)
 	if err := m.persistLocked(); err != nil {
 		if existed {
