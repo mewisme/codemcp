@@ -123,6 +123,57 @@ beforeEach(() => {
 })
 
 describe("Conventional Desktop LLM Go operator page", () => {
+  it("selects a custom provider through the authenticated Go session", async () => {
+    const user = userEvent.setup()
+    render(<DesktopLLMPage binding={binding} />)
+    await user.click(
+      await screen.findByRole("button", { name: /Example.*example/ })
+    )
+    await user.click(screen.getByRole("button", { name: "Use provider" }))
+    await waitFor(() =>
+      expect(operator).toHaveBeenCalledWith(
+        "llm.provider.select",
+        { id: "example" },
+        false,
+        "target_llm",
+        7,
+        "run_llm"
+      )
+    )
+  })
+
+  it("removes a custom provider only after the destructive dialog confirms the current run", async () => {
+    const user = userEvent.setup()
+    render(<DesktopLLMPage binding={binding} />)
+    await user.click(
+      await screen.findByRole("button", { name: /Example.*example/ })
+    )
+    await user.click(screen.getByRole("button", { name: "Remove provider" }))
+    expect(operator).not.toHaveBeenCalledWith(
+      "llm.provider.remove",
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.anything()
+    )
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Remove provider",
+      })
+    )
+    await waitFor(() =>
+      expect(operator).toHaveBeenCalledWith(
+        "llm.provider.remove",
+        { id: "example" },
+        true,
+        "target_llm",
+        7,
+        "run_llm"
+      )
+    )
+  })
+
   it("loads a provider list, status, core guards, model discovery and selection through bound runtime", async () => {
     const user = userEvent.setup()
     render(<DesktopLLMPage binding={binding} />)

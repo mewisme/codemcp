@@ -122,6 +122,33 @@ func TestGeneric[T any](t *testing.T) {}
 	}
 }
 
+func TestDesktopParityProofRejectsCommentedTemplateAndDisabledVitestCases(t *testing.T) {
+	source := []byte("describe('proof', () => {\n" +
+		"  /*\n    it('block-commented', () => {})\n  */\n" +
+		"  const example = `\n    it('template-decoy', () => {})\n  `\n" +
+		"  const escaped = \"it('quoted-decoy', () => {})\"\n" +
+		"  // test('line-commented', () => {})\n" +
+		"  it.skip('skipped', () => {})\n" +
+		"  it.todo('todo')\n" +
+		"  it.each([])('parameterized', () => {})\n" +
+		"  it('missing-callback')\n" +
+		"  object.it('property', () => {})\n" +
+		"  it ( 'active-with-spacing', async () => {})\n" +
+		"  test('active-single', () => {})\n" +
+		"})")
+	for name, want := range map[string]bool{
+		"block-commented": false, "template-decoy": false,
+		"quoted-decoy": false, "line-commented": false,
+		"skipped": false, "todo": false, "parameterized": false,
+		"missing-callback": false, "property": false,
+		"active-with-spacing": true, "active-single": true,
+	} {
+		if got := desktopTestCaseDeclared("evidence.test.tsx", name, source); got != want {
+			t.Fatalf("Vitest %q declared=%t, expected=%t", name, got, want)
+		}
+	}
+}
+
 func TestDesktopParityProofRejectsExternalSymlinkEvidence(t *testing.T) {
 	root := t.TempDir()
 	external := filepath.Join(t.TempDir(), "outside.test.ts")
@@ -171,26 +198,37 @@ func TestDesktopCoverageCertifiesOnlyReviewedDesktopOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := map[ID]string{
-		PromptList:                 "/prompts",
-		PromptGet:                  "/prompts",
-		PromptCreate:               "/prompts",
-		PromptUpdate:               "/prompts",
-		PromptDelete:               "/prompts",
-		SkillInventoryList:         "/prompts",
-		DoctorRead:                 "/runtime",
-		ToolInventoryRead:          "/runtime",
-		RuntimeServiceList:         "/runtime",
-		TelemetryStatus:            "/runtime",
-		NotificationStatus:         "/runtime",
-		WorkspaceList:              "/workspaces",
-		WorkspaceShow:              "/workspaces",
-		WorkspaceAccessList:        "/workspaces",
-		LLMStatus:                  "/llm",
-		LLMProviderModels:          "/llm",
-		LLMProviderAdd:             "/llm",
-		LLMProviderConfigure:       "/llm",
-		LLMProviderCredentialSet:   "/llm",
-		LLMProviderCredentialClear: "/llm",
+		PromptList:                       "/prompts",
+		PromptGet:                        "/prompts",
+		PromptCreate:                     "/prompts",
+		PromptUpdate:                     "/prompts",
+		PromptDelete:                     "/prompts",
+		SkillInventoryList:               "/prompts",
+		DoctorRead:                       "/runtime",
+		ToolInventoryRead:                "/runtime",
+		RuntimeServiceList:               "/runtime",
+		TelemetryStatus:                  "/runtime",
+		NotificationStatus:               "/runtime",
+		WorkspaceList:                    "/workspaces",
+		WorkspaceShow:                    "/workspaces",
+		WorkspaceAccessList:              "/workspaces",
+		WorkspaceContainerList:           "/workspaces",
+		WorkspaceContainerShow:           "/workspaces",
+		WorkspaceContainerMembershipList: "/workspaces",
+		WorkspaceContainerCreate:         "/workspaces",
+		WorkspaceContainerRename:         "/workspaces",
+		WorkspaceContainerDelete:         "/workspaces",
+		WorkspaceContainerAdd:            "/workspaces",
+		WorkspaceContainerRemove:         "/workspaces",
+		LLMStatus:                        "/llm",
+		LLMProviderModels:                "/llm",
+		LLMProviderAdd:                   "/llm",
+		LLMProviderConfigure:             "/llm",
+		LLMProviderCredentialSet:         "/llm",
+		LLMProviderCredentialClear:       "/llm",
+		LLMProviderSelect:                "/llm",
+		LLMProviderRemove:                "/llm",
+		LLMProviderProbe:                 "/llm",
 	}
 	for _, row := range report.Operations {
 		route, ok := expected[row.Operation]

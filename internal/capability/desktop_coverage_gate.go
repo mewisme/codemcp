@@ -7,13 +7,10 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
-
-var desktopVitestCase = regexp.MustCompile("(?m)^\\s*(?:it|test)\\s*\\(\\s*[\"'`]([^\"'`\\r\\n]+)[\"'`]")
 
 type DesktopCoverageReadiness struct {
 	OperationsLive   int
@@ -131,12 +128,106 @@ func desktopTestCaseDeclared(path, name string, source []byte) bool {
 		}
 		return false
 	}
-	for _, match := range desktopVitestCase.FindAllSubmatch(source, -1) {
-		if string(match[1]) == name {
+	return desktopVitestCaseDeclared(name, source)
+}
+
+func desktopVitestCaseDeclared(name string, source []byte) bool {
+	for i := 0; i < len(source); {
+		if source[i] == '/' && i+1 < len(source) {
+			if source[i+1] == '/' {
+				i += 2
+				for i < len(source) && source[i] != '\n' {
+					i++
+				}
+				continue
+			}
+			if source[i+1] == '*' {
+				i += 2
+				for i+1 < len(source) && (source[i] != '*' || source[i+1] != '/') {
+					i++
+				}
+				i = min(i+2, len(source))
+				continue
+			}
+		}
+		if source[i] == '\'' || source[i] == '"' || source[i] == '`' {
+			_, i, _ = desktopScanQuoted(source, i)
+			continue
+		}
+		if !desktopJSIdentifier(source[i]) {
+			i++
+			continue
+		}
+		start := i
+		for i < len(source) && desktopJSIdentifier(source[i]) {
+			i++
+		}
+		if token := string(source[start:i]); token != "it" && token != "test" {
+			continue
+		}
+		before := start - 1
+		for before >= 0 && desktopJSSpace(source[before]) {
+			before--
+		}
+		if before >= 0 && source[before] == '.' {
+			continue
+		}
+		j := i
+		for j < len(source) && desktopJSSpace(source[j]) {
+			j++
+		}
+		if j >= len(source) || source[j] != '(' {
+			continue
+		}
+		j++
+		for j < len(source) && desktopJSSpace(source[j]) {
+			j++
+		}
+		if j >= len(source) || (source[j] != '\'' && source[j] != '"' && source[j] != '`') {
+			continue
+		}
+		value, end, ok := desktopScanQuoted(source, j)
+		for end < len(source) && desktopJSSpace(source[end]) {
+			end++
+		}
+		if ok && value == name && end < len(source) && source[end] == ',' {
 			return true
 		}
 	}
 	return false
+}
+
+func desktopScanQuoted(source []byte, start int) (string, int, bool) {
+	quote := source[start]
+	valid := true
+	var value strings.Builder
+	for i := start + 1; i < len(source); i++ {
+		if source[i] == '\\' {
+			if i+1 >= len(source) {
+				return "", len(source), false
+			}
+			i++
+			value.WriteByte(source[i])
+			continue
+		}
+		if source[i] == quote {
+			return value.String(), i + 1, valid
+		}
+		if source[i] == '\n' && quote != '`' || quote == '`' && source[i] == '$' && i+1 < len(source) && source[i+1] == '{' {
+			valid = false
+		}
+		value.WriteByte(source[i])
+	}
+	return "", len(source), false
+}
+
+func desktopJSIdentifier(ch byte) bool {
+	return ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' ||
+		ch >= '0' && ch <= '9' || ch == '_' || ch == '$'
+}
+
+func desktopJSSpace(ch byte) bool {
+	return ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t'
 }
 
 func isRunnableGoTest(fn *ast.FuncDecl, name string) bool {

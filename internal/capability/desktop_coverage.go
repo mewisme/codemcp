@@ -350,6 +350,87 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 					row.Reason = "Desktop clear confirmation and authenticated Go managed-secret terminal removal are verified without raw credential output."
 				}
 			}
+		case LLMProviderSelect, LLMProviderRemove, LLMProviderProbe:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated current Go target/run/generation and selected registered LLM provider"
+				row.Availability = "Bound Go LLM owner; nonexistent provider returns not_found; external readiness probes can be unavailable"
+				row.Preconditions = "Current authenticated Desktop operator session and registered provider; removal requires confirmation and cannot remove active/core provider"
+				row.Progress = "Canonical Go provider selection/removal/probe result or coded denial; stale session and unbound dispatcher cannot mutate provider state"
+				row.SourceEvidence = "desktop/src/operator/llm/index.tsx; desktop/src/operator/llm/model.ts; internal/application/llm_operations.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"desktop/src/operator/llm/index.test.tsx#blocks all Go and protected credential operations on a stale session and rejects foreign model catalog",
+					"internal/runtime/desktoptransport/llm_actions_parity_test.go#TestDesktopLLMProviderActionsAuthenticatedOfflineParity",
+				}
+				switch spec.ID {
+				case LLMProviderSelect:
+					row.TypedInput = "llm.provider.select {id:string} bound to authenticated runtime"
+					row.TypedOutput = "LLMProviderResult {id,selected:true} with Go-persisted active provider"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/llm/index.test.tsx#selects a custom provider through the authenticated Go session")
+					row.Reason = "First-class selection UI and authenticated Go-owned persistent provider switch are tested, including missing provider denial."
+				case LLMProviderRemove:
+					row.TypedInput = "llm.provider.remove {id:string}, confirmed=true after destructive dialog"
+					row.TypedOutput = "LLMProviderRemoveResult {provider_id,removed:true} confirmed by Go status inventory"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/llm/index.test.tsx#removes a custom provider only after the destructive dialog confirms the current run")
+					row.Reason = "Desktop confirmation and Go owner reject unconfirmed/active deletion; a switched-out custom provider can be removed and disappears from status."
+				case LLMProviderProbe:
+					row.TypedInput = "llm.provider.probe {id:string} bound to current Go session; external check explicitly user-triggered"
+					row.TypedOutput = "LLMProbeResult {provider_id,model,readiness} without changing active provider"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/llm/index.test.tsx#sends model search through Go and probes provider readiness without changing selection")
+					row.Reason = "Explicit operator probe is authenticated and provider-scoped; offline injected backend test proves typed readiness and no selection mutation."
+				}
+			}
+		case WorkspaceContainerList, WorkspaceContainerShow, WorkspaceContainerMembershipList,
+			WorkspaceContainerCreate, WorkspaceContainerRename, WorkspaceContainerDelete,
+			WorkspaceContainerAdd, WorkspaceContainerRemove:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go target/run/generation; selected canonical workspace or container ID when applicable"
+				row.Availability = "Connected Go workspace owner; unknown container/workspace or invalid scope returns a coded denial"
+				row.Preconditions = "Current operator-bound runtime session and Go workspace manager; container deletion requires explicit confirmation"
+				row.Progress = "One authenticated Go owner query/mutation result with exact container identity or a coded error, never fabricated local state"
+				row.SourceEvidence = "desktop/src/workspace-management/client.ts; desktop/src/workspace-management/index.tsx; internal/application/workspaces.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"desktop/src/workspace-management/client.test.ts#refuses unbound runtime sessions before native operations",
+					"internal/runtime/desktoptransport/workspace_containers_parity_test.go#TestDesktopWorkspaceContainersAuthenticatedOwnerRoundtrip",
+					"internal/runtime/desktoptransport/workspace_reads_transport_test.go#TestDesktopWorkspaceReadsRejectUnauthorizedOrStaleControlBinding",
+				}
+				switch spec.ID {
+				case WorkspaceContainerList:
+					row.TypedInput = "workspace.container.list {} bound to the current authenticated runtime"
+					row.TypedOutput = "WorkspaceContainerView[] with Go-owned IDs, names and workspace memberships"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/client.test.ts#binds reads, chunked context snapshot and mutations to the current runtime identity")
+				case WorkspaceContainerShow:
+					row.TypedInput = "workspace.container.show {ID:string} bound to current run and container identity"
+					row.TypedOutput = "WorkspaceContainerView or not_found"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/client.test.ts#uses canonical Go workspace detail and membership read contracts")
+				case WorkspaceContainerMembershipList:
+					row.TypedInput = "workspace.container.membership.list {WorkspaceID:string} scoped to selected workspace"
+					row.TypedOutput = "WorkspaceContainerView[] for Go-owned workspace membership"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/client.test.ts#uses canonical Go workspace detail and membership read contracts")
+				case WorkspaceContainerCreate:
+					row.TypedInput = "workspace.container.create {Name:string}"
+					row.TypedOutput = "WorkspaceContainerView from Go owner after creation"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/workspace-management.test.tsx#creates, renames and deletes containers without touching registered workspaces")
+				case WorkspaceContainerRename:
+					row.TypedInput = "workspace.container.rename {ID:string,Name:string}"
+					row.TypedOutput = "WorkspaceContainerView with persisted Go-owned name"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/workspace-management.test.tsx#creates, renames and deletes containers without touching registered workspaces")
+				case WorkspaceContainerDelete:
+					row.TypedInput = "workspace.container.delete {ID:string} confirmed=true"
+					row.TypedOutput = "WorkspaceContainerView deleted identity, followed by not_found"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/workspace-management.test.tsx#creates, renames and deletes containers without touching registered workspaces")
+				case WorkspaceContainerAdd:
+					row.TypedInput = "workspace.container.add {ContainerID:string,WorkspaceIDs:string[]}"
+					row.TypedOutput = "WorkspaceContainerView with Go-validated attached workspace membership"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/workspace-management.test.tsx#assigns and removes members from both container and workspace views")
+				case WorkspaceContainerRemove:
+					row.TypedInput = "workspace.container.remove {ContainerID:string,WorkspaceIDs:string[]}"
+					row.TypedOutput = "WorkspaceContainerView with Go-validated detached workspace membership"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/workspace-management.test.tsx#assigns and removes members from both container and workspace views")
+				}
+				row.Reason = "First-class container workflow has bound Desktop page/client proof and authenticated Go owner transport with identity, authorization, membership, negative and confirmation regression cases."
+			}
 		case WorkspaceList, WorkspaceShow, WorkspaceAccessList:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
 				row.State = DesktopCoverageLive
