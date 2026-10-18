@@ -24,6 +24,8 @@ Frontend-only development, tests, coverage, lint, typechecking, formatting, end-
 | `dev/install-local.mjs` | `make install-local`; CI exercises the same target with `--skip-frontend`. |
 | `ci/security/gosec-baseline.mjs` | `make security-gosec` in CI; `make security-baseline` is the reviewed regeneration path. |
 | `ci/security/gosec-baseline.json` | Reviewed data consumed by the gosec baseline gate. |
+| `ci/plan-metadata-guard.mjs` | Git-diff-only gate for newly introduced artifact names and plan-derived source identifiers; local canonical plan slugs are discovered when available. |
+| `ci/plan-metadata-guard.test.mjs` | Isolated Git fixture tests for additions, renames, test names, comments and domain terminology. |
 | `generate/product-presentation/main.go` | `go generate ./internal/productadapter`, `make generate`, and the CI drift gate. |
 | `installer/test-unix.sh` | Native Unix CI and `make check`; covers installer verification and malicious archives. |
 | `installer/test-powershell.ps1` | Native Windows CI for both PowerShell editions. |

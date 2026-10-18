@@ -63,6 +63,46 @@ jobs:
           printf '  %s\n' "${files[@]}"
           echo "Full CI: ${full}"
 
+  plan-metadata-hygiene:
+    name: New implementation artifact hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+
+      - name: Test implementation artifact hygiene
+        run: node --test scripts/ci/plan-metadata-guard.test.mjs
+
+      - name: Check newly introduced plan metadata
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_HEAD_SHA: ${{ github.sha }}
+        run: |
+          if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+            base="${PR_BASE_SHA}"
+            head="${PR_HEAD_SHA}"
+          else
+            base="${BEFORE_SHA}"
+            head="${PUSH_HEAD_SHA}"
+          fi
+          if [[ -z "${base}" || "${base}" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" || ! git cat-file -e "${head}^{commit}"; then
+            echo "No usable comparison range; checker tests completed, diff gate skipped."
+            exit 0
+          fi
+          node scripts/ci/plan-metadata-guard.mjs --base "${base}" --head "${head}" --check-commits
+
   frontend:
     name: Frontend checks
     runs-on: ubuntu-latest
