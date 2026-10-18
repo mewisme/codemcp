@@ -57,7 +57,7 @@ func TestRemoteWebSurfaceNativeKeyboardAllowlistAndLeaseBinding(t *testing.T) {
 		return json.RawMessage("{}"), nil
 	}}
 	tab := newRemoteWebSurfaceTab("surface_keyboard", "dsk_keyboard", desktopprotocol.SurfaceCapabilities{Keyboard: true}, caller)
-	for _, key := range []string{"@", " ", "\x1b", "ArrowRight", "ArrowLeft"} {
+	for _, key := range []string{"@", " ", "\x1b"} {
 		if err := tab.PressKey(t.Context(), key); err != nil {
 			t.Fatal(err)
 		}
@@ -65,7 +65,7 @@ func TestRemoteWebSurfaceNativeKeyboardAllowlistAndLeaseBinding(t *testing.T) {
 	if err := tab.InsertText(t.Context(), "WSL"); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(calls, "|") != "key:@|key: |key:\x1b|key:ArrowRight|key:ArrowLeft|text:WSL" {
+	if strings.Join(calls, "|") != "key:@|key: |key:\x1b|text:WSL" {
 		t.Fatalf("keyboard callback sequence=%q", calls)
 	}
 	for _, key := range []string{"Enter", "Tab", "x", ""} {
@@ -79,7 +79,7 @@ func TestRemoteWebSurfaceNativeKeyboardAllowlistAndLeaseBinding(t *testing.T) {
 	if err := tab.InsertText(t.Context(), string([]byte{0xff})); err == nil {
 		t.Fatal("accepted invalid UTF-8")
 	}
-	if len(calls) != 6 {
+	if len(calls) != 4 {
 		t.Fatalf("rejected keyboard input reached host: %v", calls)
 	}
 	oldHost := newRemoteWebSurfaceTab("surface_keyboard", "dsk_keyboard", desktopprotocol.SurfaceCapabilities{}, caller)
@@ -93,7 +93,7 @@ func TestRemoteWebSurfaceNativeKeyboardAllowlistAndLeaseBinding(t *testing.T) {
 	if err := tab.PressKey(t.Context(), "@"); err == nil {
 		t.Fatal("closed tab received keyboard input")
 	}
-	if len(calls) != 6 {
+	if len(calls) != 4 {
 		t.Fatalf("closed tab sent callback: %v", calls)
 	}
 }
@@ -743,6 +743,84 @@ func TestWebSurfaceBridgePrimaryAndManagedAgentCoexist(t *testing.T) {
 	}
 	if err := bridge.Release(context.Background(), lease.AgentID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWebSurfaceBridgeEffortProbeOwnsIsolatedTemporarySurface(t *testing.T) {
+	manager, _ := testManagedAgentManager(t, 0)
+	var creates []SurfaceCreateRequest
+	caller := &fakeWebSurfaceCaller{handler: func(_ context.Context, _ desktopprotocol.SessionID, name string, payload json.RawMessage) (json.RawMessage, error) {
+		switch name {
+		case SurfaceCreateCallback:
+			var request SurfaceCreateRequest
+			if err := json.Unmarshal(payload, &request); err != nil {
+				return nil, err
+			}
+			creates = append(creates, request)
+			return json.Marshal(SurfaceCreateResponse{Created: true})
+		case SurfaceCloseCallback:
+			return json.RawMessage("{}"), nil
+		default:
+			return nil, errors.New("unexpected effort probe callback: " + name)
+		}
+	}}
+	associations := NewAgentSurfaceRegistry()
+	defer associations.Close()
+	bridge := newWebSurfaceBridge(manager, associations, caller)
+	bridge.registerHost(testWebSurfaceSession(3))
+	primary, err := bridge.AcquirePrimary(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, releaseFirst, err := bridge.AcquireEffortProbe(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, releaseSecond, err := bridge.AcquireEffortProbe(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if primary.ID() == first.ID() || first.ID() == second.ID() {
+		t.Fatal("effort probe reused another owned WebSurface")
+	}
+	if len(creates) != 3 {
+		t.Fatalf("unexpected number of surface creations: %d", len(creates))
+	}
+	for _, request := range creates[1:] {
+		if request.Owner != AgentSurfaceOwnerEffortProbe || request.AgentID != "" || request.WorkspaceID != "" {
+			t.Fatalf("effort probe leaked managed agent owner metadata: %+v", request)
+		}
+	}
+	status := bridge.ProfileStatus()
+	if status.ActiveAgents != 0 || status.Capacity != 0 || !status.PrimaryAttached {
+		t.Fatalf("probe consumed agent identity or failed capacity accounting: %+v", status)
+	}
+	if err := releaseFirst(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := releaseSecond(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	status = bridge.ProfileStatus()
+	if status.ActiveAgents != 0 || status.Capacity != 2 || !status.PrimaryAttached {
+		t.Fatalf("probe did not restore capacity and preserve primary: %+v", status)
+	}
+	if _, err := bridge.Acquire(t.Context(), "probe_aaaaaaaaaaaaaaaa"); err == nil {
+		t.Fatal("untrusted probe ID must not bypass managed agent authorization")
+	}
+}
+
+func TestWebSurfaceBridgeEffortProbeFailureRestoresCapacity(t *testing.T) {
+	caller := &fakeWebSurfaceCaller{handler: func(context.Context, desktopprotocol.SessionID, string, json.RawMessage) (json.RawMessage, error) {
+		return nil, errors.New("surface create denied")
+	}}
+	bridge := newWebSurfaceBridge(nil, nil, caller)
+	bridge.registerHost(testWebSurfaceSession(1))
+	if _, _, err := bridge.AcquireEffortProbe(t.Context()); err == nil {
+		t.Fatal("failed probe unexpectedly acquired surface")
+	}
+	if status := bridge.ProfileStatus(); status.Capacity != 1 || status.ActiveAgents != 0 {
+		t.Fatalf("failed probe leaked a surface: %+v", status)
 	}
 }
 

@@ -3,10 +3,8 @@ package chatgptweb
 import (
 	"context"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
-	"time"
 
 	"go.mewis.me/codemcp/internal/integrations/browser"
 )
@@ -188,10 +186,15 @@ const matchingIndex=value=>ticks.findIndex(tick=>Math.abs(tick-value)<0.000001);
 let slider=locate();
 const min=Number(slider.getAttribute('aria-valuemin')),max=Number(slider.getAttribute('aria-valuemax'));
 if(Math.abs(min-ticks[0])>0.000001||Math.abs(max-ticks[ticks.length-1])>0.000001)throw new Error('slider bounds changed');
+const expectedStep=ticks[1]-ticks[0];
+const liveStep=slider.getAttribute('aria-valuestep')||slider.getAttribute('step')||slider.getAttribute('data-step')||'1';
+if(!Number.isFinite(Number(liveStep))||Math.abs(Number(liveStep)-expectedStep)>0.000001)throw new Error('slider step changed');
 let currentIndex=matchingIndex(Number(slider.getAttribute('aria-valuenow')));
 const targetIndex=matchingIndex(target);
-if(currentIndex<0||targetIndex<0)throw new Error('slider ticks ambiguous');
-if(currentIndex===targetIndex)return {verified:true,changed:false};
+if(currentIndex<0||targetIndex<1)throw new Error('slider ticks ambiguous or first tier selected');
+if(currentIndex===targetIndex){
+  return {verified:true,changed:false};
+}
 const beforeLabel=slider.getAttribute('aria-valuetext')||'';
 const key=targetIndex>currentIndex?'ArrowRight':'ArrowLeft';
 const steps=Math.abs(targetIndex-currentIndex);
@@ -225,9 +228,6 @@ return {verified:true,changed:true};
 }
 
 func adjustPaidSlider(ctx context.Context, tab browser.BrowserTab, target float64, ticks []float64) (sliderAdjustmentResult, error) {
-	if keyboard, ok := tab.(browser.KeyboardInputTab); ok {
-		return adjustPaidSliderNative(ctx, tab, keyboard, target, ticks)
-	}
 	var result sliderAdjustmentResult
 	if err := tab.Evaluate(ctx, adjustPaidSliderExpression(target, ticks), &result); err != nil {
 		return sliderAdjustmentResult{}, err
@@ -236,99 +236,4 @@ func adjustPaidSlider(ctx context.Context, tab browser.BrowserTab, target float6
 		return sliderAdjustmentResult{}, fmt.Errorf("slider adjustment verification unavailable")
 	}
 	return result, nil
-}
-
-func focusPaidSliderExpression(expected float64) string {
-	return fmt.Sprintf(`/*codemcp:paid-slider-focus*/(async()=>{%s
-const menu=await openPicker();
-const sliders=[...menu.querySelectorAll('[role="slider"][aria-valuenow]')].filter(visible);
-if(sliders.length!==1||disabled(sliders[0]))return {verified:false};
-const slider=sliders[0];
-if(Math.abs(Number(slider.getAttribute('aria-valuenow'))-%s)>0.000001)return {verified:false};
-slider.focus();
-return {verified:document.activeElement===slider};
-})()`, paidPickerPrelude(), strconv.FormatFloat(expected, 'g', -1, 64))
-}
-
-func adjustPaidSliderNative(ctx context.Context, tab browser.BrowserTab, keyboard browser.KeyboardInputTab, target float64, ticks []float64) (sliderAdjustmentResult, error) {
-	if len(ticks) < 2 || len(ticks) > 64 {
-		return sliderAdjustmentResult{}, fmt.Errorf("slider ticks unavailable")
-	}
-	inspected, err := inspectPaidSlider(ctx, tab)
-	if err != nil || !inspected.Available {
-		return sliderAdjustmentResult{}, fmt.Errorf("slider unavailable before native adjustment: %w", err)
-	}
-	actualTicks, valid := sliderTicks(inspected.Minimum, inspected.Maximum, inspected.Step)
-	if !valid || len(actualTicks) != len(ticks) {
-		return sliderAdjustmentResult{}, fmt.Errorf("slider scale changed")
-	}
-	for i, tick := range ticks {
-		if math.Abs(tick-actualTicks[i]) > 0.000001 {
-			return sliderAdjustmentResult{}, fmt.Errorf("slider positions changed")
-		}
-	}
-	current, err := strconv.ParseFloat(inspected.Current, 64)
-	if err != nil {
-		return sliderAdjustmentResult{}, fmt.Errorf("slider value unavailable")
-	}
-	locate := func(value float64) int {
-		for i, tick := range ticks {
-			if math.Abs(value-tick) < 0.000001 {
-				return i
-			}
-		}
-		return -1
-	}
-	from, to := locate(current), locate(target)
-	if from < 0 || to < 0 {
-		return sliderAdjustmentResult{}, fmt.Errorf("slider value is outside declared positions")
-	}
-	if from == to {
-		return sliderAdjustmentResult{Verified: true}, nil
-	}
-	key, direction := "ArrowRight", 1
-	if to < from {
-		key, direction = "ArrowLeft", -1
-	}
-	for from != to {
-		var focused struct {
-			Verified bool `json:"verified"`
-		}
-		if err := tab.Evaluate(ctx, focusPaidSliderExpression(ticks[from]), &focused); err != nil || !focused.Verified {
-			return sliderAdjustmentResult{}, fmt.Errorf("native slider focus failed: %w", err)
-		}
-		if err := keyboard.PressKey(ctx, key); err != nil {
-			return sliderAdjustmentResult{}, fmt.Errorf("native slider keyboard rejected: %w", err)
-		}
-		want := from + direction
-		verified := false
-		for retry := 0; retry < 5; retry++ {
-			state, err := inspectPaidSlider(ctx, tab)
-			if err != nil || !state.Available {
-				return sliderAdjustmentResult{}, fmt.Errorf("native slider verification failed: %w", err)
-			}
-			value, err := strconv.ParseFloat(state.Current, 64)
-			if err != nil {
-				return sliderAdjustmentResult{}, fmt.Errorf("native slider value malformed")
-			}
-			position := locate(value)
-			if position == want {
-				verified = true
-				break
-			}
-			if position != from {
-				return sliderAdjustmentResult{}, fmt.Errorf("native slider moved unexpectedly")
-			}
-			select {
-			case <-ctx.Done():
-				return sliderAdjustmentResult{}, ctx.Err()
-			case <-time.After(35 * time.Millisecond):
-			}
-		}
-		if !verified {
-			return sliderAdjustmentResult{}, fmt.Errorf("native slider key did not move effort")
-		}
-		from = want
-	}
-	return sliderAdjustmentResult{Verified: true, Changed: true}, nil
 }

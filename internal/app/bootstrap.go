@@ -58,6 +58,7 @@ func (a *App) Bootstrap() error {
 		chatGPTWebService := application.NewChatGPTWebService()
 		chatGPTWebService.LoadConfig = func() (config.Config, error) { return a.Config.Snapshot(), nil }
 		a.Tools.SetBrowserScreenshotProvider(chatGPTWebService)
+		a.Tools.SetAgentEffortProvider(chatGPTWebService)
 		a.chatGPTWeb = chatGPTWebService
 		if err := application.RegisterChatGPTWebAgentBackend(a.Tools.Agents, chatGPTWebService); err != nil {
 			a.bootstrapErr = err

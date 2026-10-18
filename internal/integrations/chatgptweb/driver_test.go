@@ -3,7 +3,6 @@ package chatgptweb
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -44,7 +43,6 @@ type driverFakeTab struct {
 	probeErr                         error
 	probeUntilTimeout                bool
 	probeCalls                       int
-	probeUnavailableUntil            int
 	thinkCalls                       int
 	thinkErr                         error
 	thinkUntilTimeout                bool
@@ -65,10 +63,6 @@ type driverFakeTab struct {
 	paidSliderCalls                  int
 	paidSliderErr                    error
 	paidSlider                       paidSliderSnapshot
-	nativeSlider                     bool
-	effortMenuSelectionCalls         int
-	effortMenuSelectionErr           error
-	effortMenuAvailable              bool
 	sliderAdjustmentCalls            int
 	sliderAdjustmentErr              error
 	sliderAdjustment                 sliderAdjustmentResult
@@ -275,10 +269,6 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 			return errors.New("control probe result type mismatch")
 		}
 		*value = tab.probe
-		if tab.probeCalls <= tab.probeUnavailableUntil {
-			value.ModelControlCount = 0
-			value.ThinkControlCount = 0
-		}
 		return nil
 	case strings.Contains(expression, "/*codemcp:auto-model*/"):
 		tab.autoModelCalls++
@@ -314,29 +304,6 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 			return errors.New("paid slider inspection result type mismatch")
 		}
 		*value = tab.paidSlider
-		return nil
-	case strings.Contains(expression, "/*codemcp:paid-slider-focus*/"):
-		value, ok := result.(*struct {
-			Verified bool `json:"verified"`
-		})
-		if !ok {
-			return errors.New("slider focus result type mismatch")
-		}
-		value.Verified = tab.nativeSlider && tab.sliderAdjustmentErr == nil
-		return nil
-	case strings.Contains(expression, "/*codemcp:paid-effort-menu*/"):
-		tab.effortMenuSelectionCalls++
-		if tab.effortMenuSelectionErr != nil {
-			return tab.effortMenuSelectionErr
-		}
-		if !tab.effortMenuAvailable {
-			return errors.New("effort menu unavailable in fake tab")
-		}
-		value, ok := result.(*menuEffortSelection)
-		if !ok {
-			return errors.New("effort menu selection result type mismatch")
-		}
-		*value = menuEffortSelection{Verified: true}
 		return nil
 	case strings.Contains(expression, "/*codemcp:paid-slider-set*/"):
 		tab.sliderAdjustmentCalls++
@@ -562,24 +529,6 @@ func (tab *driverFakeTab) PressKey(_ context.Context, key string) error {
 	tab.mu.Lock()
 	defer tab.mu.Unlock()
 	tab.keyboardKeys = append(tab.keyboardKeys, key)
-	if tab.nativeSlider && (key == "ArrowRight" || key == "ArrowLeft") {
-		if tab.sliderAdjustmentErr != nil {
-			return tab.sliderAdjustmentErr
-		}
-		if tab.sliderAdjustment.Verified {
-			value, err := strconv.Atoi(tab.paidSlider.Current)
-			if err != nil {
-				return err
-			}
-			if key == "ArrowRight" {
-				value++
-			} else {
-				value--
-			}
-			tab.paidSlider.Current = strconv.Itoa(value)
-		}
-		tab.sliderAdjustmentCalls++
-	}
 	if key == "\x1b" && tab.modelPopoverOpen {
 		tab.modelPopoverEscapes++
 		if tab.keyboardErr == nil {

@@ -306,12 +306,6 @@ func (tab *chromedpBrowserTab) PressKey(ctx context.Context, key string) error {
 	if key == "" {
 		return errors.New("keyboard key is required")
 	}
-	switch key {
-	case "ArrowLeft":
-		key = "\u0302"
-	case "ArrowRight":
-		key = "\u0303"
-	}
 	return tab.run(ctx, chromedp.KeyEvent(key))
 }
 

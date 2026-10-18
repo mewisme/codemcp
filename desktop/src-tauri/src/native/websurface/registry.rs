@@ -732,8 +732,6 @@ impl DesktopSurfaceHost {
                 "@" => ("@", "Digit2", 50, 8, Some("@"), "2", 64),
                 " " => (" ", "Space", 32, 0, Some(" "), " ", 32),
                 "\u{1b}" => ("Escape", "Escape", 27, 0, None, "", 27),
-                "ArrowLeft" => ("ArrowLeft", "ArrowLeft", 37, 0, None, "", 37),
-                "ArrowRight" => ("ArrowRight", "ArrowRight", 39, 0, None, "", 39),
                 _ => {
                     return Err(callback_error(
                         ErrorCode::InvalidArgument,

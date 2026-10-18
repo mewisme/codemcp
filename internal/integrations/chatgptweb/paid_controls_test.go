@@ -5,45 +5,12 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 )
-
-func TestManagedControlsWaitForDelayedHydration(t *testing.T) {
-	tab := paidReadyTab()
-	tab.probeUnavailableUntil = 3
-	driver := testDriver(t, tab)
-	driver.controlTimeout = 750 * time.Millisecond
-	capabilities, available := driver.discoverOptionalControls(context.Background(), true)
-	if !available || capabilities.ModelControlCount != 1 || tab.probeCalls < 4 {
-		t.Fatalf("managed control hydration not retried: available=%t probe=%+v calls=%d", available, capabilities, tab.probeCalls)
-	}
-}
-
-func TestManagedPaidSliderUsesNativeArrowKeys(t *testing.T) {
-	tab := paidReadyTab()
-	tab.paidSlider.Maximum = "2"
-	tab.attachText = "Migrate distributed architecture"
-	driver := testDriver(t, tab)
-	_, err := driver.Start(context.Background(), TurnRequest{Prompt: tab.attachText, RequireNonInstant: true})
-	if err != nil || tab.paidSlider.Current != "2" || tab.sendCalls != 1 || tab.attachCalls != 1 {
-		t.Fatalf("native slider could not verify high effort: err=%v current=%s attach=%d send=%d", err, tab.paidSlider.Current, tab.attachCalls, tab.sendCalls)
-	}
-	count := 0
-	for _, key := range tab.keyboardKeys {
-		if key == "ArrowRight" {
-			count++
-		}
-	}
-	if count != 2 || tab.sliderAdjustmentCalls != 2 {
-		t.Fatalf("high effort did not use two native arrows: %v moves=%d", tab.keyboardKeys, tab.sliderAdjustmentCalls)
-	}
-}
 
 func paidReadyTab() *driverFakeTab {
 	tab := readyComposerTurnTab()
 	tab.probe = controlCapabilities{Origin: "https://chatgpt.com", ComposerCount: 1, ModelControlCount: 1}
 	tab.paidSlider = paidSliderSnapshot{Available: true, Minimum: "0", Maximum: "5", Current: "0", Description: "Instant"}
-	tab.nativeSlider = true
 	return tab
 }
 
@@ -53,7 +20,7 @@ func TestPaidControlsApplyAutomaticModelAndTaskEffort(t *testing.T) {
 		effort              EffortIntent
 		wantAuto            int
 	}{
-		{"simple task uses medium", "What is Go?", "", EffortMedium, 1},
+		{"simple task uses low", "What is Go?", "", EffortLow, 1},
 		{"audit uses medium", "Audit the desktop runtime", "", EffortMedium, 1},
 		{"migration uses high", "Migrate a distributed architecture", "", EffortHigh, 1},
 		{"explicit model wins", "Migrate a distributed architecture", "GPT-6", EffortHigh, 0},
@@ -66,7 +33,7 @@ func TestPaidControlsApplyAutomaticModelAndTaskEffort(t *testing.T) {
 			if err != nil {
 				t.Fatalf("paid adjustment interrupted safe turn: %v", err)
 			}
-			if tab.autoModelCalls != tc.wantAuto || tab.paidSliderCalls < 2 || tab.sliderAdjustmentCalls < 1 ||
+			if tab.autoModelCalls != tc.wantAuto || tab.paidSliderCalls != 1 || tab.sliderAdjustmentCalls != 1 ||
 				tab.recoveryCalls < 1 || tab.focusCalls < 1 || tab.attachCalls != 1 || tab.sendCalls != 1 {
 				t.Fatalf("bad sequence: auto=%d inspect=%d adjust=%d recover=%d focus=%d attach=%d send=%d",
 					tab.autoModelCalls, tab.paidSliderCalls, tab.sliderAdjustmentCalls, tab.recoveryCalls, tab.focusCalls, tab.attachCalls, tab.sendCalls)
@@ -132,48 +99,44 @@ func TestPaidControlSoftFailureDoesNotBypassComposerSafety(t *testing.T) {
 	}
 }
 
-func TestManagedAgentRequiresVerifiedMediumOrHigh(t *testing.T) {
+func TestManagedPaidEffortRequiresVerifiedNonInstantSelection(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		setup func(*driverFakeTab)
-		ok    bool
+		name    string
+		setup   func(*driverFakeTab)
+		level   int
+		wantErr bool
 	}{
-		{"paid slider verified", func(*driverFakeTab) {}, true},
-		{"paid slider unavailable", func(tab *driverFakeTab) { tab.paidSlider.Available = false }, false},
-		{"paid slider changed", func(tab *driverFakeTab) { tab.sliderAdjustmentErr = errors.New("slider replaced") }, false},
-		{"paid menu verified", func(tab *driverFakeTab) { tab.paidSlider.Available = false; tab.effortMenuAvailable = true }, true},
-		{"paid menu unverified", func(tab *driverFakeTab) {
-			tab.paidSlider.Available = false
-			tab.effortMenuSelectionErr = errors.New("menu changed")
-		}, false},
+		{"auto low selects second of six levels", func(*driverFakeTab) {}, 0, false},
+		{"agent selects fifth of six levels", func(*driverFakeTab) {}, 5, false},
+		{"requested seventh level unavailable", func(*driverFakeTab) {}, 7, true},
+		{"requested fourth level unavailable on three-tier account", func(tab *driverFakeTab) { tab.paidSlider.Maximum = "2" }, 4, true},
+		{"missing slider", func(tab *driverFakeTab) { tab.paidSlider.Available = false }, 0, true},
+		{"invalid scale", func(tab *driverFakeTab) { tab.paidSlider.Maximum = "0" }, 0, true},
+		{"no model selection", func(tab *driverFakeTab) { tab.autoModel.Selected = false }, 0, true},
+		{"slider failed to verify", func(tab *driverFakeTab) { tab.sliderAdjustment.Verified = false }, 0, true},
+		{"probe unavailable", func(tab *driverFakeTab) { tab.probe.ModelControlCount = 0 }, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tab := paidReadyTab()
-			tab.attachText = "Audit the runtime"
+			tab.attachText = "What is Go?"
 			tc.setup(tab)
 			driver := testDriver(t, tab)
-			_, err := driver.Start(context.Background(), TurnRequest{Prompt: tab.attachText, RequireNonInstant: true})
-			if tc.ok {
-				if err != nil || tab.attachCalls != 1 || tab.sendCalls != 1 {
-					t.Fatalf("verified effort rejected: err=%v attach=%d send=%d", err, tab.attachCalls, tab.sendCalls)
+			_, err := driver.Start(context.Background(), TurnRequest{Prompt: tab.attachText, RequireNonInstant: true, EffortLevel: tc.level})
+			if tc.wantErr {
+				if !IsDriverErrorCode(err, ErrorUIContract) || tab.attachCalls != 0 || tab.sendCalls != 0 || tab.recoveryCalls == 0 {
+					t.Fatalf("managed subagent was allowed to submit without non-Instant proof: %v attach=%d send=%d recover=%d", err, tab.attachCalls, tab.sendCalls, tab.recoveryCalls)
 				}
-			} else if !IsDriverErrorCode(err, ErrorUIContract) || tab.attachCalls != 0 || tab.sendCalls != 0 {
-				t.Fatalf("unverified effort submitted: err=%v attach=%d send=%d", err, tab.attachCalls, tab.sendCalls)
+			} else if err != nil || tab.attachCalls != 1 || tab.sendCalls != 1 {
+				t.Fatalf("verified effort was blocked: %v attach=%d send=%d", err, tab.attachCalls, tab.sendCalls)
 			}
 		})
-	}
-	free := freeReadyTab()
-	free.attachText = "What is Go?"
-	driver := testDriver(t, free)
-	if _, err := driver.Start(context.Background(), TurnRequest{Prompt: free.attachText, RequireNonInstant: true}); err != nil || free.thinkCalls != 1 || free.attachCalls != 1 {
-		t.Fatalf("Free managed agent did not enable Think: %v %+v", err, free)
 	}
 }
 
 func TestPaidControlFollowupsDoNotChangeModelOrEffort(t *testing.T) {
 	tab := paidReadyTab()
 	driver := testDriver(t, tab)
-	if _, err := driver.Start(context.Background(), TurnRequest{Prompt: "task"}); err != nil {
+	if _, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", RequireNonInstant: true}); err != nil {
 		t.Fatal(err)
 	}
 	firstAuto, firstInspect, firstAdjust := tab.autoModelCalls, tab.paidSliderCalls, tab.sliderAdjustmentCalls

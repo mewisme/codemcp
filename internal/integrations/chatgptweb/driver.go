@@ -67,6 +67,7 @@ type Driver struct {
 	state            TurnState
 	effortIntent     EffortIntent
 	optionalControls optionalControlDiagnostic
+	effortMismatch   bool
 	livenessObserver func(TurnLiveness)
 	titleObserver    func(string)
 }
@@ -754,6 +755,9 @@ func (driver *Driver) normalizeInitialRequest(request TurnRequest) (TurnRequest,
 	request.Model = strings.TrimSpace(request.Model)
 	request.ConnectorName = strings.TrimSpace(request.ConnectorName)
 	request.WorkspaceID = strings.TrimSpace(request.WorkspaceID)
+	if request.EffortLevel != 0 && (request.EffortLevel < 2 || request.EffortLevel > 64) {
+		return TurnRequest{}, "", errors.New("ChatGPT Web effort_level must be between 2 and 64, or omitted")
+	}
 	if request.RequireConnector {
 		if request.ConnectorName == "" {
 			return TurnRequest{}, "", driverError(ErrorConnectorMismatch, "connector", "configured connector name is required for managed connector context", nil)
