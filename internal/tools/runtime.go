@@ -64,6 +64,9 @@ type Runtime struct {
 	PlanLeaseRecoveryAuthorization func(context.Context, string, string) (string, error)
 	planOverrides                  planOverrideStore
 	phasePreemptions               preemptionState
+	PlanInterruptAuthorization     PlanInterruptAuthorization
+	PlanInterruptSafetyProbe       PlanInterruptSafetyProbe
+	planInterrupts                 planInterruptStore
 	TempDirectories                *TempDirectoryManager
 	Semantic                       *semantic.Manager
 	semanticApproval               semanticApprovalSlot
@@ -196,6 +199,7 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 	RegisterPlanAuthoringTool(registry, runtime)
 	RegisterPlanQueueTool(registry, runtime)
 	RegisterPlanLeaseRecoveryTool(registry, runtime)
+	RegisterPlanInterruptionTools(registry, runtime)
 	RegisterPlanSchedulingTools(registry, runtime)
 	RegisterPlanTaskCheckpointTool(registry, runtime)
 	RegisterPlanArchiveTool(registry, runtime)
@@ -215,7 +219,7 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 				return err
 			}
 			return runtime.verifyPhasePreemptionHandoff(ctx, binding)
-		}, runtime.guardPreemptionTerminal, runtime.recordAcceptedPreemption, runtime.PlanWorktrees)
+		}, runtime.guardInterruptTerminal, runtime.recordAcceptedPreemption, runtime.recordTerminalInterruption, runtime.PlanWorktrees)
 	RegisterConfigTools(registry, runtime)
 	RegisterUpstreamTools(registry, upstreams)
 	if err := RegisterCLICommandResolver(registry); err != nil {

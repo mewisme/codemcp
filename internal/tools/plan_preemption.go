@@ -16,9 +16,10 @@ import (
 type PlanResumeAssessment = projectcontext.PlanResumeSummary
 
 type deferredPlan struct {
-	binding    plandoc.ExecutionBinding
-	urgent     string
-	sourceHead string
+	binding     plandoc.ExecutionBinding
+	urgent      string
+	sourceHead  string
+	cooperative bool
 }
 
 type preemptionState struct {
@@ -161,7 +162,22 @@ func (r *Runtime) assessPlanResume(ctx context.Context, binding plandoc.Executio
 	state, exists := r.phasePreemptions.displaced[key]
 	r.phasePreemptions.mu.Unlock()
 	if !exists {
-		return nil, nil
+		durable, err := r.loadInterruptionHandoff(binding)
+		if err != nil {
+			return nil, err
+		}
+		if durable == nil {
+			return nil, nil
+		}
+		state = *durable
+	} else if state.cooperative {
+		durable, err := r.loadInterruptionHandoff(binding)
+		if err != nil {
+			return nil, err
+		}
+		if durable == nil || durable.sourceHead != state.sourceHead {
+			return nil, errors.New("cooperative handoff reference was removed or changed; explicit operator reconciliation required")
+		}
 	}
 	if state.binding.BaselineContentID != binding.BaselineContentID ||
 		state.binding.CompletedPhases != binding.CompletedPhases ||
@@ -186,6 +202,15 @@ func (r *Runtime) markPlanResumed(binding plandoc.ExecutionBinding) {
 	state, found := r.phasePreemptions.displaced[key]
 	delete(r.phasePreemptions.displaced, key)
 	r.phasePreemptions.mu.Unlock()
+	if !found {
+		if persisted, err := r.loadInterruptionHandoff(binding); err == nil && persisted != nil {
+			state = *persisted
+			found = true
+		}
+	}
+	if found && state.cooperative {
+		r.clearInterruptionHandoff(binding)
+	}
 	if found && r.InstructionChanges != nil {
 		r.InstructionChanges.Publish(instructioncontext.Change{
 			Kind: "plan", Scope: "workspace", WorkspaceID: binding.WorkspaceID, WorktreeID: binding.WorktreeID,

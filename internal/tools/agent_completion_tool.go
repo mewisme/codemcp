@@ -22,18 +22,18 @@ type AgentCompleteResult struct {
 type PlanClosureVerifier func(context.Context, plandoc.ExecutionBinding) error
 
 func RegisterAgentCompletionTool(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, planWorktreeManagers ...*plandoc.WorktreeManager) {
-	registerAgentCompletionTool(registry, service, planExecutions, managedAgents, tempDirectories, nil, nil, nil, planWorktreeManagers...)
+	registerAgentCompletionTool(registry, service, planExecutions, managedAgents, tempDirectories, nil, nil, nil, nil, planWorktreeManagers...)
 }
 
 func RegisterAgentCompletionToolVerified(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, verify PlanClosureVerifier, planWorktreeManagers ...*plandoc.WorktreeManager) {
-	registerAgentCompletionTool(registry, service, planExecutions, managedAgents, tempDirectories, verify, nil, nil, planWorktreeManagers...)
+	registerAgentCompletionTool(registry, service, planExecutions, managedAgents, tempDirectories, verify, nil, nil, nil, planWorktreeManagers...)
 }
 
-func RegisterAgentCompletionToolWithHandoff(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, verify PlanClosureVerifier, terminalGuard func(context.Context, plandoc.ExecutionBinding, string) error, onCompleted func(context.Context, plandoc.ExecutionBinding), planWorktreeManagers ...*plandoc.WorktreeManager) {
-	registerAgentCompletionTool(registry, service, planExecutions, managedAgents, tempDirectories, verify, terminalGuard, onCompleted, planWorktreeManagers...)
+func RegisterAgentCompletionToolWithHandoff(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, verify PlanClosureVerifier, terminalGuard func(context.Context, plandoc.ExecutionBinding, string) error, onCompleted func(context.Context, plandoc.ExecutionBinding), onTerminal func(context.Context, plandoc.ExecutionBinding, string), planWorktreeManagers ...*plandoc.WorktreeManager) {
+	registerAgentCompletionTool(registry, service, planExecutions, managedAgents, tempDirectories, verify, terminalGuard, onCompleted, onTerminal, planWorktreeManagers...)
 }
 
-func registerAgentCompletionTool(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, verify PlanClosureVerifier, terminalGuard func(context.Context, plandoc.ExecutionBinding, string) error, onCompleted func(context.Context, plandoc.ExecutionBinding), planWorktreeManagers ...*plandoc.WorktreeManager) {
+func registerAgentCompletionTool(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, verify PlanClosureVerifier, terminalGuard func(context.Context, plandoc.ExecutionBinding, string) error, onCompleted func(context.Context, plandoc.ExecutionBinding), onTerminal func(context.Context, plandoc.ExecutionBinding, string), planWorktreeManagers ...*plandoc.WorktreeManager) {
 	if registry == nil {
 		return
 	}
@@ -137,12 +137,15 @@ func registerAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 		}
 		var acceptedPhase plandoc.ExecutionBinding
 		var acceptedPhaseFound bool
+		var terminalBinding plandoc.ExecutionBinding
+		var terminalBindingFound bool
 		if planExecutions != nil {
 			binding, ok := planExecutions.Lookup(sessionKey, workspaceID)
 			if worktreeScoped {
 				binding, ok = planExecutions.LookupWorktree(sessionKey, workspaceID, worktreeID)
 			}
 			if ok {
+				terminalBinding, terminalBindingFound = binding, true
 				if err := planExecutions.AssertTerminalReleaseReady(sessionKey, workspaceID, binding.WorktreeID); err != nil {
 					return Result{}, err
 				}
@@ -201,15 +204,22 @@ func registerAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 		} else if err := persist(); err != nil {
 			return Result{}, err
 		}
+		if planExecutions != nil && terminalBindingFound {
+			released := false
+			if worktreeScoped {
+				released = planExecutions.ReleaseWorktree(sessionKey, workspaceID, worktreeID)
+			} else {
+				released = planExecutions.Release(sessionKey, workspaceID)
+			}
+			if !released {
+				return Result{}, errors.New("terminal acceptance persisted but worktree lease could not be released; operator reconciliation required")
+			}
+		}
 		if acceptedPhaseFound && created && onCompleted != nil {
 			onCompleted(ctx, acceptedPhase)
 		}
-		if planExecutions != nil {
-			if worktreeScoped {
-				planExecutions.ReleaseWorktree(sessionKey, workspaceID, worktreeID)
-			} else {
-				planExecutions.Release(sessionKey, workspaceID)
-			}
+		if terminalBindingFound && created && onTerminal != nil {
+			onTerminal(ctx, terminalBinding, string(completionStatus))
 		}
 		return JSONResult(AgentCompleteResult{Record: record, Created: created}), nil
 	})

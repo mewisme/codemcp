@@ -33,10 +33,11 @@ type ExecutionManager struct {
 	bindings map[string]ExecutionBinding
 	leases   map[string]executionLease
 	inflight map[string]int
+	sealed   map[string]string
 }
 
 func NewExecutionManager() *ExecutionManager {
-	return &ExecutionManager{bindings: map[string]ExecutionBinding{}, leases: map[string]executionLease{}, inflight: map[string]int{}}
+	return &ExecutionManager{bindings: map[string]ExecutionBinding{}, leases: map[string]executionLease{}, inflight: map[string]int{}, sealed: map[string]string{}}
 }
 
 func (m *ExecutionManager) Bind(sessionKey string, binding ExecutionBinding) (ExecutionBinding, error) {
@@ -59,6 +60,9 @@ func (m *ExecutionManager) BindScoped(sessionKey string, binding ExecutionBindin
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	current, exists := m.bindings[key]
+	if m.sealed[executionWorktreeKey(binding.WorkspaceID, binding.WorktreeID)] != "" {
+		return ExecutionBinding{}, fmt.Errorf("%w: interrupted worktree cannot rebind", ErrExecutionBindingConflict)
+	}
 	owner, leased := m.leases[executionWorktreeKey(binding.WorkspaceID, binding.WorktreeID)]
 	if m.inflight[executionWorktreeKey(binding.WorkspaceID, binding.WorktreeID)] != 0 && (!leased || owner.session != sessionKey) {
 		return ExecutionBinding{}, fmt.Errorf("%w: worktree mutation is in flight", ErrExecutionBindingConflict)
@@ -249,6 +253,9 @@ func (m *ExecutionManager) prepareUpdateProjection(sessionKey, workspaceID, work
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	binding, ok := m.bindings[key]
+	if m.sealed[executionWorktreeKey(workspaceID, worktreeID)] != "" {
+		return ExecutionTransition{}, fmt.Errorf("%w: interrupted phase is sealed against checkpoint updates", ErrExecutionBindingConflict)
+	}
 	if !ok {
 		return ExecutionTransition{}, errors.New("plan execution binding is unavailable")
 	}
@@ -299,6 +306,9 @@ func (m *ExecutionManager) CommitUpdate(sessionKey string, transition ExecutionT
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	current, ok := m.bindings[key]
+	if m.sealed[executionWorktreeKey(transition.binding.WorkspaceID, transition.binding.WorktreeID)] != "" {
+		return fmt.Errorf("%w: interruption sealed this execution epoch", ErrExecutionBindingConflict)
+	}
 	if err := m.assertLeaseLocked(sessionKey, transition.binding.WorkspaceID, transition.binding.WorktreeID); err != nil {
 		return err
 	}
@@ -320,6 +330,9 @@ func (m *ExecutionManager) CommitTaskCheckpointWorktree(sessionKey, workspaceID,
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	binding, ok := m.bindings[key]
+	if m.sealed[executionWorktreeKey(workspaceID, worktreeID)] != "" {
+		return fmt.Errorf("%w: interruption sealed this execution epoch", ErrExecutionBindingConflict)
+	}
 	if err := m.assertLeaseLocked(strings.TrimSpace(sessionKey), workspaceID, worktreeID); err != nil {
 		return err
 	}

@@ -190,6 +190,10 @@ func (m *ExecutionManager) BeginScopedMutation(session, workspaceID, worktreeID,
 	}
 	m.mu.Lock()
 	key := executionWorktreeKey(workspaceID, worktreeID)
+	if m.sealed[key] != "" {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w: cooperative interruption sealed this worktree epoch", ErrExecutionBindingConflict)
+	}
 	lease, exists := m.leases[key]
 	if !exists && stateRoot != "" {
 		id := worktreeID
@@ -296,5 +300,6 @@ func (m *ExecutionManager) releaseLeaseLocked(session, workspaceID, worktreeID s
 		}
 	}
 	delete(m.leases, key)
+	delete(m.sealed, key)
 	return true
 }

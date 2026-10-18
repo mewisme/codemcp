@@ -63,6 +63,10 @@ const (
 	PlanSchedulingSet               ID = "plan.scheduling.set"
 	PlanQueueOverride               ID = "plan.queue.override"
 	PlanLeaseRecover                ID = "plan.lease.recover"
+	PlanInterruptRequest            ID = "plan.interrupt.request"
+	PlanInterruptAcknowledge        ID = "plan.interrupt.acknowledge"
+	PlanInterruptInspect            ID = "plan.interrupt.inspect"
+	PlanInterruptCancel             ID = "plan.interrupt.cancel"
 	PlanArchive                     ID = "plan.archive"
 	AgentPromptList                 ID = "agent.prompt.list"
 	AgentPromptGet                  ID = "agent.prompt.get"
@@ -162,6 +166,10 @@ var mcpToolBindings = map[ID][]string{
 	PlanSchedulingSet:               {"set_plan_scheduling"},
 	PlanQueueOverride:               {"authorize_plan_queue_override"},
 	PlanLeaseRecover:                {"recover_plan_execution_lease"},
+	PlanInterruptRequest:            {"request_plan_interrupt"},
+	PlanInterruptAcknowledge:        {"acknowledge_plan_interrupt"},
+	PlanInterruptInspect:            {"inspect_plan_interrupt"},
+	PlanInterruptCancel:             {"cancel_plan_interrupt"},
 	PlanArchive:                     {"archive_plan"},
 	AgentPromptList:                 {"list_prompts"},
 	AgentPromptGet:                  {"get_prompt"},
@@ -255,6 +263,10 @@ func agentOnlySpecs() []Spec {
 		agentMutationSpec(PlanSchedulingSet, RiskState, false),
 		agentMutationSpec(PlanQueueOverride, RiskSensitive, false),
 		agentPlanLeaseRecoverySpec(),
+		agentMutationSpec(PlanInterruptRequest, RiskSensitive, false),
+		agentMutationSpec(PlanInterruptAcknowledge, RiskState, false),
+		agentQuerySpec(PlanInterruptInspect, false),
+		agentMutationSpec(PlanInterruptCancel, RiskSensitive, false),
 		agentPlanArchiveSpec(),
 		agentQuerySpec(AgentPromptList, false),
 		agentQuerySpec(AgentPromptGet, false),
