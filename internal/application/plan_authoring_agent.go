@@ -134,6 +134,23 @@ func (p *AgentPlanAuthoringProvider) SchedulePlan(ctx context.Context, args map[
 	return p.service.PatchScheduling(ctx, request)
 }
 
+func (p *AgentPlanAuthoringProvider) MigratePlan(ctx context.Context, args map[string]any) (any, error) {
+	if p == nil || p.service == nil {
+		return nil, ErrPlanUnavailable
+	}
+	encoded, err := json.Marshal(args)
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid migration request", ErrPlanInvalid)
+	}
+	var request PlanMigrationRequest
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		return nil, fmt.Errorf("%w: invalid migration fields: %v", ErrPlanInvalid, err)
+	}
+	return p.service.MigrateV1(ctx, request)
+}
+
 func (p *AgentPlanAuthoringProvider) SetSchedulingLeaseGuard(guard func(workspaceID, worktreeID, name string) bool) {
 	if p != nil && p.service != nil {
 		p.service.SchedulingLeaseActive = guard

@@ -15,10 +15,8 @@ import (
 	"testing"
 )
 
-// Reconciled after binding targeted runtime service list/restart operations.
-// Includes the read-only ChatGPT Web Desktop profile status projection.
-const applicationExportFingerprint = "1684f05fd479e164507f84b3a34b6f87" +
-	"7c5f516739a8fe57b3a94a90cdce5f3e"
+const applicationExportFingerprint = "aed494fd3fd41bcb760b7ddb1aa18841" +
+	"0943c537f6028eba9cb2628b0a2b990c"
 
 func TestUniversalOperationAndSurfaceGate(t *testing.T) {
 	operations := All()

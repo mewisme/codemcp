@@ -37,6 +37,9 @@ func (r *Runtime) SetPlanAuthoringProvider(provider PlanAuthoringProvider) {
 		SetSchedulingLeaseGuard(func(string, string, string) bool)
 	}); ok {
 		guardable.SetSchedulingLeaseGuard(func(workspaceID, worktreeID, name string) bool {
+			if name == "" {
+				return r.PlanExecutions != nil && len(r.PlanExecutions.WorktreeBindings(workspaceID, worktreeID)) > 0
+			}
 			return r.PlanExecutions != nil && r.PlanExecutions.HasActivePlanBinding(workspaceID, worktreeID, name)
 		})
 	}

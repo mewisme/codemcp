@@ -6514,6 +6514,49 @@
       "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
     },
     {
+      "operation": "plan.migrate",
+      "resource_kind": "plan",
+      "canonical_owner": "application.plan-authoring",
+      "kind": "mutation",
+      "audience": "agent",
+      "authorization": "agent",
+      "risk": "state",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "plan.migrate",
+        "read_only": false,
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [
+        "migrate_plan"
+      ],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "protocol-only",
+        "reason": "operation belongs to the agent or protocol projection rather than an operator/reviewer product workflow",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "protocol-audience",
+        "safe_alternative": "MCP tool migrate_plan"
+      },
+      "state": "exempt",
+      "mode": "internal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
+    },
+    {
       "operation": "plan.queue.override",
       "resource_kind": "plan",
       "canonical_owner": "application.plan-authoring",

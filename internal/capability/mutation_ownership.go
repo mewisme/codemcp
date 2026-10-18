@@ -127,7 +127,7 @@ func buildMutationOwners() map[ID]MutationOwner {
 	add(MutationOwnerProcess, ProcessStart, ProcessStop, ProcessClearFinished)
 	add(MutationOwnerJSRuntime, NodeREPL)
 	add(MutationOwnerInstructionAuthoring, InstructionRuleCreate, InstructionSkillCreate)
-	add(MutationOwnerPlanAuthoring, PlanCreate, PlanTaskCheckpoint, PlanSchedulingSet, PlanQueueOverride, PlanLeaseRecover, PlanInterruptRequest, PlanInterruptAcknowledge, PlanInterruptCancel, PlanArchive)
+	add(MutationOwnerPlanAuthoring, PlanCreate, PlanMigrate, PlanTaskCheckpoint, PlanSchedulingSet, PlanQueueOverride, PlanLeaseRecover, PlanInterruptRequest, PlanInterruptAcknowledge, PlanInterruptCancel, PlanArchive)
 	add(MutationOwnerMemory, MemoryRemember, MemoryForget, MemoryOptimize)
 	add(MutationOwnerPatch, PatchApply)
 	add(MutationOwnerHistory, HistoryRewind)
