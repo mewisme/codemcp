@@ -289,6 +289,7 @@ function DesktopControlCenterShell({
           >
             <DesktopSidebar
               activePath={activePath}
+              developerModeEnabled={developerModeEnabled}
               phase={runtime.phase}
               activeTargetName={runtime.activeTarget?.name}
               canvasMode={preferences.mode === "canvas"}
@@ -444,6 +445,7 @@ function DesktopControlCenterShell({
                   >
                     <DesktopShellRoutes
                       activePath={activePath}
+                      developerModeEnabled={developerModeEnabled}
                       layout={layout}
                       updateLayout={updateLayout}
                       runtime={runtime}
@@ -495,6 +497,7 @@ function DesktopControlCenterShell({
             {commandOpen ? (
               <DesktopCommandPalette
                 open={commandOpen && overlayReady}
+                developerModeEnabled={developerModeEnabled}
                 currentPath={location.pathname}
                 runtimePhase={runtime.phase}
                 runtimeTargets={runtime.targets}

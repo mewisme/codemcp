@@ -30,12 +30,14 @@ export function DesktopSidebar({
   phase,
   activeTargetName,
   canvasMode,
+  developerModeEnabled = false,
   onNavigate,
 }: {
   activePath: string
   phase: DesktopShellPhase
   activeTargetName?: string
   canvasMode: boolean
+  developerModeEnabled?: boolean
   onNavigate: (path: DesktopRoutePath) => void
 }) {
   return (
@@ -81,7 +83,9 @@ export function DesktopSidebar({
         />
         <NavigationGroup
           label="OPERATIONS"
-          items={secondaryNavigation}
+          items={secondaryNavigation.filter(
+            (item) => item.path !== "/advanced" || developerModeEnabled
+          )}
           activePath={activePath}
           onNavigate={onNavigate}
         />

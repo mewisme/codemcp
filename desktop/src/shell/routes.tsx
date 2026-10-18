@@ -84,6 +84,7 @@ type DesktopShellRoutesProps = {
   operatorConnection: DesktopConnectionSnapshot
   webviewObscured: boolean
   overlayReady: boolean
+  developerModeEnabled: boolean
   onWorkspaceMenuOpenChange: (open: boolean) => void
   settingsPage: ReactNode
   setupClient: DesktopSetupClient
@@ -100,6 +101,7 @@ export function DesktopShellRoutes({
   operatorConnection,
   webviewObscured,
   overlayReady,
+  developerModeEnabled,
   onWorkspaceMenuOpenChange: setWorkspaceMenuOpen,
   settingsPage,
   setupClient,
@@ -252,13 +254,17 @@ export function DesktopShellRoutes({
         <Route
           path="/advanced"
           element={
-            <DesktopOperationBrowser
-              key={operatorKey}
-              targetId={operatorTarget}
-              generation={session?.generation}
-              runId={session?.runId}
-              connected={runtime.phase === "connected"}
-            />
+            developerModeEnabled ? (
+              <DesktopOperationBrowser
+                key={operatorKey}
+                targetId={operatorTarget}
+                generation={session?.generation}
+                runId={session?.runId}
+                connected={runtime.phase === "connected"}
+              />
+            ) : (
+              <Navigate replace to="/runtime" />
+            )
           }
         />
         <Route

@@ -56,6 +56,7 @@ export function DesktopCommandPalette({
   runtimeTargets,
   selectedRuntimeTargetId,
   sidebarOpen,
+  developerModeEnabled = false,
   onOpenChange,
   onNavigate,
   onRefreshRuntime,
@@ -69,6 +70,7 @@ export function DesktopCommandPalette({
   runtimeTargets: RuntimeTargetView[]
   selectedRuntimeTargetId: string
   sidebarOpen: boolean
+  developerModeEnabled?: boolean
   onOpenChange: (open: boolean) => void
   onNavigate: (path: DesktopRoutePath) => void
   onRefreshRuntime: () => void
@@ -93,6 +95,7 @@ export function DesktopCommandPalette({
         runtimeTargets,
         selectedRuntimeTargetId,
         sidebarOpen,
+        developerModeEnabled,
         preferences,
         theme,
         setTheme,
@@ -108,6 +111,7 @@ export function DesktopCommandPalette({
       runtimeTargets,
       selectedRuntimeTargetId,
       sidebarOpen,
+      developerModeEnabled,
       preferences,
       theme,
       setTheme,

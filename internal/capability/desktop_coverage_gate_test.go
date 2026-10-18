@@ -229,6 +229,15 @@ func TestDesktopCoverageCertifiesOnlyReviewedDesktopOperations(t *testing.T) {
 		LLMProviderSelect:                "/llm",
 		LLMProviderRemove:                "/llm",
 		LLMProviderProbe:                 "/llm",
+		WorkspaceRegister:                "/workspaces",
+		WorkspaceRelocate:                "/workspaces",
+		WorkspaceAccessAdd:               "/workspaces",
+		WorkspaceAccessRemove:            "/workspaces",
+		WorkspaceUnregister:              "/workspaces",
+		WorkspacePurge:                   "/workspaces",
+		UpstreamServerList:               "/upstream",
+		UpstreamServerShow:               "/upstream",
+		UpstreamServerAdd:                "/upstream",
 	}
 	for _, row := range report.Operations {
 		route, ok := expected[row.Operation]

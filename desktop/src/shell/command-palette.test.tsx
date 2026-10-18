@@ -34,7 +34,7 @@ const target = {
   platform: "linux",
 } as RuntimeTargetView
 
-function mountCommandCenter() {
+function mountCommandCenter(developerModeEnabled = false) {
   const onOpenChange = vi.fn()
   const onNavigate = vi.fn()
   const onRefreshRuntime = vi.fn()
@@ -49,6 +49,7 @@ function mountCommandCenter() {
       runtimeTargets={[target]}
       selectedRuntimeTargetId="target_test"
       sidebarOpen
+      developerModeEnabled={developerModeEnabled}
       onOpenChange={onOpenChange}
       onNavigate={onNavigate}
       onRefreshRuntime={onRefreshRuntime}
@@ -68,6 +69,23 @@ function mountCommandCenter() {
 }
 
 describe("Desktop Command Center", () => {
+  it("hides Advanced commands without Developer Mode, then exposes them only when enabled", () => {
+    const first = mountCommandCenter()
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "/advanced" },
+    })
+    expect(
+      screen.queryByRole("option", { name: /^Advanced/ })
+    ).not.toBeInTheDocument()
+    expect(first.onNavigate).not.toHaveBeenCalled()
+    cleanup()
+    const second = mountCommandCenter(true)
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "/advanced" },
+    })
+    fireEvent.click(screen.getByRole("option", { name: /^Advanced/ }))
+    expect(second.onNavigate).toHaveBeenCalledWith("/advanced")
+  })
   beforeEach(() => {
     window.localStorage.clear()
     vi.clearAllMocks()

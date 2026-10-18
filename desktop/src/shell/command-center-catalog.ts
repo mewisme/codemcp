@@ -33,6 +33,7 @@ export type DesktopCommandCatalogInput = {
   onSelectRuntimeTarget: (targetId: string) => void
   onToggleSidebar: () => void
   onOpenSettings: (section: SettingsSection) => void
+  developerModeEnabled?: boolean
 }
 
 /** One discoverable Desktop command registry; shell callbacks remain the action owners. */
@@ -50,18 +51,21 @@ export function createDesktopCommands({
   onSelectRuntimeTarget,
   onToggleSidebar,
   onOpenSettings,
+  developerModeEnabled = false,
 }: DesktopCommandCatalogInput): DesktopCommand[] {
   return [
-    ...navigation.map((item) => ({
-      id: `page:${item.path}`,
-      label: item.label,
-      description: pageDescriptions[item.path],
-      category: "pages" as const,
-      icon: item.icon,
-      active: activePath === item.path,
-      keywords: [item.path.slice(1), "go to", "open", "navigate"],
-      run: () => onNavigate(item.path),
-    })),
+    ...navigation
+      .filter((item) => item.path !== "/advanced" || developerModeEnabled)
+      .map((item) => ({
+        id: `page:${item.path}`,
+        label: item.label,
+        description: pageDescriptions[item.path],
+        category: "pages" as const,
+        icon: item.icon,
+        active: activePath === item.path,
+        keywords: [item.path.slice(1), "go to", "open", "navigate"],
+        run: () => onNavigate(item.path),
+      })),
     ...runtimeTargets.map((target) => ({
       id: `runtime:${target.target_id}`,
       label: target.name,

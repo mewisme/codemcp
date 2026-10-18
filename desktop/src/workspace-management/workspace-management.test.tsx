@@ -332,6 +332,26 @@ describe("Desktop workspace management", () => {
     )
   })
 
+  it("unregisters the selected workspace only after explicit dialog confirmation", async () => {
+    const { user, mutate } = setup({ initial: "/workspaces/ws_alpha" })
+    await screen.findByText("Legacy workspace IDs")
+    await user.click(screen.getByRole("button", { name: "Workspace actions" }))
+    await user.click(screen.getByRole("menuitem", { name: "Unregister" }))
+    const dialog = screen.getByRole("alertdialog")
+    expect(mutate).not.toHaveBeenCalled()
+    await user.click(within(dialog).getByRole("button", { name: "Unregister" }))
+    await waitFor(() =>
+      expect(mutate).toHaveBeenCalledWith(
+        "workspace.unregister",
+        { ID: "ws_alpha" },
+        false
+      )
+    )
+    expect(screen.getByTestId("workspace-route")).toHaveTextContent(
+      "/workspaces"
+    )
+  })
+
   it("rejects a membership change when Go reports a newer container membership", async () => {
     const { client, mutate } = createClient()
     vi.mocked(client.showContainer).mockResolvedValueOnce({

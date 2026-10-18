@@ -85,7 +85,7 @@ var desktopResourceRoutes = map[string]string{
 	"screenshot": "/runtime", "search": "/workspaces", "server": "/runtime",
 	"shell": "/runtime", "skill": "/prompts", "status": "/runtime",
 	"telegram": "/connections", "telemetry": "/runtime", "tools": "/runtime",
-	"tunnel": "/connections", "update": "/runtime", "upstream": "/connections",
+	"tunnel": "/connections", "update": "/runtime", "upstream": "/upstream",
 	"version": "/runtime", "workspace": "/workspaces", "activity": "/activity",
 }
 
@@ -304,6 +304,83 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				}
 				row.SourceEvidence = "desktop/src/operator/runtime-diagnostics-model.ts; internal/application/runtime.go; internal/runtime/controlserver/server.go; internal/runtime/desktoptransport/operations.go"
 				row.Reason = "The canonical Go service-list query has authenticated loopback transport, live PID ownership and safe Desktop projection proof; it does not imply individual service health."
+			}
+		case WorkspaceRegister, WorkspaceRelocate, WorkspaceAccessAdd, WorkspaceAccessRemove, WorkspaceUnregister, WorkspacePurge:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated current Go target/run/generation and explicitly selected registered workspace or project directory"
+				row.Availability = "Bound Go workspace owner; invalid path, missing workspace, stale native session and invalid confirmation fail closed"
+				row.Preconditions = "Operator session bound to current runtime, Go workspace manager validation and explicit destructive confirmation for purge"
+				row.Progress = "One typed persisted Go workspace mutation result or coded error, with no fabricated local registration or deletion"
+				row.SourceEvidence = "desktop/src/workspace-management/client.ts; desktop/src/workspace-management/index.tsx; desktop/src/workspace-management/dialogs.tsx; internal/application/workspaces.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"desktop/src/workspace-management/client.test.ts#refuses unbound runtime sessions before native operations",
+					"internal/runtime/desktoptransport/workspace_mutations_parity_test.go#TestDesktopWorkspaceMutationsAuthenticatedCanonicalOwnerRoundtrip",
+					"internal/runtime/desktoptransport/workspace_reads_transport_test.go#TestDesktopWorkspaceReadsRejectUnauthorizedOrStaleControlBinding",
+				}
+				switch spec.ID {
+				case WorkspaceRegister:
+					row.TypedInput = "workspace.register {Path:string} resolved and registered by Go workspace owner"
+					row.TypedOutput = "WorkspaceView {id,path,available} with canonical stable registration identity"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/workspace-management.test.tsx#registers a new workspace and refreshes the canonical registry")
+					row.Reason = "Typed Desktop registration form, authenticated Go persistence and repeat-idempotent registration are proven."
+				case WorkspaceRelocate:
+					row.TypedInput = "workspace.relocate {workspace_id:string,path:string,resolution?:string} with Go conflict policy"
+					row.TypedOutput = "WorkspaceRelocation {before,after,resolution?}, persisted Go workspace identity/path"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/workspace-management.test.tsx#relocates workspace using the canonical ID, keeps detail route and updates access roots", "desktop/src/workspace-management/workspace-management.test.tsx#requires explicit review before a conflict-resolution relocation")
+					row.Reason = "Go-owned relocation with actual moved root and preserved ID, plus Desktop conflict review and exact bound mutation."
+				case WorkspaceAccessAdd:
+					row.TypedInput = "workspace.access.add {ID:string,Path:string} scoped to registered workspace"
+					row.TypedOutput = "WorkspaceView with Go-persisted added allow_dirs[]"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/workspace-management.test.tsx#relocates workspace using the canonical ID, keeps detail route and updates access roots")
+					row.Reason = "Workspace Access pane and canonical Go allowed-directory add, including missing-owner denial, are proven."
+				case WorkspaceAccessRemove:
+					row.TypedInput = "workspace.access.remove {ID:string,Path:string} scoped to registered workspace"
+					row.TypedOutput = "WorkspaceView with Go-persisted removed allow_dirs[]"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/workspace-management.test.tsx#relocates workspace using the canonical ID, keeps detail route and updates access roots")
+					row.Reason = "Workspace Access pane and canonical Go allowed-directory remove, including missing-owner denial, are proven."
+				case WorkspaceUnregister:
+					row.TypedInput = "workspace.unregister {ID:string}, requires explicit destructive Desktop dialog confirmation"
+					row.TypedOutput = "WorkspaceView unregistered by Go, preserving local project files and workspace state"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/workspace-management.test.tsx#unregisters the selected workspace only after explicit dialog confirmation", "desktop/src/workspace-management/workspace-management.test.tsx#fails closed when a resource disappeared before a destructive confirmation")
+					row.Reason = "Explicit Desktop confirmation and Go owner unregister preserve local project data, reject removed resources and clear registration."
+				case WorkspacePurge:
+					row.TypedInput = "workspace.purge {Target:string,Confirm:true} with confirmed native Desktop transport"
+					row.TypedOutput = "WorkspaceView for Go-purged state; project data preserved and local .cm state removed"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/workspace-management/workspace-management.test.tsx#distinguishes unregister from purge and requires typed ID before purging")
+					row.Reason = "Typed-ID dialog and dual Go/native confirmation enforce destructive state removal while preserving project files."
+				}
+			}
+		case UpstreamServerList, UpstreamServerShow, UpstreamServerAdd:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated current Go runtime target/run/generation and selected upstream MCP server ID"
+				row.Availability = "Bound Go upstream manager; missing server, malformed fixture, stale or unbound session reject requests"
+				row.Preconditions = "Current operator run binding and canonical Go upstream registry; add requires explicit confirmation"
+				row.Progress = "One typed Go upstream registry result or coded failure without starting an external MCP process"
+				row.SourceEvidence = "desktop/src/operator/upstream/model.ts; desktop/src/operator/upstream/index.tsx; internal/application/upstream.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"desktop/src/operator/upstream/model.test.ts#fails closed on missing run/generation/connected and preserves exact bound invocation",
+					"desktop/src/operator/upstream/index.test.tsx#does not call any Go operation without a current session",
+					"internal/runtime/desktoptransport/upstream_parity_phase21_test.go#TestDesktopUpstreamAuthenticatedOfflineOwnerParity",
+				}
+				switch spec.ID {
+				case UpstreamServerList:
+					row.TypedInput = "upstream.server.list {} bound to authenticated Go owner"
+					row.TypedOutput = "Redacted UpstreamServer[] with canonical IDs, transport and enabled status"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/upstream/index.test.tsx#shows sanitized servers with independent panes and discovers canonical tools on demand")
+					row.Reason = "Authenticated Go owner inventory, bounded sanitized Desktop list and source-scoped session tests are proven."
+				case UpstreamServerShow:
+					row.TypedInput = "upstream.server.show {id:string} with Go owner identity validation"
+					row.TypedOutput = "Sanitized UpstreamServer or not_found for missing ID"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/upstream/model.test.ts#refuses stale changes and preserves the same selected server")
+					row.Reason = "Typed selected-server inspector and authenticated Go owner detail with missing-server denial are proven."
+				case UpstreamServerAdd:
+					row.TypedInput = "upstream.server.add {server:UpstreamServer}, confirmed=true; transport-specific form validated"
+					row.TypedOutput = "UpstreamServer persisted by Go owner, duplicate/invalid config rejected"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/upstream/model.test.ts#uses canonical add/configure operation envelopes and Go confirmation", "desktop/src/operator/upstream/model.test.ts#validates transport-specific configuration and import via the shared JSON parser")
+					row.Reason = "Typed Desktop add/import workflow and confirmed authenticated Go registry mutation with offline fixtures are verified."
+				}
 			}
 		case LLMStatus, LLMProviderModels, LLMProviderAdd, LLMProviderConfigure, LLMProviderCredentialSet, LLMProviderCredentialClear:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {

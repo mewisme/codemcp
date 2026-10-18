@@ -19,6 +19,19 @@ import type { DesktopSetupClient } from "./setup/client"
 import type { LauncherOnboardingState, SetupInventory } from "./setup/types"
 
 describe("DesktopApp setup gate", () => {
+  it("rejects a direct Advanced deep link while Developer Mode is disabled", async () => {
+    window.localStorage.clear()
+    window.location.hash = "#/advanced"
+    renderDesktop(setupClient(true))
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await waitFor(() => expect(window.location.hash).toBe("#/runtime"))
+    expect(
+      within(screen.getByLabelText("CodeMCP Desktop navigation")).queryByRole(
+        "button",
+        { name: "Advanced" }
+      )
+    ).not.toBeInTheDocument()
+  })
   beforeEach(() => {
     window.localStorage.clear()
     window.location.hash = ""
