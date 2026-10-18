@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"go.mewis.me/codemcp/internal/integrations/codegraph"
+	plandoc "go.mewis.me/codemcp/internal/plan"
 	"go.mewis.me/codemcp/internal/projectcontext"
 )
 
@@ -19,6 +20,12 @@ func codeGraphProjectContextProviders(runtime *Runtime) ProjectContextProviders 
 		providers.Semantic = runtime.Semantic
 		providers.PlanExecutions = runtime.PlanExecutions
 		providers.PlanWorktrees = runtime.PlanWorktrees
+		providers.ReadmitPhase = func(previous, next plandoc.ExecutionBinding) error {
+			if runtime.PlanReadmission == nil {
+				return errors.New("scheduler-owned phase readmission is unavailable")
+			}
+			return runtime.PlanReadmission(previous, next)
+		}
 		if runtime.Shell != nil {
 			providers.WorkspaceCWD = func(workspaceID string) (string, error) {
 				status, err := runtime.Shell.Status(workspaceID)

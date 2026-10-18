@@ -19,7 +19,17 @@ type AgentCompleteResult struct {
 	Created bool                   `json:"created"`
 }
 
+type PlanClosureVerifier func(context.Context, plandoc.ExecutionBinding) error
+
 func RegisterAgentCompletionTool(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, planWorktreeManagers ...*plandoc.WorktreeManager) {
+	registerAgentCompletionTool(registry, service, planExecutions, managedAgents, tempDirectories, nil, planWorktreeManagers...)
+}
+
+func RegisterAgentCompletionToolVerified(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, verify PlanClosureVerifier, planWorktreeManagers ...*plandoc.WorktreeManager) {
+	registerAgentCompletionTool(registry, service, planExecutions, managedAgents, tempDirectories, verify, planWorktreeManagers...)
+}
+
+func registerAgentCompletionTool(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, verify PlanClosureVerifier, planWorktreeManagers ...*plandoc.WorktreeManager) {
 	if registry == nil {
 		return
 	}
@@ -28,7 +38,7 @@ func RegisterAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 	registry.MustRegister(AgentCompleteToolName, Schema{
 		Name:         AgentCompleteToolName,
 		Title:        "Complete Agent Work",
-		Description:  "Signal that Agent work for one workspace reached a terminal state. Call this only after verification and, when available in the current tool profile, make it the final CodeMCP tool call immediately before the final user response. Claimed managed child agents should supply result_markdown with their complete intended final answer as verbatim Markdown; it is the canonical result, preferred over ChatGPT Copy and DOM plaintext, with no application-level size limit. The final assistant message may briefly confirm completion instead of repeating the entire result. This field is only accepted from a trusted claimed managed child. Keep summary short: it is metadata, not the Markdown result. For an active persisted-plan implementation binding, completed is accepted only after create_plan mode=update has persisted the bound phase checklist and matching embedded ordered phase; otherwise completed is rejected. Use partial, blocked, or cancelled when work remains incomplete; those outcomes release the ephemeral plan binding without marking progress. This records completion state but does not close the MCP transport or model process.",
+		Description:  "Signal that Agent work for one workspace reached a terminal state. Call this only after verification and, when available in the current tool profile, make it the final CodeMCP tool call immediately before the final user response. Claimed managed child agents should supply result_markdown with their complete intended final answer as verbatim Markdown; it is the canonical result, preferred over ChatGPT Copy and DOM plaintext, with no application-level size limit. The final assistant message may briefly confirm completion instead of repeating the entire result. This field is only accepted from a trusted claimed managed child. Keep summary short: it is metadata, not the Markdown result. For a trusted plan execution binding, completed is accepted only after canonical phase progress is persisted and verified. V1 uses its canonical checklist and matching embedded ordered phase; V2 uses derived task and phase acceptance state with a current canonical revision check. Persist progress using create_plan mode=update before agent_complete(status=completed); stale V2 revisions are rejected. Use partial, blocked, or cancelled when work remains incomplete; those outcomes release the ephemeral plan binding without marking progress. This records completion state but does not close the MCP transport or model process.",
 		InputSchema:  json.RawMessage(`{"type":"object","properties":{"workspace_id":{"type":"string","minLength":1},"status":{"type":"string","enum":["completed","partial","blocked","cancelled"]},"title":{"type":"string","minLength":1,"maxLength":120},"summary":{"type":"string","maxLength":2000},"result_markdown":{"type":"string","description":"Full intended final Markdown for a claimed managed child. Preserved verbatim, without an application-level size cap."}},"required":["workspace_id","status","title"],"additionalProperties":false}`),
 		OutputSchema: json.RawMessage(`{"type":"object","properties":{"record":{"type":"object","properties":{"id":{"type":"string"},"sequence":{"type":"integer","minimum":1},"agent_id":{"type":"string","pattern":"^[0-9a-f]{16}$"},"workspace_id":{"type":"string"},"status":{"type":"string","enum":["completed","partial","blocked","cancelled"]},"title":{"type":"string"},"summary":{"type":"string"},"source":{"type":"string"},"supersedes_id":{"type":"string"},"created_at":{"type":"string","format":"date-time"}},"required":["id","sequence","agent_id","workspace_id","status","title","created_at"],"additionalProperties":false},"created":{"type":"boolean"}},"required":["record","created"],"additionalProperties":false}`),
 		Annotations:  annotations,
@@ -126,8 +136,18 @@ func RegisterAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 			if worktreeScoped {
 				binding, ok = planExecutions.LookupWorktree(sessionKey, workspaceID, worktreeID)
 			}
-			if ok && completionStatus == agentcompletion.StatusCompleted && !binding.Closed {
-				return Result{}, fmt.Errorf("plan %q phase %s (%s) is not persisted as completed; update the canonical plan with create_plan mode=update before agent_complete(status=completed)", binding.PlanName, binding.Phase.ID, binding.Phase.Title)
+			if ok && completionStatus == agentcompletion.StatusCompleted {
+				if !binding.Closed {
+					return Result{}, fmt.Errorf("plan %q phase %s (%s) is not persisted as completed; update the canonical plan with create_plan mode=update before agent_complete(status=completed)", binding.PlanName, binding.Phase.ID, binding.Phase.Title)
+				}
+				if binding.SchemaVersion == plandoc.V2SchemaVersion {
+					if verify == nil {
+						return Result{}, errors.New("V2 canonical phase completion verifier is unavailable")
+					}
+					if err := verify(ctx, binding); err != nil {
+						return Result{}, fmt.Errorf("V2 canonical phase closure failed verification: %w", err)
+					}
+				}
 			}
 		}
 		if tempDirectories != nil {

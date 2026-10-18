@@ -67,6 +67,8 @@ type PlanSummary struct {
 	Archived            bool                  `json:"archived"`
 	Metadata            plandoc.Metadata      `json:"metadata"`
 	ContentID           string                `json:"content_id"`
+	SchemaVersion       int                   `json:"schema_version,omitempty"`
+	ExecutionMode       plandoc.ExecutionMode `json:"execution_mode,omitempty"`
 	Status              plandoc.Status        `json:"status"`
 	PhaseCount          int                   `json:"phase_count"`
 	CompletedPhaseCount int                   `json:"completed_phase_count"`
@@ -343,6 +345,10 @@ func readPlanSummary(root *os.Root, scopeDir, filename, worktreeID string, archi
 		Status:              document.Status(),
 		PhaseCount:          document.PhaseCount(),
 		CompletedPhaseCount: document.CompletedPhaseCount(),
+	}
+	if document.SchemaVersion() == plandoc.V2SchemaVersion {
+		summary.SchemaVersion = plandoc.V2SchemaVersion
+		summary.ExecutionMode = document.ExecutionMode()
 	}
 	if next, ok := document.NextPhase(); ok {
 		summary.NextPhase = &PlanPhaseSummary{ID: next.ID, Title: next.Title}

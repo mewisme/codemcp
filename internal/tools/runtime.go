@@ -59,6 +59,7 @@ type Runtime struct {
 	InstructionChanges   *instructioncontext.ChangeStream
 	PlanExecutions       *plandoc.ExecutionManager
 	PlanWorktrees        *plandoc.WorktreeManager
+	PlanReadmission      plandoc.PhaseReadmission
 	TempDirectories      *TempDirectoryManager
 	Semantic             *semantic.Manager
 	semanticApproval     semanticApprovalSlot
@@ -195,7 +196,16 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 	RegisterManagedAgentTools(registry, runtime)
 	RegisterAgentClaimTool(registry, runtime)
 	RegisterAgentCheckpointTool(registry, runtime)
-	RegisterAgentCompletionTool(registry, runtime.Completions, runtime.PlanExecutions, runtime.Agents, runtime.TempDirectories, runtime.PlanWorktrees)
+	RegisterAgentCompletionToolVerified(registry, runtime.Completions, runtime.PlanExecutions, runtime.Agents, runtime.TempDirectories,
+		func(ctx context.Context, binding plandoc.ExecutionBinding) error {
+			provider, ok := runtime.planAuthoringProvider().(interface {
+				VerifyBoundPhaseCompletion(context.Context, plandoc.ExecutionBinding) error
+			})
+			if !ok {
+				return errors.New("V2 canonical phase verifier is unavailable")
+			}
+			return provider.VerifyBoundPhaseCompletion(ctx, binding)
+		}, runtime.PlanWorktrees)
 	RegisterConfigTools(registry, runtime)
 	RegisterUpstreamTools(registry, upstreams)
 	if err := RegisterCLICommandResolver(registry); err != nil {

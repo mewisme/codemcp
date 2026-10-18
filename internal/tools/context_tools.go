@@ -114,6 +114,7 @@ type ProjectContextProviders struct {
 	Semantic       semantic.Provider
 	PlanExecutions *plandoc.ExecutionManager
 	PlanWorktrees  *plandoc.WorktreeManager
+	ReadmitPhase   plandoc.PhaseReadmission
 	WorkspaceCWD   func(string) (string, error)
 }
 
@@ -192,7 +193,7 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 		return JSONResult(value), nil
 	})
 
-	register(CapabilityDomainContext, "project_context", "Project Context", "Build the complete workspace instruction context with environment, Git, selected memory, rules, skills, bounded worktree-scoped plan summaries, and ready-to-use instructions. Active plans are returned by default; set plan_view=done for completed plans or plan_view=archive for permanently abandoned read-only plans. Plan discovery is scoped to the resolved Git worktree: explicit path wins, otherwise the persisted shell cwd is used when available. plan_execution=true is valid only for active plans and binds the selected current next phase to trusted runtime identity, workspace, and worktree until terminal completion handling. MCP session identity is preferred; trusted agent correlation is used when the transport does not expose a session ID.", workspaceOnlySchema(projectContextSchemaFields()), `{"type":"object","properties":{"root":{"type":"string"},"workspace_id":{"type":"string"},"instruction_context":{"type":"object","additionalProperties":true},"summary":{"type":"object","additionalProperties":true}},"required":["root","workspace_id","instruction_context","summary"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
+	register(CapabilityDomainContext, "project_context", "Project Context", "Build the complete workspace instruction context with environment, Git, selected memory, rules, skills, bounded worktree-scoped plan summaries, and ready-to-use instructions. Active plans are returned by default; set plan_view=done for completed plans or plan_view=archive for permanently abandoned read-only plans. Plan discovery is scoped to the resolved Git worktree: explicit path wins, otherwise the persisted shell cwd is used when available. plan_execution=true is valid only for active plans and binds the selected current next phase to trusted runtime identity, workspace, and worktree until terminal completion handling. MCP session identity is preferred; trusted agent correlation is used when the transport does not expose a session ID. V2 until_timeout rebind after a closed phase requires a fresh internal scheduler admission; without one, and for V1 or phase_by_phase, same-session phase switching is denied.", workspaceOnlySchema(projectContextSchemaFields()), `{"type":"object","properties":{"root":{"type":"string"},"workspace_id":{"type":"string"},"instruction_context":{"type":"object","additionalProperties":true},"summary":{"type":"object","additionalProperties":true}},"required":["root","workspace_id","instruction_context","summary"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
 		defaults := projectcontext.DefaultOptions()
 		item, err := workspaceFromArgs(workspaces, args)
 		if err != nil {
@@ -288,12 +289,19 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 			if err != nil {
 				return Result{}, err
 			}
-			binding, err := planExecutions.Bind(sessionKey, plandoc.ExecutionBinding{
+			requested := plandoc.ExecutionBinding{
 				WorkspaceID: item.ID, WorktreeID: value.Summary.Plans.WorktreeID,
 				PlanName: target.Name, BaselineContentID: target.ContentID,
+				SchemaVersion:   target.SchemaVersion,
 				CompletedPhases: target.CompletedPhaseCount,
 				Phase:           plandoc.Phase{ID: target.NextPhase.ID, Title: target.NextPhase.Title},
-			})
+			}
+			var binding plandoc.ExecutionBinding
+			if previous, ok := planExecutions.LookupWorktree(sessionKey, item.ID, requested.WorktreeID); ok && previous.Closed {
+				binding, err = planExecutions.RebindClosedV2(sessionKey, requested, target.ExecutionMode, providers.ReadmitPhase)
+			} else {
+				binding, err = planExecutions.Bind(sessionKey, requested)
+			}
 			if err != nil {
 				return Result{}, err
 			}

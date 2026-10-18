@@ -12,6 +12,7 @@ var ErrExecutionBindingConflict = errors.New("plan execution binding conflict")
 type ExecutionBinding struct {
 	WorkspaceID       string `json:"workspace_id"`
 	WorktreeID        string `json:"worktree_id,omitempty"`
+	SchemaVersion     int    `json:"schema_version,omitempty"`
 	PlanName          string `json:"plan_name"`
 	BaselineContentID string `json:"baseline_content_id"`
 	CompletedPhases   int    `json:"completed_phases"`
@@ -67,6 +68,46 @@ func (m *ExecutionManager) Bind(sessionKey string, binding ExecutionBinding) (Ex
 	}
 	m.bindings[key] = binding
 	return binding, nil
+}
+
+type PhaseReadmission func(previous, next ExecutionBinding) error
+
+func (m *ExecutionManager) RebindClosedV2(sessionKey string, next ExecutionBinding, mode ExecutionMode, admit PhaseReadmission) (ExecutionBinding, error) {
+	if m == nil || admit == nil {
+		return ExecutionBinding{}, fmt.Errorf("%w: scheduler admission is required before phase rebind", ErrExecutionBindingConflict)
+	}
+	if mode != ExecutionUntilTimeout || next.SchemaVersion != V2SchemaVersion {
+		return ExecutionBinding{}, fmt.Errorf("%w: same-session rebind requires an explicit V2 until_timeout plan", ErrExecutionBindingConflict)
+	}
+	sessionKey = strings.TrimSpace(sessionKey)
+	next = normalizeExecutionBinding(next)
+	if sessionKey == "" {
+		return ExecutionBinding{}, errors.New("plan execution session is required")
+	}
+	if err := validateExecutionBinding(next); err != nil {
+		return ExecutionBinding{}, err
+	}
+	key := executionBindingKey(sessionKey, next.WorkspaceID, next.WorktreeID)
+	m.mu.Lock()
+	previous, ok := m.bindings[key]
+	if !ok || !previous.Closed || previous.SchemaVersion != V2SchemaVersion ||
+		previous.PlanName != next.PlanName || previous.CompletedPhases != next.CompletedPhases ||
+		previous.BaselineContentID != next.BaselineContentID ||
+		previous.Phase.ID == next.Phase.ID {
+		m.mu.Unlock()
+		return ExecutionBinding{}, fmt.Errorf("%w: previous phase must be durably closed at the current revision", ErrExecutionBindingConflict)
+	}
+	m.mu.Unlock()
+	if err := admit(previous, next); err != nil {
+		return ExecutionBinding{}, fmt.Errorf("%w: fresh scheduler admission declined: %v", ErrExecutionBindingConflict, err)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if current, stillBound := m.bindings[key]; !stillBound || current != previous {
+		return ExecutionBinding{}, fmt.Errorf("%w: phase binding changed during readmission", ErrExecutionBindingConflict)
+	}
+	m.bindings[key] = next
+	return next, nil
 }
 
 func (m *ExecutionManager) Lookup(sessionKey, workspaceID string) (ExecutionBinding, bool) {
@@ -254,6 +295,9 @@ func validateExecutionBinding(binding ExecutionBinding) error {
 	}
 	if binding.CompletedPhases < 0 {
 		return errors.New("plan execution completed phase count cannot be negative")
+	}
+	if binding.SchemaVersion != 0 && binding.SchemaVersion != 1 && binding.SchemaVersion != V2SchemaVersion {
+		return errors.New("unsupported bound plan schema version")
 	}
 	if binding.Closed {
 		return errors.New("new plan execution binding cannot already be closed")
