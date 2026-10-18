@@ -61,26 +61,27 @@ type PlanPhaseSummary struct {
 }
 
 type PlanSummary struct {
-	Name                string                `json:"name"`
-	Title               string                `json:"title"`
-	Path                string                `json:"path"`
-	Archived            bool                  `json:"archived"`
-	Metadata            plandoc.Metadata      `json:"metadata"`
-	ContentID           string                `json:"content_id"`
-	SchemaVersion       int                   `json:"schema_version,omitempty"`
-	ExecutionMode       plandoc.ExecutionMode `json:"execution_mode,omitempty"`
-	Status              plandoc.Status        `json:"status"`
-	PhaseCount          int                   `json:"phase_count"`
-	CompletedPhaseCount int                   `json:"completed_phase_count"`
-	NextPhase           *PlanPhaseSummary     `json:"next_phase,omitempty"`
-	NextAction          *plandoc.V2NextAction `json:"next_action,omitempty"`
-	Overview            string                `json:"overview,omitempty"`
-	OverviewTruncated   bool                  `json:"overview_truncated,omitempty"`
-	TotalTasks          int                   `json:"total_tasks,omitempty"`
-	CompletedTasks      int                   `json:"completed_tasks,omitempty"`
-	BlockedTasks        int                   `json:"blocked_tasks,omitempty"`
-	TotalAcceptance     int                   `json:"total_acceptance,omitempty"`
-	CompletedAcceptance int                   `json:"completed_acceptance,omitempty"`
+	Name                string                 `json:"name"`
+	Title               string                 `json:"title"`
+	Path                string                 `json:"path"`
+	Archived            bool                   `json:"archived"`
+	Metadata            plandoc.Metadata       `json:"metadata"`
+	ContentID           string                 `json:"content_id"`
+	SchemaVersion       int                    `json:"schema_version,omitempty"`
+	ExecutionMode       plandoc.ExecutionMode  `json:"execution_mode,omitempty"`
+	Scheduling          plandoc.PlanScheduling `json:"scheduling"`
+	Status              plandoc.Status         `json:"status"`
+	PhaseCount          int                    `json:"phase_count"`
+	CompletedPhaseCount int                    `json:"completed_phase_count"`
+	NextPhase           *PlanPhaseSummary      `json:"next_phase,omitempty"`
+	NextAction          *plandoc.V2NextAction  `json:"next_action,omitempty"`
+	Overview            string                 `json:"overview,omitempty"`
+	OverviewTruncated   bool                   `json:"overview_truncated,omitempty"`
+	TotalTasks          int                    `json:"total_tasks,omitempty"`
+	CompletedTasks      int                    `json:"completed_tasks,omitempty"`
+	BlockedTasks        int                    `json:"blocked_tasks,omitempty"`
+	TotalAcceptance     int                    `json:"total_acceptance,omitempty"`
+	CompletedAcceptance int                    `json:"completed_acceptance,omitempty"`
 }
 
 type PlanDiagnostic struct {
@@ -382,6 +383,7 @@ func planSummaryFromDocument(document plandoc.VersionedDocument, scopeDir, filen
 		Archived:            archived,
 		Metadata:            metadata,
 		ContentID:           document.ContentID(),
+		Scheduling:          document.Scheduling(),
 		Status:              document.Status(),
 		PhaseCount:          document.PhaseCount(),
 		CompletedPhaseCount: document.CompletedPhaseCount(),

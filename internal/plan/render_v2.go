@@ -40,6 +40,10 @@ func NewV2CanonicalDocument(tree PlanTree, details string) (V2CanonicalDocument,
 		Phases:        make([]v2PhaseHeader, 0, len(tree.Phases)),
 		Acceptance:    tree.Acceptance,
 	}
+	if tree.Scheduling.IsExplicit() {
+		policy := tree.Scheduling.Effective()
+		header.Scheduling = &policy
+	}
 	for _, phase := range tree.Phases {
 		header.Phases = append(header.Phases, v2PhaseHeader{
 			ID:         phase.ID,

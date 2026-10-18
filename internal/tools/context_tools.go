@@ -300,6 +300,9 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 				CompletedPhases: target.CompletedPhaseCount,
 				Phase:           plandoc.Phase{ID: target.NextPhase.ID, Title: target.NextPhase.Title},
 			}
+			if target.SchemaVersion == plandoc.V2SchemaVersion {
+				requested.SchedulingFingerprint = target.Scheduling.Fingerprint()
+			}
 			var binding plandoc.ExecutionBinding
 			if previous, ok := planExecutions.LookupWorktree(sessionKey, item.ID, requested.WorktreeID); ok && previous.Closed {
 				binding, err = planExecutions.RebindClosedV2(sessionKey, requested, target.ExecutionMode, providers.ReadmitPhase)

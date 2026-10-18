@@ -88,6 +88,7 @@ type PlanTree struct {
 	Overview   string           `json:"overview" yaml:"overview"`
 	Worktree   string           `json:"worktree" yaml:"worktree"`
 	Execution  ExecutionPolicy  `json:"execution,omitempty" yaml:"execution,omitempty"`
+	Scheduling PlanScheduling   `json:"scheduling,omitempty" yaml:"scheduling,omitempty"`
 	Phases     []TreePhase      `json:"phases" yaml:"phases"`
 	Acceptance []TreeAcceptance `json:"acceptance" yaml:"acceptance"`
 }
@@ -106,6 +107,9 @@ func (tree PlanTree) Validate() error {
 		return err
 	}
 	if err := tree.Execution.Validate(); err != nil {
+		return err
+	}
+	if err := tree.Scheduling.Validate(tree.Name); err != nil {
 		return err
 	}
 	if len(tree.Phases) == 0 || len(tree.Phases) > MaxPhaseCount {
@@ -278,6 +282,9 @@ func ValidatePlanTreeUpdate(previous, next PlanTree) error {
 	}
 	if previous.Name != next.Name || previous.Worktree != next.Worktree {
 		return validationError(ErrorStateRegression, "name", 0, "plan or worktree identity cannot change")
+	}
+	if err := ValidateSchedulingUpdate(previous, next); err != nil {
+		return err
 	}
 	if previous.DerivedV2Status() == StatusCompleted && !reflect.DeepEqual(previous, next) {
 		return validationError(ErrorStateRegression, "plan", 0, "completed plans cannot be modified")

@@ -60,6 +60,7 @@ type v2Header struct {
 	Overview      string           `yaml:"overview"`
 	Worktree      string           `yaml:"worktree"`
 	Execution     ExecutionPolicy  `yaml:"execution"`
+	Scheduling    *PlanScheduling  `yaml:"scheduling,omitempty"`
 	Status        Status           `yaml:"status"`
 	Progress      *V2Progress      `yaml:"progress"`
 	Phases        []v2PhaseHeader  `yaml:"phases"`
@@ -105,7 +106,12 @@ func v2Schema() v2FieldSpec {
 		"overview":       v2Scalar(true),
 		"worktree":       v2Scalar(true),
 		"execution":      v2Object(false, map[string]v2FieldSpec{"mode": v2Scalar(true)}),
-		"status":         v2Scalar(false),
+		"scheduling": v2Object(false, map[string]v2FieldSpec{
+			"priority": v2Scalar(false), "priority_reason": v2Scalar(false),
+			"availability": v2Scalar(false), "hold_reason": v2Scalar(false),
+			"depends_on": v2List(false, v2Scalar(true)), "preemption": v2Scalar(false),
+		}),
+		"status": v2Scalar(false),
 		"progress": v2Object(false, map[string]v2FieldSpec{
 			"total_phases": v2Scalar(true), "completed_phases": v2Scalar(true),
 			"total_tasks": v2Scalar(true), "completed_tasks": v2Scalar(true),
@@ -136,6 +142,9 @@ func ParseV2Frontmatter(data []byte, expectedName, expectedWorktree string) (V2P
 		Worktree: header.Worktree, Execution: header.Execution,
 		Acceptance: header.Acceptance,
 		Phases:     make([]TreePhase, 0, len(header.Phases)),
+	}
+	if header.Scheduling != nil {
+		tree.Scheduling = *header.Scheduling
 	}
 	for _, phase := range header.Phases {
 		tree.Phases = append(tree.Phases, TreePhase{

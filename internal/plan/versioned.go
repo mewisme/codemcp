@@ -118,6 +118,13 @@ func (document VersionedDocument) CompletedPhaseCount() int {
 	return document.canonical.Progress().CompletedPhases
 }
 
+func (document VersionedDocument) Scheduling() PlanScheduling {
+	if document.schemaVersion != V2SchemaVersion {
+		return PlanScheduling{}.Effective()
+	}
+	return document.tree.Scheduling.Effective()
+}
+
 func (document VersionedDocument) ExecutionMode() ExecutionMode {
 	if document.schemaVersion != V2SchemaVersion {
 		return ""

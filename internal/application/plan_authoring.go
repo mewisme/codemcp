@@ -55,22 +55,24 @@ type PlanPhaseSummary struct {
 }
 
 type PlanAuthoringResult struct {
-	Path                string                `json:"path"`
-	WorktreeID          string                `json:"worktree_id"`
-	Archived            bool                  `json:"archived"`
-	Name                string                `json:"name"`
-	ContentID           string                `json:"content_id"`
-	Status              plandoc.Status        `json:"status"`
-	PhaseCount          int                   `json:"phase_count"`
-	CompletedPhaseCount int                   `json:"completed_phase_count"`
-	NextPhase           *PlanPhaseSummary     `json:"next_phase,omitempty"`
-	NextAction          *plandoc.V2NextAction `json:"next_action,omitempty"`
-	DryRun              bool                  `json:"dry_run"`
+	Path                string                  `json:"path"`
+	WorktreeID          string                  `json:"worktree_id"`
+	Archived            bool                    `json:"archived"`
+	Name                string                  `json:"name"`
+	ContentID           string                  `json:"content_id"`
+	Status              plandoc.Status          `json:"status"`
+	PhaseCount          int                     `json:"phase_count"`
+	CompletedPhaseCount int                     `json:"completed_phase_count"`
+	NextPhase           *PlanPhaseSummary       `json:"next_phase,omitempty"`
+	NextAction          *plandoc.V2NextAction   `json:"next_action,omitempty"`
+	Scheduling          *plandoc.PlanScheduling `json:"scheduling,omitempty"`
+	DryRun              bool                    `json:"dry_run"`
 }
 
 type PlanAuthoringService struct {
-	Workspaces *workspace.Manager
-	Changes    *instructioncontext.ChangeStream
+	Workspaces            *workspace.Manager
+	Changes               *instructioncontext.ChangeStream
+	SchedulingLeaseActive func(workspaceID, worktreeID, name string) bool
 
 	activationHook func(point string) error
 }
@@ -202,9 +204,19 @@ func (s *PlanAuthoringService) writeLocked(ctx context.Context, request PlanAuth
 	if request.Mode == PlanUpdate && currentValid && currentDocument.SchemaVersion() != document.SchemaVersion() {
 		return PlanAuthoringResult{}, fmt.Errorf("%w: plan schema version cannot change during update", ErrPlanConflict)
 	}
+	if request.Mode == PlanUpdate && currentValid && document.SchemaVersion() == plandoc.V2SchemaVersion &&
+		currentDocument.Scheduling().Fingerprint() != document.Scheduling().Fingerprint() &&
+		s.SchedulingLeaseActive != nil && s.SchedulingLeaseActive(target.workspaceID, target.worktreeID, request.Name) {
+		return PlanAuthoringResult{}, fmt.Errorf("%w: authored scheduling cannot change during an active plan execution lease", ErrPlanConflict)
+	}
 	if request.Mode == PlanUpdate && currentValid {
 		if err := plandoc.ValidateVersionedUpdate(currentDocument, document); err != nil {
 			return PlanAuthoringResult{}, fmt.Errorf("%w: %v", ErrPlanInvalid, err)
+		}
+	}
+	if tree, ok := document.V2Tree(); ok {
+		if err := validateAuthoredPlanDependencies(root, target, tree, scopeExists); err != nil {
+			return PlanAuthoringResult{}, err
 		}
 	}
 	if request.DryRun {
@@ -604,6 +616,10 @@ func planAuthoringResult(target planAuthoringTarget, name string, document pland
 	}
 	if action, ok := document.NextAction(); ok {
 		result.NextAction = &action
+	}
+	if document.SchemaVersion() == plandoc.V2SchemaVersion {
+		policy := document.Scheduling()
+		result.Scheduling = &policy
 	}
 	return result
 }

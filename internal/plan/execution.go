@@ -10,14 +10,15 @@ import (
 var ErrExecutionBindingConflict = errors.New("plan execution binding conflict")
 
 type ExecutionBinding struct {
-	WorkspaceID       string `json:"workspace_id"`
-	WorktreeID        string `json:"worktree_id,omitempty"`
-	SchemaVersion     int    `json:"schema_version,omitempty"`
-	PlanName          string `json:"plan_name"`
-	BaselineContentID string `json:"baseline_content_id"`
-	CompletedPhases   int    `json:"completed_phases"`
-	Phase             Phase  `json:"phase"`
-	Closed            bool   `json:"closed"`
+	WorkspaceID           string `json:"workspace_id"`
+	WorktreeID            string `json:"worktree_id,omitempty"`
+	SchemaVersion         int    `json:"schema_version,omitempty"`
+	SchedulingFingerprint string `json:"scheduling_fingerprint,omitempty"`
+	PlanName              string `json:"plan_name"`
+	BaselineContentID     string `json:"baseline_content_id"`
+	CompletedPhases       int    `json:"completed_phases"`
+	Phase                 Phase  `json:"phase"`
+	Closed                bool   `json:"closed"`
 }
 
 type ExecutionTransition struct {
@@ -110,6 +111,21 @@ func (m *ExecutionManager) RebindClosedV2(sessionKey string, next ExecutionBindi
 	return next, nil
 }
 
+func (m *ExecutionManager) HasActivePlanBinding(workspaceID, worktreeID, planName string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, binding := range m.bindings {
+		if binding.WorkspaceID == workspaceID &&
+			binding.WorktreeID == worktreeID && binding.PlanName == planName {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *ExecutionManager) Lookup(sessionKey, workspaceID string) (ExecutionBinding, bool) {
 	return m.LookupWorktree(sessionKey, workspaceID, "")
 }
@@ -166,6 +182,9 @@ func (m *ExecutionManager) PrepareUpdateV2Worktree(sessionKey, workspaceID, work
 	}
 	if contentID == "" {
 		return ExecutionTransition{}, errors.New("V2 canonical content identity is required")
+	}
+	if binding, exists := m.LookupWorktree(sessionKey, workspaceID, worktreeID); exists && binding.SchemaVersion == V2SchemaVersion && binding.SchedulingFingerprint != "" && binding.SchedulingFingerprint != next.Scheduling.Fingerprint() {
+		return ExecutionTransition{}, fmt.Errorf("%w: active execution binding cannot modify authored scheduling policy", ErrExecutionBindingConflict)
 	}
 	phases := make([]Phase, 0, len(next.Phases))
 	for _, phase := range next.Phases {

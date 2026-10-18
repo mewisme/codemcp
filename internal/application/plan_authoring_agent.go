@@ -117,6 +117,12 @@ func (p *AgentPlanAuthoringProvider) CheckpointPlanTasks(ctx context.Context, ar
 	return result, classifyAgentPlanAuthoringError(operation, err)
 }
 
+func (p *AgentPlanAuthoringProvider) SetSchedulingLeaseGuard(guard func(workspaceID, worktreeID, name string) bool) {
+	if p != nil && p.service != nil {
+		p.service.SchedulingLeaseActive = guard
+	}
+}
+
 func (p *AgentPlanAuthoringProvider) ArchivePlan(ctx context.Context, args map[string]any) (any, error) {
 	const operation = capability.PlanCreate
 	if p == nil || p.service == nil {
