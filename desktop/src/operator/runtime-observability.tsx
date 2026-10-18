@@ -31,8 +31,10 @@ import {
   type NotificationsSnapshot,
   type ObservabilityBinding,
   readObservability,
+  readTelemetryDetails,
   signal,
   type TelegramSnapshot,
+  type TelemetryDetails,
   type TelemetrySnapshot,
 } from "./runtime-observability-model"
 
@@ -232,6 +234,8 @@ export function RuntimeObservabilityPanel({
   const [notice, setNotice] = useState("")
   const [confirm, setConfirm] = useState<boolean | null>(null)
   const [revision, setRevision] = useState(0)
+  const [details, setDetails] = useState<TelemetryDetails | null>(null)
+  const [detailsBusy, setDetailsBusy] = useState(false)
   const epoch = useRef(0)
   const lastObserved = useRuntimeComponentObservation(snapshot)
   const canonical =
@@ -252,6 +256,8 @@ export function RuntimeObservabilityPanel({
       setLoading(active)
       setError("")
       setNotice("")
+      setDetails(null)
+      setDetailsBusy(false)
     })
     if (active) {
       void readObservability(bound)
@@ -292,6 +298,21 @@ export function RuntimeObservabilityPanel({
         setError("Go telemetry operation failed or was refused")
     } finally {
       if (request === epoch.current) setBusy(false)
+    }
+  }
+  async function inspectTelemetry() {
+    if (!active || busy || detailsBusy) return
+    const request = epoch.current
+    setDetailsBusy(true)
+    setError("")
+    try {
+      const value = await readTelemetryDetails(bound)
+      if (request === epoch.current) setDetails(value)
+    } catch {
+      if (request === epoch.current)
+        setError("Go telemetry detail operation failed or was refused")
+    } finally {
+      if (request === epoch.current) setDetailsBusy(false)
     }
   }
   const telemetry: TelemetrySnapshot | null = data?.telemetry ?? null
@@ -381,6 +402,16 @@ export function RuntimeObservabilityPanel({
             <Button
               variant="outline"
               size="sm"
+              disabled={!active || busy || detailsBusy}
+              onClick={() => void inspectTelemetry()}
+            >
+              {detailsBusy
+                ? "Loading telemetry details"
+                : "Show telemetry details"}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
               disabled={!active || busy || !telemetry || telemetry.persisted}
               onClick={() => setConfirm(true)}
             >
@@ -404,6 +435,22 @@ export function RuntimeObservabilityPanel({
               Refresh details
             </Button>
           </div>
+          {details && (
+            <div
+              role="region"
+              aria-label="Go telemetry details"
+              className="grid gap-2 sm:grid-cols-2"
+            >
+              <StatusRow
+                label="Telemetry product"
+                value={details.product || "Unobserved"}
+              />
+              <StatusRow
+                label="Telemetry policy source"
+                value={details.source}
+              />
+            </div>
+          )}
         </CardContent>
       </Card>
       <Card size="sm">

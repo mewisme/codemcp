@@ -24,13 +24,13 @@ func TestDesktopEntryPointReadinessRetainsSeparateNativeAndGoBoundaries(t *testi
 			t.Errorf("native readiness must not inherit a Go operation's live proof: %s: %+v", name, entry)
 		}
 	}
-	for _, name := range []string{"runtime.management", "titlebar.system-center", "direct.invocation", "native.deep-links"} {
+	for _, name := range []string{"runtime.management", "direct.invocation", "native.deep-links"} {
 		entry, ok := ui[name]
 		if !ok || entry.Mode != DesktopModeNormal || entry.Status != DesktopCoverageGap || len(entry.TestEvidence) != 0 {
 			t.Errorf("UI entry must remain unverified independently of Go coverage: %s: %+v", name, entry)
 		}
 	}
-	for _, name := range []string{"desktop.settings", "command.center", "runtime.routes", "sidebar.menus", "llm.management"} {
+	for _, name := range []string{"desktop.settings", "command.center", "runtime.routes", "sidebar.menus", "llm.management", "titlebar.system-center"} {
 		entry, ok := ui[name]
 		if !ok || entry.Mode != DesktopModeNormal || entry.Status != DesktopCoverageLive || len(entry.TestEvidence) < 3 {
 			t.Errorf("reviewed Desktop shell entrypoint lacks independent runnable UI evidence: %s: %+v", name, entry)
@@ -51,7 +51,7 @@ func TestDesktopEntryPointReadinessRetainsSeparateNativeAndGoBoundaries(t *testi
 		}
 	}
 	counts := DesktopCoverageReadinessOf(report)
-	if counts.NativeGap != len(report.Native) || counts.UIEntryGap != len(report.UIEntryPoints)-6 {
+	if counts.NativeGap != len(report.Native) || counts.UIEntryGap != len(report.UIEntryPoints)-7 {
 		t.Fatalf("native and UI entrypoints must have independent truthful gap counts: %+v", counts)
 	}
 	if err := CheckDesktopActivationReady(report); err == nil || !strings.Contains(err.Error(), "unproven") {

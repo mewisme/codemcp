@@ -189,6 +189,12 @@ func TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants(t *testing.T) {
 	if len(grants) != 1 || grants[0].ID != grantRequest.ID {
 		t.Fatalf("scoped grants=%+v", grants)
 	}
+	blocked(capability.RequestGrantRevoke, map[string]any{"id": grantRequest.ID, "workspace_id": "ws_b"}, true)
+	blocked(capability.RequestGrantRevoke, map[string]any{"id": grantRequest.ID}, true)
+	good(capability.RequestGrantList, map[string]any{"workspace_id": "ws_a"}, false, &grants)
+	if len(grants) != 1 || grants[0].ID != grantRequest.ID {
+		t.Fatalf("rejected cross-workspace revoke changed Go grant: %+v", grants)
+	}
 	var denied approval.Request
 	good(capability.RequestDeny, map[string]any{"id": deniedRequest.ID, "reason": "synthetic denied"}, true, &denied)
 	if denied.Status != approval.StatusDenied || denied.WorkspaceID != "ws_b" {

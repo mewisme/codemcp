@@ -74,6 +74,19 @@ export function parseTelemetry(value: unknown): TelemetrySnapshot {
     identityPresent: flag(r, "identity_present"),
   }
 }
+export type TelemetryDetails = TelemetrySnapshot & {
+  product: string
+}
+export function parseTelemetryDetails(value: unknown): TelemetryDetails {
+  const raw = object(value)
+  return {
+    ...parseTelemetry(value),
+    product: safeText(raw.product, 80),
+  }
+}
+export async function readTelemetryDetails(binding: ObservabilityBinding) {
+  return parseTelemetryDetails(await callIntegration(binding, "telemetry.show"))
+}
 export function parseRuntimeOverview(value: unknown) {
   const r = object(value)
   const telegram: TelegramSnapshot = {
@@ -148,15 +161,15 @@ export async function readObservability(binding: ObservabilityBinding) {
 }
 export async function changeTelemetry(
   binding: ObservabilityBinding,
-  enabled: boolean
+  enabled: boolean,
 ) {
   return parseTelemetry(
     await callIntegration(
       binding,
       enabled ? "telemetry.enable" : "telemetry.disable",
       {},
-      true
-    )
+      true,
+    ),
   )
 }
 export type ObservedSignal = {

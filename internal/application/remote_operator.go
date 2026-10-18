@@ -368,7 +368,10 @@ func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperato
 			return ListRuntimeGrants(ctx, input.WorkspaceID)
 		})},
 		{capability.RequestGrantRevoke, typedOperation[RuntimeGrantInput](capability.RequestGrantRevoke, func(ctx context.Context, input RuntimeGrantInput) (any, error) {
-			return RevokeRuntimeGrant(ctx, input.ID)
+			if strings.TrimSpace(input.ID) == "" || strings.TrimSpace(input.WorkspaceID) == "" {
+				return nil, operationError(capability.RequestGrantRevoke, ErrorInvalidArgument, errors.New("grant revoke requires request ID and workspace ID"))
+			}
+			return revokeRuntimeGrantInWorkspace(ctx, input.ID, input.WorkspaceID)
 		})},
 		{capability.RequestStream, func(ctx context.Context, _ any) (any, error) {
 			subscription, snapshot, err := SubscribeApprovalRequests(ctx)

@@ -69,6 +69,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop grant revocation now requires matching, nonempty request and workspace identities and checks both under Go's approval-manager lock before revoking a runtime grant; cross-workspace or unconfirmed requests cannot remove another grant.
+
+- Desktop Runtime diagnostics and observability now offer deliberate, run-bound Go health, interface, version and telemetry reads with filtered sensitive metadata and stale-result protection. System Center no longer presents Go health, operation receipts or safe-summary revisions from a replaced runtime as current, and keeps Developer tools behind the mode gate. Upstream tool discovery distinguishes saved configuration from an observed tool catalog and clears stale results on refresh.
+
 - Desktop reviewer approval and denial now enforce the native confirmation boundary for review-classified mutations; authenticated Go reviewer tests prove no unconfirmed dispatch. Canonical Desktop coverage now certifies Go-bound approve/deny terminals, explanation status/detail, signed Runtime status synchronization, and the full LLM management UI after independent transport, stale-session, redaction and first-class UI regression checks.
 
 - Desktop Setup configuration inventory now reads the canonical Go FieldSpec catalog in bounded eight-item pages, preventing oversized Desktop protocol frames while retaining run binding and redacted secret settings. CodeGraph boolean configuration updates use serialized Go-owned compare-and-set validation to reject stale concurrent Desktop mutations.

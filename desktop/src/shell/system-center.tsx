@@ -209,10 +209,11 @@ export function DesktopSystemCenter({
   const lastObserved = useRuntimeComponentObservation(canonical)
   const currentComponents =
     canonical.phase === "ready" &&
+    Boolean(target?.target_id && statusRunId) &&
     canonical.targetId === target?.target_id &&
-    (statusRunId === undefined || canonical.runId === statusRunId) &&
-    (statusGeneration === undefined ||
-      canonical.switchGeneration === statusGeneration)
+    canonical.runId === statusRunId &&
+    statusGeneration !== undefined &&
+    canonical.switchGeneration === statusGeneration
   const [tab, setTab] = useState<Section>("overview")
   const [compactWindow, setCompactWindow] = useState(false)
   useEffect(() => {
@@ -233,10 +234,11 @@ export function DesktopSystemCenter({
   const componentRows = useMemo(
     () =>
       lastObserved &&
+      Boolean(target?.target_id && statusRunId) &&
       lastObserved.targetId === target?.target_id &&
-      (statusRunId === undefined || lastObserved.runId === statusRunId) &&
-      (statusGeneration === undefined ||
-        lastObserved.switchGeneration === statusGeneration)
+      lastObserved.runId === statusRunId &&
+      statusGeneration !== undefined &&
+      lastObserved.switchGeneration === statusGeneration
         ? runtimeComponents(lastObserved)
         : [],
     [lastObserved, target?.target_id, statusRunId, statusGeneration]
@@ -278,7 +280,9 @@ export function DesktopSystemCenter({
         target,
         tunnel,
         restart,
-        canonical,
+        canonical: currentComponents
+          ? canonical
+          : { ...canonical, phase: "stale" },
         expectedRunId: statusRunId,
         expectedGeneration: statusGeneration,
         developerModeEnabled,
@@ -292,13 +296,14 @@ export function DesktopSystemCenter({
       developerModeEnabled,
       statusRunId,
       statusGeneration,
+      currentComponents,
     ]
   )
   const summary = useMemo(() => systemStatusSummary(items), [items])
   const services = items.filter((item) => item.group === "services")
   const activity = items.filter((item) => item.group === "activity")
   const operations = operationReceipts(
-    canonical,
+    currentComponents ? canonical : { ...canonical, phase: "stale" },
     target?.target_id,
     restart,
     tunnel,
@@ -896,11 +901,7 @@ export function DesktopSystemCenter({
                   target_id: target?.target_id ?? null,
                   phase,
                   go_status: canonical.phase,
-                  go_revision:
-                    canonical.phase === "ready" &&
-                    canonical.targetId === target?.target_id
-                      ? canonical.revision
-                      : null,
+                  go_revision: currentComponents ? canonical.revision : null,
                   rows,
                 }
                 if (!navigator.clipboard?.writeText) {

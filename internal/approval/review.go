@@ -139,6 +139,10 @@ func (s *ReviewService) ListGrants(workspaceID string) ([]Request, error) {
 }
 
 func (s *ReviewService) RevokeGrant(reference string) (Request, error) {
+	return s.RevokeGrantInWorkspace(reference, "")
+}
+
+func (s *ReviewService) RevokeGrantInWorkspace(reference, workspaceID string) (Request, error) {
 	if s == nil || s.manager == nil {
 		return Request{}, errors.New("approval manager is unavailable")
 	}
@@ -152,6 +156,9 @@ func (s *ReviewService) RevokeGrant(reference string) (Request, error) {
 		return Request{}, err
 	}
 	if !record.value.RuntimeSessionGrant || record.value.Status != StatusApproved {
+		return Request{}, ErrRuntimeGrantNotFound
+	}
+	if workspaceID = strings.TrimSpace(workspaceID); workspaceID != "" && record.value.WorkspaceID != workspaceID {
 		return Request{}, ErrRuntimeGrantNotFound
 	}
 	m.removeRuntimeGrantLocked(record.value.ID)

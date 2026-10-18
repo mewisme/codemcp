@@ -354,7 +354,7 @@ func StartContext(ctx context.Context, options Options) (*Server, error) {
 			writeControlJSON(w, map[string]any{"revoked": revoked}, err)
 			return
 		}
-		request, err := approval.NewReviewService(options.Approvals).RevokeGrant(input.ID)
+		request, err := approval.NewReviewService(options.Approvals).RevokeGrantInWorkspace(input.ID, input.WorkspaceID)
 		writeControlJSON(w, request, err)
 	}))
 	mux.HandleFunc("/requests/grants", authenticatedControl(controlState.Token, http.MethodGet, func(w http.ResponseWriter, r *http.Request) {

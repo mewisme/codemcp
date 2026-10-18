@@ -310,9 +310,11 @@ export function DesktopUpstreamPage({ binding }: { binding: UpstreamBinding }) {
       })
   }
   const inspectTools = () => {
-    if (!selected || busy) return
+    if (!ready || !selected || busy || detailLoading) return
     const current = detailEpoch.current
     setDetailLoading(true)
+    setTools(null)
+    setError("")
     void upstreamTools(bound, selected.id, true)
       .then((next) => {
         if (current === detailEpoch.current) setTools(next)
@@ -872,20 +874,30 @@ export function DesktopUpstreamPage({ binding }: { binding: UpstreamBinding }) {
                           variant="outline"
                           size="sm"
                           onClick={inspectTools}
-                          disabled={busy || detailLoading}
+                          disabled={!ready || busy || detailLoading}
                         >
                           <Wrench /> Discover tools
                         </Button>
                         <Badge variant="outline">
-                          {tools?.tools.length ??
-                            status?.tool_count ??
-                            "Unknown"}{" "}
-                          tools
+                          {tools ? "Tools ready" : "Tools not discovered"}
                         </Badge>
                         <Badge variant="outline">
-                          {tools?.proxied_tools.length ?? 0} proxied
+                          {tools?.tools.length ?? "Unknown"} tools
+                        </Badge>
+                        <Badge variant="outline">
+                          {tools?.proxied_tools.length ?? "Unknown"} proxied
                         </Badge>
                       </div>
+                      <p className="text-xs text-muted-foreground">
+                        {selected?.enabled
+                          ? "Configured and enabled"
+                          : "Configured but disabled"}
+                        ;{" "}
+                        {status?.connected
+                          ? "Go reports a connection"
+                          : "no active connection verified"}
+                        . A saved server is not a verified tool catalog.
+                      </p>
                       {!tools && (
                         <p className="text-sm text-muted-foreground">
                           Select Discover tools to query the Go upstream tool

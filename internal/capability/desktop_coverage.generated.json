@@ -1098,17 +1098,24 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/agents",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Go Desktop target/run/session, registered workspace ID and canonical completion record identity",
+      "availability": "Go completion owner and registered workspace service, including explicit healthy, missing, unavailable and blocked states",
+      "typed_input": "completion.current {workspace_id:string}",
+      "typed_output": "Go completion.Record latest by workspace or coded missing/unavailable",
+      "preconditions": "First-class Desktop Agents completion panel requires current target/generation/run/workspace and validates record ID, owner scope and bounded limits",
+      "progress": "Go-persisted current/latest/doctor/history/feed record and sequence, or coded denied/missing result without a fabricated terminal completion",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/completion_read_transport_test.go#TestDesktopCompletionAuthenticatedScopedReadAndBoundedHistory",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#routes all five Go completion operations through the authenticated runtime binding",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#fails closed on missing run, workspace, target, generation and oversized paging",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#rejects foreign completion records and malformed feed snapshots",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#does not treat denied current completion as an empty terminal result"
+      ],
+      "source_evidence": "desktop/src/operator/activity/domain-panel.tsx; desktop/src/operator/activity/domain-client.ts; internal/application/remote_operator.go; internal/history/completion; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Go Unix Desktop transport and first-class typed Agents completion viewer prove all five reads, bounded history, workspace isolation, stale bindings and denied results without phantom success."
     },
     {
       "operation": "completion.doctor",
@@ -1137,17 +1144,24 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/agents",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Go Desktop target/run/session, registered workspace ID and canonical completion record identity",
+      "availability": "Go completion owner and registered workspace service, including explicit healthy, missing, unavailable and blocked states",
+      "typed_input": "completion.doctor {workspace_id:string}",
+      "typed_output": "Go completion.Health for workspace with record count and owner diagnostics",
+      "preconditions": "First-class Desktop Agents completion panel requires current target/generation/run/workspace and validates record ID, owner scope and bounded limits",
+      "progress": "Go-persisted current/latest/doctor/history/feed record and sequence, or coded denied/missing result without a fabricated terminal completion",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/completion_read_transport_test.go#TestDesktopCompletionAuthenticatedScopedReadAndBoundedHistory",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#routes all five Go completion operations through the authenticated runtime binding",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#fails closed on missing run, workspace, target, generation and oversized paging",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#rejects foreign completion records and malformed feed snapshots",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#does not treat denied current completion as an empty terminal result"
+      ],
+      "source_evidence": "desktop/src/operator/activity/domain-panel.tsx; desktop/src/operator/activity/domain-client.ts; internal/application/remote_operator.go; internal/history/completion; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Go Unix Desktop transport and first-class typed Agents completion viewer prove all five reads, bounded history, workspace isolation, stale bindings and denied results without phantom success."
     },
     {
       "operation": "completion.feed",
@@ -1176,17 +1190,24 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/agents",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Go Desktop target/run/session, registered workspace ID and canonical completion record identity",
+      "availability": "Go completion owner and registered workspace service, including explicit healthy, missing, unavailable and blocked states",
+      "typed_input": "completion.feed {workspace_id:string,limit?:bounded}",
+      "typed_output": "Go completion.Snapshot with records and latest sequence",
+      "preconditions": "First-class Desktop Agents completion panel requires current target/generation/run/workspace and validates record ID, owner scope and bounded limits",
+      "progress": "Go-persisted current/latest/doctor/history/feed record and sequence, or coded denied/missing result without a fabricated terminal completion",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/completion_read_transport_test.go#TestDesktopCompletionAuthenticatedScopedReadAndBoundedHistory",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#routes all five Go completion operations through the authenticated runtime binding",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#fails closed on missing run, workspace, target, generation and oversized paging",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#rejects foreign completion records and malformed feed snapshots",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#does not treat denied current completion as an empty terminal result"
+      ],
+      "source_evidence": "desktop/src/operator/activity/domain-panel.tsx; desktop/src/operator/activity/domain-client.ts; internal/application/remote_operator.go; internal/history/completion; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Go Unix Desktop transport and first-class typed Agents completion viewer prove all five reads, bounded history, workspace isolation, stale bindings and denied results without phantom success."
     },
     {
       "operation": "completion.list",
@@ -1215,17 +1236,24 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/agents",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Go Desktop target/run/session, registered workspace ID and canonical completion record identity",
+      "availability": "Go completion owner and registered workspace service, including explicit healthy, missing, unavailable and blocked states",
+      "typed_input": "completion.list {workspace_id:string,limit?:bounded}",
+      "typed_output": "Go completion.Record[] ordered bounded history",
+      "preconditions": "First-class Desktop Agents completion panel requires current target/generation/run/workspace and validates record ID, owner scope and bounded limits",
+      "progress": "Go-persisted current/latest/doctor/history/feed record and sequence, or coded denied/missing result without a fabricated terminal completion",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/completion_read_transport_test.go#TestDesktopCompletionAuthenticatedScopedReadAndBoundedHistory",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#routes all five Go completion operations through the authenticated runtime binding",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#fails closed on missing run, workspace, target, generation and oversized paging",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#rejects foreign completion records and malformed feed snapshots",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#does not treat denied current completion as an empty terminal result"
+      ],
+      "source_evidence": "desktop/src/operator/activity/domain-panel.tsx; desktop/src/operator/activity/domain-client.ts; internal/application/remote_operator.go; internal/history/completion; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Go Unix Desktop transport and first-class typed Agents completion viewer prove all five reads, bounded history, workspace isolation, stale bindings and denied results without phantom success."
     },
     {
       "operation": "completion.view",
@@ -1254,17 +1282,24 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/agents",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Go Desktop target/run/session, registered workspace ID and canonical completion record identity",
+      "availability": "Go completion owner and registered workspace service, including explicit healthy, missing, unavailable and blocked states",
+      "typed_input": "completion.view {workspace_id:string,id:string}",
+      "typed_output": "Go completion.Record for exact workspace or denied/not found",
+      "preconditions": "First-class Desktop Agents completion panel requires current target/generation/run/workspace and validates record ID, owner scope and bounded limits",
+      "progress": "Go-persisted current/latest/doctor/history/feed record and sequence, or coded denied/missing result without a fabricated terminal completion",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/completion_read_transport_test.go#TestDesktopCompletionAuthenticatedScopedReadAndBoundedHistory",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#routes all five Go completion operations through the authenticated runtime binding",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#fails closed on missing run, workspace, target, generation and oversized paging",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#rejects foreign completion records and malformed feed snapshots",
+        "desktop/src/operator/agents/completion-read-contract.test.tsx#does not treat denied current completion as an empty terminal result"
+      ],
+      "source_evidence": "desktop/src/operator/activity/domain-panel.tsx; desktop/src/operator/activity/domain-client.ts; internal/application/remote_operator.go; internal/history/completion; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Go Unix Desktop transport and first-class typed Agents completion viewer prove all five reads, bounded history, workspace isolation, stale bindings and denied results without phantom success."
     },
     {
       "operation": "config.export",
@@ -3342,17 +3377,25 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/runtime",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated current Desktop Go runtime target/run/session and operator-only local diagnostic projections",
+      "availability": "Go application owner returns explicit available/read-only health, network, version or telemetry policy without starting an external service",
+      "typed_input": "health.read {} on authenticated Go runtime",
+      "typed_output": "Go HealthStatus {ok:boolean}, never inferred from Desktop native attachment",
+      "preconditions": "Current bound Desktop target, generation and RunID; first-class Runtime diagnostics/observability actions require explicit inspection and clear state on replacement",
+      "progress": "Go-authoritative read-only health, version, network or telemetry projection, with invalid/forged and stale run denied before owner dispatch",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/runtime_reads_transport_test.go#TestDesktopRuntimeReadsAuthenticatedGoOwners",
+        "internal/runtime/desktoptransport/runtime_reads_transport_test.go#TestDesktopRuntimeReadsRejectUnauthenticatedAndStaleRuns",
+        "desktop/src/operator/runtime-reads.test.tsx#requires explicit interaction and projects health.read, version.about and network.interfaces.list",
+        "desktop/src/operator/runtime-reads.test.tsx#disables runtime reads offline and rejects forged or malformed Go payloads",
+        "desktop/src/operator/runtime-reads.test.tsx#discards late health.read results after target and run replacement",
+        "desktop/src/operator/runtime-reads.test.tsx#exposes telemetry.show only on explicit request and never renders private endpoint or identity"
+      ],
+      "source_evidence": "desktop/src/operator/runtime-diagnostics.tsx; desktop/src/operator/runtime-diagnostics-model.ts; desktop/src/operator/runtime-observability.tsx; desktop/src/operator/runtime-observability-model.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Go Desktop socket with forged-envelope and stale-session negatives plus first-class Runtime inspection verifies deliberate safe read-only diagnostics and telemetry provenance."
     },
     {
       "operation": "history.rewind",
@@ -6165,17 +6208,25 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/runtime",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated current Desktop Go runtime target/run/session and operator-only local diagnostic projections",
+      "availability": "Go application owner returns explicit available/read-only health, network, version or telemetry policy without starting an external service",
+      "typed_input": "network.interfaces.list {} on selected runtime",
+      "typed_output": "Go Interface[] with typed network-interface/address scope, no private credential",
+      "preconditions": "Current bound Desktop target, generation and RunID; first-class Runtime diagnostics/observability actions require explicit inspection and clear state on replacement",
+      "progress": "Go-authoritative read-only health, version, network or telemetry projection, with invalid/forged and stale run denied before owner dispatch",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/runtime_reads_transport_test.go#TestDesktopRuntimeReadsAuthenticatedGoOwners",
+        "internal/runtime/desktoptransport/runtime_reads_transport_test.go#TestDesktopRuntimeReadsRejectUnauthenticatedAndStaleRuns",
+        "desktop/src/operator/runtime-reads.test.tsx#requires explicit interaction and projects health.read, version.about and network.interfaces.list",
+        "desktop/src/operator/runtime-reads.test.tsx#disables runtime reads offline and rejects forged or malformed Go payloads",
+        "desktop/src/operator/runtime-reads.test.tsx#discards late health.read results after target and run replacement",
+        "desktop/src/operator/runtime-reads.test.tsx#exposes telemetry.show only on explicit request and never renders private endpoint or identity"
+      ],
+      "source_evidence": "desktop/src/operator/runtime-diagnostics.tsx; desktop/src/operator/runtime-diagnostics-model.ts; desktop/src/operator/runtime-observability.tsx; desktop/src/operator/runtime-observability-model.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Go Desktop socket with forged-envelope and stale-session negatives plus first-class Runtime inspection verifies deliberate safe read-only diagnostics and telemetry provenance."
     },
     {
       "operation": "node.repl",
@@ -7733,17 +7784,23 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/approvals",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated current Desktop target/run/generation, explicit Go request ID plus matching grant workspace",
+      "availability": "Go review owner revokes only a live runtime session grant; absent, expired and cross-workspace IDs fail without mutation",
+      "typed_input": "request.grant.revoke {id:string,workspace_id:string}, confirmed=true after first-class reviewer dialog",
+      "typed_output": "Go terminal expired ReviewRequest with removed runtime grant, or owner denial without revocation",
+      "preconditions": "Bound reviewer runtime; nonempty workspace and request IDs; fresh Go grant re-read; native destructive confirmation; Go checks workspace under the same locked revoke",
+      "progress": "Go-owned terminal grant revocation verified by scoped post-mutation inventory; never inferred from a native ACK",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/approval_management_contract_test.go#TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants",
+        "desktop/src/operator/approvals/grants-contract.test.tsx#keeps Go-owned runtime grants as explicit, scoped revocation requests",
+        "desktop/src/operator/approvals/grants-contract.test.tsx#requires a confirmation dialog for destructive grant revocation",
+        "desktop/src/operator/approvals/index.test.tsx#rejects confirmation after target generation changes"
+      ],
+      "source_evidence": "desktop/src/operator/approvals/decisions.ts; desktop/src/operator/approvals/grants.tsx; desktop/src/operator/client.ts; internal/application/remote_operator.go; internal/approval/review.go; internal/runtime/controlserver/server.go",
+      "reason": "Bound first-class Desktop reviewer revocation now checks target, request and workspace atomically inside Go approval manager before mutation; cross-workspace and unconfirmed attempts preserve the live grant."
     },
     {
       "operation": "request.list",
@@ -8534,17 +8591,24 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/prompts",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Desktop target/run/session and Go-registered workspace with a canonical named local skill",
+      "availability": "Go SkillManagementService resolves managed/unmanaged workspace skill provenance without remote package installation",
+      "typed_input": "skill.inventory.info {scope:{workspace_id:string},name:string}",
+      "typed_output": "Go SkillView with name, provenance, path, scope and managed/read-only eligibility",
+      "preconditions": "Bound operator session with selected workspace and skill name; Go rejects path traversal, conflicting scopes and missing/foreign workspace; removal requires native confirmation",
+      "progress": "Go-owned SkillView detail or terminal SkillRemoveResult, with path/availability rechecked after removal",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/skill_authenticated_transport_test.go#TestDesktopSkillInformationAndRemovalAuthenticatedSocket",
+        "internal/runtime/desktoptransport/skill_inventory_read_test.go#TestDesktopSkillInformationScopeAndRemovalAuthorization",
+        "desktop/src/operator/prompt-manager/skill-read.test.tsx#loads skill.inventory.info through the authenticated selected workspace and respects unmanaged action permissions",
+        "desktop/src/operator/prompt-manager/skill-read.test.tsx#does not grant removal when Go rejects inspection or the runtime binding is missing",
+        "desktop/src/operator/prompt-manager/skill-read.test.tsx#sends skill.remove only after explicit human confirmation and surfaces Go denial"
+      ],
+      "source_evidence": "desktop/src/operator/prompt-manager/skills.tsx; internal/application/skills.go; internal/runtime/desktoptransport/operations.go; internal/workspace",
+      "reason": "Real authenticated Go Desktop socket and first-class Prompt Manager verify current-workspace skill inspection, explicit confirmed local removal, and deny foreign/path-shaped or stale requests."
     },
     {
       "operation": "skill.inventory.list",
@@ -8705,17 +8769,24 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/prompts",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Desktop target/run/session and Go-registered workspace with a canonical named local skill",
+      "availability": "Go SkillManagementService resolves managed/unmanaged workspace skill provenance without remote package installation",
+      "typed_input": "skill.remove {scope:{workspace_id:string},name:string}, confirmed=true",
+      "typed_output": "Go SkillRemoveResult with exact removed name and workspace, or coded denial",
+      "preconditions": "Bound operator session with selected workspace and skill name; Go rejects path traversal, conflicting scopes and missing/foreign workspace; removal requires native confirmation",
+      "progress": "Go-owned SkillView detail or terminal SkillRemoveResult, with path/availability rechecked after removal",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/skill_authenticated_transport_test.go#TestDesktopSkillInformationAndRemovalAuthenticatedSocket",
+        "internal/runtime/desktoptransport/skill_inventory_read_test.go#TestDesktopSkillInformationScopeAndRemovalAuthorization",
+        "desktop/src/operator/prompt-manager/skill-read.test.tsx#loads skill.inventory.info through the authenticated selected workspace and respects unmanaged action permissions",
+        "desktop/src/operator/prompt-manager/skill-read.test.tsx#does not grant removal when Go rejects inspection or the runtime binding is missing",
+        "desktop/src/operator/prompt-manager/skill-read.test.tsx#sends skill.remove only after explicit human confirmation and surfaces Go denial"
+      ],
+      "source_evidence": "desktop/src/operator/prompt-manager/skills.tsx; internal/application/skills.go; internal/runtime/desktoptransport/operations.go; internal/workspace",
+      "reason": "Real authenticated Go Desktop socket and first-class Prompt Manager verify current-workspace skill inspection, explicit confirmed local removal, and deny foreign/path-shaped or stale requests."
     },
     {
       "operation": "skill.update",
@@ -8944,17 +9015,25 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/runtime",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated current Desktop Go runtime target/run/session and operator-only local diagnostic projections",
+      "availability": "Go application owner returns explicit available/read-only health, network, version or telemetry policy without starting an external service",
+      "typed_input": "telemetry.show {} from current Go runtime",
+      "typed_output": "Go TelemetryStatus with configured/source and telemetry policy, no identity or endpoint host",
+      "preconditions": "Current bound Desktop target, generation and RunID; first-class Runtime diagnostics/observability actions require explicit inspection and clear state on replacement",
+      "progress": "Go-authoritative read-only health, version, network or telemetry projection, with invalid/forged and stale run denied before owner dispatch",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/runtime_reads_transport_test.go#TestDesktopRuntimeReadsAuthenticatedGoOwners",
+        "internal/runtime/desktoptransport/runtime_reads_transport_test.go#TestDesktopRuntimeReadsRejectUnauthenticatedAndStaleRuns",
+        "desktop/src/operator/runtime-reads.test.tsx#requires explicit interaction and projects health.read, version.about and network.interfaces.list",
+        "desktop/src/operator/runtime-reads.test.tsx#disables runtime reads offline and rejects forged or malformed Go payloads",
+        "desktop/src/operator/runtime-reads.test.tsx#discards late health.read results after target and run replacement",
+        "desktop/src/operator/runtime-reads.test.tsx#exposes telemetry.show only on explicit request and never renders private endpoint or identity"
+      ],
+      "source_evidence": "desktop/src/operator/runtime-diagnostics.tsx; desktop/src/operator/runtime-diagnostics-model.ts; desktop/src/operator/runtime-observability.tsx; desktop/src/operator/runtime-observability-model.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Go Desktop socket with forged-envelope and stale-session negatives plus first-class Runtime inspection verifies deliberate safe read-only diagnostics and telemetry provenance."
     },
     {
       "operation": "telemetry.status",
@@ -10409,17 +10488,24 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/upstream",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Go Desktop target/run/session and selected configured upstream MCP server ID",
+      "availability": "Canonical Go upstream manager distinguishes offline/disabled/error from tools-ready; tool discovery is explicit, cached until requested refresh",
+      "typed_input": "upstream.server.tools {id:string,refresh?:boolean} selected from Go upstream inventory",
+      "typed_output": "Go UpstreamToolsView with exact server ID, discovered Tool[] and proxied tool names, or owner denial",
+      "preconditions": "Bound first-class Desktop Upstream inspector with exact selected server ID; invalid/disabled/unbound requests do not reach any upstream client",
+      "progress": "Go-owned tool catalog with exact server/proxied names and verified cached/refreshed observations; never a fabricated ready count",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/upstream_tools_authenticated_test.go#TestDesktopUpstreamToolsAuthenticatedOfflineCatalog",
+        "desktop/src/operator/upstream/tools-read-contract.test.tsx#refuses an unbound or stale session before any IPC",
+        "desktop/src/operator/upstream/tools-read-contract.test.tsx#rejects a wrong server ID in a Go tools payload",
+        "desktop/src/operator/upstream/tools-read-contract.test.tsx#distinguishes configured from tools-ready and sends authenticated refresh only on request",
+        "desktop/src/operator/upstream/tools-read-contract.test.tsx#displays a verified synthetic catalog only for the selected ID"
+      ],
+      "source_evidence": "desktop/src/operator/upstream/index.tsx; desktop/src/operator/upstream/model.ts; internal/application/upstream.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Offline synthetic upstream fixture exercised through authenticated Go Unix Desktop transport and first-class Upstream inspector with explicit refresh, foreign-run rejection and no live network access."
     },
     {
       "operation": "version.about",
@@ -10450,17 +10536,25 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/runtime",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated current Desktop Go runtime target/run/session and operator-only local diagnostic projections",
+      "availability": "Go application owner returns explicit available/read-only health, network, version or telemetry policy without starting an external service",
+      "typed_input": "version.about {} on current Go owner",
+      "typed_output": "Go version.about sanitized version/build/runtime availability metadata",
+      "preconditions": "Current bound Desktop target, generation and RunID; first-class Runtime diagnostics/observability actions require explicit inspection and clear state on replacement",
+      "progress": "Go-authoritative read-only health, version, network or telemetry projection, with invalid/forged and stale run denied before owner dispatch",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/runtime_reads_transport_test.go#TestDesktopRuntimeReadsAuthenticatedGoOwners",
+        "internal/runtime/desktoptransport/runtime_reads_transport_test.go#TestDesktopRuntimeReadsRejectUnauthenticatedAndStaleRuns",
+        "desktop/src/operator/runtime-reads.test.tsx#requires explicit interaction and projects health.read, version.about and network.interfaces.list",
+        "desktop/src/operator/runtime-reads.test.tsx#disables runtime reads offline and rejects forged or malformed Go payloads",
+        "desktop/src/operator/runtime-reads.test.tsx#discards late health.read results after target and run replacement",
+        "desktop/src/operator/runtime-reads.test.tsx#exposes telemetry.show only on explicit request and never renders private endpoint or identity"
+      ],
+      "source_evidence": "desktop/src/operator/runtime-diagnostics.tsx; desktop/src/operator/runtime-diagnostics-model.ts; desktop/src/operator/runtime-observability.tsx; desktop/src/operator/runtime-observability-model.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Go Desktop socket with forged-envelope and stale-session negatives plus first-class Runtime inspection verifies deliberate safe read-only diagnostics and telemetry provenance."
     },
     {
       "operation": "workspace.access.add",
@@ -11505,8 +11599,13 @@
       "source": "desktop/src/shell/system-center.tsx",
       "mode": "normal",
       "owner": "desktop-shell",
-      "status": "gap",
-      "requirement": "Do not leak developer-only progress/logs through Overview and Activity."
+      "status": "live",
+      "requirement": "System Center titlebar/compact entrypoint requires matching Go target/RunID/switch-generation for component health, operation receipts and safe summary; native progress remains separate and Developer tools are mode-gated.",
+      "test_evidence": [
+        "desktop/src/shell/system-center-entrypoint-contract.test.tsx#renders authenticated Go component detail and bound Runtime navigation",
+        "desktop/src/shell/system-center-entrypoint-contract.test.tsx#rejects a foreign-run Go component snapshot in the titlebar",
+        "desktop/src/shell/system-center-entrypoint-contract.test.tsx#does not expose Developer tools in normal System Center mode"
+      ]
     },
     {
       "name": "runtime.routes",

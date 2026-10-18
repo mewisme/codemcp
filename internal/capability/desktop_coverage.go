@@ -124,7 +124,11 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				"desktop/src/shell/command-palette.test.tsx#does not execute saved developer commands through the Command Center run action",
 				"desktop/src/shell/command-palette.test.tsx#routes Desktop settings locally while runtime setup never invokes local settings",
 			}},
-			{"titlebar.system-center", "desktop/src/shell/system-center.tsx", DesktopModeNormal, "desktop-shell", DesktopCoverageGap, "Do not leak developer-only progress/logs through Overview and Activity.", nil},
+			{Name: "titlebar.system-center", Source: "desktop/src/shell/system-center.tsx", Mode: DesktopModeNormal, Owner: "desktop-shell", Status: DesktopCoverageLive, Requirement: "System Center titlebar/compact entrypoint requires matching Go target/RunID/switch-generation for component health, operation receipts and safe summary; native progress remains separate and Developer tools are mode-gated.", TestEvidence: []string{
+				"desktop/src/shell/system-center-entrypoint-contract.test.tsx#renders authenticated Go component detail and bound Runtime navigation",
+				"desktop/src/shell/system-center-entrypoint-contract.test.tsx#rejects a foreign-run Go component snapshot in the titlebar",
+				"desktop/src/shell/system-center-entrypoint-contract.test.tsx#does not expose Developer tools in normal System Center mode",
+			}},
 			{Name: "runtime.routes", Source: "desktop/src/shell/routes.tsx", Mode: DesktopModeNormal, Owner: "desktop-shell", Status: DesktopCoverageLive, Requirement: "The shell rejects persisted invalid developer routes, redirects direct /advanced deep links while Developer Mode is off and keeps Desktop-local Settings distinct from Go Runtime management.", TestEvidence: []string{
 				"desktop/src/app.test.tsx#rejects a direct Advanced deep link while Developer Mode is disabled",
 				"desktop/src/app.test.tsx#unlocks Developer Mode in Settings but keeps source/profile controls under Runtime",
@@ -197,6 +201,133 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 			Reason:         reason,
 		}
 		switch spec.ID {
+		case HealthRead, NetworkInterfacesList, VersionAbout, TelemetryShow:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated current Desktop Go runtime target/run/session and operator-only local diagnostic projections"
+				row.Availability = "Go application owner returns explicit available/read-only health, network, version or telemetry policy without starting an external service"
+				row.Preconditions = "Current bound Desktop target, generation and RunID; first-class Runtime diagnostics/observability actions require explicit inspection and clear state on replacement"
+				row.Progress = "Go-authoritative read-only health, version, network or telemetry projection, with invalid/forged and stale run denied before owner dispatch"
+				row.SourceEvidence = "desktop/src/operator/runtime-diagnostics.tsx; desktop/src/operator/runtime-diagnostics-model.ts; desktop/src/operator/runtime-observability.tsx; desktop/src/operator/runtime-observability-model.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/runtime_reads_transport_test.go#TestDesktopRuntimeReadsAuthenticatedGoOwners",
+					"internal/runtime/desktoptransport/runtime_reads_transport_test.go#TestDesktopRuntimeReadsRejectUnauthenticatedAndStaleRuns",
+					"desktop/src/operator/runtime-reads.test.tsx#requires explicit interaction and projects health.read, version.about and network.interfaces.list",
+					"desktop/src/operator/runtime-reads.test.tsx#disables runtime reads offline and rejects forged or malformed Go payloads",
+					"desktop/src/operator/runtime-reads.test.tsx#discards late health.read results after target and run replacement",
+					"desktop/src/operator/runtime-reads.test.tsx#exposes telemetry.show only on explicit request and never renders private endpoint or identity",
+				}
+				switch spec.ID {
+				case HealthRead:
+					row.TypedInput = "health.read {} on authenticated Go runtime"
+					row.TypedOutput = "Go HealthStatus {ok:boolean}, never inferred from Desktop native attachment"
+				case NetworkInterfacesList:
+					row.TypedInput = "network.interfaces.list {} on selected runtime"
+					row.TypedOutput = "Go Interface[] with typed network-interface/address scope, no private credential"
+				case VersionAbout:
+					row.TypedInput = "version.about {} on current Go owner"
+					row.TypedOutput = "Go version.about sanitized version/build/runtime availability metadata"
+				case TelemetryShow:
+					row.TypedInput = "telemetry.show {} from current Go runtime"
+					row.TypedOutput = "Go TelemetryStatus with configured/source and telemetry policy, no identity or endpoint host"
+				}
+				row.Reason = "Real authenticated Go Desktop socket with forged-envelope and stale-session negatives plus first-class Runtime inspection verifies deliberate safe read-only diagnostics and telemetry provenance."
+			}
+		case UpstreamServerTools:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go Desktop target/run/session and selected configured upstream MCP server ID"
+				row.Availability = "Canonical Go upstream manager distinguishes offline/disabled/error from tools-ready; tool discovery is explicit, cached until requested refresh"
+				row.Preconditions = "Bound first-class Desktop Upstream inspector with exact selected server ID; invalid/disabled/unbound requests do not reach any upstream client"
+				row.Progress = "Go-owned tool catalog with exact server/proxied names and verified cached/refreshed observations; never a fabricated ready count"
+				row.SourceEvidence = "desktop/src/operator/upstream/index.tsx; desktop/src/operator/upstream/model.ts; internal/application/upstream.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/upstream_tools_authenticated_test.go#TestDesktopUpstreamToolsAuthenticatedOfflineCatalog",
+					"desktop/src/operator/upstream/tools-read-contract.test.tsx#refuses an unbound or stale session before any IPC",
+					"desktop/src/operator/upstream/tools-read-contract.test.tsx#rejects a wrong server ID in a Go tools payload",
+					"desktop/src/operator/upstream/tools-read-contract.test.tsx#distinguishes configured from tools-ready and sends authenticated refresh only on request",
+					"desktop/src/operator/upstream/tools-read-contract.test.tsx#displays a verified synthetic catalog only for the selected ID",
+				}
+				row.TypedInput = "upstream.server.tools {id:string,refresh?:boolean} selected from Go upstream inventory"
+				row.TypedOutput = "Go UpstreamToolsView with exact server ID, discovered Tool[] and proxied tool names, or owner denial"
+				row.Reason = "Offline synthetic upstream fixture exercised through authenticated Go Unix Desktop transport and first-class Upstream inspector with explicit refresh, foreign-run rejection and no live network access."
+			}
+		case SkillInventoryInfo, SkillRemove:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Desktop target/run/session and Go-registered workspace with a canonical named local skill"
+				row.Availability = "Go SkillManagementService resolves managed/unmanaged workspace skill provenance without remote package installation"
+				row.Preconditions = "Bound operator session with selected workspace and skill name; Go rejects path traversal, conflicting scopes and missing/foreign workspace; removal requires native confirmation"
+				row.Progress = "Go-owned SkillView detail or terminal SkillRemoveResult, with path/availability rechecked after removal"
+				row.SourceEvidence = "desktop/src/operator/prompt-manager/skills.tsx; internal/application/skills.go; internal/runtime/desktoptransport/operations.go; internal/workspace"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/skill_authenticated_transport_test.go#TestDesktopSkillInformationAndRemovalAuthenticatedSocket",
+					"internal/runtime/desktoptransport/skill_inventory_read_test.go#TestDesktopSkillInformationScopeAndRemovalAuthorization",
+					"desktop/src/operator/prompt-manager/skill-read.test.tsx#loads skill.inventory.info through the authenticated selected workspace and respects unmanaged action permissions",
+					"desktop/src/operator/prompt-manager/skill-read.test.tsx#does not grant removal when Go rejects inspection or the runtime binding is missing",
+					"desktop/src/operator/prompt-manager/skill-read.test.tsx#sends skill.remove only after explicit human confirmation and surfaces Go denial",
+				}
+				if spec.ID == SkillInventoryInfo {
+					row.TypedInput = "skill.inventory.info {scope:{workspace_id:string},name:string}"
+					row.TypedOutput = "Go SkillView with name, provenance, path, scope and managed/read-only eligibility"
+				} else {
+					row.TypedInput = "skill.remove {scope:{workspace_id:string},name:string}, confirmed=true"
+					row.TypedOutput = "Go SkillRemoveResult with exact removed name and workspace, or coded denial"
+				}
+				row.Reason = "Real authenticated Go Desktop socket and first-class Prompt Manager verify current-workspace skill inspection, explicit confirmed local removal, and deny foreign/path-shaped or stale requests."
+			}
+		case CompletionCurrent, CompletionDoctor, CompletionList, CompletionView, CompletionFeed:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go Desktop target/run/session, registered workspace ID and canonical completion record identity"
+				row.Availability = "Go completion owner and registered workspace service, including explicit healthy, missing, unavailable and blocked states"
+				row.Preconditions = "First-class Desktop Agents completion panel requires current target/generation/run/workspace and validates record ID, owner scope and bounded limits"
+				row.Progress = "Go-persisted current/latest/doctor/history/feed record and sequence, or coded denied/missing result without a fabricated terminal completion"
+				row.SourceEvidence = "desktop/src/operator/activity/domain-panel.tsx; desktop/src/operator/activity/domain-client.ts; internal/application/remote_operator.go; internal/history/completion; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/completion_read_transport_test.go#TestDesktopCompletionAuthenticatedScopedReadAndBoundedHistory",
+					"desktop/src/operator/agents/completion-read-contract.test.tsx#routes all five Go completion operations through the authenticated runtime binding",
+					"desktop/src/operator/agents/completion-read-contract.test.tsx#fails closed on missing run, workspace, target, generation and oversized paging",
+					"desktop/src/operator/agents/completion-read-contract.test.tsx#rejects foreign completion records and malformed feed snapshots",
+					"desktop/src/operator/agents/completion-read-contract.test.tsx#does not treat denied current completion as an empty terminal result",
+				}
+				switch spec.ID {
+				case CompletionCurrent:
+					row.TypedInput = "completion.current {workspace_id:string}"
+					row.TypedOutput = "Go completion.Record latest by workspace or coded missing/unavailable"
+				case CompletionDoctor:
+					row.TypedInput = "completion.doctor {workspace_id:string}"
+					row.TypedOutput = "Go completion.Health for workspace with record count and owner diagnostics"
+				case CompletionList:
+					row.TypedInput = "completion.list {workspace_id:string,limit?:bounded}"
+					row.TypedOutput = "Go completion.Record[] ordered bounded history"
+				case CompletionView:
+					row.TypedInput = "completion.view {workspace_id:string,id:string}"
+					row.TypedOutput = "Go completion.Record for exact workspace or denied/not found"
+				case CompletionFeed:
+					row.TypedInput = "completion.feed {workspace_id:string,limit?:bounded}"
+					row.TypedOutput = "Go completion.Snapshot with records and latest sequence"
+				}
+				row.Reason = "Real authenticated Go Unix Desktop transport and first-class typed Agents completion viewer prove all five reads, bounded history, workspace isolation, stale bindings and denied results without phantom success."
+			}
+		case RequestGrantRevoke:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated current Desktop target/run/generation, explicit Go request ID plus matching grant workspace"
+				row.Availability = "Go review owner revokes only a live runtime session grant; absent, expired and cross-workspace IDs fail without mutation"
+				row.TypedInput = "request.grant.revoke {id:string,workspace_id:string}, confirmed=true after first-class reviewer dialog"
+				row.TypedOutput = "Go terminal expired ReviewRequest with removed runtime grant, or owner denial without revocation"
+				row.Preconditions = "Bound reviewer runtime; nonempty workspace and request IDs; fresh Go grant re-read; native destructive confirmation; Go checks workspace under the same locked revoke"
+				row.Progress = "Go-owned terminal grant revocation verified by scoped post-mutation inventory; never inferred from a native ACK"
+				row.SourceEvidence = "desktop/src/operator/approvals/decisions.ts; desktop/src/operator/approvals/grants.tsx; desktop/src/operator/client.ts; internal/application/remote_operator.go; internal/approval/review.go; internal/runtime/controlserver/server.go"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/approval_management_contract_test.go#TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants",
+					"desktop/src/operator/approvals/grants-contract.test.tsx#keeps Go-owned runtime grants as explicit, scoped revocation requests",
+					"desktop/src/operator/approvals/grants-contract.test.tsx#requires a confirmation dialog for destructive grant revocation",
+					"desktop/src/operator/approvals/index.test.tsx#rejects confirmation after target generation changes",
+				}
+				row.Reason = "Bound first-class Desktop reviewer revocation now checks target, request and workspace atomically inside Go approval manager before mutation; cross-workspace and unconfirmed attempts preserve the live grant."
+			}
 		case RuntimeStatusSync:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
 				row.State = DesktopCoverageLive

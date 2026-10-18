@@ -25,13 +25,26 @@ import {
   type DiagnosticsBinding,
   readDiagnosticOperations,
   readDiagnostics,
+  readRuntimeAbout,
+  readRuntimeHealth,
+  readRuntimeInterfaces,
   readServices,
   readTools,
+  type RuntimeAbout,
+  type RuntimeHealth,
+  type RuntimeNetworkInterface,
   type RuntimeServices,
   type ToolEntry,
 } from "./runtime-diagnostics-model"
 
-type Domain = "doctor" | "services" | "tools" | "operations"
+type Domain =
+  | "doctor"
+  | "services"
+  | "tools"
+  | "operations"
+  | "health"
+  | "network"
+  | "about"
 function StateLine({
   title,
   value,
@@ -60,12 +73,18 @@ type Reports = {
   tools: ToolEntry[] | null
   services: RuntimeServices | null
   operations: Awaited<ReturnType<typeof readDiagnosticOperations>> | null
+  health: RuntimeHealth | null
+  network: RuntimeNetworkInterface[] | null
+  about: RuntimeAbout | null
 }
 const emptyReports = (): Reports => ({
   doctor: null,
   tools: null,
   services: null,
   operations: null,
+  health: null,
+  network: null,
+  about: null,
 })
 export function RuntimeDiagnosticsPanel({
   binding,
@@ -124,7 +143,13 @@ export function RuntimeDiagnosticsPanel({
             ? await readServices(bound)
             : domain === "tools"
               ? await readTools(bound)
-              : await readDiagnosticOperations(bound)
+              : domain === "health"
+                ? await readRuntimeHealth(bound)
+                : domain === "network"
+                  ? await readRuntimeInterfaces(bound)
+                  : domain === "about"
+                    ? await readRuntimeAbout(bound)
+                    : await readDiagnosticOperations(bound)
       if (epoch.current !== current) return
       setReports((previous) => ({ ...previous, [domain]: result }))
       setLoaded(true)
@@ -219,6 +244,89 @@ export function RuntimeDiagnosticsPanel({
             <Wrench data-icon="inline-start" />
             Go component inspector
           </Button>
+        </CardContent>
+      </Card>
+      <Card size="sm">
+        <CardHeader>
+          <CardTitle>Runtime identity & network</CardTitle>
+          <CardDescription>
+            Read-only Go health, version and discovered network interfaces. No
+            external probe or runtime mutation.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!eligible || !!busy}
+              onClick={() => void run("health")}
+            >
+              Read Go health
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!eligible || !!busy}
+              onClick={() => void run("about")}
+            >
+              Read Go version
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!eligible || !!busy}
+              onClick={() => void run("network")}
+            >
+              List network interfaces
+            </Button>
+          </div>
+          {reports.health && (
+            <StateLine
+              title="Go config health"
+              value={reports.health.ok ? "Reported healthy" : "Not healthy"}
+            />
+          )}
+          {reports.about && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <StateLine
+                title="Go runtime version"
+                value={reports.about.version}
+                detail={reports.about.commit || "Commit unobserved"}
+              />
+              <StateLine
+                title="Go process observation"
+                value={
+                  reports.about.runtimeRunning ? "Running" : "Not observed"
+                }
+                detail={reports.about.serverUptime}
+              />
+            </div>
+          )}
+          {reports.network && (
+            <div
+              role="region"
+              aria-label="Discovered Go network interfaces"
+              className="grid gap-2 sm:grid-cols-2"
+            >
+              {reports.network.length ? (
+                reports.network.map((item) => (
+                  <StateLine
+                    key={item.name}
+                    title={item.name}
+                    value={`${item.addresses.length} addresses`}
+                    detail={item.addresses
+                      .map((address) => `${address.address} (${address.scope})`)
+                      .join(", ")}
+                  />
+                ))
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  No eligible network interfaces reported.
+                </p>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
       <Card size="sm">

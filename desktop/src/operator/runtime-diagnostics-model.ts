@@ -33,6 +33,17 @@ export type ToolEntry = {
   workspaceScoped: boolean
 }
 export type RuntimeServices = { services: string[]; pidObserved: boolean }
+export type RuntimeHealth = { ok: boolean }
+export type RuntimeNetworkInterface = {
+  name: string
+  addresses: Array<{ address: string; scope: "lan" | "network" }>
+}
+export type RuntimeAbout = {
+  version: string
+  commit: string
+  runtimeRunning: boolean
+  serverUptime: string
+}
 
 const safeId = (value: unknown, max = 100) =>
   typeof value === "string" &&
@@ -121,7 +132,7 @@ export function parseTools(value: unknown): ToolEntry[] {
       workspaceScoped: Boolean(
         item.capability &&
         typeof item.capability === "object" &&
-        (item.capability as Record<string, unknown>).workspace_scoped === true
+        (item.capability as Record<string, unknown>).workspace_scoped === true,
       ),
     }
   })
@@ -135,10 +146,65 @@ export function parseRuntimeServices(value: unknown): RuntimeServices {
     pidObserved: Number.isSafeInteger(raw.pid) && (raw.pid as number) > 0,
   }
 }
+export function parseRuntimeHealth(value: unknown): RuntimeHealth {
+  return { ok: bool(obj(value).ok) }
+}
+export function parseRuntimeInterfaces(
+  value: unknown,
+): RuntimeNetworkInterface[] {
+  if (!Array.isArray(value) || value.length > 128)
+    throw new Error("Invalid Go network interface list")
+  return value.map((entry) => {
+    const item = obj(entry)
+    const name = safeId(item.name)
+    if (!name || !Array.isArray(item.addresses) || item.addresses.length > 64)
+      throw new Error("Invalid Go network interface")
+    return {
+      name,
+      addresses: item.addresses.map((entry) => {
+        const address = obj(entry)
+        const host = safeId(address.address, 64)
+        const scope = address.scope
+        if (!host || (scope !== "lan" && scope !== "network"))
+          throw new Error("Invalid Go network address")
+        return { address: host, scope }
+      }),
+    }
+  })
+}
+export function parseRuntimeAbout(value: unknown): RuntimeAbout {
+  const item = obj(value)
+  const version = safeId(item.version, 120)
+  const commit = safeId(item.commit, 120)
+  if (
+    !version ||
+    typeof item.runtime_running !== "boolean" ||
+    typeof item.server_uptime !== "string" ||
+    item.server_uptime.length > 80
+  )
+    throw new Error("Invalid Go runtime version")
+  return {
+    version,
+    commit,
+    runtimeRunning: item.runtime_running,
+    serverUptime: item.server_uptime,
+  }
+}
+export function readRuntimeHealth(binding: DiagnosticsBinding) {
+  return callIntegration(binding, "health.read").then(parseRuntimeHealth)
+}
+export function readRuntimeInterfaces(binding: DiagnosticsBinding) {
+  return callIntegration(binding, "network.interfaces.list").then(
+    parseRuntimeInterfaces,
+  )
+}
+export function readRuntimeAbout(binding: DiagnosticsBinding) {
+  return callIntegration(binding, "version.about").then(parseRuntimeAbout)
+}
 export function classifyRuntimeEvidence(
   target: RuntimeTargetView | null,
   connection: DesktopConnectionSnapshot,
-  snapshot: RuntimeStatusSnapshot
+  snapshot: RuntimeStatusSnapshot,
 ) {
   const diagnostics = (target?.diagnostics ?? [])
     .map((item) => safeId(item.code, 64))
@@ -185,7 +251,7 @@ export async function readTools(binding: DiagnosticsBinding) {
 }
 export async function readServices(binding: DiagnosticsBinding) {
   return parseRuntimeServices(
-    await callIntegration(binding, "runtime.service.list")
+    await callIntegration(binding, "runtime.service.list"),
   )
 }
 export async function readDiagnosticOperations(binding: DiagnosticsBinding) {
@@ -203,7 +269,7 @@ export async function readDiagnosticOperations(binding: DiagnosticsBinding) {
       binding.targetId,
       offset,
       binding.generation,
-      binding.runId
+      binding.runId,
     )
     if (
       page.version !== 1 ||
@@ -228,7 +294,7 @@ export async function readDiagnosticOperations(binding: DiagnosticsBinding) {
         throw new Error("Incomplete operation catalog")
       return all
         .filter((entry) =>
-          /^(doctor|tools|runtime|update|health|logs|network)\./.test(entry.id)
+          /^(doctor|tools|runtime|update|health|logs|network)\./.test(entry.id),
         )
         .map(({ id, kind, risk, readiness, confirmation }) => ({
           id,

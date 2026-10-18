@@ -209,10 +209,14 @@ func CreateDummyApprovalRequest(ctx context.Context, workspaceID, title, command
 }
 
 func RevokeRuntimeGrant(ctx context.Context, id string) (approval.Request, error) {
+	return revokeRuntimeGrantInWorkspace(ctx, id, "")
+}
+
+func revokeRuntimeGrantInWorkspace(ctx context.Context, id, workspaceID string) (approval.Request, error) {
 	requested := strings.TrimSpace(id)
 	span := tracepkg.Start(ctx, "REQUEST", "request.revoke-grant", "Revoking runtime session grant", tracepkg.String("request", requested))
 	var result approval.Request
-	_, err := runtimecontrol.Request(ctx, http.MethodPost, "/requests/revoke-grant", map[string]any{"id": requested}, &result)
+	_, err := runtimecontrol.Request(ctx, http.MethodPost, "/requests/revoke-grant", map[string]any{"id": requested, "workspace_id": strings.TrimSpace(workspaceID)}, &result)
 	if err != nil {
 		span.FailMessage("Runtime session grant revoke failed", err, tracepkg.String("request", requested))
 		return result, err
