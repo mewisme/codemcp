@@ -71,6 +71,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop Activity now offers a bounded, authenticated Go runtime journal inspector with cursor-safe log reads and explicit stale-session refusal; approval stream projections suppress expired pending decisions. Deep-linked workspace and approval routes require the selected runtime target, run and generation before exposing resource context, and System Center regressions cover unknown/disabled/foreign component states.
+
+- Runtime telemetry preference changes now verify the saved Go state and re-read the effective policy before displaying confirmation; managed Skill review freezes the selected scope/source/name and checks the returned Go result before showing completion. Process list/detail Desktop parity is backed by authenticated workspace-isolated Go control transport regressions.
+
 - Desktop grant revocation now requires matching, nonempty request and workspace identities and checks both under Go's approval-manager lock before revoking a runtime grant; cross-workspace or unconfirmed requests cannot remove another grant.
 
 - Desktop Runtime diagnostics and observability now offer deliberate, run-bound Go health, interface, version and telemetry reads with filtered sensitive metadata and stale-result protection. System Center no longer presents Go health, operation receipts or safe-summary revisions from a replaced runtime as current, and keeps Developer tools behind the mode gate. Upstream tool discovery distinguishes saved configuration from an observed tool catalog and clears stale results on refresh.

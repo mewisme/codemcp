@@ -45,6 +45,10 @@ type Skill = {
   github?: { source?: string; revision?: string }
 }
 type SkillInventory = { effective: boolean; skills: Skill[] }
+type SkillInstallResult = { skills: { name: string }[]; revision: string }
+type SkillUpdateResult = {
+  skills: { name: string; changed: boolean; revision: string }[]
+}
 type Workspace = { id: string; path: string }
 const formatError = (cause: unknown) =>
   cause instanceof Error ? cause.message : String(cause)
@@ -62,6 +66,13 @@ export function DesktopSkillManager({ binding }: { binding: PromptBinding }) {
   const [pending, setPending] = useState<
     "install" | "update" | "remove" | null
   >(null)
+  const [confirmedRequest, setConfirmedRequest] = useState<{
+    kind: "install" | "update" | "remove"
+    scope: { workspace_id: string } | { global: boolean }
+    source?: string
+    skill?: string
+    name?: string
+  } | null>(null)
   const epoch = useRef(0)
   const detailEpoch = useRef(0)
   const { targetId, generation, runId, connected } = binding
@@ -156,26 +167,35 @@ export function DesktopSkillManager({ binding }: { binding: PromptBinding }) {
   const mutate = async (kind: "install" | "update" | "remove") => {
     const current = epoch.current
     setPending(null)
+    const request = confirmedRequest
+    setConfirmedRequest(null)
     setBusy(true)
     setError("")
     setNotice("")
     try {
+      if (!request || request.kind !== kind)
+        throw new Error("Skill review expired; review the operation again")
       const input =
         kind === "install"
           ? {
-              scope,
-              source: source.trim(),
-              skill: skillName.trim(),
+              scope: request.scope,
+              source: request.source,
+              skill: request.skill,
             }
-          : { scope, name: selected?.name }
-      if (kind === "install" && !source.trim())
+          : { scope: request.scope, name: request.name }
+      if (kind === "install" && !request.source)
         throw new Error("Enter a reviewed GitHub source")
       if (
         kind !== "install" &&
-        (!selected || !selected.managed || selected.read_only)
+        (!selected ||
+          !selected.managed ||
+          selected.read_only ||
+          selected.name !== request.name)
       )
         throw new Error("Only writable managed Skills may be changed here")
-      await op(
+      const result = await op<
+        SkillInstallResult | SkillUpdateResult | { name: string }
+      >(
         kind === "install"
           ? "skill.install"
           : kind === "update"
@@ -185,8 +205,26 @@ export function DesktopSkillManager({ binding }: { binding: PromptBinding }) {
         true
       )
       if (epoch.current !== current) return
+      if (!result || typeof result !== "object")
+        throw new Error("Go returned an invalid Skill mutation result")
+      if (
+        kind === "install" &&
+        (!Array.isArray((result as SkillInstallResult).skills) ||
+          !(result as SkillInstallResult).skills.some(
+            (item) => item.name === request.skill
+          ))
+      )
+        throw new Error("Go did not confirm installation of the selected Skill")
+      if (
+        kind === "update" &&
+        (!Array.isArray((result as SkillUpdateResult).skills) ||
+          !(result as SkillUpdateResult).skills.some(
+            (item) => item.name === request.name
+          ))
+      )
+        throw new Error("Go did not confirm update of the selected Skill")
       setNotice(
-        "Go acknowledged " +
+        "Go completed " +
           kind +
           ". The selected scope inventory will be reloaded."
       )
@@ -329,7 +367,14 @@ export function DesktopSkillManager({ binding }: { binding: PromptBinding }) {
                         disabled={
                           busy || !selected.managed || selected.read_only
                         }
-                        onClick={() => setPending("update")}
+                        onClick={() => {
+                          setConfirmedRequest({
+                            kind: "update",
+                            scope,
+                            name: selected.name,
+                          })
+                          setPending("update")
+                        }}
                       >
                         Update managed Skill
                       </Button>
@@ -339,7 +384,14 @@ export function DesktopSkillManager({ binding }: { binding: PromptBinding }) {
                         disabled={
                           busy || !selected.managed || selected.read_only
                         }
-                        onClick={() => setPending("remove")}
+                        onClick={() => {
+                          setConfirmedRequest({
+                            kind: "remove",
+                            scope,
+                            name: selected.name,
+                          })
+                          setPending("remove")
+                        }}
                       >
                         Remove managed Skill
                       </Button>
@@ -377,7 +429,15 @@ export function DesktopSkillManager({ binding }: { binding: PromptBinding }) {
                   disabled={
                     busy || !ready || !source.trim() || !skillName.trim()
                   }
-                  onClick={() => setPending("install")}
+                  onClick={() => {
+                    setConfirmedRequest({
+                      kind: "install",
+                      scope,
+                      source: source.trim(),
+                      skill: skillName.trim(),
+                    })
+                    setPending("install")
+                  }}
                 >
                   Review installation
                 </Button>
@@ -404,7 +464,10 @@ export function DesktopSkillManager({ binding }: { binding: PromptBinding }) {
       <AlertDialog
         open={Boolean(pending)}
         onOpenChange={(open) => {
-          if (!open) setPending(null)
+          if (!open) {
+            setPending(null)
+            setConfirmedRequest(null)
+          }
         }}
       >
         <AlertDialogContent>
@@ -414,6 +477,17 @@ export function DesktopSkillManager({ binding }: { binding: PromptBinding }) {
               {pending === "install"
                 ? "Install selected Skill from the reviewed GitHub source in the chosen scope. Go will enforce its own risk policy."
                 : "This action changes the managed Skill in the selected Go scope. Local edits or unmanaged sources are protected by Go."}
+              {confirmedRequest && (
+                <span className="mt-2 block break-all">
+                  {confirmedRequest.kind === "install"
+                    ? `${confirmedRequest.source} · ${confirmedRequest.skill}`
+                    : confirmedRequest.name}{" "}
+                  ·{" "}
+                  {"global" in confirmedRequest.scope
+                    ? "Global"
+                    : confirmedRequest.scope.workspace_id}
+                </span>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

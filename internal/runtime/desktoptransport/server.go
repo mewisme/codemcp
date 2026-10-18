@@ -597,6 +597,17 @@ func (server *Server) handleRequest(ctx context.Context, binding desktopprotocol
 		}
 		return responseEnvelope(binding, request.RequestID, nil, payload)
 	}
+	if request.Name == LogsReadRequestName {
+		value, err := readDesktopLogs(ctx, server.streams.Journal, string(binding.RunID), request.Payload)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromApplication(err), nil)
+		}
+		payload, err := marshalPayload(value)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromDesktopProtocol(err), nil)
+		}
+		return responseEnvelope(binding, request.RequestID, nil, payload)
+	}
 	if request.Name == "desktop.llm.credential.set" {
 		value, err := dispatchDesktopLLMCredentialSet(ctx, server.operations, request.Payload)
 		if err != nil {

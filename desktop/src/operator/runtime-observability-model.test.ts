@@ -252,9 +252,50 @@ describe("Go observability projection", () => {
     expect(invoke).toHaveBeenCalledTimes(3)
   })
   it("requires confirmed telemetry mutation through Go metadata boundary", async () => {
-    invoke.mockResolvedValueOnce(telemetry)
-    await changeTelemetry(binding, true)
+    const enabled = { ...telemetry, persisted_enabled: true }
+    invoke.mockResolvedValueOnce(enabled)
+    invoke.mockResolvedValueOnce(enabled)
+    expect(await changeTelemetry(binding, true)).toEqual(
+      parseTelemetry(enabled)
+    )
     expect(invoke).toHaveBeenCalledWith(binding, "telemetry.enable", {}, true)
+    expect(invoke).toHaveBeenCalledWith(binding, "telemetry.status")
+  })
+  it("requires persisted Go readback and respects an effective environment override", async () => {
+    const disabled = {
+      ...telemetry,
+      persisted_enabled: false,
+      effective_enabled: true,
+      environment_override: true,
+      source: "env",
+    }
+    invoke.mockResolvedValueOnce(disabled).mockResolvedValueOnce(disabled)
+    const result = await changeTelemetry(binding, false)
+    expect(result.persisted).toBe(false)
+    expect(result.effective).toBe(true)
+    expect(result.environmentOverride).toBe(true)
+    expect(invoke).toHaveBeenCalledWith(binding, "telemetry.disable", {}, true)
+    expect(invoke).toHaveBeenCalledWith(binding, "telemetry.status")
+  })
+  it("rejects unverified telemetry acknowledgements and readbacks", async () => {
+    invoke.mockResolvedValueOnce({ ...telemetry, persisted_enabled: true })
+    await expect(changeTelemetry(binding, false)).rejects.toThrow(/persist/)
+    expect(invoke).toHaveBeenCalledTimes(1)
+
+    invoke.mockReset()
+    invoke
+      .mockResolvedValueOnce({ ...telemetry, persisted_enabled: true })
+      .mockResolvedValueOnce({
+        ...telemetry,
+        persisted_enabled: false,
+      })
+    await expect(changeTelemetry(binding, true)).rejects.toThrow(/readback/)
+
+    invoke.mockReset()
+    invoke
+      .mockResolvedValueOnce({ ...telemetry, persisted_enabled: true })
+      .mockRejectedValueOnce(new Error("offline"))
+    await expect(changeTelemetry(binding, true)).rejects.toThrow(/offline/)
   })
   it("rejects invalid or unstructured responses", () => {
     expect(() => parseTelemetry({ persisted_enabled: false })).toThrow(/flag/)

@@ -1,0 +1,163 @@
+import { useEffect, useRef, useState } from "react"
+
+import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
+
+import {
+  type LogsPathInfo,
+  type LogsReadBinding,
+  type LogsReadEvent,
+  readRuntimeLogPath,
+  readRuntimeLogs,
+} from "./logs-read-client"
+
+export function RuntimeLogsInspector({
+  binding,
+}: {
+  binding: LogsReadBinding
+}) {
+  const [info, setInfo] = useState<LogsPathInfo | null>(null)
+  const [events, setEvents] = useState<LogsReadEvent[]>([])
+  const [cursor, setCursor] = useState("")
+  const [error, setError] = useState("")
+  const [loading, setLoading] = useState(false)
+  const [omitted, setOmitted] = useState(0)
+  const lease = useRef(0)
+  const busy = useRef(false)
+  const key = JSON.stringify([
+    binding.targetId,
+    binding.generation,
+    binding.runId,
+    binding.connected,
+  ])
+  const ready = Boolean(
+    binding.connected &&
+    binding.targetId &&
+    binding.runId &&
+    Number.isSafeInteger(binding.generation) &&
+    (binding.generation ?? -1) >= 0,
+  )
+
+  useEffect(() => {
+    const revision = ++lease.current
+    queueMicrotask(() => {
+      if (revision !== lease.current) return
+      setEvents([])
+      setInfo(null)
+      setCursor("")
+      setOmitted(0)
+      setError("")
+      setLoading(false)
+      busy.current = false
+    })
+    const currentLease = lease
+    return () => {
+      ++currentLease.current
+    }
+  }, [key])
+
+  async function load(older: boolean) {
+    if (!ready || busy.current) return
+    busy.current = true
+    const revision = ++lease.current
+    setLoading(true)
+    try {
+      const [page, path] = await Promise.all([
+        readRuntimeLogs(binding, older ? cursor : undefined),
+        older && info ? Promise.resolve(info) : readRuntimeLogPath(binding),
+      ])
+      if (revision !== lease.current) return
+      setInfo(path)
+      setEvents((current) =>
+        older ? [...current, ...page.events].slice(0, 500) : page.events,
+      )
+      setCursor(page.has_more ? (page.next_cursor ?? "") : "")
+      setOmitted((count) =>
+        older
+          ? count + (page.oversized_omitted ?? 0)
+          : (page.oversized_omitted ?? 0),
+      )
+      setError("")
+    } catch (cause) {
+      if (revision === lease.current)
+        setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (revision === lease.current) {
+        busy.current = false
+        setLoading(false)
+      }
+    }
+  }
+
+  return (
+    <section
+      aria-label="Go runtime log inspector"
+      className="flex min-h-0 flex-col gap-3 rounded-md border p-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 text-xs text-muted-foreground">
+          Authenticated Go journal · current run{" "}
+          {binding.runId ?? "unavailable"}
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!ready || loading}
+          onClick={() => void load(false)}
+        >
+          Inspect Go logs
+        </Button>
+      </div>
+      {!ready && (
+        <p role="status" className="text-xs text-muted-foreground">
+          Connect to a Go runtime to inspect its logs.
+        </p>
+      )}
+      {info && (
+        <div
+          className="min-w-0 break-all text-xs text-muted-foreground"
+          data-log-path
+        >
+          {info.path} · {info.files} files · {info.bytes} bytes
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+      {omitted > 0 && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {omitted} oversized log entries omitted.
+        </p>
+      )}
+      {events.length > 0 && (
+        <ScrollArea data-log-read-scroll className="min-h-0 max-h-64">
+          <div className="flex flex-col gap-1 text-xs">
+            {events.map((event) => (
+              <div
+                key={event.run_id + ":" + event.sequence}
+                className="min-w-0 break-words border-b py-1"
+              >
+                <span className="text-muted-foreground">
+                  {event.time} · {event.level} · {event.component ?? "runtime"}
+                </span>{" "}
+                {event.message}
+              </div>
+            ))}
+          </div>
+        </ScrollArea>
+      )}
+      {cursor && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!ready || loading}
+          onClick={() => void load(true)}
+        >
+          Older Go logs
+        </Button>
+      )}
+    </section>
+  )
+}

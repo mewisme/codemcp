@@ -316,6 +316,9 @@ func (server *Server) openApprovals(ctx context.Context, request SubscribePayloa
 		if request.WorkspaceID != "" && value.WorkspaceID != request.WorkspaceID {
 			return desktopStreamEvent{}, false
 		}
+		if value.Subject == approval.EventSubjectRequest && value.Status == approval.StatusPending && !value.ExpiresAt.IsZero() && !time.Now().Before(value.ExpiresAt) {
+			return desktopStreamEvent{}, false
+		}
 		return marshalStreamEvent(value.Sequence, approval.PublicEvent(value))
 	}
 	retained, _ := projectRetained(snapshot.Events, project)

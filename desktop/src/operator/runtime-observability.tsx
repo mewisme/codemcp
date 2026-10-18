@@ -288,8 +288,8 @@ export function RuntimeObservabilityPanel({
       if (request === epoch.current) {
         setNotice(
           next.effective === enabled
-            ? "Telemetry policy updated"
-            : "Telemetry preference changed, but an override controls the effective state"
+            ? "Telemetry preference verified against Go status"
+            : "Telemetry preference verified; an override controls the effective state"
         )
         setRevision((value) => value + 1)
       }

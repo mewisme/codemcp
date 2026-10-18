@@ -30,6 +30,7 @@ import {
   queryHistory,
   useActivityJournal,
 } from "./journal"
+import { RuntimeLogsInspector } from "./logs-inspector"
 import { StreamItems } from "./stream-items"
 
 export interface DesktopActivityPageProps {
@@ -48,7 +49,7 @@ export interface DesktopActivityPageProps {
     },
     expectedTargetId?: string,
     expectedGeneration?: number,
-    expectedRunId?: string
+    expectedRunId?: string,
   ) => Promise<unknown>
   readOperator?: () => Promise<DesktopOperatorState>
   readCallDetail?: (callId: string) => Promise<unknown>
@@ -103,9 +104,9 @@ export function DesktopActivityPage({
             false,
             targetId,
             switchGeneration,
-            connection.run_id ?? undefined
+            connection.run_id ?? undefined,
           ),
-    [injectedReadDetail, targetId, switchGeneration, connection.run_id]
+    [injectedReadDetail, targetId, switchGeneration, connection.run_id],
   )
   function changeTab(next: ActivityTab) {
     setLocalSelected(null)
@@ -116,7 +117,7 @@ export function DesktopActivityPage({
     targetId &&
     connection.phase === "connected" &&
     connection.control_connected &&
-    connection.target_id === targetId
+    connection.target_id === targetId,
   )
   const {
     events,
@@ -163,7 +164,7 @@ export function DesktopActivityPage({
   // Match the TUI Runtime tab: tool.call.* belongs to the grouped Tool Calls
   // stream, not the general runtime journal view.
   const runtimeEvents = events.filter(
-    (event) => !event.event.trim().toLowerCase().startsWith("tool.call.")
+    (event) => !event.event.trim().toLowerCase().startsWith("tool.call."),
   )
   return (
     <section
@@ -208,8 +209,22 @@ export function DesktopActivityPage({
           value="runtime"
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
         >
+          <RuntimeLogsInspector
+            key={JSON.stringify([
+              targetId,
+              switchGeneration,
+              connection.run_id,
+              active,
+            ])}
+            binding={{
+              targetId,
+              generation: switchGeneration,
+              runId: connection.run_id ?? undefined,
+              connected: active,
+            }}
+          />
           <div
-            className="mb-3 flex min-w-0 flex-wrap items-center gap-2"
+            className="my-3 flex min-w-0 flex-wrap items-center gap-2"
             aria-label="Canonical Go log filters"
           >
             <Select

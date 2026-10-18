@@ -139,6 +139,9 @@ func (service *TelemetryService) Bootstrap(ctx context.Context) (TelemetryBootst
 }
 
 func (service *TelemetryService) setEnabled(ctx context.Context, enabled bool) (TelemetryStatus, error) {
+	if _, err := service.Status(ctx); err != nil {
+		return TelemetryStatus{}, err
+	}
 	settings := service.Settings
 	if settings == nil {
 		settings = NewSettingService()

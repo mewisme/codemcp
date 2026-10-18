@@ -6989,17 +6989,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/activity",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Go Desktop target/run/session and exact Go-registered workspace, process ID for detail",
+      "availability": "Go ProcessManager owns current workspace process inventory; missing/foreign process is a coded denial or empty own-workspace list",
+      "typed_input": "process.list {workspace_id:string} from Go workspace",
+      "typed_output": "Go ProcessInfo[] only for supplied workspace",
+      "preconditions": "Bound first-class Desktop Activity process pane, selected valid Go workspace and current runtime; detail requires exact process identity",
+      "progress": "Go-authored ProcessInfo[] or exact ProcessInfo reflecting bounded live/finished state, not guessed native process readiness",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/process_read_fence_contract_test.go#TestAuthenticatedDesktopProcessReadWorkspaceFence",
+        "desktop/src/operator/activity/domain-client.test.ts#rejects unbound sessions, invalid limits and cross-workspace lists or details",
+        "desktop/src/operator/activity/domain-panel.test.tsx#requires selected workspace/run before dispatching queries"
+      ],
+      "source_evidence": "internal/application/remote_operator.go; internal/runtime/shell/process.go; desktop/src/operator/activity/domain-client.ts; desktop/src/operator/activity/domain-panel.tsx",
+      "reason": "Real authenticated Go Desktop socket proves owned and foreign workspace process list/detail, invalid-ID refusal and identity-correlated replies, backed by first-class typed Activity pane."
     },
     {
       "operation": "process.output",
@@ -7200,17 +7205,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/activity",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Go Desktop target/run/session and exact Go-registered workspace, process ID for detail",
+      "availability": "Go ProcessManager owns current workspace process inventory; missing/foreign process is a coded denial or empty own-workspace list",
+      "typed_input": "process.view {workspace_id:string,id:string} for a selected Go process",
+      "typed_output": "Exact Go ProcessInfo or not-found/foreign-workspace denial",
+      "preconditions": "Bound first-class Desktop Activity process pane, selected valid Go workspace and current runtime; detail requires exact process identity",
+      "progress": "Go-authored ProcessInfo[] or exact ProcessInfo reflecting bounded live/finished state, not guessed native process readiness",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/process_read_fence_contract_test.go#TestAuthenticatedDesktopProcessReadWorkspaceFence",
+        "desktop/src/operator/activity/domain-client.test.ts#rejects unbound sessions, invalid limits and cross-workspace lists or details",
+        "desktop/src/operator/activity/domain-panel.test.tsx#requires selected workspace/run before dispatching queries"
+      ],
+      "source_evidence": "internal/application/remote_operator.go; internal/runtime/shell/process.go; desktop/src/operator/activity/domain-client.ts; desktop/src/operator/activity/domain-panel.tsx",
+      "reason": "Real authenticated Go Desktop socket proves owned and foreign workspace process list/detail, invalid-ID refusal and identity-correlated replies, backed by first-class typed Activity pane."
     },
     {
       "operation": "project.context.read",

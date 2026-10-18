@@ -112,6 +112,15 @@ export function DesktopShellRoutes({
   const deepLinkWorkspace = deepLinkParams.get("workspace_id") ?? undefined
   const deepLinkResource = deepLinkParams.get("resource_id") ?? undefined
   const operatorTarget = session?.targetId ?? ""
+  const authorizedOperatorLink = Boolean(
+    runtime.phase === "connected" &&
+      session?.targetId &&
+      session.runId &&
+      typeof session.generation === "number" &&
+      Number.isSafeInteger(session.generation) &&
+      session.generation >= 0 &&
+      runtime.activeTarget?.target_id === session.targetId
+  )
   const operatorKey = [
     operatorTarget,
     session?.runId,
@@ -186,8 +195,8 @@ export function DesktopShellRoutes({
             <DesktopAgentsPage
               key={operatorKey}
               targetId={operatorTarget}
-              workspaceId={deepLinkWorkspace}
-              focusId={deepLinkResource}
+              workspaceId={authorizedOperatorLink ? deepLinkWorkspace : undefined}
+              focusId={authorizedOperatorLink ? deepLinkResource : undefined}
               generation={session?.generation}
               runId={session?.runId}
               connected={runtime.phase === "connected"}
@@ -210,7 +219,7 @@ export function DesktopShellRoutes({
             <DesktopActivityPage
               key={operatorKey}
               targetId={operatorTarget}
-              workspaceId={deepLinkWorkspace}
+              workspaceId={authorizedOperatorLink ? deepLinkWorkspace : undefined}
               switchGeneration={session?.generation}
               connection={operatorConnection}
             />
@@ -222,8 +231,8 @@ export function DesktopShellRoutes({
             <DesktopApprovalsPage
               key={operatorKey}
               targetId={operatorTarget}
-              workspaceId={deepLinkWorkspace}
-              focusId={deepLinkResource}
+              workspaceId={authorizedOperatorLink ? deepLinkWorkspace : undefined}
+              focusId={authorizedOperatorLink ? deepLinkResource : undefined}
               connected={runtime.phase === "connected"}
               generation={session?.generation}
               runId={session?.runId}

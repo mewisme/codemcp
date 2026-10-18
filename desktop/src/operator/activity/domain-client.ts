@@ -37,6 +37,7 @@ export type ProcessRecord = {
   running: boolean
   exit_code?: number | null
   signal?: string | null
+  workspace_id?: string
 }
 export type CompletionRecord = {
   id: string
@@ -120,7 +121,9 @@ function recordMatches(value: unknown, type: DomainType, workspaceId: string) {
       record.workspace_id === workspaceId && typeof record.status === "string"
     )
   return (
-    typeof record.running === "boolean" && typeof record.command === "string"
+    typeof record.running === "boolean" &&
+    typeof record.command === "string" &&
+    (record.workspace_id === undefined || record.workspace_id === workspaceId)
   )
 }
 
@@ -234,6 +237,10 @@ export async function clearFinishedProcess(
   process: ProcessRecord
 ) {
   if (process.running) throw new Error("A running process cannot be cleared")
+  if (!process.id || process.id.length > 256)
+    throw new Error("Select a valid process ID")
+  if (process.workspace_id && process.workspace_id !== binding.workspaceId)
+    throw new Error("Process belongs to a different workspace")
   const current = (await viewDomain(
     binding,
     "processes",

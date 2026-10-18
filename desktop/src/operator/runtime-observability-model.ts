@@ -163,7 +163,7 @@ export async function changeTelemetry(
   binding: ObservabilityBinding,
   enabled: boolean,
 ) {
-  return parseTelemetry(
+  const changed = parseTelemetry(
     await callIntegration(
       binding,
       enabled ? "telemetry.enable" : "telemetry.disable",
@@ -171,6 +171,14 @@ export async function changeTelemetry(
       true,
     ),
   )
+  if (changed.persisted !== enabled)
+    throw new Error("Go telemetry mutation did not persist requested preference")
+  const readback = parseTelemetry(
+    await callIntegration(binding, "telemetry.status"),
+  )
+  if (readback.persisted !== enabled)
+    throw new Error("Go telemetry readback did not confirm requested preference")
+  return readback
 }
 export type ObservedSignal = {
   state:

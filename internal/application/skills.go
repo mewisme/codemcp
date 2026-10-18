@@ -235,12 +235,18 @@ func (s *SkillManagementService) ResolveWorkspaceForDirectory(directory string) 
 }
 
 func (s *SkillManagementService) Add(ctx context.Context, request SkillAddRequest) (SkillAddResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	target, err := s.resolveScope(request.Scope)
 	if err != nil {
 		return SkillAddResult{}, err
 	}
 	if request.All && strings.TrimSpace(request.Skill) != "" {
 		return SkillAddResult{}, errors.New("--skill and --all are mutually exclusive")
+	}
+	if err := ctx.Err(); err != nil {
+		return SkillAddResult{}, err
 	}
 	source, err := skills.ParseGitHubSource(request.Source)
 	if err != nil {
@@ -294,6 +300,9 @@ func (s *SkillManagementService) Add(ctx context.Context, request SkillAddReques
 	if err := s.reviewSkillSecurity(ctx, source, selectedNames, request.ReviewRisk); err != nil {
 		return SkillAddResult{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return SkillAddResult{}, err
+	}
 	emitSkillMutationEvent(ctx, request.Progress, "add", SkillMutationEvent{Phase: SkillMutationPhaseSecurityReviewed, Count: len(selectedNames)})
 	emitSkillMutationEvent(ctx, request.Progress, "add", SkillMutationEvent{Phase: SkillMutationPhaseInstalling, Count: len(selected)})
 
@@ -330,6 +339,9 @@ func (s *SkillManagementService) Add(ctx context.Context, request SkillAddReques
 }
 
 func (s *SkillManagementService) Update(ctx context.Context, request SkillUpdateRequest) (SkillUpdateResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	target, err := s.resolveScope(request.Scope)
 	if err != nil {
 		return SkillUpdateResult{}, err
@@ -340,6 +352,9 @@ func (s *SkillManagementService) Update(ctx context.Context, request SkillUpdate
 	}
 	if !request.All && name == "" {
 		return SkillUpdateResult{}, errors.New("skill name or --all is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return SkillUpdateResult{}, err
 	}
 	if name != "" {
 		if _, err := skills.ValidateNativeSkillName(name); err != nil {
@@ -416,11 +431,17 @@ func (s *SkillManagementService) Update(ctx context.Context, request SkillUpdate
 	emitSkillMutationEvent(ctx, request.Progress, "update", SkillMutationEvent{Phase: SkillMutationPhaseAcquired, Count: len(keys)})
 	emitSkillMutationEvent(ctx, request.Progress, "update", SkillMutationEvent{Phase: SkillMutationPhaseSecurityReviewing, Count: len(names)})
 	for _, key := range keys {
+		if err := ctx.Err(); err != nil {
+			return SkillUpdateResult{}, err
+		}
 		groupNames := append([]string(nil), groups[key]...)
 		sort.Strings(groupNames)
 		if err := s.reviewSkillSecurity(ctx, groupSources[key], groupNames, request.ReviewRisk); err != nil {
 			return SkillUpdateResult{}, err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return SkillUpdateResult{}, err
 	}
 	emitSkillMutationEvent(ctx, request.Progress, "update", SkillMutationEvent{Phase: SkillMutationPhaseSecurityReviewed, Count: len(names)})
 	emitSkillMutationEvent(ctx, request.Progress, "update", SkillMutationEvent{Phase: SkillMutationPhaseInstalling, Count: len(names)})

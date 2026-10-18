@@ -201,6 +201,28 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 			Reason:         reason,
 		}
 		switch spec.ID {
+		case ProcessList, ProcessView:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go Desktop target/run/session and exact Go-registered workspace, process ID for detail"
+				row.Availability = "Go ProcessManager owns current workspace process inventory; missing/foreign process is a coded denial or empty own-workspace list"
+				row.Preconditions = "Bound first-class Desktop Activity process pane, selected valid Go workspace and current runtime; detail requires exact process identity"
+				row.Progress = "Go-authored ProcessInfo[] or exact ProcessInfo reflecting bounded live/finished state, not guessed native process readiness"
+				row.SourceEvidence = "internal/application/remote_operator.go; internal/runtime/shell/process.go; desktop/src/operator/activity/domain-client.ts; desktop/src/operator/activity/domain-panel.tsx"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/process_read_fence_contract_test.go#TestAuthenticatedDesktopProcessReadWorkspaceFence",
+					"desktop/src/operator/activity/domain-client.test.ts#rejects unbound sessions, invalid limits and cross-workspace lists or details",
+					"desktop/src/operator/activity/domain-panel.test.tsx#requires selected workspace/run before dispatching queries",
+				}
+				if spec.ID == ProcessList {
+					row.TypedInput = "process.list {workspace_id:string} from Go workspace"
+					row.TypedOutput = "Go ProcessInfo[] only for supplied workspace"
+				} else {
+					row.TypedInput = "process.view {workspace_id:string,id:string} for a selected Go process"
+					row.TypedOutput = "Exact Go ProcessInfo or not-found/foreign-workspace denial"
+				}
+				row.Reason = "Real authenticated Go Desktop socket proves owned and foreign workspace process list/detail, invalid-ID refusal and identity-correlated replies, backed by first-class typed Activity pane."
+			}
 		case HealthRead, NetworkInterfacesList, VersionAbout, TelemetryShow:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
 				row.State = DesktopCoverageLive

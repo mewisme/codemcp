@@ -18,6 +18,7 @@ import (
 
 const (
 	LogsQueryRequestName  = "logs.query"
+	LogsReadRequestName   = "logs.read"
 	defaultLogsQueryLimit = 100
 	maxLogsQueryLimit     = 200
 	maxLogFilterBytes     = 1024
@@ -143,6 +144,17 @@ func queryDesktopLogs(ctx context.Context, journal *runtimeevent.Journal, curren
 		anchor = &value
 	}
 	return finalizeLogsQueryResult(result, filterHash, query, anchor), nil
+}
+
+func readDesktopLogs(ctx context.Context, journal *runtimeevent.Journal, currentRunID string, raw json.RawMessage) (LogsQueryResult, error) {
+	request, err := decodeStrictJSON[LogsQueryRequest](raw)
+	if err != nil {
+		return LogsQueryResult{}, applicationOperationError(application.ErrorInvalidArgument)
+	}
+	if request.All || strings.TrimSpace(request.Session) != "" {
+		return LogsQueryResult{}, applicationOperationError(application.ErrorInvalidArgument)
+	}
+	return queryDesktopLogs(ctx, journal, currentRunID, raw)
 }
 
 func validateLogsQueryRequest(request *LogsQueryRequest) error {
