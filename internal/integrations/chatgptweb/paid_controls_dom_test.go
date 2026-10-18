@@ -9,6 +9,40 @@ import (
 	"testing"
 )
 
+func TestPaidSliderWaitsForAsynchronousPickerDOM(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is not installed")
+	}
+	jsdom, err := filepath.Abs("../../../desktop/node_modules/jsdom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(jsdom); err != nil {
+		t.Skip("Desktop jsdom is not installed")
+	}
+	const runner = `
+const {JSDOM}=require(process.argv[1]);
+const dom=new JSDOM('<form><div data-testid="prompt-textarea" contenteditable="true"></div></form><button aria-label="Select ChatGPT model" aria-expanded="false">Model</button><div role="menu" hidden><div data-model-picker-power-slider></div></div>',{url:'https://chatgpt.com/?temporary-chat=true',runScripts:'outside-only'});
+const d=dom.window.document,menu=d.querySelector('[role="menu"]'),button=d.querySelector('button');
+dom.window.HTMLElement.prototype.getBoundingClientRect=()=>({width:100,height:24});
+button.click=()=>setTimeout(()=>{menu.hidden=false;button.setAttribute('aria-expanded','true')},130);
+setTimeout(()=>{menu.querySelector('[data-model-picker-power-slider]').innerHTML='<div role="slider" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" data-step="1"></div>'},260);
+dom.window.eval(process.argv[2]).then(value=>{process.stdout.write(JSON.stringify(value));dom.window.close()}).catch(err=>{process.stderr.write(err.message);dom.window.close();process.exitCode=1});
+`
+	output, err := exec.Command(node, "-e", runner, jsdom, inspectPaidSliderExpression()).CombinedOutput()
+	if err != nil {
+		t.Fatalf("asynchronous slider inspection failed: %v: %s", err, output)
+	}
+	var state paidSliderSnapshot
+	if err := json.Unmarshal(output, &state); err != nil {
+		t.Fatalf("invalid asynchronous slider response: %v: %s", err, output)
+	}
+	if !state.Available || state.Minimum != "0" || state.Maximum != "2" || state.Current != "0" {
+		t.Fatalf("delayed paid slider was skipped: %+v", state)
+	}
+}
+
 func TestPaidModelAndSliderDOMFixtures(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

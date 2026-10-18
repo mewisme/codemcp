@@ -18,8 +18,8 @@ type optionalControlDiagnostic struct {
 
 func optionalProbeTimeout(controlTimeout time.Duration) time.Duration {
 	budget := controlTimeout / 3
-	if budget > 750*time.Millisecond {
-		return 750 * time.Millisecond
+	if budget > 4*time.Second {
+		return 4 * time.Second
 	}
 	return budget
 }
@@ -34,35 +34,41 @@ func (driver *Driver) recordOptionalControlDiagnostic(status, reason string) {
 func (driver *Driver) discoverOptionalControls(ctx context.Context) (controlCapabilities, bool) {
 	probeCtx, cancel := context.WithTimeout(ctx, optionalProbeTimeout(driver.controlTimeout))
 	defer cancel()
-	capabilities, err := inspectControlCapabilities(probeCtx, driver.tab)
-	if err != nil {
-		reason := "probe_unavailable"
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
-			reason = "probe_timeout"
+	for {
+		capabilities, err := inspectControlCapabilities(probeCtx, driver.tab)
+		if err != nil {
+			reason := "probe_unavailable"
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+				reason = "probe_timeout"
+			}
+			driver.recordOptionalControlDiagnostic("skipped", reason)
+			return controlCapabilities{}, false
 		}
-		driver.recordOptionalControlDiagnostic("skipped", reason)
-		return controlCapabilities{}, false
+		if capabilities.Origin != "https://chatgpt.com" {
+			driver.recordOptionalControlDiagnostic("skipped", "unexpected_origin")
+			return controlCapabilities{}, false
+		}
+		if capabilities.ComposerCount != 1 || capabilities.ModelControlCount > 1 || capabilities.ThinkControlCount > 1 || capabilities.SliderCount > 1 || capabilities.ModelMenuCount > 1 {
+			driver.recordOptionalControlDiagnostic("skipped", "ambiguous_controls")
+			return controlCapabilities{}, false
+		}
+		if capabilities.ModelControlCount != 0 || capabilities.ThinkControlCount != 0 {
+			driver.recordOptionalControlDiagnostic("available", "capabilities_detected")
+			return capabilities, true
+		}
+		select {
+		case <-probeCtx.Done():
+			driver.recordOptionalControlDiagnostic("skipped", "controls_unavailable")
+			return controlCapabilities{}, false
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	if capabilities.Origin != "https://chatgpt.com" {
-		driver.recordOptionalControlDiagnostic("skipped", "unexpected_origin")
-		return controlCapabilities{}, false
-	}
-	if capabilities.ComposerCount != 1 || capabilities.ModelControlCount > 1 || capabilities.ThinkControlCount > 1 || capabilities.SliderCount > 1 || capabilities.ModelMenuCount > 1 {
-		driver.recordOptionalControlDiagnostic("skipped", "ambiguous_controls")
-		return controlCapabilities{}, false
-	}
-	if capabilities.ModelControlCount == 0 && capabilities.ThinkControlCount == 0 {
-		driver.recordOptionalControlDiagnostic("skipped", "controls_unavailable")
-		return controlCapabilities{}, false
-	}
-	driver.recordOptionalControlDiagnostic("available", "capabilities_detected")
-	return capabilities, true
 }
 
 func optionalAdjustmentTimeout(controlTimeout time.Duration) time.Duration {
 	budget := controlTimeout / 2
-	if budget > 2500*time.Millisecond {
-		return 2500 * time.Millisecond
+	if budget > 5*time.Second {
+		return 5 * time.Second
 	}
 	return budget
 }

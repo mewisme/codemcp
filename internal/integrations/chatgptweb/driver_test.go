@@ -43,6 +43,7 @@ type driverFakeTab struct {
 	probeErr                         error
 	probeUntilTimeout                bool
 	probeCalls                       int
+	probeControlAppearsAfter         int
 	thinkCalls                       int
 	thinkErr                         error
 	thinkUntilTimeout                bool
@@ -269,6 +270,10 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 			return errors.New("control probe result type mismatch")
 		}
 		*value = tab.probe
+		if tab.probeCalls <= tab.probeControlAppearsAfter {
+			value.ModelControlCount = 0
+			value.ThinkControlCount = 0
+		}
 		return nil
 	case strings.Contains(expression, "/*codemcp:auto-model*/"):
 		tab.autoModelCalls++

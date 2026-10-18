@@ -24,10 +24,14 @@ const openPicker=async()=>{
   if(location.origin!=='https://chatgpt.com')throw new Error('model picker origin changed');
   if([...document.querySelectorAll(%s)].filter(visible).length!==1)throw new Error('composer count changed');
   const button=modelControl();
-  if(!expanded(button)&&knownPopovers().length===0){button.click();await sleep(75);}
-  const menus=knownPopovers();
-  if(menus.length!==1)throw new Error('model picker unavailable or ambiguous');
-  return menus[0].closest('[role="menu"]')||menus[0];
+  if(!expanded(button)&&knownPopovers().length===0)button.click();
+  const until=Date.now()+1000;
+  while(true){
+    const menus=knownPopovers();
+    if(menus.length===1)return menus[0].closest('[role="menu"]')||menus[0];
+    if(menus.length>1||Date.now()>=until)throw new Error('model picker unavailable or ambiguous');
+    await sleep(70);
+  }
 };
 const openModelView=async()=>{
   let menu=await openPicker();
@@ -139,14 +143,24 @@ type paidSliderSnapshot struct {
 
 func inspectPaidSliderExpression() string {
 	return fmt.Sprintf(`/*codemcp:paid-slider-inspect*/(async()=>{%s
-const menu=await openPicker();
-const sliders=[...menu.querySelectorAll('[role="slider"][aria-valuenow]')].filter(visible);
-if(sliders.length!==1)return {available:false};
-const slider=sliders[0];
-if(disabled(slider))return {available:false};
-return {available:true,minimum:slider.getAttribute('aria-valuemin')||'',maximum:slider.getAttribute('aria-valuemax')||'',
- step:slider.getAttribute('aria-valuestep')||slider.getAttribute('step')||slider.getAttribute('data-step')||'',
- current:slider.getAttribute('aria-valuenow')||'',description:(slider.getAttribute('aria-valuetext')||'').slice(0,80)};
+await openPicker();
+const until=Date.now()+700;
+while(true){
+  const menus=knownPopovers();
+  if(menus.length!==1)throw new Error('model picker changed during slider inspection');
+  const menu=menus[0].closest('[role="menu"]')||menus[0];
+  const sliders=[...menu.querySelectorAll('[role="slider"][aria-valuenow]')].filter(visible);
+  if(sliders.length>1)return {available:false};
+  if(sliders.length===1){
+    const slider=sliders[0];
+    if(disabled(slider))return {available:false};
+    return {available:true,minimum:slider.getAttribute('aria-valuemin')||'',maximum:slider.getAttribute('aria-valuemax')||'',
+      step:slider.getAttribute('aria-valuestep')||slider.getAttribute('step')||slider.getAttribute('data-step')||'',
+      current:slider.getAttribute('aria-valuenow')||'',description:(slider.getAttribute('aria-valuetext')||'').slice(0,80)};
+  }
+  if(Date.now()>=until)return {available:false};
+  await sleep(70);
+}
 })()`, paidPickerPrelude())
 }
 

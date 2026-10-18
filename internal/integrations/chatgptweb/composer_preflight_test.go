@@ -110,6 +110,66 @@ func TestOptionalControlProbeSoftSkipsWhileSafePromptStillSends(t *testing.T) {
 	}
 }
 
+func TestInitialPreflightWaitsForLateModelAndThinkControls(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		prepare  func(*driverFakeTab)
+		adjusted func(*driverFakeTab) bool
+	}{
+		{
+			name: "paid model picker hydrates after composer",
+			prepare: func(tab *driverFakeTab) {
+				tab.probe.ModelControlCount = 1
+				tab.paidSlider = paidSliderSnapshot{Available: true, Minimum: "0", Maximum: "2", Current: "0"}
+			},
+			adjusted: func(tab *driverFakeTab) bool { return tab.sliderAdjustmentCalls == 1 },
+		},
+		{
+			name: "standalone Think hydrates after composer",
+			prepare: func(tab *driverFakeTab) {
+				tab.probe.ThinkControlCount = 1
+			},
+			adjusted: func(tab *driverFakeTab) bool { return tab.thinkCalls == 1 },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tab := readyComposerTurnTab()
+			tab.probe = controlCapabilities{Origin: "https://chatgpt.com", ComposerCount: 1}
+			tab.probeControlAppearsAfter = 3
+			tc.prepare(tab)
+			driver := testDriver(t, tab)
+			driver.controlTimeout = time.Second
+			driver.turnTimeout = 2 * time.Second
+			result, err := driver.Start(t.Context(), TurnRequest{Prompt: "task"})
+			if err != nil || result.State != TurnFinal || tab.probeCalls != 4 || !tc.adjusted(tab) || tab.sendCalls != 1 {
+				t.Fatalf("late control was skipped: result=%+v err=%v probes=%d paid=%d think=%d sent=%d",
+					result, err, tab.probeCalls, tab.sliderAdjustmentCalls, tab.thinkCalls, tab.sendCalls)
+			}
+		})
+	}
+}
+
+func TestMissingControlsWaitIsBoundedAndPromptRemainsSafe(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.probe = controlCapabilities{Origin: "https://chatgpt.com", ComposerCount: 1}
+	driver := testDriver(t, tab)
+	driver.controlTimeout = 400 * time.Millisecond
+	driver.turnTimeout = 2 * time.Second
+	started := time.Now()
+	result, err := driver.Start(t.Context(), TurnRequest{Prompt: "task"})
+	if err != nil || result.State != TurnFinal || tab.probeCalls < 1 || tab.sendCalls != 1 {
+		t.Fatalf("missing controls interrupted safe turn: result=%+v err=%v probes=%d sent=%d", result, err, tab.probeCalls, tab.sendCalls)
+	}
+	if elapsed := time.Since(started); elapsed > 800*time.Millisecond {
+		t.Fatalf("optional controls exceeded bounded wait: %s", elapsed)
+	}
+	driver.mu.Lock()
+	defer driver.mu.Unlock()
+	if driver.optionalControls.Reason != "controls_unavailable" {
+		t.Fatalf("missing controls diagnostic=%+v", driver.optionalControls)
+	}
+}
+
 func TestExplicitModelFailureRemainsStrictAndRecoversPopover(t *testing.T) {
 	cases := []struct {
 		name      string
