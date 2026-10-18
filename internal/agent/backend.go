@@ -112,7 +112,6 @@ type BackendSpawnRequest struct {
 	// The original delegated Prompt stays unchanged across attempts.
 	Continuation string
 	Model        string
-	EffortLevel  int
 	ParentID     ID
 	Depth        int
 }
@@ -126,8 +125,7 @@ func ValidateBackendSpawnRequest(request BackendSpawnRequest) error {
 	}
 	if _, err := NormalizeSpawnInput(SpawnInput{
 		WorkspaceID: request.WorkspaceID, Prompt: request.Prompt,
-		Model:       request.Model,
-		EffortLevel: request.EffortLevel,
+		Model: request.Model,
 	}); err != nil {
 		return err
 	}

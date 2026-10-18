@@ -36,21 +36,17 @@ type AgentTurnDriver interface {
 }
 
 type AgentBackendOptions struct {
-	Manager     *managedagent.Manager
-	Settings    func(context.Context) (AgentBackendSettings, error)
-	Runtime     func(context.Context, int) (AgentBackendRuntime, error)
-	Driver      func(browser.BrowserTab) (AgentTurnDriver, error)
-	EffortStore *EffortInventoryStore
-	EffortKey   func(context.Context) (string, error)
+	Manager  *managedagent.Manager
+	Settings func(context.Context) (AgentBackendSettings, error)
+	Runtime  func(context.Context, int) (AgentBackendRuntime, error)
+	Driver   func(browser.BrowserTab) (AgentTurnDriver, error)
 }
 
 type AgentBackend struct {
-	manager     *managedagent.Manager
-	settings    func(context.Context) (AgentBackendSettings, error)
-	runtime     func(context.Context, int) (AgentBackendRuntime, error)
-	driver      func(browser.BrowserTab) (AgentTurnDriver, error)
-	effortStore *EffortInventoryStore
-	effortKey   func(context.Context) (string, error)
+	manager  *managedagent.Manager
+	settings func(context.Context) (AgentBackendSettings, error)
+	runtime  func(context.Context, int) (AgentBackendRuntime, error)
+	driver   func(browser.BrowserTab) (AgentTurnDriver, error)
 }
 
 type agentBackendHandle struct {
@@ -94,7 +90,6 @@ func NewAgentBackend(options AgentBackendOptions) (*AgentBackend, error) {
 	return &AgentBackend{
 		manager: options.Manager, settings: options.Settings,
 		runtime: options.Runtime, driver: options.Driver,
-		effortStore: options.EffortStore, effortKey: options.EffortKey,
 	}, nil
 }
 
@@ -317,111 +312,68 @@ func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request mana
 	if closed {
 		return
 	}
-	key := ""
-	if backend.effortKey != nil {
-		key, _ = backend.effortKey(context.Background())
-	}
-	for attempt := 0; attempt < 2; attempt++ {
-		handle.mu.Lock()
-		closed = handle.closed
-		handle.mu.Unlock()
-		if closed {
-			return
-		}
-		_, err := handle.runtime.Acquire(context.Background(), handle.resourceKey)
-		if err != nil {
-			backend.finishFailure(handle, fmt.Errorf("acquire ChatGPT Web tab: %w", err))
-			return
-		}
-		handle.mu.Lock()
-		handle.acquired = true
-		closed = handle.closed
-		released := handle.released
-		handle.mu.Unlock()
-		if closed {
-			if released {
-				_ = handle.runtime.Release(context.Background(), handle.resourceKey)
-			} else {
-				_ = backend.release(context.Background(), handle, handle.runtime, handle.resourceKey)
-			}
-			return
-		}
-		tab, ok := handle.runtime.Tab(handle.resourceKey)
-		if !ok || tab == nil {
-			backend.finishFailure(handle, errors.New("ChatGPT Web leased tab is unavailable"))
-			return
-		}
-		driver, err := backend.driver(tab)
-		if err != nil {
-			backend.finishFailure(handle, err)
-			return
-		}
-		if observable, ok := driver.(interface{ SetLivenessObserver(func(TurnLiveness)) }); ok {
-			observable.SetLivenessObserver(func(observation TurnLiveness) {
-				backend.manager.ObserveBackendLiveness(request.AgentID, request.AttemptGeneration, observation.Busy, observation.Progressed)
-			})
-		}
-		if observable, ok := driver.(interface{ SetTitleObserver(func(string)) }); ok {
-			observable.SetTitleObserver(func(title string) {
-				backend.manager.ObserveBackendTitle(request.AgentID, request.AttemptGeneration, title)
-			})
-		}
-		handle.mu.Lock()
-		if handle.closed {
-			handle.mu.Unlock()
-			_ = backend.release(context.Background(), handle, handle.runtime, handle.resourceKey)
-			return
-		}
-		handle.driver = driver
-		handle.mu.Unlock()
-		handle.acquisitionOnce.Do(func() { close(handle.acquisitionDone) })
-		turnRequest := TurnRequest{Bootstrap: bootstrap, Prompt: request.Prompt, WorkspaceID: request.WorkspaceID,
-			Model: request.Model, EffortLevel: request.EffortLevel, ConnectorName: connectorName,
-			RequireConnector: true, RequireNonInstant: true}
-		if backend.effortStore != nil && key != "" {
-			if cached, present := backend.effortStore.Load(key); present {
-				turnRequest.ExpectedEffort = cached
-				if attempt > 0 && cached.Mode == "slider" && turnRequest.EffortLevel > len(cached.Levels)+1 {
-					turnRequest.EffortLevel = len(cached.Levels) + 1
-				}
-			}
-			turnRequest.ObserveEffort = func(observed EffortInventory) error {
-				return backend.effortStore.Save(key, observed)
-			}
-		}
-		result, err := driver.Start(context.Background(), turnRequest)
-		if IsDriverErrorCode(err, ErrorEffortMismatch) && attempt == 0 {
-			handle.mu.Lock()
-			closed = handle.closed
-			handle.driver = nil
-			handle.mu.Unlock()
-			if closed {
-				return
-			}
-			if releaseErr := handle.runtime.Release(context.Background(), handle.resourceKey); releaseErr != nil {
-				backend.finishFailure(handle, fmt.Errorf("release stale ChatGPT Web effort tab: %w", releaseErr))
-				return
-			}
-			handle.mu.Lock()
-			handle.acquired = false
-			handle.mu.Unlock()
-			continue
-		}
-		if err != nil {
-			backend.finishFailure(handle, err)
-			return
-		}
-		if result.State != TurnFinal {
-			backend.finishFailure(handle, errors.New("ChatGPT Web initial turn returned without final completion proof"))
-			return
-		}
-		if err := handle.runtime.Touch(handle.resourceKey); err != nil {
-			backend.finishFailure(handle, fmt.Errorf("touch ChatGPT Web tab lease: %w", err))
-			return
-		}
-		backend.finishIdle(handle, result)
+	_, err := handle.runtime.Acquire(context.Background(), handle.resourceKey)
+	if err != nil {
+		backend.finishFailure(handle, fmt.Errorf("acquire ChatGPT Web tab: %w", err))
 		return
 	}
+	handle.mu.Lock()
+	handle.acquired = true
+	closed = handle.closed
+	handle.mu.Unlock()
+	if closed {
+		_ = backend.release(context.Background(), handle, handle.runtime, handle.resourceKey)
+		return
+	}
+	tab, ok := handle.runtime.Tab(handle.resourceKey)
+	if !ok || tab == nil {
+		backend.finishFailure(handle, errors.New("ChatGPT Web leased tab is unavailable"))
+		return
+	}
+	driver, err := backend.driver(tab)
+	if err != nil {
+		backend.finishFailure(handle, err)
+		return
+	}
+	if observable, ok := driver.(interface{ SetLivenessObserver(func(TurnLiveness)) }); ok {
+		observable.SetLivenessObserver(func(observation TurnLiveness) {
+			backend.manager.ObserveBackendLiveness(request.AgentID, request.AttemptGeneration,
+				observation.Busy, observation.Progressed)
+		})
+	}
+	if observable, ok := driver.(interface{ SetTitleObserver(func(string)) }); ok {
+		observable.SetTitleObserver(func(title string) {
+			backend.manager.ObserveBackendTitle(request.AgentID, request.AttemptGeneration, title)
+		})
+	}
+	handle.mu.Lock()
+	if handle.closed {
+		handle.mu.Unlock()
+		_ = backend.release(context.Background(), handle, handle.runtime, handle.resourceKey)
+		return
+	}
+	handle.driver = driver
+	handle.mu.Unlock()
+	handle.acquisitionOnce.Do(func() { close(handle.acquisitionDone) })
+
+	result, err := driver.Start(context.Background(), TurnRequest{
+		Bootstrap: bootstrap, Prompt: request.Prompt, WorkspaceID: request.WorkspaceID,
+		Model:         request.Model,
+		ConnectorName: connectorName, RequireConnector: true,
+	})
+	if err != nil {
+		backend.finishFailure(handle, err)
+		return
+	}
+	if result.State != TurnFinal {
+		backend.finishFailure(handle, errors.New("ChatGPT Web initial turn returned without final completion proof"))
+		return
+	}
+	if err := handle.runtime.Touch(handle.resourceKey); err != nil {
+		backend.finishFailure(handle, fmt.Errorf("touch ChatGPT Web tab lease: %w", err))
+		return
+	}
+	backend.finishIdle(handle, result)
 }
 
 func (backend *AgentBackend) runFollowUp(handle *agentBackendHandle, driver AgentTurnDriver, message string) {

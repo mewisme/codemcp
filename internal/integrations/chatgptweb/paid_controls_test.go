@@ -99,44 +99,10 @@ func TestPaidControlSoftFailureDoesNotBypassComposerSafety(t *testing.T) {
 	}
 }
 
-func TestManagedPaidEffortRequiresVerifiedNonInstantSelection(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		setup   func(*driverFakeTab)
-		level   int
-		wantErr bool
-	}{
-		{"auto low selects second of six levels", func(*driverFakeTab) {}, 0, false},
-		{"agent selects fifth of six levels", func(*driverFakeTab) {}, 5, false},
-		{"requested seventh level unavailable", func(*driverFakeTab) {}, 7, true},
-		{"requested fourth level unavailable on three-tier account", func(tab *driverFakeTab) { tab.paidSlider.Maximum = "2" }, 4, true},
-		{"missing slider", func(tab *driverFakeTab) { tab.paidSlider.Available = false }, 0, true},
-		{"invalid scale", func(tab *driverFakeTab) { tab.paidSlider.Maximum = "0" }, 0, true},
-		{"no model selection", func(tab *driverFakeTab) { tab.autoModel.Selected = false }, 0, true},
-		{"slider failed to verify", func(tab *driverFakeTab) { tab.sliderAdjustment.Verified = false }, 0, true},
-		{"probe unavailable", func(tab *driverFakeTab) { tab.probe.ModelControlCount = 0 }, 0, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tab := paidReadyTab()
-			tab.attachText = "What is Go?"
-			tc.setup(tab)
-			driver := testDriver(t, tab)
-			_, err := driver.Start(context.Background(), TurnRequest{Prompt: tab.attachText, RequireNonInstant: true, EffortLevel: tc.level})
-			if tc.wantErr {
-				if !IsDriverErrorCode(err, ErrorUIContract) || tab.attachCalls != 0 || tab.sendCalls != 0 || tab.recoveryCalls == 0 {
-					t.Fatalf("managed subagent was allowed to submit without non-Instant proof: %v attach=%d send=%d recover=%d", err, tab.attachCalls, tab.sendCalls, tab.recoveryCalls)
-				}
-			} else if err != nil || tab.attachCalls != 1 || tab.sendCalls != 1 {
-				t.Fatalf("verified effort was blocked: %v attach=%d send=%d", err, tab.attachCalls, tab.sendCalls)
-			}
-		})
-	}
-}
-
 func TestPaidControlFollowupsDoNotChangeModelOrEffort(t *testing.T) {
 	tab := paidReadyTab()
 	driver := testDriver(t, tab)
-	if _, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", RequireNonInstant: true}); err != nil {
+	if _, err := driver.Start(context.Background(), TurnRequest{Prompt: "task"}); err != nil {
 		t.Fatal(err)
 	}
 	firstAuto, firstInspect, firstAdjust := tab.autoModelCalls, tab.paidSliderCalls, tab.sliderAdjustmentCalls

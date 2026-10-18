@@ -65,12 +65,11 @@ func TestNormalizeSpawnInputBoundsAndCanonicalizesOnlyMetadata(t *testing.T) {
 		Prompt:      "  preserve task whitespace  ",
 		Backend:     " ChatGPT-Web ",
 		Model:       " model-x ",
-		EffortLevel: 4,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if input.WorkspaceID != "ws_test" || input.Backend != "chatgpt-web" || input.Model != "model-x" || input.EffortLevel != 4 {
+	if input.WorkspaceID != "ws_test" || input.Backend != "chatgpt-web" || input.Model != "model-x" {
 		t.Fatalf("normalized input=%#v", input)
 	}
 	if input.Prompt != "  preserve task whitespace  " {
@@ -82,9 +81,6 @@ func TestNormalizeSpawnInputBoundsAndCanonicalizesOnlyMetadata(t *testing.T) {
 		{WorkspaceID: "ws_test", Prompt: "   "},
 		{WorkspaceID: "ws_test", Prompt: strings.Repeat("x", MaxPromptBytes+1)},
 		{WorkspaceID: "ws_test", Prompt: "task", Model: strings.Repeat("m", MaxModelBytes+1)},
-		{WorkspaceID: "ws_test", Prompt: "task", EffortLevel: 1},
-		{WorkspaceID: "ws_test", Prompt: "task", EffortLevel: -1},
-		{WorkspaceID: "ws_test", Prompt: "task", EffortLevel: 65},
 	} {
 		if _, err := NormalizeSpawnInput(value); err == nil {
 			t.Fatalf("invalid spawn input accepted: %#v", value)

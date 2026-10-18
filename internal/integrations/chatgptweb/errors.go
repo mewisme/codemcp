@@ -11,7 +11,6 @@ const (
 	ErrorUIContract          ErrorCode = "ui_contract"
 	ErrorAuthentication      ErrorCode = "authentication"
 	ErrorModelMismatch       ErrorCode = "model_mismatch"
-	ErrorEffortMismatch      ErrorCode = "effort_mismatch"
 	ErrorConnectorMismatch   ErrorCode = "connector_mismatch"
 	ErrorRateLimited         ErrorCode = "rate_limited"
 	ErrorUpstream            ErrorCode = "upstream"

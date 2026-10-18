@@ -186,15 +186,10 @@ const matchingIndex=value=>ticks.findIndex(tick=>Math.abs(tick-value)<0.000001);
 let slider=locate();
 const min=Number(slider.getAttribute('aria-valuemin')),max=Number(slider.getAttribute('aria-valuemax'));
 if(Math.abs(min-ticks[0])>0.000001||Math.abs(max-ticks[ticks.length-1])>0.000001)throw new Error('slider bounds changed');
-const expectedStep=ticks[1]-ticks[0];
-const liveStep=slider.getAttribute('aria-valuestep')||slider.getAttribute('step')||slider.getAttribute('data-step')||'1';
-if(!Number.isFinite(Number(liveStep))||Math.abs(Number(liveStep)-expectedStep)>0.000001)throw new Error('slider step changed');
 let currentIndex=matchingIndex(Number(slider.getAttribute('aria-valuenow')));
 const targetIndex=matchingIndex(target);
-if(currentIndex<0||targetIndex<1)throw new Error('slider ticks ambiguous or first tier selected');
-if(currentIndex===targetIndex){
-  return {verified:true,changed:false};
-}
+if(currentIndex<0||targetIndex<0)throw new Error('slider ticks ambiguous');
+if(currentIndex===targetIndex)return {verified:true,changed:false};
 const beforeLabel=slider.getAttribute('aria-valuetext')||'';
 const key=targetIndex>currentIndex?'ArrowRight':'ArrowLeft';
 const steps=Math.abs(targetIndex-currentIndex);

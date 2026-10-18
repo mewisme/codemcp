@@ -33,8 +33,7 @@ const modelRows=opts.allLocked
 const nested=opts.nested!==false;
 const toggle=nested?'<button data-model-picker-view-toggle="true" aria-expanded="false">Select model</button>':'';
 const modelView='<div data-model-picker-view="advanced" data-advanced'+(nested?' hidden':'')+'>'+modelRows+'</div>';
-const sliderLabel=value=>value===(opts.instantAt??0)?'Instant':value===max?'High':'Medium';
-const slider=opts.noSlider?'':'<div data-model-picker-power-slider><div role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="'+max+'" aria-valuenow="'+initial+'" aria-valuetext="'+sliderLabel(initial)+'" data-step="1"></div></div>';
+const slider=opts.noSlider?'':'<div data-model-picker-power-slider><div role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="'+max+'" aria-valuenow="'+initial+'" aria-valuetext="'+(initial===0?'Instant':initial===max?'High':'Medium')+'" data-step="1"></div></div>';
 const mode=opts.mode?'<div role="tablist" data-testid="composer-mode-switcher"><button role="tab" data-mode="Chat" aria-selected="false">Chat</button><button role="tab" data-mode="Work" aria-selected="true">Work</button></div>':'';
 const trigger='<button aria-label="Select ChatGPT model" aria-expanded="false">Instant</button>';
 const html=trigger+(opts.duplicateTrigger?trigger:'')+'<form><div data-testid="prompt-textarea" contenteditable="true"></div></form>'+
@@ -77,7 +76,7 @@ function installSliderHandlers(){
      const current=Number(node.getAttribute('aria-valuenow'));
      const next=Math.max(0,Math.min(max,current+(event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0)));
      node.setAttribute('aria-valuenow',String(next));
-     node.setAttribute('aria-valuetext',sliderLabel(next));
+     node.setAttribute('aria-valuetext',next===0?'Instant':next===max?'High':'Medium');
      if(opts.rerenderSlider){
        const replacement=node.cloneNode(true);node.replaceWith(replacement);installSliderHandlers();
      }
@@ -92,7 +91,6 @@ async function evaluate(expression){return await w.eval(expression);}
  catch(e){result.auto={error:e.message};}
  try {result.inspect=await evaluate(process.argv[4]);}
  catch(e){result.inspect={error:e.message};}
- if(opts.stepDrift)d.querySelector('[role="slider"]')?.setAttribute('data-step','2');
  if(result.inspect?.available){
    try{result.adjust=await evaluate(process.argv[5]);}
    catch(e){result.adjust={error:e.message};}
@@ -110,7 +108,6 @@ async function evaluate(expression){return await w.eval(expression);}
 		name             string
 		options          map[string]any
 		effort           EffortIntent
-		effortLevel      int
 		wantModel        string
 		wantValue        string
 		wantMode         bool
@@ -119,15 +116,6 @@ async function evaluate(expression){return await w.eval(expression);}
 		wantNoModelClick bool
 	}{
 		{name: "nested first unlocked skips header", options: map[string]any{}, effort: EffortMedium, wantModel: "GPT-6", wantValue: "1"},
-		{name: "simple task always skips Instant", options: map[string]any{}, effort: EffortLow, wantModel: "GPT-6", wantValue: "1"},
-		{name: "six levels low never selects Instant", options: map[string]any{"max": 5}, effort: EffortLow, wantModel: "GPT-6", wantValue: "1"},
-		{name: "translated non-first level label is immaterial", options: map[string]any{"instantAt": 1}, effort: EffortLow, wantModel: "GPT-6", wantValue: "1"},
-		{name: "already selected tier accepted independently of language", options: map[string]any{"current": 1, "instantAt": 1}, effort: EffortLow, wantModel: "GPT-6", wantValue: "1"},
-		{name: "agent selects third of six", options: map[string]any{"max": 5}, effort: EffortLow, effortLevel: 3, wantModel: "GPT-6", wantValue: "2"},
-		{name: "agent selects fourth of six", options: map[string]any{"max": 5}, effort: EffortLow, effortLevel: 4, wantModel: "GPT-6", wantValue: "3"},
-		{name: "agent selects fifth of six", options: map[string]any{"max": 5}, effort: EffortLow, effortLevel: 5, wantModel: "GPT-6", wantValue: "4"},
-		{name: "agent selects highest sixth level", options: map[string]any{"max": 5}, effort: EffortLow, effortLevel: 6, wantModel: "GPT-6", wantValue: "5"},
-		{name: "slider step drift is rejected", options: map[string]any{"stepDrift": true}, effort: EffortMedium, wantModel: "GPT-6", wantError: true},
 		{name: "six levels high with mode switch", options: map[string]any{"max": 5, "mode": true}, effort: EffortHigh, wantModel: "GPT-6", wantValue: "5", wantMode: true},
 		{name: "explicit model only changes Chat mode and slider", options: map[string]any{"mode": true, "explicit": true}, effort: EffortMedium, wantValue: "1", wantMode: true, wantNoModelClick: true},
 		{name: "six levels medium", options: map[string]any{"max": 5}, effort: EffortMedium, wantModel: "GPT-6", wantValue: "3"},
@@ -151,7 +139,7 @@ async function evaluate(expression){return await w.eval(expression);}
 			if !ok {
 				t.Fatal("slider tick fixture is invalid")
 			}
-			target, ok := effortSliderTargetAtLevel(tc.effort, tc.effortLevel, ticks)
+			target, ok := effortSliderTarget(tc.effort, ticks)
 			if !ok {
 				t.Fatal("slider target invalid")
 			}
@@ -220,8 +208,8 @@ async function evaluate(expression){return await w.eval(expression);}
 			if !got.Inspect.Available || !got.Adjust.Verified || got.Adjust.Error != "" || got.Value != tc.wantValue {
 				t.Fatalf("slider was not verified: %+v", got)
 			}
-			if got.Value == "0" {
-				t.Fatalf("first slider position was unexpectedly selected: %+v", got)
+			if got.Value != "0" && got.Label == "Instant" {
+				t.Fatalf("ARIA description did not update: %+v", got)
 			}
 		})
 	}

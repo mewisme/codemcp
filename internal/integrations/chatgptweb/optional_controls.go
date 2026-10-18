@@ -67,11 +67,12 @@ func optionalAdjustmentTimeout(controlTimeout time.Duration) time.Duration {
 	return budget
 }
 
-// configurePaidControls returns false unless a non-Instant slider target was
-// verified. The caller decides whether an unavailable control is a hard gate.
-func (driver *Driver) configurePaidControls(ctx context.Context, request TurnRequest, capabilities controlCapabilities) bool {
+// configurePaidControls uses a single bounded budget for all optional
+// interactions. A missing or drifting model/slider is a soft skip. Strict model
+// verification happens separately and always takes precedence.
+func (driver *Driver) configurePaidControls(ctx context.Context, request TurnRequest, capabilities controlCapabilities) {
 	if capabilities.ModelControlCount != 1 {
-		return false
+		return
 	}
 	controlCtx, cancel := context.WithTimeout(ctx, optionalAdjustmentTimeout(driver.controlTimeout))
 	defer cancel()
@@ -79,59 +80,48 @@ func (driver *Driver) configurePaidControls(ctx context.Context, request TurnReq
 		result, err := selectAutomaticModel(controlCtx, driver.tab)
 		if err != nil {
 			driver.recordOptionalControlDiagnostic("skipped", "auto_model_unavailable")
-			return false
+			return
 		}
 		if !result.Selected {
 			driver.recordOptionalControlDiagnostic("skipped", "no_selectable_model")
-			return false
+			return
 		}
 	}
 	inspected, err := inspectPaidSlider(controlCtx, driver.tab)
 	if err != nil {
 		driver.recordOptionalControlDiagnostic("skipped", "slider_inspection_unavailable")
-		return false
+		return
 	}
 	if !inspected.Available {
 		driver.recordOptionalControlDiagnostic("skipped", "slider_unavailable")
-		return false
+		return
 	}
 	ticks, ok := sliderTicks(inspected.Minimum, inspected.Maximum, inspected.Step)
 	if !ok {
 		driver.recordOptionalControlDiagnostic("skipped", "slider_bounds_unsupported")
-		return false
-	}
-	actual := EffortInventory{Mode: "slider", CheckedAt: time.Now().UTC()}
-	for level := 2; level <= len(ticks); level++ {
-		actual.Levels = append(actual.Levels, level)
-	}
-	if !driver.observeEffort(request, actual) {
-		return false
+		return
 	}
 	driver.mu.Lock()
 	effort := driver.effortIntent
 	driver.mu.Unlock()
-	target, ok := effortSliderTargetAtLevel(effort, request.EffortLevel, ticks)
+	target, ok := effortSliderTarget(effort, ticks)
 	if !ok {
 		driver.recordOptionalControlDiagnostic("skipped", "slider_effort_unavailable")
-		return false
+		return
 	}
 	if _, err := adjustPaidSlider(controlCtx, driver.tab, target, ticks); err != nil {
 		driver.recordOptionalControlDiagnostic("skipped", "slider_adjustment_unavailable")
-		return false
+		return
 	}
 	driver.recordOptionalControlDiagnostic("adjusted", "paid_controls_verified")
-	return true
 }
 
 // configureStandaloneThink only applies when the DOM exposes a single Think
 // control without a visible paid effort slider. It never derives behavior
 // from account labels and never alters retained follow-up turns.
-func (driver *Driver) configureStandaloneThink(ctx context.Context, request TurnRequest, capabilities controlCapabilities) bool {
+func (driver *Driver) configureStandaloneThink(ctx context.Context, capabilities controlCapabilities) {
 	if capabilities.ThinkControlCount != 1 || capabilities.SliderCount != 0 {
-		return false
-	}
-	if !driver.observeEffort(request, EffortInventory{Mode: "think", CheckedAt: time.Now().UTC()}) {
-		return false
+		return
 	}
 	driver.mu.Lock()
 	effort := driver.effortIntent
@@ -139,14 +129,14 @@ func (driver *Driver) configureStandaloneThink(ctx context.Context, request Turn
 	enabled, ok := effortThinkState(effort)
 	if !ok {
 		driver.recordOptionalControlDiagnostic("skipped", "think_effort_unavailable")
-		return false
+		return
 	}
 	controlCtx, cancel := context.WithTimeout(ctx, optionalAdjustmentTimeout(driver.controlTimeout))
 	defer cancel()
 	result, err := configureFreeThink(controlCtx, driver.tab, enabled)
 	if err != nil {
 		driver.recordOptionalControlDiagnostic("skipped", "think_adjustment_unavailable")
-		return false
+		return
 	}
 	if !result.Verified {
 		switch result.Reason {
@@ -157,34 +147,17 @@ func (driver *Driver) configureStandaloneThink(ctx context.Context, request Turn
 		default:
 			driver.recordOptionalControlDiagnostic("skipped", "think_unavailable")
 		}
-		return false
+		return
 	}
 	driver.recordOptionalControlDiagnostic("adjusted", "free_think_verified")
-	return enabled
 }
 
-func (driver *Driver) observeEffort(request TurnRequest, actual EffortInventory) bool {
-	if request.ObserveEffort != nil {
-		if err := request.ObserveEffort(actual); err != nil {
-			driver.recordOptionalControlDiagnostic("skipped", "effort_cache_unavailable")
-			return false
-		}
-	}
-	if request.ExpectedEffort.Valid() && !request.ExpectedEffort.SameLevels(actual) {
-		driver.mu.Lock()
-		driver.effortMismatch = true
-		driver.mu.Unlock()
-		return false
-	}
-	return true
-}
-
-// prepareControlsAndComposer strictly verifies non-Instant effort for managed
-// subagents while preserving optional behavior for other callers.
+// prepareControlsAndComposer never treats optional capability discovery as a
+// reason to fail a turn. Explicit model selection is a separate strict gate.
+// All paths attempt bounded popover recovery, including a cancelled selection.
 func (driver *Driver) prepareControlsAndComposer(ctx context.Context, request TurnRequest, initial bool) error {
 	var capabilities controlCapabilities
 	capabilityAvailable := false
-	nonInstantVerified := !initial || !request.RequireNonInstant
 	if initial {
 		capabilities, capabilityAvailable = driver.discoverOptionalControls(ctx)
 	}
@@ -215,9 +188,9 @@ func (driver *Driver) prepareControlsAndComposer(ctx context.Context, request Tu
 	// first turn, never on retained follow-up conversations.
 	if initial && selectionErr == nil && capabilityAvailable && ctx.Err() == nil {
 		if capabilities.ThinkControlCount == 1 && capabilities.SliderCount == 0 {
-			nonInstantVerified = driver.configureStandaloneThink(ctx, request, capabilities)
+			driver.configureStandaloneThink(ctx, capabilities)
 		} else {
-			nonInstantVerified = driver.configurePaidControls(ctx, request, capabilities)
+			driver.configurePaidControls(ctx, request, capabilities)
 		}
 	}
 
@@ -234,15 +207,6 @@ func (driver *Driver) prepareControlsAndComposer(ctx context.Context, request Tu
 	}
 	if selectionErr != nil {
 		return selectionErr
-	}
-	driver.mu.Lock()
-	mismatch := driver.effortMismatch
-	driver.mu.Unlock()
-	if mismatch {
-		return driverError(ErrorEffortMismatch, "effort", "cached effort options changed; retry with refreshed options", nil)
-	}
-	if request.RequireNonInstant && !nonInstantVerified {
-		return driverError(ErrorUIContract, "effort", "non-Instant effort could not be verified", nil)
 	}
 	if recoveryErr != nil {
 		return driverError(ErrorUIContract, "composer", "model popover could not be closed or composer focus could not be verified", recoveryErr)
