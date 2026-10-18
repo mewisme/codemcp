@@ -46,16 +46,39 @@ import {
   verifiedReadyCount,
 } from "./runtime-components-model"
 import { useRuntimeComponentObservation } from "./runtime-components-presentation"
+import { inspectRuntimeConfiguration, type RuntimeConfigSource } from "./runtime-config-safe-read"
 import { RuntimeDiagnosticsPanel } from "./runtime-diagnostics"
 import { RuntimeObservabilityPanel } from "./runtime-observability"
 import { RuntimeReadiness } from "./runtime-readiness"
 import { RuntimeSecurityPanel } from "./runtime-security"
+import { RuntimeUpdateInspector } from "./runtime-update-inspection"
 
 const DesktopSetupDashboard = lazy(() =>
   import("../setup/dashboard").then((module) => ({
     default: module.DesktopSetupDashboard,
   }))
 )
+
+function RuntimeConfigInspector({ session }: { session: DesktopRuntimeBinding }) {
+  const [source, setSource] = useState<RuntimeConfigSource | null>(null)
+  const [count, setCount] = useState<number | null>(null)
+  const [error, setError] = useState("")
+  useEffect(() => {
+    let active = true
+    void inspectRuntimeConfiguration({ connected: true, targetId: session.targetId, generation: session.generation, runId: session.runId })
+      .then((result) => {
+        if (!active) return
+        setSource(result.source)
+        setCount(result.settings.length)
+      })
+      .catch(() => { if (active) setError("Safe configuration inspection is unavailable") })
+    return () => { active = false }
+  }, [session.targetId, session.generation, session.runId])
+  return <div className="mb-3 rounded-md border p-3 text-xs" aria-label="Runtime configuration inspector">
+    <p className="font-medium">Go configuration source</p>
+    {error ? <p role="status">{error}</p> : source ? <p>{source.file} · {source.format} · {source.exists ? "Present" : "Missing"} · {count} safely projected settings</p> : <p role="status">Inspecting safe configuration metadata…</p>}
+  </div>
+}
 
 export function DesktopRuntimeOperatorPage({
   setupClient,
@@ -319,11 +342,10 @@ export function DesktopRuntimeOperatorPage({
                     </Button>
                   </div>
                 </div>
-                {update !== null && (
-                  <div className="mt-3">
-                    <JsonViewer value={update} />
-                  </div>
-                )}
+                <div className="mt-3">
+                  <RuntimeUpdateInspector update={update} />
+                  {update && <JsonViewer value={update} />}
+                </div>
               </CardContent>
             </Card>
           </ScrollArea>
@@ -402,6 +424,7 @@ export function DesktopRuntimeOperatorPage({
       <TabsContent value="configuration" className="m-0 min-h-0 flex-1">
         <ScrollArea className="h-full">
           <div className="p-3">
+            {session && <RuntimeConfigInspector key={`${session.targetId}:${session.generation}:${session.runId}`} session={session} />}
             {session && setupClient && onSelectRuntimeTarget ? (
               <Suspense
                 fallback={<p role="status">Loading runtime configuration…</p>}

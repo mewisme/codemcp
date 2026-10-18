@@ -147,6 +147,19 @@ func (s *Stream) FindCallDetail(callID string) (ToolCallDetail, bool) {
 	return detail, ok
 }
 
+func (s *Stream) FindWorkspaceCallDetail(callID, workspaceID string) (ToolCallDetail, bool) {
+	if s == nil || strings.TrimSpace(workspaceID) == "" {
+		return ToolCallDetail{}, false
+	}
+	s.mu.Lock()
+	detail, ok := s.toolCallDetails[callID]
+	s.mu.Unlock()
+	if !ok || detail.WorkspaceID != workspaceID {
+		return ToolCallDetail{}, false
+	}
+	return detail, true
+}
+
 func (s *Stream) RecentToolCalls(limit int) []ToolCallRecord {
 	if s == nil {
 		return nil

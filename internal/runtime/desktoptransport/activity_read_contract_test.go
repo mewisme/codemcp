@@ -81,7 +81,7 @@ func TestDesktopActivityAuthenticatedReadRejectsForeignAndInvalidInputs(t *testi
 		}
 		return reply.Envelope
 	}
-	ownedReply := call(string(capability.ActivityView), InvokePayload{Input: mustJSON(t, map[string]string{"call_id": "call_owned"})})
+	ownedReply := call(string(capability.ActivityView), InvokePayload{Input: mustJSON(t, map[string]string{"call_id": "call_owned", "workspace_id": owned.ID})})
 	if ownedReply.Error != nil {
 		t.Fatalf("owned activity read: %+v", ownedReply.Error)
 	}
@@ -95,7 +95,8 @@ func TestDesktopActivityAuthenticatedReadRejectsForeignAndInvalidInputs(t *testi
 		code  desktopprotocol.ErrorCode
 	}{
 		{"missing call", `{"call_id":""}`, desktopprotocol.ErrorInvalidArgument},
-		{"unknown call", `{"call_id":"call_not_found"}`, desktopprotocol.ErrorNotFound},
+		{"unknown call", `{"call_id":"call_not_found","workspace_id":"` + owned.ID + `"}`, desktopprotocol.ErrorNotFound},
+		{"foreign workspace", `{"call_id":"call_owned","workspace_id":"` + foreign.ID + `"}`, desktopprotocol.ErrorNotFound},
 		{"unknown field", `{"call_id":"call_owned","extraneous":true}`, desktopprotocol.ErrorInvalidArgument},
 		{"wrong shape", `{"call_id":12}`, desktopprotocol.ErrorInvalidArgument},
 	} {

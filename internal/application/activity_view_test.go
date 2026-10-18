@@ -14,12 +14,12 @@ func TestActivityViewReturnsCanonicalRequestArgumentsAndResponse(t *testing.T) {
 	stream := activity.NewStream()
 	stream.Publish(activity.Event{
 		Kind: string(activity.EventToolCall), Phase: "start", CallID: "call_17",
-		Tool: "project_context", Status: "running",
+		Tool: "project_context", Status: "running", WorkspaceID: "ws_a",
 		Raw: map[string]any{"arguments": map[string]any{"workspace_id": "ws_a", "token": "SECRET_REQUEST"}},
 	})
 	stream.Publish(activity.Event{
 		Kind: string(activity.EventToolCall), Phase: "finish", CallID: "call_17",
-		Tool: "project_context", Status: "ok",
+		Tool: "project_context", Status: "ok", WorkspaceID: "ws_a",
 		Raw: map[string]any{"result": map[string]any{"content": map[string]any{"output": "canonical response"}, "api_key": "SECRET_RESPONSE"}},
 	})
 
@@ -29,7 +29,7 @@ func TestActivityViewReturnsCanonicalRequestArgumentsAndResponse(t *testing.T) {
 	}
 	result, err := dispatcher.Dispatch(t.Context(), DispatchRequest{
 		Operation: capability.ActivityView,
-		Input:     json.RawMessage(`{"call_id":"call_17"}`),
+		Input:     json.RawMessage(`{"call_id":"call_17","workspace_id":"ws_a"}`),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -59,10 +59,22 @@ func TestActivityViewReturnsCanonicalRequestArgumentsAndResponse(t *testing.T) {
 		t.Fatalf("private diagnostic information leaked: %s", encoded)
 	}
 	_, err = dispatcher.Dispatch(context.Background(), DispatchRequest{
-		Operation: capability.ActivityView, Input: json.RawMessage(`{"call_id":"unknown"}`),
+		Operation: capability.ActivityView, Input: json.RawMessage(`{"call_id":"unknown","workspace_id":"ws_a"}`),
 	})
 	if ErrorCodeOf(err) != ErrorNotFound {
 		t.Fatalf("missing call code = %s, err = %v", ErrorCodeOf(err), err)
+	}
+	_, err = dispatcher.Dispatch(context.Background(), DispatchRequest{
+		Operation: capability.ActivityView, Input: json.RawMessage(`{"call_id":"call_17","workspace_id":"ws_foreign"}`),
+	})
+	if ErrorCodeOf(err) != ErrorNotFound {
+		t.Fatalf("foreign workspace disclosed call: code=%s err=%v", ErrorCodeOf(err), err)
+	}
+	_, err = dispatcher.Dispatch(context.Background(), DispatchRequest{
+		Operation: capability.ActivityView, Input: json.RawMessage(`{"call_id":"call_17"}`),
+	})
+	if ErrorCodeOf(err) != ErrorInvalidArgument {
+		t.Fatalf("missing workspace accepted: code=%s err=%v", ErrorCodeOf(err), err)
 	}
 	_, err = dispatcher.Dispatch(context.Background(), DispatchRequest{
 		Operation: capability.ActivityView, Input: json.RawMessage(`{"call_id":""}`),

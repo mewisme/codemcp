@@ -104,18 +104,27 @@ func TestDesktopConfigurationPathAndSnapshotAuthenticatedOwner(t *testing.T) {
 		}
 		switch operation {
 		case capability.ConfigPath:
-			var source configformat.Source
+			var source struct {
+				Exists bool   `json:"exists"`
+				Format string `json:"format"`
+				File   string `json:"file"`
+			}
 			if err := json.Unmarshal(reply.Payload, &source); err != nil {
 				t.Fatal(err)
 			}
-			if !source.Exists || source.Path != initialized.ConfigPath || filepath.Dir(source.Path) != root || source.Format != configformat.JSON {
-				t.Fatalf("path source did not belong to isolated root: %+v", source)
+			if !source.Exists || source.File != filepath.Base(initialized.ConfigPath) || source.Format != string(configformat.JSON) {
+				t.Fatalf("safe config source projection absent: %+v", source)
 			}
-			if strings.HasPrefix(source.Path, "/home/") || strings.HasPrefix(source.Path, "/Users/") {
-				t.Fatal("config.path revealed a private host home location; Live parity must not be certified")
+			if bytes.Contains(reply.Payload, []byte(root)) || strings.Contains(source.File, "/") || strings.Contains(source.File, "\\") {
+				t.Fatal("config.path revealed a private host source path")
 			}
 		case capability.ConfigSnapshotRead:
-			var rows []application.SettingResult
+			var rows []struct {
+				Key        string `json:"key"`
+				Value      string `json:"value"`
+				Secret     bool   `json:"secret"`
+				Configured bool   `json:"configured"`
+			}
 			if err := json.Unmarshal(reply.Payload, &rows); err != nil {
 				t.Fatal(err)
 			}
@@ -127,15 +136,15 @@ func TestDesktopConfigurationPathAndSnapshotAuthenticatedOwner(t *testing.T) {
 				if strings.Contains(row.Value, initialized.MCPToken) && initialized.MCPToken != "" {
 					t.Fatal("snapshot returned raw credential")
 				}
-				if row.Spec.Key == "http.mcp.auth.token" {
+				if row.Key == "http.mcp.auth.token" {
 					foundSecret = true
-					if !row.Spec.Secret || row.Configured == nil || !*row.Configured || row.Value == initialized.MCPToken {
+					if !row.Secret || !row.Configured || row.Value == initialized.MCPToken {
 						t.Fatalf("unsafe credential presentation: %+v", row)
 					}
 				}
-				if row.Spec.Key == "integrations.codegraph.enabled" {
+				if row.Key == "integrations.codegraph.enabled" {
 					foundCodeGraph = true
-					if row.Spec.Secret || row.Value != "true" {
+					if row.Secret || row.Value != "true" {
 						t.Fatalf("invalid non-sensitive owner projection: %+v", row)
 					}
 				}

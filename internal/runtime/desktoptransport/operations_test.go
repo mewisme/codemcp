@@ -273,18 +273,18 @@ func TestDesktopSkillOperatorInventoryAndMutationConfirmation(t *testing.T) {
 func TestDesktopActivityViewReturnsCanonicalRequestAndResponse(t *testing.T) {
 	stream := activity.NewStream()
 	stream.Publish(activity.Event{
-		CallID: "call_desktop", Kind: string(activity.EventToolCall), Phase: "start", Tool: "project_context", Status: "running",
+		CallID: "call_desktop", Kind: string(activity.EventToolCall), Phase: "start", Tool: "project_context", Status: "running", WorkspaceID: "ws_desktop",
 		Raw: map[string]any{"arguments": map[string]any{"workspace_id": "ws_desktop", "token": "SECRET_REQUEST"}},
 	})
 	stream.Publish(activity.Event{
-		CallID: "call_desktop", Kind: string(activity.EventToolCall), Phase: "finish", Tool: "project_context", Status: "ok",
+		CallID: "call_desktop", Kind: string(activity.EventToolCall), Phase: "finish", Tool: "project_context", Status: "ok", WorkspaceID: "ws_desktop",
 		Raw: map[string]any{"result": map[string]any{"output": "canonical response", "api_key": "SECRET_RESPONSE"}},
 	})
 	dispatcher := application.NewDispatcher()
 	if err := application.BindRemoteOperatorOperations(dispatcher, application.RemoteOperatorServices{Activity: stream}); err != nil {
 		t.Fatal(err)
 	}
-	input := json.RawMessage(`{"call_id":"call_desktop"}`)
+	input := json.RawMessage(`{"call_id":"call_desktop","workspace_id":"ws_desktop"}`)
 	payload, err := json.Marshal(InvokePayload{Input: input})
 	if err != nil {
 		t.Fatal(err)

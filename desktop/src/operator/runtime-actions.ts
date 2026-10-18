@@ -18,6 +18,10 @@ import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
 import { useDesktopDeveloperMode } from "../lifecycle/developer-mode"
 import { useStatusToast } from "../shell/use-status-toast"
+import {
+  projectRuntimeUpdate,
+  type RuntimeUpdateInspection,
+} from "./runtime-update-model"
 import { useDesktopDevRestartStatus } from "./use-dev-restart-status"
 
 export type RuntimeAction = "restart" | "dev-restart" | "down" | "update"
@@ -37,7 +41,7 @@ export function useRuntimeActions({
 }) {
   const [actionBusy, setBusy] = useState(false)
   const [action, setAction] = useState<RuntimeAction | null>(null)
-  const [update, setUpdate] = useState<unknown>(null)
+  const [update, setUpdate] = useState<RuntimeUpdateInspection | null>(null)
   const [availableDevTargetId, setAvailableDevTargetId] = useState<
     string | null
   >(null)
@@ -193,7 +197,7 @@ export function useRuntimeActions({
         generation,
         runId
       )
-      setUpdate(response)
+      setUpdate(projectRuntimeUpdate(response))
     } catch (value) {
       toast.error("Update check failed", { description: errorText(value) })
     } finally {
@@ -241,7 +245,9 @@ export function useRuntimeActions({
           inspected.state !== target.state ||
           !inspected.binary_installed
         ) {
-          throw new Error("Runtime target changed or has no verified executable.")
+          throw new Error(
+            "Runtime target changed or has no verified executable."
+          )
         }
         await manageRuntimeTarget(target.target_id, selected, {
           generation: snapshot.switch_generation,

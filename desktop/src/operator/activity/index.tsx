@@ -98,15 +98,17 @@ export function DesktopActivityPage({
     (callId: string) =>
       injectedReadDetail
         ? injectedReadDetail(callId)
+        : !workspaceId
+          ? Promise.reject(new Error("Activity workspace is not selected"))
         : invokeDesktopRuntimeOperation<unknown>(
             "activity.view",
-            { call_id: callId },
+            { call_id: callId, workspace_id: workspaceId },
             false,
             targetId,
             switchGeneration,
             connection.run_id ?? undefined,
           ),
-    [injectedReadDetail, targetId, switchGeneration, connection.run_id],
+    [injectedReadDetail, targetId, switchGeneration, connection.run_id, workspaceId],
   )
   function changeTab(next: ActivityTab) {
     setLocalSelected(null)

@@ -201,6 +201,60 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 			Reason:         reason,
 		}
 		switch spec.ID {
+		case ActivityView:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go Desktop target/run/session, explicit workspace_id and matching canonical tool call_id"
+				row.Availability = "Go activity Stream owns recorded tool call details; missing or foreign workspace records return not_found without leaking record presence"
+				row.TypedInput = "activity.view {call_id:string,workspace_id:string} from selected Activity workspace"
+				row.TypedOutput = "Go PublicToolCallDetail sanitized request, response and diagnostic or coded denial"
+				row.Preconditions = "Bound Desktop Activity inspector with selected workspace and current target/generation/run; Go authorizes workspace under detail lock"
+				row.Progress = "Go-owned public call detail or invalid_argument/not_found, stale UI result discarded after workspace/run change"
+				row.SourceEvidence = "internal/application/remote_operator.go; internal/runtime/activity/stream.go; desktop/src/operator/activity/index.tsx; desktop/src/operator/activity/event-detail.tsx"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/activity_read_contract_test.go#TestDesktopActivityAuthenticatedReadRejectsForeignAndInvalidInputs",
+					"internal/application/activity_view_test.go#TestActivityViewReturnsCanonicalRequestArgumentsAndResponse",
+					"desktop/src/operator/activity/activity-read-contract.test.tsx#filters foreign workspace events and reads selected canonical call detail with runtime binding",
+					"desktop/src/operator/activity/activity-read-contract.test.tsx#discards a late detail from a replaced run instead of displaying its payload",
+				}
+				row.Reason = "Canonical Go Activity view now requires workspace_id and authorizes exact record ownership before public projection; real Desktop socket and typed Activity pane regressions prove denial and stale-run fencing."
+			}
+		case TelemetryEnable, TelemetryDisable:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated current Go Desktop runtime target/run/session and persisted telemetry preference only"
+				row.Availability = "Go TelemetryService SettingService local state; effective environment override and endpoint availability stay explicit"
+				row.TypedInput = string(spec.ID) + " {} from first-class Runtime Observability toggle"
+				row.TypedOutput = "Go TelemetryStatus with persisted_enabled, effective_enabled, source and override evidence"
+				row.Preconditions = "Bound operator runtime and explicit setting action; typed local setting persistence with status readback, no exporter bootstrapping"
+				row.Progress = "Persisted Go setting and observed readback, not a speculative native confirmation or telemetry network success"
+				row.SourceEvidence = "internal/application/telemetry.go; internal/application/settings_operations.go; desktop/src/operator/runtime-observability-model.ts; desktop/src/operator/runtime-observability.tsx"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/telemetry_persisted_mutation_contract_test.go#TestDesktopTelemetryMutationAuthenticatedPersistedOwner",
+					"internal/application/telemetry_confirmation_contract_test.go#TestTelemetryMutationsConfirmPersistedPreferenceThroughGoReadback",
+					"desktop/src/operator/runtime-observability-model.test.ts#requires persisted Go readback and respects an effective environment override",
+					"desktop/src/operator/runtime-observability-model.test.ts#rejects unverified telemetry acknowledgements and readbacks",
+				}
+				row.Reason = "Go Desktop authenticated Unix socket proves persisted telemetry setting transitions, structured owner readback and override distinction; first-class Observability UI rechecks persisted state."
+			}
+		case LogsRead:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go Desktop target/run/session; exact current-run journal events only, no foreign-run or all-session scope"
+				row.Availability = "Canonical Go runtime event journal, with explicit unavailable/error for missing owner; bounded cursor pagination without a synthetic connected state"
+				row.TypedInput = "logs.read {limit?:bounded,cursor?:string}; all and foreign-session requests rejected by authenticated Go transport"
+				row.TypedOutput = "Go public Event[] with capped payload, has_more and owner-authored next_cursor, no private fields or raw secret messages"
+				row.Preconditions = "First-class Activity log inspector requires current authenticated target/generation/run; Go validates cursor, selected run and public visibility before dispatch"
+				row.Progress = "Go journal read-only page or coded error; late results from previous runtime are discarded, never promoted to stream/follow"
+				row.SourceEvidence = "desktop/src/operator/activity/logs-inspector.tsx; desktop/src/operator/activity/logs-read-client.ts; internal/runtime/desktoptransport/logs.go; internal/runtime/desktoptransport/server.go"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/logs_read_safety_test.go#TestDesktopLogsReadAuthenticatedCurrentRunAndBoundedProjection",
+					"desktop/src/operator/activity/logs-read-safety.test.tsx#dispatches only authenticated current-target/run reads and shows bounded path metadata",
+					"desktop/src/operator/activity/logs-read-safety.test.tsx#fails closed on foreign runs and malformed Go projections",
+					"desktop/src/operator/activity/logs-read-safety.test.tsx#paginates older records and never retains a stale runtime response",
+				}
+				row.Reason = "Verified authenticated Go Desktop socket journal read and first-class run-bound Activity inspector prove current-run bounded redacted pages; logs.path, logs.follow and logs.clear require separate proof."
+			}
 		case ProcessList, ProcessView:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
 				row.State = DesktopCoverageLive

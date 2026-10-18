@@ -93,7 +93,7 @@ func TestAuthenticatedDesktopActivityProcessAndLogsOwners(t *testing.T) {
 		}
 	}
 	var detail activity.ToolCallDetail
-	success(capability.ActivityView, map[string]any{"call_id": "call_activity_fixture"}, false, &detail)
+	success(capability.ActivityView, map[string]any{"call_id": "call_activity_fixture", "workspace_id": first.ID}, false, &detail)
 	if detail.Event.CallID != "call_activity_fixture" {
 		t.Fatalf("activity detail: %+v", detail)
 	}

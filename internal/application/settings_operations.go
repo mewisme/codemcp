@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.mewis.me/codemcp/internal/capability"
+	"go.mewis.me/codemcp/internal/config"
 )
 
 type ConfigListInput struct {
@@ -37,6 +38,59 @@ type ConfigSetInput struct {
 type ConfigExportDocument struct {
 	FileName string
 	Data     []byte
+}
+
+type desktopConfigSourceView struct {
+	Exists bool   `json:"exists"`
+	Format string `json:"format"`
+	File   string `json:"file"`
+}
+
+type desktopConfigSettingView struct {
+	Key        string `json:"key"`
+	Label      string `json:"label"`
+	Kind       string `json:"kind"`
+	Value      string `json:"value"`
+	Secret     bool   `json:"secret"`
+	Configured bool   `json:"configured"`
+}
+
+const desktopConfigSnapshotLimit = 48 * 1024
+
+func desktopConfigSnapshot(ctx context.Context, settings *SettingService) ([]desktopConfigSettingView, error) {
+	items, err := settings.List(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]desktopConfigSettingView, 0, len(items))
+	budget := 0
+	for _, item := range items {
+		spec := item.Spec
+		if spec.InternalOnly || !spec.Readable && !spec.Secret {
+			continue
+		}
+		value := item.Value
+		if spec.Secret || spec.Sensitive {
+			value = config.RedactedValue
+		} else if strings.ContainsAny(value, "/\\") || len(value) > 512 {
+			value = "<withheld>"
+		}
+		row := desktopConfigSettingView{Key: spec.Key, Label: spec.Label, Kind: string(spec.Kind), Value: value, Secret: spec.Secret || spec.Sensitive, Configured: item.Configured != nil && *item.Configured}
+		budget += len(row.Key) + len(row.Label) + len(row.Kind) + len(row.Value) + 112
+		if budget > desktopConfigSnapshotLimit {
+			return nil, operationError(capability.ConfigSnapshotRead, ErrorUnsupported, errors.New("safe configuration projection exceeds desktop size limit"))
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+func desktopConfigSource(ctx context.Context) (desktopConfigSourceView, error) {
+	source, err := ConfigSource(ctx)
+	if err != nil {
+		return desktopConfigSourceView{}, err
+	}
+	return desktopConfigSourceView{Exists: source.Exists, Format: string(source.Format), File: filepath.Base(source.Path)}, nil
 }
 
 func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) error {

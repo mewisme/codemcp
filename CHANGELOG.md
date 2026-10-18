@@ -71,6 +71,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop Activity tool-call inspection now requires an explicit matching Go workspace ID rather than authorizing a detail by call ID alone; authenticated Go transport and UI regressions prove cross-workspace denial and stale-run isolation. Telemetry enable/disable now has authenticated Desktop socket tests for persisted preference and effective override readback. The Desktop configuration read path now returns bounded, redacted, filename-only metadata instead of leaking absolute source paths; a read-only Runtime inspector renders only the safe projection.
+
+- Go update checks now enforce bounded HTTP/check timeouts and project validated current/latest/status data to the Desktop Runtime view, while retaining the shared JSON viewer. Offline browser doctor, integration probes and runtime service terminal-receipt regressions keep unavailable, unverified and initiation ACK distinct from canonical terminal success.
+
 - ChatGPT Web managed subagents now adjust the paid effort slider with trusted browser keyboard Arrow keys and verify each DOM-reported step instead of relying on ignored synthetic key events. When a detected paid slider or standalone Think control cannot be verified, the managed turn stops before prompt submission rather than silently falling back to the default effort.
 
 - Desktop Activity now offers a bounded, authenticated Go runtime journal inspector with cursor-safe log reads and explicit stale-session refusal; approval stream projections suppress expired pending decisions. Deep-linked workspace and approval routes require the selected runtime target, run and generation before exposing resource context, and System Center regressions cover unknown/disabled/foreign component states.

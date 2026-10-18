@@ -116,7 +116,8 @@ type RemoteOperatorServices struct {
 }
 
 type ActivityViewInput struct {
-	CallID string `json:"call_id"`
+	CallID      string `json:"call_id"`
+	WorkspaceID string `json:"workspace_id"`
 }
 
 func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperatorServices) error {
@@ -215,13 +216,14 @@ func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperato
 		})},
 		{capability.ActivityView, typedOperation[ActivityViewInput](capability.ActivityView, func(_ context.Context, input ActivityViewInput) (any, error) {
 			id := strings.TrimSpace(input.CallID)
-			if id == "" {
-				return nil, operationError(capability.ActivityView, ErrorInvalidArgument, errors.New("call_id is required"))
+			workspaceID := strings.TrimSpace(input.WorkspaceID)
+			if id == "" || workspaceID == "" {
+				return nil, operationError(capability.ActivityView, ErrorInvalidArgument, errors.New("call_id and workspace_id are required"))
 			}
 			if services.Activity == nil {
 				return nil, operationError(capability.ActivityView, ErrorUnavailable, errors.New("activity stream unavailable"))
 			}
-			detail, ok := services.Activity.FindCallDetail(id)
+			detail, ok := services.Activity.FindWorkspaceCallDetail(id, workspaceID)
 			if !ok {
 				return nil, operationError(capability.ActivityView, ErrorNotFound, errors.New("tool call not found"))
 			}
@@ -283,6 +285,9 @@ func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperato
 			return snapshot, err
 		})},
 		{capability.ConfigSnapshotRead, func(ctx context.Context, _ any) (any, error) {
+			if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop {
+				return desktopConfigSnapshot(ctx, settings)
+			}
 			return settings.List(ctx, "")
 		}},
 		{capability.ConfigPatch, typedOperation[ConfigPatchInput](capability.ConfigPatch, func(ctx context.Context, input ConfigPatchInput) (any, error) {
@@ -291,7 +296,12 @@ func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperato
 			}
 			return settings.Apply(ctx, input.Changes)
 		})},
-		{capability.ConfigPath, func(ctx context.Context, _ any) (any, error) { return ConfigSource(ctx) }},
+		{capability.ConfigPath, func(ctx context.Context, _ any) (any, error) {
+			if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop {
+				return desktopConfigSource(ctx)
+			}
+			return ConfigSource(ctx)
+		}},
 		{capability.ConfigVerify, func(ctx context.Context, _ any) (any, error) { return VerifyConfigContext(ctx) }},
 		{capability.HealthRead, func(ctx context.Context, _ any) (any, error) {
 			if _, err := config.Load(); err != nil {

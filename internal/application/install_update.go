@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
@@ -84,13 +85,21 @@ func LoadInstallationOverview() (InstallationOverview, error) {
 }
 
 func CheckForUpdate(ctx context.Context) (updatepkg.CheckResult, error) {
-	checker := updatepkg.Checker{Source: updatepkg.Client{UserAgent: version.ClientName + "/" + version.Version}}
-	result, err := checker.Check(ctx, version.Version)
+	checker := updatepkg.Checker{Source: updatepkg.Client{HTTPClient: &http.Client{Timeout: 8 * time.Second}, UserAgent: version.ClientName + "/" + version.Version}}
+	return checkForUpdateWithChecker(ctx, checker, version.Version, true)
+}
+
+func checkForUpdateWithChecker(ctx context.Context, checker updatepkg.Checker, current string, cache bool) (updatepkg.CheckResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	result, err := checker.Check(ctx, current)
 	if err != nil {
 		return updatepkg.CheckResult{}, err
 	}
-	if overview, overviewErr := LoadInstallationOverview(); overviewErr == nil && overview.Managed {
-		_ = updatepkg.WriteCache(overview.Layout.UpdateCache, result.Latest, time.Now())
+	if cache {
+		if overview, overviewErr := LoadInstallationOverview(); overviewErr == nil && overview.Managed {
+			_ = updatepkg.WriteCache(overview.Layout.UpdateCache, result.Latest, time.Now())
+		}
 	}
 	return result, nil
 }

@@ -105,7 +105,7 @@ describe("Desktop Activity authenticated typed reads", () => {
     await waitFor(() =>
       expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
         "activity.view",
-        { call_id: "call_owned" },
+        { call_id: "call_owned", workspace_id: "ws_owned" },
         false,
         "target_a",
         2,
@@ -114,7 +114,7 @@ describe("Desktop Activity authenticated typed reads", () => {
     )
     expect(invokeDesktopRuntimeOperation).not.toHaveBeenCalledWith(
       "activity.view",
-      { call_id: "call_foreign" },
+      { call_id: "call_foreign", workspace_id: "ws_owned" },
       expect.anything(),
       expect.anything(),
       expect.anything(),
@@ -134,7 +134,7 @@ describe("Desktop Activity authenticated typed reads", () => {
     await waitFor(() =>
       expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
         "activity.view",
-        { call_id: "call_old" },
+        { call_id: "call_old", workspace_id: "ws_owned" },
         false,
         "target_a",
         2,

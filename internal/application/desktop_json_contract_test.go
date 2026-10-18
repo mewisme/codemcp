@@ -57,7 +57,7 @@ func TestDesktopCanonicalInputJSONContracts(t *testing.T) {
 		{capability.RequestDeny, `{"ID":"req_one","Reason":"no","AllowSimilar":false}`, RequestResolutionInput{ID: "req_one", Reason: "no"}},
 		{capability.RequestGrantList, `{"workspace_id":"ws_one"}`, RuntimeGrantInput{WorkspaceID: "ws_one"}},
 		{capability.RequestGrantRevoke, `{"id":"req_one","workspace_id":"ws_one"}`, RuntimeGrantInput{ID: "req_one", WorkspaceID: "ws_one"}},
-		{capability.ActivityView, `{"call_id":"call_one"}`, ActivityViewInput{CallID: "call_one"}},
+		{capability.ActivityView, `{"call_id":"call_one","workspace_id":"ws_one"}`, ActivityViewInput{CallID: "call_one", WorkspaceID: "ws_one"}},
 		{capability.ConfigList, `{"Prefix":"notifications.","IncludeCatalog":true}`, ConfigListInput{Prefix: "notifications.", IncludeCatalog: true}},
 		{capability.ConfigGet, `{"Key":"notifications.enabled","Why":true}`, ConfigGetInput{Key: "notifications.enabled", Why: true}},
 		{capability.ConfigSet, `{"Action":"set","Key":"notifications.enabled","Value":"false"}`, ConfigSetInput{Action: "set", Key: "notifications.enabled", Value: "false"}},
