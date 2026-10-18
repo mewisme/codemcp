@@ -36,10 +36,11 @@ type V2Progress struct {
 }
 
 type V2PlanData struct {
-	Tree     PlanTree
-	Details  string
-	Status   Status
-	Progress V2Progress
+	Tree           PlanTree
+	Details        string
+	DetailSections []V2DetailSection
+	Status         Status
+	Progress       V2Progress
 }
 
 type v2PhaseHeader struct {
@@ -161,7 +162,11 @@ func ParseV2Frontmatter(data []byte, expectedName, expectedWorktree string) (V2P
 			return V2PlanData{}, validationError(ErrorInvalidFormat, fmt.Sprintf("phases[%d].status", index), 0, "authored phase status differs from server-derived state")
 		}
 	}
-	return V2PlanData{Tree: tree, Details: details, Status: status, Progress: progress}, nil
+	sections, err := ParseV2MarkdownDetails(tree, details)
+	if err != nil {
+		return V2PlanData{}, err
+	}
+	return V2PlanData{Tree: tree, Details: details, DetailSections: sections, Status: status, Progress: progress}, nil
 }
 
 func DetectPlanSchemaVersion(data []byte) (int, error) {

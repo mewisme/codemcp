@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The plan engine now has a typed ordered task/acceptance model with stable phase and task identifiers, validated task states, immutable completed-work checks, semantic details references and an explicit execution policy: one phase per session by default, with an opt-in continuous mode reserved for a future trusted phase-rebinding runtime. Legacy plan parsing and execution remain unchanged.
+- The plan engine now has a typed ordered task/acceptance model with stable phase and task identifiers, validated task states, immutable completed-work checks and semantic Markdown detail references. V2 detail sections resolve stable headings, reject ambiguous or missing references and disallow duplicated phase/task progress markup outside code examples; technical Markdown does not control execution order. The execution policy remains one phase per session by default, with an opt-in continuous mode reserved for a future trusted phase-rebinding runtime. Legacy plan parsing and execution remain unchanged.
 
 - CI now validates newly added and renamed implementation artifacts for leaked local planning identifiers, including numeric execution-step names and plan slugs, while preserving historical files and allowing genuine product lifecycle/progress concepts. The check also reviews newly introduced test identifiers and source comments rather than rewriting existing code.
 
