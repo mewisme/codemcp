@@ -203,6 +203,30 @@ func (m *ExecutionManager) CommitUpdate(sessionKey string, transition ExecutionT
 	return nil
 }
 
+func (m *ExecutionManager) CommitTaskCheckpointWorktree(sessionKey, workspaceID, worktreeID, planName, expectedContentID, nextContentID string, completedPhases int) error {
+	if m == nil || strings.TrimSpace(sessionKey) == "" || strings.TrimSpace(workspaceID) == "" {
+		return errors.New("trusted plan execution binding is required")
+	}
+	key := executionBindingKey(strings.TrimSpace(sessionKey), strings.TrimSpace(workspaceID), strings.TrimSpace(worktreeID))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	binding, ok := m.bindings[key]
+	if !ok || binding.Closed || binding.PlanName != planName || binding.BaselineContentID != expectedContentID {
+		return fmt.Errorf("%w: task checkpoint does not match active phase binding or current revision", ErrExecutionBindingConflict)
+	}
+	if completedPhases < binding.CompletedPhases || completedPhases > binding.CompletedPhases+1 {
+		return fmt.Errorf("%w: checkpoint may advance only its bound phase", ErrExecutionBindingConflict)
+	}
+	if nextContentID == "" {
+		return errors.New("canonical checkpoint revision is required")
+	}
+	binding.BaselineContentID = nextContentID
+	binding.Closed = completedPhases == binding.CompletedPhases+1
+	binding.CompletedPhases = completedPhases
+	m.bindings[key] = binding
+	return nil
+}
+
 func normalizeExecutionBinding(binding ExecutionBinding) ExecutionBinding {
 	binding.WorkspaceID = strings.TrimSpace(binding.WorkspaceID)
 	binding.WorktreeID = strings.TrimSpace(binding.WorktreeID)

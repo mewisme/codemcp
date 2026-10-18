@@ -86,7 +86,7 @@ func v2List(required bool, item v2FieldSpec) v2FieldSpec {
 func v2Schema() v2FieldSpec {
 	task := v2Object(true, map[string]v2FieldSpec{
 		"id": v2Scalar(true), "title": v2Scalar(true), "status": v2Scalar(true),
-		"blocked_reason": v2Scalar(false), "details_ref": v2Scalar(false),
+		"blocked_reason": v2Scalar(false), "details_ref": v2Scalar(false), "evidence": v2Scalar(false),
 	})
 	phase := v2Object(true, map[string]v2FieldSpec{
 		"id": v2Scalar(true), "title": v2Scalar(true), "overview": v2Scalar(false),

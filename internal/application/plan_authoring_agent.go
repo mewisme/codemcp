@@ -98,6 +98,25 @@ func (p *AgentPlanAuthoringProvider) AuthorPlan(ctx context.Context, args map[st
 	return result, classifyAgentPlanAuthoringError(operation, err)
 }
 
+func (p *AgentPlanAuthoringProvider) CheckpointPlanTasks(ctx context.Context, args map[string]any) (any, error) {
+	const operation = capability.PlanCreate
+	if p == nil || p.service == nil {
+		return nil, retryableOperationError(operation, ErrorUnavailable, errors.New("plan authoring is unavailable"))
+	}
+	encoded, err := json.Marshal(args)
+	if err != nil {
+		return nil, operationError(operation, ErrorInvalidArgument, errors.New("invalid checkpoint request"))
+	}
+	var request PlanTaskCheckpointRequest
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		return nil, operationError(operation, ErrorInvalidArgument, errors.New("invalid checkpoint request fields"))
+	}
+	result, err := p.service.CheckpointTasks(ctx, request)
+	return result, classifyAgentPlanAuthoringError(operation, err)
+}
+
 func (p *AgentPlanAuthoringProvider) ArchivePlan(ctx context.Context, args map[string]any) (any, error) {
 	const operation = capability.PlanCreate
 	if p == nil || p.service == nil {

@@ -94,6 +94,12 @@ func NewPlanAuthoringService(workspaces *workspace.Manager, streams ...*instruct
 }
 
 func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringRequest) (PlanAuthoringResult, error) {
+	planAuthoringMutationMu.Lock()
+	defer planAuthoringMutationMu.Unlock()
+	return s.writeLocked(ctx, request)
+}
+
+func (s *PlanAuthoringService) writeLocked(ctx context.Context, request PlanAuthoringRequest) (PlanAuthoringResult, error) {
 	if s == nil || s.Workspaces == nil {
 		return PlanAuthoringResult{}, ErrPlanUnavailable
 	}
@@ -123,9 +129,6 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 		return PlanAuthoringResult{}, err
 	}
 	result := planAuthoringResult(target, request.Name, document, request.DryRun)
-
-	planAuthoringMutationMu.Lock()
-	defer planAuthoringMutationMu.Unlock()
 
 	if err := s.revalidateTarget(target); err != nil {
 		return PlanAuthoringResult{}, err

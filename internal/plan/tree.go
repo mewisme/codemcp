@@ -64,6 +64,7 @@ type TreeTask struct {
 	Status        TaskState `json:"status" yaml:"status"`
 	BlockedReason string    `json:"blocked_reason,omitempty" yaml:"blocked_reason,omitempty"`
 	DetailsRef    string    `json:"details_ref,omitempty" yaml:"details_ref,omitempty"`
+	Evidence      string    `json:"evidence,omitempty" yaml:"evidence,omitempty"`
 }
 
 type TreePhase struct {
@@ -152,6 +153,11 @@ func (tree PlanTree) Validate() error {
 			}
 			if err := validateTaskState(task.Status, task.BlockedReason, taskField); err != nil {
 				return err
+			}
+			if task.Evidence != "" {
+				if err := validateTreeText(task.Evidence, 2048, taskField+".evidence"); err != nil {
+					return err
+				}
 			}
 			if task.DetailsRef != "" && (len(task.DetailsRef) > MaxTreeDetailsRef || !treeDetailsRefPattern.MatchString(task.DetailsRef)) {
 				return validationError(ErrorInvalidFormat, taskField+".details_ref", 0, "details reference must be a semantic lowercase heading identifier")
