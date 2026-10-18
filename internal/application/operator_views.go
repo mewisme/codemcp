@@ -88,7 +88,18 @@ func (s *ProjectContextService) Read(ctx context.Context, input ProjectContextIn
 		}
 		workspaceID := strings.TrimSpace(input.WorkspaceID)
 		if workspaceID == "" {
-			return projectcontext.Result{}, errors.New("workspace_id is required")
+			return projectcontext.Result{}, operationError(capability.ProjectContextRead, ErrorInvalidArgument, errors.New("workspace_id is required"))
+		}
+		if _, err := s.Workspaces.Get(workspaceID); err != nil {
+			if errors.Is(err, workspace.ErrNotFound) {
+				return projectcontext.Result{}, operationError(capability.ProjectContextRead, ErrorNotFound, err)
+			}
+			return projectcontext.Result{}, err
+		}
+		if path := strings.TrimSpace(input.Options.Path); path != "" {
+			if _, _, err := s.Workspaces.ResolveWorkspacePath(workspaceID, path, true); err != nil {
+				return projectcontext.Result{}, operationError(capability.ProjectContextRead, ErrorInvalidArgument, err)
+			}
 		}
 		service := NewProjectContextService(ctx, s.Workspaces)
 		if s.Runtime != nil {

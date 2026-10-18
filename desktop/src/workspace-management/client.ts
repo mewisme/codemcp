@@ -180,7 +180,8 @@ export function createWorkspaceManagementClient({
         {
           workspace_id: workspaceId,
           ...(path?.trim() ? { path: path.trim() } : {}),
-        }
+        },
+        true
       ),
     mutate: (operation, input, confirmed) =>
       invoke(operation, input, confirmed),

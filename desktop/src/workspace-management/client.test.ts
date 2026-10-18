@@ -98,7 +98,7 @@ describe("Workspace management canonical operation client", () => {
       [
         "integration.codegraph.workspace.init",
         { workspace_id: "ws_one", path: "src/app" },
-        false,
+        true,
         "runtime_target",
         8,
         "run_14",
@@ -106,7 +106,7 @@ describe("Workspace management canonical operation client", () => {
       [
         "integration.codegraph.workspace.sync",
         { workspace_id: "ws_one" },
-        false,
+        true,
         "runtime_target",
         8,
         "run_14",

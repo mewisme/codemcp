@@ -4228,17 +4228,25 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
-      "route": "/integrations",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "route": "/workspaces",
+      "resource_scope": "Authenticated Go runtime target/run/generation, selected registered workspace and canonical contained project subdirectory",
+      "availability": "Bound Go workspace/project context owner; missing or foreign workspaces, escaping paths and disabled/nonverified CodeGraph executables are unavailable",
+      "typed_input": "integration.codegraph.workspace.init {workspace_id:string,path?:string}, confirmed=true",
+      "typed_output": "Go CodeGraphWorkspaceActionResult with persisted initialized index and explicit skipped or terminal readiness",
+      "preconditions": "Current operator runtime session, Go workspace identity/path containment, and explicit Desktop dialog plus native confirmed=true for index mutation",
+      "progress": "Go-authored workspace-scoped context snapshot or real index status/mutation receipt, with post-action terminal read for freshness",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/workspace_context_phase21_parity_test.go#TestDesktopProjectContextAndWorkspaceCodeGraphAuthenticatedLifecycle",
+        "desktop/src/workspace-management/client.test.ts#binds workspace CodeGraph status and mutations to the exact Go project and run",
+        "desktop/src/workspace-management/client.test.ts#fails closed on CodeGraph action without a complete target/run/generation binding",
+        "desktop/src/workspace-management/context-codegraph-phase21.test.tsx#rejects a changed project before sync without dispatching the operation",
+        "internal/runtime/desktoptransport/codegraph_confirmation_phase21_test.go#TestDesktopWorkspaceCodeGraphMutationsRequireNativeConfirmation",
+        "desktop/src/workspace-management/codegraph.test.tsx#requires explicit project-impact confirmation and rechecks Go state before init"
+      ],
+      "source_evidence": "desktop/src/workspace-management/client.ts; desktop/src/workspace-management/context-controls.tsx; desktop/src/workspace-management/codegraph.tsx; internal/application/operator_views.go; internal/application/codegraph.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Explicit Desktop dialog, native confirmation and authenticated Go executable/index commit are verified; disabled/unverified owners fail closed."
     },
     {
       "operation": "integration.codegraph.workspace.status",
@@ -4267,17 +4275,24 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
-      "route": "/integrations",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "route": "/workspaces",
+      "resource_scope": "Authenticated Go runtime target/run/generation, selected registered workspace and canonical contained project subdirectory",
+      "availability": "Bound Go workspace/project context owner; missing or foreign workspaces, escaping paths and disabled/nonverified CodeGraph executables are unavailable",
+      "typed_input": "integration.codegraph.workspace.status {workspace_id:string,path?:string}",
+      "typed_output": "Go WorkspaceCodeGraphStatus with canonical workspace/project path, index state, freshness, verified executable eligibility",
+      "preconditions": "Current operator runtime session, Go workspace identity/path containment, and explicit Desktop dialog plus native confirmed=true for index mutation",
+      "progress": "Go-authored workspace-scoped context snapshot or real index status/mutation receipt, with post-action terminal read for freshness",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/workspace_context_phase21_parity_test.go#TestDesktopProjectContextAndWorkspaceCodeGraphAuthenticatedLifecycle",
+        "desktop/src/workspace-management/client.test.ts#binds workspace CodeGraph status and mutations to the exact Go project and run",
+        "desktop/src/workspace-management/client.test.ts#fails closed on CodeGraph action without a complete target/run/generation binding",
+        "desktop/src/workspace-management/context-codegraph-phase21.test.tsx#rejects a changed project before sync without dispatching the operation",
+        "desktop/src/workspace-management/context-codegraph-phase21.test.tsx#invalidates a stale status when the project subdirectory changes"
+      ],
+      "source_evidence": "desktop/src/workspace-management/client.ts; desktop/src/workspace-management/context-controls.tsx; desktop/src/workspace-management/codegraph.tsx; internal/application/operator_views.go; internal/application/codegraph.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Go-authored per-project index metadata remains separate from global CodeGraph availability and is refreshed for selected workspace."
     },
     {
       "operation": "integration.codegraph.workspace.sync",
@@ -4306,17 +4321,26 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
-      "route": "/integrations",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "route": "/workspaces",
+      "resource_scope": "Authenticated Go runtime target/run/generation, selected registered workspace and canonical contained project subdirectory",
+      "availability": "Bound Go workspace/project context owner; missing or foreign workspaces, escaping paths and disabled/nonverified CodeGraph executables are unavailable",
+      "typed_input": "integration.codegraph.workspace.sync {workspace_id:string,path?:string}, confirmed=true",
+      "typed_output": "Go CodeGraphWorkspaceActionResult with persisted index refresh and verified fresh state or explicit skipped result",
+      "preconditions": "Current operator runtime session, Go workspace identity/path containment, and explicit Desktop dialog plus native confirmed=true for index mutation",
+      "progress": "Go-authored workspace-scoped context snapshot or real index status/mutation receipt, with post-action terminal read for freshness",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/workspace_context_phase21_parity_test.go#TestDesktopProjectContextAndWorkspaceCodeGraphAuthenticatedLifecycle",
+        "desktop/src/workspace-management/client.test.ts#binds workspace CodeGraph status and mutations to the exact Go project and run",
+        "desktop/src/workspace-management/client.test.ts#fails closed on CodeGraph action without a complete target/run/generation binding",
+        "desktop/src/workspace-management/context-codegraph-phase21.test.tsx#rejects a changed project before sync without dispatching the operation",
+        "internal/runtime/desktoptransport/codegraph_confirmation_phase21_test.go#TestDesktopWorkspaceCodeGraphMutationsRequireNativeConfirmation",
+        "desktop/src/workspace-management/context-codegraph-phase21.test.tsx#requires explicit sync confirmation, rechecks Go status and preserves typed skipped outcome",
+        "desktop/src/workspace-management/context-codegraph-phase21.test.tsx#does not claim sync success on a typed result from a different workspace"
+      ],
+      "source_evidence": "desktop/src/workspace-management/client.ts; desktop/src/workspace-management/context-controls.tsx; desktop/src/workspace-management/codegraph.tsx; internal/application/operator_views.go; internal/application/codegraph.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Go index change and filesystem freshness are verified by authenticated transport plus UI preflight/re-read; acknowledgment alone never becomes terminal success."
     },
     {
       "operation": "integration.fanout.turn",
@@ -7104,17 +7128,26 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/workspaces",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Go runtime target/run/generation, selected registered workspace and canonical contained project subdirectory",
+      "availability": "Bound Go workspace/project context owner; missing or foreign workspaces, escaping paths and disabled/nonverified CodeGraph executables are unavailable",
+      "typed_input": "project.context.read {WorkspaceID:string,Options:bounded ProjectContextOptions} through checksummed Desktop read transfer",
+      "typed_output": "Go ProjectContextResult with workspace ID, summary, explicit budget/truncation and integration diagnostics",
+      "preconditions": "Current operator runtime session, Go workspace identity/path containment, and explicit Desktop dialog plus native confirmed=true for index mutation",
+      "progress": "Go-authored workspace-scoped context snapshot or real index status/mutation receipt, with post-action terminal read for freshness",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/workspace_context_phase21_parity_test.go#TestDesktopProjectContextAndWorkspaceCodeGraphAuthenticatedLifecycle",
+        "desktop/src/workspace-management/client.test.ts#binds workspace CodeGraph status and mutations to the exact Go project and run",
+        "desktop/src/workspace-management/client.test.ts#fails closed on CodeGraph action without a complete target/run/generation binding",
+        "desktop/src/workspace-management/context-codegraph-phase21.test.tsx#rejects a changed project before sync without dispatching the operation",
+        "desktop/src/workspace-management/context-codegraph-phase21.test.tsx#shows Go context truncation and diagnostics without representing the snapshot as complete",
+        "desktop/src/workspace-management/context-codegraph-phase21.test.tsx#refuses invalid context limits before dispatching a context transfer",
+        "desktop/src/workspace-management/client.test.ts#rejects a mismatched checksum and cancels the transfer"
+      ],
+      "source_evidence": "desktop/src/workspace-management/client.ts; desktop/src/workspace-management/context-controls.tsx; desktop/src/workspace-management/codegraph.tsx; internal/application/operator_views.go; internal/application/codegraph.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Canonical Go parameterized workspace-context read, authenticated transfer and explicit checksum/truncation/containment denials are proven."
     },
     {
       "operation": "prompt.create",

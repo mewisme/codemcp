@@ -294,7 +294,9 @@ func requiresDesktopConfirmation(spec capability.Spec) bool {
 	return spec.Confirmation.Mode == capability.ConfirmationRequired ||
 		spec.Effects.Destructive || spec.ID == capability.SkillInstall || spec.ID == capability.SkillUpdate ||
 		spec.ID == capability.AuthMCPEnable || spec.ID == capability.AuthMCPDisable ||
-		spec.ID == capability.ConfigSet || spec.ID == capability.ConfigExport
+		spec.ID == capability.ConfigSet || spec.ID == capability.ConfigExport ||
+		spec.ID == capability.IntegrationCodeGraphWorkspaceInit ||
+		spec.ID == capability.IntegrationCodeGraphWorkspaceSync
 }
 
 func applicationOperationError(code application.ErrorCode) error {

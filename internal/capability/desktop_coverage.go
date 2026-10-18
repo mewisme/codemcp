@@ -141,6 +141,8 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 		if strings.HasPrefix(string(spec.ID), "integration.browser.") ||
 			strings.HasPrefix(string(spec.ID), "integration.chatgpt-web.") {
 			route = "/openai-admin"
+		} else if strings.HasPrefix(string(spec.ID), "integration.codegraph.workspace.") {
+			route = "/workspaces"
 		}
 		if !known {
 			return DesktopCoverageReport{}, fmt.Errorf("unclassified Desktop resource kind for operation %s", spec.ID)
@@ -189,6 +191,53 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 			Reason:         reason,
 		}
 		switch spec.ID {
+		case ProjectContextRead, IntegrationCodeGraphWorkspaceStatus,
+			IntegrationCodeGraphWorkspaceInit, IntegrationCodeGraphWorkspaceSync:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go runtime target/run/generation, selected registered workspace and canonical contained project subdirectory"
+				row.Availability = "Bound Go workspace/project context owner; missing or foreign workspaces, escaping paths and disabled/nonverified CodeGraph executables are unavailable"
+				row.Preconditions = "Current operator runtime session, Go workspace identity/path containment, and explicit Desktop dialog plus native confirmed=true for index mutation"
+				row.Progress = "Go-authored workspace-scoped context snapshot or real index status/mutation receipt, with post-action terminal read for freshness"
+				row.SourceEvidence = "desktop/src/workspace-management/client.ts; desktop/src/workspace-management/context-controls.tsx; desktop/src/workspace-management/codegraph.tsx; internal/application/operator_views.go; internal/application/codegraph.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/workspace_context_phase21_parity_test.go#TestDesktopProjectContextAndWorkspaceCodeGraphAuthenticatedLifecycle",
+					"desktop/src/workspace-management/client.test.ts#binds workspace CodeGraph status and mutations to the exact Go project and run",
+					"desktop/src/workspace-management/client.test.ts#fails closed on CodeGraph action without a complete target/run/generation binding",
+					"desktop/src/workspace-management/context-codegraph-phase21.test.tsx#rejects a changed project before sync without dispatching the operation",
+				}
+				switch spec.ID {
+				case ProjectContextRead:
+					row.TypedInput = "project.context.read {WorkspaceID:string,Options:bounded ProjectContextOptions} through checksummed Desktop read transfer"
+					row.TypedOutput = "Go ProjectContextResult with workspace ID, summary, explicit budget/truncation and integration diagnostics"
+					row.TestEvidence = append(row.TestEvidence,
+						"desktop/src/workspace-management/context-codegraph-phase21.test.tsx#shows Go context truncation and diagnostics without representing the snapshot as complete",
+						"desktop/src/workspace-management/context-codegraph-phase21.test.tsx#refuses invalid context limits before dispatching a context transfer",
+						"desktop/src/workspace-management/client.test.ts#rejects a mismatched checksum and cancels the transfer")
+					row.Reason = "Canonical Go parameterized workspace-context read, authenticated transfer and explicit checksum/truncation/containment denials are proven."
+				case IntegrationCodeGraphWorkspaceStatus:
+					row.TypedInput = "integration.codegraph.workspace.status {workspace_id:string,path?:string}"
+					row.TypedOutput = "Go WorkspaceCodeGraphStatus with canonical workspace/project path, index state, freshness, verified executable eligibility"
+					row.TestEvidence = append(row.TestEvidence,
+						"desktop/src/workspace-management/context-codegraph-phase21.test.tsx#invalidates a stale status when the project subdirectory changes")
+					row.Reason = "Go-authored per-project index metadata remains separate from global CodeGraph availability and is refreshed for selected workspace."
+				case IntegrationCodeGraphWorkspaceInit:
+					row.TypedInput = "integration.codegraph.workspace.init {workspace_id:string,path?:string}, confirmed=true"
+					row.TypedOutput = "Go CodeGraphWorkspaceActionResult with persisted initialized index and explicit skipped or terminal readiness"
+					row.TestEvidence = append(row.TestEvidence,
+						"internal/runtime/desktoptransport/codegraph_confirmation_phase21_test.go#TestDesktopWorkspaceCodeGraphMutationsRequireNativeConfirmation",
+						"desktop/src/workspace-management/codegraph.test.tsx#requires explicit project-impact confirmation and rechecks Go state before init")
+					row.Reason = "Explicit Desktop dialog, native confirmation and authenticated Go executable/index commit are verified; disabled/unverified owners fail closed."
+				case IntegrationCodeGraphWorkspaceSync:
+					row.TypedInput = "integration.codegraph.workspace.sync {workspace_id:string,path?:string}, confirmed=true"
+					row.TypedOutput = "Go CodeGraphWorkspaceActionResult with persisted index refresh and verified fresh state or explicit skipped result"
+					row.TestEvidence = append(row.TestEvidence,
+						"internal/runtime/desktoptransport/codegraph_confirmation_phase21_test.go#TestDesktopWorkspaceCodeGraphMutationsRequireNativeConfirmation",
+						"desktop/src/workspace-management/context-codegraph-phase21.test.tsx#requires explicit sync confirmation, rechecks Go status and preserves typed skipped outcome",
+						"desktop/src/workspace-management/context-codegraph-phase21.test.tsx#does not claim sync success on a typed result from a different workspace")
+					row.Reason = "Go index change and filesystem freshness are verified by authenticated transport plus UI preflight/re-read; acknowledgment alone never becomes terminal success."
+				}
+			}
 		case PromptList:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
 				row.State = DesktopCoverageLive
