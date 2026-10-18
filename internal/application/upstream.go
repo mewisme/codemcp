@@ -2,6 +2,8 @@ package application
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +12,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 
 	"go.mewis.me/codemcp/internal/capability"
 	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
@@ -48,6 +51,69 @@ type UpstreamUpdateInput struct {
 	ExpectedFingerprint string
 }
 
+type DesktopUpstreamView struct {
+	upstream.Server
+	ExpectedFingerprint string `json:"expected_fingerprint"`
+}
+
+var desktopUpstreamProofKey struct {
+	once sync.Once
+	key  [32]byte
+	err  error
+}
+
+func desktopUpstreamFingerprint(server upstream.Server) (string, error) {
+	desktopUpstreamProofKey.once.Do(func() {
+		_, desktopUpstreamProofKey.err = rand.Read(desktopUpstreamProofKey.key[:])
+	})
+	if desktopUpstreamProofKey.err != nil {
+		return "", desktopUpstreamProofKey.err
+	}
+	data, err := json.Marshal(server)
+	if err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha256.New, desktopUpstreamProofKey.key[:])
+	_, _ = mac.Write(data)
+	return hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+func desktopUpstreamView(server upstream.Server) (DesktopUpstreamView, error) {
+	token, err := desktopUpstreamFingerprint(server)
+	if err != nil {
+		return DesktopUpstreamView{}, err
+	}
+	return DesktopUpstreamView{Server: upstream.RedactServer(server), ExpectedFingerprint: token}, nil
+}
+
+func desktopUpstreamResult(ctx context.Context, server upstream.Server) upstream.Server {
+	if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop {
+		return upstream.RedactServer(server)
+	}
+	return server
+}
+
+func restoreDesktopUpstreamSecrets(current, updated upstream.Server) upstream.Server {
+	updated.Env = restoreDesktopSecretFields(current.Env, updated.Env)
+	updated.Headers = restoreDesktopSecretFields(current.Headers, updated.Headers)
+	return updated
+}
+
+func restoreDesktopSecretFields(current, requested map[string]string) map[string]string {
+	if len(requested) == 0 {
+		return requested
+	}
+	restored := upstream.CloneStringMap(requested)
+	for name, value := range restored {
+		if upstream.SensitiveConfigKey(name) && value == "<redacted>" {
+			if original, ok := current[name]; ok {
+				restored[name] = original
+			}
+		}
+	}
+	return restored
+}
+
 func UpstreamFingerprint(server upstream.Server) string {
 	data, _ := json.Marshal(server)
 	hash := sha256.Sum256(data)
@@ -58,8 +124,11 @@ func RedactUpstreamServer(server upstream.Server) upstream.Server {
 	return upstream.RedactServer(server)
 }
 
-func (service *UpstreamService) validateExpected(operation capability.ID, id, expected string) error {
+func (service *UpstreamService) validateExpected(ctx context.Context, operation capability.ID, id, expected string) error {
 	expected = strings.TrimSpace(expected)
+	if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop && expected == "" {
+		return operationError(operation, ErrorInvalidArgument, errors.New("Desktop upstream mutation requires a fresh Go owner precondition"))
+	}
 	if expected == "" {
 		return nil
 	}
@@ -67,7 +136,14 @@ func (service *UpstreamService) validateExpected(operation capability.ID, id, ex
 	if err != nil {
 		return err
 	}
-	if UpstreamFingerprint(current) != expected {
+	actual := UpstreamFingerprint(current)
+	if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop {
+		actual, err = desktopUpstreamFingerprint(current)
+		if err != nil {
+			return operationError(operation, ErrorUnavailable, errors.New("Desktop upstream precondition unavailable"))
+		}
+	}
+	if !hmac.Equal([]byte(actual), []byte(expected)) {
 		return operationError(operation, ErrorConflict, errors.New("upstream server changed since this view was rendered"))
 	}
 	return nil
@@ -443,43 +519,58 @@ func BindUpstreamOperations(dispatcher *Dispatcher, service *UpstreamService) er
 	}{
 		{capability.UpstreamServerList, func(ctx context.Context, _ any) (any, error) {
 			result, err := service.List(ctx)
+			if err == nil && OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop {
+				for i := range result.Value {
+					result.Value[i] = upstream.RedactServer(result.Value[i])
+				}
+			}
 			return result.Value, err
 		}},
 		{capability.UpstreamServerShow, typedOperation[UpstreamIDInput](capability.UpstreamServerShow, func(ctx context.Context, input UpstreamIDInput) (any, error) {
 			result, err := service.Get(ctx, input.ID)
+			if err == nil && OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop {
+				return desktopUpstreamView(result.Value)
+			}
 			return result.Value, err
 		})},
 		{capability.UpstreamServerAdd, typedOperation[UpstreamServerInput](capability.UpstreamServerAdd, func(ctx context.Context, input UpstreamServerInput) (any, error) {
 			result, err := service.Create(ctx, input.Server)
-			return result.Value, err
+			return desktopUpstreamResult(ctx, result.Value), err
 		})},
 		{capability.UpstreamServerConfigure, typedOperation[UpstreamUpdateInput](capability.UpstreamServerConfigure, func(ctx context.Context, input UpstreamUpdateInput) (any, error) {
-			if err := service.validateExpected(capability.UpstreamServerConfigure, input.ID, input.ExpectedFingerprint); err != nil {
+			if err := service.validateExpected(ctx, capability.UpstreamServerConfigure, input.ID, input.ExpectedFingerprint); err != nil {
 				return nil, err
 			}
+			if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop {
+				current, err := service.get(capability.UpstreamServerConfigure, input.ID)
+				if err != nil {
+					return nil, err
+				}
+				input.Server = restoreDesktopUpstreamSecrets(current, input.Server)
+			}
 			result, err := service.Update(ctx, input.ID, input.Server)
-			return result.Value, err
+			return desktopUpstreamResult(ctx, result.Value), err
 		})},
 		{capability.UpstreamServerRemove, typedOperation[UpstreamIDInput](capability.UpstreamServerRemove, func(ctx context.Context, input UpstreamIDInput) (any, error) {
-			if err := service.validateExpected(capability.UpstreamServerRemove, input.ID, input.ExpectedFingerprint); err != nil {
+			if err := service.validateExpected(ctx, capability.UpstreamServerRemove, input.ID, input.ExpectedFingerprint); err != nil {
 				return nil, err
 			}
 			result, err := service.Remove(ctx, input.ID)
-			return result.Value, err
+			return desktopUpstreamResult(ctx, result.Value), err
 		})},
 		{capability.UpstreamServerEnable, typedOperation[UpstreamIDInput](capability.UpstreamServerEnable, func(ctx context.Context, input UpstreamIDInput) (any, error) {
-			if err := service.validateExpected(capability.UpstreamServerEnable, input.ID, input.ExpectedFingerprint); err != nil {
+			if err := service.validateExpected(ctx, capability.UpstreamServerEnable, input.ID, input.ExpectedFingerprint); err != nil {
 				return nil, err
 			}
 			result, err := service.Enable(ctx, input.ID)
-			return result.Value, err
+			return desktopUpstreamResult(ctx, result.Value), err
 		})},
 		{capability.UpstreamServerDisable, typedOperation[UpstreamIDInput](capability.UpstreamServerDisable, func(ctx context.Context, input UpstreamIDInput) (any, error) {
-			if err := service.validateExpected(capability.UpstreamServerDisable, input.ID, input.ExpectedFingerprint); err != nil {
+			if err := service.validateExpected(ctx, capability.UpstreamServerDisable, input.ID, input.ExpectedFingerprint); err != nil {
 				return nil, err
 			}
 			result, err := service.Disable(ctx, input.ID)
-			return result.Value, err
+			return desktopUpstreamResult(ctx, result.Value), err
 		})},
 		{capability.UpstreamServerStatus, typedOperation[UpstreamStatusInput](capability.UpstreamServerStatus, func(ctx context.Context, input UpstreamStatusInput) (any, error) {
 			result, err := service.Status(ctx, input.ID, input.Refresh)
@@ -487,6 +578,9 @@ func BindUpstreamOperations(dispatcher *Dispatcher, service *UpstreamService) er
 		})},
 		{capability.UpstreamServerTools, typedOperation[UpstreamStatusInput](capability.UpstreamServerTools, func(ctx context.Context, input UpstreamStatusInput) (any, error) {
 			result, err := service.Tools(ctx, input.ID, input.Refresh)
+			if err == nil && OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop {
+				result.Value.Server = upstream.RedactServer(result.Value.Server)
+			}
 			return result.Value, err
 		})},
 	}

@@ -159,6 +159,9 @@ func decodeOperationCatalogRequest(raw json.RawMessage) (OperationCatalogRequest
 }
 
 func desktopOperationReadiness(dispatcher OperationDispatcher, spec capability.Spec, contract capability.SurfaceContract) OperationReadiness {
+	if spec.ID == capability.AuthMCPRotate {
+		return OperationReadiness{UnavailableReason: "MCP token rotation requires a trusted one-time credential delivery path"}
+	}
 	if contract.State == capability.SurfaceExempt {
 		reason := strings.TrimSpace(contract.Reason)
 		if reason == "" {
@@ -174,6 +177,9 @@ func desktopOperationReadiness(dispatcher OperationDispatcher, spec capability.S
 
 func dispatchDesktopOperation(ctx context.Context, dispatcher OperationDispatcher, name string, raw json.RawMessage) (any, error) {
 	operation := capability.ID(strings.TrimSpace(name))
+	if operation == capability.AuthMCPRotate {
+		return nil, applicationOperationError(application.ErrorUnsupported)
+	}
 	spec, ok := capability.Lookup(operation)
 	if !ok {
 		return nil, applicationOperationError(application.ErrorUnsupported)
@@ -265,7 +271,8 @@ func decodeStrictJSON[T any](raw json.RawMessage) (T, error) {
 
 func requiresDesktopConfirmation(spec capability.Spec) bool {
 	return spec.Confirmation.Mode == capability.ConfirmationRequired ||
-		spec.Effects.Destructive || spec.ID == capability.SkillInstall || spec.ID == capability.SkillUpdate
+		spec.Effects.Destructive || spec.ID == capability.SkillInstall || spec.ID == capability.SkillUpdate ||
+		spec.ID == capability.AuthMCPEnable || spec.ID == capability.AuthMCPDisable
 }
 
 func applicationOperationError(code application.ErrorCode) error {

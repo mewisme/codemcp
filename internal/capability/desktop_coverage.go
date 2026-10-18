@@ -76,7 +76,7 @@ var desktopResourceRoutes = map[string]string{
 	"config": "/runtime", "directory": "/workspaces", "doctor": "/runtime",
 	"execution": "/activity", "file": "/workspaces", "git": "/workspaces",
 	"health": "/runtime", "history": "/runtime", "install": "/runtime",
-	"instruction": "/workspaces", "integration": "/connections", "llm": "/llm",
+	"instruction": "/workspaces", "integration": "/integrations", "llm": "/llm",
 	"logs": "/activity", "managed-agent": "/agents", "mcp": "/runtime",
 	"memory": "/workspaces", "network": "/runtime", "node": "/runtime",
 	"notification": "/runtime", "patch": "/workspaces", "plan": "/workspaces",
@@ -120,6 +120,10 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 	for _, spec := range All() {
 		domain := strings.SplitN(string(spec.ID), ".", 2)[0]
 		route, known := desktopResourceRoutes[domain]
+		if strings.HasPrefix(string(spec.ID), "integration.browser.") ||
+			strings.HasPrefix(string(spec.ID), "integration.chatgpt-web.") {
+			route = "/openai-admin"
+		}
 		if !known {
 			return DesktopCoverageReport{}, fmt.Errorf("unclassified Desktop resource kind for operation %s", spec.ID)
 		}
@@ -304,6 +308,78 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				}
 				row.SourceEvidence = "desktop/src/operator/runtime-diagnostics-model.ts; internal/application/runtime.go; internal/runtime/controlserver/server.go; internal/runtime/desktoptransport/operations.go"
 				row.Reason = "The canonical Go service-list query has authenticated loopback transport, live PID ownership and safe Desktop projection proof; it does not imply individual service health."
+			}
+		case AuthStatus, AuthMCPEnable, AuthMCPDisable:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go runtime target/run/generation, canonical MCP HTTP authentication configuration"
+				row.Availability = "Current operator-bound Go auth owner and valid persisted configuration; unsafe policy changes fail closed"
+				row.Preconditions = "Native Desktop operator authorization and current runtime session; enable/disable additionally require explicit Desktop confirmation"
+				row.Progress = "Canonical Go owner boolean security status or coded denied mutation; no credential hash or raw token leaves Go"
+				row.SourceEvidence = "desktop/src/operator/runtime-security.tsx; desktop/src/operator/runtime-security-model.ts; internal/application/auth.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"desktop/src/operator/runtime-security-model.test.ts#projects only boolean Go security evidence",
+					"desktop/src/operator/runtime-security.test.tsx#reads only safe status on mount and confirms mutation with current binding",
+					"internal/runtime/desktoptransport/auth_security_parity_test.go#TestDesktopAuthStatusAndPolicyAuthenticatedGoOwnerParity",
+				}
+				switch spec.ID {
+				case AuthStatus:
+					row.TypedInput = "auth.status {} (extra caller status fields cannot impersonate Go owner)"
+					row.TypedOutput = "AuthStatus {mcp_enabled,mcp_configured,mcp_legacy_bearer,unauthenticated_loopback,cleartext_http}"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/runtime-security-model.test.ts#status hydration does not mutate or rotate tokens")
+					row.Reason = "Read-only bound Go security posture is projected as boolean-only status with no token/hash leakage."
+				case AuthMCPEnable:
+					row.TypedInput = "auth.mcp.enable {}, confirmed=true via Desktop security dialog and native operation gate"
+					row.TypedOutput = "Go-persisted AuthStatus with mcp_enabled=true and configured-state-only credential metadata"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/runtime-security-model.test.ts#enforces confirmation on authentication policy and migrations")
+					row.Reason = "Explicit confirmed native policy change is authenticated, persisted by Go, and rejects unconfirmed calls."
+				case AuthMCPDisable:
+					row.TypedInput = "auth.mcp.disable {}, confirmed=true via Desktop security dialog and native operation gate"
+					row.TypedOutput = "Go-persisted AuthStatus with mcp_enabled=false, preserving credential configuration"
+					row.Reason = "Go denies unsafe unauthenticated policy changes; Desktop requires explicit confirmation, and Go returns the canonical state."
+				}
+			}
+		case IntegrationRTKStatus, IntegrationRTKEnable, IntegrationRTKDisable, IntegrationCodeGraphStatus,
+			IntegrationTypeSafeStatus, IntegrationTypeSafeDoctor, IntegrationCFStatus:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go target/run/generation and dedicated managed integration owner"
+				row.Availability = "Go-owned offline/disabled/unconfigured states are distinct from verified installed or ready; unavailable executable/provider is not presumed available"
+				row.Preconditions = "Connected bound Desktop Go operator session; only explicit user action may mutate managed integration config or request TypeSafe diagnostics"
+				row.Progress = "Bound canonical Go status, configuration receipt or local diagnostic result; no implicit network probe, install or process spawn"
+				row.SourceEvidence = "desktop/src/operator/integrations/index.tsx; desktop/src/operator/integrations/model.ts; internal/application; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"desktop/src/operator/integrations/model.test.ts#refuses unbound or stale operator sessions and preserves full binding",
+					"desktop/src/operator/integrations/index.test.tsx#fails closed offline and never launches probes/installations",
+					"internal/runtime/desktoptransport/integrations_phase21_test.go#TestDesktopIntegrationsAuthenticatedOfflineGoOwner",
+				}
+				switch spec.ID {
+				case IntegrationRTKStatus:
+					row.TypedInput = "integration.rtk.status {} with current runtime binding"
+					row.TypedOutput = "Go RTKStatus {enabled,source,version?,verified,managed_installed,...}"
+				case IntegrationRTKEnable:
+					row.TypedInput = "integration.rtk.enable {}, confirmed=true from explicit management action"
+					row.TypedOutput = "Go RTKStatus with persisted enabled flag, separate from executable availability"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/integrations/model.test.ts#invokes RTK enable/install and CF removal through exact authorized capabilities")
+				case IntegrationRTKDisable:
+					row.TypedInput = "integration.rtk.disable {}, confirmed=true from explicit management action"
+					row.TypedOutput = "Go RTKStatus with disabled configuration and no fabricated readiness"
+				case IntegrationCodeGraphStatus:
+					row.TypedInput = "integration.codegraph.status {} for global CodeGraph executable resolution"
+					row.TypedOutput = "Go CodeGraphStatus with disabled/missing-executable state and separately scoped resolution"
+				case IntegrationTypeSafeStatus:
+					row.TypedInput = "integration.typesafe.status {} read only"
+					row.TypedOutput = "Go TypeSafeStatus {enabled,api_key_configured,state,model,timeout_ms} without secret"
+				case IntegrationTypeSafeDoctor:
+					row.TypedInput = "integration.typesafe.doctor {probe:false} for local-only diagnostics"
+					row.TypedOutput = "Go TypeSafeDoctorResult {status,checks[]} with no remote provider probe"
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/integrations/model.test.ts#keeps diagnostics local until the user explicitly requests a provider probe")
+				case IntegrationCFStatus:
+					row.TypedInput = "integration.cf.status {} read only"
+					row.TypedOutput = "Go CFStatus with source,verified,managed_installed,managed_supported; missing executable stays unavailable"
+				}
+				row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/integrations/model.test.ts#projects bounded scalar fields, no paths or credentials", "desktop/src/operator/integrations/model.test.ts#does not convert enabled/configured into ready when canonical Go observation is unknown")
+				row.Reason = "Dedicated typed Integrations UI and authenticated offline Go owner transport prove truthful source-scoped status/configuration; probes and installers remain unverified."
 			}
 		case WorkspaceRegister, WorkspaceRelocate, WorkspaceAccessAdd, WorkspaceAccessRemove, WorkspaceUnregister, WorkspacePurge:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {

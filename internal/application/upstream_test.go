@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -78,6 +79,66 @@ func TestUpstreamServiceOwnsValidationReconciliationAndCanonicalTrace(t *testing
 	} {
 		if !hasCanonicalOperationEvent(events, operation, "completed") {
 			t.Fatalf("canonical trace missing for %s: %#v", operation, events)
+		}
+	}
+}
+
+func TestDesktopUpstreamShowProvidesOwnerFingerprint(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	manager := upstream.NewManager(upstream.NewStore(filepath.Join(t.TempDir(), "upstreams.json")))
+	if err := manager.Load(); err != nil {
+		t.Fatal(err)
+	}
+	service := NewUpstreamService(manager)
+	created, err := service.Create(t.Context(), upstream.Server{ID: "secret", Name: "Secret", Transport: "stdio", Command: "node", Env: map[string]string{"API_TOKEN": "original-secret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := NewDispatcher()
+	if err := BindUpstreamOperations(dispatcher, service); err != nil {
+		t.Fatal(err)
+	}
+	show := func(ctx context.Context) map[string]any {
+		t.Helper()
+		result, err := dispatcher.Dispatch(ctx, DispatchRequest{Operation: capability.UpstreamServerShow, Input: UpstreamIDInput{ID: "secret"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(result.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view map[string]any
+		if err := json.Unmarshal(data, &view); err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	if value := show(t.Context()); value["expected_fingerprint"] != nil {
+		t.Fatalf("non-Desktop caller received fingerprint")
+	}
+	view := show(WithOperationInterface(t.Context(), OperationInterfaceDesktop))
+	if view["expected_fingerprint"] == "" || view["expected_fingerprint"] == UpstreamFingerprint(created.Value) {
+		t.Fatalf("Desktop fingerprint must be opaque and keyed")
+	}
+	if env, ok := view["env"].(map[string]any); !ok || env["API_TOKEN"] != "<redacted>" {
+		t.Fatalf("Desktop read exposed sensitive upstream environment: %#v", view["env"])
+	}
+	changed := created.Value
+	changed.Env["API_TOKEN"] = "rotated-secret"
+	if err := manager.Add(changed); err != nil {
+		t.Fatal(err)
+	}
+	if next := show(WithOperationInterface(t.Context(), OperationInterfaceDesktop)); next["expected_fingerprint"] == view["expected_fingerprint"] {
+		t.Fatal("secret rotation did not invalidate precondition")
+	}
+	for _, operation := range []capability.ID{capability.UpstreamServerEnable, capability.UpstreamServerDisable, capability.UpstreamServerRemove, capability.UpstreamServerConfigure} {
+		input := any(UpstreamIDInput{ID: "secret", ExpectedFingerprint: view["expected_fingerprint"].(string)})
+		if operation == capability.UpstreamServerConfigure {
+			input = UpstreamUpdateInput{ID: "secret", Server: changed, ExpectedFingerprint: view["expected_fingerprint"].(string)}
+		}
+		if _, err := dispatcher.Dispatch(WithOperationInterface(t.Context(), OperationInterfaceDesktop), DispatchRequest{Operation: operation, Input: input}); ErrorCodeOf(err) != ErrorConflict {
+			t.Fatalf("%s stale secret mutation code=%s err=%v", operation, ErrorCodeOf(err), err)
 		}
 	}
 }

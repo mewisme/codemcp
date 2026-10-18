@@ -82,6 +82,16 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+function ownerFingerprint(value: unknown): string {
+  const fingerprint = record(value).expected_fingerprint
+  if (typeof fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint)) {
+    throw new Error(
+      "Go upstream concurrency precondition is unavailable; refresh or upgrade the runtime"
+    )
+  }
+  return fingerprint
+}
+
 export function sanitizedServer(value: unknown): UpstreamServer {
   const row = record(value)
   if (
@@ -337,10 +347,15 @@ export async function saveUpstream(
     if (JSON.stringify(current) !== JSON.stringify(snapshot)) {
       throw new Error("Server settings changed in Go; refresh before editing")
     }
+    const expectedFingerprint = ownerFingerprint(currentRaw)
     return upstreamInvoke<UpstreamServer>(
       binding,
       "upstream.server.configure",
-      { id: snapshot.id, server: formServer(form, currentRaw) },
+      {
+        id: snapshot.id,
+        server: formServer(form, currentRaw),
+        ExpectedFingerprint: expectedFingerprint,
+      },
       true
     )
   }
@@ -357,14 +372,20 @@ export async function mutateUpstream(
   snapshot: UpstreamServer,
   operation: "enable" | "disable" | "remove"
 ) {
-  const fresh = await inspectUpstream(binding, snapshot.id)
+  const currentRaw = await upstreamInvoke<unknown>(
+    binding,
+    "upstream.server.show",
+    { id: snapshot.id }
+  )
+  const fresh = sanitizedServer(currentRaw)
   if (JSON.stringify(fresh) !== JSON.stringify(snapshot)) {
     throw new Error("Server changed in Go; refresh before proceeding")
   }
+  const expectedFingerprint = ownerFingerprint(currentRaw)
   return upstreamInvoke(
     binding,
     "upstream.server." + operation,
-    { id: snapshot.id },
+    { id: snapshot.id, ExpectedFingerprint: expectedFingerprint },
     true
   )
 }

@@ -238,6 +238,16 @@ func TestDesktopCoverageCertifiesOnlyReviewedDesktopOperations(t *testing.T) {
 		UpstreamServerList:               "/upstream",
 		UpstreamServerShow:               "/upstream",
 		UpstreamServerAdd:                "/upstream",
+		AuthStatus:                       "/runtime",
+		AuthMCPEnable:                    "/runtime",
+		AuthMCPDisable:                   "/runtime",
+		IntegrationRTKStatus:             "/integrations",
+		IntegrationRTKEnable:             "/integrations",
+		IntegrationRTKDisable:            "/integrations",
+		IntegrationCodeGraphStatus:       "/integrations",
+		IntegrationTypeSafeStatus:        "/integrations",
+		IntegrationTypeSafeDoctor:        "/integrations",
+		IntegrationCFStatus:              "/integrations",
 	}
 	for _, row := range report.Operations {
 		route, ok := expected[row.Operation]

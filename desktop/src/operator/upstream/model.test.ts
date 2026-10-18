@@ -40,6 +40,8 @@ const server = {
   env: { MY_SECRET: "PRIVATE" },
   expose: "all",
 }
+const fingerprint = "a".repeat(64)
+const ownerView = { ...server, expected_fingerprint: fingerprint }
 
 describe("Go-bound upstream operator", () => {
   beforeEach(() => {
@@ -138,7 +140,7 @@ describe("Go-bound upstream operator", () => {
     )
 
     const snapshot = sanitizedServer(server)
-    operator.mockResolvedValueOnce(server).mockResolvedValueOnce(server)
+    operator.mockResolvedValueOnce(ownerView).mockResolvedValueOnce(server)
     await saveUpstream(
       binding,
       { ...formForServer(snapshot), name: "New Documents" },
@@ -148,6 +150,7 @@ describe("Go-bound upstream operator", () => {
       "upstream.server.configure",
       expect.objectContaining({
         id: "docs",
+        ExpectedFingerprint: fingerprint,
         server: expect.objectContaining({
           name: "New Documents",
           headers: { Authorization: "PRIVATE" },
@@ -170,16 +173,51 @@ describe("Go-bound upstream operator", () => {
     )
     expect(operator).toHaveBeenCalledTimes(1)
     operator
-      .mockResolvedValueOnce(server)
+      .mockResolvedValueOnce(ownerView)
       .mockResolvedValueOnce({ removed: true })
     await mutateUpstream(binding, view, "remove")
     expect(operator).toHaveBeenLastCalledWith(
       "upstream.server.remove",
-      { id: "docs" },
+      { id: "docs", ExpectedFingerprint: fingerprint },
       true,
       "target-1",
       4,
       "run-4"
+    )
+  })
+
+  it("requires Go's opaque precondition for every existing-server mutation", async () => {
+    const snapshot = sanitizedServer(server)
+    for (const operation of ["enable", "disable", "remove"] as const) {
+      operator.mockReset()
+      operator.mockResolvedValueOnce(ownerView).mockResolvedValueOnce(server)
+      await mutateUpstream(binding, snapshot, operation)
+      expect(operator).toHaveBeenLastCalledWith(
+        `upstream.server.${operation}`,
+        { id: "docs", ExpectedFingerprint: fingerprint },
+        true,
+        "target-1",
+        4,
+        "run-4"
+      )
+    }
+    operator.mockReset()
+    operator.mockResolvedValueOnce(server)
+    await expect(mutateUpstream(binding, snapshot, "remove")).rejects.toThrow(
+      /precondition/
+    )
+    expect(operator).toHaveBeenCalledTimes(1)
+    operator.mockReset()
+    operator.mockResolvedValueOnce({
+      ...ownerView,
+      expected_fingerprint: "invalid",
+    })
+    await expect(
+      saveUpstream(binding, formForServer(snapshot), snapshot)
+    ).rejects.toThrow(/precondition/)
+    expect(operator).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(sanitizedServer(ownerView))).not.toContain(
+      "expected_fingerprint"
     )
   })
 

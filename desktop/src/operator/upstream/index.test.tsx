@@ -49,7 +49,7 @@ function mockOperations() {
       case "upstream.server.list":
         return [server]
       case "upstream.server.show":
-        return server
+        return { ...server, expected_fingerprint: "e".repeat(64) }
       case "upstream.server.status":
         return health
       case "upstream.server.auth.status":
@@ -153,7 +153,7 @@ describe("Desktop MCP server management", () => {
     await waitFor(() =>
       expect(operator).toHaveBeenCalledWith(
         "upstream.server.remove",
-        { id: "search" },
+        { id: "search", ExpectedFingerprint: "e".repeat(64) },
         true,
         "target-1",
         1,

@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop now requires explicit confirmed Go-bound requests for MCP authentication enable/disable, and refuses raw-token rotation through its generic operation transport until a trusted one-time credential delivery path exists. The Runtime security screen continues to show only Go-owned configured/enabled flags, never the token or token hash.
+
+- Desktop MCP Server management now uses a Go-issued keyed revision token for configure, enable, disable and remove requests. The Go operator rejects absent or stale Desktop preconditions, redacts sensitive upstream environment/header fields before delivering list/detail/mutation responses, and preserves existing managed secret fields when non-secret configuration is updated.
+
 - Runtime Telemetry & notifications no longer changes Go-owned service cards to `not_observed` during a same-run status resynchronization. A complete validated full-resync reply replaces the canonical status snapshot atomically, without an intermediate empty loading state; paginated or regressed replies still fail closed and require a fresh full read. During actual status transport failures, notification and Telegram owner cards retain only same-target/run/generation last-observed evidence explicitly marked Stale, with no implied current readiness or authorization. The independently read Go telemetry, provider and legacy prerequisite states remain separate.
 
 - Desktop Runtime Components no longer uses a page-level scrollbar around nested panes. The Runtime shell now provides a fixed-height viewport, an independently bounded runtime overview, and full-height list/inspector ScrollAreas so long component inventories fit the window. Temporary Go status resynchronization no longer collapses the component list or inspector: last observed entries remain visible with an explicit Stale state, while restart authorization stays disabled until current run-bound Go evidence returns. Genuine runtime switches invalidate cached observations. System Center applies the same read-only stale presentation without introducing another Go status poller.
