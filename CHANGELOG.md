@@ -69,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop runtime configuration actions now require confirmed safe export and reject generic credential reveal/rotation or unrestricted configuration mutations. The Integrations CodeGraph enable/disable path remains limited to Go-owned boolean settings with an expected value, while independent Go transport and UI tests verify secret-excluded exports and configuration validity. Desktop version/about responses now exclude private executable and configuration filesystem paths.
+
 - Desktop now requires explicit confirmed Go-bound requests for MCP authentication enable/disable, and refuses raw-token rotation through its generic operation transport until a trusted one-time credential delivery path exists. The Runtime security screen continues to show only Go-owned configured/enabled flags, never the token or token hash.
 
 - Desktop MCP Server management now uses a Go-issued keyed revision token for configure, enable, disable and remove requests. The Go owner validates the precondition and commits each update under the same per-server mutation gate, preventing concurrent Desktop and CLI writers from silently overwriting changes after a stale check. Rejected writes perform no connection/OAuth cleanup; sensitive upstream environment/header fields stay redacted in Desktop responses, while non-secret configuration edits preserve managed secrets.

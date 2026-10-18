@@ -103,6 +103,9 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 			return filtered, nil
 		})},
 		{capability.ConfigGet, typedOperation[ConfigGetInput](capability.ConfigGet, func(ctx context.Context, input ConfigGetInput) (any, error) {
+			if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop && input.Reveal {
+				return nil, operationError(capability.ConfigGet, ErrorUnsupported, errors.New("Desktop generic configuration reads cannot reveal credentials"))
+			}
 			if input.Reveal {
 				return service.Reveal(ctx, input.Key)
 			}
@@ -112,6 +115,15 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 			return service.Present(ctx, input.Key)
 		})},
 		{capability.ConfigSet, typedOperation[ConfigSetInput](capability.ConfigSet, func(ctx context.Context, input ConfigSetInput) (any, error) {
+			if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop {
+				if input.Key != "integrations.codegraph.enabled" ||
+					(strings.TrimSpace(input.Action) != "" && !strings.EqualFold(strings.TrimSpace(input.Action), "set")) ||
+					!input.CheckExpected || input.SecretSource != "" || len(input.Changes) != 0 ||
+					(input.Value != "true" && input.Value != "false") ||
+					(input.ExpectedValue != "true" && input.ExpectedValue != "false") {
+					return nil, operationError(capability.ConfigSet, ErrorUnsupported, errors.New("Desktop generic configuration mutations are restricted to confirmed CodeGraph boolean changes"))
+				}
+			}
 			if input.CheckExpected {
 				current, err := service.Present(ctx, input.Key)
 				if err != nil {

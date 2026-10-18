@@ -327,6 +327,61 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.SourceEvidence = "desktop/src/operator/runtime-diagnostics-model.ts; internal/application/runtime.go; internal/runtime/controlserver/server.go; internal/runtime/desktoptransport/operations.go"
 				row.Reason = "The canonical Go service-list query has authenticated loopback transport, live PID ownership and safe Desktop projection proof; it does not imply individual service health."
 			}
+		case StatusOverview:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Current authenticated Go runtime target/run/generation and source-tagged status owner"
+				row.Availability = "Go-owned overview differentiates configured vs ready/healthy and returns false for unavailable or offline services"
+				row.TypedInput = "status.overview {} from current Desktop runtime observability binding"
+				row.TypedOutput = "Go status overview with Telegram, tunnel and notification eligibility flags, no runtime transport token or filesystem root"
+				row.Preconditions = "Current authorized operator run binding; switched/stale/foreign runtime replies cannot be presented as current"
+				row.Progress = "One canonical Go overview read or coded source failure; no inferred readiness from Desktop/native acknowledgements"
+				row.SourceEvidence = "desktop/src/operator/runtime-observability.tsx; desktop/src/operator/runtime-observability-model.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"desktop/src/operator/runtime-config-parity-phase21.test.ts#loads Go status.overview from the actual observability panel and strips unrelated private fields",
+					"desktop/src/operator/runtime-config-parity-phase21.test.ts#refuses stale or foreign bindings in visible UI and never reuses the previous run",
+					"internal/runtime/desktoptransport/overview_parity_phase21_test.go#TestDesktopOverviewAndAboutUseBoundCanonicalGoOwners",
+				}
+				row.Reason = "Canonical Go owner status transport and first-class run-bound Desktop observability UI prove typed offline/ready distinctions without claiming runtime lifecycle authority."
+			}
+		case ConfigGet, ConfigVerify, ConfigExport:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Current authenticated Desktop target/run/generation and canonical Go configuration owner"
+				row.Availability = "Go-owned current runtime configuration; malformed/unbound requests fail closed and missing settings or invalid verification return errors"
+				row.Preconditions = "Authenticated current Desktop operator session, presentation-safe read results; safe export additionally requires explicit native confirmation"
+				row.Progress = "Typed Go setting, verify result or excluded-secret export receipt; no raw credentials or client-created status"
+				row.SourceEvidence = "desktop/src/operator/runtime-security-model.ts; desktop/src/operator/runtime-security.tsx; desktop/src/operator/integrations/model.ts; internal/application/settings_operations.go; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go"
+				switch spec.ID {
+				case ConfigGet:
+					row.TypedInput = "config.get {key:integrations.codegraph.enabled,Reveal:false} scoped to current Go owner"
+					row.TypedOutput = "SettingResult {spec.key,value} with presentation-safe Go-owned CodeGraph boolean"
+					row.TestEvidence = []string{
+						"desktop/src/operator/integrations/model.test.ts#uses Go config compare-and-set to toggle global CodeGraph configuration",
+						"internal/runtime/desktoptransport/config_get_parity_phase21_test.go#TestDesktopCodeGraphConfigGetAuthenticatedPresentation",
+						"internal/application/desktop_settings_policy_phase21_test.go#TestDesktopGenericSettingsRejectCredentialRevealRotationAndMutation",
+					}
+					row.Reason = "Read-only canonical CodeGraph setting presentation is authenticated, run-bound and typed; generic Desktop reveal is denied independently of CLI secret tools."
+				case ConfigVerify:
+					row.TypedInput = "config.verify {} with authenticated current Desktop session"
+					row.TypedOutput = "Go VerifyResult with bounded format and verified files or a coded invalid configuration error"
+					row.TestEvidence = []string{
+						"desktop/src/operator/runtime-config-parity-phase21.test.ts#routes the visible verify action to Go without confirmation and exposes only bounded metadata",
+						"desktop/src/operator/runtime-config-parity-phase21.test.ts#rejects disconnected and unbound config/overview calls before invoking the native operator",
+						"internal/runtime/desktoptransport/config_security_phase21_test.go#TestDesktopConfigurationVerifyAuthenticatedGoOwner",
+					}
+					row.Reason = "Dedicated Runtime Security Verify action, bounded output and Go config validation are proven against valid/invalid offline fixtures."
+				case ConfigExport:
+					row.TypedInput = "config.export {}, confirmed=true, bound to current authenticated operator run"
+					row.TypedOutput = "ConfigExportDocument with Go-authored portable bundle policy secret_policy=excluded and no managed credential data"
+					row.TestEvidence = []string{
+						"desktop/src/operator/runtime-config-parity-phase21.test.ts#requires explicit true native confirmation for the visible safe-export handler and rejects unsafe bundles",
+						"internal/runtime/desktoptransport/config_security_phase21_test.go#TestDesktopConfigurationExportConfirmedSecretExcludedGoOwner",
+						"internal/application/settings_operations_test.go#TestConfigExportOperationExcludesManagedSecrets",
+					}
+					row.Reason = "Explicit confirmed Desktop safe export and authenticated Go owner portable document excluding managed secrets are verified; raw export authority remains Go-only."
+				}
+			}
 		case AuthStatus, AuthMCPEnable, AuthMCPDisable:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
 				row.State = DesktopCoverageLive

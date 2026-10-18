@@ -4,6 +4,7 @@ apply-*
 /desktop/coverage/
 /desktop/playwright-report/
 /desktop/test-results/
+/node_modules/
 .agents/
 .local/
 .release-staging/

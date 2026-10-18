@@ -212,7 +212,28 @@ func dispatchDesktopOperation(ctx context.Context, dispatcher OperationDispatche
 	if err != nil {
 		return nil, err
 	}
+	if operation == capability.VersionAbout {
+		about, ok := result.Value.(application.AboutInfo)
+		if !ok {
+			return nil, applicationOperationError(application.ErrorUnavailable)
+		}
+		return desktopVersionAbout{
+			Version: about.Version, Commit: about.Commit, BuildTime: about.BuildTime,
+			RuntimeRunning: about.RuntimeRunning, MachineUptimeOK: about.MachineUptimeOK,
+			ServerUptime: about.ServerUptime.String(), MachineUptime: about.MachineUptime.String(),
+		}, nil
+	}
 	return result.Value, nil
+}
+
+type desktopVersionAbout struct {
+	Version         string `json:"version"`
+	Commit          string `json:"commit"`
+	BuildTime       string `json:"build_time"`
+	RuntimeRunning  bool   `json:"runtime_running"`
+	MachineUptimeOK bool   `json:"machine_uptime_ok"`
+	ServerUptime    string `json:"server_uptime"`
+	MachineUptime   string `json:"machine_uptime"`
 }
 
 type desktopProtectedLLMCredential struct {
@@ -272,7 +293,8 @@ func decodeStrictJSON[T any](raw json.RawMessage) (T, error) {
 func requiresDesktopConfirmation(spec capability.Spec) bool {
 	return spec.Confirmation.Mode == capability.ConfirmationRequired ||
 		spec.Effects.Destructive || spec.ID == capability.SkillInstall || spec.ID == capability.SkillUpdate ||
-		spec.ID == capability.AuthMCPEnable || spec.ID == capability.AuthMCPDisable
+		spec.ID == capability.AuthMCPEnable || spec.ID == capability.AuthMCPDisable ||
+		spec.ID == capability.ConfigSet || spec.ID == capability.ConfigExport
 }
 
 func applicationOperationError(code application.ErrorCode) error {
