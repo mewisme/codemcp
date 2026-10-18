@@ -190,8 +190,30 @@ func desktopVitestCaseDeclared(name string, source []byte) bool {
 		for end < len(source) && desktopJSSpace(source[end]) {
 			end++
 		}
-		if ok && value == name && end < len(source) && source[end] == ',' {
+		if ok && value == name && end < len(source) && source[end] == ',' && desktopVitestCallbackPresent(source[end+1:]) {
 			return true
+		}
+	}
+	return false
+}
+
+func desktopVitestCallbackPresent(source []byte) bool {
+	i := 0
+	for i < len(source) && desktopJSSpace(source[i]) {
+		i++
+	}
+	if i >= len(source) {
+		return false
+	}
+	if source[i] == '(' {
+		return true
+	}
+	for _, prefix := range []string{"async", "function"} {
+		if strings.HasPrefix(string(source[i:]), prefix) {
+			end := i + len(prefix)
+			if end < len(source) && (desktopJSSpace(source[end]) || source[end] == '(' || source[end] == '*') {
+				return true
+			}
 		}
 	}
 	return false

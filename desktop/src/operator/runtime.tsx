@@ -46,7 +46,11 @@ import {
   verifiedReadyCount,
 } from "./runtime-components-model"
 import { useRuntimeComponentObservation } from "./runtime-components-presentation"
-import { inspectRuntimeConfiguration, type RuntimeConfigSource } from "./runtime-config-safe-read"
+import {
+  inspectRuntimeConfiguration,
+  type RuntimeConfigSetting,
+  type RuntimeConfigSource,
+} from "./runtime-config-safe-read"
 import { RuntimeDiagnosticsPanel } from "./runtime-diagnostics"
 import { RuntimeObservabilityPanel } from "./runtime-observability"
 import { RuntimeReadiness } from "./runtime-readiness"
@@ -59,25 +63,74 @@ const DesktopSetupDashboard = lazy(() =>
   }))
 )
 
-function RuntimeConfigInspector({ session }: { session: DesktopRuntimeBinding }) {
+function RuntimeConfigInspector({
+  session,
+}: {
+  session: DesktopRuntimeBinding
+}) {
   const [source, setSource] = useState<RuntimeConfigSource | null>(null)
-  const [count, setCount] = useState<number | null>(null)
+  const [settings, setSettings] = useState<RuntimeConfigSetting[]>([])
   const [error, setError] = useState("")
   useEffect(() => {
     let active = true
-    void inspectRuntimeConfiguration({ connected: true, targetId: session.targetId, generation: session.generation, runId: session.runId })
+    void inspectRuntimeConfiguration({
+      connected: true,
+      targetId: session.targetId,
+      generation: session.generation,
+      runId: session.runId,
+    })
       .then((result) => {
         if (!active) return
         setSource(result.source)
-        setCount(result.settings.length)
+        setSettings(result.settings)
       })
-      .catch(() => { if (active) setError("Safe configuration inspection is unavailable") })
-    return () => { active = false }
+      .catch(() => {
+        if (active) setError("Safe configuration inspection is unavailable")
+      })
+    return () => {
+      active = false
+    }
   }, [session.targetId, session.generation, session.runId])
-  return <div className="mb-3 rounded-md border p-3 text-xs" aria-label="Runtime configuration inspector">
-    <p className="font-medium">Go configuration source</p>
-    {error ? <p role="status">{error}</p> : source ? <p>{source.file} · {source.format} · {source.exists ? "Present" : "Missing"} · {count} safely projected settings</p> : <p role="status">Inspecting safe configuration metadata…</p>}
-  </div>
+  return (
+    <div
+      className="mb-3 rounded-md border p-3 text-xs"
+      aria-label="Runtime configuration inspector"
+    >
+      <p className="font-medium">Go configuration source</p>
+      {error ? (
+        <p role="status">{error}</p>
+      ) : source ? (
+        <>
+          <p>
+            {source.file} · {source.format} ·{" "}
+            {source.exists ? "Present" : "Missing"} · {settings.length} safely
+            projected settings
+          </p>
+          <ScrollArea
+            className="mt-2 max-h-56"
+            aria-label="Safe Go configuration snapshot"
+          >
+            <dl className="grid min-w-0 gap-2">
+              {settings.map((setting) => (
+                <div
+                  key={setting.key}
+                  className="grid min-w-0 gap-1 border-b pb-2 last:border-0"
+                >
+                  <dt className="font-medium break-words">{setting.label}</dt>
+                  <dd className="break-all text-muted-foreground">
+                    {setting.value ||
+                      (setting.configured ? "Empty" : "Not configured")}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </ScrollArea>
+        </>
+      ) : (
+        <p role="status">Inspecting safe configuration metadata…</p>
+      )}
+    </div>
+  )
 }
 
 export function DesktopRuntimeOperatorPage({
@@ -424,7 +477,12 @@ export function DesktopRuntimeOperatorPage({
       <TabsContent value="configuration" className="m-0 min-h-0 flex-1">
         <ScrollArea className="h-full">
           <div className="p-3">
-            {session && <RuntimeConfigInspector key={`${session.targetId}:${session.generation}:${session.runId}`} session={session} />}
+            {session && (
+              <RuntimeConfigInspector
+                key={`${session.targetId}:${session.generation}:${session.runId}`}
+                session={session}
+              />
+            )}
             {session && setupClient && onSelectRuntimeTarget ? (
               <Suspense
                 fallback={<p role="status">Loading runtime configuration…</p>}

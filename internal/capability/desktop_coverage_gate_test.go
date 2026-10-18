@@ -132,16 +132,26 @@ func TestDesktopParityProofRejectsCommentedTemplateAndDisabledVitestCases(t *tes
 		"  it.todo('todo')\n" +
 		"  it.each([])('parameterized', () => {})\n" +
 		"  it('missing-callback')\n" +
+		"  it('undefined-callback', undefined)\n" +
+		"  it('null-callback', null)\n" +
+		"  it('literal-callback', 'hello')\n" +
+		"  it('boolean-callback', false)\n" +
+		"  it('numeric-callback', 42)\n" +
+		"  it('object-callback', {})\n" +
 		"  object.it('property', () => {})\n" +
 		"  it ( 'active-with-spacing', async () => {})\n" +
+		"  test('active-function', function () {})\n" +
 		"  test('active-single', () => {})\n" +
 		"})")
 	for name, want := range map[string]bool{
 		"block-commented": false, "template-decoy": false,
 		"quoted-decoy": false, "line-commented": false,
 		"skipped": false, "todo": false, "parameterized": false,
-		"missing-callback": false, "property": false,
-		"active-with-spacing": true, "active-single": true,
+		"missing-callback": false, "undefined-callback": false,
+		"null-callback": false, "literal-callback": false,
+		"boolean-callback": false, "numeric-callback": false,
+		"object-callback": false, "property": false,
+		"active-with-spacing": true, "active-function": true, "active-single": true,
 	} {
 		if got := desktopTestCaseDeclared("evidence.test.tsx", name, source); got != want {
 			t.Fatalf("Vitest %q declared=%t, expected=%t", name, got, want)
@@ -275,6 +285,8 @@ func TestDesktopCoverageCertifiesOnlyReviewedDesktopOperations(t *testing.T) {
 		AuthMCPDisable:                      "/runtime",
 		ConfigGet:                           "/runtime",
 		ConfigList:                          "/runtime",
+		ConfigPath:                          "/runtime",
+		ConfigSnapshotRead:                  "/runtime",
 		ConfigVerify:                        "/runtime",
 		ConfigExport:                        "/runtime",
 		StatusOverview:                      "/runtime",

@@ -800,6 +800,30 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				}
 				row.Reason = "Canonical Go owner status transport and first-class run-bound Desktop observability UI prove typed offline/ready distinctions without claiming runtime lifecycle authority."
 			}
+		case ConfigPath, ConfigSnapshotRead:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Current authenticated Go target/run/generation; local runtime configuration source and presentation-safe settings only"
+				row.Availability = "Connected Go configuration owner; missing/invalid state and oversized projections fail closed"
+				row.Preconditions = "Current Desktop operator session and source-validated Go data; old-run responses are discarded"
+				row.Progress = "Bound Go owner read, or coded denial; no local configuration source fallback"
+				row.SourceEvidence = "desktop/src/operator/runtime.tsx; desktop/src/operator/runtime-config-safe-read.ts; internal/application/settings_operations.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"desktop/src/operator/runtime.test.tsx#shows only bounded Go configuration snapshot rows from the current runtime session",
+					"desktop/src/operator/runtime.test.tsx#discards an older configuration reply after the inspected runtime changes",
+					"internal/runtime/desktoptransport/config_source_snapshot_contract_test.go#TestDesktopConfigurationPathAndSnapshotAuthenticatedOwner",
+				}
+				switch spec.ID {
+				case ConfigPath:
+					row.TypedInput = "config.path {} read from current authorized Go runtime session"
+					row.TypedOutput = "ConfigSource {exists,format,file}, filename-only without host source path"
+					row.Reason = "First-class Runtime Configuration inspector shows Go-owned filename-only source, with authenticated transport and stale-run controls."
+				case ConfigSnapshotRead:
+					row.TypedInput = "config.snapshot.read {} read from current authorized Go runtime session"
+					row.TypedOutput = "Bounded Go ConfigSetting[] {key,label,kind,value,secret,configured} with all secrets redacted"
+					row.Reason = "First-class Runtime Configuration inspector renders verified owner settings under bounded scroll; Go and UI reject secret leakage and old-run replies."
+				}
+			}
 		case ConfigList, ConfigGet, ConfigVerify, ConfigExport:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
 				row.State = DesktopCoverageLive

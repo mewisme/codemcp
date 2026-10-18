@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
 import type { RuntimeTargetView } from "@/native/runtime"
+import * as integrationModel from "@/operator/integrations/model"
 
 import { DesktopRuntimeOperatorPage } from "./runtime"
 
@@ -199,5 +200,132 @@ describe("Runtime management card", () => {
     expect(
       screen.getByRole("heading", { name: "Runtime components" })
     ).toBeInTheDocument()
+  })
+
+  it("shows only bounded Go configuration snapshot rows from the current runtime session", async () => {
+    const invoke = vi
+      .spyOn(integrationModel, "callIntegration")
+      .mockImplementation(async (binding, operation) => {
+        expect(binding).toEqual({
+          connected: true,
+          targetId: "wsl:Ubuntu-24.04",
+          generation: 4,
+          runId: "run-current",
+        })
+        if (operation === "config.path") {
+          return {
+            exists: true,
+            file: "config.json",
+            format: "json",
+            absolute_path: "/private/root",
+          }
+        }
+        if (operation === "config.snapshot.read") {
+          return [
+            {
+              key: "http.mcp.auth.token",
+              label: "MCP access token",
+              kind: "secret",
+              value: "<redacted>",
+              secret: true,
+              configured: true,
+            },
+            {
+              key: "integrations.codegraph.enabled",
+              label: "CodeGraph enabled",
+              kind: "boolean",
+              value: "true",
+              secret: false,
+              configured: true,
+            },
+          ]
+        }
+        throw new Error("Unexpected operation")
+      })
+    try {
+      const user = userEvent.setup()
+      render(
+        <DesktopRuntimeOperatorPage
+          target={target}
+          phase="connected"
+          session={{
+            targetId: target.target_id,
+            generation: 4,
+            runId: "run-current",
+          }}
+          onRefresh={() => {}}
+        />
+      )
+      await user.click(screen.getByRole("tab", { name: "Configuration" }))
+      expect(
+        await screen.findByText(
+          /config.json · json · Present · 2 safely projected settings/
+        )
+      ).toBeInTheDocument()
+      expect(screen.getByText("MCP access token")).toBeInTheDocument()
+      expect(screen.getByText("<redacted>")).toBeInTheDocument()
+      expect(screen.getByText("CodeGraph enabled")).toBeInTheDocument()
+      expect(screen.getByText("true")).toBeInTheDocument()
+      expect(document.body.textContent).not.toContain("/private/root")
+      expect(invoke).toHaveBeenCalledWith(expect.any(Object), "config.path")
+      expect(invoke).toHaveBeenCalledWith(
+        expect.any(Object),
+        "config.snapshot.read"
+      )
+    } finally {
+      invoke.mockRestore()
+    }
+  })
+
+  it("discards an older configuration reply after the inspected runtime changes", async () => {
+    let releaseOld: (value: unknown) => void = () => {}
+    const oldSource = new Promise<unknown>((resolve) => {
+      releaseOld = resolve
+    })
+    const invoke = vi
+      .spyOn(integrationModel, "callIntegration")
+      .mockImplementation(async (binding, operation) => {
+        if (operation === "config.snapshot.read") return []
+        if (operation === "config.path") {
+          if (binding.runId === "run-old") return oldSource
+          return { exists: true, file: "current.json", format: "json" }
+        }
+        throw new Error("Unexpected operation")
+      })
+    try {
+      const user = userEvent.setup()
+      const page = render(
+        <DesktopRuntimeOperatorPage
+          target={target}
+          phase="connected"
+          session={{
+            targetId: target.target_id,
+            generation: 1,
+            runId: "run-old",
+          }}
+          onRefresh={() => {}}
+        />
+      )
+      await user.click(screen.getByRole("tab", { name: "Configuration" }))
+      page.rerender(
+        <DesktopRuntimeOperatorPage
+          target={target}
+          phase="connected"
+          session={{
+            targetId: target.target_id,
+            generation: 2,
+            runId: "run-current",
+          }}
+          onRefresh={() => {}}
+        />
+      )
+      expect(
+        await screen.findByText(/current.json · json · Present/)
+      ).toBeInTheDocument()
+      releaseOld({ exists: true, file: "old.json", format: "json" })
+      expect(screen.queryByText(/old.json/)).not.toBeInTheDocument()
+    } finally {
+      invoke.mockRestore()
+    }
   })
 })

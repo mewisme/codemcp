@@ -1667,17 +1667,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/runtime",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Current authenticated Go target/run/generation; local runtime configuration source and presentation-safe settings only",
+      "availability": "Connected Go configuration owner; missing/invalid state and oversized projections fail closed",
+      "typed_input": "config.path {} read from current authorized Go runtime session",
+      "typed_output": "ConfigSource {exists,format,file}, filename-only without host source path",
+      "preconditions": "Current Desktop operator session and source-validated Go data; old-run responses are discarded",
+      "progress": "Bound Go owner read, or coded denial; no local configuration source fallback",
+      "test_evidence": [
+        "desktop/src/operator/runtime.test.tsx#shows only bounded Go configuration snapshot rows from the current runtime session",
+        "desktop/src/operator/runtime.test.tsx#discards an older configuration reply after the inspected runtime changes",
+        "internal/runtime/desktoptransport/config_source_snapshot_contract_test.go#TestDesktopConfigurationPathAndSnapshotAuthenticatedOwner"
+      ],
+      "source_evidence": "desktop/src/operator/runtime.tsx; desktop/src/operator/runtime-config-safe-read.ts; internal/application/settings_operations.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "First-class Runtime Configuration inspector shows Go-owned filename-only source, with authenticated transport and stale-run controls."
     },
     {
       "operation": "config.set",
@@ -1809,17 +1814,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/runtime",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Current authenticated Go target/run/generation; local runtime configuration source and presentation-safe settings only",
+      "availability": "Connected Go configuration owner; missing/invalid state and oversized projections fail closed",
+      "typed_input": "config.snapshot.read {} read from current authorized Go runtime session",
+      "typed_output": "Bounded Go ConfigSetting[] {key,label,kind,value,secret,configured} with all secrets redacted",
+      "preconditions": "Current Desktop operator session and source-validated Go data; old-run responses are discarded",
+      "progress": "Bound Go owner read, or coded denial; no local configuration source fallback",
+      "test_evidence": [
+        "desktop/src/operator/runtime.test.tsx#shows only bounded Go configuration snapshot rows from the current runtime session",
+        "desktop/src/operator/runtime.test.tsx#discards an older configuration reply after the inspected runtime changes",
+        "internal/runtime/desktoptransport/config_source_snapshot_contract_test.go#TestDesktopConfigurationPathAndSnapshotAuthenticatedOwner"
+      ],
+      "source_evidence": "desktop/src/operator/runtime.tsx; desktop/src/operator/runtime-config-safe-read.ts; internal/application/settings_operations.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "First-class Runtime Configuration inspector renders verified owner settings under bounded scroll; Go and UI reject secret leakage and old-run replies."
     },
     {
       "operation": "config.uninit",

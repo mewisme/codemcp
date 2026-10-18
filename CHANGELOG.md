@@ -61,6 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Desktop Runtime Configuration now shows the bounded Go-owned settings snapshot in a scrollable inspector, with redacted secrets and stale-run responses discarded. Capability parity CI certifies the authenticated configuration source and snapshot reads while rejecting test declarations with non-callable callbacks.
+
 - ChatGPT Web managed-agent turns now retain the ChatGPT-selected default model instead of automatically opening the model list and choosing its first entry. The first-turn paid control flow changes only the available effort slider, while explicit model requests continue to use their separate verified selection path.
 
 - Canonical V2 authoring now stores only structural IDs, execution/task states, scheduling and semantic `content_ref` anchors in YAML. Plan title/overview, phase and task descriptions, and acceptance labels are authored exclusively in Markdown content; read projections resolve those anchors for existing clients. Legacy V2 remains readable without changing its prior content identity; the workspace's active V2 plans are migrated through checked CAS writes with their existing task progress, ordering, scheduling, acceptance and completed-history evidence preserved.
