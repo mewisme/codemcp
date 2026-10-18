@@ -103,7 +103,7 @@ func TestEffortThinkAndSliderMappings(t *testing.T) {
 		pressed bool
 		ok      bool
 	}{
-		{EffortLow, false, true},
+		{EffortLow, true, true},
 		{EffortMedium, true, true},
 		{EffortHigh, true, true},
 		{EffortAuto, false, false},
@@ -120,11 +120,12 @@ func TestEffortThinkAndSliderMappings(t *testing.T) {
 		wantTicks      []float64
 		wantValues     [3]float64
 	}{
-		{"paid three ticks", "0", "2", "", []float64{0, 1, 2}, [3]float64{0, 1, 2}},
-		{"paid six ticks", "0", "5", "1", []float64{0, 1, 2, 3, 4, 5}, [3]float64{0, 3, 5}},
-		{"seven ticks offset", "-3", "3", "1", []float64{-3, -2, -1, 0, 1, 2, 3}, [3]float64{-3, 0, 3}},
-		{"fractional five ticks", "0", "1", "0.25", []float64{0, .25, .5, .75, 1}, [3]float64{0, .5, 1}},
-		{"eight ticks", "10", "24", "2", []float64{10, 12, 14, 16, 18, 20, 22, 24}, [3]float64{10, 18, 24}},
+		{"paid two ticks", "0", "1", "", []float64{0, 1}, [3]float64{1, 1, 1}},
+		{"paid three ticks", "0", "2", "", []float64{0, 1, 2}, [3]float64{1, 1, 2}},
+		{"paid six ticks", "0", "5", "1", []float64{0, 1, 2, 3, 4, 5}, [3]float64{1, 3, 5}},
+		{"seven ticks offset", "-3", "3", "1", []float64{-3, -2, -1, 0, 1, 2, 3}, [3]float64{-2, 0, 3}},
+		{"fractional five ticks", "0", "1", "0.25", []float64{0, .25, .5, .75, 1}, [3]float64{.25, .5, 1}},
+		{"eight ticks", "10", "24", "2", []float64{10, 12, 14, 16, 18, 20, 22, 24}, [3]float64{12, 18, 24}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ticks, ok := sliderTicks(tc.min, tc.max, tc.step)
@@ -135,6 +136,21 @@ func TestEffortThinkAndSliderMappings(t *testing.T) {
 				got, ok := effortSliderTarget(effort, ticks)
 				if !ok || got != tc.wantValues[i] {
 					t.Fatalf("%s slider target=%v, %t; want=%v", effort, got, ok, tc.wantValues[i])
+				}
+			}
+			available, ok := selectableEffortTicks(ticks)
+			if !ok || !reflect.DeepEqual(available, ticks[1:]) {
+				t.Fatalf("selectable effort levels=%v, %t; want=%v", available, ok, ticks[1:])
+			}
+			for level := 2; level <= len(ticks); level++ {
+				got, ok := effortSliderTargetAtLevel(EffortLow, level, ticks)
+				if !ok || got != ticks[level-1] {
+					t.Fatalf("level %d target=%v valid=%t want=%v", level, got, ok, ticks[level-1])
+				}
+			}
+			for _, level := range []int{-1, 1, len(ticks) + 1} {
+				if _, ok := effortSliderTargetAtLevel(EffortHigh, level, ticks); ok {
+					t.Fatalf("accepted unavailable level %d for %v", level, ticks)
 				}
 			}
 		})
@@ -219,5 +235,12 @@ func TestDriverTypedEffortOverrideAndValidationBeforeNavigation(t *testing.T) {
 	}
 	if len(bad.navigations) != 0 {
 		t.Fatal("invalid effort navigated a managed browser")
+	}
+	for _, level := range []int{1, -1, 65} {
+		bad = newDriverFakeTab()
+		driver = testDriver(t, bad)
+		if _, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", EffortLevel: level}); err == nil || len(bad.navigations) != 0 {
+			t.Fatalf("invalid level %d navigated managed browser: err=%v navigations=%d", level, err, len(bad.navigations))
+		}
 	}
 }

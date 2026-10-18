@@ -25,7 +25,7 @@ func TestFreeThinkIntentChangesOnlyStandaloneControl(t *testing.T) {
 		wantEnabled  bool
 		modelControl bool
 	}{
-		{"question low off", "What is Go?", false, false},
+		{"question low enables Think", "What is Go?", true, false},
 		{"audit medium on", "Audit runtime connectivity", true, false},
 		{"architecture high on", "Implement a cross-module architecture migration", true, false},
 		{"Free Think alongside limited model control", "Audit runtime connectivity", true, true},
@@ -128,6 +128,36 @@ func TestFreeThinkControlNeverBypassesComposerSafety(t *testing.T) {
 	}
 }
 
+func TestManagedFreeEffortAlwaysRequiresVerifiedThink(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		setup   func(*driverFakeTab)
+		wantErr bool
+	}{
+		{"simple task enables Think", func(*driverFakeTab) {}, false},
+		{"Think disabled", func(tab *driverFakeTab) { tab.thinkResult = freeThinkResult{Reason: "disabled"} }, true},
+		{"Think unavailable", func(tab *driverFakeTab) { tab.probe.ThinkControlCount = 0 }, true},
+		{"Think ambiguous", func(tab *driverFakeTab) { tab.probe.ThinkControlCount = 2 }, true},
+		{"Think unverified", func(tab *driverFakeTab) { tab.thinkErr = errors.New("unresponsive") }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tab := freeReadyTab()
+			tab.attachText = "What is Go?"
+			tc.setup(tab)
+			driver := testDriver(t, tab)
+			_, err := driver.Start(context.Background(), TurnRequest{Prompt: tab.attachText, RequireNonInstant: true})
+			if tc.wantErr {
+				if !IsDriverErrorCode(err, ErrorUIContract) || tab.attachCalls != 0 || tab.sendCalls != 0 || tab.recoveryCalls == 0 {
+					t.Fatalf("managed subagent submitted without verified Think: %v attach=%d send=%d recover=%d", err, tab.attachCalls, tab.sendCalls, tab.recoveryCalls)
+				}
+			} else if err != nil || tab.attachCalls != 1 || tab.sendCalls != 1 ||
+				len(tab.thinkExpressions) != 1 || !strings.Contains(tab.thinkExpressions[0], "const desired=true") {
+				t.Fatalf("verified Think should submit: %v attach=%d send=%d expressions=%v", err, tab.attachCalls, tab.sendCalls, tab.thinkExpressions)
+			}
+		})
+	}
+}
+
 func TestFreeThinkNeverOverridesExplicitModelMismatch(t *testing.T) {
 	tab := freeReadyTab()
 	tab.controlsErr = errors.New("model could not be selected")
@@ -143,7 +173,7 @@ func TestFreeThinkPreservesFollowUpState(t *testing.T) {
 	tab := freeReadyTab()
 	tab.attachText = "Audit service"
 	driver := testDriver(t, tab)
-	if _, err := driver.Start(context.Background(), TurnRequest{Prompt: tab.attachText}); err != nil {
+	if _, err := driver.Start(context.Background(), TurnRequest{Prompt: tab.attachText, RequireNonInstant: true}); err != nil {
 		t.Fatal(err)
 	}
 	final := readySurface()

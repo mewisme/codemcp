@@ -272,7 +272,7 @@ func TestManagedDesktopAdaptiveEffortProtocolRoundTrip(t *testing.T) {
 		{"paid architecture high", desktopEffortScenario{paid: true, prompt: "Migrate an entire distributed architecture", wantSliderTick: "2"}, 1, 1, 0, 1},
 		{"paid explicit model", desktopEffortScenario{paid: true, prompt: "Audit the runtime", requestModel: "GPT-6", wantSliderTick: "1"}, 0, 1, 0, 1},
 		{"paid optional control drift", desktopEffortScenario{paid: true, prompt: "Audit the runtime", optionalError: true}, 1, 0, 0, 1},
-		{"Free simple Think off", desktopEffortScenario{prompt: "What is Go?", wantThinkOn: false}, 0, 0, 1, 1},
+		{"Free simple Think on", desktopEffortScenario{prompt: "What is Go?", wantThinkOn: true}, 0, 0, 1, 1},
 		{"Free audit Think on", desktopEffortScenario{prompt: "Audit the runtime", wantThinkOn: true}, 0, 0, 1, 1},
 		{"Free disabled Think", desktopEffortScenario{prompt: "Audit the runtime", thinkDisabled: true, wantThinkOn: true}, 0, 0, 1, 1},
 		{"Free optional control drift", desktopEffortScenario{prompt: "Audit the runtime", optionalError: true, wantThinkOn: true}, 0, 0, 1, 1},

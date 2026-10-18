@@ -72,6 +72,7 @@ type Runtime struct {
 	semanticApproval               semanticApprovalSlot
 	protocolFeatures               protocolFeatureSlot
 	browserScreenshots             browserScreenshotSlot
+	agentEffort                    agentEffortProviderSlot
 	screenshotAssets               screenshotAssetSlot
 	sessionMu                      sync.Mutex
 	configReadMu                   sync.RWMutex

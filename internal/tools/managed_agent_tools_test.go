@@ -25,6 +25,15 @@ func TestManagedAgentToolSchemasAreStrictAndBounded(t *testing.T) {
 	}
 	spawn, _ := runtime.Registry.Schema(AgentSpawnToolName)
 	spawnSchema := string(spawn.InputSchema)
+	var parsed struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(spawn.InputSchema, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(parsed.Properties["effort_level"]); !strings.Contains(got, `"minimum":2`) || !strings.Contains(got, `"maximum":64`) {
+		t.Fatalf("agent_spawn must expose bounded agent-selected effort levels: %s", got)
+	}
 	for _, forbidden := range []string{"owner", "controller", "session_id", "parent_id", "depth"} {
 		if strings.Contains(spawnSchema, forbidden) {
 			t.Fatalf("agent_spawn exposes trusted orchestration field %q: %s", forbidden, spawnSchema)

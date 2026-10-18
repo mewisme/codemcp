@@ -26,6 +26,20 @@ func RegisterManagedAgentTools(registry *Registry, runtime *Runtime) {
 		return
 	}
 	registerManagedAgentSpawnTool(registry, runtime)
+	registry.MustRegister(AgentEffortLevelsToolName, Schema{
+		Name: AgentEffortLevelsToolName, Title: "ChatGPT Web Effort Levels",
+		Description:  "Read discovered ChatGPT Web effort options before agent_spawn; ordinal level 1 is excluded. A Free profile only needs Think enabled.",
+		InputSchema:  json.RawMessage(`{"type":"object","additionalProperties":false}`),
+		OutputSchema: json.RawMessage(`{"type":"object","properties":{"mode":{"type":"string","enum":["slider","think"]},"levels":{"type":"array","items":{"type":"integer","minimum":2}},"checked_at":{"type":"string"}},"required":["mode","checked_at"],"additionalProperties":false}`),
+		Annotations:  ToolAnnotations(RiskRead),
+		Capability:   toolCapability(CapabilityDomainAgents),
+	}, func(ctx context.Context, _ map[string]any) (Result, error) {
+		levels, err := runtime.agentEffortLevels(ctx)
+		if err != nil {
+			return Result{}, err
+		}
+		return JSONResult(levels), nil
+	})
 	registerManagedAgentListTool(registry, runtime)
 	registerManagedAgentWaitTool(registry, runtime)
 	registerManagedAgentSendTool(registry, runtime)
@@ -36,8 +50,8 @@ func registerManagedAgentSpawnTool(registry *Registry, runtime *Runtime) {
 	registry.MustRegister(AgentSpawnToolName, Schema{
 		Name:         AgentSpawnToolName,
 		Title:        "Spawn Managed Agent",
-		Description:  "Delegate meaningful, well-scoped independent work when parallelism, specialization, or deliberate independent review has positive payoff. Avoid trivial work, immediate dependencies, duplicate workers without review intent, and conflicting mutation. Keep the child prompt self-contained with only parent-only decisions, constraints, references, scope, and expected output.",
-		InputSchema:  json.RawMessage(`{"type":"object","properties":{"workspace_id":{"type":"string"},"prompt":{"type":"string","minLength":1,"maxLength":65536},"backend":{"type":"string","maxLength":64},"model":{"type":"string","maxLength":128}},"required":["workspace_id","prompt"],"additionalProperties":false}`),
+		Description:  "Delegate meaningful, well-scoped independent work when parallelism, specialization, or deliberate independent review has positive payoff. Avoid trivial work, immediate dependencies, duplicate workers without review intent, and conflicting mutation. Keep the child prompt self-contained. For ChatGPT Web, read agent_effort_levels first and choose an available effort_level (2+); Free uses Think.",
+		InputSchema:  json.RawMessage(`{"type":"object","properties":{"workspace_id":{"type":"string"},"prompt":{"type":"string","minLength":1,"maxLength":65536},"backend":{"type":"string","maxLength":64},"model":{"type":"string","maxLength":128},"effort_level":{"type":"integer","minimum":2,"maximum":64}},"required":["workspace_id","prompt"],"additionalProperties":false}`),
 		OutputSchema: json.RawMessage(managedAgentSnapshotSchema),
 		Annotations:  ToolAnnotations(RiskEdit),
 		Capability:   toolCapability(CapabilityDomainAgents),
@@ -66,10 +80,15 @@ func registerManagedAgentSpawnTool(registry *Registry, runtime *Runtime) {
 		if err != nil {
 			return Result{}, err
 		}
+		effortLevel, err := optionalInt(args, "effort_level", 0, 2, 64)
+		if err != nil {
+			return Result{}, err
+		}
 		snapshot, err := runtime.Agents.Spawn(ctx, controller, managedagent.ManagedSpawnRequest{Input: managedagent.SpawnInput{
 			WorkspaceID: resolution.WorkspaceID,
 			Prompt:      prompt, Backend: managedagent.BackendID(backend),
-			Model: model,
+			Model:       model,
+			EffortLevel: effortLevel,
 		}})
 		if err != nil {
 			return Result{}, err
