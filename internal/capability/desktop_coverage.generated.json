@@ -7465,17 +7465,24 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/approvals",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated current Go reviewer target/run/generation, Go request identity and registered workspace",
+      "availability": "Go review owner requires a pending unexpired request and rejects resolved/deadline-expired requests",
+      "typed_input": "request.approve {id:string,reason?:string,allow_similar?:boolean}, confirmed=true",
+      "typed_output": "Go terminal approved ReviewRequest, optional permission-scoped temporary grant when Go policy permits",
+      "preconditions": "First-class Desktop confirmation dialog, native confirmed=true, current Go request re-read and matching runtime/workspace/eligibility",
+      "progress": "Go-authored terminal approved or denied request; one decision only, with explicit reviewer grant validation",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/approval_management_contract_test.go#TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants",
+        "internal/runtime/desktoptransport/approval_confirmation_gate_phase21_test.go#TestDesktopReviewerDecisionsRequireNativeConfirmation",
+        "desktop/src/operator/approvals/index.test.tsx#revalidates the Go request before a native approval and blocks a changed deadline",
+        "desktop/src/operator/approvals/index.test.tsx#rejects confirmation after target generation changes",
+        "desktop/src/operator/approvals/index.test.tsx#submits one decision while an approval response is in flight"
+      ],
+      "source_evidence": "desktop/src/operator/approvals/decisions.ts; desktop/src/operator/approvals/confirmation.tsx; desktop/src/operator/client.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Authenticated Go approval lifecycle proves approved/denied terminal transitions; Desktop dialog plus native ConfirmationReview check prevents unconfirmed dispatch and revalidates identity/deadline."
     },
     {
       "operation": "request.deny",
@@ -7504,17 +7511,24 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/approvals",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated current Go reviewer target/run/generation, Go request identity and registered workspace",
+      "availability": "Go review owner requires a pending unexpired request and rejects resolved/deadline-expired requests",
+      "typed_input": "request.deny {id:string,reason?:string}, confirmed=true",
+      "typed_output": "Go terminal denied ReviewRequest, no grant",
+      "preconditions": "First-class Desktop confirmation dialog, native confirmed=true, current Go request re-read and matching runtime/workspace/eligibility",
+      "progress": "Go-authored terminal approved or denied request; one decision only, with explicit reviewer grant validation",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/approval_management_contract_test.go#TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants",
+        "internal/runtime/desktoptransport/approval_confirmation_gate_phase21_test.go#TestDesktopReviewerDecisionsRequireNativeConfirmation",
+        "desktop/src/operator/approvals/index.test.tsx#revalidates the Go request before a native approval and blocks a changed deadline",
+        "desktop/src/operator/approvals/index.test.tsx#rejects confirmation after target generation changes",
+        "desktop/src/operator/approvals/index.test.tsx#submits one decision while an approval response is in flight"
+      ],
+      "source_evidence": "desktop/src/operator/approvals/decisions.ts; desktop/src/operator/approvals/confirmation.tsx; desktop/src/operator/client.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Authenticated Go approval lifecycle proves approved/denied terminal transitions; Desktop dialog plus native ConfirmationReview check prevents unconfirmed dispatch and revalidates identity/deadline."
     },
     {
       "operation": "request.explain",
@@ -7585,17 +7599,23 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/approvals",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Go reviewer runtime target/run/generation, with request ID binding for explanation detail",
+      "availability": "Go-owned explanation mode, provider readiness and persisted per-request explanation state; offline and unavailable are explicit",
+      "typed_input": "request.explain.status {} for current Go reviewer runtime",
+      "typed_output": "Go ApprovalExplainStatus with mode, available/configured and explicit readiness",
+      "preconditions": "Bound Desktop reviewer session; explanation pane uses current inspected Go request and rejects mismatched request identity",
+      "progress": "Read-only Go explanation status or per-request explanation state, not an approval or fabricated provider success",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/approval_management_contract_test.go#TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants",
+        "desktop/src/operator/approvals/explanation.test.tsx#shows actual Go explanation result and never equates an explanation with approval",
+        "desktop/src/operator/approvals/explanation.test.tsx#keeps explanation trigger disabled when Go marks provider unavailable",
+        "desktop/src/operator/approvals/explanation.test.tsx#rejects wrong request identity and discards stale results from another run"
+      ],
+      "source_evidence": "desktop/src/operator/approvals/explanation.tsx; desktop/src/operator/approvals/inspector.tsx; desktop/src/operator/client.ts; internal/application/approval_explain.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Authenticated Go reviewer response and first-class Desktop explanation pane preserve identity, readiness and advisory-only state."
     },
     {
       "operation": "request.explanation.view",
@@ -7624,17 +7644,23 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/approvals",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Go reviewer runtime target/run/generation, with request ID binding for explanation detail",
+      "availability": "Go-owned explanation mode, provider readiness and persisted per-request explanation state; offline and unavailable are explicit",
+      "typed_input": "request.explanation.view {id:string} selected from current Go request",
+      "typed_output": "Go ApprovalExplanationResult with request_id, state, attempt, advisory result or failure",
+      "preconditions": "Bound Desktop reviewer session; explanation pane uses current inspected Go request and rejects mismatched request identity",
+      "progress": "Read-only Go explanation status or per-request explanation state, not an approval or fabricated provider success",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/approval_management_contract_test.go#TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants",
+        "desktop/src/operator/approvals/explanation.test.tsx#shows actual Go explanation result and never equates an explanation with approval",
+        "desktop/src/operator/approvals/explanation.test.tsx#keeps explanation trigger disabled when Go marks provider unavailable",
+        "desktop/src/operator/approvals/explanation.test.tsx#rejects wrong request identity and discards stale results from another run"
+      ],
+      "source_evidence": "desktop/src/operator/approvals/explanation.tsx; desktop/src/operator/approvals/inspector.tsx; desktop/src/operator/client.ts; internal/application/approval_explain.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Authenticated Go reviewer response and first-class Desktop explanation pane preserve identity, readiness and advisory-only state."
     },
     {
       "operation": "request.grant.list",
@@ -8086,17 +8112,25 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/runtime",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated Desktop target/run/generation, Go operator principal, workspace and bounded status-target grant",
+      "availability": "Go status-sync hub bound to active runtime and signed cursor; unavailable/replaced run is denied",
+      "typed_input": "runtime.status.sync {target?:string,targets?:string[],workspace_id?:string,since?:signedCursor,page_after?:string,wait_ms?:bounded}",
+      "typed_output": "Go schema-versioned status full/delta page with signed cursor, revision, tombstones and resync_required",
+      "preconditions": "Rust native gateway verifies target/run/generation; Go scope enforces principal/workspace and private control credential remains server-side",
+      "progress": "Canonical Go full or delta result, atomic page assembly, bounded long poll and explicit resync or not-found denial",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/desktop_status_sync_test.go#TestDesktopStatusSyncBoundSnapshotDeltaResyncAndDenials",
+        "internal/runtime/desktoptransport/desktop_status_sync_test.go#TestDesktopStatusSyncAllTargetPaginationPreservesSignedCursorAndGrant",
+        "internal/runtime/desktoptransport/desktop_status_sync_test.go#TestDesktopStatusSyncFailsClosedOnAuthorityAndBackpressure",
+        "desktop/src/runtime/status-sync.test.ts#uses the sole native operation gateway with target, run and generation fencing",
+        "desktop/src/runtime/status-store.test.ts#assembles full pages atomically before publishing a revision, then merges delta/removals",
+        "desktop/src/runtime/status-store.test.ts#fails closed on page conflicts, transport loss and late previous-session results"
+      ],
+      "source_evidence": "internal/runtime/desktoptransport/desktop_status_sync.go; desktop/src/runtime/runtime-client.ts; desktop/src/runtime/status-store.ts; desktop/src/runtime/status-sync.ts",
+      "reason": "First-class shared Desktop RuntimeStatusStore and authenticated Go status hub preserve current principal/run, signed pagination, workspace authorization and terminal freshness without invented native readiness."
     },
     {
       "operation": "runtime.up",
@@ -11400,8 +11434,15 @@
       "source": "desktop/src/operator/llm/index.tsx",
       "mode": "normal",
       "owner": "go-runtime",
-      "status": "gap",
-      "requirement": "Conventional Go LLM provider/model/credential operator parity requires verified session-bound, managed-secret and UI test evidence."
+      "status": "live",
+      "requirement": "First-class Go-owned LLM provider inventory/details, model discovery/selection, managed credentials and current-run bounded operator actions; never reveal provider tokens.",
+      "test_evidence": [
+        "desktop/src/operator/llm/index.test.tsx#loads a provider list, status, core guards, model discovery and selection through bound runtime",
+        "desktop/src/operator/llm/index.test.tsx#sets a credential only via privileged one-time native command with target/run fencing and masked result",
+        "desktop/src/operator/llm/index.test.tsx#requires destructive confirmation before removing custom provider or clearing a managed credential",
+        "desktop/src/operator/llm/index.test.tsx#blocks all Go and protected credential operations on a stale session and rejects foreign model catalog",
+        "desktop/src/operator/llm/provider-reads.test.tsx#uses authenticated canonical provider list and detail, not status inventory"
+      ]
     },
     {
       "name": "prompt.manager",

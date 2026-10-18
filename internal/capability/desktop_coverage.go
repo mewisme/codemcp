@@ -103,7 +103,13 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 			{"native.tunnel.reconnect", "desktop/src/shell/system-center.tsx", DesktopModeNormal, "rust-native/go-tunnel", DesktopCoverageGap, "Manual reconnection must not report Go readiness from a native ACK.", nil},
 		},
 		UIEntryPoints: []DesktopCoverageEntryPoint{
-			{"llm.management", "desktop/src/operator/llm/index.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Conventional Go LLM provider/model/credential operator parity requires verified session-bound, managed-secret and UI test evidence.", nil},
+			{Name: "llm.management", Source: "desktop/src/operator/llm/index.tsx", Mode: DesktopModeNormal, Owner: "go-runtime", Status: DesktopCoverageLive, Requirement: "First-class Go-owned LLM provider inventory/details, model discovery/selection, managed credentials and current-run bounded operator actions; never reveal provider tokens.", TestEvidence: []string{
+				"desktop/src/operator/llm/index.test.tsx#loads a provider list, status, core guards, model discovery and selection through bound runtime",
+				"desktop/src/operator/llm/index.test.tsx#sets a credential only via privileged one-time native command with target/run fencing and masked result",
+				"desktop/src/operator/llm/index.test.tsx#requires destructive confirmation before removing custom provider or clearing a managed credential",
+				"desktop/src/operator/llm/index.test.tsx#blocks all Go and protected credential operations on a stale session and rejects foreign model catalog",
+				"desktop/src/operator/llm/provider-reads.test.tsx#uses authenticated canonical provider list and detail, not status inventory",
+			}},
 			{Name: "prompt.manager", Source: "desktop/src/operator/prompt-manager/page.tsx", Mode: DesktopModeNormal, Owner: "go-runtime", Status: DesktopCoverageLive, Requirement: "Go-bound global and workspace Prompt CRUD, argument-aware render preview, inherited override policy, native target/run/generation binding and skill boundaries.", TestEvidence: []string{"desktop/src/operator/prompt-manager/manager.test.tsx#keeps global Prompt inherited and explicitly creates workspace override", "desktop/src/operator/prompt-manager/manager.test.tsx#passes supplied required arguments to Go renderer, never interpolates in React", "desktop/src/operator/prompt-manager/manager.test.tsx#guards invalid scope binding before any mutation"}},
 			{Name: "auto-prompt.session-automation", Source: "desktop/src/openai/use-openai-prompts.ts", Mode: DesktopModeNormal, Owner: "chatgpt-web-shared-sessions", Status: DesktopCoverageGap, Requirement: "Deferred future session-specific Auto Prompt scheduling and injection. Prompt CRUD/preview does not certify session automation or close this gap."},
 			{Name: "desktop.settings", Source: "desktop/src/shell/settings-page.tsx", Mode: DesktopModeNormal, Owner: "desktop-local", Status: DesktopCoverageLive, Requirement: "The Desktop-only appearance, notifications, preference and Developer toggle screens never invoke Go runtime configuration; runtime config and developer source controls live under /runtime.", TestEvidence: []string{
@@ -191,6 +197,73 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 			Reason:         reason,
 		}
 		switch spec.ID {
+		case RuntimeStatusSync:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Desktop target/run/generation, Go operator principal, workspace and bounded status-target grant"
+				row.Availability = "Go status-sync hub bound to active runtime and signed cursor; unavailable/replaced run is denied"
+				row.TypedInput = "runtime.status.sync {target?:string,targets?:string[],workspace_id?:string,since?:signedCursor,page_after?:string,wait_ms?:bounded}"
+				row.TypedOutput = "Go schema-versioned status full/delta page with signed cursor, revision, tombstones and resync_required"
+				row.Preconditions = "Rust native gateway verifies target/run/generation; Go scope enforces principal/workspace and private control credential remains server-side"
+				row.Progress = "Canonical Go full or delta result, atomic page assembly, bounded long poll and explicit resync or not-found denial"
+				row.SourceEvidence = "internal/runtime/desktoptransport/desktop_status_sync.go; desktop/src/runtime/runtime-client.ts; desktop/src/runtime/status-store.ts; desktop/src/runtime/status-sync.ts"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/desktop_status_sync_test.go#TestDesktopStatusSyncBoundSnapshotDeltaResyncAndDenials",
+					"internal/runtime/desktoptransport/desktop_status_sync_test.go#TestDesktopStatusSyncAllTargetPaginationPreservesSignedCursorAndGrant",
+					"internal/runtime/desktoptransport/desktop_status_sync_test.go#TestDesktopStatusSyncFailsClosedOnAuthorityAndBackpressure",
+					"desktop/src/runtime/status-sync.test.ts#uses the sole native operation gateway with target, run and generation fencing",
+					"desktop/src/runtime/status-store.test.ts#assembles full pages atomically before publishing a revision, then merges delta/removals",
+					"desktop/src/runtime/status-store.test.ts#fails closed on page conflicts, transport loss and late previous-session results",
+				}
+				row.Reason = "First-class shared Desktop RuntimeStatusStore and authenticated Go status hub preserve current principal/run, signed pagination, workspace authorization and terminal freshness without invented native readiness."
+			}
+		case RequestExplainStatus, RequestExplanationView:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Go reviewer runtime target/run/generation, with request ID binding for explanation detail"
+				row.Availability = "Go-owned explanation mode, provider readiness and persisted per-request explanation state; offline and unavailable are explicit"
+				row.Preconditions = "Bound Desktop reviewer session; explanation pane uses current inspected Go request and rejects mismatched request identity"
+				row.Progress = "Read-only Go explanation status or per-request explanation state, not an approval or fabricated provider success"
+				row.SourceEvidence = "desktop/src/operator/approvals/explanation.tsx; desktop/src/operator/approvals/inspector.tsx; desktop/src/operator/client.ts; internal/application/approval_explain.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/approval_management_contract_test.go#TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants",
+					"desktop/src/operator/approvals/explanation.test.tsx#shows actual Go explanation result and never equates an explanation with approval",
+					"desktop/src/operator/approvals/explanation.test.tsx#keeps explanation trigger disabled when Go marks provider unavailable",
+					"desktop/src/operator/approvals/explanation.test.tsx#rejects wrong request identity and discards stale results from another run",
+				}
+				if spec.ID == RequestExplainStatus {
+					row.TypedInput = "request.explain.status {} for current Go reviewer runtime"
+					row.TypedOutput = "Go ApprovalExplainStatus with mode, available/configured and explicit readiness"
+				} else {
+					row.TypedInput = "request.explanation.view {id:string} selected from current Go request"
+					row.TypedOutput = "Go ApprovalExplanationResult with request_id, state, attempt, advisory result or failure"
+				}
+				row.Reason = "Authenticated Go reviewer response and first-class Desktop explanation pane preserve identity, readiness and advisory-only state."
+			}
+		case RequestApprove, RequestDeny:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated current Go reviewer target/run/generation, Go request identity and registered workspace"
+				row.Availability = "Go review owner requires a pending unexpired request and rejects resolved/deadline-expired requests"
+				row.Preconditions = "First-class Desktop confirmation dialog, native confirmed=true, current Go request re-read and matching runtime/workspace/eligibility"
+				row.Progress = "Go-authored terminal approved or denied request; one decision only, with explicit reviewer grant validation"
+				row.SourceEvidence = "desktop/src/operator/approvals/decisions.ts; desktop/src/operator/approvals/confirmation.tsx; desktop/src/operator/client.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/approval_management_contract_test.go#TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants",
+					"internal/runtime/desktoptransport/approval_confirmation_gate_phase21_test.go#TestDesktopReviewerDecisionsRequireNativeConfirmation",
+					"desktop/src/operator/approvals/index.test.tsx#revalidates the Go request before a native approval and blocks a changed deadline",
+					"desktop/src/operator/approvals/index.test.tsx#rejects confirmation after target generation changes",
+					"desktop/src/operator/approvals/index.test.tsx#submits one decision while an approval response is in flight",
+				}
+				if spec.ID == RequestApprove {
+					row.TypedInput = "request.approve {id:string,reason?:string,allow_similar?:boolean}, confirmed=true"
+					row.TypedOutput = "Go terminal approved ReviewRequest, optional permission-scoped temporary grant when Go policy permits"
+				} else {
+					row.TypedInput = "request.deny {id:string,reason?:string}, confirmed=true"
+					row.TypedOutput = "Go terminal denied ReviewRequest, no grant"
+				}
+				row.Reason = "Authenticated Go approval lifecycle proves approved/denied terminal transitions; Desktop dialog plus native ConfirmationReview check prevents unconfirmed dispatch and revalidates identity/deadline."
+			}
 		case RequestList, RequestView, RequestGrantList:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
 				row.State = DesktopCoverageLive

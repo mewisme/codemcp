@@ -524,7 +524,7 @@ func TestDesktopInvokeUsesCanonicalDispatcherContextAndConfirmation(t *testing.T
 	for _, operation := range representative {
 		spec, _ := capability.Lookup(operation)
 		payload := InvokePayload{Input: json.RawMessage(`{}`)}
-		if spec.Confirmation.Mode == capability.ConfirmationRequired {
+		if spec.Confirmation.Mode == capability.ConfirmationRequired || spec.Confirmation.Mode == capability.ConfirmationReview {
 			payload.Confirmed = true
 		}
 		raw, err := json.Marshal(payload)
