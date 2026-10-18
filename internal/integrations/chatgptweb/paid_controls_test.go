@@ -14,16 +14,15 @@ func paidReadyTab() *driverFakeTab {
 	return tab
 }
 
-func TestPaidControlsApplyAutomaticModelAndTaskEffort(t *testing.T) {
+func TestPaidControlsPreserveDefaultModelAndAdjustTaskEffort(t *testing.T) {
 	for _, tc := range []struct {
 		name, prompt, model string
 		effort              EffortIntent
-		wantAuto            int
 	}{
-		{"simple task uses low", "What is Go?", "", EffortLow, 1},
-		{"audit uses medium", "Audit the desktop runtime", "", EffortMedium, 1},
-		{"migration uses high", "Migrate a distributed architecture", "", EffortHigh, 1},
-		{"explicit model wins", "Migrate a distributed architecture", "GPT-6", EffortHigh, 0},
+		{"simple task uses low", "What is Go?", "", EffortLow},
+		{"audit uses medium", "Audit the desktop runtime", "", EffortMedium},
+		{"migration uses high", "Migrate a distributed architecture", "", EffortHigh},
+		{"explicit model wins", "Migrate a distributed architecture", "GPT-6", EffortHigh},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tab := paidReadyTab()
@@ -33,10 +32,10 @@ func TestPaidControlsApplyAutomaticModelAndTaskEffort(t *testing.T) {
 			if err != nil {
 				t.Fatalf("paid adjustment interrupted safe turn: %v", err)
 			}
-			if tab.autoModelCalls != tc.wantAuto || tab.paidSliderCalls != 1 || tab.sliderAdjustmentCalls != 1 ||
+			if tab.paidSliderCalls != 1 || tab.sliderAdjustmentCalls != 1 ||
 				tab.recoveryCalls < 1 || tab.focusCalls < 1 || tab.attachCalls != 1 || tab.sendCalls != 1 {
-				t.Fatalf("bad sequence: auto=%d inspect=%d adjust=%d recover=%d focus=%d attach=%d send=%d",
-					tab.autoModelCalls, tab.paidSliderCalls, tab.sliderAdjustmentCalls, tab.recoveryCalls, tab.focusCalls, tab.attachCalls, tab.sendCalls)
+				t.Fatalf("bad sequence: inspect=%d adjust=%d recover=%d focus=%d attach=%d send=%d",
+					tab.paidSliderCalls, tab.sliderAdjustmentCalls, tab.recoveryCalls, tab.focusCalls, tab.attachCalls, tab.sendCalls)
 			}
 			if (tc.model != "" && tab.chatModeCalls != 1) || (tc.model == "" && tab.chatModeCalls != 0) {
 				t.Fatalf("unexpected Chat mode preference call count: %d", tab.chatModeCalls)
@@ -56,8 +55,6 @@ func TestPaidControlFailuresSoftSkipWithoutUnsafeSubmission(t *testing.T) {
 		name, reason string
 		setup        func(*driverFakeTab)
 	}{
-		{"model UI drift", "auto_model_unavailable", func(tab *driverFakeTab) { tab.autoModelErr = errors.New("untrusted page said token=secret") }},
-		{"no model row", "no_selectable_model", func(tab *driverFakeTab) { tab.autoModel.Selected = false }},
 		{"slider UI drift", "slider_inspection_unavailable", func(tab *driverFakeTab) { tab.paidSliderErr = errors.New("slider DOM changed") }},
 		{"no slider", "slider_unavailable", func(tab *driverFakeTab) { tab.paidSlider.Available = false }},
 		{"invalid slider ticks", "slider_bounds_unsupported", func(tab *driverFakeTab) { tab.paidSlider.Maximum = "invalid" }},
@@ -90,7 +87,7 @@ func TestPaidControlFailuresSoftSkipWithoutUnsafeSubmission(t *testing.T) {
 
 func TestPaidControlSoftFailureDoesNotBypassComposerSafety(t *testing.T) {
 	tab := paidReadyTab()
-	tab.autoModelErr = errors.New("selector mismatch")
+	tab.paidSliderErr = errors.New("selector mismatch")
 	tab.recoveryErr = errors.New("modal still intercepts input")
 	driver := testDriver(t, tab)
 	_, err := driver.Start(context.Background(), TurnRequest{Prompt: "task"})
@@ -105,7 +102,7 @@ func TestPaidControlFollowupsDoNotChangeModelOrEffort(t *testing.T) {
 	if _, err := driver.Start(context.Background(), TurnRequest{Prompt: "task"}); err != nil {
 		t.Fatal(err)
 	}
-	firstAuto, firstInspect, firstAdjust := tab.autoModelCalls, tab.paidSliderCalls, tab.sliderAdjustmentCalls
+	firstInspect, firstAdjust := tab.paidSliderCalls, tab.sliderAdjustmentCalls
 	final := readySurface()
 	final.UserTurns, final.AssistantTurns = 1, 1
 	final.LatestAssistantText, final.CompletionActionVisible = "completed", true
@@ -119,10 +116,10 @@ func TestPaidControlFollowupsDoNotChangeModelOrEffort(t *testing.T) {
 	if _, err := driver.FollowUp(context.Background(), "Follow up"); err != nil {
 		t.Fatal(err)
 	}
-	if tab.autoModelCalls != firstAuto || tab.paidSliderCalls != firstInspect || tab.sliderAdjustmentCalls != firstAdjust ||
+	if tab.paidSliderCalls != firstInspect || tab.sliderAdjustmentCalls != firstAdjust ||
 		tab.attachCalls != 2 || tab.sendCalls != 2 {
-		t.Fatalf("follow-up reconfigured paid controls: auto=%d inspect=%d adjust=%d attach=%d send=%d",
-			tab.autoModelCalls, tab.paidSliderCalls, tab.sliderAdjustmentCalls, tab.attachCalls, tab.sendCalls)
+		t.Fatalf("follow-up reconfigured paid controls: inspect=%d adjust=%d attach=%d send=%d",
+			tab.paidSliderCalls, tab.sliderAdjustmentCalls, tab.attachCalls, tab.sendCalls)
 	}
 }
 
@@ -131,7 +128,7 @@ func TestPaidDOMScriptsFitDesktopTransportAndAvoidDirectAPIs(t *testing.T) {
 	if !ok {
 		t.Fatal("64-tick slider should be supported")
 	}
-	for _, expression := range []string{autoModelSelectionExpression(), preferChatModeExpression(), inspectPaidSliderExpression(), adjustPaidSliderExpression(63, ticks)} {
+	for _, expression := range []string{preferChatModeExpression(), inspectPaidSliderExpression(), adjustPaidSliderExpression(63, ticks)} {
 		if len(expression) >= 32*1024 {
 			t.Fatalf("Desktop WebSurface Evaluate expression exceeds 32 KiB: %d", len(expression))
 		}

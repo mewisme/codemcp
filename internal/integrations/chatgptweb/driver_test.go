@@ -56,11 +56,8 @@ type driverFakeTab struct {
 	onboardingNeverClears            bool
 	onboardingPendingPolls           int
 	onboardingClicked                bool
-	autoModelCalls                   int
 	chatModeCalls                    int
 	chatModeErr                      error
-	autoModelErr                     error
-	autoModel                        autoModelSelectionResult
 	paidSliderCalls                  int
 	paidSliderErr                    error
 	paidSlider                       paidSliderSnapshot
@@ -121,7 +118,6 @@ func newDriverFakeTab() *driverFakeTab {
 		done:             make(chan struct{}),
 		controls:         controlResult{ModelVerified: true},
 		send:             sendResult{Activated: true},
-		autoModel:        autoModelSelectionResult{Selected: true},
 		sliderAdjustment: sliderAdjustmentResult{Verified: true},
 		thinkResult:      freeThinkResult{Verified: true, Reason: "verified"},
 		composerFocused:  true,
@@ -274,17 +270,6 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 			value.ModelControlCount = 0
 			value.ThinkControlCount = 0
 		}
-		return nil
-	case strings.Contains(expression, "/*codemcp:auto-model*/"):
-		tab.autoModelCalls++
-		if tab.autoModelErr != nil {
-			return tab.autoModelErr
-		}
-		value, ok := result.(*autoModelSelectionResult)
-		if !ok {
-			return errors.New("auto model result type mismatch")
-		}
-		*value = tab.autoModel
 		return nil
 	case strings.Contains(expression, "/*codemcp:prefer-chat-mode*/"):
 		tab.chatModeCalls++

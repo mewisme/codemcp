@@ -41,10 +41,10 @@ func TestFreeThinkIntentChangesOnlyStandaloneControl(t *testing.T) {
 			if err != nil || result.State != TurnFinal {
 				t.Fatalf("Free Think interrupted safe turn: result=%+v err=%v", result, err)
 			}
-			if tab.thinkCalls != 1 || tab.autoModelCalls != 0 || tab.paidSliderCalls != 0 ||
+			if tab.thinkCalls != 1 || tab.paidSliderCalls != 0 ||
 				tab.attachCalls != 1 || tab.sendCalls != 1 || tab.recoveryCalls == 0 || tab.focusCalls == 0 {
-				t.Fatalf("unexpected controls or submission: Think=%d model=%d slider=%d attach=%d send=%d recover=%d focus=%d",
-					tab.thinkCalls, tab.autoModelCalls, tab.paidSliderCalls, tab.attachCalls, tab.sendCalls, tab.recoveryCalls, tab.focusCalls)
+				t.Fatalf("unexpected controls or submission: Think=%d slider=%d attach=%d send=%d recover=%d focus=%d",
+					tab.thinkCalls, tab.paidSliderCalls, tab.attachCalls, tab.sendCalls, tab.recoveryCalls, tab.focusCalls)
 			}
 			wantState := "const desired=false"
 			if tc.wantEnabled {

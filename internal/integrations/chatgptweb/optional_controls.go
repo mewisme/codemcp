@@ -73,26 +73,14 @@ func optionalAdjustmentTimeout(controlTimeout time.Duration) time.Duration {
 	return budget
 }
 
-// configurePaidControls uses a single bounded budget for all optional
-// interactions. A missing or drifting model/slider is a soft skip. Strict model
-// verification happens separately and always takes precedence.
-func (driver *Driver) configurePaidControls(ctx context.Context, request TurnRequest, capabilities controlCapabilities) {
+// configurePaidControls adjusts only the existing model's effort slider.
+// Explicit model selection is handled separately.
+func (driver *Driver) configurePaidControls(ctx context.Context, capabilities controlCapabilities) {
 	if capabilities.ModelControlCount != 1 {
 		return
 	}
 	controlCtx, cancel := context.WithTimeout(ctx, optionalAdjustmentTimeout(driver.controlTimeout))
 	defer cancel()
-	if strings.TrimSpace(request.Model) == "" {
-		result, err := selectAutomaticModel(controlCtx, driver.tab)
-		if err != nil {
-			driver.recordOptionalControlDiagnostic("skipped", "auto_model_unavailable")
-			return
-		}
-		if !result.Selected {
-			driver.recordOptionalControlDiagnostic("skipped", "no_selectable_model")
-			return
-		}
-	}
 	inspected, err := inspectPaidSlider(controlCtx, driver.tab)
 	if err != nil {
 		driver.recordOptionalControlDiagnostic("skipped", "slider_inspection_unavailable")
@@ -189,14 +177,13 @@ func (driver *Driver) prepareControlsAndComposer(ctx context.Context, request Tu
 			selectionErr = driverError(ErrorModelMismatch, "model controls", "requested model was not verified", nil)
 		}
 	}
-	// Always preserve explicit model as the strict authoritative selection.
-	// Automatic model/slider interaction is best-effort and only runs on the
-	// first turn, never on retained follow-up conversations.
+	// Effort adjustment is best-effort on the first turn; explicit model
+	// selection remains a separate strict operation.
 	if initial && selectionErr == nil && capabilityAvailable && ctx.Err() == nil {
 		if capabilities.ThinkControlCount == 1 && capabilities.SliderCount == 0 {
 			driver.configureStandaloneThink(ctx, capabilities)
 		} else {
-			driver.configurePaidControls(ctx, request, capabilities)
+			driver.configurePaidControls(ctx, capabilities)
 		}
 	}
 

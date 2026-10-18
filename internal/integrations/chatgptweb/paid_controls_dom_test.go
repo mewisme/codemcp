@@ -74,7 +74,7 @@ const html=trigger+(opts.duplicateTrigger?trigger:'')+'<form><div data-testid="p
   mode+'<div role="menu" data-picker hidden><div data-model-picker-view="simple">'+toggle+slider+(opts.twoSliders?slider:'')+'</div>'+modelView+'</div>';
 const dom=new JSDOM(html,{url:opts.foreign?'https://example.org':'https://chatgpt.com/?temporary-chat=true',runScripts:'outside-only'});
 const w=dom.window,d=w.document;
-let clicks=0,modelClicks=0,keyEvents=0,inputs=0;
+let clicks=0,modelClicks=0,modelViewClicks=0,keyEvents=0,inputs=0;
 w.HTMLElement.prototype.getBoundingClientRect=function(){return {width:200,height:30};};
 d.execCommand=()=>{inputs++;throw Error('control expressions must not mutate composer');};
 w.HTMLElement.prototype.click=function(){
@@ -88,6 +88,7 @@ w.HTMLElement.prototype.click=function(){
    const menu=d.querySelector('[data-picker]');menu.hidden=!menu.hidden;this.setAttribute('aria-expanded',String(!menu.hidden));return;
  }
  if(this.hasAttribute('data-model-picker-view-toggle')){
+   modelViewClicks++;
    d.querySelector('[data-advanced]').hidden=false;
    this.setAttribute('aria-expanded','true');
    return;
@@ -120,9 +121,11 @@ function installSliderHandlers(){
 installSliderHandlers();
 async function evaluate(expression){return await w.eval(expression);}
 (async()=>{
- const result={auto:null,inspect:null,adjust:null,selected:'',mode:'',value:'',label:'',modelClicks:0,keyEvents:0,inputs:0};
- try {result.auto=await evaluate(process.argv[3]);}
- catch(e){result.auto={error:e.message};}
+ const result={inspect:null,adjust:null,selected:'',mode:'',modeError:'',value:'',label:'',modelClicks:0,modelViewClicks:0,keyEvents:0,inputs:0};
+ if(opts.explicit){
+   try {await evaluate(process.argv[3]);}
+   catch(e){result.modeError=e.message;}
+ }
  try {result.inspect=await evaluate(process.argv[4]);}
  catch(e){result.inspect={error:e.message};}
  if(result.inspect?.available){
@@ -134,32 +137,31 @@ async function evaluate(expression){return await w.eval(expression);}
  result.mode=d.querySelector('[data-mode="Chat"]')?.getAttribute('aria-selected')||'';
  result.value=d.querySelector('[role="slider"]')?.getAttribute('aria-valuenow')||'';
  result.label=d.querySelector('[role="slider"]')?.getAttribute('aria-valuetext')||'';
- result.modelClicks=modelClicks;result.keyEvents=keyEvents;result.inputs=inputs;
+ result.modelClicks=modelClicks;result.modelViewClicks=modelViewClicks;result.keyEvents=keyEvents;result.inputs=inputs;
  process.stdout.write(JSON.stringify(result));w.close();
 })();
 `
 	cases := []struct {
-		name             string
-		options          map[string]any
-		effort           EffortIntent
-		wantModel        string
-		wantValue        string
-		wantMode         bool
-		wantError        bool
-		wantNoSlider     bool
-		wantNoModelClick bool
+		name         string
+		options      map[string]any
+		effort       EffortIntent
+		wantModel    string
+		wantValue    string
+		wantMode     bool
+		wantError    bool
+		wantNoSlider bool
 	}{
-		{name: "nested first unlocked skips header", options: map[string]any{}, effort: EffortMedium, wantModel: "GPT-6", wantValue: "1"},
-		{name: "six levels high with mode switch", options: map[string]any{"max": 5, "mode": true}, effort: EffortHigh, wantModel: "GPT-6", wantValue: "5", wantMode: true},
-		{name: "explicit model only changes Chat mode and slider", options: map[string]any{"mode": true, "explicit": true}, effort: EffortMedium, wantValue: "1", wantMode: true, wantNoModelClick: true},
-		{name: "six levels medium", options: map[string]any{"max": 5}, effort: EffortMedium, wantModel: "GPT-6", wantValue: "3"},
-		{name: "already selected model and slider", options: map[string]any{"preselected": true, "current": 1}, effort: EffortMedium, wantModel: "GPT-6", wantValue: "1", wantNoModelClick: true},
-		{name: "flat simple picker", options: map[string]any{"nested": false}, effort: EffortHigh, wantModel: "GPT-6", wantValue: "2"},
-		{name: "model and slider rerender", options: map[string]any{"rerenderModel": true, "rerenderSlider": true}, effort: EffortHigh, wantModel: "GPT-6", wantValue: "2"},
+		{name: "nested picker keeps default model", options: map[string]any{}, effort: EffortMedium, wantValue: "1"},
+		{name: "six levels high leaves mode and model unchanged", options: map[string]any{"max": 5, "mode": true}, effort: EffortHigh, wantValue: "5"},
+		{name: "explicit model only changes Chat mode and slider", options: map[string]any{"mode": true, "explicit": true}, effort: EffortMedium, wantValue: "1", wantMode: true},
+		{name: "six levels medium", options: map[string]any{"max": 5}, effort: EffortMedium, wantValue: "3"},
+		{name: "preselected model stays selected", options: map[string]any{"preselected": true, "current": 1}, effort: EffortMedium, wantModel: "GPT-6", wantValue: "1"},
+		{name: "flat simple picker", options: map[string]any{"nested": false}, effort: EffortHigh, wantValue: "2"},
+		{name: "slider rerender without choosing model", options: map[string]any{"rerenderSlider": true}, effort: EffortHigh, wantValue: "2"},
 		{name: "no selectable model", options: map[string]any{"allLocked": true}, effort: EffortMedium, wantValue: "1"},
-		{name: "missing slider", options: map[string]any{"noSlider": true}, effort: EffortHigh, wantModel: "GPT-6", wantNoSlider: true},
-		{name: "ambiguous slider", options: map[string]any{"twoSliders": true}, effort: EffortMedium, wantModel: "GPT-6", wantNoSlider: true},
-		{name: "unresponsive slider", options: map[string]any{"unresponsiveSlider": true}, effort: EffortHigh, wantModel: "GPT-6", wantError: true},
+		{name: "missing slider", options: map[string]any{"noSlider": true}, effort: EffortHigh, wantNoSlider: true},
+		{name: "ambiguous slider", options: map[string]any{"twoSliders": true}, effort: EffortMedium, wantNoSlider: true},
+		{name: "unresponsive slider", options: map[string]any{"unresponsiveSlider": true}, effort: EffortHigh, wantError: true},
 		{name: "multiple model triggers", options: map[string]any{"duplicateTrigger": true}, effort: EffortMedium, wantError: true},
 		{name: "different origin", options: map[string]any{"foreign": true}, effort: EffortMedium, wantError: true},
 	}
@@ -181,21 +183,12 @@ async function evaluate(expression){return await w.eval(expression);}
 			if err != nil {
 				t.Fatal(err)
 			}
-			selectorExpression := autoModelSelectionExpression()
-			if tc.options["explicit"] == true {
-				selectorExpression = preferChatModeExpression()
-			}
-			command := exec.Command(node, "-e", runner, jsdom, string(encoded), selectorExpression, inspectPaidSliderExpression(), adjustPaidSliderExpression(target, ticks))
+			command := exec.Command(node, "-e", runner, jsdom, string(encoded), preferChatModeExpression(), inspectPaidSliderExpression(), adjustPaidSliderExpression(target, ticks))
 			output, err := command.CombinedOutput()
 			if err != nil {
 				t.Fatalf("DOM evaluation failed: %v: %s", err, output)
 			}
 			var got struct {
-				Auto struct {
-					Selected bool   `json:"selected"`
-					Changed  bool   `json:"changed"`
-					Error    string `json:"error"`
-				} `json:"auto"`
 				Inspect struct {
 					Available bool   `json:"available"`
 					Error     string `json:"error"`
@@ -204,13 +197,15 @@ async function evaluate(expression){return await w.eval(expression);}
 					Verified bool   `json:"verified"`
 					Error    string `json:"error"`
 				} `json:"adjust"`
-				Selected    string `json:"selected"`
-				Mode        string `json:"mode"`
-				Value       string `json:"value"`
-				Label       string `json:"label"`
-				ModelClicks int    `json:"modelClicks"`
-				KeyEvents   int    `json:"keyEvents"`
-				Inputs      int    `json:"inputs"`
+				Selected        string `json:"selected"`
+				Mode            string `json:"mode"`
+				ModeError       string `json:"modeError"`
+				Value           string `json:"value"`
+				Label           string `json:"label"`
+				ModelClicks     int    `json:"modelClicks"`
+				ModelViewClicks int    `json:"modelViewClicks"`
+				KeyEvents       int    `json:"keyEvents"`
+				Inputs          int    `json:"inputs"`
 			}
 			if err := json.Unmarshal(output, &got); err != nil {
 				t.Fatalf("invalid JS result: %v %s", err, output)
@@ -219,19 +214,22 @@ async function evaluate(expression){return await w.eval(expression);}
 				t.Fatalf("paid controls mutated prompt: %+v", got)
 			}
 			if tc.wantError {
-				if got.Auto.Error == "" && got.Adjust.Error == "" {
+				if got.ModeError == "" && got.Inspect.Error == "" && got.Adjust.Error == "" {
 					t.Fatalf("expected safe failure but got %+v", got)
 				}
 				return
 			}
-			if got.Auto.Error != "" || got.Inspect.Error != "" || got.Selected != tc.wantModel {
-				t.Fatalf("auto picker mismatch: %+v", got)
+			if got.ModeError != "" || got.Inspect.Error != "" || got.Selected != tc.wantModel {
+				t.Fatalf("default model was not preserved: %+v", got)
 			}
 			if tc.wantMode && got.Mode != "true" {
 				t.Fatalf("Chat mode was not selected: %+v", got)
 			}
-			if tc.wantNoModelClick && got.ModelClicks != 0 {
-				t.Fatalf("already selected model clicked again: %+v", got)
+			if got.ModelClicks != 0 || got.ModelViewClicks != 0 {
+				t.Fatalf("effort adjustment touched model selection: %+v", got)
+			}
+			if tc.options["mode"] == true && !tc.wantMode && got.Mode != "false" {
+				t.Fatalf("automatic effort adjustment unexpectedly changed mode: %+v", got)
 			}
 			if tc.wantNoSlider {
 				if got.Inspect.Available {

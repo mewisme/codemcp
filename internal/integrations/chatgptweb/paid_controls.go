@@ -15,10 +15,8 @@ func paidPickerPrelude() string {
 	return fmt.Sprintf(`%s
 %s
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-const rows=menu=>[...menu.querySelectorAll(%s)].filter(visible);
 const label=el=>(el.getAttribute('aria-label')||el.innerText||el.textContent||'').replace(/\s+/g,' ').trim();
 const disabled=el=>!!(el.disabled||el.closest('[aria-disabled="true"],[inert]')||el.getAttribute('data-disabled')==='true');
-const modelRow=el=>!!label(el)&&!disabled(el)&&!el.closest('[role="heading"]')&&!/^(latest|models|model|select model|recommended|other models)$/i.test(label(el));
 const modelControl=()=>{const buttons=controls();if(buttons.length!==1)throw new Error('model control unavailable or ambiguous');return buttons[0];};
 const openPicker=async()=>{
   if(location.origin!=='https://chatgpt.com')throw new Error('model picker origin changed');
@@ -32,22 +30,6 @@ const openPicker=async()=>{
     if(menus.length>1||Date.now()>=until)throw new Error('model picker unavailable or ambiguous');
     await sleep(70);
   }
-};
-const openModelView=async()=>{
-  let menu=await openPicker();
-  const toggles=[...menu.querySelectorAll('[data-model-picker-view-toggle],[role="menuitem"][aria-expanded]')].filter(visible)
-    .filter(el=>!disabled(el))
-    .filter(el=>el.hasAttribute('data-model-picker-view-toggle')||/^select model$/i.test(label(el)));
-  if(toggles.length>1)throw new Error('model view toggle ambiguous');
-  if(toggles.length===1){
-    const toggle=toggles[0];
-    if(toggle.getAttribute('aria-expanded')!=='true'&&toggle.getAttribute('data-state')!=='open'){
-      toggle.click();
-      await sleep(80);
-      menu=await openPicker();
-    }
-  }
-  return menu;
 };
 const preferChatMode=async()=>{
   const editors=[...document.querySelectorAll(%s)].filter(visible);
@@ -75,33 +57,7 @@ const preferChatMode=async()=>{
     const chatNow=refreshed.flatMap(el=>[...el.querySelectorAll('button,[role="tab"],[role="radio"]')]).filter(visible).filter(el=>label(el)==='Chat');
     if(chatNow.length!==1||!active(chatNow[0]))throw new Error('Chat mode was not verified');
   }
-};`, visiblePrelude(), modelPopoverDetectionPrelude(), jsString(ModelItemSelector), jsString(ComposerSelector), jsString(ComposerSelector))
-}
-
-type autoModelSelectionResult struct {
-	Selected bool   `json:"selected"`
-	Changed  bool   `json:"changed"`
-	Reason   string `json:"reason"`
-}
-
-func autoModelSelectionExpression() string {
-	return fmt.Sprintf(`/*codemcp:auto-model*/(async()=>{%s
-if(location.origin!=='https://chatgpt.com')throw new Error('automatic model origin changed');
-await preferChatMode();
-let menu=await openModelView();
-let selectable=rows(menu).filter(modelRow);
-if(selectable.length===0)return {selected:false,changed:false,reason:'no_selectable_model'};
-const first=selectable[0];
-const requestedName=label(first).slice(0,100);
-if(first.getAttribute('aria-checked')==='true')return {selected:true,changed:false,reason:'already_selected'};
-first.click();
-await sleep(110);
-menu=await openModelView();
-selectable=rows(menu).filter(modelRow);
-const matches=selectable.filter(el=>label(el)===requestedName);
-if(matches.length!==1||matches[0].getAttribute('aria-checked')!=='true')throw new Error('auto model choice not verified');
-return {selected:true,changed:true,reason:'model_verified'};
-})()`, paidPickerPrelude())
+};`, visiblePrelude(), modelPopoverDetectionPrelude(), jsString(ComposerSelector), jsString(ComposerSelector))
 }
 
 func preferChatModeExpression() string {
@@ -122,14 +78,6 @@ func preferChatMode(ctx context.Context, tab browser.BrowserTab) error {
 		return fmt.Errorf("chat mode preference could not be verified")
 	}
 	return nil
-}
-
-func selectAutomaticModel(ctx context.Context, tab browser.BrowserTab) (autoModelSelectionResult, error) {
-	var result autoModelSelectionResult
-	if err := tab.Evaluate(ctx, autoModelSelectionExpression(), &result); err != nil {
-		return autoModelSelectionResult{}, err
-	}
-	return result, nil
 }
 
 type paidSliderSnapshot struct {

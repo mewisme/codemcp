@@ -61,6 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ChatGPT Web managed-agent turns now retain the ChatGPT-selected default model instead of automatically opening the model list and choosing its first entry. The first-turn paid control flow changes only the available effort slider, while explicit model requests continue to use their separate verified selection path.
+
 - Canonical V2 authoring now stores only structural IDs, execution/task states, scheduling and semantic `content_ref` anchors in YAML. Plan title/overview, phase and task descriptions, and acceptance labels are authored exclusively in Markdown content; read projections resolve those anchors for existing clients. Legacy V2 remains readable without changing its prior content identity; the workspace's active V2 plans are migrated through checked CAS writes with their existing task progress, ordering, scheduling, acceptance and completed-history evidence preserved.
 
 - Canonical V2 plans now expose `overview` only at the plan root, not on individual phases. Phase-specific requirements live in semantic Markdown `details`; V1-to-V2 conversion retains phase prose there instead of duplicating it in YAML. The `create_plan` contract rejects nested phase overviews. Existing V2 plans with legacy phase overviews remain readable at their original content identities, and canonical updates preserve that text in Markdown while leaving ordering, priorities, task status and completed history intact.
