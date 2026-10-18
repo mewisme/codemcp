@@ -53,6 +53,7 @@ type PlanQueuePreview struct {
 	RecommendationReason string               `json:"recommendation_reason"`
 	ActiveBindings       []PlanQueueLease     `json:"active_bindings"`
 	Focus                *PlanSummary         `json:"focus,omitempty"`
+	Preemption           *PhasePreemption     `json:"preemption,omitempty"`
 }
 
 type queueArtifact struct {
@@ -351,6 +352,11 @@ func previewPlanQueueWithScheduling(workspaceRoot, worktreeID, focusName string,
 		result.RecommendationReason = "Highest authored eligible priority; ties are resolved by exact plan name. Dependency blockers never receive a priority override."
 	default:
 		result.RecommendationReason = "No eligible enabled plan with fully completed hard prerequisites."
+	}
+	if len(leases) == 1 {
+		if decision, assessErr := AssessPhasePreemption(result, leases[0].PlanName, leases[0].Closed); assessErr == nil && decision.RequiredAtBoundary {
+			result.Preemption = &decision
+		}
 	}
 	return result, nil
 }

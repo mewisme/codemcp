@@ -22,14 +22,18 @@ type AgentCompleteResult struct {
 type PlanClosureVerifier func(context.Context, plandoc.ExecutionBinding) error
 
 func RegisterAgentCompletionTool(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, planWorktreeManagers ...*plandoc.WorktreeManager) {
-	registerAgentCompletionTool(registry, service, planExecutions, managedAgents, tempDirectories, nil, planWorktreeManagers...)
+	registerAgentCompletionTool(registry, service, planExecutions, managedAgents, tempDirectories, nil, nil, nil, planWorktreeManagers...)
 }
 
 func RegisterAgentCompletionToolVerified(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, verify PlanClosureVerifier, planWorktreeManagers ...*plandoc.WorktreeManager) {
-	registerAgentCompletionTool(registry, service, planExecutions, managedAgents, tempDirectories, verify, planWorktreeManagers...)
+	registerAgentCompletionTool(registry, service, planExecutions, managedAgents, tempDirectories, verify, nil, nil, planWorktreeManagers...)
 }
 
-func registerAgentCompletionTool(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, verify PlanClosureVerifier, planWorktreeManagers ...*plandoc.WorktreeManager) {
+func RegisterAgentCompletionToolWithHandoff(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, verify PlanClosureVerifier, terminalGuard func(context.Context, plandoc.ExecutionBinding, string) error, onCompleted func(context.Context, plandoc.ExecutionBinding), planWorktreeManagers ...*plandoc.WorktreeManager) {
+	registerAgentCompletionTool(registry, service, planExecutions, managedAgents, tempDirectories, verify, terminalGuard, onCompleted, planWorktreeManagers...)
+}
+
+func registerAgentCompletionTool(registry *Registry, service *agentcompletion.Service, planExecutions *plandoc.ExecutionManager, managedAgents *managedagent.Manager, tempDirectories *TempDirectoryManager, verify PlanClosureVerifier, terminalGuard func(context.Context, plandoc.ExecutionBinding, string) error, onCompleted func(context.Context, plandoc.ExecutionBinding), planWorktreeManagers ...*plandoc.WorktreeManager) {
 	if registry == nil {
 		return
 	}
@@ -131,6 +135,8 @@ func registerAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 				worktreeScoped = true
 			}
 		}
+		var acceptedPhase plandoc.ExecutionBinding
+		var acceptedPhaseFound bool
 		if planExecutions != nil {
 			binding, ok := planExecutions.Lookup(sessionKey, workspaceID)
 			if worktreeScoped {
@@ -141,7 +147,14 @@ func registerAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 					return Result{}, err
 				}
 			}
+			if ok && terminalGuard != nil {
+				if err := terminalGuard(ctx, binding, string(completionStatus)); err != nil {
+					return Result{}, err
+				}
+			}
 			if ok && completionStatus == agentcompletion.StatusCompleted {
+				acceptedPhase = binding
+				acceptedPhaseFound = true
 				if !binding.Closed {
 					return Result{}, fmt.Errorf("plan %q phase %s (%s) is not persisted as completed; update the canonical plan with create_plan mode=update before agent_complete(status=completed)", binding.PlanName, binding.Phase.ID, binding.Phase.Title)
 				}
@@ -187,6 +200,9 @@ func registerAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 			}
 		} else if err := persist(); err != nil {
 			return Result{}, err
+		}
+		if acceptedPhaseFound && created && onCompleted != nil {
+			onCompleted(ctx, acceptedPhase)
 		}
 		if planExecutions != nil {
 			if worktreeScoped {

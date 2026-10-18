@@ -52,6 +52,8 @@ type Summary struct {
 	Plans               PlanContext               `json:"plans"`
 	PlanExecution       *plandoc.ExecutionBinding `json:"plan_execution,omitempty"`
 	PhaseClosureReceipt string                    `json:"phase_closure_receipt,omitempty"`
+	PhasePreemption     *PhasePreemption          `json:"phase_preemption,omitempty"`
+	PlanResume          *PlanResumeSummary        `json:"plan_resume,omitempty"`
 	Semantic            SemanticSummary           `json:"semantic,omitempty"`
 }
 

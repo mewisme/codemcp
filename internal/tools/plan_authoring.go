@@ -132,6 +132,9 @@ func RegisterPlanAuthoringTool(registry *Registry, runtime *Runtime) {
 				return boundedPlanAuthoringError(err), nil
 			}
 		}
+		if !dryRun {
+			runtime.observePreemptionRefresh(workspaceID, worktreeID)
+		}
 		return JSONResult(value), nil
 	})
 }

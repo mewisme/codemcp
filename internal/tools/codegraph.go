@@ -20,6 +20,8 @@ func codeGraphProjectContextProviders(runtime *Runtime) ProjectContextProviders 
 		providers.Semantic = runtime.Semantic
 		providers.PlanExecutions = runtime.PlanExecutions
 		providers.PlanWorktrees = runtime.PlanWorktrees
+		providers.AssessResume = runtime.assessPlanResume
+		providers.OnResume = runtime.markPlanResumed
 		providers.VerifyPhaseClosure = func(ctx context.Context, previous plandoc.ExecutionBinding) error {
 			provider, ok := runtime.planAuthoringProvider().(interface {
 				VerifyBoundPhaseCompletion(context.Context, plandoc.ExecutionBinding) error

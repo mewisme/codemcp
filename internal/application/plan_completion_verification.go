@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	plandoc "go.mewis.me/codemcp/internal/plan"
 )
@@ -15,7 +16,18 @@ func (p *AgentPlanAuthoringProvider) VerifyBoundPhaseCompletion(ctx context.Cont
 	return p.service.VerifyBoundPhaseCompletion(ctx, binding)
 }
 
+func (p *AgentPlanAuthoringProvider) VerifyBoundPhaseHandoffEvidence(ctx context.Context, binding plandoc.ExecutionBinding) error {
+	if p == nil || p.service == nil {
+		return ErrPlanUnavailable
+	}
+	return p.service.verifyBoundPhase(ctx, binding, true)
+}
+
 func (s *PlanAuthoringService) VerifyBoundPhaseCompletion(ctx context.Context, binding plandoc.ExecutionBinding) error {
+	return s.verifyBoundPhase(ctx, binding, false)
+}
+
+func (s *PlanAuthoringService) verifyBoundPhase(ctx context.Context, binding plandoc.ExecutionBinding, requireEvidence bool) error {
 	if binding.SchemaVersion != plandoc.V2SchemaVersion {
 		return nil
 	}
@@ -72,6 +84,13 @@ func (s *PlanAuthoringService) VerifyBoundPhaseCompletion(ctx context.Context, b
 	phase := parsed.Tree.Phases[index]
 	if phase.ID != binding.Phase.ID || phase.Title != binding.Phase.Title || phase.DerivedV2Status() != plandoc.V2PhaseCompleted {
 		return fmt.Errorf("%w: bound phase closure cannot be verified from canonical tasks and acceptance", ErrPlanConflict)
+	}
+	if requireEvidence {
+		for _, task := range phase.Tasks {
+			if task.Status != plandoc.TaskCompleted || strings.TrimSpace(task.Evidence) == "" {
+				return fmt.Errorf("%w: safe phase handoff requires persisted verification evidence for task %q", ErrPlanConflict, task.ID)
+			}
+		}
 	}
 	return nil
 }

@@ -81,6 +81,9 @@ func RegisterPlanTaskCheckpointTool(registry *Registry, runtime *Runtime) {
 				return boundedPlanAuthoringError(err), nil
 			}
 		}
+		if !dryRun && projection.Changed {
+			runtime.observePreemptionRefresh(workspaceID, worktreeID)
+		}
 		return JSONResult(value), nil
 	})
 }

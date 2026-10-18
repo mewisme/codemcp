@@ -63,6 +63,7 @@ type Runtime struct {
 	PlanOverrideAuthorization      PlanOverrideAuthorization
 	PlanLeaseRecoveryAuthorization func(context.Context, string, string) (string, error)
 	planOverrides                  planOverrideStore
+	phasePreemptions               preemptionState
 	TempDirectories                *TempDirectoryManager
 	Semantic                       *semantic.Manager
 	semanticApproval               semanticApprovalSlot
@@ -202,7 +203,7 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 	RegisterManagedAgentTools(registry, runtime)
 	RegisterAgentClaimTool(registry, runtime)
 	RegisterAgentCheckpointTool(registry, runtime)
-	RegisterAgentCompletionToolVerified(registry, runtime.Completions, runtime.PlanExecutions, runtime.Agents, runtime.TempDirectories,
+	RegisterAgentCompletionToolWithHandoff(registry, runtime.Completions, runtime.PlanExecutions, runtime.Agents, runtime.TempDirectories,
 		func(ctx context.Context, binding plandoc.ExecutionBinding) error {
 			provider, ok := runtime.planAuthoringProvider().(interface {
 				VerifyBoundPhaseCompletion(context.Context, plandoc.ExecutionBinding) error
@@ -210,8 +211,11 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 			if !ok {
 				return errors.New("V2 canonical phase verifier is unavailable")
 			}
-			return provider.VerifyBoundPhaseCompletion(ctx, binding)
-		}, runtime.PlanWorktrees)
+			if err := provider.VerifyBoundPhaseCompletion(ctx, binding); err != nil {
+				return err
+			}
+			return runtime.verifyPhasePreemptionHandoff(ctx, binding)
+		}, runtime.guardPreemptionTerminal, runtime.recordAcceptedPreemption, runtime.PlanWorktrees)
 	RegisterConfigTools(registry, runtime)
 	RegisterUpstreamTools(registry, upstreams)
 	if err := RegisterCLICommandResolver(registry); err != nil {

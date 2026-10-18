@@ -45,6 +45,9 @@ func RegisterPlanSchedulingTools(registry *Registry, runtime *Runtime) {
 		if err != nil {
 			return boundedPlanAuthoringError(err), nil
 		}
+		if args["dry_run"] != true {
+			runtime.observePreemptionRefresh(workspaceID, worktree)
+		}
 		return JSONResult(result), nil
 	})
 	registry.MustRegister(AuthorizePlanQueueOverrideToolName, Schema{

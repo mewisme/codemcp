@@ -117,6 +117,8 @@ type ProjectContextProviders struct {
 	PlanWorktrees      *plandoc.WorktreeManager
 	ReadmitPhase       plandoc.PhaseReadmission
 	VerifyPhaseClosure func(context.Context, plandoc.ExecutionBinding) error
+	AssessResume       func(context.Context, plandoc.ExecutionBinding) (*projectcontext.PlanResumeSummary, error)
+	OnResume           func(plandoc.ExecutionBinding)
 	WorkspaceCWD       func(string) (string, error)
 }
 
@@ -328,6 +330,17 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 				if !preview.ScanComplete || !ready || !preview.AdmissionAllowed {
 					return Result{}, fmt.Errorf("%w: canonical worktree queue denies phase admission: %s", plandoc.ErrExecutionBindingConflict, preview.RecommendationReason)
 				}
+				if exists && previous.Closed {
+					decision, assessErr := projectcontext.AssessPhasePreemption(preview, previous.PlanName, true)
+					if assessErr != nil {
+						return Result{}, assessErr
+					}
+					if decision.RequiredAtBoundary {
+						return Result{}, fmt.Errorf("%w: priority handoff to urgent %q requires verified safe boundary and agent_complete before a new phase can bind", plandoc.ErrExecutionBindingConflict, decision.UrgentPlan)
+					}
+				} else if err := projectcontext.EnforceUrgentFirst(preview, target.Name); err != nil {
+					return Result{}, fmt.Errorf("%w: %v", plandoc.ErrExecutionBindingConflict, err)
+				}
 			}
 			if exists && previous.Closed {
 				closure := providers.VerifyPhaseClosure
@@ -351,12 +364,39 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 				}
 				binding, err = planExecutions.RebindClosedV2(sessionKey, requested, target.ExecutionMode, admit)
 			} else {
+				var resume *projectcontext.PlanResumeSummary
+				if providers.AssessResume != nil {
+					resume, err = providers.AssessResume(ctx, requested)
+				}
+				if err != nil {
+					return Result{}, fmt.Errorf("%w: resume revalidation: %v", plandoc.ErrExecutionBindingConflict, err)
+				}
 				binding, err = planExecutions.BindScoped(sessionKey, requested, workspacestate.New(item.Path).Root())
+				if err == nil && resume != nil {
+					value.Summary.PlanResume = resume
+					if providers.OnResume != nil {
+						providers.OnResume(binding)
+					}
+				}
 			}
 			if err != nil {
 				return Result{}, err
 			}
 			value.Summary.PlanExecution = &binding
+			if exists && !previous.Closed && target.SchemaVersion == plandoc.V2SchemaVersion {
+				leases := []projectcontext.PlanQueueLease{}
+				for _, owner := range planExecutions.WorktreeBindings(item.ID, requested.WorktreeID) {
+					leases = append(leases, projectcontext.PlanQueueLease{PlanName: owner.PlanName, PhaseID: owner.PhaseID, Closed: owner.Closed})
+				}
+				preview, previewErr := projectcontext.PreviewPlanQueue(item.Path, requested.WorktreeID, target.Name, leases)
+				if previewErr != nil {
+					return Result{}, previewErr
+				}
+				if !preview.ScanComplete {
+					return Result{}, errors.New("canonical scheduling graph changed while a phase is active")
+				}
+				value.Summary.PhasePreemption = preview.Preemption
+			}
 		}
 		return JSONResult(value), nil
 	})
