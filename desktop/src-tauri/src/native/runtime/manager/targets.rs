@@ -52,12 +52,19 @@ impl RuntimeTargetManager {
             .await
             .map_err(|error| error.to_string())?;
         self.update_catalog(&discovery).await;
-        discovery
+        let discovered = discovery
             .targets
             .into_iter()
             .find(|target| target.target_id == target_id)
-            .map(|target| (target.locator(), target))
-            .ok_or_else(|| "runtime target is no longer discoverable".to_owned())
+            .ok_or_else(|| "runtime target is no longer discoverable".to_owned())?;
+        let locator = discovered.locator();
+        let inspected = self
+            .launcher
+            .inspect(&locator)
+            .await
+            .map_err(|error| error.to_string())?;
+        validate_inspected_identity(target_id, &inspected)?;
+        Ok((locator, inspected))
     }
 }
 

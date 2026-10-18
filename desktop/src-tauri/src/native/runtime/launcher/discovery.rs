@@ -5,6 +5,17 @@ pub(super) fn validate_target(
     locator: &RuntimeTargetLocator,
     target: &RuntimeTarget,
 ) -> Result<(), RuntimeLauncherError> {
+    if (locator.kind == RuntimeTargetKind::Wsl
+        && locator
+            .distribution
+            .as_deref()
+            .is_none_or(|distribution| validate_dev_distribution(distribution).is_err()))
+        || (locator.kind != RuntimeTargetKind::Wsl && locator.distribution.is_some())
+    {
+        return Err(RuntimeLauncherError::Contract(
+            "runtime target locator is invalid".into(),
+        ));
+    }
     validate_id("target_id", &target.target_id, "target", 8)
         .map_err(|error| RuntimeLauncherError::Contract(error.to_string()))?;
     if target.config_root_id != target.target_id {

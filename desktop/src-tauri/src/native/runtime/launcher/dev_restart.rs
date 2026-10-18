@@ -95,6 +95,14 @@ impl WslDevRestartExecutor for CommandRuntimeLauncher {
                 "WSL development profile is required".into(),
             ));
         }
+        if matches!(step, DevRestartStep::Restart)
+            && (validate_id("target_id", target_id, "target", 8).is_err()
+                || !matches!(scope, "user" | "system"))
+        {
+            return Err(RuntimeLauncherError::Contract(
+                "invalid development restart target or service scope".into(),
+            ));
+        }
         let dev = self
             .wsl_dev
             .as_ref()
@@ -205,6 +213,45 @@ done
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct CountingRunner(Mutex<usize>);
+
+    #[async_trait]
+    impl CommandRunner for CountingRunner {
+        async fn run(&self, _: &str, _: &[String], _: Duration) -> Result<CommandOutput, RuntimeLauncherError> {
+            *self.0.lock().unwrap() += 1;
+            Ok(CommandOutput { stdout: Vec::new() })
+        }
+    }
+
+    #[tokio::test]
+    async fn developer_rebuild_requires_matching_windows_profile_and_valid_target() {
+        let runner = Arc::new(CountingRunner::default());
+        let build = |platform, dev| CommandRuntimeLauncher {
+            runner: runner.clone(),
+            platform,
+            native_runtime_program: "cm".into(),
+            wsl_program: "wsl.exe".into(),
+            wsl_runtime_program: "cm".into(),
+            wsl_dev: dev,
+        };
+        let profile = WslDevRuntime {
+            distribution: "Ubuntu".into(),
+            source_dir: "/home/test/project".into(),
+        };
+        let locator = RuntimeTargetLocator::wsl("Ubuntu");
+        for (launcher, target, scope) in [
+            (build(HostPlatform::Linux, Some(profile.clone())), "target_0123456789abcdef", "user"),
+            (build(HostPlatform::Windows, None), "target_0123456789abcdef", "user"),
+            (build(HostPlatform::Windows, Some(profile.clone())), "target_invalid!", "user"),
+            (build(HostPlatform::Windows, Some(profile.clone())), "target_0123456789abcdef", "invalid"),
+        ] {
+            assert!(launcher.run_dev_step(&locator, target, scope, DevRestartStep::Restart).await.is_err());
+        }
+        assert_eq!(*runner.0.lock().unwrap(), 0);
+    }
     #[test]
     fn scripts_never_interpolate_external_values_or_use_cached_build_check() {
         assert!(FRONTEND_SCRIPT.contains("pnpm --dir desktop build:embedded"));

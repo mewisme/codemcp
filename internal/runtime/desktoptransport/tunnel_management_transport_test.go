@@ -14,12 +14,20 @@ import (
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/config"
+	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
 )
 
 func TestDesktopTunnelManagementOfflineGoOwner(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("CM_CONFIG_DIR", root)
+	if err := configformat.SetRootPath(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = configformat.SetRootPath("") })
+	if config.RootPath() != root {
+		t.Fatal("tunnel test requires the dedicated temporary configuration root")
+	}
 	if _, err := application.Initialize(application.InitOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -166,6 +174,9 @@ func TestDesktopTunnelManagementOfflineGoOwner(t *testing.T) {
 	if configBefore.Tunnel.Enabled {
 		t.Fatal("unconfirmed mutation changed persisted tunnel state")
 	}
+	if configBefore.Tunnel.APIKey != runtimeSecret || configBefore.Tunnel.Admin.Key != adminSecret {
+		t.Fatal("test fixture did not persist both configured credentials")
+	}
 	response := call(capability.TunnelConfigure, map[string]any{"Runtime": map[string]any{"Enabled": true}}, true)
 	if response.Error != nil {
 		t.Fatalf("confirmed local configuration rejected: %+v", response.Error)
@@ -176,6 +187,9 @@ func TestDesktopTunnelManagementOfflineGoOwner(t *testing.T) {
 	}
 	if !configured.Tunnel.Enabled {
 		t.Fatal("confirmed tunnel configuration did not reach canonical config store")
+	}
+	if configured.Tunnel.APIKey != runtimeSecret || configured.Tunnel.Admin.Key != adminSecret {
+		t.Fatal("partial tunnel configuration erased an existing credential")
 	}
 	response = call(capability.TunnelDisable, map[string]any{}, true)
 	if response.Error != nil {
@@ -188,6 +202,9 @@ func TestDesktopTunnelManagementOfflineGoOwner(t *testing.T) {
 	if configured.Tunnel.Enabled {
 		t.Fatal("confirmed tunnel disable did not persist")
 	}
+	if configured.Tunnel.APIKey != runtimeSecret || configured.Tunnel.Admin.Key != adminSecret {
+		t.Fatal("disabling tunnel erased an existing credential")
+	}
 	response = call(capability.TunnelEnable, map[string]any{}, true)
 	if response.Error != nil {
 		t.Fatalf("confirmed tunnel enable failed: %+v", response.Error)
@@ -198,6 +215,9 @@ func TestDesktopTunnelManagementOfflineGoOwner(t *testing.T) {
 	}
 	if !configured.Tunnel.Enabled {
 		t.Fatal("confirmed tunnel enable did not persist")
+	}
+	if configured.Tunnel.APIKey != runtimeSecret || configured.Tunnel.Admin.Key != adminSecret {
+		t.Fatal("enabling tunnel erased an existing credential")
 	}
 	response = call(capability.TunnelGet, map[string]any{"ID": "../outside"}, false)
 	if response.Error == nil || len(response.Payload) != 0 {

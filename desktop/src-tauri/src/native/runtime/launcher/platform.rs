@@ -48,6 +48,21 @@ impl CommandRuntimeLauncher {
         args: &[&str],
         deadline: Duration,
     ) -> Result<CommandOutput, RuntimeLauncherError> {
+        match (self.platform, locator.kind) {
+            (HostPlatform::Windows, RuntimeTargetKind::NativeWindows)
+            | (HostPlatform::Windows, RuntimeTargetKind::Wsl)
+            | (HostPlatform::Linux | HostPlatform::Macos, RuntimeTargetKind::NativeUnix) => {}
+            _ => {
+                return Err(RuntimeLauncherError::Contract(
+                    "runtime locator is not supported on this host".to_owned(),
+                ));
+            }
+        }
+        if locator.kind != RuntimeTargetKind::Wsl && locator.distribution.is_some() {
+            return Err(RuntimeLauncherError::Contract(
+                "native runtime locator must not specify a WSL distribution".to_owned(),
+            ));
+        }
         match locator.kind {
             RuntimeTargetKind::Wsl => self.run_wsl_desktop(locator, args, deadline).await,
             RuntimeTargetKind::NativeWindows | RuntimeTargetKind::NativeUnix => {
@@ -59,6 +74,65 @@ impl CommandRuntimeLauncher {
                     .run(&self.native_runtime_program, &command_args, deadline)
                     .await
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct NoProcessRunner(Mutex<usize>);
+
+    #[async_trait]
+    impl CommandRunner for NoProcessRunner {
+        async fn run(
+            &self,
+            _: &str,
+            _: &[String],
+            _: Duration,
+        ) -> Result<CommandOutput, RuntimeLauncherError> {
+            *self.0.lock().unwrap() += 1;
+            Ok(CommandOutput { stdout: Vec::new() })
+        }
+    }
+
+    #[tokio::test]
+    async fn unsupported_and_malformed_host_targets_never_execute() {
+        for (platform, locator) in [
+            (HostPlatform::Linux, RuntimeTargetLocator::wsl("Ubuntu")),
+            (
+                HostPlatform::Windows,
+                RuntimeTargetLocator::native(RuntimeTargetKind::NativeUnix),
+            ),
+            (
+                HostPlatform::Macos,
+                RuntimeTargetLocator::native(RuntimeTargetKind::NativeWindows),
+            ),
+            (
+                HostPlatform::Windows,
+                RuntimeTargetLocator {
+                    kind: RuntimeTargetKind::NativeWindows,
+                    distribution: Some("Ubuntu".into()),
+                },
+            ),
+        ] {
+            let runner = Arc::new(NoProcessRunner::default());
+            let launcher = CommandRuntimeLauncher {
+                runner: runner.clone(),
+                platform,
+                native_runtime_program: "cm".into(),
+                wsl_program: "wsl.exe".into(),
+                wsl_runtime_program: "cm".into(),
+                wsl_dev: None,
+            };
+            assert!(matches!(
+                launcher.run_desktop(&locator, &["_desktop", "inspect"], INSPECT_TIMEOUT).await,
+                Err(RuntimeLauncherError::Contract(_))
+            ));
+            assert_eq!(*runner.0.lock().unwrap(), 0);
         }
     }
 }
