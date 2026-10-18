@@ -70,6 +70,7 @@ type PlanSummary struct {
 	SchemaVersion       int                    `json:"schema_version,omitempty"`
 	ExecutionMode       plandoc.ExecutionMode  `json:"execution_mode,omitempty"`
 	Scheduling          plandoc.PlanScheduling `json:"scheduling"`
+	PrioritySource      string                 `json:"priority_source,omitempty"`
 	Status              plandoc.Status         `json:"status"`
 	PhaseCount          int                    `json:"phase_count"`
 	CompletedPhaseCount int                    `json:"completed_phase_count"`
@@ -393,6 +394,9 @@ func planSummaryFromDocument(document plandoc.VersionedDocument, scopeDir, filen
 		summary.ExecutionMode = document.ExecutionMode()
 		if tree, ok := document.V2Tree(); ok {
 			v2CompactSummary(&summary, tree)
+			if tree.Scheduling.Priority != "" {
+				summary.PrioritySource = "authored"
+			}
 		}
 	}
 	if next, ok := document.NextPhase(); ok {

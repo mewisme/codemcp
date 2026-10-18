@@ -111,6 +111,29 @@ func (m *ExecutionManager) RebindClosedV2(sessionKey string, next ExecutionBindi
 	return next, nil
 }
 
+type PlanBindingSnapshot struct {
+	PlanName string
+	PhaseID  string
+	Closed   bool
+}
+
+func (m *ExecutionManager) WorktreeBindings(workspaceID, worktreeID string) []PlanBindingSnapshot {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	result := []PlanBindingSnapshot{}
+	for _, binding := range m.bindings {
+		if binding.WorkspaceID == workspaceID && binding.WorktreeID == worktreeID {
+			result = append(result, PlanBindingSnapshot{
+				PlanName: binding.PlanName, PhaseID: binding.Phase.ID, Closed: binding.Closed,
+			})
+		}
+	}
+	return result
+}
+
 func (m *ExecutionManager) HasActivePlanBinding(workspaceID, worktreeID, planName string) bool {
 	if m == nil {
 		return false

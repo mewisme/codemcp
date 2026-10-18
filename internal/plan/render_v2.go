@@ -41,7 +41,7 @@ func NewV2CanonicalDocument(tree PlanTree, details string) (V2CanonicalDocument,
 		Acceptance:    tree.Acceptance,
 	}
 	if tree.Scheduling.IsExplicit() {
-		policy := tree.Scheduling.Effective()
+		policy := tree.Scheduling
 		header.Scheduling = &policy
 	}
 	for _, phase := range tree.Phases {
