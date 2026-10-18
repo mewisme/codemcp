@@ -62,6 +62,14 @@ type queueArtifact struct {
 }
 
 func PreviewPlanQueue(workspaceRoot, worktreeID, focusName string, leases []PlanQueueLease) (PlanQueuePreview, error) {
+	return previewPlanQueueWithScheduling(workspaceRoot, worktreeID, focusName, leases, nil)
+}
+
+func PreviewPlanQueueWithScheduling(workspaceRoot, worktreeID, name string, policy plandoc.PlanScheduling, leases []PlanQueueLease) (PlanQueuePreview, error) {
+	return previewPlanQueueWithScheduling(workspaceRoot, worktreeID, name, leases, &policy)
+}
+
+func previewPlanQueueWithScheduling(workspaceRoot, worktreeID, focusName string, leases []PlanQueueLease, proposed *plandoc.PlanScheduling) (PlanQueuePreview, error) {
 	if worktreeID == "" {
 		worktreeID = plandoc.MainWorktreeID
 	}
@@ -195,6 +203,23 @@ func PreviewPlanQueue(workspaceRoot, worktreeID, focusName string, leases []Plan
 		}
 	}
 
+	if proposed != nil {
+		artifact, ok := artifacts[focusName]
+		if !ok || artifact.view != PlanViewActive {
+			result.ScanComplete = false
+			addQueueDiagnostic(&result, focusName, "", errors.New("scheduled target is not an active canonical plan"))
+		} else if err := proposed.Validate(focusName); err != nil {
+			result.ScanComplete = false
+			addQueueDiagnostic(&result, focusName, artifact.summary.Path, err)
+		} else {
+			artifact.summary.Scheduling = proposed.Effective()
+			artifact.summary.PrioritySource = "default"
+			if proposed.Priority != "" {
+				artifact.summary.PrioritySource = "authored"
+			}
+			artifacts[focusName] = artifact
+		}
+	}
 	visiting := make(map[string]int, len(artifacts))
 	stack := []string{}
 	cycles := make(map[string]bool)

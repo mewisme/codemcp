@@ -8,12 +8,19 @@ const (
 )
 
 type Change struct {
-	Sequence    uint64 `json:"sequence"`
-	Kind        string `json:"kind"`
-	Scope       string `json:"scope"`
-	WorkspaceID string `json:"workspace_id,omitempty"`
-	Name        string `json:"name"`
-	Operation   string `json:"operation"`
+	Sequence          uint64 `json:"sequence"`
+	Kind              string `json:"kind"`
+	Scope             string `json:"scope"`
+	WorkspaceID       string `json:"workspace_id,omitempty"`
+	Name              string `json:"name"`
+	Operation         string `json:"operation"`
+	WorktreeID        string `json:"worktree_id,omitempty"`
+	Actor             string `json:"actor,omitempty"`
+	Rationale         string `json:"rationale,omitempty"`
+	TargetContentID   string `json:"target_content_id,omitempty"`
+	PreviousContentID string `json:"previous_content_id,omitempty"`
+	NewContentID      string `json:"new_content_id,omitempty"`
+	ExpiresAt         string `json:"expires_at,omitempty"`
 }
 
 type ChangeSubscription = sequence.Subscription[Change]

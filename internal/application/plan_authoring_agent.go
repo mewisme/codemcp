@@ -117,6 +117,23 @@ func (p *AgentPlanAuthoringProvider) CheckpointPlanTasks(ctx context.Context, ar
 	return result, classifyAgentPlanAuthoringError(operation, err)
 }
 
+func (p *AgentPlanAuthoringProvider) SchedulePlan(ctx context.Context, args map[string]any) (any, error) {
+	if p == nil || p.service == nil {
+		return nil, ErrPlanUnavailable
+	}
+	encoded, err := json.Marshal(args)
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid scheduling patch", ErrPlanInvalid)
+	}
+	var request PlanSchedulingRequest
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		return nil, fmt.Errorf("%w: invalid scheduling patch: %v", ErrPlanInvalid, err)
+	}
+	return p.service.PatchScheduling(ctx, request)
+}
+
 func (p *AgentPlanAuthoringProvider) SetSchedulingLeaseGuard(guard func(workspaceID, worktreeID, name string) bool) {
 	if p != nil && p.service != nil {
 		p.service.SchedulingLeaseActive = guard
