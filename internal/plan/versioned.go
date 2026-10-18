@@ -125,6 +125,13 @@ func (document VersionedDocument) ExecutionMode() ExecutionMode {
 	return document.tree.Execution.EffectiveMode()
 }
 
+func (document VersionedDocument) V2Tree() (PlanTree, bool) {
+	if document.schemaVersion != V2SchemaVersion {
+		return PlanTree{}, false
+	}
+	return document.tree, true
+}
+
 func (document VersionedDocument) NextAction() (V2NextAction, bool) {
 	if document.schemaVersion != V2SchemaVersion {
 		return V2NextAction{}, false

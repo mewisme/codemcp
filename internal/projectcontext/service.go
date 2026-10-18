@@ -83,6 +83,7 @@ type Options struct {
 	IncludeMemory       bool
 	IncludeSkills       bool
 	PlanName            string
+	PlanTaskID          string
 	PlanView            PlanView
 	BackgroundWork      instructioncontext.BackgroundWorkCapabilities
 }
@@ -176,7 +177,7 @@ func (s *Service) Build(ctx context.Context, workspaceID string, opts Options) (
 	if err != nil {
 		return Result{}, err
 	}
-	plans, err := loadWorkspacePlans(item.Path, opts.PlanName, worktree, opts.PlanView)
+	plans, err := loadWorkspacePlans(item.Path, opts.PlanName, worktree, opts.PlanView, opts.PlanTaskID)
 	if err != nil {
 		return Result{}, err
 	}

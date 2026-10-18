@@ -74,6 +74,13 @@ type PlanSummary struct {
 	CompletedPhaseCount int                   `json:"completed_phase_count"`
 	NextPhase           *PlanPhaseSummary     `json:"next_phase,omitempty"`
 	NextAction          *plandoc.V2NextAction `json:"next_action,omitempty"`
+	Overview            string                `json:"overview,omitempty"`
+	OverviewTruncated   bool                  `json:"overview_truncated,omitempty"`
+	TotalTasks          int                   `json:"total_tasks,omitempty"`
+	CompletedTasks      int                   `json:"completed_tasks,omitempty"`
+	BlockedTasks        int                   `json:"blocked_tasks,omitempty"`
+	TotalAcceptance     int                   `json:"total_acceptance,omitempty"`
+	CompletedAcceptance int                   `json:"completed_acceptance,omitempty"`
 }
 
 type PlanDiagnostic struct {
@@ -83,25 +90,34 @@ type PlanDiagnostic struct {
 }
 
 type PlanContext struct {
-	Summaries            []PlanSummary    `json:"summaries"`
-	Selected             *PlanSummary     `json:"selected,omitempty"`
-	Inferred             *PlanSummary     `json:"inferred,omitempty"`
-	Diagnostics          []PlanDiagnostic `json:"diagnostics,omitempty"`
-	RequestedName        string           `json:"requested_name,omitempty"`
-	TotalEntries         int              `json:"total_entries"`
-	ScannedEntries       int              `json:"scanned_entries"`
-	NonCompletedCount    int              `json:"non_completed_count"`
-	DiagnosticCount      int              `json:"diagnostic_count"`
-	SummaryBytes         int              `json:"summary_bytes"`
-	ScanComplete         bool             `json:"scan_complete"`
-	SummariesTruncated   bool             `json:"summaries_truncated"`
-	DiagnosticsTruncated bool             `json:"diagnostics_truncated"`
-	WorktreeID           string           `json:"worktree_id"`
-	View                 PlanView         `json:"view"`
+	Summaries            []PlanSummary       `json:"summaries"`
+	Selected             *PlanSummary        `json:"selected,omitempty"`
+	SelectedTree         *PlanTreeProjection `json:"selected_tree,omitempty"`
+	RequestedTask        *PlanTaskDetail     `json:"requested_task,omitempty"`
+	Inferred             *PlanSummary        `json:"inferred,omitempty"`
+	Diagnostics          []PlanDiagnostic    `json:"diagnostics,omitempty"`
+	RequestedName        string              `json:"requested_name,omitempty"`
+	TotalEntries         int                 `json:"total_entries"`
+	ScannedEntries       int                 `json:"scanned_entries"`
+	NonCompletedCount    int                 `json:"non_completed_count"`
+	DiagnosticCount      int                 `json:"diagnostic_count"`
+	SummaryBytes         int                 `json:"summary_bytes"`
+	ScanComplete         bool                `json:"scan_complete"`
+	SummariesTruncated   bool                `json:"summaries_truncated"`
+	DiagnosticsTruncated bool                `json:"diagnostics_truncated"`
+	WorktreeID           string              `json:"worktree_id"`
+	View                 PlanView            `json:"view"`
 }
 
-func loadWorkspacePlans(workspaceRoot, requestedName string, worktree plandoc.Worktree, view PlanView) (PlanContext, error) {
+func loadWorkspacePlans(workspaceRoot, requestedName string, worktree plandoc.Worktree, view PlanView, taskIDs ...string) (PlanContext, error) {
 	requestedName = strings.TrimSpace(requestedName)
+	requestedTaskID := ""
+	if len(taskIDs) > 0 {
+		requestedTaskID = strings.TrimSpace(taskIDs[0])
+	}
+	if requestedTaskID != "" && requestedName == "" {
+		return PlanContext{}, errors.New("plan_task_id requires an exact plan_name")
+	}
 	view, err := NormalizePlanView(string(view))
 	if err != nil {
 		return PlanContext{}, err
@@ -231,6 +247,17 @@ func loadWorkspacePlans(workspaceRoot, requestedName string, worktree plandoc.Wo
 		}
 		result.Selected = clonePlanSummary(summary)
 		forcePlanSummary(&result, summary)
+		tree, task, viewErr := loadSelectedPlanViews(root, targetFilename, summary, requestedTaskID)
+		if viewErr != nil {
+			result.Selected = nil
+			result.SelectedTree = nil
+			result.RequestedTask = nil
+			result.ScanComplete = false
+			addPlanDiagnostic(&result, requestedName, summary.Path, viewErr)
+		} else {
+			result.SelectedTree = tree
+			result.RequestedTask = task
+		}
 	} else if result.ScanComplete && result.DiagnosticCount == 0 && result.NonCompletedCount == 1 && onlyNonCompleted != nil {
 		result.Inferred = clonePlanSummary(*onlyNonCompleted)
 		forcePlanSummary(&result, *onlyNonCompleted)
@@ -272,51 +299,64 @@ func boundedPlanEntryNames(dir *os.File, mainWorktree, activeView bool) ([]strin
 	return names, total, total > MaxPlanScanCount, nil
 }
 
-func readPlanSummary(root *os.Root, scopeDir, filename, worktreeID string, archived bool) (PlanSummary, error) {
+func readPlanDocument(root *os.Root, filename string) (plandoc.VersionedDocument, error) {
 	if filepath.Base(filename) != filename || filepath.Ext(filename) != ".md" {
-		return PlanSummary{}, errors.New("unsupported plan path")
+		return plandoc.VersionedDocument{}, errors.New("unsupported plan path")
 	}
 	name := strings.TrimSuffix(filename, ".md")
 	if err := plandoc.ValidateName(name); err != nil {
-		return PlanSummary{}, err
+		return plandoc.VersionedDocument{}, err
 	}
 	info, err := root.Lstat(filename)
 	if err != nil {
-		return PlanSummary{}, err
+		return plandoc.VersionedDocument{}, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return PlanSummary{}, errors.New("plan artifact must be a regular non-symlink file")
+		return plandoc.VersionedDocument{}, errors.New("plan artifact must be a regular non-symlink file")
 	}
 	if info.Size() > int64(plandoc.MaxDocumentBytes) {
-		return PlanSummary{}, errors.New("plan artifact exceeds size limit")
+		return plandoc.VersionedDocument{}, errors.New("plan artifact exceeds size limit")
 	}
 	file, err := root.Open(filename)
 	if err != nil {
-		return PlanSummary{}, err
+		return plandoc.VersionedDocument{}, err
 	}
 	opened, statErr := file.Stat()
 	if statErr != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
 		_ = file.Close()
 		if statErr != nil {
-			return PlanSummary{}, statErr
+			return plandoc.VersionedDocument{}, statErr
 		}
-		return PlanSummary{}, errors.New("plan artifact changed while opening")
+		return plandoc.VersionedDocument{}, errors.New("plan artifact changed while opening")
 	}
 	data, readErr := io.ReadAll(io.LimitReader(file, int64(plandoc.MaxDocumentBytes)+1))
 	closeErr := file.Close()
 	if readErr != nil {
-		return PlanSummary{}, readErr
+		return plandoc.VersionedDocument{}, readErr
 	}
 	if closeErr != nil {
-		return PlanSummary{}, closeErr
+		return plandoc.VersionedDocument{}, closeErr
 	}
 	if len(data) > plandoc.MaxDocumentBytes {
-		return PlanSummary{}, errors.New("plan artifact exceeds size limit")
+		return plandoc.VersionedDocument{}, errors.New("plan artifact exceeds size limit")
 	}
 	document, err := plandoc.ParseVersioned(data)
 	if err != nil {
+		return plandoc.VersionedDocument{}, err
+	}
+	return document, nil
+}
+
+func readPlanSummary(root *os.Root, scopeDir, filename, worktreeID string, archived bool) (PlanSummary, error) {
+	document, err := readPlanDocument(root, filename)
+	if err != nil {
 		return PlanSummary{}, err
 	}
+	return planSummaryFromDocument(document, scopeDir, filename, worktreeID, archived)
+}
+
+func planSummaryFromDocument(document plandoc.VersionedDocument, scopeDir, filename, worktreeID string, archived bool) (PlanSummary, error) {
+	name := strings.TrimSuffix(filename, ".md")
 	metadata, ok := document.Metadata()
 	if ok {
 		if metadata.Name != name {
@@ -349,6 +389,9 @@ func readPlanSummary(root *os.Root, scopeDir, filename, worktreeID string, archi
 	if document.SchemaVersion() == plandoc.V2SchemaVersion {
 		summary.SchemaVersion = plandoc.V2SchemaVersion
 		summary.ExecutionMode = document.ExecutionMode()
+		if tree, ok := document.V2Tree(); ok {
+			v2CompactSummary(&summary, tree)
+		}
 	}
 	if next, ok := document.NextPhase(); ok {
 		summary.NextPhase = &PlanPhaseSummary{ID: next.ID, Title: next.Title}

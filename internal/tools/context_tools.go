@@ -193,7 +193,7 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 		return JSONResult(value), nil
 	})
 
-	register(CapabilityDomainContext, "project_context", "Project Context", "Build the complete workspace instruction context with environment, Git, selected memory, rules, skills, bounded worktree-scoped plan summaries, and ready-to-use instructions. Active plans are returned by default; set plan_view=done for completed plans or plan_view=archive for permanently abandoned read-only plans. Plan discovery is scoped to the resolved Git worktree: explicit path wins, otherwise the persisted shell cwd is used when available. plan_execution=true is valid only for active plans and binds the selected current next phase to trusted runtime identity, workspace, and worktree until terminal completion handling. MCP session identity is preferred; trusted agent correlation is used when the transport does not expose a session ID. V2 until_timeout rebind after a closed phase requires a fresh internal scheduler admission; without one, and for V1 or phase_by_phase, same-session phase switching is denied.", workspaceOnlySchema(projectContextSchemaFields()), `{"type":"object","properties":{"root":{"type":"string"},"workspace_id":{"type":"string"},"instruction_context":{"type":"object","additionalProperties":true},"summary":{"type":"object","additionalProperties":true}},"required":["root","workspace_id","instruction_context","summary"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
+	register(CapabilityDomainContext, "project_context", "Project Context", "Build the complete workspace instruction context with environment, Git, selected memory, rules, skills, bounded worktree-scoped plan summaries, and ready-to-use instructions. Active plans are returned by default; set plan_view=done for completed plans or plan_view=archive for permanently abandoned read-only plans. Plan discovery is scoped to the resolved Git worktree: explicit path wins, otherwise the persisted shell cwd is used when available. V2 compact summaries include bounded overview, task and acceptance counts, and next_action; exact plan_name selects a separately bounded phase/task tree. Optional plan_task_id with plan_name returns only the requested task\u0027s bounded semantic Markdown details. Truncation and invalid-plan diagnostics are explicit; incomplete scans never infer an active plan. plan_execution=true is valid only for active plans and binds the selected current next phase to trusted runtime identity, workspace, and worktree until terminal completion handling. MCP session identity is preferred; trusted agent correlation is used when the transport does not expose a session ID. V2 until_timeout rebind after a closed phase requires a fresh internal scheduler admission; without one, and for V1 or phase_by_phase, same-session phase switching is denied.", workspaceOnlySchema(projectContextSchemaFields()), `{"type":"object","properties":{"root":{"type":"string"},"workspace_id":{"type":"string"},"instruction_context":{"type":"object","additionalProperties":true},"summary":{"type":"object","additionalProperties":true}},"required":["root","workspace_id","instruction_context","summary"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
 		defaults := projectcontext.DefaultOptions()
 		item, err := workspaceFromArgs(workspaces, args)
 		if err != nil {
@@ -213,6 +213,10 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 			return Result{}, err
 		}
 		planName, err := optionalString(args, "plan_name")
+		if err != nil {
+			return Result{}, err
+		}
+		planTaskID, err := optionalString(args, "plan_task_id")
 		if err != nil {
 			return Result{}, err
 		}
@@ -266,7 +270,7 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 		value, err := contextService.Build(ctx, item.ID, projectcontext.Options{
 			Path: pathValue, MaxInstructionBytes: maxInstructionBytes, MaxSectionBytes: maxSectionBytes, MaxLinesPerSection: maxLinesPerSection,
 			MemoryQuery: memoryQuery, MaxMemoryEntries: maxMemoryEntries, MaxMemoryBytes: maxMemoryBytes,
-			IncludeGit: includeGit, IncludeMemory: includeMemory, IncludeSkills: includeSkills, PlanName: planName, PlanView: planView,
+			IncludeGit: includeGit, IncludeMemory: includeMemory, IncludeSkills: includeSkills, PlanName: planName, PlanTaskID: planTaskID, PlanView: planView,
 			BackgroundWork: projectBackgroundCapabilities(ctx),
 		})
 		if err != nil {
@@ -574,7 +578,7 @@ func workspaceOnlySchema(extra string) string {
 
 func projectContextSchemaFields() string {
 	defaults := projectcontext.DefaultOptions()
-	return fmt.Sprintf(`"path":{"type":"string"},"memory_query":{"type":"string"},"plan_name":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"plan_view":{"type":"string","enum":["active","done","archive"],"default":"active"},"plan_execution":{"type":"boolean","default":false},"max_memory_entries":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_memory_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_instruction_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_section_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_lines_per_section":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"include_git":{"type":"boolean","default":%t},"include_memory":{"type":"boolean","default":%t},"include_skills":{"type":"boolean","default":%t},`,
+	return fmt.Sprintf(`"path":{"type":"string"},"memory_query":{"type":"string"},"plan_name":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"plan_task_id":{"type":"string","minLength":1,"maxLength":40,"description":"Request bounded semantic Markdown details for exactly this V2 task; requires plan_name."},"plan_view":{"type":"string","enum":["active","done","archive"],"default":"active"},"plan_execution":{"type":"boolean","default":false},"max_memory_entries":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_memory_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_instruction_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_section_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_lines_per_section":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"include_git":{"type":"boolean","default":%t},"include_memory":{"type":"boolean","default":%t},"include_skills":{"type":"boolean","default":%t},`,
 		projectcontext.MinMemoryEntries, projectcontext.MaxMemoryEntries, defaults.MaxMemoryEntries,
 		projectcontext.MinMemoryBytes, projectcontext.MaxMemoryBytes, defaults.MaxMemoryBytes,
 		projectcontext.MinInstructionBytes, projectcontext.MaxInstructionBytes, defaults.MaxInstructionBytes,
