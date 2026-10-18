@@ -69,7 +69,7 @@ describe("Desktop Setup runtime session binding", () => {
     expect(calls).toEqual([
       [
         "config.list",
-        { Prefix: "", Query: "", IncludeCatalog: true },
+        { Prefix: "", Query: "", IncludeCatalog: true, Offset: 0, Limit: 8 },
         false,
         "target_A",
         7,

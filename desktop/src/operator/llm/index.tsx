@@ -50,6 +50,8 @@ import {
   llmInvoke,
   llmModels,
   providerConfig,
+  readLLMProvider,
+  readLLMProviders,
   saveProvider,
   setLLMCredential,
   setProviderModel,
@@ -64,6 +66,8 @@ const displayReadiness = (provider: LLMProvider) =>
 
 export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
   const [status, setStatus] = useState<LLMStatus | null>(null)
+  const [providers, setProviders] = useState<LLMProvider[]>([])
+  const [detail, setDetail] = useState<LLMProvider | null>(null)
   const [selectedId, setSelectedId] = useState("")
   const [draft, setDraft] = useState<LLMForm>(emptyLLMForm)
   const [creating, setCreating] = useState(false)
@@ -86,6 +90,7 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
   const [revision, setRevision] = useState(0)
   const epoch = useRef(0)
   const modelsEpoch = useRef(0)
+  const detailEpoch = useRef(0)
   const { targetId, generation, runId, connected } = binding
   const bound = useMemo(
     () => ({ targetId, generation, runId, connected }),
@@ -93,7 +98,7 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
   )
   const ready =
     connected && Boolean(targetId && runId && generation !== undefined)
-  const selected = status?.providers.find((p) => p.id === selectedId) ?? null
+  const selected = detail?.id === selectedId ? detail : null
   const refresh = useCallback(() => setRevision((value) => value + 1), [])
 
   useEffect(() => {
@@ -103,6 +108,8 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
       queueMicrotask(() => {
         if (ref.current === current) {
           setStatus(null)
+          setProviders([])
+          setDetail(null)
           setSelectedId("")
           setCredential("")
           setError("Connect to a Go runtime to manage LLM providers")
@@ -113,21 +120,28 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
     queueMicrotask(() => {
       if (ref.current === current) setLoading(true)
     })
-    void llmInvoke<LLMStatus>(bound, "llm.status")
-      .then(validateLLMStatus)
-      .then((next) => {
+    void Promise.all([
+      llmInvoke<LLMStatus>(bound, "llm.status").then(validateLLMStatus),
+      readLLMProviders(bound),
+    ])
+      .then(([next, inventory]) => {
         if (ref.current !== current) return
         setStatus(next)
+        setProviders(inventory)
         setSelectedId((old) =>
-          next.providers.some((item) => item.id === old)
+          inventory.some((item) => item.id === old)
             ? old
-            : next.active_provider || next.providers[0]?.id || ""
+            : inventory.find((item) => item.id === next.active_provider)?.id ||
+              inventory[0]?.id ||
+              ""
         )
         setError("")
       })
       .catch((cause) => {
         if (ref.current === current) {
           setStatus(null)
+          setProviders([])
+          setDetail(null)
           setError(errorText(cause))
         }
       })
@@ -140,7 +154,36 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
   }, [bound, ready, revision])
 
   useEffect(() => {
-    const item = status?.providers.find((p) => p.id === selectedId)
+    const current = ++detailEpoch.current
+    if (
+      !ready ||
+      !selectedId ||
+      creating ||
+      !providers.some((item) => item.id === selectedId)
+    ) {
+      queueMicrotask(() => {
+        if (detailEpoch.current === current) setDetail(null)
+      })
+      return
+    }
+    void readLLMProvider(bound, selectedId)
+      .then((value) => {
+        if (detailEpoch.current === current) setDetail(value)
+      })
+      .catch((cause) => {
+        if (detailEpoch.current === current) {
+          setDetail(null)
+          setError(errorText(cause))
+        }
+      })
+    const epoch = detailEpoch
+    return () => {
+      epoch.current++
+    }
+  }, [bound, ready, selectedId, creating, providers])
+
+  useEffect(() => {
+    const item = selected
     queueMicrotask(() => {
       setDraft(item ? formFromProvider(item) : emptyLLMForm)
       if (item?.id === "ollama")
@@ -150,7 +193,7 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
       setCredential("")
       setCredentialEnabled(false)
     })
-  }, [selectedId, status])
+  }, [selectedId, selected])
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -342,8 +385,7 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
         >
           <CardHeader className="border-b">
             <CardTitle>
-              Providers{" "}
-              <Badge variant="outline">{status?.providers.length ?? 0}</Badge>
+              Providers <Badge variant="outline">{providers.length}</Badge>
             </CardTitle>
             <CardDescription>
               Selected: {status?.active_provider || "none"} · Go runtime
@@ -353,7 +395,7 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
           <CardContent className="min-h-0 flex-1 p-0">
             <ScrollArea className="h-full min-h-0">
               <div className="flex flex-col gap-1 p-3">
-                {status?.providers.map((provider) => (
+                {providers.map((provider) => (
                   <Button
                     key={provider.id}
                     variant={
@@ -380,7 +422,7 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
                     )}
                   </Button>
                 ))}
-                {!loading && !status?.providers.length && (
+                {!loading && !providers.length && (
                   <p className="p-4 text-xs text-muted-foreground">
                     No conventional providers available
                   </p>

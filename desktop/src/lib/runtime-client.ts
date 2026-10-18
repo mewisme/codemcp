@@ -29,6 +29,8 @@ export type RuntimeOperationMap = {
       Prefix?: string
       Query?: string
       IncludeCatalog?: boolean
+      Offset?: number
+      Limit?: number
     }
     output: SettingResult[]
   }

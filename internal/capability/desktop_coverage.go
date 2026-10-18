@@ -191,6 +191,133 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 			Reason:         reason,
 		}
 		switch spec.ID {
+		case RequestList, RequestView, RequestGrantList:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Current authenticated Desktop target/run/generation and Go reviewer request/grant workspace scope"
+				row.Availability = "Canonical Go approvals manager returns available pending requests or scoped grants; absent/deadline-expired resources do not become approvable"
+				row.Preconditions = "Authorized reviewer/operator binding, active runtime session and Go-owned workspace/request identities"
+				row.Progress = "Bound read-only Go request/grant inventory or typed denial; no implied approval, explanation or grant mutation"
+				row.SourceEvidence = "desktop/src/operator/approvals/index.tsx; desktop/src/operator/approvals/model.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/approval_management_contract_test.go#TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants",
+					"desktop/src/operator/approvals/index.test.tsx#does not expose queued requests or grants from a previous runtime",
+					"desktop/src/operator/approvals/index.test.tsx#retries a failed deep-linked inspection without changing the runtime binding",
+				}
+				switch spec.ID {
+				case RequestList:
+					row.TypedInput = "request.list {workspace_id?:string} with selected reviewer scope"
+					row.TypedOutput = "Go ReviewRequest[] bounded, including request IDs, deadline, eligibility"
+				case RequestView:
+					row.TypedInput = "request.view {id:string} selected from Go reviewer inventory"
+					row.TypedOutput = "Go scoped ReviewRequest or coded missing/expired request error"
+				case RequestGrantList:
+					row.TypedInput = "request.grant.list {workspace_id?:string} from current target"
+					row.TypedOutput = "Go TemporaryGrant[] filtered by workspace and expiry"
+				}
+				row.Reason = "Read-only Go-owned approval and grant resources are rendered in first-class bound Desktop reviewer panes; mutation and cross-workspace revocation remain separate gaps."
+			}
+		case UpstreamServerStatus, UpstreamAuthStatus:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Current authenticated Go runtime and selected upstream MCP server ID"
+				row.Availability = "Go upstream owner returns explicit disabled/unconfigured/offline state without network discovery or OAuth login"
+				row.Preconditions = "Bound Desktop operator session, owner server identity; invalid/missing IDs fail closed"
+				row.Progress = "Canonical Go server/authorization status or unavailable result, never a fabricated connected state"
+				row.SourceEvidence = "desktop/src/operator/upstream/index.tsx; desktop/src/operator/upstream/model.ts; internal/application/upstream.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/upstream_status_phase21_test.go#TestDesktopUpstreamInspectionAndOAuthOfflineOwner",
+					"desktop/src/operator/upstream/inspection-owner.test.tsx#presents disabled status without implying Live and never discovers tools automatically",
+					"desktop/src/operator/upstream/inspection-owner.test.tsx#exposes a first-class OAuth state without starting a browser or fabricating an authorization",
+				}
+				if spec.ID == UpstreamServerStatus {
+					row.TypedInput = "upstream.server.status {id:string,refresh:false} selected by Go inventory"
+					row.TypedOutput = "Go UpstreamStatus with disabled/connected/error flags"
+				} else {
+					row.TypedInput = "upstream.server.auth.status {id:string} without OAuth session initiation"
+					row.TypedOutput = "Go UpstreamAuthStatus including configured, authorized and expiry state without credentials"
+				}
+				row.Reason = "First-class Desktop upstream server inspector and authenticated Go socket prove scoped offline/authorization status without claiming external connection or OAuth completion."
+			}
+		case ManagedAgentList, ManagedAgentGet, ManagedAgentSpawn, ManagedAgentSend, ManagedAgentWait, ManagedAgentCancel:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Current authenticated Go runtime target/run/generation, managed-agent ID and explicit registered workspace"
+				row.Availability = "Go ManagedAgentService with bounded backend readiness; no live external LLM provider or fabricated terminal completion"
+				row.Preconditions = "Bound operator runtime session; workspace identity and agent state validated by Go; cancellation needs visible confirmation and native confirmed=true"
+				row.Progress = "Go canonical managed-agent lifecycle state/revision or coded denial; idle, cancelled and unavailable remain distinct"
+				row.SourceEvidence = "desktop/src/operator/agents/index.tsx; desktop/src/operator/agents/actions.ts; desktop/src/operator/client.ts; internal/application/managed_agent.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/agent_management_phase21_test.go#TestDesktopManagedAgentAuthenticatedOfflineLifecycle",
+					"desktop/src/operator/agents/managed-agent-lifecycle.test.tsx#reads canonical detail, waits on an observed revision, and sends only an idle follow-up",
+					"desktop/src/operator/agents/index.test.tsx#discards in-flight list responses after a runtime binding switch",
+					"desktop/src/operator/agents/index.test.tsx#submits a cancellation to the bound Go runtime only after confirmation",
+				}
+				switch spec.ID {
+				case ManagedAgentList:
+					row.TypedInput = "managed-agent.list {workspace_id:string} with current Go runtime binding"
+					row.TypedOutput = "Go AgentSnapshot[] scoped to workspace and bounded UI row list"
+				case ManagedAgentGet:
+					row.TypedInput = "managed-agent.get {agent_id:string}"
+					row.TypedOutput = "Go AgentSnapshot or not-found, with current revision and lifecycle"
+				case ManagedAgentSpawn:
+					row.TypedInput = "managed-agent.spawn {workspace_id:string,prompt:string} from explicit Desktop action"
+					row.TypedOutput = "Go AgentSnapshot created by registered deterministic backend or coded unavailable result"
+				case ManagedAgentSend:
+					row.TypedInput = "managed-agent.send {agent_id:string,message:string} only after Go-confirmed idle"
+					row.TypedOutput = "Go-owned agent follow-up state or terminal-agent rejection"
+				case ManagedAgentWait:
+					row.TypedInput = "managed-agent.wait {agent_id:string,after_revision:uint64,timeout_ms:bounded}"
+					row.TypedOutput = "Go AgentSnapshot with changed revision or coded timeout"
+				case ManagedAgentCancel:
+					row.TypedInput = "managed-agent.cancel {agent_id:string}, confirmed=true after current-target dialog"
+					row.TypedOutput = "Go cancelled AgentSnapshot, no late follow-up accepted"
+				}
+				row.Reason = "Real authenticated Desktop Go socket, offline managed-agent owner lifecycle and first-class source/run-fenced React UI verify state and cancellation without external provider inference."
+			}
+		case LLMProviderList, LLMProviderGet:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated current Desktop runtime target/run/generation, canonical configured LLM provider ID"
+				row.Availability = "Go provider owner list/detail returns stored provider metadata without contacting external LLM providers"
+				row.Preconditions = "Current operator binding, selected configured provider ID, no secret reveal and fail-closed missing/duplicate/foreign IDs"
+				row.Progress = "Go-owned provider list/detail or coded not-found/denied result; never status-derived invented providers"
+				row.SourceEvidence = "desktop/src/operator/llm/index.tsx; desktop/src/operator/llm/model.ts; internal/application/llm.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/llm_provider_reads_phase21_test.go#TestDesktopLLMProviderReadsAuthenticatedAndRedacted",
+					"desktop/src/operator/llm/provider-reads.test.tsx#uses authenticated canonical provider list and detail, not status inventory",
+					"desktop/src/operator/llm/provider-reads.test.tsx#rejects missing, foreign, malformed and duplicated provider reads",
+				}
+				if spec.ID == LLMProviderList {
+					row.TypedInput = "llm.provider.list {} for Go-owned runtime provider inventory"
+					row.TypedOutput = "Go LLMProviderResult[] redacted canonical provider metadata"
+				} else {
+					row.TypedInput = "llm.provider.get {id:string} selected from Go owner inventory"
+					row.TypedOutput = "Go redacted LLMProviderResult or coded not-found"
+				}
+				row.Reason = "Dedicated Desktop LLM provider list/detail UI and authenticated Go socket prove first-class reads without rendering secret credentials."
+			}
+		case IntegrationTypeSafeEnable, IntegrationTypeSafeDisable:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Bound Go runtime target/run/generation and canonical TypeSafe configuration"
+				row.Availability = "Offline Go owner mutates enabled flag, preserving explicit disabled versus configured/not-ready distinctions"
+				row.Preconditions = "Authenticated operator session, native confirmed=true and strictly empty typed payload; no provider probes or secret changes"
+				row.Progress = "Go-authoritative persisted TypeSafeStatus with enabled, model and credential-configured flags, without treating no-key as ready"
+				row.SourceEvidence = "desktop/src/operator/integrations/model.ts; desktop/src/operator/integrations/index.tsx; internal/application/typesafe.go; internal/runtime/desktoptransport/operations.go"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/integration_mutations_phase21_test.go#TestDesktopTypeSafeMutationsAreConfirmedPersistedAndOffline",
+					"desktop/src/operator/integrations/confirmed-typesafe-mutation.test.ts#requests both mutations with confirmation and preserves the Go status distinction",
+					"desktop/src/operator/integrations/confirmed-typesafe-mutation.test.ts#rejects invalid Go status and propagates denied mutations instead of implying success",
+				}
+				if spec.ID == IntegrationTypeSafeEnable {
+					row.TypedInput = "integration.typesafe.enable {}, confirmed=true"
+				} else {
+					row.TypedInput = "integration.typesafe.disable {}, confirmed=true"
+				}
+				row.TypedOutput = "Go TypeSafeStatus with persisted enabled and source-specific offline/misconfigured state"
+				row.Reason = "Explicit current-session Desktop TypeSafe mutation, native confirmation and strict input shape backed by authenticated offline Go owner state persistence are verified."
+			}
 		case ProjectContextRead, IntegrationCodeGraphWorkspaceStatus,
 			IntegrationCodeGraphWorkspaceInit, IntegrationCodeGraphWorkspaceSync:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
@@ -393,7 +520,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				}
 				row.Reason = "Canonical Go owner status transport and first-class run-bound Desktop observability UI prove typed offline/ready distinctions without claiming runtime lifecycle authority."
 			}
-		case ConfigGet, ConfigVerify, ConfigExport:
+		case ConfigList, ConfigGet, ConfigVerify, ConfigExport:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
 				row.State = DesktopCoverageLive
 				row.ResourceScope = "Current authenticated Desktop target/run/generation and canonical Go configuration owner"
@@ -402,6 +529,17 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.Progress = "Typed Go setting, verify result or excluded-secret export receipt; no raw credentials or client-created status"
 				row.SourceEvidence = "desktop/src/operator/runtime-security-model.ts; desktop/src/operator/runtime-security.tsx; desktop/src/operator/integrations/model.ts; internal/application/settings_operations.go; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go"
 				switch spec.ID {
+				case ConfigList:
+					row.TypedInput = "config.list {Prefix?:string,Query?:string,IncludeCatalog:boolean,Offset:int,Limit:1..8} paginated under bound Desktop run"
+					row.TypedOutput = "Go SettingResult[] up to eight FieldSpecs per response, with secrets reduced to configured metadata and filtered canonical keys"
+					row.TestEvidence = []string{
+						"internal/runtime/desktoptransport/config_inventory_phase21_test.go#TestDesktopConfigListAuthenticatedSetupCatalogRedactsSecrets",
+						"desktop/src/setup/config-pagination-phase21.test.ts#loads a full catalog using bound, 8-item Go pages rather than a single oversized frame",
+						"desktop/src/setup/config-pagination-phase21.test.ts#fails closed on an unbound session and rejects malformed owner page sizes",
+						"desktop/src/setup/client.test.ts#captures the initiating target, generation and run for both read and write",
+					}
+					row.SourceEvidence = "desktop/src/setup/client.ts; desktop/src/runtime/runtime-client.ts; desktop/src/lib/runtime-client.ts; internal/application/settings_operations.go; internal/runtime/desktoptransport/operations.go"
+					row.Reason = "First-class Desktop Setup reads a bounded Go-owned catalog across authenticated run-bound pages; native payload limit and secret projection are verified."
 				case ConfigGet:
 					row.TypedInput = "config.get {key:integrations.codegraph.enabled,Reveal:false} scoped to current Go owner"
 					row.TypedOutput = "SettingResult {spec.key,value} with presentation-safe Go-owned CodeGraph boolean"

@@ -1464,17 +1464,23 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/runtime",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Current authenticated Desktop target/run/generation and canonical Go configuration owner",
+      "availability": "Go-owned current runtime configuration; malformed/unbound requests fail closed and missing settings or invalid verification return errors",
+      "typed_input": "config.list {Prefix?:string,Query?:string,IncludeCatalog:boolean,Offset:int,Limit:1..8} paginated under bound Desktop run",
+      "typed_output": "Go SettingResult[] up to eight FieldSpecs per response, with secrets reduced to configured metadata and filtered canonical keys",
+      "preconditions": "Authenticated current Desktop operator session, presentation-safe read results; safe export additionally requires explicit native confirmation",
+      "progress": "Typed Go setting, verify result or excluded-secret export receipt; no raw credentials or client-created status",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/config_inventory_phase21_test.go#TestDesktopConfigListAuthenticatedSetupCatalogRedactsSecrets",
+        "desktop/src/setup/config-pagination-phase21.test.ts#loads a full catalog using bound, 8-item Go pages rather than a single oversized frame",
+        "desktop/src/setup/config-pagination-phase21.test.ts#fails closed on an unbound session and rejects malformed owner page sizes",
+        "desktop/src/setup/client.test.ts#captures the initiating target, generation and run for both read and write"
+      ],
+      "source_evidence": "desktop/src/setup/client.ts; desktop/src/runtime/runtime-client.ts; desktop/src/lib/runtime-client.ts; internal/application/settings_operations.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "First-class Desktop Setup reads a bounded Go-owned catalog across authenticated run-bound pages; native payload limit and secret projection are verified."
     },
     {
       "operation": "config.migrate",
@@ -4711,17 +4717,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/integrations",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Bound Go runtime target/run/generation and canonical TypeSafe configuration",
+      "availability": "Offline Go owner mutates enabled flag, preserving explicit disabled versus configured/not-ready distinctions",
+      "typed_input": "integration.typesafe.disable {}, confirmed=true",
+      "typed_output": "Go TypeSafeStatus with persisted enabled and source-specific offline/misconfigured state",
+      "preconditions": "Authenticated operator session, native confirmed=true and strictly empty typed payload; no provider probes or secret changes",
+      "progress": "Go-authoritative persisted TypeSafeStatus with enabled, model and credential-configured flags, without treating no-key as ready",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/integration_mutations_phase21_test.go#TestDesktopTypeSafeMutationsAreConfirmedPersistedAndOffline",
+        "desktop/src/operator/integrations/confirmed-typesafe-mutation.test.ts#requests both mutations with confirmation and preserves the Go status distinction",
+        "desktop/src/operator/integrations/confirmed-typesafe-mutation.test.ts#rejects invalid Go status and propagates denied mutations instead of implying success"
+      ],
+      "source_evidence": "desktop/src/operator/integrations/model.ts; desktop/src/operator/integrations/index.tsx; internal/application/typesafe.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Explicit current-session Desktop TypeSafe mutation, native confirmation and strict input shape backed by authenticated offline Go owner state persistence are verified."
     },
     {
       "operation": "integration.typesafe.doctor",
@@ -4797,17 +4808,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/integrations",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Bound Go runtime target/run/generation and canonical TypeSafe configuration",
+      "availability": "Offline Go owner mutates enabled flag, preserving explicit disabled versus configured/not-ready distinctions",
+      "typed_input": "integration.typesafe.enable {}, confirmed=true",
+      "typed_output": "Go TypeSafeStatus with persisted enabled and source-specific offline/misconfigured state",
+      "preconditions": "Authenticated operator session, native confirmed=true and strictly empty typed payload; no provider probes or secret changes",
+      "progress": "Go-authoritative persisted TypeSafeStatus with enabled, model and credential-configured flags, without treating no-key as ready",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/integration_mutations_phase21_test.go#TestDesktopTypeSafeMutationsAreConfirmedPersistedAndOffline",
+        "desktop/src/operator/integrations/confirmed-typesafe-mutation.test.ts#requests both mutations with confirmation and preserves the Go status distinction",
+        "desktop/src/operator/integrations/confirmed-typesafe-mutation.test.ts#rejects invalid Go status and propagates denied mutations instead of implying success"
+      ],
+      "source_evidence": "desktop/src/operator/integrations/model.ts; desktop/src/operator/integrations/index.tsx; internal/application/typesafe.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Explicit current-session Desktop TypeSafe mutation, native confirmation and strict input shape backed by authenticated offline Go owner state persistence are verified."
     },
     {
       "operation": "integration.typesafe.probe",
@@ -5110,17 +5126,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/llm",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated current Desktop runtime target/run/generation, canonical configured LLM provider ID",
+      "availability": "Go provider owner list/detail returns stored provider metadata without contacting external LLM providers",
+      "typed_input": "llm.provider.get {id:string} selected from Go owner inventory",
+      "typed_output": "Go redacted LLMProviderResult or coded not-found",
+      "preconditions": "Current operator binding, selected configured provider ID, no secret reveal and fail-closed missing/duplicate/foreign IDs",
+      "progress": "Go-owned provider list/detail or coded not-found/denied result; never status-derived invented providers",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/llm_provider_reads_phase21_test.go#TestDesktopLLMProviderReadsAuthenticatedAndRedacted",
+        "desktop/src/operator/llm/provider-reads.test.tsx#uses authenticated canonical provider list and detail, not status inventory",
+        "desktop/src/operator/llm/provider-reads.test.tsx#rejects missing, foreign, malformed and duplicated provider reads"
+      ],
+      "source_evidence": "desktop/src/operator/llm/index.tsx; desktop/src/operator/llm/model.ts; internal/application/llm.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Dedicated Desktop LLM provider list/detail UI and authenticated Go socket prove first-class reads without rendering secret credentials."
     },
     {
       "operation": "llm.provider.list",
@@ -5149,17 +5170,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/llm",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Authenticated current Desktop runtime target/run/generation, canonical configured LLM provider ID",
+      "availability": "Go provider owner list/detail returns stored provider metadata without contacting external LLM providers",
+      "typed_input": "llm.provider.list {} for Go-owned runtime provider inventory",
+      "typed_output": "Go LLMProviderResult[] redacted canonical provider metadata",
+      "preconditions": "Current operator binding, selected configured provider ID, no secret reveal and fail-closed missing/duplicate/foreign IDs",
+      "progress": "Go-owned provider list/detail or coded not-found/denied result; never status-derived invented providers",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/llm_provider_reads_phase21_test.go#TestDesktopLLMProviderReadsAuthenticatedAndRedacted",
+        "desktop/src/operator/llm/provider-reads.test.tsx#uses authenticated canonical provider list and detail, not status inventory",
+        "desktop/src/operator/llm/provider-reads.test.tsx#rejects missing, foreign, malformed and duplicated provider reads"
+      ],
+      "source_evidence": "desktop/src/operator/llm/index.tsx; desktop/src/operator/llm/model.ts; internal/application/llm.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Dedicated Desktop LLM provider list/detail UI and authenticated Go socket prove first-class reads without rendering secret credentials."
     },
     {
       "operation": "llm.provider.models",
@@ -5570,17 +5596,23 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/agents",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Current authenticated Go runtime target/run/generation, managed-agent ID and explicit registered workspace",
+      "availability": "Go ManagedAgentService with bounded backend readiness; no live external LLM provider or fabricated terminal completion",
+      "typed_input": "managed-agent.cancel {agent_id:string}, confirmed=true after current-target dialog",
+      "typed_output": "Go cancelled AgentSnapshot, no late follow-up accepted",
+      "preconditions": "Bound operator runtime session; workspace identity and agent state validated by Go; cancellation needs visible confirmation and native confirmed=true",
+      "progress": "Go canonical managed-agent lifecycle state/revision or coded denial; idle, cancelled and unavailable remain distinct",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/agent_management_phase21_test.go#TestDesktopManagedAgentAuthenticatedOfflineLifecycle",
+        "desktop/src/operator/agents/managed-agent-lifecycle.test.tsx#reads canonical detail, waits on an observed revision, and sends only an idle follow-up",
+        "desktop/src/operator/agents/index.test.tsx#discards in-flight list responses after a runtime binding switch",
+        "desktop/src/operator/agents/index.test.tsx#submits a cancellation to the bound Go runtime only after confirmation"
+      ],
+      "source_evidence": "desktop/src/operator/agents/index.tsx; desktop/src/operator/agents/actions.ts; desktop/src/operator/client.ts; internal/application/managed_agent.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Desktop Go socket, offline managed-agent owner lifecycle and first-class source/run-fenced React UI verify state and cancellation without external provider inference."
     },
     {
       "operation": "managed-agent.get",
@@ -5609,17 +5641,23 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/agents",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Current authenticated Go runtime target/run/generation, managed-agent ID and explicit registered workspace",
+      "availability": "Go ManagedAgentService with bounded backend readiness; no live external LLM provider or fabricated terminal completion",
+      "typed_input": "managed-agent.get {agent_id:string}",
+      "typed_output": "Go AgentSnapshot or not-found, with current revision and lifecycle",
+      "preconditions": "Bound operator runtime session; workspace identity and agent state validated by Go; cancellation needs visible confirmation and native confirmed=true",
+      "progress": "Go canonical managed-agent lifecycle state/revision or coded denial; idle, cancelled and unavailable remain distinct",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/agent_management_phase21_test.go#TestDesktopManagedAgentAuthenticatedOfflineLifecycle",
+        "desktop/src/operator/agents/managed-agent-lifecycle.test.tsx#reads canonical detail, waits on an observed revision, and sends only an idle follow-up",
+        "desktop/src/operator/agents/index.test.tsx#discards in-flight list responses after a runtime binding switch",
+        "desktop/src/operator/agents/index.test.tsx#submits a cancellation to the bound Go runtime only after confirmation"
+      ],
+      "source_evidence": "desktop/src/operator/agents/index.tsx; desktop/src/operator/agents/actions.ts; desktop/src/operator/client.ts; internal/application/managed_agent.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Desktop Go socket, offline managed-agent owner lifecycle and first-class source/run-fenced React UI verify state and cancellation without external provider inference."
     },
     {
       "operation": "managed-agent.list",
@@ -5651,17 +5689,23 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/agents",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Current authenticated Go runtime target/run/generation, managed-agent ID and explicit registered workspace",
+      "availability": "Go ManagedAgentService with bounded backend readiness; no live external LLM provider or fabricated terminal completion",
+      "typed_input": "managed-agent.list {workspace_id:string} with current Go runtime binding",
+      "typed_output": "Go AgentSnapshot[] scoped to workspace and bounded UI row list",
+      "preconditions": "Bound operator runtime session; workspace identity and agent state validated by Go; cancellation needs visible confirmation and native confirmed=true",
+      "progress": "Go canonical managed-agent lifecycle state/revision or coded denial; idle, cancelled and unavailable remain distinct",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/agent_management_phase21_test.go#TestDesktopManagedAgentAuthenticatedOfflineLifecycle",
+        "desktop/src/operator/agents/managed-agent-lifecycle.test.tsx#reads canonical detail, waits on an observed revision, and sends only an idle follow-up",
+        "desktop/src/operator/agents/index.test.tsx#discards in-flight list responses after a runtime binding switch",
+        "desktop/src/operator/agents/index.test.tsx#submits a cancellation to the bound Go runtime only after confirmation"
+      ],
+      "source_evidence": "desktop/src/operator/agents/index.tsx; desktop/src/operator/agents/actions.ts; desktop/src/operator/client.ts; internal/application/managed_agent.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Desktop Go socket, offline managed-agent owner lifecycle and first-class source/run-fenced React UI verify state and cancellation without external provider inference."
     },
     {
       "operation": "managed-agent.send",
@@ -5690,17 +5734,23 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/agents",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Current authenticated Go runtime target/run/generation, managed-agent ID and explicit registered workspace",
+      "availability": "Go ManagedAgentService with bounded backend readiness; no live external LLM provider or fabricated terminal completion",
+      "typed_input": "managed-agent.send {agent_id:string,message:string} only after Go-confirmed idle",
+      "typed_output": "Go-owned agent follow-up state or terminal-agent rejection",
+      "preconditions": "Bound operator runtime session; workspace identity and agent state validated by Go; cancellation needs visible confirmation and native confirmed=true",
+      "progress": "Go canonical managed-agent lifecycle state/revision or coded denial; idle, cancelled and unavailable remain distinct",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/agent_management_phase21_test.go#TestDesktopManagedAgentAuthenticatedOfflineLifecycle",
+        "desktop/src/operator/agents/managed-agent-lifecycle.test.tsx#reads canonical detail, waits on an observed revision, and sends only an idle follow-up",
+        "desktop/src/operator/agents/index.test.tsx#discards in-flight list responses after a runtime binding switch",
+        "desktop/src/operator/agents/index.test.tsx#submits a cancellation to the bound Go runtime only after confirmation"
+      ],
+      "source_evidence": "desktop/src/operator/agents/index.tsx; desktop/src/operator/agents/actions.ts; desktop/src/operator/client.ts; internal/application/managed_agent.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Desktop Go socket, offline managed-agent owner lifecycle and first-class source/run-fenced React UI verify state and cancellation without external provider inference."
     },
     {
       "operation": "managed-agent.spawn",
@@ -5732,17 +5782,23 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/agents",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Current authenticated Go runtime target/run/generation, managed-agent ID and explicit registered workspace",
+      "availability": "Go ManagedAgentService with bounded backend readiness; no live external LLM provider or fabricated terminal completion",
+      "typed_input": "managed-agent.spawn {workspace_id:string,prompt:string} from explicit Desktop action",
+      "typed_output": "Go AgentSnapshot created by registered deterministic backend or coded unavailable result",
+      "preconditions": "Bound operator runtime session; workspace identity and agent state validated by Go; cancellation needs visible confirmation and native confirmed=true",
+      "progress": "Go canonical managed-agent lifecycle state/revision or coded denial; idle, cancelled and unavailable remain distinct",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/agent_management_phase21_test.go#TestDesktopManagedAgentAuthenticatedOfflineLifecycle",
+        "desktop/src/operator/agents/managed-agent-lifecycle.test.tsx#reads canonical detail, waits on an observed revision, and sends only an idle follow-up",
+        "desktop/src/operator/agents/index.test.tsx#discards in-flight list responses after a runtime binding switch",
+        "desktop/src/operator/agents/index.test.tsx#submits a cancellation to the bound Go runtime only after confirmation"
+      ],
+      "source_evidence": "desktop/src/operator/agents/index.tsx; desktop/src/operator/agents/actions.ts; desktop/src/operator/client.ts; internal/application/managed_agent.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Desktop Go socket, offline managed-agent owner lifecycle and first-class source/run-fenced React UI verify state and cancellation without external provider inference."
     },
     {
       "operation": "managed-agent.wait",
@@ -5771,17 +5827,23 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/agents",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Current authenticated Go runtime target/run/generation, managed-agent ID and explicit registered workspace",
+      "availability": "Go ManagedAgentService with bounded backend readiness; no live external LLM provider or fabricated terminal completion",
+      "typed_input": "managed-agent.wait {agent_id:string,after_revision:uint64,timeout_ms:bounded}",
+      "typed_output": "Go AgentSnapshot with changed revision or coded timeout",
+      "preconditions": "Bound operator runtime session; workspace identity and agent state validated by Go; cancellation needs visible confirmation and native confirmed=true",
+      "progress": "Go canonical managed-agent lifecycle state/revision or coded denial; idle, cancelled and unavailable remain distinct",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/agent_management_phase21_test.go#TestDesktopManagedAgentAuthenticatedOfflineLifecycle",
+        "desktop/src/operator/agents/managed-agent-lifecycle.test.tsx#reads canonical detail, waits on an observed revision, and sends only an idle follow-up",
+        "desktop/src/operator/agents/index.test.tsx#discards in-flight list responses after a runtime binding switch",
+        "desktop/src/operator/agents/index.test.tsx#submits a cancellation to the bound Go runtime only after confirmation"
+      ],
+      "source_evidence": "desktop/src/operator/agents/index.tsx; desktop/src/operator/agents/actions.ts; desktop/src/operator/client.ts; internal/application/managed_agent.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Real authenticated Desktop Go socket, offline managed-agent owner lifecycle and first-class source/run-fenced React UI verify state and cancellation without external provider inference."
     },
     {
       "operation": "mcp.http",
@@ -7601,17 +7663,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/approvals",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Current authenticated Desktop target/run/generation and Go reviewer request/grant workspace scope",
+      "availability": "Canonical Go approvals manager returns available pending requests or scoped grants; absent/deadline-expired resources do not become approvable",
+      "typed_input": "request.grant.list {workspace_id?:string} from current target",
+      "typed_output": "Go TemporaryGrant[] filtered by workspace and expiry",
+      "preconditions": "Authorized reviewer/operator binding, active runtime session and Go-owned workspace/request identities",
+      "progress": "Bound read-only Go request/grant inventory or typed denial; no implied approval, explanation or grant mutation",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/approval_management_contract_test.go#TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants",
+        "desktop/src/operator/approvals/index.test.tsx#does not expose queued requests or grants from a previous runtime",
+        "desktop/src/operator/approvals/index.test.tsx#retries a failed deep-linked inspection without changing the runtime binding"
+      ],
+      "source_evidence": "desktop/src/operator/approvals/index.tsx; desktop/src/operator/approvals/model.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Read-only Go-owned approval and grant resources are rendered in first-class bound Desktop reviewer panes; mutation and cross-workspace revocation remain separate gaps."
     },
     {
       "operation": "request.grant.revoke",
@@ -7679,17 +7746,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/approvals",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Current authenticated Desktop target/run/generation and Go reviewer request/grant workspace scope",
+      "availability": "Canonical Go approvals manager returns available pending requests or scoped grants; absent/deadline-expired resources do not become approvable",
+      "typed_input": "request.list {workspace_id?:string} with selected reviewer scope",
+      "typed_output": "Go ReviewRequest[] bounded, including request IDs, deadline, eligibility",
+      "preconditions": "Authorized reviewer/operator binding, active runtime session and Go-owned workspace/request identities",
+      "progress": "Bound read-only Go request/grant inventory or typed denial; no implied approval, explanation or grant mutation",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/approval_management_contract_test.go#TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants",
+        "desktop/src/operator/approvals/index.test.tsx#does not expose queued requests or grants from a previous runtime",
+        "desktop/src/operator/approvals/index.test.tsx#retries a failed deep-linked inspection without changing the runtime binding"
+      ],
+      "source_evidence": "desktop/src/operator/approvals/index.tsx; desktop/src/operator/approvals/model.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Read-only Go-owned approval and grant resources are rendered in first-class bound Desktop reviewer panes; mutation and cross-workspace revocation remain separate gaps."
     },
     {
       "operation": "request.stream",
@@ -7757,17 +7829,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/approvals",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Current authenticated Desktop target/run/generation and Go reviewer request/grant workspace scope",
+      "availability": "Canonical Go approvals manager returns available pending requests or scoped grants; absent/deadline-expired resources do not become approvable",
+      "typed_input": "request.view {id:string} selected from Go reviewer inventory",
+      "typed_output": "Go scoped ReviewRequest or coded missing/expired request error",
+      "preconditions": "Authorized reviewer/operator binding, active runtime session and Go-owned workspace/request identities",
+      "progress": "Bound read-only Go request/grant inventory or typed denial; no implied approval, explanation or grant mutation",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/approval_management_contract_test.go#TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants",
+        "desktop/src/operator/approvals/index.test.tsx#does not expose queued requests or grants from a previous runtime",
+        "desktop/src/operator/approvals/index.test.tsx#retries a failed deep-linked inspection without changing the runtime binding"
+      ],
+      "source_evidence": "desktop/src/operator/approvals/index.tsx; desktop/src/operator/approvals/model.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "Read-only Go-owned approval and grant resources are rendered in first-class bound Desktop reviewer panes; mutation and cross-workspace revocation remain separate gaps."
     },
     {
       "operation": "rules.path.load",
@@ -9922,17 +9999,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/upstream",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Current authenticated Go runtime and selected upstream MCP server ID",
+      "availability": "Go upstream owner returns explicit disabled/unconfigured/offline state without network discovery or OAuth login",
+      "typed_input": "upstream.server.auth.status {id:string} without OAuth session initiation",
+      "typed_output": "Go UpstreamAuthStatus including configured, authorized and expiry state without credentials",
+      "preconditions": "Bound Desktop operator session, owner server identity; invalid/missing IDs fail closed",
+      "progress": "Canonical Go server/authorization status or unavailable result, never a fabricated connected state",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/upstream_status_phase21_test.go#TestDesktopUpstreamInspectionAndOAuthOfflineOwner",
+        "desktop/src/operator/upstream/inspection-owner.test.tsx#presents disabled status without implying Live and never discovers tools automatically",
+        "desktop/src/operator/upstream/inspection-owner.test.tsx#exposes a first-class OAuth state without starting a browser or fabricating an authorization"
+      ],
+      "source_evidence": "desktop/src/operator/upstream/index.tsx; desktop/src/operator/upstream/model.ts; internal/application/upstream.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "First-class Desktop upstream server inspector and authenticated Go socket prove scoped offline/authorization status without claiming external connection or OAuth completion."
     },
     {
       "operation": "upstream.server.configure",
@@ -10247,17 +10329,22 @@
         "surface": "desktop",
         "state": "planned"
       },
-      "state": "gap",
+      "state": "live",
       "mode": "normal",
       "route": "/upstream",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+      "resource_scope": "Current authenticated Go runtime and selected upstream MCP server ID",
+      "availability": "Go upstream owner returns explicit disabled/unconfigured/offline state without network discovery or OAuth login",
+      "typed_input": "upstream.server.status {id:string,refresh:false} selected by Go inventory",
+      "typed_output": "Go UpstreamStatus with disabled/connected/error flags",
+      "preconditions": "Bound Desktop operator session, owner server identity; invalid/missing IDs fail closed",
+      "progress": "Canonical Go server/authorization status or unavailable result, never a fabricated connected state",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/upstream_status_phase21_test.go#TestDesktopUpstreamInspectionAndOAuthOfflineOwner",
+        "desktop/src/operator/upstream/inspection-owner.test.tsx#presents disabled status without implying Live and never discovers tools automatically",
+        "desktop/src/operator/upstream/inspection-owner.test.tsx#exposes a first-class OAuth state without starting a browser or fabricating an authorization"
+      ],
+      "source_evidence": "desktop/src/operator/upstream/index.tsx; desktop/src/operator/upstream/model.ts; internal/application/upstream.go; internal/runtime/desktoptransport/operations.go",
+      "reason": "First-class Desktop upstream server inspector and authenticated Go socket prove scoped offline/authorization status without claiming external connection or OAuth completion."
     },
     {
       "operation": "upstream.server.tools",

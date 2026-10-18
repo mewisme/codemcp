@@ -205,6 +205,11 @@ func dispatchDesktopOperation(ctx context.Context, dispatcher OperationDispatche
 	if requiresDesktopConfirmation(spec) && !payload.Confirmed {
 		return nil, applicationOperationError(application.ErrorInvalidArgument)
 	}
+	if operation == capability.IntegrationTypeSafeEnable || operation == capability.IntegrationTypeSafeDisable {
+		if _, err := decodeStrictJSON[struct{}](payload.Input); err != nil {
+			return nil, applicationOperationError(application.ErrorInvalidArgument)
+		}
+	}
 	result, err := dispatcher.Dispatch(
 		application.WithOperationInterface(ctx, application.OperationInterfaceDesktop),
 		application.DispatchRequest{Operation: operation, Input: payload.Input},
@@ -293,10 +298,15 @@ func decodeStrictJSON[T any](raw json.RawMessage) (T, error) {
 func requiresDesktopConfirmation(spec capability.Spec) bool {
 	return spec.Confirmation.Mode == capability.ConfirmationRequired ||
 		spec.Effects.Destructive || spec.ID == capability.SkillInstall || spec.ID == capability.SkillUpdate ||
+		spec.ID == capability.TunnelEnable || spec.ID == capability.TunnelDisable ||
+		spec.ID == capability.TunnelConfigure || spec.ID == capability.TunnelUse ||
+		spec.ID == capability.TunnelUpdate || spec.ID == capability.TunnelAdminKeyVerify ||
 		spec.ID == capability.AuthMCPEnable || spec.ID == capability.AuthMCPDisable ||
 		spec.ID == capability.ConfigSet || spec.ID == capability.ConfigExport ||
 		spec.ID == capability.IntegrationCodeGraphWorkspaceInit ||
-		spec.ID == capability.IntegrationCodeGraphWorkspaceSync
+		spec.ID == capability.IntegrationCodeGraphWorkspaceSync ||
+		spec.ID == capability.ManagedAgentCancel ||
+		spec.ID == capability.IntegrationTypeSafeEnable || spec.ID == capability.IntegrationTypeSafeDisable
 }
 
 func applicationOperationError(code application.ErrorCode) error {

@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 
+	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/config"
 	typesafeintegration "go.mewis.me/codemcp/internal/integrations/typesafe"
+	"go.mewis.me/codemcp/internal/oslock"
 	"go.mewis.me/codemcp/internal/secretstore"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 	"go.mewis.me/codemcp/internal/tunnel"
@@ -34,6 +38,46 @@ type resolvedSettingChange struct {
 }
 
 type settingMutationHandler func(*config.Config, resolvedSettingChange) error
+
+var staticSettingTransactionMu sync.Mutex
+
+func withStaticSettingTransaction(run func() error) error {
+	staticSettingTransactionMu.Lock()
+	defer staticSettingTransactionMu.Unlock()
+	lock, err := oslock.Acquire(filepath.Join(config.RootPath(), ".config-setting.lock"), oslock.Exclusive)
+	if err != nil {
+		return fmt.Errorf("lock static configuration mutation: %w", err)
+	}
+	defer lock.Release()
+	return run()
+}
+
+func (s *SettingService) compareAndSet(ctx context.Context, key, expected, value string) (SettingResult, error) {
+	if key != "integrations.codegraph.enabled" || (value != "true" && value != "false") || (expected != "true" && expected != "false") {
+		return SettingResult{}, operationError(capability.ConfigSet, ErrorUnsupported, errors.New("compare-and-set is restricted to CodeGraph boolean mutations"))
+	}
+	var result SettingResult
+	err := withStaticSettingTransaction(func() error {
+		current, err := s.Present(ctx, key)
+		if err != nil {
+			return err
+		}
+		if current.Value != expected {
+			return staleOperationError(capability.ConfigSet, errors.New("setting changed since this view was rendered"))
+		}
+		resolved, err := resolveSettingChanges([]SettingChange{{Key: key, Value: value}})
+		if err != nil {
+			return err
+		}
+		applied, err := s.applyStaticSettingChanges(ctx, resolved, []SettingChange{{Key: key, Value: value}})
+		if err != nil {
+			return err
+		}
+		result, err = settingApplyResultForKey(applied, key)
+		return err
+	})
+	return result, err
+}
 
 var staticSettingMutationHandlers = map[string]settingMutationHandler{
 	"tunnel.id":                     mutateTrimmedConfigSetting,
@@ -221,6 +265,16 @@ func (s *SettingService) Apply(ctx context.Context, changes []SettingChange) (re
 		return s.applyTelegramSecretSettingChange(ctx, item)
 	}
 
+	err = withStaticSettingTransaction(func() error {
+		var applyErr error
+		result, applyErr = s.applyStaticSettingChanges(ctx, resolved, changes)
+		return applyErr
+	})
+	return result, err
+}
+
+func (s *SettingService) applyStaticSettingChanges(ctx context.Context, resolved []resolvedSettingChange, changes []SettingChange) (SettingApplyResult, error) {
+	keys := settingChangeKeys(changes)
 	replaceRuntimeKey, replaceAdminKey := false, false
 	for _, item := range resolved {
 		switch item.spec.Key {

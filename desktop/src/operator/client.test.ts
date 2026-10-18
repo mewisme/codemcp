@@ -39,7 +39,7 @@ describe("Desktop canonical operator target binding", () => {
     expect(invoke).toHaveBeenLastCalledWith(
       "managed-agent.cancel",
       { agent_id: "agent_a" },
-      false,
+      true,
       "target_a",
       7,
       "run_current"

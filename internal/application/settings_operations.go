@@ -14,6 +14,8 @@ type ConfigListInput struct {
 	Prefix         string
 	Query          string
 	IncludeCatalog bool
+	Offset         int
+	Limit          int
 }
 
 type ConfigGetInput struct {
@@ -82,6 +84,10 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 			return map[string]int{"migrated_files": count}, nil
 		}},
 		{capability.ConfigList, typedOperation[ConfigListInput](capability.ConfigList, func(ctx context.Context, input ConfigListInput) (any, error) {
+			if input.Offset < 0 || input.Limit < 0 ||
+				(OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop && (input.Limit < 1 || input.Limit > 8)) {
+				return nil, operationError(capability.ConfigList, ErrorInvalidArgument, errors.New("Desktop config inventory requires bounded nonnegative pagination"))
+			}
 			items, err := service.List(ctx, input.Prefix)
 			if input.IncludeCatalog {
 				items, err = service.ListCatalog(ctx, input.Prefix)
@@ -90,17 +96,27 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 				return nil, err
 			}
 			query := strings.ToLower(strings.TrimSpace(input.Query))
-			if query == "" {
+			if query != "" {
+				filtered := make([]SettingResult, 0, len(items))
+				for _, item := range items {
+					haystack := strings.ToLower(strings.Join([]string{item.Spec.Key, item.Spec.Label, item.Spec.Description, item.Spec.Domain, item.Spec.ApplicationOwner}, "\n"))
+					if strings.Contains(haystack, query) {
+						filtered = append(filtered, item)
+					}
+				}
+				items = filtered
+			}
+			if input.Limit == 0 {
 				return items, nil
 			}
-			filtered := make([]SettingResult, 0, len(items))
-			for _, item := range items {
-				haystack := strings.ToLower(strings.Join([]string{item.Spec.Key, item.Spec.Label, item.Spec.Description, item.Spec.Domain, item.Spec.ApplicationOwner}, "\n"))
-				if strings.Contains(haystack, query) {
-					filtered = append(filtered, item)
-				}
+			if input.Offset >= len(items) {
+				return []SettingResult{}, nil
 			}
-			return filtered, nil
+			end := input.Offset + input.Limit
+			if end > len(items) {
+				end = len(items)
+			}
+			return items[input.Offset:end], nil
 		})},
 		{capability.ConfigGet, typedOperation[ConfigGetInput](capability.ConfigGet, func(ctx context.Context, input ConfigGetInput) (any, error) {
 			if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop && input.Reveal {
@@ -123,6 +139,7 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 					(input.ExpectedValue != "true" && input.ExpectedValue != "false") {
 					return nil, operationError(capability.ConfigSet, ErrorUnsupported, errors.New("Desktop generic configuration mutations are restricted to confirmed CodeGraph boolean changes"))
 				}
+				return service.compareAndSet(ctx, input.Key, input.ExpectedValue, input.Value)
 			}
 			if input.CheckExpected {
 				current, err := service.Present(ctx, input.Key)

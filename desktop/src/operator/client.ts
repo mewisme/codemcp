@@ -279,7 +279,7 @@ export async function cancelOperatorAgent(
   return invokeDesktopRuntimeOperation<unknown>(
     "managed-agent.cancel",
     { agent_id: agentId },
-    false,
+    true,
     targetId,
     binding?.generation,
     binding?.runId

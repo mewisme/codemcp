@@ -69,6 +69,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop Setup configuration inventory now reads the canonical Go FieldSpec catalog in bounded eight-item pages, preventing oversized Desktop protocol frames while retaining run binding and redacted secret settings. CodeGraph boolean configuration updates use serialized Go-owned compare-and-set validation to reject stale concurrent Desktop mutations.
+
+- Desktop managed-agent cancellation and TypeSafe integration enable/disable now require confirmed native operations, and TypeSafe rejects unexpected payload fields. First-class LLM provider inventory/details, agent lifecycle and scoped approvals/upstream inspection received authenticated Go transport plus typed Desktop UI regression coverage; remote OAuth, destructive grant scope and unverified external integrations remain explicitly gated.
+
 - Desktop ChatGPT WebSurface allocation no longer caps managed subagents at eight while `agent.max_parallel` allows more. The native host now uses the Desktop protocol's bounded surface ceiling, leaving configured managed-agent concurrency to the Go manager and preserving a separate surface for the primary ChatGPT session.
 
 - Workspace CodeGraph index initialization and synchronization now require an explicit Desktop confirmation in both the typed client and authenticated Go operation gateway. Project Context reads classify missing workspace IDs, unknown registrations and out-of-scope project paths with typed errors instead of generic internal failures; Desktop context/index tests verify checksum and truncation reporting, source-change freshness, stale run rejection and real offline init/sync receipts.

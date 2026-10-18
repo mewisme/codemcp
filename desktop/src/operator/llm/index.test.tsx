@@ -72,6 +72,11 @@ let response = structuredClone(status)
 function mockTransport() {
   operator.mockImplementation(async (operation, input) => {
     if (operation === "llm.status") return response
+    if (operation === "llm.provider.list") return response.providers
+    if (operation === "llm.provider.get")
+      return response.providers.find(
+        (item) => item.id === (input as { id: string }).id
+      )
     if (operation === "llm.provider.models") {
       const req = input as {
         id: string
@@ -398,6 +403,11 @@ describe("Conventional Desktop LLM Go operator page", () => {
     operator.mockImplementation(async (op, ...rest) => {
       if (op === "llm.status" && rest[2] === "target_llm") return pending
       if (op === "llm.status") return status
+      if (op === "llm.provider.list") return status.providers
+      if (op === "llm.provider.get")
+        return status.providers.find(
+          (item) => item.id === (rest[0] as { id: string }).id
+        )
       return {}
     })
     const view = render(<DesktopLLMPage binding={binding} />)

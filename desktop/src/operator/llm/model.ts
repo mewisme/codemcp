@@ -79,6 +79,64 @@ export function validateLLMStatus(value: LLMStatus): LLMStatus {
   return value
 }
 
+export function validateLLMProvider(
+  value: LLMProvider,
+  id?: string
+): LLMProvider {
+  if (
+    !value ||
+    typeof value.id !== "string" ||
+    !value.id ||
+    (id !== undefined && value.id !== id) ||
+    typeof value.name !== "string" ||
+    typeof value.protocol !== "string" ||
+    typeof value.base_url !== "string" ||
+    typeof value.auth_mode !== "string" ||
+    typeof value.discovery !== "string" ||
+    typeof value.core !== "boolean" ||
+    typeof value.selected !== "boolean" ||
+    typeof value.configured !== "boolean" ||
+    typeof value.readiness !== "string" ||
+    !value.credential ||
+    value.credential.provider_id !== value.id ||
+    typeof value.credential.configured !== "boolean" ||
+    typeof value.credential.preview !== "string"
+  )
+    throw new Error("Invalid Go LLM provider detail")
+  return value
+}
+
+export function validateLLMProviderList(value: LLMProvider[]): LLMProvider[] {
+  if (!Array.isArray(value) || value.length > 512)
+    throw new Error("Invalid Go LLM provider list")
+  const ids = new Set<string>()
+  for (const provider of value) {
+    validateLLMProvider(provider)
+    if (ids.has(provider.id)) throw new Error("Duplicate Go LLM provider")
+    ids.add(provider.id)
+  }
+  return value
+}
+
+export async function readLLMProviders(
+  binding: LLMBinding
+): Promise<LLMProvider[]> {
+  return validateLLMProviderList(
+    await llmInvoke<LLMProvider[]>(binding, "llm.provider.list")
+  )
+}
+
+export async function readLLMProvider(
+  binding: LLMBinding,
+  id: string
+): Promise<LLMProvider> {
+  if (!id.trim()) throw new Error("LLM provider ID is required")
+  return validateLLMProvider(
+    await llmInvoke<LLMProvider>(binding, "llm.provider.get", { id }),
+    id
+  )
+}
+
 export function formFromProvider(provider: LLMProvider): LLMForm {
   return {
     id: provider.id,

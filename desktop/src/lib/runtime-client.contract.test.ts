@@ -136,7 +136,13 @@ describe("RuntimeClient cross-adapter contract", () => {
       { operation: "tools.inventory.read", input: undefined, confirmed: false },
       {
         operation: "config.list",
-        input: { Prefix: "", Query: "", IncludeCatalog: true },
+        input: {
+          Prefix: "",
+          Query: "",
+          IncludeCatalog: true,
+          Offset: 0,
+          Limit: 8,
+        },
         confirmed: false,
       },
       {
@@ -210,7 +216,11 @@ describe("RuntimeClient cross-adapter contract", () => {
       { targetId: " ", generation: 1, runId: "run_one" },
       { targetId: "target_one ", generation: 1, runId: "run_one" },
       { targetId: "target_one", generation: -1, runId: "run_one" },
-      { targetId: "target_one", generation: Number.MAX_SAFE_INTEGER + 1, runId: "run_one" },
+      {
+        targetId: "target_one",
+        generation: Number.MAX_SAFE_INTEGER + 1,
+        runId: "run_one",
+      },
       { targetId: "target_one", generation: Number.NaN, runId: "run_one" },
       { targetId: "target_one", generation: 1, runId: " run_one" },
     ]) {

@@ -1,3 +1,4 @@
+import type { SettingResult } from "@/lib/api-types"
 import {
   CanonicalRuntimeClient,
   type RuntimeOperation,
@@ -6,6 +7,7 @@ import {
   type RuntimeOperationTransport,
 } from "@/lib/runtime-client"
 import { invokeDesktopRuntimeOperation } from "@/native/operator"
+
 import {
   type StatusSyncQuery,
   type StatusSyncResponse,
@@ -96,6 +98,28 @@ export class DesktopRuntimeClient extends CanonicalRuntimeClient {
 
   withBinding(binding: DesktopRuntimeBinding) {
     return new DesktopRuntimeClient(this.invokeOperation, binding)
+  }
+
+  override async settings(
+    options: { prefix?: string; query?: string; includeCatalog?: boolean } = {}
+  ): Promise<SettingResult[]> {
+    const results: SettingResult[] = []
+    const limit = 8
+    for (let offset = 0; offset < 4096; offset += limit) {
+      const page = await this.transport.invoke("config.list", {
+        Prefix: options.prefix ?? "",
+        Query: options.query ?? "",
+        IncludeCatalog: options.includeCatalog ?? false,
+        Offset: offset,
+        Limit: limit,
+      })
+      if (!Array.isArray(page) || page.length > limit) {
+        throw new Error("Go config inventory returned an invalid page")
+      }
+      results.push(...page)
+      if (page.length < limit) return results
+    }
+    throw new Error("Go config inventory exceeded bounded pagination")
   }
 
   async syncStatus(query: StatusSyncQuery = {}): Promise<StatusSyncResponse> {
