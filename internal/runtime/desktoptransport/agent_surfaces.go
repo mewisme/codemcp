@@ -19,6 +19,7 @@ type AgentSurfaceOwner string
 const (
 	AgentSurfaceOwnerLauncherPrimary AgentSurfaceOwner = "launcher_primary"
 	AgentSurfaceOwnerManagedAgent    AgentSurfaceOwner = "managed_agent"
+	AgentSurfaceOwnerEffortProbe     AgentSurfaceOwner = "effort_probe"
 )
 
 type AgentSurfaceState string
@@ -69,6 +70,10 @@ func NewAgentSurfaceRegistry() *AgentSurfaceRegistry {
 
 func (registry *AgentSurfaceRegistry) AcquirePrimary(surfaceID desktopprotocol.SurfaceID) (AgentSurface, error) {
 	return registry.acquire(AgentSurface{SurfaceID: surfaceID, Owner: AgentSurfaceOwnerLauncherPrimary})
+}
+
+func (registry *AgentSurfaceRegistry) AcquireEffortProbe(surfaceID desktopprotocol.SurfaceID) (AgentSurface, error) {
+	return registry.acquire(AgentSurface{SurfaceID: surfaceID, Owner: AgentSurfaceOwnerEffortProbe})
 }
 
 func (registry *AgentSurfaceRegistry) AcquireAgent(surfaceID desktopprotocol.SurfaceID, agent managedagent.Snapshot) (AgentSurface, error) {

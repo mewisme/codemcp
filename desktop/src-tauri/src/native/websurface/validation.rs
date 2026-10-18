@@ -4,13 +4,15 @@ use super::*;
 
 pub(super) fn validate_surface_owner(request: &SurfaceCreateRequest) -> Result<(), ProtocolError> {
     match request.owner.as_str() {
-        "launcher_primary" if request.agent_id.is_empty() && request.workspace_id.is_empty() => {
+        "launcher_primary" | "effort_probe"
+            if request.agent_id.is_empty() && request.workspace_id.is_empty() =>
+        {
             Ok(())
         }
         "managed_agent" if !request.agent_id.is_empty() && !request.workspace_id.is_empty() => {
             Ok(())
         }
-        "launcher_primary" | "managed_agent" => Err(callback_error(
+        "launcher_primary" | "managed_agent" | "effort_probe" => Err(callback_error(
             ErrorCode::InvalidArgument,
             "Desktop WebSurface owner metadata is inconsistent",
             false,

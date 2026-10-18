@@ -264,8 +264,8 @@ func (bridge *WebSurfaceBridge) ProfileStatus() chatgptweb.DesktopProfileStatus 
 	}
 	_, primaryAttached := bridge.primary[host.info.Binding.SessionID]
 	activeAgents := 0
-	for _, lease := range bridge.leases {
-		if lease != nil && lease.sessionID == host.info.Binding.SessionID && lease.snapshot.State == browser.LeaseActive {
+	for key, lease := range bridge.leases {
+		if strings.HasPrefix(key, "agent_") && lease != nil && lease.sessionID == host.info.Binding.SessionID && lease.snapshot.State == browser.LeaseActive {
 			activeAgents++
 		}
 	}
@@ -668,6 +668,75 @@ func (bridge *WebSurfaceBridge) Acquire(ctx context.Context, agentID string) (br
 	snapshot := lease.snapshot
 	bridge.mu.Unlock()
 	return snapshot, nil
+}
+
+func (bridge *WebSurfaceBridge) AcquireEffortProbe(ctx context.Context) (browser.BrowserTab, func(context.Context) error, error) {
+	if bridge == nil || bridge.caller == nil {
+		return nil, nil, ErrWebSurfaceHostUnavailable
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	key, err := idgen.New("probe", 8)
+	if err != nil {
+		return nil, nil, err
+	}
+	bridge.mu.Lock()
+	if bridge.closed {
+		bridge.mu.Unlock()
+		return nil, nil, ErrWebSurfaceHostUnavailable
+	}
+	host := bridge.selectHostLocked()
+	if host == nil {
+		bridge.mu.Unlock()
+		return nil, nil, browser.ErrCapacity
+	}
+	surfaceID := desktopprotocol.SurfaceID(idgen.Must("surface", 8))
+	now := bridge.now().UTC()
+	tab := newRemoteWebSurfaceTab(surfaceID, host.info.Binding.SessionID, host.info.Host.Surface, bridge.caller)
+	lease := &webSurfaceLease{
+		snapshot:  browser.LeaseSnapshot{AgentID: key, TabID: string(surfaceID), State: browser.LeaseActive, AcquiredAt: now, LastActivity: now},
+		sessionID: host.info.Binding.SessionID, surfaceID: surfaceID, tab: tab, counted: true,
+	}
+	host.used++
+	bridge.leases[key] = lease
+	bridge.resetLeaseTimerLocked(key, lease)
+	bridge.mu.Unlock()
+
+	payload, err := marshalWebSurfacePayload(SurfaceCreateRequest{SurfaceID: surfaceID, Owner: AgentSurfaceOwnerEffortProbe})
+	if err == nil {
+		var responsePayload json.RawMessage
+		responsePayload, err = bridge.caller.call(ctx, lease.sessionID, SurfaceCreateCallback, payload)
+		if err == nil {
+			var response SurfaceCreateResponse
+			err = decodeWebSurfaceResponse(responsePayload, &response)
+			if err == nil && !response.Created {
+				err = errors.New("desktop WebSurface host did not create effort probe surface")
+			}
+		}
+	}
+	if err != nil {
+		bridge.rollbackAcquire(key, lease, err)
+		return nil, nil, err
+	}
+	bridge.mu.Lock()
+	current, currentHost := bridge.leases[key], bridge.hosts[lease.sessionID]
+	if bridge.closed || current != lease || currentHost == nil {
+		bridge.mu.Unlock()
+		_ = tab.Close(context.Background())
+		return nil, nil, ErrWebSurfaceHostUnavailable
+	}
+	if bridge.associations != nil {
+		if _, err := bridge.associations.AcquireEffortProbe(surfaceID); err != nil {
+			bridge.mu.Unlock()
+			bridge.rollbackAcquire(key, lease, err)
+			_ = tab.Close(context.Background())
+			return nil, nil, err
+		}
+		lease.associated = true
+	}
+	bridge.mu.Unlock()
+	return tab, func(releaseCtx context.Context) error { return bridge.Release(releaseCtx, key) }, nil
 }
 
 func (bridge *WebSurfaceBridge) rollbackAcquire(agentID string, lease *webSurfaceLease, reason error) {

@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"time"
 
+	"go.mewis.me/codemcp/internal/idgen"
+	"go.mewis.me/codemcp/internal/integrations/browser"
 	"go.mewis.me/codemcp/internal/integrations/chatgptweb"
 )
-
-const chatGPTWebEffortProbeLease = "__chatgpt_web_effort_probe__"
 
 func (service *ChatGPTWebService) effortKey(ctx context.Context) (string, error) {
 	status, err := service.status(ctx, false)
@@ -70,15 +70,11 @@ func (service *ChatGPTWebService) EffortLevels(ctx context.Context) (chatgptweb.
 func (service *ChatGPTWebService) probeEffortRuntime(ctx context.Context, runtime chatgptweb.AgentBackendRuntime, key string, epoch uint64) (chatgptweb.EffortInventory, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	lease, err := runtime.Acquire(probeCtx, chatGPTWebEffortProbeLease)
+	tab, release, err := acquireEffortProbeTab(probeCtx, runtime)
 	if err != nil {
 		return chatgptweb.EffortInventory{}, err
 	}
-	defer runtime.Release(context.Background(), lease.AgentID)
-	tab, ok := runtime.Tab(lease.AgentID)
-	if !ok || tab == nil {
-		return chatgptweb.EffortInventory{}, errors.New("ChatGPT Web effort probe tab unavailable")
-	}
+	defer release(context.Background())
 	levels, err := chatgptweb.ProbeEffortInventory(probeCtx, tab)
 	if err != nil {
 		return chatgptweb.EffortInventory{}, fmt.Errorf("inspect ChatGPT Web effort levels: %w", err)
@@ -90,4 +86,24 @@ func (service *ChatGPTWebService) probeEffortRuntime(ctx context.Context, runtim
 		return chatgptweb.EffortInventory{}, err
 	}
 	return levels, nil
+}
+
+func acquireEffortProbeTab(ctx context.Context, runtime chatgptweb.AgentBackendRuntime) (browser.BrowserTab, func(context.Context) error, error) {
+	if desktop, ok := runtime.(chatgptweb.DesktopRuntime); ok {
+		return desktop.AcquireEffortProbe(ctx)
+	}
+	key, err := idgen.New("probe", 8)
+	if err != nil {
+		return nil, nil, err
+	}
+	lease, err := runtime.Acquire(ctx, key)
+	if err != nil {
+		return nil, nil, err
+	}
+	tab, ok := runtime.Tab(lease.AgentID)
+	if !ok || tab == nil {
+		_ = runtime.Release(context.Background(), lease.AgentID)
+		return nil, nil, errors.New("ChatGPT Web effort probe tab unavailable")
+	}
+	return tab, func(releaseCtx context.Context) error { return runtime.Release(releaseCtx, lease.AgentID) }, nil
 }

@@ -71,6 +71,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- ChatGPT Web effort capability discovery now acquires unique temporary browser leases and dedicated Desktop WebSurface probe ownership instead of passing an invalid managed-agent ID to the Desktop host. Probes no longer require a registered child agent, never reuse the user's primary surface, and release their capacity even when inspection fails; native Desktop ownership validation rejects probe requests carrying managed-agent metadata.
+
 - Desktop Setup configuration inventory now reads the canonical Go FieldSpec catalog in bounded eight-item pages, preventing oversized Desktop protocol frames while retaining run binding and redacted secret settings. CodeGraph boolean configuration updates use serialized Go-owned compare-and-set validation to reject stale concurrent Desktop mutations.
 
 - Desktop managed-agent cancellation and TypeSafe integration enable/disable now require confirmed native operations, and TypeSafe rejects unexpected payload fields. First-class LLM provider inventory/details, agent lifecycle and scoped approvals/upstream inspection received authenticated Go transport plus typed Desktop UI regression coverage; remote OAuth, destructive grant scope and unverified external integrations remain explicitly gated.
