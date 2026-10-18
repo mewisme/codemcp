@@ -23,12 +23,12 @@ func RegisterWorkspaceTools(registry *Registry, manager *workspace.Manager, shel
 	registry.MustRegister("workspace_status", Schema{
 		Name:         "workspace_status",
 		Title:        "Workspace Status",
-		Description:  "Resolve a registered workspace, its filesystem root, persisted shell cwd, and allowed directories.",
+		Description:  "Resolve a registered workspace, its filesystem root, caller-owned shell cwd, and allowed directories.",
 		InputSchema:  json.RawMessage(`{"type":"object","properties":{"workspace_id":{"type":"string"}},"required":["workspace_id"],"additionalProperties":false}`),
 		OutputSchema: json.RawMessage(`{"type":"object","properties":{"workspace_id":{"type":"string"},"workspace_root":{"type":"string"},"shell_cwd":{"type":"string"},"allowed_directories":{"type":"array","items":{"type":"string"}},"instance_id":{"type":"string"},"instance_name":{"type":"string"},"online":{"type":"boolean"}},"required":["workspace_id","workspace_root","shell_cwd","allowed_directories","instance_id","instance_name","online"],"additionalProperties":false}`),
 		Annotations:  ToolAnnotations(RiskRead),
 		Capability:   toolCapability(CapabilityDomainWorkspace),
-	}, func(_ context.Context, args map[string]any) (Result, error) {
+	}, func(toolCtx context.Context, args map[string]any) (Result, error) {
 		id, err := requiredString(args, "workspace_id")
 		if err != nil {
 			return Result{}, err
@@ -43,7 +43,7 @@ func RegisterWorkspaceTools(registry *Registry, manager *workspace.Manager, shel
 		}
 		shellCWD := ctx.Root
 		if len(shells) > 0 && shells[0] != nil {
-			status, err := shells[0].Status(id)
+			status, err := shells[0].StatusContext(toolCtx, id)
 			if err != nil {
 				return Result{}, err
 			}

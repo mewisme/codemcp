@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -124,6 +125,68 @@ func newShellTestManager(t *testing.T) (*Manager, string, string) {
 		t.Fatal(err)
 	}
 	return NewManager(workspaces, filepath.Join(t.TempDir(), "state")), item.ID, item.Path
+}
+
+func TestConcurrentForegroundCommandsKeepIndependentCWDAndSharedState(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell concurrency fixture")
+	}
+	manager, workspaceID, root := newShellTestManager(t)
+	first := filepath.Join(root, "first")
+	second := filepath.Join(root, "second")
+	for _, dir := range []string{first, second} {
+		if err := os.Mkdir(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started := make(chan struct{})
+	finished := make(chan error, 1)
+	go func() {
+		close(started)
+		result, err := manager.Exec(context.Background(), workspaceID, "cd first; sleep 0.5; pwd")
+		if err == nil && result.CWD != first {
+			err = errors.New("first command lost its CWD")
+		}
+		finished <- err
+	}()
+	<-started
+	deadline := time.Now().Add(3 * time.Second)
+	for len(manager.executions.List(workspaceID, 10)) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(manager.executions.List(workspaceID, 10)) == 0 {
+		t.Fatal("first command never started")
+	}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		result, err := manager.Exec(context.Background(), workspaceID, "cd ../second; pwd")
+		if err != nil || result.CWD != second {
+			finished <- errors.New("second command did not use independent CWD")
+			return
+		}
+		finished <- nil
+	}()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(350 * time.Millisecond):
+		t.Fatal("second command waited for first foreground command")
+	}
+	wg.Wait()
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+	status, err := manager.Status(workspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.CWD != second || len(status.RecentCommands) != 2 {
+		t.Fatalf("shared state after concurrent executions: %#v", status)
+	}
 }
 
 func TestRTKRewriteIsCanonicalAcrossSourcesAndExecutionHistory(t *testing.T) {

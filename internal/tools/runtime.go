@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -56,6 +58,8 @@ type Runtime struct {
 	Processes                      *shellruntime.ProcessManager
 	BackgroundDeliveries           *backgrounddelivery.Broker
 	LoopGuard                      *ToolLoopGuard
+	toolAdmission                  *toolAdmission
+	managedResourceReaper          *managedResourceReaper
 	InstructionChanges             *instructioncontext.ChangeStream
 	PlanExecutions                 *plandoc.ExecutionManager
 	PlanWorktrees                  *plandoc.WorktreeManager
@@ -72,7 +76,6 @@ type Runtime struct {
 	semanticApproval               semanticApprovalSlot
 	protocolFeatures               protocolFeatureSlot
 	browserScreenshots             browserScreenshotSlot
-	agentEffort                    agentEffortProviderSlot
 	screenshotAssets               screenshotAssetSlot
 	sessionMu                      sync.Mutex
 	configReadMu                   sync.RWMutex
@@ -171,6 +174,10 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 		return nil, errors.Join(fmt.Errorf("initialize managed agent runtime: %w", err), executions.Close())
 	}
 	runtime := &Runtime{Registry: registry, Workspaces: workspaces, Checkpoints: checkpoints, Upstream: upstreams, SessionAccess: NewSessionWorkspaceAccessManager(), Agents: agents, Approvals: approval.NewManager(identity.ID), Completions: completions, CompletionHooks: completionHooks, Executions: executions, Shell: shell, Processes: processes, BackgroundDeliveries: backgroundDeliveries, LoopGuard: NewToolLoopGuard(), InstructionChanges: instructioncontext.NewChangeStream(), PlanExecutions: plandoc.NewExecutionManager(), PlanWorktrees: plandoc.NewWorktreeManager(), TempDirectories: NewTempDirectoryManager(workspaces), Semantic: semantic.NewManager(semantic.ManagerOptions{}), ponytailManager: ponytail.NewManager(integrationConfig.Ponytail.Active, ponytail.Mode(integrationConfig.Ponytail.Mode)), cavemanManager: caveman.NewManager(integrationConfig.Caveman.Active, caveman.Mode(integrationConfig.Caveman.Mode)), fanoutManager: fanout.NewManager(integrationConfig.Fanout.Active, fanout.Mode(integrationConfig.Fanout.Mode))}
+	runtime.managedResourceReaper = newManagedResourceReaper(func(snapshot managedagent.Snapshot) {
+		runtime.cleanupManagedAttempt(shellruntime.AgentIdentity{ID: string(snapshot.ID), Generation: snapshot.AttemptGeneration})
+	})
+	runtime.managedResourceReaper.run(agents)
 	if err := agents.SetWatchdogMaintenance(func() {
 		_ = runtime.TempDirectories.CleanupInactiveManaged(agents)
 	}); err != nil {
@@ -257,10 +264,34 @@ func cleanupBootstrapRuntime(runtime *Runtime) error {
 	if runtime.Agents != nil {
 		result = errors.Join(result, runtime.Agents.Shutdown(context.Background()))
 	}
+	if runtime.managedResourceReaper != nil {
+		runtime.managedResourceReaper.Stop()
+		if runtime.Agents != nil {
+			subscription, snapshot := runtime.Agents.SubscribeEventsSnapshot("", 0)
+			subscription.Close()
+			for _, item := range snapshot.Agents {
+				runtime.managedResourceReaper.observe(item)
+			}
+		}
+	}
 	if runtime.Executions != nil {
 		result = errors.Join(result, runtime.Executions.Close())
 	}
 	return result
+}
+
+func (r *Runtime) cleanupManagedAttempt(identity shellruntime.AgentIdentity) {
+	if r == nil {
+		return
+	}
+	if r.Processes != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = r.Processes.CleanupAgentResources(ctx, identity)
+		cancel()
+	} else if r.Shell != nil {
+		_ = r.Shell.CleanupAgentResources(identity)
+	}
+	globalGitMutationCoordinator.releaseAgent(identity)
 }
 
 func (r *Runtime) InitError() error {
@@ -408,11 +439,24 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 	stateIdentity := RuntimeStateIdentity(ctx)
 	var trackedBinding managedagent.ClaimBinding
 	var trackedCall bool
+	var shellOwner shellruntime.AgentIdentity
 	if r.Agents != nil && name != AgentClaimToolName {
 		trackedBinding, trackedCall = r.Agents.BeginToolCall(stateIdentity)
 	}
 	if trackedCall {
+		shellOwner = shellruntime.AgentIdentity{ID: string(trackedBinding.AgentID), Generation: trackedBinding.AttemptGeneration}
+		ctx = shellruntime.WithAgentIdentity(ctx, shellOwner)
 		defer r.Agents.FinishToolCall(trackedBinding)
+	} else if stateIdentity != "" {
+		knownManaged := false
+		if r.Agents != nil {
+			_, knownManaged = r.Agents.SessionBinding(stateIdentity)
+		}
+		if !knownManaged {
+			digest := sha256.Sum256([]byte(stateIdentity))
+			shellOwner = shellruntime.AgentIdentity{Session: hex.EncodeToString(digest[:]), Generation: 1}
+			ctx = shellruntime.WithAgentIdentity(ctx, shellOwner)
+		}
 	}
 	suppressNotifications := r.suppressNotificationsForIdentity(stateIdentity)
 	sessionHash := MCPSessionFingerprint(sessionID)
@@ -535,10 +579,23 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 	r.observeCall(CallObservation{CallID: callID, Phase: "start", Source: source, Tool: name, WorkspaceID: workspaceID, Raw: raw, SessionHash: sessionHash, SessionAccess: sessionAccess, SessionWorkspaceCount: sessionWorkspaceCount, ReceivedByInstanceID: receivedBy})
 
 	result, err := Result{}, preflightErr
+	var admissionWaitMS int64
 	if err == nil && forcedResult != nil {
 		result = *forcedResult
 	} else if err == nil {
-		result, err = r.Registry.Call(ctx, name, args)
+		if bypassToolAdmission(name) {
+			result, err = r.Registry.Call(ctx, name, args)
+		} else {
+			admission := r.workspaceAdmission()
+			var release func()
+			var queuedFor time.Duration
+			release, queuedFor, err = admission.acquire(ctx, workspaceID)
+			if err == nil {
+				defer release()
+				admissionWaitMS = queuedFor.Milliseconds()
+				result, err = r.Registry.Call(ctx, name, args)
+			}
+		}
 	}
 	if err == nil {
 		result = limitToolResult(result)
@@ -556,6 +613,9 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 		}
 	}
 	finishRaw := cloneMap(raw)
+	if admissionWaitMS > 0 {
+		finishRaw["admission_wait_ms"] = admissionWaitMS
+	}
 	finishRaw["routing"] = map[string]any{"received_by_instance_id": receivedBy, "executed_by_instance_id": executedBy}
 	if name == AgentClaimToolName {
 		// Only trusted tool-call activity receives structured claim diagnostics.
@@ -577,6 +637,9 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 		finishRaw["claim_diagnostic"] = claim
 	}
 	if err == nil {
+		if name == AgentCompleteToolName && !result.IsError && (trackedCall || shellOwner.Session != "") && !canonicalCompletionRetry {
+			go r.cleanupManagedAttempt(shellOwner)
+		}
 		if loopClass == toolLoopClassMutation && !result.IsError && forcedResult == nil && strings.TrimSpace(stateIdentity) != "" {
 			r.loopGuard().MarkMutationSuccess(stateIdentity, name, args)
 		}
@@ -632,6 +695,15 @@ func (r *Runtime) suppressNotificationsForIdentity(identity string) bool {
 	}
 	_, claimed := r.Agents.SessionBinding(identity)
 	return claimed
+}
+
+func (r *Runtime) workspaceAdmission() *toolAdmission {
+	r.sessionMu.Lock()
+	defer r.sessionMu.Unlock()
+	if r.toolAdmission == nil {
+		r.toolAdmission = newToolAdmission(defaultWorkspaceToolConcurrency, defaultWorkspaceToolQueue)
+	}
+	return r.toolAdmission
 }
 
 func (r *Runtime) loopGuard() *ToolLoopGuard {

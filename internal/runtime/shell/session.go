@@ -57,18 +57,22 @@ type ExecResult struct {
 }
 
 type Manager struct {
-	workspaces *workspace.Manager
-	executions *ExecutionHub
-	mu         sync.Mutex
-	sessions   map[string]*session
-	rtk        *rtk.Manager
-	resolver   *ProviderResolver
-	timeout    time.Duration
+	workspaces   *workspace.Manager
+	executions   *ExecutionHub
+	mu           sync.Mutex
+	sessions     map[string]*session
+	closedAgents map[string]struct{}
+	rtk          *rtk.Manager
+	resolver     *ProviderResolver
+	timeout      time.Duration
 }
 
 type session struct {
-	mu    sync.Mutex
-	state SessionState
+	mu       sync.Mutex
+	state    SessionState
+	agentKey string
+	ctx      context.Context
+	cancel   context.CancelFunc
 }
 
 var (
@@ -89,7 +93,7 @@ func NewManagerWithExecutions(workspaces *workspace.Manager, _ string, execution
 	if executions == nil {
 		executions = NewExecutionHub()
 	}
-	return &Manager{workspaces: workspaces, executions: executions, sessions: map[string]*session{}, resolver: NewProviderResolver(), timeout: defaultCommandTimeout}
+	return &Manager{workspaces: workspaces, executions: executions, sessions: map[string]*session{}, closedAgents: map[string]struct{}{}, resolver: NewProviderResolver(), timeout: defaultCommandTimeout}
 }
 
 func (m *Manager) Executions() *ExecutionHub {
@@ -100,12 +104,16 @@ func (m *Manager) Executions() *ExecutionHub {
 }
 
 func (m *Manager) Status(workspaceID string) (Status, error) {
+	return m.StatusContext(context.Background(), workspaceID)
+}
+
+func (m *Manager) StatusContext(ctx context.Context, workspaceID string) (Status, error) {
 	item, err := m.workspaces.Get(workspaceID)
 	if err != nil {
 		return Status{}, err
 	}
 	workspaceID = item.ID
-	current, err := m.session(workspaceID, item.Path)
+	current, err := m.sessionFor(ctx, workspaceID, item.Path)
 	if err != nil {
 		return Status{}, err
 	}
@@ -115,6 +123,10 @@ func (m *Manager) Status(workspaceID string) (Status, error) {
 }
 
 func (m *Manager) Reset(workspaceID, path string) (Status, error) {
+	return m.ResetContext(context.Background(), workspaceID, path)
+}
+
+func (m *Manager) ResetContext(ctx context.Context, workspaceID, path string) (Status, error) {
 	item, err := m.workspaces.Get(workspaceID)
 	if err != nil {
 		return Status{}, err
@@ -134,7 +146,7 @@ func (m *Manager) Reset(workspaceID, path string) (Status, error) {
 			return Status{}, fmt.Errorf("shell reset path is not a directory: %s", target)
 		}
 	}
-	current, err := m.session(workspaceID, item.Path)
+	current, err := m.sessionFor(ctx, workspaceID, item.Path)
 	if err != nil {
 		return Status{}, err
 	}
@@ -142,7 +154,7 @@ func (m *Manager) Reset(workspaceID, path string) (Status, error) {
 	defer current.mu.Unlock()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	current.state = SessionState{Version: sessionStateVersion, WorkspaceID: workspaceID, CWD: target, StartedAt: now, UpdatedAt: now, RecentCommands: []string{}}
-	if err := m.save(current.state); err != nil {
+	if err := m.saveSession(current); err != nil {
 		return Status{}, err
 	}
 	return statusFromState(current.state), nil
@@ -154,18 +166,16 @@ func (m *Manager) Exec(ctx context.Context, workspaceID, command string) (ExecRe
 		return ExecResult{}, err
 	}
 	workspaceID = item.ID
-	current, err := m.session(workspaceID, item.Path)
+	current, err := m.sessionFor(ctx, workspaceID, item.Path)
 	if err != nil {
 		return ExecResult{}, err
 	}
 	current.mu.Lock()
-	defer current.mu.Unlock()
-
 	baseCWD, err := m.resolveDirectory(workspaceID, item.Path, current.state.CWD)
+	current.mu.Unlock()
 	if err != nil {
 		return ExecResult{}, err
 	}
-	current.state.CWD = baseCWD
 	cwd, effective, err := m.applyCWDDirectives(workspaceID, baseCWD, command)
 	if err != nil {
 		return ExecResult{}, err
@@ -192,13 +202,6 @@ func (m *Manager) Exec(ctx context.Context, workspaceID, command string) (ExecRe
 			return ExecResult{}, err
 		}
 	}
-	current.state.CWD = cwd
-	current.state.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	current.state.RecentCommands = append(current.state.RecentCommands, tracepkg.SanitizeCommand(requestedEffective))
-	if len(current.state.RecentCommands) > maxHistory {
-		current.state.RecentCommands = append([]string(nil), current.state.RecentCommands[len(current.state.RecentCommands)-maxHistory:]...)
-	}
-
 	metadata := executionMetadata(ctx)
 	source := metadata.Source
 	if source == "" {
@@ -211,8 +214,28 @@ func (m *Manager) Exec(ctx context.Context, workspaceID, command string) (ExecRe
 	if err != nil {
 		return ExecResult{}, fmt.Errorf("persist execution start: %w", err)
 	}
-	result, err := runOnce(ctx, plan.Effective, cwd, m.timeout, run, provider, mergeExecutablePath(provider.Path, commandSearchPath(plan, m.workspaces.ShellPath())))
-	if saveErr := m.save(current.state); saveErr != nil && err == nil {
+	current.mu.Lock()
+	if cwd != baseCWD {
+		current.state.CWD = cwd
+	}
+	current.state.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	current.state.RecentCommands = append(current.state.RecentCommands, tracepkg.SanitizeCommand(requestedEffective))
+	if len(current.state.RecentCommands) > maxHistory {
+		current.state.RecentCommands = append([]string(nil), current.state.RecentCommands[len(current.state.RecentCommands)-maxHistory:]...)
+	}
+	saveErr := m.saveSession(current)
+	current.mu.Unlock()
+	runCtx := ctx
+	stop := func() {}
+	if current.ctx != nil {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithCancel(ctx)
+		stopAfter := context.AfterFunc(current.ctx, cancel)
+		stop = func() { stopAfter(); cancel() }
+	}
+	defer stop()
+	result, err := runOnce(runCtx, plan.Effective, cwd, m.timeout, run, provider, mergeExecutablePath(provider.Path, commandSearchPath(plan, m.workspaces.ShellPath())))
+	if saveErr != nil && err == nil {
 		return ExecResult{}, saveErr
 	}
 	return result, err
@@ -236,7 +259,7 @@ func (m *Manager) PreviewCommand(ctx context.Context, workspaceID, command strin
 		return CommandPreview{}, err
 	}
 	workspaceID = item.ID
-	current, err := m.session(workspaceID, item.Path)
+	current, err := m.sessionFor(ctx, workspaceID, item.Path)
 	if err != nil {
 		return CommandPreview{}, err
 	}
@@ -273,7 +296,7 @@ func (m *Manager) prepareBackgroundCommand(ctx context.Context, workspaceID, com
 		return "", commandPlan{}, err
 	}
 	workspaceID = item.ID
-	current, err := m.session(workspaceID, item.Path)
+	current, err := m.sessionFor(ctx, workspaceID, item.Path)
 	if err != nil {
 		return "", commandPlan{}, err
 	}
@@ -303,18 +326,71 @@ func (m *Manager) prepareBackgroundCommand(ctx context.Context, workspaceID, com
 }
 
 func (m *Manager) session(workspaceID, workspaceRoot string) (*session, error) {
+	return m.sessionFor(context.Background(), workspaceID, workspaceRoot)
+}
+
+func (m *Manager) sessionFor(ctx context.Context, workspaceID, workspaceRoot string) (*session, error) {
+	owner := agentKey(ctx)
+	key := workspaceID
+	if owner != "" {
+		key = workspaceID + ":" + owner
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if existing := m.sessions[workspaceID]; existing != nil {
+	if _, closed := m.closedAgents[owner]; owner != "" && closed {
+		return nil, ErrAgentResourcesClosed
+	}
+	if existing := m.sessions[key]; existing != nil {
 		return existing, nil
 	}
-	state, err := m.load(workspaceID, workspaceRoot)
-	if err != nil {
-		return nil, err
+	var state SessionState
+	if owner == "" {
+		var err error
+		state, err = m.load(workspaceID, workspaceRoot)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		state = SessionState{Version: sessionStateVersion, WorkspaceID: workspaceID, CWD: workspaceRoot, StartedAt: now, UpdatedAt: now, RecentCommands: []string{}}
 	}
-	value := &session{state: state}
-	m.sessions[workspaceID] = value
+	value := &session{state: state, agentKey: owner}
+	if owner != "" {
+		value.ctx, value.cancel = context.WithCancel(context.Background())
+	}
+	m.sessions[key] = value
 	return value, nil
+}
+
+func (m *Manager) saveSession(value *session) error {
+	if value.agentKey != "" {
+		return nil
+	}
+	return m.save(value.state)
+}
+
+// CleanupAgentResources fences further use and discards all ephemeral shell
+// sessions for this agent attempt, cancelling commands already running.
+func (m *Manager) CleanupAgentResources(identity AgentIdentity) error {
+	key := identity.key()
+	if key == "" {
+		return errors.New("invalid managed agent identity")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closedAgents == nil {
+		m.closedAgents = make(map[string]struct{})
+	}
+	m.closedAgents[key] = struct{}{}
+	for name, current := range m.sessions {
+		if current.agentKey == key {
+			if current.cancel != nil {
+				current.cancel()
+			}
+			delete(m.sessions, name)
+		}
+	}
+	return nil
 }
 
 func (m *Manager) load(workspaceID, workspaceRoot string) (SessionState, error) {

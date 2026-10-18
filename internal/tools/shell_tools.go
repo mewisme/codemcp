@@ -42,7 +42,7 @@ func RegisterShellTools(registry *Registry, workspaces *workspace.Manager, shell
 		registerWithApproval(name, title, description, input, output, risk, true, handler)
 	}
 
-	registerApproval("run_command", "Run Command", "Run shell commands in the workspace persisted cwd. Cwd changes persist server-side and all commands remain workspace-contained. Use start_process for builds, tests, or other commands that may run long enough to exceed a synchronous tunnel response deadline.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"command":{"type":"string"}},"required":["workspace_id","command"],"additionalProperties":false}`, `{"type":"object","properties":{"command":{"type":"string"},"cwd":{"type":"string"},"stdout":{"type":"string"},"stderr":{"type":"string"},"stdout_truncated":{"type":"boolean"},"stderr_truncated":{"type":"boolean"},"exit_code":{"type":"integer"},"timed_out":{"type":"boolean"}},"required":["command","cwd","stdout","stderr","stdout_truncated","stderr_truncated","exit_code","timed_out"],"additionalProperties":false}`, RiskCommand, func(ctx context.Context, args map[string]any) (Result, error) {
+	registerApproval("run_command", "Run Command", "Run shell commands in the caller-owned workspace shell. Managed agents have isolated ephemeral cwd; ordinary callers retain workspace-persisted cwd. Use start_process for builds, tests, or other commands that may run long enough to exceed a synchronous tunnel response deadline.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"command":{"type":"string"}},"required":["workspace_id","command"],"additionalProperties":false}`, `{"type":"object","properties":{"command":{"type":"string"},"cwd":{"type":"string"},"stdout":{"type":"string"},"stderr":{"type":"string"},"stdout_truncated":{"type":"boolean"},"stderr_truncated":{"type":"boolean"},"exit_code":{"type":"integer"},"timed_out":{"type":"boolean"}},"required":["command","cwd","stdout","stderr","stdout_truncated","stderr_truncated","exit_code","timed_out"],"additionalProperties":false}`, RiskCommand, func(ctx context.Context, args map[string]any) (Result, error) {
 		workspaceID, err := requiredString(args, "workspace_id")
 		if err != nil {
 			return Result{}, err
@@ -63,19 +63,19 @@ func RegisterShellTools(registry *Registry, workspaces *workspace.Manager, shell
 		return result, nil
 	})
 
-	register("shell_status", "Shell Status", "Show persistent shell cwd and recent commands for a registered workspace.", `{"type":"object","properties":{"workspace_id":{"type":"string"}},"required":["workspace_id"],"additionalProperties":false}`, `{"type":"object","properties":{"active":{"type":"boolean"},"cwd":{"type":"string"},"started_at":{"type":"string"},"recent_commands":{"type":"array","items":{"type":"string"}}},"required":["active","cwd","started_at","recent_commands"],"additionalProperties":false}`, RiskRead, func(_ context.Context, args map[string]any) (Result, error) {
+	register("shell_status", "Shell Status", "Show the caller-owned shell cwd and command history; ordinary callers retain the workspace-persisted session.", `{"type":"object","properties":{"workspace_id":{"type":"string"}},"required":["workspace_id"],"additionalProperties":false}`, `{"type":"object","properties":{"active":{"type":"boolean"},"cwd":{"type":"string"},"started_at":{"type":"string"},"recent_commands":{"type":"array","items":{"type":"string"}}},"required":["active","cwd","started_at","recent_commands"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
 		workspaceID, err := requiredString(args, "workspace_id")
 		if err != nil {
 			return Result{}, err
 		}
-		value, err := shell.Status(workspaceID)
+		value, err := shell.StatusContext(ctx, workspaceID)
 		if err != nil {
 			return Result{}, err
 		}
 		return JSONResult(value), nil
 	})
 
-	register("shell_reset", "Shell Reset", "Reset persistent shell cwd to a workspace directory. Defaults to the registered workspace root.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"}},"required":["workspace_id"],"additionalProperties":false}`, `{"type":"object","properties":{"active":{"type":"boolean"},"cwd":{"type":"string"},"started_at":{"type":"string"},"recent_commands":{"type":"array","items":{"type":"string"}}},"required":["active","cwd","started_at","recent_commands"],"additionalProperties":false}`, RiskEdit, func(_ context.Context, args map[string]any) (Result, error) {
+	register("shell_reset", "Shell Reset", "Reset the caller-owned shell cwd to a workspace directory. Defaults to the registered workspace root.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"}},"required":["workspace_id"],"additionalProperties":false}`, `{"type":"object","properties":{"active":{"type":"boolean"},"cwd":{"type":"string"},"started_at":{"type":"string"},"recent_commands":{"type":"array","items":{"type":"string"}}},"required":["active","cwd","started_at","recent_commands"],"additionalProperties":false}`, RiskEdit, func(ctx context.Context, args map[string]any) (Result, error) {
 		workspaceID, err := requiredString(args, "workspace_id")
 		if err != nil {
 			return Result{}, err
@@ -84,14 +84,14 @@ func RegisterShellTools(registry *Registry, workspaces *workspace.Manager, shell
 		if err != nil {
 			return Result{}, err
 		}
-		value, err := shell.Reset(workspaceID, path)
+		value, err := shell.ResetContext(ctx, workspaceID, path)
 		if err != nil {
 			return Result{}, err
 		}
 		return JSONResult(value), nil
 	})
 
-	registerApproval("start_process", "Start Background Process", "Start a long-running command in the workspace persisted cwd. Background commands cannot contain cwd-changing directives. Completion is lifecycle-driven; do not poll process_status/process_output while waiting.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"command":{"type":"string"}},"required":["workspace_id","command"],"additionalProperties":false}`, `{"type":"object","properties":{"id":{"type":"string"},"execution_id":{"type":"string"},"pid":{"type":"integer"},"command":{"type":"string"},"cwd":{"type":"string"},"started_at":{"type":"string"}},"required":["id","pid","command","cwd","started_at"],"additionalProperties":false}`, RiskCommand, func(ctx context.Context, args map[string]any) (Result, error) {
+	registerApproval("start_process", "Start Background Process", "Start a long-running command in the caller-owned shell cwd and process namespace. Background commands cannot contain cwd-changing directives. Completion is lifecycle-driven; do not poll process_status/process_output while waiting.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"command":{"type":"string"}},"required":["workspace_id","command"],"additionalProperties":false}`, `{"type":"object","properties":{"id":{"type":"string"},"execution_id":{"type":"string"},"pid":{"type":"integer"},"command":{"type":"string"},"cwd":{"type":"string"},"started_at":{"type":"string"}},"required":["id","pid","command","cwd","started_at"],"additionalProperties":false}`, RiskCommand, func(ctx context.Context, args map[string]any) (Result, error) {
 		workspaceID, err := requiredString(args, "workspace_id")
 		if err != nil {
 			return Result{}, err
@@ -112,7 +112,7 @@ func RegisterShellTools(registry *Registry, workspaces *workspace.Manager, shell
 		return startProcessResult(ctx, value), nil
 	})
 
-	register("process_status", "Process Status", "Inspect background process state for explicit diagnosis or recovery. Do not use this tool as a waiting loop.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"id":{"type":"string"}},"required":["workspace_id"],"additionalProperties":false}`, `{"type":"object","properties":{"processes":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"execution_id":{"type":"string"},"pid":{"type":"integer"},"command":{"type":"string"},"cwd":{"type":"string"},"started_at":{"type":"string"},"running":{"type":"boolean"},"exit_code":{"type":["integer","null"]},"signal":{"type":["string","null"]}},"required":["id","pid","command","cwd","started_at","running","exit_code","signal"],"additionalProperties":false}}},"required":["processes"],"additionalProperties":false}`, RiskRead, func(_ context.Context, args map[string]any) (Result, error) {
+	register("process_status", "Process Status", "Inspect caller-owned background process state for explicit diagnosis or recovery. Do not use this tool as a waiting loop.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"id":{"type":"string"}},"required":["workspace_id"],"additionalProperties":false}`, `{"type":"object","properties":{"processes":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"execution_id":{"type":"string"},"pid":{"type":"integer"},"command":{"type":"string"},"cwd":{"type":"string"},"started_at":{"type":"string"},"running":{"type":"boolean"},"exit_code":{"type":["integer","null"]},"signal":{"type":["string","null"]}},"required":["id","pid","command","cwd","started_at","running","exit_code","signal"],"additionalProperties":false}}},"required":["processes"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
 		workspaceID, err := requiredString(args, "workspace_id")
 		if err != nil {
 			return Result{}, err
@@ -121,14 +121,14 @@ func RegisterShellTools(registry *Registry, workspaces *workspace.Manager, shell
 		if err != nil {
 			return Result{}, err
 		}
-		values, err := processes.Status(workspaceID, id)
+		values, err := processes.StatusContext(ctx, workspaceID, id)
 		if err != nil {
 			return Result{}, err
 		}
 		return JSONResult(ProcessStatusResult{Processes: values}), nil
 	})
 
-	register("process_output", "Process Output", "Inspect stdout/stderr for explicit diagnosis or recovery. Do not use this tool as a waiting loop.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"id":{"type":"string"},"tail_chars":{"type":"integer","minimum":1,"maximum":200000,"default":40000}},"required":["workspace_id","id"],"additionalProperties":false}`, `{"type":"object","properties":{"id":{"type":"string"},"running":{"type":"boolean"},"exit_code":{"type":["integer","null"]},"signal":{"type":["string","null"]},"stdout":{"type":"string"},"stderr":{"type":"string"}},"required":["id","running","exit_code","signal","stdout","stderr"],"additionalProperties":false}`, RiskRead, func(_ context.Context, args map[string]any) (Result, error) {
+	register("process_output", "Process Output", "Inspect caller-owned process stdout/stderr for explicit diagnosis or recovery. Do not use this tool as a waiting loop.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"id":{"type":"string"},"tail_chars":{"type":"integer","minimum":1,"maximum":200000,"default":40000}},"required":["workspace_id","id"],"additionalProperties":false}`, `{"type":"object","properties":{"id":{"type":"string"},"running":{"type":"boolean"},"exit_code":{"type":["integer","null"]},"signal":{"type":["string","null"]},"stdout":{"type":"string"},"stderr":{"type":"string"}},"required":["id","running","exit_code","signal","stdout","stderr"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
 		workspaceID, err := requiredString(args, "workspace_id")
 		if err != nil {
 			return Result{}, err
@@ -141,14 +141,14 @@ func RegisterShellTools(registry *Registry, workspaces *workspace.Manager, shell
 		if err != nil {
 			return Result{}, err
 		}
-		value, err := processes.Output(workspaceID, id, tailChars)
+		value, err := processes.OutputContext(ctx, workspaceID, id, tailChars)
 		if err != nil {
 			return Result{}, err
 		}
 		return JSONResult(value), nil
 	})
 
-	register("stop_process", "Stop Process", "Explicitly cancel or intervene in a background process by id. Do not use cancellation as a completion-wait mechanism.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"id":{"type":"string"},"force":{"type":"boolean","default":false}},"required":["workspace_id","id"],"additionalProperties":false}`, `{"type":"object","properties":{"id":{"type":"string"},"force":{"type":"boolean"},"already_exited":{"type":"boolean"}},"required":["id"],"additionalProperties":false}`, RiskEdit, func(_ context.Context, args map[string]any) (Result, error) {
+	register("stop_process", "Stop Process", "Explicitly cancel or intervene in a caller-owned background process by id. Do not use cancellation as a completion-wait mechanism.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"id":{"type":"string"},"force":{"type":"boolean","default":false}},"required":["workspace_id","id"],"additionalProperties":false}`, `{"type":"object","properties":{"id":{"type":"string"},"force":{"type":"boolean"},"already_exited":{"type":"boolean"}},"required":["id"],"additionalProperties":false}`, RiskEdit, func(ctx context.Context, args map[string]any) (Result, error) {
 		workspaceID, err := requiredString(args, "workspace_id")
 		if err != nil {
 			return Result{}, err
@@ -161,19 +161,19 @@ func RegisterShellTools(registry *Registry, workspaces *workspace.Manager, shell
 		if err != nil {
 			return Result{}, err
 		}
-		value, err := processes.Stop(workspaceID, id, force)
+		value, err := processes.StopContext(ctx, workspaceID, id, force)
 		if err != nil {
 			return Result{}, err
 		}
 		return JSONResult(value), nil
 	})
 
-	register("clear_processes", "Clear Finished Processes", "Remove finished background process records for a workspace.", `{"type":"object","properties":{"workspace_id":{"type":"string"}},"required":["workspace_id"],"additionalProperties":false}`, `{"type":"object","properties":{"cleared":{"type":"integer"}},"required":["cleared"],"additionalProperties":false}`, RiskEdit, func(_ context.Context, args map[string]any) (Result, error) {
+	register("clear_processes", "Clear Finished Processes", "Remove finished caller-owned background process records for a workspace.", `{"type":"object","properties":{"workspace_id":{"type":"string"}},"required":["workspace_id"],"additionalProperties":false}`, `{"type":"object","properties":{"cleared":{"type":"integer"}},"required":["cleared"],"additionalProperties":false}`, RiskEdit, func(ctx context.Context, args map[string]any) (Result, error) {
 		workspaceID, err := requiredString(args, "workspace_id")
 		if err != nil {
 			return Result{}, err
 		}
-		cleared, err := processes.Clear(workspaceID)
+		cleared, err := processes.ClearContext(ctx, workspaceID)
 		if err != nil {
 			return Result{}, err
 		}
@@ -208,7 +208,7 @@ func persistStartedBackgroundDelivery(
 		return nil
 	}
 	if processes != nil {
-		if _, err := processes.Stop(workspaceID, started.ID, true); err != nil {
+		if _, err := processes.StopContext(ctx, workspaceID, started.ID, true); err != nil {
 			return fmt.Errorf("background process %s started but delivery ownership could not be persisted; automatic stop failed: %w", started.ID, err)
 		}
 	}

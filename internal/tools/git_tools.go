@@ -11,6 +11,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/attribution"
 	gitexec "go.mewis.me/codemcp/internal/git"
+	shellruntime "go.mewis.me/codemcp/internal/runtime/shell"
 	"go.mewis.me/codemcp/internal/workspace"
 )
 
@@ -104,7 +105,11 @@ type gitLocation struct {
 }
 
 func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
+	mutationCoordinator := globalGitMutationCoordinator
 	registerAnnotatedWithApproval := func(name, title, description, input, output string, annotations map[string]any, approval bool, handler Handler) {
+		if name != "git_status" && name != "git_diff" && name != "git_log" {
+			handler = mutationCoordinator.wrap(workspaces, name, handler)
+		}
 		schema := Schema{
 			Name: name, Title: title, Description: description,
 			InputSchema: json.RawMessage(input), OutputSchema: json.RawMessage(output), Annotations: annotations, Capability: toolCapability(CapabilityDomainGit),
@@ -220,11 +225,16 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		if !all && len(files) == 0 {
 			return Result{}, errors.New("files is required when all=false")
 		}
+		if _, claimed := shellruntime.AgentIdentityFromContext(ctx); claimed && (all || len(files) == 0) {
+			return Result{}, errors.New("managed agent Git staging requires an explicit files list with all=false")
+		}
 		selected, err := gitMutationPaths(ctx, workspaces, location, files, all && len(files) == 0, "")
 		if err != nil {
 			return Result{}, err
 		}
-		if _, err := gitStageValidated(ctx, workspaces, location, selected); err != nil {
+		if err := mutationCoordinator.staged(ctx, location, gitMutationOwner(ctx), func() (*gitIndexChange, error) {
+			return gitStageValidated(ctx, workspaces, location, selected)
+		}); err != nil {
 			return Result{}, err
 		}
 		return JSONResult(GitAddResult{Path: location.CWD, Files: selected, Output: fmt.Sprintf("Staged %d validated files", len(selected))}), nil
@@ -241,6 +251,13 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		}
 		stageAll, err := optionalBool(args, "stage_all", true)
 		if err != nil {
+			return Result{}, err
+		}
+		if _, claimed := shellruntime.AgentIdentityFromContext(ctx); claimed && stageAll {
+			return Result{}, errors.New("managed agent Git commits require git_add of explicit files and stage_all=false")
+		}
+		owner := gitMutationOwner(ctx)
+		if err := mutationCoordinator.claimCommit(ctx, location, owner); err != nil {
 			return Result{}, err
 		}
 		attributionConfig, err := attribution.LoadConfig()
@@ -271,24 +288,37 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 			if err != nil {
 				return Result{}, err
 			}
-			staged, err = gitStageValidated(ctx, workspaces, location, paths)
+			err = mutationCoordinator.staged(ctx, location, owner, func() (*gitIndexChange, error) {
+				var stageErr error
+				staged, stageErr = gitStageValidated(ctx, workspaces, location, paths)
+				return staged, stageErr
+			})
 			if err != nil {
 				return Result{}, err
 			}
 		}
 		if err := gitValidateStaged(ctx, workspaces, location); err != nil {
 			if staged != nil {
-				return Result{}, errors.Join(err, staged.rollback())
+				rollbackErr := staged.rollback()
+				if rollbackErr == nil {
+					mutationCoordinator.rollbackOwnership(location.RepoRoot, owner, staged)
+				}
+				return Result{}, errors.Join(err, rollbackErr)
 			}
 			return Result{}, err
 		}
 		result, err := runGit(ctx, location.CWD, "commit", "-m", message)
 		if err != nil {
 			if staged != nil {
-				return Result{}, errors.Join(err, staged.rollback())
+				rollbackErr := staged.rollback()
+				if rollbackErr == nil {
+					mutationCoordinator.rollbackOwnership(location.RepoRoot, owner, staged)
+				}
+				return Result{}, errors.Join(err, rollbackErr)
 			}
 			return Result{}, err
 		}
+		mutationCoordinator.releaseOwnership(location.RepoRoot, owner)
 		return JSONResult(GitCommitResult{Path: location.CWD, Message: message, Output: result.Stdout}), nil
 	})
 
@@ -590,6 +620,9 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 }
 
 func resolveGitLocation(ctx context.Context, workspaces *workspace.Manager, args map[string]any) (gitLocation, error) {
+	if location, ok := ctx.Value(gitLocationContextKey{}).(gitLocation); ok {
+		return location, nil
+	}
 	workspaceID, err := requiredString(args, "workspace_id")
 	if err != nil {
 		return gitLocation{}, err

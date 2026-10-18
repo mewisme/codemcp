@@ -109,6 +109,7 @@ type ProcessDiagnostics struct {
 type managedProcess struct {
 	mu         sync.Mutex
 	workspace  string
+	owner      string
 	id         string
 	tool       string
 	command    string
@@ -131,6 +132,7 @@ type ProcessManager struct {
 	shell               *Manager
 	mu                  sync.RWMutex
 	processes           map[string]*managedProcess
+	closedAgents        map[string]struct{}
 	order               []string
 	maxFinished         int
 	maxRunning          int
@@ -148,7 +150,7 @@ type logBuffer struct {
 
 func NewProcessManager(workspaces *workspace.Manager, shell *Manager) *ProcessManager {
 	return &ProcessManager{
-		workspaces: workspaces, shell: shell, processes: map[string]*managedProcess{},
+		workspaces: workspaces, shell: shell, processes: map[string]*managedProcess{}, closedAgents: map[string]struct{}{},
 		maxFinished: maxFinishedProcesses, maxRunning: maxRunningProcesses, maxWorkspaceRunning: maxWorkspaceProcesses,
 		retention: finishedProcessRetention,
 		terminal: sequence.New[BackgroundWorkTerminalEvent](512, terminalEventBuffer, func(event *BackgroundWorkTerminalEvent, value uint64) {
@@ -262,6 +264,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		return StartResult{}, err
 	}
 	workspaceID = workspaceItem.ID
+	owner := agentKey(ctx)
 	cwd, plan, err := m.shell.prepareBackgroundCommand(ctx, workspaceID, command)
 	if err != nil {
 		return StartResult{}, err
@@ -298,12 +301,17 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	}
 	metadata := executionMetadata(ctx)
 	process := &managedProcess{
-		workspace: workspaceID, id: id, tool: "start_process", command: plan.Effective, cwd: cwd,
+		workspace: workspaceID, owner: owner, id: id, tool: "start_process", command: plan.Effective, cwd: cwd,
 		startedAt: time.Now().UTC().Format(time.RFC3339Nano), cmd: cmd, stdout: &logBuffer{}, stderr: &logBuffer{}, metadata: metadata, done: make(chan struct{}),
 	}
 	m.mu.Lock()
+	if _, closed := m.closedAgents[owner]; owner != "" && closed {
+		m.mu.Unlock()
+		closePipes()
+		return StartResult{}, ErrAgentResourcesClosed
+	}
 	m.pruneLocked(time.Now().UTC())
-	if err := m.checkStartLimitLocked(workspaceID); err != nil {
+	if err := m.checkStartLimitLocked(workspaceID, owner); err != nil {
 		m.mu.Unlock()
 		closePipes()
 		return StartResult{}, err
@@ -323,6 +331,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 			_ = signalCommandTree(cmd, true)
 			closePipes()
 			_ = cmd.Wait()
+			close(process.done)
 			m.mu.Lock()
 			delete(m.processes, id)
 			m.compactOrderLocked()
@@ -382,16 +391,28 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 }
 
 func (m *ProcessManager) Status(workspaceID, id string) ([]ProcessInfo, error) {
+	return m.statusFor(context.Background(), workspaceID, id, false)
+}
+
+func (m *ProcessManager) StatusContext(ctx context.Context, workspaceID, id string) ([]ProcessInfo, error) {
+	return m.statusFor(ctx, workspaceID, id, true)
+}
+
+func (m *ProcessManager) statusFor(ctx context.Context, workspaceID, id string, scoped bool) ([]ProcessInfo, error) {
 	item, err := m.workspaces.Get(workspaceID)
 	if err != nil {
 		return nil, err
 	}
 	workspaceID = item.ID
 	m.mu.Lock()
+	if scoped && m.closedOwnerLocked(ctx) {
+		m.mu.Unlock()
+		return []ProcessInfo{}, nil
+	}
 	m.pruneLocked(time.Now().UTC())
 	items := make([]*managedProcess, 0, len(m.processes))
 	for _, item := range m.processes {
-		if m.processWorkspaceMatches(item.workspace, workspaceID) && (id == "" || item.id == id) {
+		if m.processWorkspaceMatches(item.workspace, workspaceID) && (!scoped || item.owner == agentKey(ctx)) && (id == "" || item.id == id) {
 			items = append(items, item)
 		}
 	}
@@ -405,7 +426,15 @@ func (m *ProcessManager) Status(workspaceID, id string) ([]ProcessInfo, error) {
 }
 
 func (m *ProcessManager) Output(workspaceID, id string, tailChars int) (OutputResult, error) {
-	item, err := m.get(workspaceID, id)
+	return m.outputFor(context.Background(), workspaceID, id, tailChars, false)
+}
+
+func (m *ProcessManager) OutputContext(ctx context.Context, workspaceID, id string, tailChars int) (OutputResult, error) {
+	return m.outputFor(ctx, workspaceID, id, tailChars, true)
+}
+
+func (m *ProcessManager) outputFor(ctx context.Context, workspaceID, id string, tailChars int, scoped bool) (OutputResult, error) {
+	item, err := m.find(ctx, workspaceID, id, scoped)
 	if err != nil {
 		return OutputResult{}, err
 	}
@@ -427,7 +456,15 @@ func (m *ProcessManager) Output(workspaceID, id string, tailChars int) (OutputRe
 }
 
 func (m *ProcessManager) Stop(workspaceID, id string, force bool) (StopResult, error) {
-	item, err := m.get(workspaceID, id)
+	return m.stopFor(context.Background(), workspaceID, id, force, false)
+}
+
+func (m *ProcessManager) StopContext(ctx context.Context, workspaceID, id string, force bool) (StopResult, error) {
+	return m.stopFor(ctx, workspaceID, id, force, true)
+}
+
+func (m *ProcessManager) stopFor(ctx context.Context, workspaceID, id string, force, scoped bool) (StopResult, error) {
+	item, err := m.find(ctx, workspaceID, id, scoped)
 	if err != nil {
 		return StopResult{}, err
 	}
@@ -569,6 +606,14 @@ func waitProcesses(ctx context.Context, items []*managedProcess) bool {
 }
 
 func (m *ProcessManager) Clear(workspaceID string) (int, error) {
+	return m.clearFor(context.Background(), workspaceID, false)
+}
+
+func (m *ProcessManager) ClearContext(ctx context.Context, workspaceID string) (int, error) {
+	return m.clearFor(ctx, workspaceID, true)
+}
+
+func (m *ProcessManager) clearFor(ctx context.Context, workspaceID string, scoped bool) (int, error) {
 	item, err := m.workspaces.Get(workspaceID)
 	if err != nil {
 		return 0, err
@@ -576,10 +621,13 @@ func (m *ProcessManager) Clear(workspaceID string) (int, error) {
 	workspaceID = item.ID
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if scoped && m.closedOwnerLocked(ctx) {
+		return 0, nil
+	}
 	m.pruneLocked(time.Now().UTC())
 	cleared := 0
 	for id, item := range m.processes {
-		if !m.processWorkspaceMatches(item.workspace, workspaceID) {
+		if !m.processWorkspaceMatches(item.workspace, workspaceID) || (scoped && item.owner != agentKey(ctx)) {
 			continue
 		}
 		item.mu.Lock()
@@ -616,19 +664,98 @@ func (m *ProcessManager) ClearFinished(workspaceID, id string) error {
 }
 
 func (m *ProcessManager) get(workspaceID, id string) (*managedProcess, error) {
+	return m.find(context.Background(), workspaceID, id, false)
+}
+
+func (m *ProcessManager) getFor(ctx context.Context, workspaceID, id string) (*managedProcess, error) {
+	return m.find(ctx, workspaceID, id, true)
+}
+
+func (m *ProcessManager) closedOwnerLocked(ctx context.Context) bool {
+	owner := agentKey(ctx)
+	_, closed := m.closedAgents[owner]
+	return owner != "" && closed
+}
+
+func (m *ProcessManager) find(ctx context.Context, workspaceID, id string, scoped bool) (*managedProcess, error) {
 	workspace, err := m.workspaces.Get(workspaceID)
 	if err != nil {
 		return nil, err
 	}
 	workspaceID = workspace.ID
 	m.mu.Lock()
+	if scoped && m.closedOwnerLocked(ctx) {
+		m.mu.Unlock()
+		return nil, ErrAgentResourcesClosed
+	}
 	m.pruneLocked(time.Now().UTC())
 	item := m.processes[id]
 	m.mu.Unlock()
-	if item == nil || !m.processWorkspaceMatches(item.workspace, workspaceID) {
+	if item == nil || !m.processWorkspaceMatches(item.workspace, workspaceID) || (scoped && item.owner != agentKey(ctx)) {
 		return nil, fmt.Errorf("unknown process id: %s", id)
 	}
 	return item, nil
+}
+
+// CleanupAgentResources fences new starts, force-terminates agent-owned
+// background processes, waits for their exit, and forgets ephemeral shell state.
+func (m *ProcessManager) CleanupAgentResources(ctx context.Context, identity AgentIdentity) error {
+	if m == nil {
+		return errors.New("process manager is unavailable")
+	}
+	key := identity.key()
+	if key == "" {
+		return errors.New("invalid managed agent identity")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, deadline := ctx.Deadline(); !deadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+	}
+	m.mu.Lock()
+	if m.closedAgents == nil {
+		m.closedAgents = make(map[string]struct{})
+	}
+	m.closedAgents[key] = struct{}{}
+	items := make([]*managedProcess, 0)
+	for _, item := range m.processes {
+		if item.owner == key {
+			items = append(items, item)
+		}
+	}
+	m.mu.Unlock()
+	var cleanupErr error
+	if m.shell != nil {
+		cleanupErr = errors.Join(cleanupErr, m.shell.CleanupAgentResources(identity))
+	}
+	for _, item := range items {
+		item.mu.Lock()
+		if item.exitCode == nil && item.cmd.Process != nil {
+			item.terminal = BackgroundTerminalStopped
+			if err := signalCommandTree(item.cmd, true); err != nil && !errors.Is(err, os.ErrProcessDone) {
+				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("stop process %s: %w", item.id, err))
+			}
+		}
+		item.mu.Unlock()
+	}
+	if !waitProcesses(ctx, items) {
+		cleanupErr = errors.Join(cleanupErr, ctx.Err())
+	}
+	m.mu.Lock()
+	for _, item := range items {
+		item.mu.Lock()
+		finished := item.exitCode != nil
+		item.mu.Unlock()
+		if finished {
+			delete(m.processes, item.id)
+		}
+	}
+	m.compactOrderLocked()
+	m.mu.Unlock()
+	return cleanupErr
 }
 
 func (m *ProcessManager) processWorkspaceMatches(processWorkspaceID, workspaceID string) bool {
@@ -642,7 +769,11 @@ func (m *ProcessManager) processWorkspaceMatches(processWorkspaceID, workspaceID
 	return err == nil && canonical == workspaceID
 }
 
-func (m *ProcessManager) checkStartLimitLocked(workspaceID string) error {
+func (m *ProcessManager) checkStartLimitLocked(workspaceID string, scope ...string) error {
+	owner := ""
+	if len(scope) > 0 {
+		owner = scope[0]
+	}
 	maxRunning := m.maxRunning
 	if maxRunning <= 0 {
 		maxRunning = maxRunningProcesses
@@ -656,12 +787,13 @@ func (m *ProcessManager) checkStartLimitLocked(workspaceID string) error {
 		item.mu.Lock()
 		active := item.exitCode == nil
 		itemWorkspace := item.workspace
+		itemOwner := item.owner
 		item.mu.Unlock()
 		if !active {
 			continue
 		}
 		running++
-		if m.processWorkspaceMatches(itemWorkspace, workspaceID) {
+		if m.processWorkspaceMatches(itemWorkspace, workspaceID) && itemOwner == owner {
 			workspaceRunning++
 		}
 	}
@@ -669,7 +801,7 @@ func (m *ProcessManager) checkStartLimitLocked(workspaceID string) error {
 		return fmt.Errorf("%w: runtime allows at most %d running processes", ErrProcessLimit, maxRunning)
 	}
 	if workspaceRunning >= maxWorkspace {
-		return fmt.Errorf("%w: workspace allows at most %d running processes", ErrProcessLimit, maxWorkspace)
+		return fmt.Errorf("%w: shell owner in workspace allows at most %d running processes", ErrProcessLimit, maxWorkspace)
 	}
 	return nil
 }

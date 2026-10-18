@@ -106,17 +106,19 @@ func pathContains(root, candidate string) bool {
 }
 
 type ReadTextFileResult struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
-	Offset  *int   `json:"offset,omitempty"`
-	Limit   *int   `json:"limit,omitempty"`
-	Lines   *int   `json:"lines,omitempty"`
-	Head    *int   `json:"head,omitempty"`
-	Tail    *int   `json:"tail,omitempty"`
+	Path     string `json:"path"`
+	Content  string `json:"content"`
+	Revision string `json:"revision,omitempty"`
+	Offset   *int   `json:"offset,omitempty"`
+	Limit    *int   `json:"limit,omitempty"`
+	Lines    *int   `json:"lines,omitempty"`
+	Head     *int   `json:"head,omitempty"`
+	Tail     *int   `json:"tail,omitempty"`
 }
 
 type ReadFileBase64Result struct {
 	Path       string `json:"path"`
+	Revision   string `json:"revision,omitempty"`
 	Size       int64  `json:"size"`
 	Offset     int64  `json:"offset"`
 	BytesRead  int    `json:"bytes_read"`

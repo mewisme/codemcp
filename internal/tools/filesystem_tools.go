@@ -19,14 +19,14 @@ func RegisterFilesystemTools(registry *Registry, workspaces *workspace.Manager, 
 		registry.MustRegister(name, Schema{Name: name, Title: title, Description: description, InputSchema: json.RawMessage(input), OutputSchema: json.RawMessage(output), Annotations: ToolAnnotations(risk), Capability: toolCapability(CapabilityDomainFilesystem)}, handler)
 	}
 
-	register("read_text_file", "Read Text File", "Read a file before editing. Full reads are capped at 4 MiB; use offset+limit, head, or tail for bounded reads of larger files.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"offset":{"type":"integer","minimum":1,"maximum":1000000000},"limit":{"type":"integer","minimum":1,"maximum":100000},"head":{"type":"integer","minimum":0,"maximum":100000},"tail":{"type":"integer","minimum":0,"maximum":100000}},"required":["workspace_id","path"],"additionalProperties":false}`, `{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"},"lines":{"type":"integer"},"head":{"type":"integer"},"tail":{"type":"integer"}},"required":["path","content"],"additionalProperties":false}`, RiskRead, handleReadTextFile(workspaces))
-	register("read_file_base64", "Read File Base64", "Read any workspace file as base64. Use offset/length for large files. Max chunk 8 MiB.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"offset":{"type":"integer","minimum":0,"default":0},"length":{"type":"integer","minimum":1,"maximum":8388608,"default":1048576}},"required":["workspace_id","path"],"additionalProperties":false}`, `{"type":"object","properties":{"path":{"type":"string"},"size":{"type":"integer"},"offset":{"type":"integer"},"bytes_read":{"type":"integer"},"next_offset":{"type":["integer","null"]},"done":{"type":"boolean"},"encoding":{"type":"string"},"content":{"type":"string"}},"required":["path","size","offset","bytes_read","next_offset","done","encoding","content"],"additionalProperties":false}`, RiskRead, handleReadFileBase64(workspaces))
-	register("write_file", "Write File", "Save text to a workspace file and capture a rewind checkpoint first.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"content":{"type":"string"}},"required":["workspace_id","path","content"],"additionalProperties":false}`, mutationOutputSchema(`"bytes":{"type":"integer"}`), RiskEdit, handleWriteFile(workspaces, checkpoints))
-	register("write_file_base64", "Write File Base64", "Create or overwrite a binary workspace file from base64 content.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"content":{"type":"string"}},"required":["workspace_id","path","content"],"additionalProperties":false}`, mutationOutputSchema(`"bytes":{"type":"integer"}`), RiskEdit, handleWriteFileBase64(workspaces, checkpoints))
+	register("read_text_file", "Read Text File", "Read a file before editing. Full reads are capped at 4 MiB; use offset+limit, head, or tail for bounded reads of larger files.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"offset":{"type":"integer","minimum":1,"maximum":1000000000},"limit":{"type":"integer","minimum":1,"maximum":100000},"head":{"type":"integer","minimum":0,"maximum":100000},"tail":{"type":"integer","minimum":0,"maximum":100000}},"required":["workspace_id","path"],"additionalProperties":false}`, `{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"},"revision":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"},"lines":{"type":"integer"},"head":{"type":"integer"},"tail":{"type":"integer"}},"required":["path","content"],"additionalProperties":false}`, RiskRead, handleReadTextFile(workspaces))
+	register("read_file_base64", "Read File Base64", "Read any workspace file as base64. Use offset/length for large files. Max chunk 8 MiB.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"offset":{"type":"integer","minimum":0,"default":0},"length":{"type":"integer","minimum":1,"maximum":8388608,"default":1048576}},"required":["workspace_id","path"],"additionalProperties":false}`, `{"type":"object","properties":{"path":{"type":"string"},"size":{"type":"integer"},"revision":{"type":"string"},"offset":{"type":"integer"},"bytes_read":{"type":"integer"},"next_offset":{"type":["integer","null"]},"done":{"type":"boolean"},"encoding":{"type":"string"},"content":{"type":"string"}},"required":["path","size","offset","bytes_read","next_offset","done","encoding","content"],"additionalProperties":false}`, RiskRead, handleReadFileBase64(workspaces))
+	register("write_file", "Write File", "Save text to a workspace file and capture a rewind checkpoint first.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"content":{"type":"string"},"expected_revision":{"type":"string"}},"required":["workspace_id","path","content"],"additionalProperties":false}`, mutationOutputSchema(`"bytes":{"type":"integer"}`), RiskEdit, handleWriteFile(workspaces, checkpoints))
+	register("write_file_base64", "Write File Base64", "Create or overwrite a binary workspace file from base64 content.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"content":{"type":"string"},"expected_revision":{"type":"string"}},"required":["workspace_id","path","content"],"additionalProperties":false}`, mutationOutputSchema(`"bytes":{"type":"integer"}`), RiskEdit, handleWriteFileBase64(workspaces, checkpoints))
 	register("edit_file", "Edit File", "Apply exact text replacement to a file. Returns a diff and supports dry_run.", editInputSchema(false), editOutputSchema(false), RiskEdit, handleEditFile(workspaces, checkpoints))
-	register("multi_edit", "Multi Edit", "Apply multiple exact replacements to one text file atomically.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_text":{"type":"string"},"new_text":{"type":"string"},"replace_all":{"type":"boolean","default":false}},"required":["old_text","new_text"],"additionalProperties":false}},"dry_run":{"type":"boolean","default":false}},"required":["workspace_id","path","edits"],"additionalProperties":false}`, `{"type":"object","properties":{"path":{"type":"string"},"diff":{"type":"string"},"edits":{"type":"integer"},"dry_run":{"type":"boolean"},"checkpoint_id":{"type":["string","null"]}},"required":["path","diff","edits","dry_run","checkpoint_id"],"additionalProperties":false}`, RiskEdit, handleMultiEdit(workspaces, checkpoints))
-	register("replace_regex", "Replace Regex", "Apply a regex replacement to a text file. Supports g/i/m/s flags and dry_run.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"pattern":{"type":"string"},"replacement":{"type":"string"},"flags":{"type":"string","default":"g"},"dry_run":{"type":"boolean","default":false}},"required":["workspace_id","path","pattern","replacement"],"additionalProperties":false}`, editOutputSchema(false), RiskEdit, handleReplaceRegex(workspaces, checkpoints))
-	register("apply_patch", "Apply Patch", "Preferred code editing tool. Supports Codex @@ hunks, standard unified diff, and *** Begin Patch multi-file format.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"patch":{"type":"string"},"dry_run":{"type":"boolean","default":false}},"required":["workspace_id","patch"],"additionalProperties":false}`, `{"type":"object","properties":{"path":{"type":"string"},"diff":{"type":"string"},"files":{"type":"array","items":{"type":"object","additionalProperties":true}},"dry_run":{"type":"boolean"},"multi_file":{"type":"boolean"},"checkpoint_id":{"type":["string","null"]}},"required":["dry_run","checkpoint_id"],"additionalProperties":false}`, RiskEdit, handleApplyPatch(workspaces, checkpoints))
+	register("multi_edit", "Multi Edit", "Apply multiple exact replacements to one text file atomically.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_text":{"type":"string"},"new_text":{"type":"string"},"replace_all":{"type":"boolean","default":false}},"required":["old_text","new_text"],"additionalProperties":false}},"dry_run":{"type":"boolean","default":false},"expected_revision":{"type":"string"}},"required":["workspace_id","path","edits"],"additionalProperties":false}`, `{"type":"object","properties":{"path":{"type":"string"},"diff":{"type":"string"},"edits":{"type":"integer"},"dry_run":{"type":"boolean"},"checkpoint_id":{"type":["string","null"]}},"required":["path","diff","edits","dry_run","checkpoint_id"],"additionalProperties":false}`, RiskEdit, handleMultiEdit(workspaces, checkpoints))
+	register("replace_regex", "Replace Regex", "Apply a regex replacement to a text file. Supports g/i/m/s flags and dry_run.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"pattern":{"type":"string"},"replacement":{"type":"string"},"flags":{"type":"string","default":"g"},"dry_run":{"type":"boolean","default":false},"expected_revision":{"type":"string"}},"required":["workspace_id","path","pattern","replacement"],"additionalProperties":false}`, editOutputSchema(false), RiskEdit, handleReplaceRegex(workspaces, checkpoints))
+	register("apply_patch", "Apply Patch", "Preferred code editing tool. Supports Codex @@ hunks, standard unified diff, and *** Begin Patch multi-file format.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"patch":{"type":"string"},"dry_run":{"type":"boolean","default":false},"expected_revision":{"type":"string"}},"required":["workspace_id","patch"],"additionalProperties":false}`, `{"type":"object","properties":{"path":{"type":"string"},"diff":{"type":"string"},"files":{"type":"array","items":{"type":"object","additionalProperties":true}},"dry_run":{"type":"boolean"},"multi_file":{"type":"boolean"},"checkpoint_id":{"type":["string","null"]}},"required":["dry_run","checkpoint_id"],"additionalProperties":false}`, RiskEdit, handleApplyPatch(workspaces, checkpoints))
 	register("list_directory", "List Directory", "List files and directories with optional ignore globs.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"ignore":{"type":"array","items":{"type":"string"}}},"required":["workspace_id","path"],"additionalProperties":false}`, `{"type":"object","properties":{"path":{"type":"string"},"entries":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"type":{"type":"string"}},"required":["name","type"],"additionalProperties":false}},"count":{"type":"integer"}},"required":["path","entries","count"],"additionalProperties":false}`, RiskRead, handleListDirectory(workspaces))
 	register("glob", "Glob", "Find files by name pattern under a workspace directory.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"pattern":{"type":"string"},"path":{"type":"string"},"max_results":{"type":"integer","minimum":1,"maximum":500,"default":100}},"required":["workspace_id","pattern"],"additionalProperties":false}`, `{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"matches":{"type":"array","items":{"type":"string"}},"count":{"type":"integer"}},"required":["path","pattern","matches","count"],"additionalProperties":false}`, RiskRead, handleGlob(workspaces))
 	register("grep", "Grep", "Search a workspace file or directory by regex. Modes: content, files_with_matches, count.", grepInputSchema(), `{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"output_mode":{"type":"string"},"output":{"type":"string"}},"required":["path","pattern","output_mode","output"],"additionalProperties":false}`, RiskRead, handleGrep(workspaces))
@@ -45,6 +45,8 @@ func handleReadTextFile(workspaces *workspace.Manager) Handler {
 		if err != nil {
 			return Result{}, err
 		}
+		unlock := readLockFilesystemPaths(file)
+		defer unlock()
 		offset, err := optionalIntPointer(args, "offset", 1, maxTextLineOffset)
 		if err != nil {
 			return Result{}, err
@@ -83,6 +85,11 @@ func handleReadTextFile(workspaces *workspace.Manager) Handler {
 			return Result{}, err
 		}
 		value.Path = file
+		version, err := captureFilesystemVersion(file)
+		if err != nil {
+			return Result{}, err
+		}
+		value.Revision = version.revision()
 		return JSONResult(value), nil
 	}
 }
@@ -93,6 +100,8 @@ func handleReadFileBase64(workspaces *workspace.Manager) Handler {
 		if err != nil {
 			return Result{}, err
 		}
+		unlock := readLockFilesystemPaths(file)
+		defer unlock()
 		offset, err := optionalInt64(args, "offset", 0, 0, 1<<62)
 		if err != nil {
 			return Result{}, err
@@ -110,6 +119,11 @@ func handleReadFileBase64(workspaces *workspace.Manager) Handler {
 		if err != nil {
 			return Result{}, err
 		}
+		version, err := captureFilesystemVersion(file)
+		if err != nil {
+			return Result{}, err
+		}
+		value.Revision = version.revision()
 		return JSONResult(value), nil
 	}
 }
@@ -123,11 +137,23 @@ func handleWriteFile(workspaces *workspace.Manager, checkpoints *checkpoint.Stor
 		if err := rejectManagedFilesystemMutation(item, file); err != nil {
 			return Result{}, err
 		}
+		unlock := lockFilesystemPaths(file)
+		defer unlock()
+		if err := expectedFilesystemRevision(args, file); err != nil {
+			return Result{}, err
+		}
 		content, err := stringArgAllowEmpty(args, "content")
 		if err != nil {
 			return Result{}, err
 		}
 		if err := validateMutationPayload(len(content)); err != nil {
+			return Result{}, err
+		}
+		before, err := captureFilesystemVersion(file)
+		if err != nil {
+			return Result{}, err
+		}
+		if err := expectedFilesystemRevision(args, file); err != nil {
 			return Result{}, err
 		}
 		checkpointID, err := checkpointBefore(checkpoints, workspaces, item, "write_file", []string{file}, false)
@@ -139,6 +165,9 @@ func handleWriteFile(workspaces *workspace.Manager, checkpoints *checkpoint.Stor
 			return Result{}, err
 		}
 		defer rooted.Close()
+		if err := verifyFilesystemVersion(file, before); err != nil {
+			return Result{}, err
+		}
 		if err := rooted.WriteFile([]byte(content), 0644); err != nil {
 			return Result{}, err
 		}
@@ -155,12 +184,24 @@ func handleWriteFileBase64(workspaces *workspace.Manager, checkpoints *checkpoin
 		if err := rejectManagedFilesystemMutation(item, file); err != nil {
 			return Result{}, err
 		}
+		unlock := lockFilesystemPaths(file)
+		defer unlock()
+		if err := expectedFilesystemRevision(args, file); err != nil {
+			return Result{}, err
+		}
 		content, err := stringArgAllowEmpty(args, "content")
 		if err != nil {
 			return Result{}, err
 		}
 		data, err := decodeBase64(content)
 		if err != nil {
+			return Result{}, err
+		}
+		before, err := captureFilesystemVersion(file)
+		if err != nil {
+			return Result{}, err
+		}
+		if err := expectedFilesystemRevision(args, file); err != nil {
 			return Result{}, err
 		}
 		checkpointID, err := checkpointBefore(checkpoints, workspaces, item, "write_file_base64", []string{file}, false)
@@ -172,6 +213,9 @@ func handleWriteFileBase64(workspaces *workspace.Manager, checkpoints *checkpoin
 			return Result{}, err
 		}
 		defer rooted.Close()
+		if err := verifyFilesystemVersion(file, before); err != nil {
+			return Result{}, err
+		}
 		if err := rooted.WriteFile(data, 0644); err != nil {
 			return Result{}, err
 		}
@@ -186,6 +230,11 @@ func handleEditFile(workspaces *workspace.Manager, checkpoints *checkpoint.Store
 			return Result{}, err
 		}
 		if err := rejectManagedFilesystemMutation(item, file); err != nil {
+			return Result{}, err
+		}
+		unlock := lockFilesystemPaths(file)
+		defer unlock()
+		if err := expectedFilesystemRevision(args, file); err != nil {
 			return Result{}, err
 		}
 		oldText, err := stringArg(args, "old_text")
@@ -243,6 +292,11 @@ func handleMultiEdit(workspaces *workspace.Manager, checkpoints *checkpoint.Stor
 		if err := rejectManagedFilesystemMutation(item, file); err != nil {
 			return Result{}, err
 		}
+		unlock := lockFilesystemPaths(file)
+		defer unlock()
+		if err := expectedFilesystemRevision(args, file); err != nil {
+			return Result{}, err
+		}
 		edits, err := editSpecs(args["edits"])
 		if err != nil {
 			return Result{}, err
@@ -295,6 +349,11 @@ func handleReplaceRegex(workspaces *workspace.Manager, checkpoints *checkpoint.S
 			return Result{}, err
 		}
 		if err := rejectManagedFilesystemMutation(item, file); err != nil {
+			return Result{}, err
+		}
+		unlock := lockFilesystemPaths(file)
+		defer unlock()
+		if err := expectedFilesystemRevision(args, file); err != nil {
 			return Result{}, err
 		}
 		pattern, err := stringArg(args, "pattern")
@@ -366,6 +425,9 @@ func handleApplyPatch(workspaces *workspace.Manager, checkpoints *checkpoint.Sto
 		}
 
 		if patcher.IsMultiFilePatch(patchText) {
+			if _, provided := args["expected_revision"]; provided {
+				return Result{}, errors.New("expected_revision is only supported for single-file patches; multi-file patches validate individual hunks")
+			}
 			baseDir := cwd
 			if strings.TrimSpace(pathValue) != "" {
 				resolved, err := workspaces.ResolvePath(item.ID, cwd, pathValue, true)
@@ -406,6 +468,8 @@ func handleApplyPatch(workspaces *workspace.Manager, checkpoints *checkpoint.Sto
 				resolvedOps[index] = op
 				paths = append(paths, resolved)
 			}
+			unlock := lockFilesystemPaths(paths...)
+			defer unlock()
 			// Every target and hunk is checked, and every replacement staged,
 			// before a single original path is changed. A failure while publishing
 			// rolls the changed paths back in reverse order.
@@ -438,6 +502,11 @@ func handleApplyPatch(workspaces *workspace.Manager, checkpoints *checkpoint.Sto
 			return Result{}, err
 		}
 		if err := rejectManagedFilesystemMutation(item, file); err != nil {
+			return Result{}, err
+		}
+		unlock := lockFilesystemPaths(file)
+		defer unlock()
+		if err := expectedFilesystemRevision(args, file); err != nil {
 			return Result{}, err
 		}
 		rooted, err := openRootedPath(workspaces, item.ID, file)
@@ -655,6 +724,11 @@ func handleDeleteFile(workspaces *workspace.Manager, checkpoints *checkpoint.Sto
 		if err := rejectManagedFilesystemMutation(item, file); err != nil {
 			return Result{}, err
 		}
+		unlock := lockFilesystemPaths(file)
+		defer unlock()
+		if err := expectedFilesystemRevision(args, file); err != nil {
+			return Result{}, err
+		}
 		rooted, err := openRootedPath(workspaces, item.ID, file)
 		if err != nil {
 			return Result{}, err
@@ -685,6 +759,11 @@ func handleCreateDirectory(workspaces *workspace.Manager) Handler {
 			return Result{}, err
 		}
 		if err := rejectManagedFilesystemMutation(item, dir); err != nil {
+			return Result{}, err
+		}
+		unlock := lockFilesystemPaths(dir)
+		defer unlock()
+		if err := expectedFilesystemRevision(args, dir); err != nil {
 			return Result{}, err
 		}
 		rooted, err := openRootedPath(workspaces, item.ID, dir)
@@ -723,6 +802,11 @@ func handleDeleteDirectory(workspaces *workspace.Manager, checkpoints *checkpoin
 		if err := rejectManagedFilesystemMutation(item, dir); err != nil {
 			return Result{}, err
 		}
+		unlock := lockFilesystemPaths(dir)
+		defer unlock()
+		if err := expectedFilesystemRevision(args, dir); err != nil {
+			return Result{}, err
+		}
 		checkpointID, err := checkpointBefore(checkpoints, workspaces, item, "delete_directory", []string{dir}, false)
 		if err != nil {
 			return Result{}, err
@@ -758,6 +842,16 @@ func handleCopyFile(workspaces *workspace.Manager, checkpoints *checkpoint.Store
 		}
 		if err := rejectManagedFilesystemMutation(item, destination); err != nil {
 			return Result{}, err
+		}
+		unlock := lockFilesystemPaths(source, destination)
+		defer unlock()
+		if err := expectedFilesystemRevision(args, destination); err != nil {
+			return Result{}, err
+		}
+		if expected, ok := args["expected_source_revision"]; ok {
+			if err := expectedFilesystemRevision(map[string]any{"expected_revision": expected}, source); err != nil {
+				return Result{}, err
+			}
 		}
 		sourceRooted, err := openRootedPath(workspaces, item.ID, source)
 		if err != nil {
@@ -814,6 +908,16 @@ func handleMoveFile(workspaces *workspace.Manager, checkpoints *checkpoint.Store
 		}
 		if err := rejectManagedFilesystemMutation(item, source, destination); err != nil {
 			return Result{}, err
+		}
+		unlock := lockFilesystemPaths(source, destination)
+		defer unlock()
+		if err := expectedFilesystemRevision(args, destination); err != nil {
+			return Result{}, err
+		}
+		if expected, ok := args["expected_source_revision"]; ok {
+			if err := expectedFilesystemRevision(map[string]any{"expected_revision": expected}, source); err != nil {
+				return Result{}, err
+			}
 		}
 		checkpointID, err := checkpointBefore(checkpoints, workspaces, item, "move_file", []string{source, destination}, false)
 		if err != nil {
@@ -908,7 +1012,7 @@ func mutationOutputSchema(extra string) string {
 
 func editInputSchema(regex bool) string {
 	_ = regex
-	return `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"},"replace_all":{"type":"boolean","default":false},"dry_run":{"type":"boolean","default":false}},"required":["workspace_id","path","old_text","new_text"],"additionalProperties":false}`
+	return `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"},"replace_all":{"type":"boolean","default":false},"dry_run":{"type":"boolean","default":false},"expected_revision":{"type":"string"}},"required":["workspace_id","path","old_text","new_text"],"additionalProperties":false}`
 }
 
 func editOutputSchema(_ bool) string {
@@ -916,11 +1020,11 @@ func editOutputSchema(_ bool) string {
 }
 
 func basePathInputSchema() string {
-	return `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"}},"required":["workspace_id","path"],"additionalProperties":false}`
+	return `{"type":"object","properties":{"workspace_id":{"type":"string"},"path":{"type":"string"},"expected_revision":{"type":"string"}},"required":["workspace_id","path"],"additionalProperties":false}`
 }
 
 func sourceDestinationInputSchema() string {
-	return `{"type":"object","properties":{"workspace_id":{"type":"string"},"source":{"type":"string"},"destination":{"type":"string"}},"required":["workspace_id","source","destination"],"additionalProperties":false}`
+	return `{"type":"object","properties":{"workspace_id":{"type":"string"},"source":{"type":"string"},"destination":{"type":"string"},"expected_revision":{"type":"string"},"expected_source_revision":{"type":"string"}},"required":["workspace_id","source","destination"],"additionalProperties":false}`
 }
 
 func grepInputSchema() string {
