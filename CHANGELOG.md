@@ -9,7 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- ChatGPT Web managed subagents now discover and persist the selectable reasoning-effort levels from the authenticated browser profile, exposing `agent_effort_levels` so agents can choose any supported `effort_level` from the second position upward. Free accounts keep Think enabled. The first slider position is excluded by ordinal rather than an English UI label, and a changed slider inventory refreshes the cache and safely restarts the unsubmitted subagent turn on a fresh tab with a bounded retry. Login warms the cache without sending prompts; subsequent sessions reuse profile-scoped persisted capabilities, and logout clears them.
 
 - Opt-in `migrate_plan` converts an eligible active legacy plan into canonical V2 YAML and semantic Markdown using a read-only preview, source content identity, explicit acknowledgement, and matching preview identity. Deterministic task and terminal-acceptance identities retain their original order and checked states; completed phases, next-phase routing, and effective neutral scheduling must pass parity checks. Ambiguous checklist ownership, non-prefix completion, or independently checked body acceptance fail closed with actionable preview diagnostics rather than silently losing history. Migration is rejected for stale revisions, active worktree execution bindings, and completed or abandoned plans; approved conversion shares the atomic authoring activation and rollback path, without rewriting unrelated plans or inferring priorities or dependencies.
 
@@ -71,7 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- ChatGPT Web effort capability discovery now acquires unique temporary browser leases and dedicated Desktop WebSurface probe ownership instead of passing an invalid managed-agent ID to the Desktop host. Probes no longer require a registered child agent, never reuse the user's primary surface, and release their capacity even when inspection fails; native Desktop ownership validation rejects probe requests carrying managed-agent metadata.
+- ChatGPT Web managed subagents now use task-selected Medium/High effort without separate capability probes, cached inventories, ordinal effort parameters or special Desktop probe surfaces. The owned child tab verifies the selected paid effort (slider or supported ordered menu), while Free sessions enable Think; unverified selections cannot submit a managed-agent prompt.
+
 
 - Desktop Setup configuration inventory now reads the canonical Go FieldSpec catalog in bounded eight-item pages, preventing oversized Desktop protocol frames while retaining run binding and redacted secret settings. CodeGraph boolean configuration updates use serialized Go-owned compare-and-set validation to reject stale concurrent Desktop mutations.
 

@@ -9,8 +9,8 @@ import (
 	"unicode/utf8"
 )
 
-// EffortIntent is the automatic fallback when an agent does not select an
-// explicit ordinal level; classification uses the original task only.
+// EffortIntent is local to the shared ChatGPT Web driver. Managed-agent spawn
+// schemas remain unchanged; the default derives from the original task.
 type EffortIntent string
 
 const (
@@ -94,12 +94,11 @@ func classificationText(task string) string {
 }
 
 // classifyTaskEffort classifies the *task*, not the composed bootstrap or
-// provider prompt. It intentionally defaults uncertain/informational tasks to
-// low, analysis/audit to medium, and broad implementations to high.
+// provider prompt. Normal tasks default to medium and broad implementations to high.
 func classifyTaskEffort(originalTask string) EffortIntent {
 	task := classificationText(originalTask)
 	if task == "" || informationRequest.MatchString(task) {
-		return EffortLow
+		return EffortMedium
 	}
 	hasImplementation := implementationAction.MatchString(task) ||
 		containsAny(task, "triển khai", "thực hiện", "sửa lỗi", "sửa ", "khắc phục", "viết code", "tạo ", "xây dựng", "làm lại", "chỉnh sửa", "tái cấu trúc", "di chuyển")
@@ -117,7 +116,7 @@ func classifyTaskEffort(originalTask string) EffortIntent {
 	if hasImplementation || hasAnalysis {
 		return EffortMedium
 	}
-	return EffortLow
+	return EffortMedium
 }
 
 func containsAny(text string, fragments ...string) bool {
@@ -133,7 +132,9 @@ func containsAny(text string, fragments ...string) bool {
 // post-click verification are handled by the later Free UI phase.
 func effortThinkState(effort EffortIntent) (bool, bool) {
 	switch effort {
-	case EffortLow, EffortMedium, EffortHigh:
+	case EffortLow:
+		return false, true
+	case EffortMedium, EffortHigh:
 		return true, true
 	default:
 		return false, false
@@ -174,44 +175,24 @@ func sliderTicks(minimum, maximum, step string) ([]float64, bool) {
 	return ticks, true
 }
 
-func selectableEffortTicks(ticks []float64) ([]float64, bool) {
+// Never return the first slider position for a managed reasoning turn.
+func effortSliderTarget(effort EffortIntent, ticks []float64) (float64, bool) {
 	if len(ticks) < 2 || len(ticks) > 64 {
-		return nil, false
+		return 0, false
 	}
 	for i, tick := range ticks {
 		if math.IsNaN(tick) || math.IsInf(tick, 0) || (i > 0 && tick <= ticks[i-1]) {
-			return nil, false
+			return 0, false
 		}
-	}
-	return ticks[1:], true
-}
-
-// Never select the first slider position (Instant); discover all remaining
-// positions from the live UI rather than assuming an account-specific count.
-func effortSliderTarget(effort EffortIntent, ticks []float64) (float64, bool) {
-	selectable, ok := selectableEffortTicks(ticks)
-	if !ok {
-		return 0, false
 	}
 	switch effort {
 	case EffortLow:
-		return selectable[0], true
+		return ticks[1], true
 	case EffortMedium:
-		return selectable[(len(selectable)-1)/2], true
+		return ticks[len(ticks)/2], true
 	case EffortHigh:
-		return selectable[len(selectable)-1], true
+		return ticks[len(ticks)-1], true
 	default:
 		return 0, false
 	}
-}
-
-func effortSliderTargetAtLevel(effort EffortIntent, level int, ticks []float64) (float64, bool) {
-	if level == 0 {
-		return effortSliderTarget(effort, ticks)
-	}
-	selectable, ok := selectableEffortTicks(ticks)
-	if !ok || level < 2 || level > len(ticks) {
-		return 0, false
-	}
-	return selectable[level-2], true
 }

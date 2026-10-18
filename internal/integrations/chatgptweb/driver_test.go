@@ -63,6 +63,9 @@ type driverFakeTab struct {
 	paidSliderCalls                  int
 	paidSliderErr                    error
 	paidSlider                       paidSliderSnapshot
+	effortMenuSelectionCalls         int
+	effortMenuSelectionErr           error
+	effortMenuAvailable              bool
 	sliderAdjustmentCalls            int
 	sliderAdjustmentErr              error
 	sliderAdjustment                 sliderAdjustmentResult
@@ -304,6 +307,20 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 			return errors.New("paid slider inspection result type mismatch")
 		}
 		*value = tab.paidSlider
+		return nil
+	case strings.Contains(expression, "/*codemcp:paid-effort-menu*/"):
+		tab.effortMenuSelectionCalls++
+		if tab.effortMenuSelectionErr != nil {
+			return tab.effortMenuSelectionErr
+		}
+		if !tab.effortMenuAvailable {
+			return errors.New("effort menu unavailable in fake tab")
+		}
+		value, ok := result.(*menuEffortSelection)
+		if !ok {
+			return errors.New("effort menu selection result type mismatch")
+		}
+		*value = menuEffortSelection{Verified: true}
 		return nil
 	case strings.Contains(expression, "/*codemcp:paid-slider-set*/"):
 		tab.sliderAdjustmentCalls++

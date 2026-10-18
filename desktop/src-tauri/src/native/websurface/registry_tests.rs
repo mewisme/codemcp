@@ -812,34 +812,6 @@ fn primary_create_request(surface_id: &str) -> SurfaceCreateRequest {
     }
 }
 
-#[test]
-fn effort_probe_is_non_primary_and_cannot_impersonate_managed_agent() {
-    let adapter = FakeAdapter::supported();
-    let host =
-        DesktopSurfaceHost::new(adapter, PROFILE.to_owned(), true, Arc::new(|_| Ok(()))).unwrap();
-    let request = SurfaceCreateRequest {
-        surface_id: SURFACE.to_owned(),
-        owner: "effort_probe".to_owned(),
-        agent_id: String::new(),
-        workspace_id: String::new(),
-    };
-    assert!(validate_surface_owner(&request).is_ok());
-    host.create_surface(RUNTIME_A, request).unwrap();
-    let key = SurfaceKey {
-        runtime_id: RUNTIME_A.to_owned(),
-        surface_id: SURFACE.to_owned(),
-    };
-    assert!(!host.surfaces.lock().unwrap().get(&key).unwrap().primary);
-    assert!(host.known_agents.lock().unwrap().get(RUNTIME_A).is_none());
-    assert!(validate_surface_owner(&SurfaceCreateRequest {
-        surface_id: "surface_bbbbbbbbbbbbbbbb".to_owned(),
-        owner: "effort_probe".to_owned(),
-        agent_id: "agent_aaaaaaaaaaaaaaaa".to_owned(),
-        workspace_id: "ws_test".to_owned(),
-    })
-    .is_err());
-}
-
 fn await_surface_phase(
     host: &DesktopSurfaceHost,
     runtime_id: &str,

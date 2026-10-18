@@ -261,11 +261,9 @@ func RegisterChatGPTWebAgentBackend(manager *managedagent.Manager, service *Chat
 		return errors.New("ChatGPT Web integration service is unavailable")
 	}
 	backend, err := chatgptweb.NewAgentBackend(chatgptweb.AgentBackendOptions{
-		Manager:     manager,
-		Settings:    service.AgentBackendSettings,
-		Runtime:     service.AgentBrowserRuntime,
-		EffortStore: service.effortStore,
-		EffortKey:   service.effortKey,
+		Manager:  manager,
+		Settings: service.AgentBackendSettings,
+		Runtime:  service.AgentBrowserRuntime,
 	})
 	if err != nil {
 		return err
@@ -275,9 +273,6 @@ func RegisterChatGPTWebAgentBackend(manager *managedagent.Manager, service *Chat
 
 type ChatGPTWebService struct {
 	browserMu              sync.Mutex
-	effortProbeMu          sync.Mutex
-	effortStore            *chatgptweb.EffortInventoryStore
-	effortEpoch            atomic.Uint64
 	desktopMu              sync.RWMutex
 	desktopLoginInProgress atomic.Bool
 
@@ -301,7 +296,7 @@ type ChatGPTWebService struct {
 }
 
 func NewChatGPTWebService() *ChatGPTWebService {
-	service := &ChatGPTWebService{
+	return &ChatGPTWebService{
 		LoadConfig: config.Load,
 		Root:       config.RootPath,
 		Detect:     browser.Detect,
@@ -316,8 +311,6 @@ func NewChatGPTWebService() *ChatGPTWebService {
 		PollInterval:         500 * time.Millisecond,
 		ResolveOwnedProfiles: browser.ResolveOwnedProfiles,
 	}
-	service.effortStore = chatgptweb.NewEffortInventoryStore(func() string { return service.Root() })
-	return service
 }
 
 func (service *ChatGPTWebService) SetDesktopRuntime(runtime chatgptweb.DesktopRuntime) {
@@ -500,8 +493,7 @@ func (service *ChatGPTWebService) Login(ctx context.Context) (ChatGPTWebStatus, 
 	if desktop := service.desktopProfile(); desktop.Available {
 		service.desktopLoginInProgress.Store(true)
 		defer service.desktopLoginInProgress.Store(false)
-		status, err := service.loginDesktopLocked(ctx, cfg, capability)
-		return status, err
+		return service.loginDesktopLocked(ctx, cfg, capability)
 	}
 	if service.RunInteractive == nil {
 		return ChatGPTWebStatus{}, errors.New("ChatGPT Web interactive browser login is unavailable")
@@ -592,16 +584,6 @@ func (service *ChatGPTWebService) Login(ctx context.Context) (ChatGPTWebStatus, 
 		return ChatGPTWebStatus{}, err
 	}
 	markerSpan.End()
-	service.effortEpoch.Add(1)
-	_ = service.effortStore.Clear()
-	if capability.Profile != nil {
-		probeCtx, probeCancel := context.WithTimeout(ctx, 1800*time.Millisecond)
-		inventory, probeErr := chatgptweb.ProbeEffortCurrentPage(probeCtx, tab)
-		probeCancel()
-		if probeErr == nil {
-			_ = service.effortStore.Save(effortIdentityKey(chatgptweb.SurfaceProviderBrowser+":"+capability.Profile.LocalPath), inventory)
-		}
-	}
 	if err := runtime.Release(context.Background(), lease.AgentID); err != nil {
 		return ChatGPTWebStatus{}, err
 	}
@@ -662,11 +644,6 @@ func (service *ChatGPTWebService) loginDesktopLocked(ctx context.Context, cfg co
 		return ChatGPTWebStatus{}, fmt.Errorf("persist Desktop ChatGPT profile readiness: %w", err)
 	}
 	verifySpan.End()
-	service.effortEpoch.Add(1)
-	_ = service.effortStore.Clear()
-	probeCtx, probeCancel := context.WithTimeout(ctx, 1800*time.Millisecond)
-	_, _ = service.probeEffortRuntime(probeCtx, runtime, effortIdentityKey(chatgptweb.SurfaceProviderDesktop+":"+runtime.ProfileStatus().ProfileID), service.effortEpoch.Load())
-	probeCancel()
 	status, err := service.statusFromCapability(true, cfg, capability)
 	if err != nil {
 		return ChatGPTWebStatus{}, err
@@ -911,12 +888,6 @@ func (service *ChatGPTWebService) Logout(ctx context.Context, force bool) (ChatG
 	}
 	if err := chatgptweb.RemoveAuthMarker(service.Root()); err != nil {
 		return ChatGPTWebStatus{}, err
-	}
-	service.effortEpoch.Add(1)
-	if service.effortStore != nil {
-		if err := service.effortStore.Clear(); err != nil {
-			return ChatGPTWebStatus{}, err
-		}
 	}
 	return service.status(ctx, true)
 }

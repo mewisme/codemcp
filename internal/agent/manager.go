@@ -418,9 +418,6 @@ func (manager *Manager) Spawn(ctx context.Context, controller Controller, reques
 		return Snapshot{}, err
 	}
 	backendID, _ := NormalizeBackendID(string(backend.ID()))
-	if input.EffortLevel != 0 && backendID != "chatgpt-web" {
-		return Snapshot{}, errors.New("effort_level requires the ChatGPT Web backend")
-	}
 	_, err = EffectiveCapacity(manager.globalCapacity, readiness.Capacity)
 	if err != nil {
 		return Snapshot{}, err
@@ -469,9 +466,8 @@ func (manager *Manager) Spawn(ctx context.Context, controller Controller, reques
 
 	spawnRequest := BackendSpawnRequest{
 		AgentID: id, AttemptGeneration: 1, WorkspaceID: input.WorkspaceID, Prompt: input.Prompt,
-		Model:       input.Model,
-		EffortLevel: input.EffortLevel,
-		ParentID:    request.ParentID, Depth: request.Depth,
+		Model:    input.Model,
+		ParentID: request.ParentID, Depth: request.Depth,
 	}
 	handle, spawnErr := backend.Spawn(ctx, spawnRequest)
 	now = manager.now()

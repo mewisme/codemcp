@@ -110,7 +110,6 @@ type SpawnInput struct {
 	Prompt      string    `json:"prompt"`
 	Backend     BackendID `json:"backend,omitempty"`
 	Model       string    `json:"model,omitempty"`
-	EffortLevel int       `json:"effort_level,omitempty"`
 }
 
 // ResultFormat identifies the canonical agent result representation.
@@ -153,9 +152,6 @@ func NormalizeSpawnInput(input SpawnInput) (SpawnInput, error) {
 	var err error
 	if input.Model, err = normalizeOptionalText("model", input.Model, MaxModelBytes); err != nil {
 		return SpawnInput{}, err
-	}
-	if input.EffortLevel != 0 && (input.EffortLevel < 2 || input.EffortLevel > 64) {
-		return SpawnInput{}, errors.New("effort_level must be between 2 and 64, or omitted for auto")
 	}
 	return input, nil
 }

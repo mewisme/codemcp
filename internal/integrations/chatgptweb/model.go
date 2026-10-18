@@ -67,9 +67,6 @@ type TurnRequest struct {
 	WorkspaceID       string
 	Model             string
 	Effort            EffortIntent
-	EffortLevel       int
-	ExpectedEffort    EffortInventory
-	ObserveEffort     func(EffortInventory) error
 	RequireNonInstant bool
 	ConnectorName     string
 	RequireConnector  bool

@@ -14,7 +14,6 @@ import (
 
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/config"
-	"go.mewis.me/codemcp/internal/idgen"
 	"go.mewis.me/codemcp/internal/integrations/browser"
 	"go.mewis.me/codemcp/internal/integrations/chatgptweb"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
@@ -61,23 +60,6 @@ func (runtime *fakeDesktopChatGPTRuntime) AcquirePrimary(context.Context) (brows
 	}
 	runtime.profile.PrimaryAttached = true
 	return runtime.primary, nil
-}
-
-func (runtime *fakeDesktopChatGPTRuntime) AcquireEffortProbe(ctx context.Context) (browser.BrowserTab, func(context.Context) error, error) {
-	key, err := idgen.New("probe", 8)
-	if err != nil {
-		return nil, nil, err
-	}
-	lease, err := runtime.Acquire(ctx, key)
-	if err != nil {
-		return nil, nil, err
-	}
-	tab, ok := runtime.Tab(lease.AgentID)
-	if !ok {
-		_ = runtime.Release(context.Background(), lease.AgentID)
-		return nil, nil, errors.New("desktop effort probe test tab unavailable")
-	}
-	return tab, func(releaseCtx context.Context) error { return runtime.Release(releaseCtx, lease.AgentID) }, nil
 }
 
 func (runtime *fakeDesktopChatGPTRuntime) PrepareLogin(context.Context) error {

@@ -588,81 +588,6 @@ func registerBackendTestAdapter(t *testing.T, manager *managedagent.Manager, run
 	}
 }
 
-type effortRetryDriver struct {
-	backendTestDriver
-	first   bool
-	updated EffortInventory
-}
-
-func (driver *effortRetryDriver) Start(_ context.Context, request TurnRequest) (TurnResult, error) {
-	if driver.first {
-		if !request.ExpectedEffort.Valid() || request.ObserveEffort == nil {
-			return TurnResult{}, errors.New("retry must start from known persisted effort levels")
-		}
-		if err := request.ObserveEffort(driver.updated); err != nil {
-			return TurnResult{}, err
-		}
-		return TurnResult{}, driverError(ErrorEffortMismatch, "effort", "scale changed", nil)
-	}
-	if request.EffortLevel != len(driver.updated.Levels)+1 || !request.ExpectedEffort.SameLevels(driver.updated) {
-		return TurnResult{}, errors.New("retry did not clamp to refreshed effort inventory")
-	}
-	return TurnResult{State: TurnFinal, Text: "verified child"}, nil
-}
-
-func TestAgentBackendReacquiresFreshTabOnEffortMismatch(t *testing.T) {
-	manager := newBackendTestManager(t, 2)
-	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
-	runtime := newBackendTestRuntime()
-	root := t.TempDir()
-	store := NewEffortInventoryStore(func() string { return root })
-	previous := EffortInventory{Mode: "slider", Levels: []int{2, 3, 4, 5, 6}, CheckedAt: time.Now().UTC()}
-	updated := EffortInventory{Mode: "slider", Levels: []int{2, 3, 4}, CheckedAt: time.Now().UTC()}
-	if err := store.Save("profile", previous); err != nil {
-		t.Fatal(err)
-	}
-	var creations atomic.Int32
-	backend, err := NewAgentBackend(AgentBackendOptions{
-		Manager: manager,
-		Settings: func(context.Context) (AgentBackendSettings, error) {
-			return AgentBackendSettings{Available: true, MaxAgents: 2, ConnectorName: "CodeMCP"}, nil
-		},
-		Runtime:     func(context.Context, int) (AgentBackendRuntime, error) { return runtime, nil },
-		EffortStore: store,
-		EffortKey:   func(context.Context) (string, error) { return "profile", nil },
-		Driver: func(browser.BrowserTab) (AgentTurnDriver, error) {
-			return &effortRetryDriver{first: creations.Add(1) == 1, updated: updated}, nil
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := manager.RegisterBackend(backend); err != nil {
-		t.Fatal(err)
-	}
-	owner, _ := managedagent.NewMCPController("parent-effort-retry")
-	spawned, err := manager.Spawn(context.Background(), owner, managedagent.ManagedSpawnRequest{Input: managedagent.SpawnInput{
-		WorkspaceID: "ws_test", Prompt: "implement", EffortLevel: 6,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && runtime.touchedCount() == 0 {
-		time.Sleep(5 * time.Millisecond)
-	}
-	acquired, released := runtime.counts()
-	if acquired != 2 || released < 1 || creations.Load() != 2 || runtime.touchedCount() != 1 {
-		t.Fatalf("stale effort should reacquire once: acquired=%d released=%d drivers=%d touched=%d", acquired, released, creations.Load(), runtime.touchedCount())
-	}
-	if cached, ok := store.Load("profile"); !ok || !cached.SameLevels(updated) {
-		t.Fatalf("refreshed effort cache not persisted: %+v valid=%v", cached, ok)
-	}
-	if spawned.ID == "" {
-		t.Fatal("spawn lost managed agent identity")
-	}
-}
-
 func TestAgentBackendClaimCompletionFinalAndRelease(t *testing.T) {
 	manager := newBackendTestManager(t, 2)
 	runtime := newBackendTestRuntime()
@@ -680,7 +605,6 @@ func TestAgentBackendClaimCompletionFinalAndRelease(t *testing.T) {
 	owner, _ := managedagent.NewMCPController("parent-session")
 	spawned, err := manager.Spawn(context.Background(), owner, managedagent.ManagedSpawnRequest{Input: managedagent.SpawnInput{
 		WorkspaceID: "ws_test", Prompt: "inspect the delegated issue", Model: "GPT-5.6 Sol",
-		EffortLevel: 4,
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -697,7 +621,7 @@ func TestAgentBackendClaimCompletionFinalAndRelease(t *testing.T) {
 		t.Fatal("driver was not associated with managed agent")
 	}
 	request := driver.request()
-	if request.Prompt != "inspect the delegated issue" || request.WorkspaceID != "ws_test" || request.Model != "GPT-5.6 Sol" || request.EffortLevel != 4 || request.ConnectorName != "CodeMCP" || !request.RequireConnector || !request.RequireNonInstant {
+	if request.Prompt != "inspect the delegated issue" || request.WorkspaceID != "ws_test" || request.Model != "GPT-5.6 Sol" || request.ConnectorName != "CodeMCP" || !request.RequireConnector || !request.RequireNonInstant {
 		t.Fatalf("driver request=%#v", request)
 	}
 	for _, required := range []string{string(spawned.ID), "Workspace ID: ws_test", "agent_claim", "project_context", "memory enabled", "no parent transcript", "agent_complete", "result_markdown", "canonical result", "final CodeMCP tool call"} {

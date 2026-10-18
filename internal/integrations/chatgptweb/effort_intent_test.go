@@ -14,14 +14,14 @@ func TestClassifyTaskEffort(t *testing.T) {
 		task string
 		want EffortIntent
 	}{
-		{"short fact", "What is the capital of France?", EffortLow},
-		{"arithmetic", "2 + 2 equals what?", EffortLow},
-		{"simple Vietnamese", "Hôm nay là thứ mấy?", EffortLow},
-		{"explain complex process", "How to migrate a distributed cluster?", EffortLow},
-		{"explain implementation", "Giải thích cách implement kiến trúc đa module", EffortLow},
-		{"quoted refactor", "What does 'refactor entire codebase' mean?", EffortLow},
-		{"quoted code", "What is `migrate and refactor the system`?", EffortLow},
-		{"quoted example", "Answer this: \"migrate the entire codebase\".", EffortLow},
+		{"short fact", "What is the capital of France?", EffortMedium},
+		{"arithmetic", "2 + 2 equals what?", EffortMedium},
+		{"simple Vietnamese", "Hôm nay là thứ mấy?", EffortMedium},
+		{"explain complex process", "How to migrate a distributed cluster?", EffortMedium},
+		{"explain implementation", "Giải thích cách implement kiến trúc đa module", EffortMedium},
+		{"quoted refactor", "What does 'refactor entire codebase' mean?", EffortMedium},
+		{"quoted code", "What is `migrate and refactor the system`?", EffortMedium},
+		{"quoted example", "Answer this: \"migrate the entire codebase\".", EffortMedium},
 		{"audit", "Audit the Desktop runtime session handling.", EffortMedium},
 		{"audit Vietnamese", "Kiểm tra và phân tích lỗi runtime bị stuck", EffortMedium},
 		{"audit mentions refactor plan", "Kiểm tra plan restructure có ảnh hưởng đến runtime không", EffortMedium},
@@ -37,14 +37,14 @@ func TestClassifyTaskEffort(t *testing.T) {
 		{"whole-system Vietnamese", "Triển khai lại toàn bộ hệ thống với kiến trúc mới", EffortHigh},
 		{"restructure Vietnamese", "Tái cấu trúc toàn bộ source desktop client", EffortHigh},
 		{"multi-module Vietnamese", "Sửa lỗi nhiều module và triển khai kiểm thử", EffortHigh},
-		{"neutral", "Thanks", EffortLow},
-		{"empty", "", EffortLow},
-		{"negated fix", "Do not fix this, just explain the term", EffortLow},
-		{"negated Vietnamese", "Không cần sửa, chỉ giải thích lỗi", EffortLow},
-		{"quoted code block", "Answer briefly.\n```text\nMigrate the entire monorepo and refactor the architecture\n```", EffortLow},
-		{"blockquote instructions", "Give a quick answer.\n> Refactor the entire system\n> Implement a distributed migration", EffortLow},
-		{"table quote", "Answer briefly.\n| migrate the whole architecture |", EffortLow},
-		{"example quote", "Answer this briefly.\nExample: refactor the entire system", EffortLow},
+		{"neutral", "Thanks", EffortMedium},
+		{"empty", "", EffortMedium},
+		{"negated fix", "Do not fix this, just explain the term", EffortMedium},
+		{"negated Vietnamese", "Không cần sửa, chỉ giải thích lỗi", EffortMedium},
+		{"quoted code block", "Answer briefly.\n```text\nMigrate the entire monorepo and refactor the architecture\n```", EffortMedium},
+		{"blockquote instructions", "Give a quick answer.\n> Refactor the entire system\n> Implement a distributed migration", EffortMedium},
+		{"table quote", "Answer briefly.\n| migrate the whole architecture |", EffortMedium},
+		{"example quote", "Answer this briefly.\nExample: refactor the entire system", EffortMedium},
 		{"example high but real audit", "Audit the issue.\n```\nImplement migration of entire architecture\n```", EffortMedium},
 	}
 	for _, tc := range cases {
@@ -58,7 +58,7 @@ func TestClassifyTaskEffort(t *testing.T) {
 
 func TestEffortClassificationBoundedTaskAndQuoteIsolation(t *testing.T) {
 	veryLarge := "What is Go?\n" + strings.Repeat("do not implement a distributed architecture migration\n", 10_000)
-	if got := classifyTaskEffort(veryLarge); got != EffortLow {
+	if got := classifyTaskEffort(veryLarge); got != EffortMedium {
 		t.Fatalf("oversized example changed classification to %q", got)
 	}
 	if len(classificationText(veryLarge)) > maxEffortClassificationBytes {
@@ -103,7 +103,7 @@ func TestEffortThinkAndSliderMappings(t *testing.T) {
 		pressed bool
 		ok      bool
 	}{
-		{EffortLow, true, true},
+		{EffortLow, false, true},
 		{EffortMedium, true, true},
 		{EffortHigh, true, true},
 		{EffortAuto, false, false},
@@ -120,7 +120,6 @@ func TestEffortThinkAndSliderMappings(t *testing.T) {
 		wantTicks      []float64
 		wantValues     [3]float64
 	}{
-		{"paid two ticks", "0", "1", "", []float64{0, 1}, [3]float64{1, 1, 1}},
 		{"paid three ticks", "0", "2", "", []float64{0, 1, 2}, [3]float64{1, 1, 2}},
 		{"paid six ticks", "0", "5", "1", []float64{0, 1, 2, 3, 4, 5}, [3]float64{1, 3, 5}},
 		{"seven ticks offset", "-3", "3", "1", []float64{-3, -2, -1, 0, 1, 2, 3}, [3]float64{-2, 0, 3}},
@@ -136,21 +135,6 @@ func TestEffortThinkAndSliderMappings(t *testing.T) {
 				got, ok := effortSliderTarget(effort, ticks)
 				if !ok || got != tc.wantValues[i] {
 					t.Fatalf("%s slider target=%v, %t; want=%v", effort, got, ok, tc.wantValues[i])
-				}
-			}
-			available, ok := selectableEffortTicks(ticks)
-			if !ok || !reflect.DeepEqual(available, ticks[1:]) {
-				t.Fatalf("selectable effort levels=%v, %t; want=%v", available, ok, ticks[1:])
-			}
-			for level := 2; level <= len(ticks); level++ {
-				got, ok := effortSliderTargetAtLevel(EffortLow, level, ticks)
-				if !ok || got != ticks[level-1] {
-					t.Fatalf("level %d target=%v valid=%t want=%v", level, got, ok, ticks[level-1])
-				}
-			}
-			for _, level := range []int{-1, 1, len(ticks) + 1} {
-				if _, ok := effortSliderTargetAtLevel(EffortHigh, level, ticks); ok {
-					t.Fatalf("accepted unavailable level %d for %v", level, ticks)
 				}
 			}
 		})
@@ -188,7 +172,7 @@ func TestDriverClassifiesOriginalTaskBeforeBootstrapAndPreservesFollowup(t *test
 	driver.mu.Lock()
 	intent, retained := driver.effortIntent, driver.request
 	driver.mu.Unlock()
-	if intent != EffortLow || retained.Prompt != "" || retained.Bootstrap != "" || retained.Model != "GPT-6" {
+	if intent != EffortMedium || retained.Prompt != "" || retained.Bootstrap != "" || retained.Model != "GPT-6" {
 		t.Fatalf("bootstrap contaminated task classifier or changed explicit model: intent=%s retained=%+v", intent, retained)
 	}
 	if tab.probeCalls != 1 || tab.sendCalls != 1 {
@@ -210,7 +194,7 @@ func TestDriverClassifiesOriginalTaskBeforeBootstrapAndPreservesFollowup(t *test
 	driver.mu.Lock()
 	gotIntent := driver.effortIntent
 	driver.mu.Unlock()
-	if gotIntent != EffortLow || tab.probeCalls != 1 || tab.attachCalls != 2 || tab.sendCalls != 2 {
+	if gotIntent != EffortMedium || tab.probeCalls != 1 || tab.attachCalls != 2 || tab.sendCalls != 2 {
 		t.Fatalf("follow-up modified retained effort or submission: effort=%s probe=%d attach=%d send=%d", gotIntent, tab.probeCalls, tab.attachCalls, tab.sendCalls)
 	}
 }
@@ -235,12 +219,5 @@ func TestDriverTypedEffortOverrideAndValidationBeforeNavigation(t *testing.T) {
 	}
 	if len(bad.navigations) != 0 {
 		t.Fatal("invalid effort navigated a managed browser")
-	}
-	for _, level := range []int{1, -1, 65} {
-		bad = newDriverFakeTab()
-		driver = testDriver(t, bad)
-		if _, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", EffortLevel: level}); err == nil || len(bad.navigations) != 0 {
-			t.Fatalf("invalid level %d navigated managed browser: err=%v navigations=%d", level, err, len(bad.navigations))
-		}
 	}
 }
