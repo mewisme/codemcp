@@ -25,7 +25,6 @@ type DesktopRuntime interface {
 	AgentBackendRuntime
 	ProfileStatus() DesktopProfileStatus
 	AcquirePrimary(context.Context) (browser.BrowserTab, error)
-	AcquireEffortProbe(context.Context) (browser.BrowserTab, func(context.Context) error, error)
 	PrepareLogin(context.Context) error
 	VerifyLogin(context.Context, bool) error
 	Logout(context.Context) error
