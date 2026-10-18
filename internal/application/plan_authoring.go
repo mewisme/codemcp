@@ -126,12 +126,10 @@ func (s *PlanAuthoringService) writeLocked(ctx context.Context, request PlanAuth
 	if err != nil {
 		return PlanAuthoringResult{}, fmt.Errorf("%w: %v", ErrPlanInvalid, err)
 	}
-	rendered := document.Render()
 	target, err := s.resolveTarget(strings.TrimSpace(request.WorkspaceID), request.Name, worktreeID)
 	if err != nil {
 		return PlanAuthoringResult{}, err
 	}
-	result := planAuthoringResult(target, request.Name, document, request.DryRun)
 
 	if err := s.revalidateTarget(target); err != nil {
 		return PlanAuthoringResult{}, err
@@ -204,6 +202,14 @@ func (s *PlanAuthoringService) writeLocked(ctx context.Context, request PlanAuth
 	if request.Mode == PlanUpdate && currentValid && currentDocument.SchemaVersion() != document.SchemaVersion() {
 		return PlanAuthoringResult{}, fmt.Errorf("%w: plan schema version cannot change during update", ErrPlanConflict)
 	}
+	if request.Mode == PlanUpdate && currentValid {
+		document, err = plandoc.PreserveLegacyPhaseContext(currentDocument, document)
+		if err != nil {
+			return PlanAuthoringResult{}, fmt.Errorf("%w: cannot preserve existing phase context: %v", ErrPlanInvalid, err)
+		}
+	}
+	rendered := document.Render()
+	result := planAuthoringResult(target, request.Name, document, request.DryRun)
 	if request.Mode == PlanUpdate && currentValid && document.SchemaVersion() == plandoc.V2SchemaVersion &&
 		currentDocument.Scheduling().Fingerprint() != document.Scheduling().Fingerprint() &&
 		s.SchedulingLeaseActive != nil && s.SchedulingLeaseActive(target.workspaceID, target.worktreeID, request.Name) {

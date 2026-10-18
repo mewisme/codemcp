@@ -88,7 +88,7 @@ func ConvertLegacyPlan(source Document, name, worktree string) (PlanTree, string
 			if sectionKind == "overview" {
 				tree.Overview = strings.TrimSpace(tree.Overview + "\n\n" + value)
 			} else if sectionKind == "phase" && current != nil {
-				current.Overview = strings.TrimSpace(current.Overview + "\n\n" + value)
+				details = append(details, "**Context for "+current.Title+"**\n\n"+value)
 			} else {
 				details = append(details, value)
 			}

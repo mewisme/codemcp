@@ -69,6 +69,26 @@ func TestV2CreatePlanToolSchemaAndStructuralAuthoring(t *testing.T) {
 	if properties["plan_tree"].(map[string]any)["additionalProperties"] != false {
 		t.Fatal("V2 tree must use closed request schema")
 	}
+	planTreeSchema := properties["plan_tree"].(map[string]any)
+	treeProperties := planTreeSchema["properties"].(map[string]any)
+	if _, exists := treeProperties["overview"]; !exists {
+		t.Fatal("V2 root overview must be declared")
+	}
+	rootRequired := planTreeSchema["required"].([]any)
+	foundRootOverview := false
+	for _, field := range rootRequired {
+		foundRootOverview = foundRootOverview || field == "overview"
+	}
+	if !foundRootOverview {
+		t.Fatal("V2 root overview must be required")
+	}
+	phaseSchema := treeProperties["phases"].(map[string]any)["items"].(map[string]any)
+	if phaseSchema["additionalProperties"] != false {
+		t.Fatal("V2 phases must reject unknown properties")
+	}
+	if _, exists := phaseSchema["properties"].(map[string]any)["overview"]; exists {
+		t.Fatal("V2 phase overview must not appear in tool input schema")
+	}
 	tree := v2ToolTree()
 	args := v2ToolArgs(t, workspaceID, "create", "versioned-plan", "", tree)
 	args["dry_run"] = true
@@ -151,8 +171,17 @@ func TestV2CreatePlanToolRejectsCrossVersionAndUnknownFields(t *testing.T) {
 	runtime, workspaceID, _ := newPlanAuthoringRuntime(t)
 	tree := v2ToolTree()
 	args := v2ToolArgs(t, workspaceID, "create", "strict-tree", "", tree)
-	args["plan_tree"].(map[string]any)["unexpected"] = true
+	args["plan_tree"].(map[string]any)["phases"].([]any)[0].(map[string]any)["overview"] = "Forbidden phase overview"
 	bad, err := runtime.Call(context.Background(), tools.CreatePlanToolName, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bad.IsError {
+		t.Fatal("tool accepted phase overview")
+	}
+	delete(args["plan_tree"].(map[string]any)["phases"].([]any)[0].(map[string]any), "overview")
+	args["plan_tree"].(map[string]any)["unexpected"] = true
+	bad, err = runtime.Call(context.Background(), tools.CreatePlanToolName, args)
 	assertToolErrorContains(t, bad, err, "invalid plan_tree")
 	delete(args["plan_tree"].(map[string]any), "unexpected")
 	args["implementation_order"] = "## Ordered phases\n\n- [ ] A task"

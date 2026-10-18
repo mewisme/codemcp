@@ -37,20 +37,22 @@ type V2Progress struct {
 }
 
 type V2PlanData struct {
-	Tree           PlanTree
-	Details        string
-	DetailSections []V2DetailSection
-	Status         Status
-	Progress       V2Progress
+	Tree                   PlanTree
+	Details                string
+	DetailSections         []V2DetailSection
+	Status                 Status
+	Progress               V2Progress
+	LegacyPhaseContext     []string
+	HasLegacyPhaseOverview bool
 }
 
 type v2PhaseHeader struct {
-	ID         string           `yaml:"id"`
-	Title      string           `yaml:"title"`
-	Overview   string           `yaml:"overview"`
-	Status     V2PhaseStatus    `yaml:"status"`
-	Tasks      []TreeTask       `yaml:"tasks"`
-	Acceptance []TreeAcceptance `yaml:"acceptance,omitempty"`
+	ID             string           `yaml:"id"`
+	Title          string           `yaml:"title"`
+	LegacyOverview *string          `yaml:"overview,omitempty"`
+	Status         V2PhaseStatus    `yaml:"status"`
+	Tasks          []TreeTask       `yaml:"tasks"`
+	Acceptance     []TreeAcceptance `yaml:"acceptance,omitempty"`
 }
 
 type v2Header struct {
@@ -96,7 +98,7 @@ func v2Schema() v2FieldSpec {
 		"blocked_reason": v2Scalar(false),
 	})
 	phase := v2Object(true, map[string]v2FieldSpec{
-		"id": v2Scalar(true), "title": v2Scalar(true), "overview": v2Scalar(false),
+		"id": v2Scalar(true), "title": v2Scalar(true),
 		"status": v2Scalar(false), "tasks": v2List(true, task), "acceptance": v2List(false, acceptance),
 	})
 	return v2Object(true, map[string]v2FieldSpec{
@@ -122,12 +124,18 @@ func v2Schema() v2FieldSpec {
 	})
 }
 
+func v2ReadSchema() v2FieldSpec {
+	schema := v2Schema()
+	schema.fields["phases"].item.fields["overview"] = v2Scalar(false)
+	return schema
+}
+
 func ParseV2Frontmatter(data []byte, expectedName, expectedWorktree string) (V2PlanData, error) {
 	root, details, err := decodeV2YAMLDocument(data)
 	if err != nil {
 		return V2PlanData{}, err
 	}
-	if err := validateV2Node(root, v2Schema(), "frontmatter", 0, new(int)); err != nil {
+	if err := validateV2Node(root, v2ReadSchema(), "frontmatter", 0, new(int)); err != nil {
 		return V2PlanData{}, err
 	}
 	var header v2Header
@@ -146,10 +154,18 @@ func ParseV2Frontmatter(data []byte, expectedName, expectedWorktree string) (V2P
 	if header.Scheduling != nil {
 		tree.Scheduling = *header.Scheduling
 	}
+	var legacyPhaseContext []string
+	hasLegacyPhaseOverview := false
 	for _, phase := range header.Phases {
 		tree.Phases = append(tree.Phases, TreePhase{
-			ID: phase.ID, Title: phase.Title, Overview: phase.Overview, Tasks: phase.Tasks, Acceptance: phase.Acceptance,
+			ID: phase.ID, Title: phase.Title, Tasks: phase.Tasks, Acceptance: phase.Acceptance,
 		})
+		if phase.LegacyOverview != nil {
+			hasLegacyPhaseOverview = true
+			if *phase.LegacyOverview != "" {
+				legacyPhaseContext = append(legacyPhaseContext, "**Context for "+phase.Title+"**\n\n"+*phase.LegacyOverview)
+			}
+		}
 	}
 	if err := tree.Validate(); err != nil {
 		return V2PlanData{}, err
@@ -173,11 +189,14 @@ func ParseV2Frontmatter(data []byte, expectedName, expectedWorktree string) (V2P
 			return V2PlanData{}, validationError(ErrorInvalidFormat, fmt.Sprintf("phases[%d].status", index), 0, "authored phase status differs from server-derived state")
 		}
 	}
+	if len(legacyPhaseContext) > 0 {
+		details = strings.TrimSpace(details + "\n\n" + strings.Join(legacyPhaseContext, "\n\n"))
+	}
 	sections, err := ParseV2MarkdownDetails(tree, details)
 	if err != nil {
 		return V2PlanData{}, err
 	}
-	return V2PlanData{Tree: tree, Details: details, DetailSections: sections, Status: status, Progress: progress}, nil
+	return V2PlanData{Tree: tree, Details: details, DetailSections: sections, Status: status, Progress: progress, LegacyPhaseContext: legacyPhaseContext, HasLegacyPhaseOverview: hasLegacyPhaseOverview}, nil
 }
 
 func DetectPlanSchemaVersion(data []byte) (int, error) {

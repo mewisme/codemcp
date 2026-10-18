@@ -36,7 +36,6 @@ phases:
         details_ref: authorization
   - id: "21"
     title: Recovery
-    overview: "Guard stale execution."
     status: in_progress
     tasks:
       - id: "21.1"

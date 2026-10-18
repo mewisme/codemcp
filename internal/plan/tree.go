@@ -70,7 +70,6 @@ type TreeTask struct {
 type TreePhase struct {
 	ID         string           `json:"id" yaml:"id"`
 	Title      string           `json:"title" yaml:"title"`
-	Overview   string           `json:"overview,omitempty" yaml:"overview,omitempty"`
 	Tasks      []TreeTask       `json:"tasks" yaml:"tasks"`
 	Acceptance []TreeAcceptance `json:"acceptance,omitempty" yaml:"acceptance,omitempty"`
 }
@@ -130,9 +129,6 @@ func (tree PlanTree) Validate() error {
 			return validationError(ErrorInvalidPhase, field+".id", 0, "duplicate phase identity")
 		}
 		phaseIDs[phase.ID] = struct{}{}
-		if len(phase.Overview) > MaxPlanContentBytes {
-			return validationError(ErrorTooLarge, field+".overview", 0, "phase overview exceeds size limit")
-		}
 		if len(phase.Tasks) == 0 || len(phase.Tasks) > MaxTreeTasksPerPhase {
 			return validationError(ErrorInvalidChecklist, field+".tasks", 0, "invalid number of tasks")
 		}

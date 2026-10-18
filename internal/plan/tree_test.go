@@ -20,7 +20,7 @@ func fixturePlanTree() PlanTree {
 				},
 			},
 			{
-				ID: "21", Title: "Recovery contract", Overview: "Preserve stale-run fencing.",
+				ID: "21", Title: "Recovery contract",
 				Tasks: []TreeTask{
 					{ID: "21.1", Title: "Reproduce stale request", Status: TaskInProgress, DetailsRef: "recovery-contract"},
 					{ID: "21.4", Title: "Test safe recovery", Status: TaskPending},
@@ -205,7 +205,6 @@ func TestTypedPlanTreeUpdateKeepsCompletedHistoryImmutable(t *testing.T) {
 		{"completed task order", func(next *PlanTree) {
 			next.Phases[0].Tasks[0], next.Phases[0].Tasks[1] = next.Phases[0].Tasks[1], next.Phases[0].Tasks[0]
 		}},
-		{"completed phase overview", func(next *PlanTree) { next.Phases[0].Overview = "Changed completed requirements" }},
 		{"completed phase title", func(next *PlanTree) { next.Phases[0].Title = "Renamed completed capability" }},
 		{"append completed task", func(next *PlanTree) {
 			next.Phases[0].Tasks = append(next.Phases[0].Tasks, TreeTask{ID: "1A.7", Title: "Extra completed task", Status: TaskCompleted})

@@ -1,12 +1,18 @@
 package plan
 
-import "fmt"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strings"
+)
 
 type VersionedDocument struct {
-	schemaVersion int
-	legacy        Document
-	canonical     V2CanonicalDocument
-	tree          PlanTree
+	schemaVersion      int
+	legacy             Document
+	canonical          V2CanonicalDocument
+	tree               PlanTree
+	legacyPhaseContext []string
 }
 
 func ParseVersioned(data []byte) (VersionedDocument, error) {
@@ -30,7 +36,12 @@ func ParseVersioned(data []byte) (VersionedDocument, error) {
 		if err != nil {
 			return VersionedDocument{}, err
 		}
-		return VersionedDocument{schemaVersion: V2SchemaVersion, canonical: canonical, tree: parsed.Tree}, nil
+		if parsed.HasLegacyPhaseOverview {
+			sum := sha256.Sum256(data)
+			canonical.rendered = append([]byte(nil), data...)
+			canonical.contentID = "sha256:" + hex.EncodeToString(sum[:])
+		}
+		return VersionedDocument{schemaVersion: V2SchemaVersion, canonical: canonical, tree: parsed.Tree, legacyPhaseContext: parsed.LegacyPhaseContext}, nil
 	default:
 		return VersionedDocument{}, validationError(ErrorInvalidFormat, "schema_version", 0, "unsupported plan schema version")
 	}
@@ -176,6 +187,23 @@ func (document VersionedDocument) Render() []byte {
 	return document.canonical.Render()
 }
 
+func PreserveLegacyPhaseContext(previous, next VersionedDocument) (VersionedDocument, error) {
+	if previous.schemaVersion != V2SchemaVersion || next.schemaVersion != V2SchemaVersion || len(previous.legacyPhaseContext) == 0 {
+		return next, nil
+	}
+	parsed, err := ParseV2Frontmatter(next.Render(), next.tree.Name, next.tree.Worktree)
+	if err != nil {
+		return VersionedDocument{}, err
+	}
+	details := parsed.Details
+	for _, context := range previous.legacyPhaseContext {
+		if !strings.Contains(details, context) {
+			details = strings.TrimSpace(details + "\n\n" + context)
+		}
+	}
+	return NewVersionedV2(next.tree, details)
+}
+
 func ValidateVersionedUpdate(previous, next VersionedDocument) error {
 	if previous.schemaVersion != next.schemaVersion {
 		return validationError(ErrorStateRegression, "schema_version", 0, "plan schema version cannot change during update")
@@ -194,6 +222,11 @@ func ValidateVersionedUpdate(previous, next VersionedDocument) error {
 		nextDetails, err := ParseV2Frontmatter(next.Render(), next.tree.Name, next.tree.Worktree)
 		if err != nil {
 			return err
+		}
+		for _, context := range previous.legacyPhaseContext {
+			if !strings.Contains(nextDetails.Details, context) {
+				return validationError(ErrorStateRegression, "details", 0, "legacy phase context cannot be discarded")
+			}
 		}
 		for _, phase := range previous.tree.Phases {
 			for _, task := range phase.Tasks {

@@ -1,9 +1,38 @@
 package plan
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestConvertLegacyPlanMovesPhaseDescriptionIntoSemanticDetails(t *testing.T) {
+	body, order := lifecycleFixture(false, false, false)
+	start := strings.Index(body, "## Phase ")
+	if start < 0 {
+		t.Fatal("legacy plan fixture has no phase")
+	}
+	end := start + strings.Index(body[start:], "\n")
+	body = body[:end+1] + "\nAuthoritative owner rejects stale writes.\n\n" + body[end+1:]
+	source, err := ParseParts(body, order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, details, report, err := ConvertLegacyPlan(source, "root-description", MainWorktreeID)
+	if err != nil {
+		t.Fatalf("convert legacy plan: %v (%+v)", err, report)
+	}
+	if !strings.Contains(details, "Authoritative owner rejects stale writes.") {
+		t.Fatal("legacy phase requirement dropped from semantic details")
+	}
+	phaseJSON, err := json.Marshal(tree.Phases[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(phaseJSON), "overview") {
+		t.Fatal("legacy migration generated nested overview")
+	}
+}
 
 func TestConvertLegacyPlanPreservesCompletedHistoryAndDomainProse(t *testing.T) {
 	body, order := lifecycleFixture(true, false, false)

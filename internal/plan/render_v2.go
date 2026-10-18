@@ -48,7 +48,6 @@ func NewV2CanonicalDocument(tree PlanTree, details string) (V2CanonicalDocument,
 		header.Phases = append(header.Phases, v2PhaseHeader{
 			ID:         phase.ID,
 			Title:      phase.Title,
-			Overview:   phase.Overview,
 			Status:     phase.DerivedV2Status(),
 			Tasks:      phase.Tasks,
 			Acceptance: phase.Acceptance,
