@@ -452,10 +452,10 @@ func TestPlanContinuationGuidanceUsesDeterministicSelectionAndCanonicalProgressU
 	for _, expected := range []string{
 		"exact plan_name wins",
 		"project_context defaults active",
-		"exactly one incomplete active plan exists",
-		"Completed plans are visible",
+		"infer only with one active plan",
+		"Use plan_view=done for completed",
 		"plan_view=archive",
-		"can never be reopened, resumed or updated",
+		"plan_view=archive remains read-only",
 		"plan_view=done",
 		"plan_view=active",
 		"plan_execution=true",
@@ -463,8 +463,8 @@ func TestPlanContinuationGuidanceUsesDeterministicSelectionAndCanonicalProgressU
 		"selected path",
 		"embedded Implementation order",
 		"no implement_plan",
-		"worktree-scoped cross-session identity",
-		"content_id is revision identity",
+		"name scopes worktree",
+		"content_id identifies revision",
 		"Implement only the bound next phase",
 		"sync Ordered phases",
 		"create_plan mode=update",
@@ -495,6 +495,45 @@ func TestPlanContinuationGuidanceUsesDeterministicSelectionAndCanonicalProgressU
 	}
 	if strings.Contains(DefaultAgentWorkflow, guidancePlanContinuation) {
 		t.Fatal("plan continuation guidance was duplicated into project-context workflow budget")
+	}
+}
+
+func TestPlanInstructionsSeparateV2YAMLTreeFromLegacyChecklistAndRequireReadmission(t *testing.T) {
+	workflow := AgentWorkflow()
+	server := StaticServerInstructions()
+	if !strings.Contains(workflow, "/plan|/create-plan=Plan Mode") || !strings.Contains(workflow, "plan_execution=true") {
+		t.Fatal("project workflow no longer directs agents to canonical Plan Mode and execution binding")
+	}
+	for _, expected := range []string{
+		"schema_version=2",
+		"plan_tree",
+		"Implementation order",
+		"migrate_plan",
+		"phase_by_phase",
+		"until_timeout",
+		"agent_complete",
+		"readmission",
+	} {
+		if !strings.Contains(server, expected) {
+			t.Errorf("server instructions must include %q", expected)
+		}
+	}
+	for _, expected := range []string{
+		"V2 has no embedded Implementation order",
+		"all canonical tasks and phase acceptance gates",
+		"persisted update_plan_tasks/create_plan",
+		"a commit for changed tracked work",
+		"authenticated phase_closure_receipt",
+		"terminal agent_complete",
+		"project_context(plan_execution=true) readmission",
+		"receipt alone insufficient",
+		"terminal acceptance independent",
+		"embedded Implementation order for V1",
+		"migrate_plan requires parity preview and acknowledgement",
+	} {
+		if !strings.Contains(server, expected) {
+			t.Errorf("server instructions missing canonical plan contract %q", expected)
+		}
 	}
 }
 

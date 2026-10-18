@@ -124,7 +124,7 @@ func TestCreatePlanToolUsesCanonicalOwnerAndReservedGuidance(t *testing.T) {
 	if err := json.Unmarshal([]byte(loadedResult.Content[0].Text), &loaded); err != nil {
 		t.Fatal(err)
 	}
-	for _, marker := range []string{"create_plan", "Plan Mode", "expected_content_id", "isolated by Git worktree", "canonical YAML metadata", "plan_view=done", "plan_execution=true", "bound next phase", "embedded Ordered phases", "completed_phase_count", "archived flag", "agent_complete(status=completed)", "partial, blocked, or cancelled", "Do not use generic"} {
+	for _, marker := range []string{"create_plan", "Plan Mode", "expected_content_id", "isolated by Git worktree", "canonical YAML metadata", "plan_view=done", "plan_execution=true", "bound phase", "embedded Ordered phases", "completed_phase_count", "archived flag", "agent_complete(status=completed)", "partial, blocked, or cancelled", "Do not use generic", "schema_version=2", "plan_tree", "phase_by_phase", "until_timeout", "migrate_plan"} {
 		if !strings.Contains(loaded.Content, marker) {
 			t.Fatalf("create-plan guidance missing %q: %q", marker, loaded.Content)
 		}

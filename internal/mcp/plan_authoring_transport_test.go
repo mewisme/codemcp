@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http/httptest"
 	"reflect"
@@ -12,6 +13,54 @@ import (
 
 	"go.mewis.me/codemcp/internal/tools"
 )
+
+func TestCanonicalPlanToolSchemasPreserveVersionedAuthoringAndMigrationGates(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	runtime := tools.NewRuntime()
+	checks := map[string][]string{
+		tools.CreatePlanToolName:        {"schema_version", "plan_tree", "details", "plan_content", "implementation_order", "expected_content_id"},
+		tools.MigratePlanToolName:       {"expected_content_id", "preview_content_id", "acknowledge_migration", "dry_run"},
+		tools.UpdatePlanTasksToolName:   {"phase_id", "expected_content_id", "tasks"},
+		tools.SetPlanSchedulingToolName: {"expected_content_id", "patch"},
+	}
+	for name, keys := range checks {
+		t.Run(name, func(t *testing.T) {
+			schema, ok := runtime.Registry.Schema(name)
+			if !ok {
+				t.Fatalf("missing %s", name)
+			}
+			var input map[string]any
+			if err := json.Unmarshal(schema.InputSchema, &input); err != nil {
+				t.Fatal(err)
+			}
+			if input["additionalProperties"] != false {
+				t.Fatalf("%s accepts unknown input fields", name)
+			}
+			fields := input["properties"].(map[string]any)
+			for _, key := range keys {
+				if _, exists := fields[key]; !exists {
+					t.Errorf("%s lacks %s", name, key)
+				}
+			}
+			for _, profile := range []Profile{BaseProfile(), OpenAIProfile()} {
+				bound, err := ProjectSDKTool(profile, DescribeTool(schema), ToolProjectionOptions{BoundWorkspace: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				boundInput := bound.InputSchema.(map[string]any)
+				properties := boundInput["properties"].(map[string]any)
+				if _, found := properties["workspace_id"]; found {
+					t.Errorf("%s still exposes workspace_id under bound workspace", name)
+				}
+				for _, key := range keys {
+					if _, exists := properties[key]; !exists {
+						t.Errorf("%s lost %s in bound schema", name, key)
+					}
+				}
+			}
+		})
+	}
+}
 
 func TestCreatePlanProfileAndBoundWorkspaceProjectionStayCanonical(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
@@ -62,7 +111,7 @@ func TestCreatePlanProfileAndBoundWorkspaceProjectionStayCanonical(t *testing.T)
 	}
 }
 
-func TestCreatePlanContractEquivalentAcrossHTTPAndStdio(t *testing.T) {
+func TestPlanAuthoringAndMigrationContractsEquivalentAcrossHTTPAndStdio(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	runtime := tools.NewRuntime()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -116,17 +165,27 @@ func TestCreatePlanContractEquivalentAcrossHTTPAndStdio(t *testing.T) {
 		cancel()
 	}
 
-	schema, ok := runtime.Registry.Schema(tools.CreatePlanToolName)
-	if !ok {
-		t.Fatal("create_plan schema missing")
+	for _, name := range []string{
+		tools.CreatePlanToolName,
+		tools.MigratePlanToolName,
+		tools.UpdatePlanTasksToolName,
+		tools.SetPlanSchedulingToolName,
+		tools.PreviewPlanQueueToolName,
+	} {
+		t.Run(name, func(t *testing.T) {
+			schema, ok := runtime.Registry.Schema(name)
+			if !ok {
+				t.Fatalf("canonical plan tool %q missing", name)
+			}
+			expected, err := ProjectSDKTool(BaseProfile(), DescribeTool(schema), ToolProjectionOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			httpTool := findSDKTool(t, httpTools.Tools, name)
+			stdioTool := findSDKTool(t, stdioTools.Tools, name)
+			assertSDKToolCanonicalContract(t, expected, httpTool)
+			assertSDKToolCanonicalContract(t, expected, stdioTool)
+			assertSDKToolCanonicalContract(t, httpTool, stdioTool)
+		})
 	}
-	expected, err := ProjectSDKTool(BaseProfile(), DescribeTool(schema), ToolProjectionOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	httpTool := findSDKTool(t, httpTools.Tools, tools.CreatePlanToolName)
-	stdioTool := findSDKTool(t, stdioTools.Tools, tools.CreatePlanToolName)
-	assertSDKToolCanonicalContract(t, expected, httpTool)
-	assertSDKToolCanonicalContract(t, expected, stdioTool)
-	assertSDKToolCanonicalContract(t, httpTool, stdioTool)
 }

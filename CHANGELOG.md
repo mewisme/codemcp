@@ -59,6 +59,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Desktop Workspace inspector now provides parameterized, checksum-verified Project Context previews with Go-reported truncation and integration diagnostics, plus workspace-scoped CodeGraph status, initialize and synchronize controls. CodeGraph actions require explicit confirmation, current Go index/executable eligibility, session-bound native transport and terminal status verification; global CodeGraph installation remains a separate operation.
 
+### Changed
+
+- Plan authoring guidance now recommends canonical V2 YAML task/acceptance trees for new plans while retaining legacy V1 request compatibility. Built-in skills and workspace instructions distinguish V1 checklists from V2 semantic Markdown, describe the default single-phase execution policy, and require verified canonical closure, a source commit when needed, and fresh scheduler authorization for V2 continuous phase readmission. The HTTP and stdio MCP plan authoring, checkpoint, scheduling and migration contracts have added compatibility coverage; desktop and CLI operation boundaries remain unchanged.
+
 ### Fixed
 
 - Desktop now requires explicit confirmed Go-bound requests for MCP authentication enable/disable, and refuses raw-token rotation through its generic operation transport until a trusted one-time credential delivery path exists. The Runtime security screen continues to show only Go-owned configured/enabled flags, never the token or token hash.
