@@ -113,7 +113,7 @@ func TestV2SchedulingMutationRefusedDuringActiveLeaseAcrossSessions(t *testing.T
 	next.Priority = plandoc.PriorityP0
 	update := authoredSchedulingArgs(t, workspaceID, "bound-policy", "update", created.ContentID, next)
 	cross, err := runtime.Call(context.Background(), tools.CreatePlanToolName, update)
-	assertToolErrorContains(t, cross, err, "execution lease")
+	assertToolErrorContains(t, cross, err, "owned by another")
 	inSession, err := runtime.Call(owner, tools.CreatePlanToolName, update)
 	assertToolErrorContains(t, inSession, err, "scheduling policy")
 	progress, err := runtime.Call(owner, "project_context", map[string]any{"workspace_id": workspaceID, "plan_name": "bound-policy", "include_git": false, "include_memory": false, "include_skills": false})

@@ -6299,6 +6299,221 @@
       "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
     },
     {
+      "operation": "plan.lease.recover",
+      "resource_kind": "plan",
+      "canonical_owner": "application.plan-authoring",
+      "kind": "mutation",
+      "audience": "agent",
+      "authorization": "agent",
+      "risk": "destructive",
+      "confirmation": {
+        "mode": "required",
+        "control_approval": true
+      },
+      "effects": {
+        "key": "plan.lease.recover",
+        "read_only": false,
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [
+        "recover_plan_execution_lease"
+      ],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "protocol-only",
+        "reason": "operation belongs to the agent or protocol projection rather than an operator/reviewer product workflow",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "protocol-audience",
+        "safe_alternative": "MCP tool recover_plan_execution_lease"
+      },
+      "state": "exempt",
+      "mode": "internal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
+    },
+    {
+      "operation": "plan.queue.override",
+      "resource_kind": "plan",
+      "canonical_owner": "application.plan-authoring",
+      "kind": "mutation",
+      "audience": "agent",
+      "authorization": "agent",
+      "risk": "sensitive",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "plan.queue.override",
+        "read_only": false,
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [
+        "authorize_plan_queue_override"
+      ],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "protocol-only",
+        "reason": "operation belongs to the agent or protocol projection rather than an operator/reviewer product workflow",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "protocol-audience",
+        "safe_alternative": "MCP tool authorize_plan_queue_override"
+      },
+      "state": "exempt",
+      "mode": "internal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
+    },
+    {
+      "operation": "plan.queue.preview",
+      "resource_kind": "plan",
+      "canonical_owner": "unresolved-internal-agent-protocol-owner",
+      "kind": "query",
+      "audience": "agent",
+      "authorization": "agent",
+      "risk": "none",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "plan.queue.preview",
+        "read_only": true,
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [
+        "preview_plan_queue"
+      ],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "protocol-only",
+        "reason": "operation belongs to the agent or protocol projection rather than an operator/reviewer product workflow",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "protocol-audience",
+        "safe_alternative": "MCP tool preview_plan_queue"
+      },
+      "state": "exempt",
+      "mode": "internal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
+    },
+    {
+      "operation": "plan.scheduling.set",
+      "resource_kind": "plan",
+      "canonical_owner": "application.plan-authoring",
+      "kind": "mutation",
+      "audience": "agent",
+      "authorization": "agent",
+      "risk": "state",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "plan.scheduling.set",
+        "read_only": false,
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [
+        "set_plan_scheduling"
+      ],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "protocol-only",
+        "reason": "operation belongs to the agent or protocol projection rather than an operator/reviewer product workflow",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "protocol-audience",
+        "safe_alternative": "MCP tool set_plan_scheduling"
+      },
+      "state": "exempt",
+      "mode": "internal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
+    },
+    {
+      "operation": "plan.task.checkpoint",
+      "resource_kind": "plan",
+      "canonical_owner": "application.plan-authoring",
+      "kind": "mutation",
+      "audience": "agent",
+      "authorization": "agent",
+      "risk": "state",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "plan.task.checkpoint",
+        "read_only": false,
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [
+        "update_plan_tasks"
+      ],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "protocol-only",
+        "reason": "operation belongs to the agent or protocol projection rather than an operator/reviewer product workflow",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "protocol-audience",
+        "safe_alternative": "MCP tool update_plan_tasks"
+      },
+      "state": "exempt",
+      "mode": "internal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
+    },
+    {
       "operation": "process.clear",
       "resource_kind": "process",
       "canonical_owner": "application.process-service",

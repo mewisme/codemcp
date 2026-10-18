@@ -1,0 +1,208 @@
+package plan
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func leaseTestBinding(workspace, worktree, name, phase string) ExecutionBinding {
+	return ExecutionBinding{
+		WorkspaceID: workspace, WorktreeID: worktree, PlanName: name,
+		SchemaVersion:     V2SchemaVersion,
+		BaselineContentID: "sha256:" + strings.Repeat("a", 64),
+		Phase:             Phase{ID: phase, Title: "Validated work"},
+	}
+}
+
+func TestWorktreeLeaseOneWriterAndUnrelatedWorktreesRemainIndependent(t *testing.T) {
+	state := t.TempDir()
+	manager := NewExecutionManager()
+	first := leaseTestBinding("ws_a", MainWorktreeID, "first", "1A")
+	other := leaseTestBinding("ws_a", MainWorktreeID, "second", "1A")
+	if _, err := manager.BindScoped("session-one", first, state); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.BindScoped("session-one", first, state); err != nil {
+		t.Fatalf("idempotent lease: %v", err)
+	}
+	if _, err := manager.BindScoped("session-two", other, state); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("second owner acquired same worktree: %v", err)
+	}
+	if err := manager.AssertMutationAdmission("session-two", "ws_a", MainWorktreeID); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("unbound session changed owner worktree: %v", err)
+	}
+	if err := manager.AssertMutationAdmission("session-one", "ws_a", MainWorktreeID); err != nil {
+		t.Fatal(err)
+	}
+	foreign := leaseTestBinding("ws_a", "wt_0123456789abcdef0123456789abcdef", "other-worktree", "1A")
+	if _, err := manager.BindScoped("session-two", foreign, state); err != nil {
+		t.Fatalf("independent worktree was blocked: %v", err)
+	}
+	workspace := leaseTestBinding("ws_b", MainWorktreeID, "unrelated", "1A")
+	if _, err := manager.BindScoped("session-three", workspace, t.TempDir()); err != nil {
+		t.Fatalf("independent workspace was blocked: %v", err)
+	}
+	if !manager.ReleaseWorktree("session-one", "ws_a", MainWorktreeID) {
+		t.Fatal("trusted terminal release failed")
+	}
+	if _, err := manager.BindScoped("session-two", other, state); err != nil {
+		t.Fatalf("new owner denied after release: %v", err)
+	}
+	if _, ok := manager.LookupWorktree("session-one", "ws_a", MainWorktreeID); ok {
+		t.Fatal("stale owner kept active binding")
+	}
+}
+
+func TestWorktreeLeaseRestartFencesUnknownOwnerUntilExplicitRecovery(t *testing.T) {
+	state := t.TempDir()
+	first := NewExecutionManager()
+	binding := leaseTestBinding("ws_a", MainWorktreeID, "original", "1A")
+	if _, err := first.BindScoped("original-session", binding, state); err != nil {
+		t.Fatal(err)
+	}
+	restarted := NewExecutionManager()
+	if _, err := restarted.BindScoped("new-session", binding, state); !errors.Is(err, ErrExecutionRecoveryRequired) {
+		t.Fatalf("restart inferred owner without proof: %v", err)
+	}
+	if _, ok := restarted.LookupWorktree("new-session", "ws_a", MainWorktreeID); ok {
+		t.Fatal("restart synthesized execution authority")
+	}
+	if !first.ReleaseWorktree("original-session", "ws_a", MainWorktreeID) {
+		t.Fatal("original confirmed terminal release failed")
+	}
+	if _, err := restarted.BindScoped("new-session", binding, state); err != nil {
+		t.Fatalf("clean released lease cannot recover: %v", err)
+	}
+}
+
+func TestWorktreeLeaseTamperingFencesCheckpointsAndTerminalRelease(t *testing.T) {
+	state := t.TempDir()
+	manager := NewExecutionManager()
+	binding := leaseTestBinding("ws_a", MainWorktreeID, "guarded", "1A")
+	if _, err := manager.BindScoped("owned", binding, state); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(state, "plan-execution-leases", "main.lease")
+	if err := os.WriteFile(file, []byte(strings.Repeat("f", 64)+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.AssertWorktreeLease("owned", "ws_a", MainWorktreeID); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("tampered lease retained authority: %v", err)
+	}
+	if err := manager.CommitTaskCheckpointWorktree("owned", "ws_a", MainWorktreeID, "guarded", binding.BaselineContentID, "sha256:"+strings.Repeat("b", 64), 1); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("tampered epoch wrote checkpoint: %v", err)
+	}
+	if manager.ReleaseWorktree("owned", "ws_a", MainWorktreeID) {
+		t.Fatal("stale epoch freed another owner's lease")
+	}
+	if _, err := NewExecutionManager().BindScoped("new-owner", binding, state); !errors.Is(err, ErrExecutionRecoveryRequired) {
+		t.Fatalf("tampered marker allowed unsafe restart: %v", err)
+	}
+}
+
+func TestWorktreePhaseReceiptRequiresOwnedVerifiedClosure(t *testing.T) {
+	state := t.TempDir()
+	manager := NewExecutionManager()
+	binding := leaseTestBinding("ws_a", MainWorktreeID, "continuous", "1A")
+	if _, err := manager.BindScoped("session", binding, state); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.VerifiedPhaseClosureReceipt("session", "ws_a", MainWorktreeID); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("open phase produced closure receipt: %v", err)
+	}
+	if err := manager.CommitTaskCheckpointWorktree("session", "ws_a", MainWorktreeID, "continuous", binding.BaselineContentID, "sha256:"+strings.Repeat("b", 64), 1); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := manager.VerifiedPhaseClosureReceipt("session", "ws_a", MainWorktreeID)
+	if err != nil || !strings.HasPrefix(receipt, "sha256:") || len(receipt) != 71 {
+		t.Fatalf("missing authenticated receipt: %q %v", receipt, err)
+	}
+	if _, err := manager.VerifiedPhaseClosureReceipt("other-session", "ws_a", MainWorktreeID); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("other session forged receipt: %v", err)
+	}
+	if !manager.ReleaseWorktree("session", "ws_a", MainWorktreeID) {
+		t.Fatal("closure release failed")
+	}
+	if _, err := manager.VerifiedPhaseClosureReceipt("session", "ws_a", MainWorktreeID); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("released receipt remained valid: %v", err)
+	}
+}
+
+func TestWorktreeLeaseRecoveryRequiresAuthenticatedOperatorAndNoLiveOwner(t *testing.T) {
+	state := t.TempDir()
+	first := NewExecutionManager()
+	binding := leaseTestBinding("ws_a", MainWorktreeID, "failed-runtime", "1A")
+	if _, err := first.BindScoped("stale-runtime", binding, state); err != nil {
+		t.Fatal(err)
+	}
+	newRuntime := NewExecutionManager()
+	denied := errors.New("operator has not verified old runtime is stopped")
+	if err := newRuntime.RecoverUncertainLease(state, "ws_a", MainWorktreeID, nil); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("unsigned recovery succeeded: %v", err)
+	}
+	if err := newRuntime.RecoverUncertainLease(state, "ws_a", MainWorktreeID, func() error { return denied }); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("operator denial bypassed: %v", err)
+	}
+	if _, err := newRuntime.BindScoped("new-runtime", binding, state); !errors.Is(err, ErrExecutionRecoveryRequired) {
+		t.Fatalf("denied recovery removed epoch: %v", err)
+	}
+	if err := first.RecoverUncertainLease(state, "ws_a", MainWorktreeID, func() error { return nil }); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("live owner revoked itself: %v", err)
+	}
+	confirmed := 0
+	if err := newRuntime.RecoverUncertainLease(state, "ws_a", MainWorktreeID, func() error { confirmed++; return nil }); err != nil {
+		t.Fatalf("operator confirmed recovery failed: %v", err)
+	}
+	if confirmed != 1 {
+		t.Fatalf("operator invoked %d times", confirmed)
+	}
+	if err := first.AssertWorktreeLease("stale-runtime", "ws_a", MainWorktreeID); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("old runtime continued with revoked epoch: %v", err)
+	}
+	if _, err := newRuntime.BindScoped("new-runtime", binding, state); err != nil {
+		t.Fatalf("new epoch could not be created after verified recovery: %v", err)
+	}
+	if first.ReleaseWorktree("stale-runtime", "ws_a", MainWorktreeID) {
+		t.Fatal("stale runtime removed new execution marker")
+	}
+}
+
+func TestWorktreeLeaseCannotReleaseOrTransferDuringInFlightMutation(t *testing.T) {
+	manager := NewExecutionManager()
+	state := t.TempDir()
+	first := leaseTestBinding("ws_a", MainWorktreeID, "in-flight", "1A")
+	finish, err := manager.BeginMutation("writer", "ws_a", MainWorktreeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.BindScoped("owner", first, state); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("lease acquired during unowned writer: %v", err)
+	}
+	finish()
+	if _, err := manager.BindScoped("owner", first, state); err != nil {
+		t.Fatal(err)
+	}
+	end, err := manager.BeginMutation("owner", "ws_a", MainWorktreeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.AssertTerminalReleaseReady("owner", "ws_a", MainWorktreeID); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("agent completion attempted while CAS mutation was running: %v", err)
+	}
+	if manager.ReleaseWorktree("owner", "ws_a", MainWorktreeID) {
+		t.Fatal("worktree lease released during canonical progress mutation")
+	}
+	if _, err := manager.BindScoped("other", first, state); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("competing agent stole lease during mutation: %v", err)
+	}
+	end()
+	if err := manager.AssertTerminalReleaseReady("owner", "ws_a", MainWorktreeID); err != nil {
+		t.Fatal(err)
+	}
+	if !manager.ReleaseWorktree("owner", "ws_a", MainWorktreeID) {
+		t.Fatal("terminal release after mutation failed")
+	}
+}

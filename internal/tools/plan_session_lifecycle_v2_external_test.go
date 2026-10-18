@@ -89,6 +89,9 @@ func TestV2SameSessionReadmissionRequiresSchedulerAndContinuousPolicy(t *testing
 				"workspace_id": workspaceID, "plan_name": "continuous-work", "plan_execution": true,
 				"include_git": false, "include_memory": false, "include_skills": false,
 			}
+			runtime.PlanReadmission = func(plandoc.ExecutionBinding, plandoc.ExecutionBinding) error {
+				return errors.New("scheduler admission pending")
+			}
 			rejected, err := runtime.Call(ctx, "project_context", rebindArgs)
 			if mode == plandoc.ExecutionPhaseByPhase {
 				assertToolErrorContains(t, rejected, err, "until_timeout")

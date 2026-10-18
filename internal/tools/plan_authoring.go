@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	plandoc "go.mewis.me/codemcp/internal/plan"
+	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
 )
 
 const (
@@ -106,6 +107,17 @@ func RegisterPlanAuthoringTool(registry *Registry, runtime *Runtime) {
 		}
 		if runtime == nil {
 			return boundedPlanAuthoringError(errors.New("plan authoring is unavailable")), nil
+		}
+		if runtime.PlanExecutions != nil && stringArgument(args, "mode") == "update" {
+			item, itemErr := runtime.Workspaces.Get(workspaceID)
+			if itemErr != nil {
+				return boundedPlanAuthoringError(itemErr), nil
+			}
+			finish, mutationErr := runtime.PlanExecutions.BeginScopedMutation(sessionKey, workspaceID, worktreeID, workspacestate.New(item.Path).Root())
+			if mutationErr != nil {
+				return boundedPlanAuthoringError(mutationErr), nil
+			}
+			defer finish()
 		}
 		provider := runtime.planAuthoringProvider()
 		if provider == nil {

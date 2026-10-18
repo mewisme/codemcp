@@ -136,6 +136,11 @@ func registerAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 			if worktreeScoped {
 				binding, ok = planExecutions.LookupWorktree(sessionKey, workspaceID, worktreeID)
 			}
+			if ok {
+				if err := planExecutions.AssertTerminalReleaseReady(sessionKey, workspaceID, binding.WorktreeID); err != nil {
+					return Result{}, err
+				}
+			}
 			if ok && completionStatus == agentcompletion.StatusCompleted {
 				if !binding.Closed {
 					return Result{}, fmt.Errorf("plan %q phase %s (%s) is not persisted as completed; update the canonical plan with create_plan mode=update before agent_complete(status=completed)", binding.PlanName, binding.Phase.ID, binding.Phase.Title)

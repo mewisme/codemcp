@@ -22,6 +22,7 @@ import (
 	"go.mewis.me/codemcp/internal/skills"
 	"go.mewis.me/codemcp/internal/upstream"
 	"go.mewis.me/codemcp/internal/workspace"
+	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
 )
 
 type SkillsListResult struct {
@@ -110,12 +111,13 @@ type AgentStatusResult struct {
 type ProjectContextEnvironment func() (bool, int)
 
 type ProjectContextProviders struct {
-	Projections    []projectcontext.IntegrationProjectionProvider
-	Semantic       semantic.Provider
-	PlanExecutions *plandoc.ExecutionManager
-	PlanWorktrees  *plandoc.WorktreeManager
-	ReadmitPhase   plandoc.PhaseReadmission
-	WorkspaceCWD   func(string) (string, error)
+	Projections        []projectcontext.IntegrationProjectionProvider
+	Semantic           semantic.Provider
+	PlanExecutions     *plandoc.ExecutionManager
+	PlanWorktrees      *plandoc.WorktreeManager
+	ReadmitPhase       plandoc.PhaseReadmission
+	VerifyPhaseClosure func(context.Context, plandoc.ExecutionBinding) error
+	WorkspaceCWD       func(string) (string, error)
 }
 
 func RegisterContextTools(registry *Registry, workspaces *workspace.Manager, checkpoints *checkpoint.Store, environments ...ProjectContextEnvironment) {
@@ -304,10 +306,52 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 				requested.SchedulingFingerprint = target.Scheduling.Fingerprint()
 			}
 			var binding plandoc.ExecutionBinding
-			if previous, ok := planExecutions.LookupWorktree(sessionKey, item.ID, requested.WorktreeID); ok && previous.Closed {
-				binding, err = planExecutions.RebindClosedV2(sessionKey, requested, target.ExecutionMode, providers.ReadmitPhase)
+			previous, exists := planExecutions.LookupWorktree(sessionKey, item.ID, requested.WorktreeID)
+			if !exists || previous.Closed {
+				leases := []projectcontext.PlanQueueLease{}
+				for _, owner := range planExecutions.WorktreeBindings(item.ID, requested.WorktreeID) {
+					if exists && previous.Closed && owner.PlanName == previous.PlanName && owner.PhaseID == previous.Phase.ID {
+						continue
+					}
+					leases = append(leases, projectcontext.PlanQueueLease{PlanName: owner.PlanName, PhaseID: owner.PhaseID, Closed: owner.Closed})
+				}
+				preview, previewErr := projectcontext.PreviewPlanQueue(item.Path, requested.WorktreeID, target.Name, leases)
+				if previewErr != nil {
+					return Result{}, previewErr
+				}
+				ready := false
+				for _, candidate := range preview.Candidates {
+					if candidate.Name == target.Name && candidate.Eligible && candidate.ContentID == target.ContentID {
+						ready = true
+					}
+				}
+				if !preview.ScanComplete || !ready || !preview.AdmissionAllowed {
+					return Result{}, fmt.Errorf("%w: canonical worktree queue denies phase admission: %s", plandoc.ErrExecutionBindingConflict, preview.RecommendationReason)
+				}
+			}
+			if exists && previous.Closed {
+				closure := providers.VerifyPhaseClosure
+				if closure == nil {
+					return Result{}, errors.New("canonical phase closure verifier is unavailable")
+				}
+				if err := planExecutions.AssertWorktreeLease(sessionKey, item.ID, requested.WorktreeID); err != nil {
+					return Result{}, err
+				}
+				if err := closure(ctx, previous); err != nil {
+					return Result{}, fmt.Errorf("canonical phase closure receipt denied: %w", err)
+				}
+				receipt, receiptErr := planExecutions.VerifiedPhaseClosureReceipt(sessionKey, item.ID, requested.WorktreeID)
+				if receiptErr != nil {
+					return Result{}, receiptErr
+				}
+				value.Summary.PhaseClosureReceipt = receipt
+				admit := providers.ReadmitPhase
+				if admit == nil {
+					admit = func(previous, next plandoc.ExecutionBinding) error { return nil }
+				}
+				binding, err = planExecutions.RebindClosedV2(sessionKey, requested, target.ExecutionMode, admit)
 			} else {
-				binding, err = planExecutions.Bind(sessionKey, requested)
+				binding, err = planExecutions.BindScoped(sessionKey, requested, workspacestate.New(item.Path).Root())
 			}
 			if err != nil {
 				return Result{}, err

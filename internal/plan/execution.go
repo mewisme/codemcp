@@ -31,13 +31,19 @@ type ExecutionTransition struct {
 type ExecutionManager struct {
 	mu       sync.Mutex
 	bindings map[string]ExecutionBinding
+	leases   map[string]executionLease
+	inflight map[string]int
 }
 
 func NewExecutionManager() *ExecutionManager {
-	return &ExecutionManager{bindings: map[string]ExecutionBinding{}}
+	return &ExecutionManager{bindings: map[string]ExecutionBinding{}, leases: map[string]executionLease{}, inflight: map[string]int{}}
 }
 
 func (m *ExecutionManager) Bind(sessionKey string, binding ExecutionBinding) (ExecutionBinding, error) {
+	return m.BindScoped(sessionKey, binding, "")
+}
+
+func (m *ExecutionManager) BindScoped(sessionKey string, binding ExecutionBinding, stateRoot string) (ExecutionBinding, error) {
 	if m == nil {
 		return ExecutionBinding{}, errors.New("plan execution manager is unavailable")
 	}
@@ -52,20 +58,27 @@ func (m *ExecutionManager) Bind(sessionKey string, binding ExecutionBinding) (Ex
 	key := executionBindingKey(sessionKey, binding.WorkspaceID, binding.WorktreeID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if current, ok := m.bindings[key]; ok {
-		if current == binding {
-			return current, nil
-		}
-		if !current.Closed &&
-			current.WorkspaceID == binding.WorkspaceID &&
-			current.PlanName == binding.PlanName &&
-			current.CompletedPhases == binding.CompletedPhases &&
-			current.Phase == binding.Phase {
+	current, exists := m.bindings[key]
+	owner, leased := m.leases[executionWorktreeKey(binding.WorkspaceID, binding.WorktreeID)]
+	if m.inflight[executionWorktreeKey(binding.WorkspaceID, binding.WorktreeID)] != 0 && (!leased || owner.session != sessionKey) {
+		return ExecutionBinding{}, fmt.Errorf("%w: worktree mutation is in flight", ErrExecutionBindingConflict)
+	}
+	if exists && current != binding && (current.Closed ||
+		current.WorkspaceID != binding.WorkspaceID ||
+		current.PlanName != binding.PlanName ||
+		current.CompletedPhases != binding.CompletedPhases ||
+		current.Phase != binding.Phase) {
+		return ExecutionBinding{}, fmt.Errorf("%w: session is already bound to plan %q phase %s", ErrExecutionBindingConflict, current.PlanName, current.Phase.ID)
+	}
+	if _, err := m.acquireLeaseLocked(sessionKey, binding, stateRoot); err != nil {
+		return ExecutionBinding{}, err
+	}
+	if exists {
+		if current != binding {
 			current.BaselineContentID = binding.BaselineContentID
 			m.bindings[key] = current
-			return current, nil
 		}
-		return ExecutionBinding{}, fmt.Errorf("%w: session is already bound to plan %q phase %s", ErrExecutionBindingConflict, current.PlanName, current.Phase.ID)
+		return current, nil
 	}
 	m.bindings[key] = binding
 	return binding, nil
@@ -104,6 +117,9 @@ func (m *ExecutionManager) RebindClosedV2(sessionKey string, next ExecutionBindi
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.assertLeaseLocked(sessionKey, previous.WorkspaceID, previous.WorktreeID); err != nil {
+		return ExecutionBinding{}, err
+	}
 	if current, stillBound := m.bindings[key]; !stillBound || current != previous {
 		return ExecutionBinding{}, fmt.Errorf("%w: phase binding changed during readmission", ErrExecutionBindingConflict)
 	}
@@ -184,6 +200,10 @@ func (m *ExecutionManager) ReleaseWorktree(sessionKey, workspaceID, worktreeID s
 	if _, ok := m.bindings[key]; !ok {
 		return false
 	}
+	binding := m.bindings[key]
+	if !m.releaseLeaseLocked(strings.TrimSpace(sessionKey), binding.WorkspaceID, binding.WorktreeID) {
+		return false
+	}
 	delete(m.bindings, key)
 	return true
 }
@@ -232,6 +252,9 @@ func (m *ExecutionManager) prepareUpdateProjection(sessionKey, workspaceID, work
 	if !ok {
 		return ExecutionTransition{}, errors.New("plan execution binding is unavailable")
 	}
+	if err := m.assertLeaseLocked(sessionKey, binding.WorkspaceID, binding.WorktreeID); err != nil {
+		return ExecutionTransition{}, err
+	}
 	if binding.Closed {
 		return ExecutionTransition{}, fmt.Errorf("%w: plan %q phase %s is already closed for this session", ErrExecutionBindingConflict, binding.PlanName, binding.Phase.ID)
 	}
@@ -276,6 +299,9 @@ func (m *ExecutionManager) CommitUpdate(sessionKey string, transition ExecutionT
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	current, ok := m.bindings[key]
+	if err := m.assertLeaseLocked(sessionKey, transition.binding.WorkspaceID, transition.binding.WorktreeID); err != nil {
+		return err
+	}
 	if !ok || current != transition.binding {
 		return fmt.Errorf("%w: plan execution binding changed before update commit", ErrExecutionBindingConflict)
 	}
@@ -294,6 +320,9 @@ func (m *ExecutionManager) CommitTaskCheckpointWorktree(sessionKey, workspaceID,
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	binding, ok := m.bindings[key]
+	if err := m.assertLeaseLocked(strings.TrimSpace(sessionKey), workspaceID, worktreeID); err != nil {
+		return err
+	}
 	if !ok || binding.Closed || binding.PlanName != planName || binding.BaselineContentID != expectedContentID {
 		return fmt.Errorf("%w: task checkpoint does not match active phase binding or current revision", ErrExecutionBindingConflict)
 	}

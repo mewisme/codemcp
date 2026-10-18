@@ -58,6 +58,11 @@ const (
 	InstructionRuleCreate           ID = "instruction.rule.create"
 	InstructionSkillCreate          ID = "instruction.skill.create"
 	PlanCreate                      ID = "plan.create"
+	PlanTaskCheckpoint              ID = "plan.task.checkpoint"
+	PlanQueuePreview                ID = "plan.queue.preview"
+	PlanSchedulingSet               ID = "plan.scheduling.set"
+	PlanQueueOverride               ID = "plan.queue.override"
+	PlanLeaseRecover                ID = "plan.lease.recover"
 	PlanArchive                     ID = "plan.archive"
 	AgentPromptList                 ID = "agent.prompt.list"
 	AgentPromptGet                  ID = "agent.prompt.get"
@@ -152,6 +157,11 @@ var mcpToolBindings = map[ID][]string{
 	InstructionRuleCreate:           {"create_rule"},
 	InstructionSkillCreate:          {"create_skill"},
 	PlanCreate:                      {"create_plan"},
+	PlanTaskCheckpoint:              {"update_plan_tasks"},
+	PlanQueuePreview:                {"preview_plan_queue"},
+	PlanSchedulingSet:               {"set_plan_scheduling"},
+	PlanQueueOverride:               {"authorize_plan_queue_override"},
+	PlanLeaseRecover:                {"recover_plan_execution_lease"},
 	PlanArchive:                     {"archive_plan"},
 	AgentPromptList:                 {"list_prompts"},
 	AgentPromptGet:                  {"get_prompt"},
@@ -240,6 +250,11 @@ func agentOnlySpecs() []Spec {
 		agentMutationSpec(InstructionRuleCreate, RiskState, false),
 		agentMutationSpec(InstructionSkillCreate, RiskState, false),
 		agentMutationSpec(PlanCreate, RiskState, false),
+		agentMutationSpec(PlanTaskCheckpoint, RiskState, false),
+		agentQuerySpec(PlanQueuePreview, false),
+		agentMutationSpec(PlanSchedulingSet, RiskState, false),
+		agentMutationSpec(PlanQueueOverride, RiskSensitive, false),
+		agentPlanLeaseRecoverySpec(),
 		agentPlanArchiveSpec(),
 		agentQuerySpec(AgentPromptList, false),
 		agentQuerySpec(AgentPromptGet, false),
@@ -290,6 +305,12 @@ func agentMutationSpec(id ID, risk MutationRisk, openWorld bool) Spec {
 
 func agentConfigMutationSpec(id ID) Spec {
 	spec := agentMutationSpec(id, RiskSensitive, false)
+	spec.Confirmation = ConfirmationPolicy{Mode: ConfirmationRequired, ControlApproval: true}
+	return spec
+}
+
+func agentPlanLeaseRecoverySpec() Spec {
+	spec := agentMutationSpec(PlanLeaseRecover, RiskDestructive, false)
 	spec.Confirmation = ConfirmationPolicy{Mode: ConfirmationRequired, ControlApproval: true}
 	return spec
 }

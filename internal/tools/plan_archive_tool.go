@@ -9,6 +9,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/controlguard"
 	plandoc "go.mewis.me/codemcp/internal/plan"
+	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
 )
 
 const ArchivePlanToolName = "archive_plan"
@@ -80,11 +81,25 @@ func RegisterPlanArchiveTool(registry *Registry, runtime *Runtime) {
 			return boundedPlanAuthoringError(err), nil
 		}
 		ctx = plandoc.WithWorktreeID(ctx, worktreeID)
+		if !dryRun && runtime.PlanExecutions != nil && runtime.PlanExecutions.HasActivePlanBinding(workspaceID, worktreeID, name) {
+			return boundedPlanAuthoringError(fmt.Errorf("%w: bound plan cannot be abandoned while its worktree execution lease is active", plandoc.ErrExecutionBindingConflict)), nil
+		}
 		if !dryRun {
 			grant, approved := controlguard.GrantFromContext(ctx)
 			if !approved || grant.Code != controlguard.CodeDestructiveMutation {
 				return Result{}, controlguard.New(controlguard.CodeDestructiveMutation, "archiving an unfinished plan requires local approval", true, nil)
 			}
+		}
+		if !dryRun && runtime.PlanExecutions != nil {
+			item, itemErr := runtime.Workspaces.Get(workspaceID)
+			if itemErr != nil {
+				return boundedPlanAuthoringError(itemErr), nil
+			}
+			finish, mutationErr := runtime.PlanExecutions.BeginScopedMutation(planExecutionSessionKey(ctx), workspaceID, worktreeID, workspacestate.New(item.Path).Root())
+			if mutationErr != nil {
+				return boundedPlanAuthoringError(mutationErr), nil
+			}
+			defer finish()
 		}
 		value, err := provider.ArchivePlan(ctx, cloneMap(args))
 		if err != nil {

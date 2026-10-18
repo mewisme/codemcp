@@ -489,8 +489,8 @@ func TestProjectContextPlanExecutionBindsDeterministicNextPhase(t *testing.T) {
 	if repeated.Summary.PlanExecution == nil || *repeated.Summary.PlanExecution != *binding {
 		t.Fatalf("repeated binding=%#v want=%#v", repeated.Summary.PlanExecution, binding)
 	}
-	if after := workspaceStateFiles(t, root); !slices.Equal(before, after) {
-		t.Fatalf("plan execution binding persisted workspace state: before=%v after=%v", before, after)
+	if after := workspaceStateFiles(t, root); !slices.Equal(append(append([]string(nil), before[:1]...), append([]string{"plan-execution-leases/main.lease"}, before[1:]...)...), after) {
+		t.Fatalf("execution lease marker missing or unexpected worktree changes: before=%v after=%v", before, after)
 	}
 }
 
@@ -513,6 +513,22 @@ func TestProjectContextPlanExecutionFailsClosedForAmbiguityCompletionAndConflict
 	})
 	assertToolErrorContains(t, missingIdentity, err, "trusted runtime identity")
 
+	doneCreated, err := runtime.Call(context.Background(), tools.CreatePlanToolName, map[string]any{
+		"workspace_id": workspaceID, "mode": "create", "name": "done-plan",
+		"plan_content": planBody, "implementation_order": orderBody,
+	})
+	if err != nil || doneCreated.IsError {
+		t.Fatalf("create done plan err=%v result=%#v", err, doneCreated)
+	}
+	doneID := doneCreated.StructuredContent.(application.PlanAuthoringResult).ContentID
+	completedPlan, completedOrder := agentPlanFixture(true)
+	doneUpdated, err := runtime.Call(context.Background(), tools.CreatePlanToolName, map[string]any{
+		"workspace_id": workspaceID, "mode": "update", "name": "done-plan",
+		"plan_content": completedPlan, "implementation_order": completedOrder, "expected_content_id": doneID,
+	})
+	if err != nil || doneUpdated.IsError {
+		t.Fatalf("complete done plan err=%v result=%#v", err, doneUpdated)
+	}
 	fallbackCtx := tools.WithCallSource(context.Background(), "tunnel")
 	fallbackCtx = tools.WithApprovalCorrelation(fallbackCtx, "apc-plan-fallback", "apr-plan-fallback")
 	fallback, err := runtime.Call(fallbackCtx, "project_context", map[string]any{
@@ -533,7 +549,7 @@ func TestProjectContextPlanExecutionFailsClosedForAmbiguityCompletionAndConflict
 	})
 	assertToolErrorContains(t, ambiguous, err, "exact plan_name")
 
-	exactCtx := tools.WithMCPSessionID(context.Background(), "execution-exact")
+	exactCtx := fallbackCtx
 	exact, err := runtime.Call(exactCtx, "project_context", map[string]any{
 		"workspace_id": workspaceID, "plan_name": "alpha-plan", "plan_execution": true,
 		"include_git": false, "include_memory": false, "include_skills": false,
@@ -551,22 +567,6 @@ func TestProjectContextPlanExecutionFailsClosedForAmbiguityCompletionAndConflict
 	})
 	assertToolErrorContains(t, conflict, err, "already bound")
 
-	doneCreated, err := runtime.Call(context.Background(), tools.CreatePlanToolName, map[string]any{
-		"workspace_id": workspaceID, "mode": "create", "name": "done-plan",
-		"plan_content": planBody, "implementation_order": orderBody,
-	})
-	if err != nil || doneCreated.IsError {
-		t.Fatalf("create done plan err=%v result=%#v", err, doneCreated)
-	}
-	doneID := doneCreated.StructuredContent.(application.PlanAuthoringResult).ContentID
-	completedPlan, completedOrder := agentPlanFixture(true)
-	doneUpdated, err := runtime.Call(context.Background(), tools.CreatePlanToolName, map[string]any{
-		"workspace_id": workspaceID, "mode": "update", "name": "done-plan",
-		"plan_content": completedPlan, "implementation_order": completedOrder, "expected_content_id": doneID,
-	})
-	if err != nil || doneUpdated.IsError {
-		t.Fatalf("complete done plan err=%v result=%#v", err, doneUpdated)
-	}
 	doneCtx := tools.WithMCPSessionID(context.Background(), "execution-done")
 	doneLookup, err := runtime.Call(doneCtx, "project_context", map[string]any{
 		"workspace_id": workspaceID, "plan_name": "done-plan", "plan_view": "done",
@@ -762,7 +762,7 @@ func TestPlanExecutionStaleRetryRefreshesSameBoundPhase(t *testing.T) {
 	}
 
 	externalPlan, externalOrder := agentTwoPhasePlanFixture(false, false, "external-future-note")
-	externalResult, err := runtime.Call(context.Background(), tools.CreatePlanToolName, map[string]any{
+	externalResult, err := runtime.Call(ctx, tools.CreatePlanToolName, map[string]any{
 		"workspace_id": workspaceID, "mode": "update", "name": "stale-retry-plan",
 		"plan_content": externalPlan, "implementation_order": externalOrder,
 		"expected_content_id": created.ContentID,
@@ -778,7 +778,7 @@ func TestPlanExecutionStaleRetryRefreshesSameBoundPhase(t *testing.T) {
 		"plan_content": completedOldPlan, "implementation_order": completedOldOrder,
 		"expected_content_id": created.ContentID,
 	})
-	assertToolErrorContains(t, stale, err, "stale")
+	assertToolErrorContains(t, stale, err, "baseline")
 
 	refreshedResult, err := runtime.Call(ctx, "project_context", map[string]any{
 		"workspace_id": workspaceID, "plan_name": "stale-retry-plan", "plan_execution": true,
@@ -817,13 +817,17 @@ func TestPlanExecutionConcurrentSessionsCannotBothCloseSameBaselinePhase(t *test
 		tools.WithMCPSessionID(context.Background(), "race-session-a"),
 		tools.WithMCPSessionID(context.Background(), "race-session-b"),
 	}
-	for _, ctx := range contexts {
+	for index, ctx := range contexts {
 		result, err := runtime.Call(ctx, "project_context", map[string]any{
 			"workspace_id": workspaceID, "plan_name": "race-plan", "plan_execution": true,
 			"include_git": false, "include_memory": false, "include_skills": false,
 		})
-		if err != nil || result.IsError {
-			t.Fatalf("bind race session err=%v result=%#v", err, result)
+		if index == 0 {
+			if err != nil || result.IsError {
+				t.Fatalf("first owner binding failed: %v %#v", err, result)
+			}
+		} else {
+			assertToolErrorContains(t, result, err, "admission")
 		}
 	}
 	completedPlan, completedOrder := agentTwoPhasePlanFixture(true, false, "")
@@ -932,9 +936,13 @@ func TestPlanExecutionBindingLossAcrossRuntimeRestartDoesNotMutatePersistedProgr
 		"workspace_id": item.ID, "plan_name": "restart-plan", "plan_execution": true,
 		"include_git": false, "include_memory": false, "include_skills": false,
 	})
-	if err != nil || rebound.IsError {
-		t.Fatalf("rebind after restart err=%v result=%#v", err, rebound)
-	}
+	assertToolErrorContains(t, rebound, err, "uncertain after restart")
+	staleMutation, mutationErr := restarted.Call(newCtx, tools.CreatePlanToolName, map[string]any{
+		"workspace_id": item.ID, "name": "restart-plan", "mode": "update",
+		"plan_content": planBody, "implementation_order": orderBody,
+		"expected_content_id": created.ContentID,
+	})
+	assertToolErrorContains(t, staleMutation, mutationErr, "uncertain after restart")
 }
 
 func TestFinalPhaseCompletionDoesNotRequireTerminalAcceptanceToCloseBinding(t *testing.T) {

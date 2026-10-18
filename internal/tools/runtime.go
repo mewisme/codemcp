@@ -40,51 +40,52 @@ const (
 var errTunnelResponseBudgetExceeded = errors.New("tunnel response budget exhausted")
 
 type Runtime struct {
-	Registry                  *Registry
-	Workspaces                *workspace.Manager
-	Checkpoints               *checkpoint.Store
-	Upstream                  *upstream.Manager
-	CallObserver              CallObserver
-	SessionAccess             *SessionWorkspaceAccessManager
-	Agents                    *managedagent.Manager
-	Approvals                 *approval.Manager
-	Completions               *agentcompletion.Service
-	CompletionHooks           *agentcompletion.CompletionHookBus
-	CodeGraphCompletion       *codegraph.CompletionHook
-	Executions                *shellruntime.ExecutionHub
-	Shell                     *shellruntime.Manager
-	Processes                 *shellruntime.ProcessManager
-	BackgroundDeliveries      *backgrounddelivery.Broker
-	LoopGuard                 *ToolLoopGuard
-	InstructionChanges        *instructioncontext.ChangeStream
-	PlanExecutions            *plandoc.ExecutionManager
-	PlanWorktrees             *plandoc.WorktreeManager
-	PlanReadmission           plandoc.PhaseReadmission
-	PlanOverrideAuthorization PlanOverrideAuthorization
-	planOverrides             planOverrideStore
-	TempDirectories           *TempDirectoryManager
-	Semantic                  *semantic.Manager
-	semanticApproval          semanticApprovalSlot
-	protocolFeatures          protocolFeatureSlot
-	browserScreenshots        browserScreenshotSlot
-	screenshotAssets          screenshotAssetSlot
-	sessionMu                 sync.Mutex
-	configReadMu              sync.RWMutex
-	configReads               ConfigReadProvider
-	configApprovalMu          sync.RWMutex
-	configApprovals           ConfigSetApprovalProvider
-	configApplyMu             sync.RWMutex
-	configApplies             ConfigSetApplyProvider
-	instructionAuthoring      instructionAuthoringSlot
-	planAuthoring             planAuthoringSlot
-	prompts                   promptProviderSlot
-	integrationMu             sync.Mutex
-	integrations              integrations.Config
-	ponytailManager           *ponytail.Manager
-	cavemanManager            *caveman.Manager
-	fanoutManager             *fanout.Manager
-	codegraphRuntime          *codegraph.Runtime
-	initErr                   error
+	Registry                       *Registry
+	Workspaces                     *workspace.Manager
+	Checkpoints                    *checkpoint.Store
+	Upstream                       *upstream.Manager
+	CallObserver                   CallObserver
+	SessionAccess                  *SessionWorkspaceAccessManager
+	Agents                         *managedagent.Manager
+	Approvals                      *approval.Manager
+	Completions                    *agentcompletion.Service
+	CompletionHooks                *agentcompletion.CompletionHookBus
+	CodeGraphCompletion            *codegraph.CompletionHook
+	Executions                     *shellruntime.ExecutionHub
+	Shell                          *shellruntime.Manager
+	Processes                      *shellruntime.ProcessManager
+	BackgroundDeliveries           *backgrounddelivery.Broker
+	LoopGuard                      *ToolLoopGuard
+	InstructionChanges             *instructioncontext.ChangeStream
+	PlanExecutions                 *plandoc.ExecutionManager
+	PlanWorktrees                  *plandoc.WorktreeManager
+	PlanReadmission                plandoc.PhaseReadmission
+	PlanOverrideAuthorization      PlanOverrideAuthorization
+	PlanLeaseRecoveryAuthorization func(context.Context, string, string) (string, error)
+	planOverrides                  planOverrideStore
+	TempDirectories                *TempDirectoryManager
+	Semantic                       *semantic.Manager
+	semanticApproval               semanticApprovalSlot
+	protocolFeatures               protocolFeatureSlot
+	browserScreenshots             browserScreenshotSlot
+	screenshotAssets               screenshotAssetSlot
+	sessionMu                      sync.Mutex
+	configReadMu                   sync.RWMutex
+	configReads                    ConfigReadProvider
+	configApprovalMu               sync.RWMutex
+	configApprovals                ConfigSetApprovalProvider
+	configApplyMu                  sync.RWMutex
+	configApplies                  ConfigSetApplyProvider
+	instructionAuthoring           instructionAuthoringSlot
+	planAuthoring                  planAuthoringSlot
+	prompts                        promptProviderSlot
+	integrationMu                  sync.Mutex
+	integrations                   integrations.Config
+	ponytailManager                *ponytail.Manager
+	cavemanManager                 *caveman.Manager
+	fanoutManager                  *fanout.Manager
+	codegraphRuntime               *codegraph.Runtime
+	initErr                        error
 }
 
 func NewRuntime() *Runtime {
@@ -193,6 +194,7 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 	RegisterInstructionAuthoringTools(registry, runtime)
 	RegisterPlanAuthoringTool(registry, runtime)
 	RegisterPlanQueueTool(registry, runtime)
+	RegisterPlanLeaseRecoveryTool(registry, runtime)
 	RegisterPlanSchedulingTools(registry, runtime)
 	RegisterPlanTaskCheckpointTool(registry, runtime)
 	RegisterPlanArchiveTool(registry, runtime)

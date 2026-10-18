@@ -73,6 +73,12 @@ func TestV2PhaseAcceptanceKeepsExecutionBindingUntilGateIsValidated(t *testing.T
 	repeated, err := runtime.Call(ctx, tools.CreatePlanToolName, v2ToolArgs(t, workspaceID, "update", "validated-transport", closed.ContentID, tree))
 	assertToolErrorContains(t, repeated, err, "already closed")
 
+	completed, completionErr := runtime.Call(ctx, tools.AgentCompleteToolName, map[string]any{
+		"workspace_id": workspaceID, "status": "completed", "title": "Persisted phase acceptance verified",
+	})
+	if completionErr != nil || completed.IsError {
+		t.Fatalf("terminal handoff required before new session: %v %#v", completionErr, completed)
+	}
 	terminalSession := tools.WithMCPSessionID(context.Background(), "phase-gate-next-session")
 	bindCheckpointSession(t, runtime, terminalSession, workspaceID, "validated-transport")
 	tree.Phases[1].Tasks[0].Status = plandoc.TaskCompleted

@@ -90,9 +90,12 @@ func TestTaskCheckpointToolConcurrentSessionsOnlyOneCommit(t *testing.T) {
 		tools.WithMCPSessionID(context.Background(), "checkpoint-writer-one"),
 		tools.WithMCPSessionID(context.Background(), "checkpoint-writer-two"),
 	}
-	for _, ctx := range ctxs {
-		bindCheckpointSession(t, runtime, ctx, workspaceID, "concurrent-task")
-	}
+	bindCheckpointSession(t, runtime, ctxs[0], workspaceID, "concurrent-task")
+	second, admissionErr := runtime.Call(ctxs[1], "project_context", map[string]any{
+		"workspace_id": workspaceID, "plan_name": "concurrent-task", "plan_execution": true,
+		"include_git": false, "include_memory": false, "include_skills": false,
+	})
+	assertToolErrorContains(t, second, admissionErr, "admission")
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
 	good := make([]bool, 2)
