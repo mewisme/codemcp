@@ -22,6 +22,7 @@ const (
 type PlanTreeTaskSummary struct {
 	ID            string            `json:"id"`
 	Title         string            `json:"title"`
+	ContentRef    string            `json:"content_ref,omitempty"`
 	Status        plandoc.TaskState `json:"status"`
 	BlockedReason string            `json:"blocked_reason,omitempty"`
 	DetailsRef    string            `json:"details_ref,omitempty"`
@@ -30,6 +31,7 @@ type PlanTreeTaskSummary struct {
 type PlanTreeAcceptanceSummary struct {
 	ID            string            `json:"id"`
 	Title         string            `json:"title"`
+	ContentRef    string            `json:"content_ref,omitempty"`
 	Status        plandoc.TaskState `json:"status"`
 	BlockedReason string            `json:"blocked_reason,omitempty"`
 }
@@ -37,6 +39,7 @@ type PlanTreeAcceptanceSummary struct {
 type PlanTreePhaseSummary struct {
 	ID         string                      `json:"id"`
 	Title      string                      `json:"title"`
+	ContentRef string                      `json:"content_ref,omitempty"`
 	Status     plandoc.V2PhaseStatus       `json:"status"`
 	TaskCount  int                         `json:"task_count"`
 	Tasks      []PlanTreeTaskSummary       `json:"tasks"`
@@ -45,6 +48,7 @@ type PlanTreePhaseSummary struct {
 
 type PlanTreeProjection struct {
 	ContentID       string                      `json:"content_id"`
+	ContentRef      string                      `json:"content_ref,omitempty"`
 	Phases          []PlanTreePhaseSummary      `json:"phases"`
 	Acceptance      []PlanTreeAcceptanceSummary `json:"acceptance"`
 	TotalPhases     int                         `json:"total_phases"`
@@ -108,21 +112,21 @@ func boundedUTF8(value string, limit int) (string, bool) {
 
 func projectTask(task plandoc.TreeTask) PlanTreeTaskSummary {
 	return PlanTreeTaskSummary{
-		ID: task.ID, Title: task.Title, Status: task.Status,
+		ID: task.ID, Title: task.Title, ContentRef: task.ContentRef, Status: task.Status,
 		BlockedReason: task.BlockedReason, DetailsRef: task.DetailsRef,
 	}
 }
 
 func projectAcceptance(gate plandoc.TreeAcceptance) PlanTreeAcceptanceSummary {
 	return PlanTreeAcceptanceSummary{
-		ID: gate.ID, Title: gate.Title, Status: gate.Status, BlockedReason: gate.BlockedReason,
+		ID: gate.ID, Title: gate.Title, ContentRef: gate.ContentRef, Status: gate.Status, BlockedReason: gate.BlockedReason,
 	}
 }
 
 func projectSelectedTree(data plandoc.V2PlanData, contentID string) *PlanTreeProjection {
 	tree := data.Tree
 	projection := &PlanTreeProjection{
-		ContentID: contentID, Phases: []PlanTreePhaseSummary{},
+		ContentID: contentID, ContentRef: tree.ContentRef, Phases: []PlanTreePhaseSummary{},
 		Acceptance: []PlanTreeAcceptanceSummary{}, TotalPhases: len(tree.Phases),
 		TotalTasks: data.Progress.TotalTasks,
 	}
@@ -140,7 +144,7 @@ func projectSelectedTree(data plandoc.V2PlanData, contentID string) *PlanTreePro
 			break
 		}
 		node := PlanTreePhaseSummary{
-			ID: phase.ID, Title: phase.Title, Status: phase.DerivedV2Status(),
+			ID: phase.ID, Title: phase.Title, ContentRef: phase.ContentRef, Status: phase.DerivedV2Status(),
 			TaskCount: len(phase.Tasks), Tasks: []PlanTreeTaskSummary{},
 			Acceptance: []PlanTreeAcceptanceSummary{},
 		}
@@ -211,11 +215,15 @@ func projectSelectedTask(data plandoc.V2PlanData, contentID, taskID string) (*Pl
 				continue
 			}
 			result := &PlanTaskDetail{Task: projectTask(task), PhaseID: phase.ID, ContentID: contentID}
-			if task.DetailsRef == "" {
+			contentRef := task.ContentRef
+			if contentRef == "" {
+				contentRef = task.DetailsRef
+			}
+			if contentRef == "" {
 				return result, nil
 			}
 			for _, section := range data.DetailSections {
-				if section.Ref != task.DetailsRef {
+				if section.Ref != contentRef {
 					continue
 				}
 				result.Heading = section.Heading

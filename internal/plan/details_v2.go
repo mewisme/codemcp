@@ -2,6 +2,7 @@ package plan
 
 import (
 	"bytes"
+	"fmt"
 	"html"
 	"regexp"
 	"strconv"
@@ -75,7 +76,7 @@ func ParseV2MarkdownDetails(tree PlanTree, markdown string) ([]V2DetailSection, 
 				return ast.WalkStop, nil
 			}
 			start, line := v2HeadingStart(current, source)
-			rawTitle := strings.TrimSpace(html.UnescapeString(v2MarkdownInlineText(current, source)))
+			rawTitle := strings.TrimSpace(v2UnescapeHeading(html.UnescapeString(v2MarkdownInlineText(current, source))))
 			title := rawTitle
 			ref := ""
 			if explicit := v2HeadingReference.FindStringSubmatchIndex(rawTitle); explicit != nil {
@@ -156,6 +157,17 @@ func ParseV2MarkdownDetails(tree PlanTree, markdown string) ([]V2DetailSection, 
 	return sections, nil
 }
 
+func v2UnescapeHeading(value string) string {
+	var output strings.Builder
+	for index := 0; index < len(value); index++ {
+		if value[index] == '\\' && index+1 < len(value) && strings.ContainsRune("\\`*_{}[]()#+-.!<>|~", rune(value[index+1])) {
+			index++
+		}
+		output.WriteByte(value[index])
+	}
+	return output.String()
+}
+
 func (data V2PlanData) DetailByRef(ref string) (string, bool) {
 	if ref == "" {
 		return "", false
@@ -172,6 +184,91 @@ func (data V2PlanData) DetailByRef(ref string) (string, bool) {
 		content, found = section.Content, true
 	}
 	return content, found
+}
+
+func hydrateV2ContentTree(tree *PlanTree, markdown string) error {
+	sections, err := ParseV2MarkdownDetails(PlanTree{}, markdown)
+	if err != nil {
+		return err
+	}
+	byRef := make(map[string][]V2DetailSection, len(sections))
+	claimed := make(map[string]string)
+	for _, section := range sections {
+		byRef[section.Ref] = append(byRef[section.Ref], section)
+	}
+	resolve := func(ref, field string) (V2DetailSection, error) {
+		if ref == "" {
+			return V2DetailSection{}, validationError(ErrorInvalidFormat, field, 0, "content_ref is required")
+		}
+		if err := validateTreeContentRef(ref, field); err != nil {
+			return V2DetailSection{}, err
+		}
+		if len(byRef[ref]) != 1 {
+			return V2DetailSection{}, validationError(ErrorInvalidFormat, field, 0, "content_ref must resolve to one unique Markdown heading")
+		}
+		if owner, found := claimed[ref]; found && owner != field {
+			return V2DetailSection{}, validationError(ErrorInvalidFormat, field, 0, "content_ref must identify a distinct Markdown heading")
+		}
+		claimed[ref] = field
+		return byRef[ref][0], nil
+	}
+	root, err := resolve(tree.ContentRef, "content_ref")
+	if err != nil {
+		return err
+	}
+	firstHeading := strings.Index(markdown, "\n## ")
+	if firstHeading < 0 {
+		firstHeading = len(markdown)
+	}
+	tree.Title = root.Heading
+	if tree.Overview == "" {
+		tree.Overview = v2SectionBody(markdown[:firstHeading])
+	}
+	if tree.Overview == "" {
+		return validationError(ErrorInvalidFormat, "content_ref", 0, "root content requires an overview")
+	}
+	for phaseIndex := range tree.Phases {
+		phase := &tree.Phases[phaseIndex]
+		field := fmt.Sprintf("phases[%d].content_ref", phaseIndex)
+		section, err := resolve(phase.ContentRef, field)
+		if err != nil {
+			return err
+		}
+		phase.Title = section.Heading
+		for taskIndex := range phase.Tasks {
+			task := &phase.Tasks[taskIndex]
+			section, err := resolve(task.ContentRef, fmt.Sprintf("phases[%d].tasks[%d].content_ref", phaseIndex, taskIndex))
+			if err != nil {
+				return err
+			}
+			task.Title = section.Heading
+		}
+		for gateIndex := range phase.Acceptance {
+			gate := &phase.Acceptance[gateIndex]
+			section, err := resolve(gate.ContentRef, fmt.Sprintf("phases[%d].acceptance[%d].content_ref", phaseIndex, gateIndex))
+			if err != nil {
+				return err
+			}
+			gate.Title = section.Heading
+		}
+	}
+	for index := range tree.Acceptance {
+		gate := &tree.Acceptance[index]
+		section, err := resolve(gate.ContentRef, fmt.Sprintf("acceptance[%d].content_ref", index))
+		if err != nil {
+			return err
+		}
+		gate.Title = section.Heading
+	}
+	return nil
+}
+
+func v2SectionBody(section string) string {
+	lines := strings.SplitN(section, "\n", 2)
+	if len(lines) < 2 {
+		return ""
+	}
+	return strings.TrimSpace(lines[1])
 }
 
 func v2MarkdownInlineText(node ast.Node, source []byte) string {

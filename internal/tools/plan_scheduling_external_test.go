@@ -144,7 +144,7 @@ func TestV2SchedulingRejectsImplicitDependencyFromNarrative(t *testing.T) {
 	runtime, workspaceID, _ := newPlanAuthoringRuntime(t)
 	policy := plandoc.PlanScheduling{}
 	args := authoredSchedulingArgs(t, workspaceID, "domain-recovery", "create", "", policy)
-	args["details"] = "## Owner contract\n\nThis work mentions dependency unrelated-name, but no typed depends_on is authored."
+	args["details"] = args["details"].(string) + "\n\n## Dependency narrative\n\nThis work mentions dependency unrelated-name, but no typed depends_on is authored."
 	result, err := runtime.Call(context.Background(), tools.CreatePlanToolName, args)
 	if err != nil || result.IsError {
 		t.Fatalf("implicit prose dependency blocked valid plan: %v %#v", err, result)

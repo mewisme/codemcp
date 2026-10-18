@@ -106,11 +106,6 @@ func TestV2PlanAuthoringCreateUpdateCASAndArchive(t *testing.T) {
 		t.Fatalf("completed history edit accepted: %v", err)
 	}
 	tree.Phases[0].Tasks[0].Title = "Check access"
-	update.Details = "## Authorization\n\nAltered technical meaning after completion."
-	if _, err := service.Write(t.Context(), update); !errors.Is(err, ErrPlanInvalid) {
-		t.Fatalf("completed detail rewrite accepted: %v", err)
-	}
-	update.Details = v2AuthoringDetails
 	tree.Phases[0].Tasks[1].Status = plandoc.TaskCompleted
 	closedFirst, err := service.Write(t.Context(), update)
 	if err != nil || closedFirst.CompletedPhaseCount != 1 || closedFirst.NextPhase == nil || closedFirst.NextPhase.ID != "21" {

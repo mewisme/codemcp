@@ -60,7 +60,8 @@ const (
 
 type TreeTask struct {
 	ID            string    `json:"id" yaml:"id"`
-	Title         string    `json:"title" yaml:"title"`
+	Title         string    `json:"title" yaml:"title,omitempty"`
+	ContentRef    string    `json:"content_ref,omitempty" yaml:"content_ref,omitempty"`
 	Status        TaskState `json:"status" yaml:"status"`
 	BlockedReason string    `json:"blocked_reason,omitempty" yaml:"blocked_reason,omitempty"`
 	DetailsRef    string    `json:"details_ref,omitempty" yaml:"details_ref,omitempty"`
@@ -70,13 +71,15 @@ type TreeTask struct {
 type TreePhase struct {
 	ID         string           `json:"id" yaml:"id"`
 	Title      string           `json:"title" yaml:"title"`
+	ContentRef string           `json:"content_ref,omitempty" yaml:"content_ref,omitempty"`
 	Tasks      []TreeTask       `json:"tasks" yaml:"tasks"`
 	Acceptance []TreeAcceptance `json:"acceptance,omitempty" yaml:"acceptance,omitempty"`
 }
 
 type TreeAcceptance struct {
 	ID            string    `json:"id" yaml:"id"`
-	Title         string    `json:"title" yaml:"title"`
+	Title         string    `json:"title" yaml:"title,omitempty"`
+	ContentRef    string    `json:"content_ref,omitempty" yaml:"content_ref,omitempty"`
 	Status        TaskState `json:"status" yaml:"status"`
 	BlockedReason string    `json:"blocked_reason,omitempty" yaml:"blocked_reason,omitempty"`
 }
@@ -85,6 +88,7 @@ type PlanTree struct {
 	Name       string           `json:"name" yaml:"name"`
 	Title      string           `json:"title" yaml:"title"`
 	Overview   string           `json:"overview" yaml:"overview"`
+	ContentRef string           `json:"content_ref,omitempty" yaml:"content_ref,omitempty"`
 	Worktree   string           `json:"worktree" yaml:"worktree"`
 	Execution  ExecutionPolicy  `json:"execution,omitempty" yaml:"execution,omitempty"`
 	Scheduling PlanScheduling   `json:"scheduling,omitempty" yaml:"scheduling,omitempty"`
@@ -105,6 +109,9 @@ func (tree PlanTree) Validate() error {
 	if err := validateTreeText(tree.Overview, MaxPlanContentBytes, "overview"); err != nil {
 		return err
 	}
+	if err := validateTreeContentRef(tree.ContentRef, "content_ref"); err != nil {
+		return err
+	}
 	if err := tree.Execution.Validate(); err != nil {
 		return err
 	}
@@ -123,6 +130,9 @@ func (tree PlanTree) Validate() error {
 	for index, phase := range tree.Phases {
 		field := fmt.Sprintf("phases[%d]", index)
 		if err := validatePhaseIdentity(phase.ID, phase.Title, field, 0); err != nil {
+			return err
+		}
+		if err := validateTreeContentRef(phase.ContentRef, field+".content_ref"); err != nil {
 			return err
 		}
 		if _, exists := phaseIDs[phase.ID]; exists {
@@ -150,6 +160,9 @@ func (tree PlanTree) Validate() error {
 			}
 			taskIDs[task.ID] = struct{}{}
 			if err := validateTreeText(task.Title, MaxPhaseTitleRunes, taskField+".title"); err != nil {
+				return err
+			}
+			if err := validateTreeContentRef(task.ContentRef, taskField+".content_ref"); err != nil {
 				return err
 			}
 			if err := validateTaskState(task.Status, task.BlockedReason, taskField); err != nil {
@@ -211,6 +224,9 @@ func validateTreeAcceptance(gates []TreeAcceptance, prerequisitesCompleted bool,
 		if err := validateTreeText(gate.Title, MaxPhaseTitleRunes, field+".title"); err != nil {
 			return err
 		}
+		if err := validateTreeContentRef(gate.ContentRef, field+".content_ref"); err != nil {
+			return err
+		}
 		if err := validateTaskState(gate.Status, gate.BlockedReason, field); err != nil {
 			return err
 		}
@@ -270,6 +286,34 @@ func (tree PlanTree) NextIncompleteTask() (string, string, bool) {
 }
 
 func ValidatePlanTreeUpdate(previous, next PlanTree) error {
+	if previous.ContentRef == "" && next.ContentRef != "" {
+		previous.Phases = append([]TreePhase(nil), previous.Phases...)
+		for index := range next.Phases {
+			if index < len(previous.Phases) && previous.Phases[index].ID == next.Phases[index].ID {
+				previous.Phases[index].Tasks = append([]TreeTask(nil), previous.Phases[index].Tasks...)
+				previous.Phases[index].Acceptance = append([]TreeAcceptance(nil), previous.Phases[index].Acceptance...)
+				previous.Phases[index].ContentRef = next.Phases[index].ContentRef
+				for taskIndex := range previous.Phases[index].Tasks {
+					if taskIndex < len(next.Phases[index].Tasks) && previous.Phases[index].Tasks[taskIndex].ID == next.Phases[index].Tasks[taskIndex].ID {
+						previous.Phases[index].Tasks[taskIndex].ContentRef = next.Phases[index].Tasks[taskIndex].ContentRef
+						previous.Phases[index].Tasks[taskIndex].DetailsRef = next.Phases[index].Tasks[taskIndex].DetailsRef
+					}
+				}
+				for gateIndex := range previous.Phases[index].Acceptance {
+					if gateIndex < len(next.Phases[index].Acceptance) && previous.Phases[index].Acceptance[gateIndex].ID == next.Phases[index].Acceptance[gateIndex].ID {
+						previous.Phases[index].Acceptance[gateIndex].ContentRef = next.Phases[index].Acceptance[gateIndex].ContentRef
+					}
+				}
+			}
+		}
+		previous.Acceptance = append([]TreeAcceptance(nil), previous.Acceptance...)
+		for index := range previous.Acceptance {
+			if index < len(next.Acceptance) && previous.Acceptance[index].ID == next.Acceptance[index].ID {
+				previous.Acceptance[index].ContentRef = next.Acceptance[index].ContentRef
+			}
+		}
+		previous.ContentRef = next.ContentRef
+	}
 	if err := previous.Validate(); err != nil {
 		return err
 	}
@@ -390,6 +434,13 @@ func validateTaskState(status TaskState, reason, field string) error {
 func validateTreeText(value string, limit int, field string) error {
 	if value == "" || strings.TrimSpace(value) != value || utf8.RuneCountInString(value) > limit {
 		return validationError(ErrorInvalidFormat, field, 0, "text must be nonempty, trimmed and within size limit")
+	}
+	return nil
+}
+
+func validateTreeContentRef(ref, field string) error {
+	if ref != "" && (len(ref) > MaxTreeDetailsRef || !treeDetailsRefPattern.MatchString(ref)) {
+		return validationError(ErrorInvalidFormat, field, 0, "content reference must be a semantic lowercase heading identifier")
 	}
 	return nil
 }

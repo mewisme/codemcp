@@ -35,9 +35,11 @@ func TestV2ProjectContextYAMLFirstTaskNavigationAndOnDemandDetails(t *testing.T)
 	tree.Overview = "Transport ownership and safe recovery conditions."
 	tree.Phases[0].Tasks[0].Status = plandoc.TaskBlocked
 	tree.Phases[0].Tasks[0].BlockedReason = "Needs a scoped credential."
-	details := "## Owner contract\n\nPRIVATE_DOMAIN_REFERENCE: authorization requires a valid owner token.\n"
+	details := "PRIVATE_DOMAIN_REFERENCE: authorization requires a valid owner token."
 	args := v2ToolArgs(t, workspaceID, "create", "task-navigation", "", tree)
-	args["details"] = details
+	args["details"] = strings.Replace(args["details"].(string),
+		"## Check owner {#work-1a-1}",
+		"## Check owner {#work-1a-1}\n\n"+details, 1)
 	created, err := runtime.Call(context.Background(), tools.CreatePlanToolName, args)
 	if err != nil || created.IsError {
 		t.Fatalf("V2 create: %v %#v", err, created)
@@ -59,7 +61,7 @@ func TestV2ProjectContextYAMLFirstTaskNavigationAndOnDemandDetails(t *testing.T)
 	}
 	task := summary.SelectedTree.Phases[0].Tasks[0]
 	if task.ID != "1A.1" || task.Status != plandoc.TaskBlocked ||
-		task.BlockedReason != "Needs a scoped credential." || task.DetailsRef != "owner-contract" {
+		task.BlockedReason != "Needs a scoped credential." || task.ContentRef != "work-1a-1" {
 		t.Fatalf("task metadata unavailable without Markdown: %#v", task)
 	}
 	jsonResult, _ := json.Marshal(result.StructuredContent)
@@ -82,8 +84,9 @@ func TestV2ProjectContextYAMLFirstTaskNavigationAndOnDemandDetails(t *testing.T)
 		t.Fatalf("task with no details: %v %#v", err, secondResult)
 	}
 	second := secondResult.StructuredContent.(tools.ProjectContextResult).Summary.Plans.RequestedTask
-	if second == nil || second.Task.ID != "21.1" || second.Available || second.Content != "" {
-		t.Fatalf("task without details leaked other content: %#v", second)
+	if second == nil || second.Task.ID != "21.1" || !second.Available ||
+		strings.Contains(second.Content, "PRIVATE_DOMAIN_REFERENCE") {
+		t.Fatalf("separate task detail leaked unrelated content: %#v", second)
 	}
 	query["plan_task_id"] = "1A.500"
 	missing, err := runtime.Call(context.Background(), "project_context", query)

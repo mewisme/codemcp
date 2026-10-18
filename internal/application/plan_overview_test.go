@@ -12,14 +12,14 @@ import (
 	plan "go.mewis.me/codemcp/internal/plan"
 )
 
-func TestV2AuthoringPromotesExistingPhaseContextWithoutLosingCASOrTaskState(t *testing.T) {
+func TestV2AuthoringRejectsNestedDescriptionInjectedIntoCanonicalDocument(t *testing.T) {
 	service, _, workspace := newPlanAuthoringHarness(t)
 	tree := v2AuthoringFixture()
-	create := PlanAuthoringRequest{
-		WorkspaceID: workspace.ID, Mode: PlanCreate, Name: "preserve-phase-context",
+	req := PlanAuthoringRequest{
+		WorkspaceID: workspace.ID, Mode: PlanCreate, Name: "strict-content-references",
 		SchemaVersion: plan.V2SchemaVersion, PlanTree: &tree, Details: v2AuthoringDetails,
 	}
-	created, err := service.Write(context.Background(), create)
+	created, err := service.Write(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,51 +27,30 @@ func TestV2AuthoringPromotesExistingPhaseContextWithoutLosingCASOrTaskState(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	needle := "title: Authorize requests"
-	position := strings.Index(string(original), needle)
-	if position < 0 {
-		t.Fatal("expected canonical phase title")
+	content := string(original)
+	marker := "id: 1A"
+	if !strings.Contains(content, marker) {
+		marker = "id: \"1A\""
 	}
-	lineStart := strings.LastIndex(string(original[:position]), "\n") + 1
-	indent := string(original[lineStart:position])
-	patched := bytes.Replace(original, []byte(needle), []byte(needle+"\n"+indent+"overview: Keep trusted access semantics across updates."), 1)
+	position := strings.Index(content, marker)
+	if position < 0 {
+		t.Fatal("missing typed phase identity")
+	}
+	start := strings.LastIndex(content[:position], "\n") + 1
+	indent := strings.Repeat(" ", position-start)
+	patched := bytes.Replace(original, []byte(marker), []byte(marker+"\n"+indent+"overview: Cannot live inside phase schema"), 1)
 	if err := os.WriteFile(created.Path, patched, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(patched)
-	expected := "sha256:" + hex.EncodeToString(sum[:])
-	req := create
 	req.Mode = PlanUpdate
-	req.ExpectedContentID = expected
-	preview := req
-	preview.DryRun = true
-	projected, err := service.Write(context.Background(), preview)
-	if err != nil {
-		t.Fatalf("legacy read-only preview: %v", err)
-	}
-	before, err := os.ReadFile(created.Path)
-	if err != nil || !bytes.Equal(before, patched) {
-		t.Fatal("preview mutated the legacy document")
-	}
-	revised, err := service.Write(context.Background(), req)
-	if err != nil {
-		t.Fatalf("canonical CAS update: %v", err)
-	}
-	if revised.ContentID != projected.ContentID {
-		t.Fatal("preview and committed ID diverged")
+	req.ExpectedContentID = "sha256:" + hex.EncodeToString(sum[:])
+	req.DryRun = true
+	if _, err := service.Write(context.Background(), req); err == nil {
+		t.Fatal("nested descriptive schema was silently accepted")
 	}
 	after, err := os.ReadFile(created.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(string(after), "\noverview:") != 1 || !bytes.Contains(after, []byte("Keep trusted access semantics across updates.")) {
-		t.Fatal("legacy phase overview was not preserved in semantic details")
-	}
-	parsed, err := plan.ParseVersioned(after)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if parsed.PhaseCount() != 2 || parsed.CompletedPhaseCount() != 0 {
-		t.Fatal("phase ordering or progress was changed by overview rewrite")
+	if err != nil || !bytes.Equal(after, patched) {
+		t.Fatal("malformed input mutated during denied CAS")
 	}
 }

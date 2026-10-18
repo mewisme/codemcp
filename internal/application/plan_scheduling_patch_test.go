@@ -50,7 +50,7 @@ func TestPlanSchedulingPatchPreservesCanonicalProgressAndCAS(t *testing.T) {
 		t.Fatal(err)
 	}
 	parsed, err := plandoc.ParseV2Frontmatter(after, "ordered-plan", plandoc.MainWorktreeID)
-	if err != nil || strings.TrimSpace(parsed.Details) != strings.TrimSpace(v2AuthoringDetails) || len(parsed.Tree.Phases) != len(tree.Phases) ||
+	if err != nil || !strings.Contains(parsed.Details, strings.TrimSpace(v2AuthoringDetails)) || len(parsed.Tree.Phases) != len(tree.Phases) ||
 		parsed.Tree.Scheduling.Priority != plandoc.PriorityP0 {
 		t.Fatalf("scheduling patch lost canonical task state/details: %#v %v", parsed.Tree.Scheduling, err)
 	}

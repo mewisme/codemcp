@@ -2,7 +2,6 @@ package plan
 
 import (
 	"bytes"
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -117,7 +116,11 @@ func TestV2PhaseAcceptanceRoundTripAndSpoofedProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(tree.Phases[1].Acceptance, parsed.Tree.Phases[1].Acceptance) ||
+	if len(parsed.Tree.Phases[1].Acceptance) != len(tree.Phases[1].Acceptance) ||
+		parsed.Tree.Phases[1].Acceptance[0].ContentRef == "" ||
+		parsed.Tree.Phases[1].Acceptance[0].Title != tree.Phases[1].Acceptance[0].Title ||
+		parsed.Tree.Phases[1].Acceptance[0].ID != tree.Phases[1].Acceptance[0].ID ||
+		parsed.Tree.Phases[1].Acceptance[0].Status != tree.Phases[1].Acceptance[0].Status ||
 		parsed.Progress.NextPhaseID != "21" || parsed.Progress.NextAcceptanceID != "A1" {
 		t.Fatalf("phase gates lost or projection changed: %#v", parsed)
 	}

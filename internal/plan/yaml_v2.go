@@ -48,7 +48,8 @@ type V2PlanData struct {
 
 type v2PhaseHeader struct {
 	ID             string           `yaml:"id"`
-	Title          string           `yaml:"title"`
+	Title          string           `yaml:"title,omitempty"`
+	ContentRef     string           `yaml:"content_ref,omitempty"`
 	LegacyOverview *string          `yaml:"overview,omitempty"`
 	Status         V2PhaseStatus    `yaml:"status"`
 	Tasks          []TreeTask       `yaml:"tasks"`
@@ -58,8 +59,9 @@ type v2PhaseHeader struct {
 type v2Header struct {
 	SchemaVersion int              `yaml:"schema_version"`
 	Name          string           `yaml:"name"`
-	Title         string           `yaml:"title"`
-	Overview      string           `yaml:"overview"`
+	Title         string           `yaml:"title,omitempty"`
+	Overview      string           `yaml:"overview,omitempty"`
+	ContentRef    string           `yaml:"content_ref,omitempty"`
 	Worktree      string           `yaml:"worktree"`
 	Execution     ExecutionPolicy  `yaml:"execution"`
 	Scheduling    *PlanScheduling  `yaml:"scheduling,omitempty"`
@@ -130,12 +132,47 @@ func v2ReadSchema() v2FieldSpec {
 	return schema
 }
 
+func v2ContentReadSchema() v2FieldSpec {
+	schema := v2Schema()
+	delete(schema.fields, "title")
+	delete(schema.fields, "overview")
+	schema.fields["content_ref"] = v2Scalar(true)
+	phase := schema.fields["phases"].item
+	delete(phase.fields, "title")
+	phase.fields["content_ref"] = v2Scalar(true)
+	task := phase.fields["tasks"].item
+	delete(task.fields, "title")
+	task.fields["content_ref"] = v2Scalar(true)
+	delete(task.fields, "details_ref")
+	acceptance := schema.fields["acceptance"].item
+	delete(acceptance.fields, "title")
+	acceptance.fields["content_ref"] = v2Scalar(true)
+	phaseAcceptance := phase.fields["acceptance"].item
+	delete(phaseAcceptance.fields, "title")
+	phaseAcceptance.fields["content_ref"] = v2Scalar(true)
+	return schema
+}
+
+func v2HasField(root *yaml.Node, field string) bool {
+	for index := 0; index+1 < len(root.Content); index += 2 {
+		if root.Content[index].Value == field {
+			return true
+		}
+	}
+	return false
+}
+
 func ParseV2Frontmatter(data []byte, expectedName, expectedWorktree string) (V2PlanData, error) {
 	root, details, err := decodeV2YAMLDocument(data)
 	if err != nil {
 		return V2PlanData{}, err
 	}
-	if err := validateV2Node(root, v2ReadSchema(), "frontmatter", 0, new(int)); err != nil {
+	contentRefs := v2HasField(root, "content_ref")
+	schema := v2ReadSchema()
+	if contentRefs {
+		schema = v2ContentReadSchema()
+	}
+	if err := validateV2Node(root, schema, "frontmatter", 0, new(int)); err != nil {
 		return V2PlanData{}, err
 	}
 	var header v2Header
@@ -146,7 +183,7 @@ func ParseV2Frontmatter(data []byte, expectedName, expectedWorktree string) (V2P
 		return V2PlanData{}, validationError(ErrorInvalidFormat, "schema_version", 0, "unsupported plan schema version")
 	}
 	tree := PlanTree{
-		Name: header.Name, Title: header.Title, Overview: header.Overview,
+		Name: header.Name, Title: header.Title, Overview: header.Overview, ContentRef: header.ContentRef,
 		Worktree: header.Worktree, Execution: header.Execution,
 		Acceptance: header.Acceptance,
 		Phases:     make([]TreePhase, 0, len(header.Phases)),
@@ -158,13 +195,18 @@ func ParseV2Frontmatter(data []byte, expectedName, expectedWorktree string) (V2P
 	hasLegacyPhaseOverview := false
 	for _, phase := range header.Phases {
 		tree.Phases = append(tree.Phases, TreePhase{
-			ID: phase.ID, Title: phase.Title, Tasks: phase.Tasks, Acceptance: phase.Acceptance,
+			ID: phase.ID, Title: phase.Title, ContentRef: phase.ContentRef, Tasks: phase.Tasks, Acceptance: phase.Acceptance,
 		})
 		if phase.LegacyOverview != nil {
 			hasLegacyPhaseOverview = true
 			if *phase.LegacyOverview != "" {
 				legacyPhaseContext = append(legacyPhaseContext, "**Context for "+phase.Title+"**\n\n"+*phase.LegacyOverview)
 			}
+		}
+	}
+	if contentRefs {
+		if err := hydrateV2ContentTree(&tree, details); err != nil {
+			return V2PlanData{}, err
 		}
 	}
 	if err := tree.Validate(); err != nil {

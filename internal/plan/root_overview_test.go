@@ -23,8 +23,11 @@ func TestRootOverviewIsOnlyAuthoredPhaseFreeOverview(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := original.Render()
-	if got := strings.Count(string(payload), "\noverview:"); got != 1 {
-		t.Fatalf("rendered overview appears %d times, want root only", got)
+	if got := strings.Count(string(payload), "\noverview:"); got != 0 {
+		t.Fatalf("new canonical schema must not embed overview in YAML: %d", got)
+	}
+	if !strings.Contains(string(payload), tree.Overview) || !strings.Contains(string(payload), "content_ref: plan-overview") {
+		t.Fatal("root Markdown overview or content reference missing")
 	}
 	parsed, err := ParseV2Frontmatter(payload, tree.Name, tree.Worktree)
 	if err != nil {
@@ -73,8 +76,8 @@ func TestLegacyNestedOverviewRetainsSourceHashAndMovesContextIntoDetails(t *test
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Count(string(migrated.Render()), "\noverview:"); got != 1 {
-				t.Fatalf("canonical rewrite retained nested overview (%d total)", got)
+			if got := strings.Count(string(migrated.Render()), "\noverview:"); got != 0 {
+				t.Fatalf("canonical rewrite retained YAML overview fields (%d total)", got)
 			}
 			if legacy.name == "content" && !strings.Contains(string(migrated.Render()), "Keep concurrent owners isolated.") {
 				t.Fatal("legacy semantic phase text lost")

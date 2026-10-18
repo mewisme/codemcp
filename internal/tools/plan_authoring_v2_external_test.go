@@ -39,10 +39,47 @@ func v2ToolArgs(t *testing.T, workspaceID, mode, name, id string, tree plandoc.P
 	if err := json.Unmarshal(encoded, &value); err != nil {
 		t.Fatal(err)
 	}
+	ref := func(prefix, id string) string {
+		return strings.ToLower(prefix + "-" + strings.NewReplacer(".", "-", "_", "-").Replace(id))
+	}
+	var content []string
+	value["content_ref"] = "plan-content"
+	delete(value, "title")
+	delete(value, "overview")
+	content = append(content, "## "+tree.Title+" {#plan-content}\n\n"+tree.Overview)
+	for index, phase := range tree.Phases {
+		phaseValue := value["phases"].([]any)[index].(map[string]any)
+		phaseRef := ref("phase", phase.ID)
+		phaseValue["content_ref"] = phaseRef
+		delete(phaseValue, "title")
+		content = append(content, "## "+phase.Title+" {#"+phaseRef+"}")
+		for taskIndex, task := range phase.Tasks {
+			taskValue := phaseValue["tasks"].([]any)[taskIndex].(map[string]any)
+			taskRef := ref("work", task.ID)
+			taskValue["content_ref"] = taskRef
+			delete(taskValue, "title")
+			delete(taskValue, "details_ref")
+			content = append(content, "## "+task.Title+" {#"+taskRef+"}")
+		}
+		for gateIndex, gate := range phase.Acceptance {
+			gateValue := phaseValue["acceptance"].([]any)[gateIndex].(map[string]any)
+			gateRef := ref("gate-"+phase.ID, gate.ID)
+			gateValue["content_ref"] = gateRef
+			delete(gateValue, "title")
+			content = append(content, "## "+gate.Title+" {#"+gateRef+"}")
+		}
+	}
+	for index, gate := range tree.Acceptance {
+		gateValue := value["acceptance"].([]any)[index].(map[string]any)
+		gateRef := ref("terminal", gate.ID)
+		gateValue["content_ref"] = gateRef
+		delete(gateValue, "title")
+		content = append(content, "## "+gate.Title+" {#"+gateRef+"}")
+	}
 	args := map[string]any{
 		"workspace_id": workspaceID, "mode": mode, "name": name,
 		"schema_version": float64(2), "plan_tree": value,
-		"details": "## Owner contract\n\nOnly the owner changes active state.",
+		"details": strings.Join(content, "\n\n") + "\n\n## Owner contract\n\nOnly the owner changes active state.",
 	}
 	if id != "" {
 		args["expected_content_id"] = id
@@ -71,16 +108,16 @@ func TestV2CreatePlanToolSchemaAndStructuralAuthoring(t *testing.T) {
 	}
 	planTreeSchema := properties["plan_tree"].(map[string]any)
 	treeProperties := planTreeSchema["properties"].(map[string]any)
-	if _, exists := treeProperties["overview"]; !exists {
-		t.Fatal("V2 root overview must be declared")
+	if _, exists := treeProperties["overview"]; exists {
+		t.Fatal("V2 root overview belongs in content, not the schema")
 	}
 	rootRequired := planTreeSchema["required"].([]any)
-	foundRootOverview := false
+	foundRootRef := false
 	for _, field := range rootRequired {
-		foundRootOverview = foundRootOverview || field == "overview"
+		foundRootRef = foundRootRef || field == "content_ref"
 	}
-	if !foundRootOverview {
-		t.Fatal("V2 root overview must be required")
+	if !foundRootRef {
+		t.Fatal("V2 root content_ref must be required")
 	}
 	phaseSchema := treeProperties["phases"].(map[string]any)["items"].(map[string]any)
 	if phaseSchema["additionalProperties"] != false {

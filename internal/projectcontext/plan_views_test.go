@@ -41,6 +41,7 @@ func writeDetailedContextPlan(t *testing.T, workspaceRoot, name string, tasks in
 		}
 		if i == tasks {
 			task.DetailsRef = "transport-recovery"
+			task.ContentRef = "transport-recovery"
 		}
 		tree.Phases[0].Tasks = append(tree.Phases[0].Tasks, task)
 	}
@@ -111,7 +112,7 @@ func TestSelectedV2PlanShowsCompactOverviewOrderedTaskTreeAndExplicitDetails(t *
 	}
 	task := selected.Summary.Plans.RequestedTask
 	if task == nil || task.Task.ID != opts.PlanTaskID ||
-		task.Task.DetailsRef != "transport-recovery" || task.ContentID != plans.Selected.ContentID ||
+		task.Task.ContentRef != "transport-recovery" || task.ContentID != plans.Selected.ContentID ||
 		!task.Available || !task.Truncated || task.OriginalBytes <= MaxSelectedPlanDetailBytes ||
 		len(task.Content) > MaxSelectedPlanDetailBytes || !utf8.ValidString(task.Content) ||
 		task.Heading != "Transport recovery" {

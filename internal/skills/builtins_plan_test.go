@@ -13,10 +13,10 @@ func TestBuiltinCreatePlanSkillDocumentsVersionedAuthoringAndPhaseClosure(t *tes
 	for _, expected := range []string{
 		"New plans should use the V2 schema",
 		"schema_version=2",
-		"The only overview is plan_tree.overview at the root",
-		"phases have no overview field",
+		"No descriptive title or overview is authored in YAML",
+		"content_ref",
 		"plan_tree",
-		"semantic Markdown details",
+		"Markdown details containing all descriptive titles",
 		"single canonical YAML tree/frontmatter",
 		"V2 must never contain an embedded # Implementation order",
 		"separate implementation_order, or legacy plan_content",

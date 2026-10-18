@@ -36,7 +36,7 @@ func ParseVersioned(data []byte) (VersionedDocument, error) {
 		if err != nil {
 			return VersionedDocument{}, err
 		}
-		if parsed.HasLegacyPhaseOverview {
+		if parsed.HasLegacyPhaseOverview || parsed.Tree.ContentRef == "" {
 			sum := sha256.Sum256(data)
 			canonical.rendered = append([]byte(nil), data...)
 			canonical.contentID = "sha256:" + hex.EncodeToString(sum[:])
@@ -52,7 +52,11 @@ func NewVersionedV2(tree PlanTree, details string) (VersionedDocument, error) {
 	if err != nil {
 		return VersionedDocument{}, err
 	}
-	return VersionedDocument{schemaVersion: V2SchemaVersion, canonical: canonical, tree: tree}, nil
+	parsed, err := ParseV2Frontmatter(canonical.Render(), tree.Name, tree.Worktree)
+	if err != nil {
+		return VersionedDocument{}, err
+	}
+	return VersionedDocument{schemaVersion: V2SchemaVersion, canonical: canonical, tree: parsed.Tree}, nil
 }
 
 func (document VersionedDocument) SchemaVersion() int {
@@ -230,6 +234,13 @@ func ValidateVersionedUpdate(previous, next VersionedDocument) error {
 		}
 		for _, phase := range previous.tree.Phases {
 			for _, task := range phase.Tasks {
+				if task.Status == TaskCompleted && task.ContentRef != "" {
+					before, exists := previousDetails.DetailByRef(task.ContentRef)
+					after, remains := nextDetails.DetailByRef(task.ContentRef)
+					if !exists || !remains || before != after {
+						return validationError(ErrorStateRegression, "content_ref", 0, "Markdown content for completed work cannot change")
+					}
+				}
 				if task.Status != TaskCompleted || task.DetailsRef == "" {
 					continue
 				}
