@@ -118,6 +118,13 @@ func (document VersionedDocument) CompletedPhaseCount() int {
 	return document.canonical.Progress().CompletedPhases
 }
 
+func (document VersionedDocument) NextAction() (V2NextAction, bool) {
+	if document.schemaVersion != V2SchemaVersion {
+		return V2NextAction{}, false
+	}
+	return document.tree.NextAction()
+}
+
 func (document VersionedDocument) NextPhase() (Phase, bool) {
 	if document.schemaVersion == 1 {
 		return document.legacy.NextPhase()

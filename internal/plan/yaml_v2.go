@@ -27,12 +27,13 @@ const (
 )
 
 type V2Progress struct {
-	TotalPhases     int    `yaml:"total_phases" json:"total_phases"`
-	CompletedPhases int    `yaml:"completed_phases" json:"completed_phases"`
-	TotalTasks      int    `yaml:"total_tasks" json:"total_tasks"`
-	CompletedTasks  int    `yaml:"completed_tasks" json:"completed_tasks"`
-	NextPhaseID     string `yaml:"next_phase_id,omitempty" json:"next_phase_id,omitempty"`
-	NextTaskID      string `yaml:"next_task_id,omitempty" json:"next_task_id,omitempty"`
+	TotalPhases      int    `yaml:"total_phases" json:"total_phases"`
+	CompletedPhases  int    `yaml:"completed_phases" json:"completed_phases"`
+	TotalTasks       int    `yaml:"total_tasks" json:"total_tasks"`
+	CompletedTasks   int    `yaml:"completed_tasks" json:"completed_tasks"`
+	NextPhaseID      string `yaml:"next_phase_id,omitempty" json:"next_phase_id,omitempty"`
+	NextTaskID       string `yaml:"next_task_id,omitempty" json:"next_task_id,omitempty"`
+	NextAcceptanceID string `yaml:"next_acceptance_id,omitempty" json:"next_acceptance_id,omitempty"`
 }
 
 type V2PlanData struct {
@@ -44,11 +45,12 @@ type V2PlanData struct {
 }
 
 type v2PhaseHeader struct {
-	ID       string        `yaml:"id"`
-	Title    string        `yaml:"title"`
-	Overview string        `yaml:"overview"`
-	Status   V2PhaseStatus `yaml:"status"`
-	Tasks    []TreeTask    `yaml:"tasks"`
+	ID         string           `yaml:"id"`
+	Title      string           `yaml:"title"`
+	Overview   string           `yaml:"overview"`
+	Status     V2PhaseStatus    `yaml:"status"`
+	Tasks      []TreeTask       `yaml:"tasks"`
+	Acceptance []TreeAcceptance `yaml:"acceptance,omitempty"`
 }
 
 type v2Header struct {
@@ -88,13 +90,13 @@ func v2Schema() v2FieldSpec {
 		"id": v2Scalar(true), "title": v2Scalar(true), "status": v2Scalar(true),
 		"blocked_reason": v2Scalar(false), "details_ref": v2Scalar(false), "evidence": v2Scalar(false),
 	})
-	phase := v2Object(true, map[string]v2FieldSpec{
-		"id": v2Scalar(true), "title": v2Scalar(true), "overview": v2Scalar(false),
-		"status": v2Scalar(false), "tasks": v2List(true, task),
-	})
 	acceptance := v2Object(true, map[string]v2FieldSpec{
 		"id": v2Scalar(true), "title": v2Scalar(true), "status": v2Scalar(true),
 		"blocked_reason": v2Scalar(false),
+	})
+	phase := v2Object(true, map[string]v2FieldSpec{
+		"id": v2Scalar(true), "title": v2Scalar(true), "overview": v2Scalar(false),
+		"status": v2Scalar(false), "tasks": v2List(true, task), "acceptance": v2List(false, acceptance),
 	})
 	return v2Object(true, map[string]v2FieldSpec{
 		"schema_version": v2Scalar(true),
@@ -107,7 +109,7 @@ func v2Schema() v2FieldSpec {
 		"progress": v2Object(false, map[string]v2FieldSpec{
 			"total_phases": v2Scalar(true), "completed_phases": v2Scalar(true),
 			"total_tasks": v2Scalar(true), "completed_tasks": v2Scalar(true),
-			"next_phase_id": v2Scalar(false), "next_task_id": v2Scalar(false),
+			"next_phase_id": v2Scalar(false), "next_task_id": v2Scalar(false), "next_acceptance_id": v2Scalar(false),
 		}),
 		"phases":     v2List(true, phase),
 		"acceptance": v2List(true, acceptance),
@@ -137,7 +139,7 @@ func ParseV2Frontmatter(data []byte, expectedName, expectedWorktree string) (V2P
 	}
 	for _, phase := range header.Phases {
 		tree.Phases = append(tree.Phases, TreePhase{
-			ID: phase.ID, Title: phase.Title, Overview: phase.Overview, Tasks: phase.Tasks,
+			ID: phase.ID, Title: phase.Title, Overview: phase.Overview, Tasks: phase.Tasks, Acceptance: phase.Acceptance,
 		})
 	}
 	if err := tree.Validate(); err != nil {
@@ -330,7 +332,11 @@ func (tree PlanTree) DerivedV2Progress() V2Progress {
 			}
 		}
 	}
-	progress.NextPhaseID, progress.NextTaskID, _ = tree.NextIncompleteTask()
+	if action, ok := tree.NextAction(); ok {
+		progress.NextPhaseID = action.PhaseID
+		progress.NextTaskID = action.TaskID
+		progress.NextAcceptanceID = action.AcceptanceID
+	}
 	return progress
 }
 
@@ -343,8 +349,12 @@ func (phase TreePhase) DerivedV2Status() V2PhaseStatus {
 		activity = activity || task.Status != TaskPending
 		blocked = blocked || task.Status == TaskBlocked
 	}
-	if allDone && len(phase.Tasks) > 0 {
+	if allDone && len(phase.Tasks) > 0 && !hasIncompleteAcceptance(phase.Acceptance) {
 		return V2PhaseCompleted
+	}
+	for _, gate := range phase.Acceptance {
+		blocked = blocked || gate.Status == TaskBlocked
+		activity = activity || gate.Status != TaskPending
 	}
 	if blocked {
 		return V2PhaseBlocked

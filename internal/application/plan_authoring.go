@@ -55,16 +55,17 @@ type PlanPhaseSummary struct {
 }
 
 type PlanAuthoringResult struct {
-	Path                string            `json:"path"`
-	WorktreeID          string            `json:"worktree_id"`
-	Archived            bool              `json:"archived"`
-	Name                string            `json:"name"`
-	ContentID           string            `json:"content_id"`
-	Status              plandoc.Status    `json:"status"`
-	PhaseCount          int               `json:"phase_count"`
-	CompletedPhaseCount int               `json:"completed_phase_count"`
-	NextPhase           *PlanPhaseSummary `json:"next_phase,omitempty"`
-	DryRun              bool              `json:"dry_run"`
+	Path                string                `json:"path"`
+	WorktreeID          string                `json:"worktree_id"`
+	Archived            bool                  `json:"archived"`
+	Name                string                `json:"name"`
+	ContentID           string                `json:"content_id"`
+	Status              plandoc.Status        `json:"status"`
+	PhaseCount          int                   `json:"phase_count"`
+	CompletedPhaseCount int                   `json:"completed_phase_count"`
+	NextPhase           *PlanPhaseSummary     `json:"next_phase,omitempty"`
+	NextAction          *plandoc.V2NextAction `json:"next_action,omitempty"`
+	DryRun              bool                  `json:"dry_run"`
 }
 
 type PlanAuthoringService struct {
@@ -600,6 +601,9 @@ func planAuthoringResult(target planAuthoringTarget, name string, document pland
 	}
 	if next, ok := document.NextPhase(); ok {
 		result.NextPhase = &PlanPhaseSummary{ID: next.ID, Title: next.Title}
+	}
+	if action, ok := document.NextAction(); ok {
+		result.NextAction = &action
 	}
 	return result
 }

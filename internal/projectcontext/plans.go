@@ -61,16 +61,17 @@ type PlanPhaseSummary struct {
 }
 
 type PlanSummary struct {
-	Name                string            `json:"name"`
-	Title               string            `json:"title"`
-	Path                string            `json:"path"`
-	Archived            bool              `json:"archived"`
-	Metadata            plandoc.Metadata  `json:"metadata"`
-	ContentID           string            `json:"content_id"`
-	Status              plandoc.Status    `json:"status"`
-	PhaseCount          int               `json:"phase_count"`
-	CompletedPhaseCount int               `json:"completed_phase_count"`
-	NextPhase           *PlanPhaseSummary `json:"next_phase,omitempty"`
+	Name                string                `json:"name"`
+	Title               string                `json:"title"`
+	Path                string                `json:"path"`
+	Archived            bool                  `json:"archived"`
+	Metadata            plandoc.Metadata      `json:"metadata"`
+	ContentID           string                `json:"content_id"`
+	Status              plandoc.Status        `json:"status"`
+	PhaseCount          int                   `json:"phase_count"`
+	CompletedPhaseCount int                   `json:"completed_phase_count"`
+	NextPhase           *PlanPhaseSummary     `json:"next_phase,omitempty"`
+	NextAction          *plandoc.V2NextAction `json:"next_action,omitempty"`
 }
 
 type PlanDiagnostic struct {
@@ -346,6 +347,9 @@ func readPlanSummary(root *os.Root, scopeDir, filename, worktreeID string, archi
 	if next, ok := document.NextPhase(); ok {
 		summary.NextPhase = &PlanPhaseSummary{ID: next.ID, Title: next.Title}
 	}
+	if action, ok := document.NextAction(); ok {
+		summary.NextAction = &action
+	}
 	return summary, nil
 }
 
@@ -389,6 +393,10 @@ func clonePlanSummary(summary PlanSummary) *PlanSummary {
 	if summary.NextPhase != nil {
 		next := *summary.NextPhase
 		copy.NextPhase = &next
+	}
+	if summary.NextAction != nil {
+		action := *summary.NextAction
+		copy.NextAction = &action
 	}
 	return &copy
 }

@@ -42,11 +42,12 @@ func NewV2CanonicalDocument(tree PlanTree, details string) (V2CanonicalDocument,
 	}
 	for _, phase := range tree.Phases {
 		header.Phases = append(header.Phases, v2PhaseHeader{
-			ID:       phase.ID,
-			Title:    phase.Title,
-			Overview: phase.Overview,
-			Status:   phase.DerivedV2Status(),
-			Tasks:    phase.Tasks,
+			ID:         phase.ID,
+			Title:      phase.Title,
+			Overview:   phase.Overview,
+			Status:     phase.DerivedV2Status(),
+			Tasks:      phase.Tasks,
+			Acceptance: phase.Acceptance,
 		})
 	}
 	encoded, err := yaml.Marshal(header)

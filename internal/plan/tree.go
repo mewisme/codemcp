@@ -68,10 +68,11 @@ type TreeTask struct {
 }
 
 type TreePhase struct {
-	ID       string     `json:"id" yaml:"id"`
-	Title    string     `json:"title" yaml:"title"`
-	Overview string     `json:"overview,omitempty" yaml:"overview,omitempty"`
-	Tasks    []TreeTask `json:"tasks" yaml:"tasks"`
+	ID         string           `json:"id" yaml:"id"`
+	Title      string           `json:"title" yaml:"title"`
+	Overview   string           `json:"overview,omitempty" yaml:"overview,omitempty"`
+	Tasks      []TreeTask       `json:"tasks" yaml:"tasks"`
+	Acceptance []TreeAcceptance `json:"acceptance,omitempty" yaml:"acceptance,omitempty"`
 }
 
 type TreeAcceptance struct {
@@ -169,17 +170,37 @@ func (tree PlanTree) Validate() error {
 				incompleteTask = true
 			}
 		}
-		if !incompleteTask && incompletePhase {
-			return validationError(ErrorStateRegression, field, 0, "completed phases must form an ordered prefix")
+		if len(phase.Acceptance) > MaxTreeAcceptance {
+			return validationError(ErrorInvalidChecklist, field+".acceptance", 0, "too many phase acceptance gates")
 		}
-		if incompleteTask {
+		if err := validateTreeAcceptance(phase.Acceptance, !incompleteTask, field+".acceptance"); err != nil {
+			return err
+		}
+		if !incompleteTask && !hasIncompleteAcceptance(phase.Acceptance) {
+			if incompletePhase {
+				return validationError(ErrorStateRegression, field, 0, "completed phases must form an ordered prefix")
+			}
+		} else {
 			incompletePhase = true
 		}
 	}
-	acceptanceIDs := make(map[string]struct{}, len(tree.Acceptance))
+	return validateTreeAcceptance(tree.Acceptance, !incompletePhase, "acceptance")
+}
+
+func hasIncompleteAcceptance(gates []TreeAcceptance) bool {
+	for _, gate := range gates {
+		if gate.Status != TaskCompleted {
+			return true
+		}
+	}
+	return false
+}
+
+func validateTreeAcceptance(gates []TreeAcceptance, prerequisitesCompleted bool, fieldPrefix string) error {
+	acceptanceIDs := make(map[string]struct{}, len(gates))
 	seenIncompleteAcceptance := false
-	for index, gate := range tree.Acceptance {
-		field := fmt.Sprintf("acceptance[%d]", index)
+	for index, gate := range gates {
+		field := fmt.Sprintf("%s[%d]", fieldPrefix, index)
 		if !treeAcceptancePattern.MatchString(gate.ID) || len(gate.ID) > MaxTreeTaskIDLength {
 			return validationError(ErrorInvalidChecklist, field+".id", 0, "acceptance identifier must be a positive A-number")
 		}
@@ -193,8 +214,8 @@ func (tree PlanTree) Validate() error {
 		if err := validateTaskState(gate.Status, gate.BlockedReason, field); err != nil {
 			return err
 		}
-		if gate.Status == TaskCompleted && incompletePhase {
-			return validationError(ErrorStateRegression, field+".status", 0, "acceptance cannot complete before all phases")
+		if gate.Status == TaskCompleted && !prerequisitesCompleted {
+			return validationError(ErrorStateRegression, field+".status", 0, "acceptance cannot complete before required work")
 		}
 		if gate.Status == TaskCompleted && seenIncompleteAcceptance {
 			return validationError(ErrorStateRegression, field+".status", 0, "completed acceptance gates must form an ordered prefix")
@@ -206,15 +227,46 @@ func (tree PlanTree) Validate() error {
 	return nil
 }
 
-func (tree PlanTree) NextIncompleteTask() (string, string, bool) {
+type V2NextAction struct {
+	Kind         string `json:"kind"`
+	PhaseID      string `json:"phase_id,omitempty"`
+	TaskID       string `json:"task_id,omitempty"`
+	AcceptanceID string `json:"acceptance_id,omitempty"`
+}
+
+const (
+	V2ActionTask               = "task"
+	V2ActionPhaseAcceptance    = "phase_acceptance"
+	V2ActionTerminalAcceptance = "terminal_acceptance"
+)
+
+func (tree PlanTree) NextAction() (V2NextAction, bool) {
 	for _, phase := range tree.Phases {
 		for _, task := range phase.Tasks {
 			if task.Status != TaskCompleted {
-				return phase.ID, task.ID, true
+				return V2NextAction{Kind: V2ActionTask, PhaseID: phase.ID, TaskID: task.ID}, true
+			}
+		}
+		for _, gate := range phase.Acceptance {
+			if gate.Status != TaskCompleted {
+				return V2NextAction{Kind: V2ActionPhaseAcceptance, PhaseID: phase.ID, AcceptanceID: gate.ID}, true
 			}
 		}
 	}
-	return "", "", false
+	for _, gate := range tree.Acceptance {
+		if gate.Status != TaskCompleted {
+			return V2NextAction{Kind: V2ActionTerminalAcceptance, AcceptanceID: gate.ID}, true
+		}
+	}
+	return V2NextAction{}, false
+}
+
+func (tree PlanTree) NextIncompleteTask() (string, string, bool) {
+	action, found := tree.NextAction()
+	if !found || action.Kind == V2ActionTerminalAcceptance {
+		return "", "", false
+	}
+	return action.PhaseID, action.TaskID, true
 }
 
 func ValidatePlanTreeUpdate(previous, next PlanTree) error {
@@ -236,12 +288,10 @@ func ValidatePlanTreeUpdate(previous, next PlanTree) error {
 	}
 	for index, priorPhase := range previous.Phases {
 		nextIndex, exists := nextPhases[priorPhase.ID]
-		completedPhase := true
+		completedPhase := priorPhase.DerivedV2Status() == V2PhaseCompleted
 		hasCompletedTasks := false
 		for _, task := range priorPhase.Tasks {
-			if task.Status != TaskCompleted {
-				completedPhase = false
-			} else {
+			if task.Status == TaskCompleted {
 				hasCompletedTasks = true
 			}
 		}
@@ -252,6 +302,17 @@ func ValidatePlanTreeUpdate(previous, next PlanTree) error {
 			continue
 		}
 		updated := next.Phases[nextIndex]
+		if hasCompletedTasks && len(updated.Acceptance) < len(priorPhase.Acceptance) {
+			return validationError(ErrorStateRegression, "phases.acceptance", 0, "started phase cannot remove existing acceptance requirements")
+		}
+		if hasCompletedTasks {
+			for gateIndex, gate := range priorPhase.Acceptance {
+				updatedGate := updated.Acceptance[gateIndex]
+				if updatedGate.ID != gate.ID || updatedGate.Title != gate.Title {
+					return validationError(ErrorStateRegression, "phases.acceptance", 0, "started phase cannot replace or reorder acceptance requirements")
+				}
+			}
+		}
 		if hasCompletedTasks && (nextIndex != index || updated.Title != priorPhase.Title) {
 			return validationError(ErrorStateRegression, "phases", 0, "phase with completed work cannot change identity or position")
 		}
@@ -269,6 +330,24 @@ func ValidatePlanTreeUpdate(previous, next PlanTree) error {
 			currentIndex, ok := currentTasks[task.ID]
 			if !ok || currentIndex != taskIndex || !reflect.DeepEqual(updated.Tasks[currentIndex], task) {
 				return validationError(ErrorStateRegression, "phases.tasks", 0, "completed task identity, position or state cannot change")
+			}
+		}
+		for gateIndex, gate := range priorPhase.Acceptance {
+			if gate.Status != TaskCompleted {
+				continue
+			}
+			if gateIndex >= len(updated.Acceptance) || !reflect.DeepEqual(updated.Acceptance[gateIndex], gate) {
+				return validationError(ErrorStateRegression, "phases.acceptance", 0, "completed phase acceptance cannot change identity, position or state")
+			}
+		}
+	}
+	if previous.DerivedV2Progress().CompletedPhases == len(previous.Phases) {
+		if len(next.Acceptance) < len(previous.Acceptance) {
+			return validationError(ErrorStateRegression, "acceptance", 0, "terminal acceptance cannot be removed after phase completion")
+		}
+		for index, gate := range previous.Acceptance {
+			if next.Acceptance[index].ID != gate.ID || next.Acceptance[index].Title != gate.Title {
+				return validationError(ErrorStateRegression, "acceptance", 0, "terminal acceptance identity cannot change after phase completion")
 			}
 		}
 	}
