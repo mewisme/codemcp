@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The plan engine now has a typed ordered task/acceptance model with stable phase and task identifiers, validated task states, immutable completed-work checks, semantic details references and an explicit execution policy: one phase per session by default, with an opt-in continuous mode reserved for a future trusted phase-rebinding runtime. Legacy plan parsing and execution remain unchanged.
+
 - CI now validates newly added and renamed implementation artifacts for leaked local planning identifiers, including numeric execution-step names and plan slugs, while preserving historical files and allowing genuine product lifecycle/progress concepts. The check also reviews newly introduced test identifiers and source comments rather than rewriting existing code.
 
 - Desktop component restart now distinguishes legacy Go initiation ACK from a verified terminal result. Only a matching run/target/component generation, Go operation ID, newer owner revision and terminal `ready` status can show verified success; failed/degraded/cancelled outcomes remain explicit. Rust native operation replies (including long-lived login and reviewer decisions) are revalidated against the currently connected client after IPC completion, and restart requires explicit confirmation plus target/run/generation binding. The legacy service restart transport is tested as ACK-only and stays an explicit parity gap until the Go component-action ledger is exposed end-to-end with a correlated operation receipt.
