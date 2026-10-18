@@ -157,7 +157,7 @@ impl DesktopSurfaceHost {
             persist_profile_ready,
             primary_last_url: Mutex::new(primary_last_url.and_then(|url| safe_primary_url(&url))),
             persist_primary_last_url,
-            max_surfaces: MAX_PRODUCTION_SURFACES,
+            max_surfaces: MAX_SURFACES,
             surfaces: Mutex::new(HashMap::new()),
             next_generation: std::sync::atomic::AtomicU64::new(1),
             retired_runtimes: Mutex::new(HashSet::new()),

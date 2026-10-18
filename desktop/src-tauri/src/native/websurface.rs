@@ -64,12 +64,12 @@ use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, CoTaskMemPWSTR};
 
 use crate::protocol::{
     validate_id, CallbackHandler, ErrorCode, HostCapabilities, ProtocolError, SurfaceCapabilities,
+    MAX_SURFACES,
 };
 
 pub const PRIMARY_SURFACE: &str = "surface-primary";
 pub const CHILD_SURFACE_ONE: &str = "surface-child-1";
 pub const CHILD_SURFACE_TWO: &str = "surface-child-2";
-const MAX_PRODUCTION_SURFACES: usize = 8;
 const MAX_KNOWN_RUNTIME_AGENTS: usize = 256;
 const MAX_SURFACE_URL_BYTES: usize = 8 * 1024;
 const MAX_SURFACE_EXPRESSION_BYTES: usize = 32 * 1024;

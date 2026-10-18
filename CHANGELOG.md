@@ -69,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop ChatGPT WebSurface allocation no longer caps managed subagents at eight while `agent.max_parallel` allows more. The native host now uses the Desktop protocol's bounded surface ceiling, leaving configured managed-agent concurrency to the Go manager and preserving a separate surface for the primary ChatGPT session.
+
 - Workspace CodeGraph index initialization and synchronization now require an explicit Desktop confirmation in both the typed client and authenticated Go operation gateway. Project Context reads classify missing workspace IDs, unknown registrations and out-of-scope project paths with typed errors instead of generic internal failures; Desktop context/index tests verify checksum and truncation reporting, source-change freshness, stale run rejection and real offline init/sync receipts.
 
 - Desktop runtime configuration actions now require confirmed safe export and reject generic credential reveal/rotation or unrestricted configuration mutations. The Integrations CodeGraph enable/disable path remains limited to Go-owned boolean settings with an expected value, while independent Go transport and UI tests verify secret-excluded exports and configuration validity. Desktop version/about responses now exclude private executable and configuration filesystem paths.

@@ -11,6 +11,6 @@ pub use client::{
 pub use contract::{
     validate_id, ChannelRole, ClientError, Envelope, ErrorCode, Hello, HostCapabilities,
     MessageKind, ProtocolError, Secret, SessionBinding, SurfaceCapabilities, WireFrame,
-    MAX_CREDENTIAL_BYTES, MAX_FRAME_BYTES, MAX_PAYLOAD_BYTES, VERSION,
+    MAX_CREDENTIAL_BYTES, MAX_FRAME_BYTES, MAX_PAYLOAD_BYTES, MAX_SURFACES, VERSION,
 };
 pub use transport::EndpointAddress;

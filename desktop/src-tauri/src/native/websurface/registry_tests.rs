@@ -2056,7 +2056,7 @@ fn advertises_only_proven_native_surface_capabilities() {
     .unwrap();
     let capabilities = supported.host_capabilities("webview2");
     assert!(capabilities.profile_ready);
-    assert_eq!(capabilities.max_surfaces, MAX_PRODUCTION_SURFACES);
+    assert_eq!(capabilities.max_surfaces, MAX_SURFACES);
     assert!(capabilities.surface.navigate);
     assert!(capabilities.surface.evaluate);
     assert!(capabilities.surface.close);
@@ -2329,6 +2329,46 @@ async fn login_logout_keeps_profile_opaque_and_cleans_native_storage() {
 }
 
 #[tokio::test]
+async fn configured_agent_capacity_can_exceed_eight_surfaces_with_a_primary() {
+    let adapter = FakeAdapter::supported();
+    let host = DesktopSurfaceHost::new(
+        adapter.clone(),
+        PROFILE.to_owned(),
+        true,
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
+    let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
+    callbacks
+        .handle(
+            SURFACE_CREATE_CALLBACK,
+            Some(json!({
+                "surface_id": "surface_ffffffffffffffff",
+                "owner": "launcher_primary"
+            })),
+        )
+        .await
+        .unwrap();
+    for index in 0..20 {
+        callbacks
+            .handle(
+                SURFACE_CREATE_CALLBACK,
+                Some(json!({
+                    "surface_id": format!("surface_{index:016x}"),
+                    "owner": "managed_agent",
+                    "agent_id": format!("agent_{index:016x}"),
+                    "workspace_id": "ws_test"
+                })),
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(adapter.state.lock().unwrap().labels.len(), 21);
+    host.release_runtime(RUNTIME_A);
+    assert!(adapter.state.lock().unwrap().labels.is_empty());
+}
+
+#[tokio::test]
 async fn capacity_and_runtime_release_are_deterministic() {
     let adapter = FakeAdapter::supported();
     let host = DesktopSurfaceHost::new(
@@ -2339,7 +2379,7 @@ async fn capacity_and_runtime_release_are_deterministic() {
     )
     .unwrap();
     let callbacks = host.callback_handler(RUNTIME_A.to_owned()).unwrap();
-    for index in 0..MAX_PRODUCTION_SURFACES {
+    for index in 0..MAX_SURFACES {
         callbacks
             .handle(
                 SURFACE_CREATE_CALLBACK,
@@ -2378,10 +2418,7 @@ async fn capacity_and_runtime_release_are_deterministic() {
         .unwrap();
 
     host.release_runtime(RUNTIME_B);
-    assert_eq!(
-        adapter.state.lock().unwrap().labels.len(),
-        MAX_PRODUCTION_SURFACES
-    );
+    assert_eq!(adapter.state.lock().unwrap().labels.len(), MAX_SURFACES);
     host.release_runtime(RUNTIME_A);
     assert!(adapter.state.lock().unwrap().labels.is_empty());
 }
