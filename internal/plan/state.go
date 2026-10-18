@@ -40,6 +40,10 @@ func validateWorkspaceState(root string, mainWorktree, validateLinkedWorktrees b
 	if err != nil {
 		return err
 	}
+	worktreeID := MainWorktreeID
+	if !mainWorktree {
+		worktreeID = filepath.Base(root)
+	}
 	for _, entry := range entries {
 		name := entry.Name()
 		path := filepath.Join(root, name)
@@ -54,7 +58,7 @@ func validateWorkspaceState(root string, mainWorktree, validateLinkedWorktrees b
 			if !entryInfo.IsDir() {
 				return fmt.Errorf("workspace completed-plan archive must be a real directory: %s", name)
 			}
-			if err := validateDoneDirectory(path); err != nil {
+			if err := validateDoneDirectory(path, worktreeID); err != nil {
 				return err
 			}
 			continue
@@ -63,7 +67,7 @@ func validateWorkspaceState(root string, mainWorktree, validateLinkedWorktrees b
 			if !entryInfo.IsDir() {
 				return fmt.Errorf("workspace abandoned-plan archive must be a real directory: %s", name)
 			}
-			if err := validateArchiveDirectory(path); err != nil {
+			if err := validateArchiveDirectory(path, worktreeID); err != nil {
 				return err
 			}
 			continue
@@ -119,14 +123,18 @@ func validateWorkspaceState(root string, mainWorktree, validateLinkedWorktrees b
 		if planName == repairTarget {
 			continue
 		}
-		if _, err := Parse(data); err != nil {
+		document, err := ParseVersioned(data)
+		if err != nil {
 			return fmt.Errorf("workspace plan %q is invalid: %w", planName, err)
+		}
+		if err := validateVersionedScope(document, planName, worktreeID); err != nil {
+			return fmt.Errorf("workspace plan %q has invalid scope: %w", planName, err)
 		}
 	}
 	return nil
 }
 
-func validateDoneDirectory(root string) error {
+func validateDoneDirectory(root, worktreeID string) error {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err
@@ -147,18 +155,21 @@ func validateDoneDirectory(root string) error {
 		if err != nil {
 			return err
 		}
-		document, err := Parse(data)
+		document, err := ParseVersioned(data)
 		if err != nil {
 			return fmt.Errorf("completed plan %q is invalid: %w", planName, err)
 		}
 		if document.Status() != StatusCompleted {
 			return fmt.Errorf("completed-plan archive contains non-completed plan %q", planName)
 		}
+		if err := validateVersionedScope(document, planName, worktreeID); err != nil {
+			return fmt.Errorf("completed plan %q has invalid scope: %w", planName, err)
+		}
 	}
 	return nil
 }
 
-func validateArchiveDirectory(root string) error {
+func validateArchiveDirectory(root, worktreeID string) error {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err
@@ -182,8 +193,12 @@ func validateArchiveDirectory(root string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := Parse(data); err != nil {
+		document, err := ParseVersioned(data)
+		if err != nil {
 			return fmt.Errorf("abandoned plan %q is invalid: %w", name, err)
+		}
+		if err := validateVersionedScope(document, strings.TrimSuffix(name, ".md"), worktreeID); err != nil {
+			return fmt.Errorf("abandoned plan %q has invalid scope: %w", name, err)
 		}
 	}
 	return nil
@@ -208,12 +223,20 @@ func validateWorktreeDirectory(root string) error {
 	return nil
 }
 
+func validateVersionedScope(document VersionedDocument, name, worktreeID string) error {
+	if document.SchemaVersion() != V2SchemaVersion {
+		return nil
+	}
+	_, err := document.WithArtifactMetadata(name, worktreeID)
+	return err
+}
+
 func EquivalentDocuments(left, right []byte) (bool, error) {
-	leftDocument, err := Parse(left)
+	leftDocument, err := ParseVersioned(left)
 	if err != nil {
 		return false, err
 	}
-	rightDocument, err := Parse(right)
+	rightDocument, err := ParseVersioned(right)
 	if err != nil {
 		return false, err
 	}

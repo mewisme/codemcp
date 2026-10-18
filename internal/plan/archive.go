@@ -70,7 +70,7 @@ func reconcilePlanScope(scopeRoot, worktreeID string) error {
 		if err != nil {
 			return err
 		}
-		document, err := Parse(data)
+		document, err := ParseVersioned(data)
 		if err != nil {
 			continue
 		}
@@ -103,7 +103,7 @@ func reconcilePlanScope(scopeRoot, worktreeID string) error {
 		}
 		target := filepath.Join(doneRoot, name)
 		if existing, err := os.ReadFile(target); err == nil {
-			existingDocument, parseErr := Parse(existing)
+			existingDocument, parseErr := ParseVersioned(existing)
 			if parseErr != nil {
 				continue
 			}
@@ -159,7 +159,7 @@ func reconcileDoneMetadata(doneRoot, worktreeID string) error {
 		if err != nil {
 			return err
 		}
-		document, err := Parse(data)
+		document, err := ParseVersioned(data)
 		if err != nil || document.Status() != StatusCompleted {
 			continue
 		}

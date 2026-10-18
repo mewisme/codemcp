@@ -499,12 +499,34 @@ func snapshotRootPlanForUpdate(root *os.Root, relative string) (plandoc.Document
 	if len(data) > plandoc.MaxDocumentBytes {
 		return plandoc.Document{}, "", false, false, fmt.Errorf("%w: plan target exceeds size limit", ErrPlanInvalid)
 	}
+	version, versionErr := plandoc.DetectPlanSchemaVersion(data)
+	if (versionErr == nil && version == plandoc.V2SchemaVersion) || hasVersionedPlanHeader(data) {
+		return plandoc.Document{}, "", false, false, fmt.Errorf("%w: versioned plan requires matching authoring schema and cannot be overwritten using the V1 request", ErrPlanConflict)
+	}
 	document, err := plandoc.Parse(data)
 	if err != nil {
 		sum := sha256.Sum256(data)
 		return plandoc.Document{}, "sha256:" + hex.EncodeToString(sum[:]), false, true, nil
 	}
 	return document, document.ContentID(), true, true, nil
+}
+
+func hasVersionedPlanHeader(data []byte) bool {
+	normalized := strings.ReplaceAll(string(data), "\r\n", "\n")
+	if !strings.HasPrefix(normalized, "---\n") {
+		return false
+	}
+	for _, line := range strings.Split(strings.TrimPrefix(normalized, "---\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "---" {
+			break
+		}
+		field, _, found := strings.Cut(line, ":")
+		if found && strings.Trim(strings.TrimSpace(field), `"'`) == "schema_version" {
+			return true
+		}
+	}
+	return false
 }
 
 func validatePlanMode(mode PlanAuthoringMode, exists, archivedExists bool, expectedID, archivedID string) error {

@@ -310,7 +310,7 @@ func readPlanSummary(root *os.Root, scopeDir, filename, worktreeID string, archi
 	if len(data) > plandoc.MaxDocumentBytes {
 		return PlanSummary{}, errors.New("plan artifact exceeds size limit")
 	}
-	document, err := plandoc.Parse(data)
+	document, err := plandoc.ParseVersioned(data)
 	if err != nil {
 		return PlanSummary{}, err
 	}
