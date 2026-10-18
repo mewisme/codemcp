@@ -44,6 +44,9 @@ type PlanAuthoringRequest struct {
 	ImplementationOrder string            `json:"implementation_order"`
 	ExpectedContentID   string            `json:"expected_content_id,omitempty"`
 	DryRun              bool              `json:"dry_run,omitempty"`
+	SchemaVersion       int               `json:"schema_version,omitempty"`
+	PlanTree            *plandoc.PlanTree `json:"plan_tree,omitempty"`
+	Details             string            `json:"details,omitempty"`
 }
 
 type PlanPhaseSummary struct {
@@ -106,15 +109,11 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 	if request.Mode == PlanUpdate && strings.TrimSpace(request.ExpectedContentID) == "" {
 		return PlanAuthoringResult{}, fmt.Errorf("%w: expected_content_id is required for update", ErrPlanInvalid)
 	}
-	document, err := plandoc.ParseParts(request.PlanContent, request.ImplementationOrder)
-	if err != nil {
-		return PlanAuthoringResult{}, fmt.Errorf("%w: %v", ErrPlanInvalid, err)
-	}
 	worktreeID := plandoc.WorktreeIDFromContext(ctx)
 	if worktreeID == "" {
 		worktreeID = plandoc.MainWorktreeID
 	}
-	document, err = document.WithArtifactMetadata(request.Name, worktreeID)
+	document, err := buildPlanAuthoringDocument(request, worktreeID)
 	if err != nil {
 		return PlanAuthoringResult{}, fmt.Errorf("%w: %v", ErrPlanInvalid, err)
 	}
@@ -151,7 +150,7 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 		return PlanAuthoringResult{}, err
 	}
 	currentID := ""
-	var currentDocument plandoc.Document
+	var currentDocument plandoc.VersionedDocument
 	currentValid := false
 	exists := false
 	archivedExists := false
@@ -190,11 +189,17 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 	if err := validatePlanMode(request.Mode, exists, archivedExists, strings.TrimSpace(request.ExpectedContentID), archivedID); err != nil {
 		return PlanAuthoringResult{}, fmt.Errorf("%s %q: %w", request.Mode, request.Name, err)
 	}
+	if request.Mode == PlanUpdate && document.SchemaVersion() == plandoc.V2SchemaVersion && !currentValid {
+		return PlanAuthoringResult{}, fmt.Errorf("%w: V2 update requires an existing valid versioned plan", ErrPlanConflict)
+	}
 	if request.Mode == PlanUpdate && currentID != strings.TrimSpace(request.ExpectedContentID) {
 		return PlanAuthoringResult{}, fmt.Errorf("%w: expected content %q, found %q", ErrPlanStale, strings.TrimSpace(request.ExpectedContentID), currentID)
 	}
+	if request.Mode == PlanUpdate && currentValid && currentDocument.SchemaVersion() != document.SchemaVersion() {
+		return PlanAuthoringResult{}, fmt.Errorf("%w: plan schema version cannot change during update", ErrPlanConflict)
+	}
 	if request.Mode == PlanUpdate && currentValid {
-		if err := plandoc.ValidateUpdate(currentDocument, document); err != nil {
+		if err := plandoc.ValidateVersionedUpdate(currentDocument, document); err != nil {
 			return PlanAuthoringResult{}, fmt.Errorf("%w: %v", ErrPlanInvalid, err)
 		}
 	}
@@ -253,6 +258,40 @@ func (s *PlanAuthoringService) Write(ctx context.Context, request PlanAuthoringR
 		})
 	}
 	return result, nil
+}
+
+func buildPlanAuthoringDocument(request PlanAuthoringRequest, worktreeID string) (plandoc.VersionedDocument, error) {
+	switch request.SchemaVersion {
+	case 0, 1:
+		if request.PlanTree != nil || request.Details != "" {
+			return plandoc.VersionedDocument{}, errors.New("V1 request cannot include V2 plan_tree or details")
+		}
+		legacy, err := plandoc.ParseParts(request.PlanContent, request.ImplementationOrder)
+		if err != nil {
+			return plandoc.VersionedDocument{}, err
+		}
+		legacy, err = legacy.WithArtifactMetadata(request.Name, worktreeID)
+		if err != nil {
+			return plandoc.VersionedDocument{}, err
+		}
+		return plandoc.ParseVersioned(legacy.Render())
+	case plandoc.V2SchemaVersion:
+		if request.PlanTree == nil || request.PlanContent != "" || request.ImplementationOrder != "" {
+			return plandoc.VersionedDocument{}, errors.New("V2 requires plan_tree and details without legacy plan_content or implementation_order")
+		}
+		tree := *request.PlanTree
+		if tree.Name != "" && tree.Name != request.Name {
+			return plandoc.VersionedDocument{}, errors.New("V2 plan_tree.name must match requested plan")
+		}
+		if tree.Worktree != "" && tree.Worktree != worktreeID {
+			return plandoc.VersionedDocument{}, errors.New("V2 plan_tree.worktree differs from trusted worktree")
+		}
+		tree.Name = request.Name
+		tree.Worktree = worktreeID
+		return plandoc.NewVersionedV2(tree, request.Details)
+	default:
+		return plandoc.VersionedDocument{}, errors.New("unsupported plan schema version")
+	}
 }
 
 func (s *PlanAuthoringService) resolveTarget(workspaceID, name, worktreeID string) (planAuthoringTarget, error) {
@@ -451,62 +490,61 @@ func stableSubdirectoryExists(root *os.Root, relative string) (bool, error) {
 	return true, nil
 }
 
-func snapshotRootPlan(root *os.Root, relative string) (plandoc.Document, bool, error) {
+func snapshotRootPlan(root *os.Root, relative string) (plandoc.VersionedDocument, bool, error) {
 	document, _, valid, exists, err := snapshotRootPlanForUpdate(root, relative)
 	if err != nil {
-		return plandoc.Document{}, false, err
+		return plandoc.VersionedDocument{}, false, err
 	}
 	if exists && !valid {
-		return plandoc.Document{}, false, fmt.Errorf("%w: malformed existing plan", ErrPlanInvalid)
+		return plandoc.VersionedDocument{}, false, fmt.Errorf("%w: malformed existing plan", ErrPlanInvalid)
 	}
 	return document, exists, nil
 }
 
-func snapshotRootPlanForUpdate(root *os.Root, relative string) (plandoc.Document, string, bool, bool, error) {
+func snapshotRootPlanForUpdate(root *os.Root, relative string) (plandoc.VersionedDocument, string, bool, bool, error) {
 	info, err := root.Lstat(relative)
 	if errors.Is(err, os.ErrNotExist) {
-		return plandoc.Document{}, "", false, false, nil
+		return plandoc.VersionedDocument{}, "", false, false, nil
 	}
 	if err != nil {
-		return plandoc.Document{}, "", false, false, err
+		return plandoc.VersionedDocument{}, "", false, false, err
 	}
 	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return plandoc.Document{}, "", false, false, fmt.Errorf("%w: plan target must be a regular non-symlink file", ErrPlanInvalid)
+		return plandoc.VersionedDocument{}, "", false, false, fmt.Errorf("%w: plan target must be a regular non-symlink file", ErrPlanInvalid)
 	}
 	if info.Size() > int64(plandoc.MaxDocumentBytes) {
-		return plandoc.Document{}, "", false, false, fmt.Errorf("%w: plan target exceeds size limit", ErrPlanInvalid)
+		return plandoc.VersionedDocument{}, "", false, false, fmt.Errorf("%w: plan target exceeds size limit", ErrPlanInvalid)
 	}
 	file, err := root.Open(relative)
 	if err != nil {
-		return plandoc.Document{}, "", false, false, err
+		return plandoc.VersionedDocument{}, "", false, false, err
 	}
 	opened, statErr := file.Stat()
 	if statErr != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
 		_ = file.Close()
 		if statErr != nil {
-			return plandoc.Document{}, "", false, false, statErr
+			return plandoc.VersionedDocument{}, "", false, false, statErr
 		}
-		return plandoc.Document{}, "", false, false, fmt.Errorf("%w: plan target changed while opening", ErrPlanStale)
+		return plandoc.VersionedDocument{}, "", false, false, fmt.Errorf("%w: plan target changed while opening", ErrPlanStale)
 	}
 	data, readErr := io.ReadAll(io.LimitReader(file, int64(plandoc.MaxDocumentBytes)+1))
 	closeErr := file.Close()
 	if readErr != nil {
-		return plandoc.Document{}, "", false, false, readErr
+		return plandoc.VersionedDocument{}, "", false, false, readErr
 	}
 	if closeErr != nil {
-		return plandoc.Document{}, "", false, false, closeErr
+		return plandoc.VersionedDocument{}, "", false, false, closeErr
 	}
 	if len(data) > plandoc.MaxDocumentBytes {
-		return plandoc.Document{}, "", false, false, fmt.Errorf("%w: plan target exceeds size limit", ErrPlanInvalid)
+		return plandoc.VersionedDocument{}, "", false, false, fmt.Errorf("%w: plan target exceeds size limit", ErrPlanInvalid)
 	}
-	version, versionErr := plandoc.DetectPlanSchemaVersion(data)
-	if (versionErr == nil && version == plandoc.V2SchemaVersion) || hasVersionedPlanHeader(data) {
-		return plandoc.Document{}, "", false, false, fmt.Errorf("%w: versioned plan requires matching authoring schema and cannot be overwritten using the V1 request", ErrPlanConflict)
+	document, err := plandoc.ParseVersioned(data)
+	if err != nil && hasVersionedPlanHeader(data) {
+		return plandoc.VersionedDocument{}, "", false, false, fmt.Errorf("%w: invalid versioned plan cannot be overwritten", ErrPlanConflict)
 	}
-	document, err := plandoc.Parse(data)
 	if err != nil {
 		sum := sha256.Sum256(data)
-		return plandoc.Document{}, "sha256:" + hex.EncodeToString(sum[:]), false, true, nil
+		return plandoc.VersionedDocument{}, "sha256:" + hex.EncodeToString(sum[:]), false, true, nil
 	}
 	return document, document.ContentID(), true, true, nil
 }
@@ -547,7 +585,7 @@ func validatePlanMode(mode PlanAuthoringMode, exists, archivedExists bool, expec
 	}
 }
 
-func planAuthoringResult(target planAuthoringTarget, name string, document plandoc.Document, dryRun bool) PlanAuthoringResult {
+func planAuthoringResult(target planAuthoringTarget, name string, document plandoc.VersionedDocument, dryRun bool) PlanAuthoringResult {
 	path := target.targetRel
 	archived := document.Status() == plandoc.StatusCompleted
 	if archived {

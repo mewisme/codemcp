@@ -51,7 +51,7 @@ func RegisterPlanAuthoringTool(registry *Registry, runtime *Runtime) {
 		Name:         CreatePlanToolName,
 		Title:        "Create Plan",
 		Description:  "Create or update one canonical implementation plan for the current Git worktree of an authorized workspace. Worktree scope follows the trusted project context or persisted shell cwd; plans and progress in other worktrees are isolated. Updates require the current content identity so stale sessions cannot overwrite newer progress. During an active plan implementation binding, progress updates may complete only the bound next phase, must synchronize the phase checklist with the embedded ordered phase, and only a successful non-dry-run canonical write closes that phase for agent completion.",
-		InputSchema:  json.RawMessage(`{"type":"object","properties":{"workspace_id":{"type":"string"},"mode":{"type":"string","enum":["create","update"]},"name":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"plan_content":{"type":"string","minLength":1,"maxLength":524288},"implementation_order":{"type":"string","minLength":1,"maxLength":262144},"expected_content_id":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"},"dry_run":{"type":"boolean","default":false}},"required":["workspace_id","mode","name","plan_content","implementation_order"],"additionalProperties":false}`),
+		InputSchema:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"workspace_id":{"type":"string"},"mode":{"type":"string","enum":["create","update"]},"name":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"schema_version":{"type":"integer","enum":[1,2],"default":1},"plan_content":{"type":"string","minLength":1,"maxLength":524288},"implementation_order":{"type":"string","minLength":1,"maxLength":262144},"details":{"type":"string","minLength":1,"maxLength":524288},"plan_tree":{"type":"object","additionalProperties":false,"properties":{"name":{"type":"string"},"worktree":{"type":"string"},"title":{"type":"string","minLength":1,"maxLength":200},"overview":{"type":"string","minLength":1,"maxLength":524288},"execution":{"type":"object","additionalProperties":false,"properties":{"mode":{"type":"string","enum":["phase_by_phase","until_timeout"]}}},"phases":{"type":"array","minItems":1,"maxItems":128,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","minLength":1,"maxLength":16},"title":{"type":"string","minLength":1,"maxLength":160},"overview":{"type":"string"},"tasks":{"type":"array","minItems":1,"maxItems":512,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string"},"title":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","blocked","completed"]},"blocked_reason":{"type":"string"},"details_ref":{"type":"string"}},"required":["id","title","status"]}}},"required":["id","title","tasks"]}},"acceptance":{"type":"array","minItems":1,"maxItems":256,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string"},"title":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","blocked","completed"]},"blocked_reason":{"type":"string"}},"required":["id","title","status"]}}},"required":["title","overview","phases","acceptance"]},"expected_content_id":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"},"dry_run":{"type":"boolean","default":false}},"required":["workspace_id","mode","name"],"oneOf":[{"allOf":[{"properties":{"schema_version":{"enum":[1]}}},{"required":["plan_content","implementation_order"]},{"not":{"anyOf":[{"required":["plan_tree"]},{"required":["details"]}]}}]},{"allOf":[{"properties":{"schema_version":{"const":2}},"required":["schema_version","plan_tree","details"]},{"not":{"anyOf":[{"required":["plan_content"]},{"required":["implementation_order"]}]}}]}]}`),
 		OutputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"worktree_id":{"type":"string"},"archived":{"type":"boolean"},"name":{"type":"string"},"content_id":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"},"status":{"type":"string","enum":["pending","in_progress","completed"]},"phase_count":{"type":"integer","minimum":1,"maximum":128},"completed_phase_count":{"type":"integer","minimum":0,"maximum":128},"next_phase":{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"}},"required":["id","title"],"additionalProperties":false},"dry_run":{"type":"boolean"}},"required":["path","worktree_id","archived","name","content_id","status","phase_count","completed_phase_count","dry_run"],"additionalProperties":false}`),
 		Annotations:  ToolAnnotations(RiskEdit),
 		Capability:   toolCapability(CapabilityDomainPlans),
@@ -71,17 +71,28 @@ func RegisterPlanAuthoringTool(registry *Registry, runtime *Runtime) {
 				if binding.WorktreeID != "" && binding.WorktreeID != worktreeID {
 					return boundedPlanAuthoringError(errors.New("plan execution binding belongs to a different worktree")), nil
 				}
-				next, err := plandoc.ParseParts(stringArgument(args, "plan_content"), stringArgument(args, "implementation_order"))
-				if err != nil {
-					return boundedPlanAuthoringError(err), nil
-				}
-				next, err = next.WithArtifactMetadata(stringArgument(args, "name"), worktreeID)
-				if err != nil {
-					return boundedPlanAuthoringError(err), nil
-				}
-				transition, err = runtime.PlanExecutions.PrepareUpdateWorktree(sessionKey, workspaceID, worktreeID, stringArgument(args, "name"), stringArgument(args, "expected_content_id"), next)
-				if err != nil {
-					return boundedPlanAuthoringError(err), nil
+				if isV2PlanAuthoringCall(args) {
+					tree, contentID, err := parseV2PlanAuthoringTree(args, worktreeID)
+					if err != nil {
+						return boundedPlanAuthoringError(err), nil
+					}
+					transition, err = runtime.PlanExecutions.PrepareUpdateV2Worktree(sessionKey, workspaceID, worktreeID, stringArgument(args, "name"), stringArgument(args, "expected_content_id"), tree, contentID)
+					if err != nil {
+						return boundedPlanAuthoringError(err), nil
+					}
+				} else {
+					next, err := plandoc.ParseParts(stringArgument(args, "plan_content"), stringArgument(args, "implementation_order"))
+					if err != nil {
+						return boundedPlanAuthoringError(err), nil
+					}
+					next, err = next.WithArtifactMetadata(stringArgument(args, "name"), worktreeID)
+					if err != nil {
+						return boundedPlanAuthoringError(err), nil
+					}
+					transition, err = runtime.PlanExecutions.PrepareUpdateWorktree(sessionKey, workspaceID, worktreeID, stringArgument(args, "name"), stringArgument(args, "expected_content_id"), next)
+					if err != nil {
+						return boundedPlanAuthoringError(err), nil
+					}
 				}
 				transitionPrepared = true
 			}
@@ -104,6 +115,50 @@ func RegisterPlanAuthoringTool(registry *Registry, runtime *Runtime) {
 		}
 		return JSONResult(value), nil
 	})
+}
+
+func isV2PlanAuthoringCall(args map[string]any) bool {
+	switch value := args["schema_version"].(type) {
+	case int:
+		return value == plandoc.V2SchemaVersion
+	case float64:
+		return value == float64(plandoc.V2SchemaVersion)
+	}
+	return false
+}
+
+func parseV2PlanAuthoringTree(args map[string]any, worktreeID string) (plandoc.PlanTree, string, error) {
+	raw, exists := args["plan_tree"]
+	if !exists {
+		return plandoc.PlanTree{}, "", errors.New("V2 plan_tree is required")
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return plandoc.PlanTree{}, "", errors.New("invalid V2 tree")
+	}
+	var tree plandoc.PlanTree
+	decoder := json.NewDecoder(strings.NewReader(string(encoded)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&tree); err != nil {
+		return plandoc.PlanTree{}, "", errors.New("invalid V2 tree structure")
+	}
+	if tree.Name != "" && tree.Name != stringArgument(args, "name") {
+		return plandoc.PlanTree{}, "", errors.New("V2 plan identity mismatch")
+	}
+	if tree.Worktree != "" && tree.Worktree != worktreeID {
+		return plandoc.PlanTree{}, "", errors.New("V2 worktree scope mismatch")
+	}
+	tree.Name = stringArgument(args, "name")
+	tree.Worktree = worktreeID
+	details, ok := args["details"].(string)
+	if !ok {
+		return plandoc.PlanTree{}, "", errors.New("V2 Markdown details are required")
+	}
+	document, err := plandoc.NewVersionedV2(tree, details)
+	if err != nil {
+		return plandoc.PlanTree{}, "", err
+	}
+	return tree, document.ContentID(), nil
 }
 
 func planWorktreeIDForCall(ctx context.Context, runtime *Runtime, sessionKey, workspaceID string) (string, error) {

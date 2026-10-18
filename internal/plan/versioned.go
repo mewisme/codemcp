@@ -36,6 +36,14 @@ func ParseVersioned(data []byte) (VersionedDocument, error) {
 	}
 }
 
+func NewVersionedV2(tree PlanTree, details string) (VersionedDocument, error) {
+	canonical, err := NewV2CanonicalDocument(tree, details)
+	if err != nil {
+		return VersionedDocument{}, err
+	}
+	return VersionedDocument{schemaVersion: V2SchemaVersion, canonical: canonical, tree: tree}, nil
+}
+
 func (document VersionedDocument) SchemaVersion() int {
 	return document.schemaVersion
 }
@@ -138,6 +146,43 @@ func (document VersionedDocument) Render() []byte {
 		return document.legacy.Render()
 	}
 	return document.canonical.Render()
+}
+
+func ValidateVersionedUpdate(previous, next VersionedDocument) error {
+	if previous.schemaVersion != next.schemaVersion {
+		return validationError(ErrorStateRegression, "schema_version", 0, "plan schema version cannot change during update")
+	}
+	switch previous.schemaVersion {
+	case 1:
+		return ValidateUpdate(previous.legacy, next.legacy)
+	case V2SchemaVersion:
+		if err := ValidatePlanTreeUpdate(previous.tree, next.tree); err != nil {
+			return err
+		}
+		previousDetails, err := ParseV2Frontmatter(previous.Render(), previous.tree.Name, previous.tree.Worktree)
+		if err != nil {
+			return err
+		}
+		nextDetails, err := ParseV2Frontmatter(next.Render(), next.tree.Name, next.tree.Worktree)
+		if err != nil {
+			return err
+		}
+		for _, phase := range previous.tree.Phases {
+			for _, task := range phase.Tasks {
+				if task.Status != TaskCompleted || task.DetailsRef == "" {
+					continue
+				}
+				before, exists := previousDetails.DetailByRef(task.DetailsRef)
+				after, remains := nextDetails.DetailByRef(task.DetailsRef)
+				if !exists || !remains || before != after {
+					return validationError(ErrorStateRegression, "details", 0, "technical details for completed work cannot change")
+				}
+			}
+		}
+		return nil
+	default:
+		return validationError(ErrorInvalidFormat, "schema_version", 0, "unknown plan schema")
+	}
 }
 
 func (document VersionedDocument) AssertVersion(version int) error {

@@ -113,9 +113,27 @@ func (m *ExecutionManager) PrepareUpdate(sessionKey, workspaceID, planName, expe
 }
 
 func (m *ExecutionManager) PrepareUpdateWorktree(sessionKey, workspaceID, worktreeID, planName, expectedContentID string, next Document) (ExecutionTransition, error) {
-	if m == nil {
-		return ExecutionTransition{}, errors.New("plan execution manager is unavailable")
+	return m.prepareUpdateProjection(sessionKey, workspaceID, worktreeID, planName, expectedContentID, next.Phases(), next.CompletedPhaseCount(), next.ContentID())
+}
+
+func (m *ExecutionManager) PrepareUpdateV2Worktree(sessionKey, workspaceID, worktreeID, planName, expectedContentID string, next PlanTree, contentID string) (ExecutionTransition, error) {
+	if err := next.Validate(); err != nil {
+		return ExecutionTransition{}, err
 	}
+	if next.Name != planName || next.Worktree != worktreeID {
+		return ExecutionTransition{}, errors.New("plan tree scope does not match bound workspace identity")
+	}
+	if contentID == "" {
+		return ExecutionTransition{}, errors.New("V2 canonical content identity is required")
+	}
+	phases := make([]Phase, 0, len(next.Phases))
+	for _, phase := range next.Phases {
+		phases = append(phases, Phase{ID: phase.ID, Title: phase.Title, Completed: phase.DerivedV2Status() == V2PhaseCompleted})
+	}
+	return m.prepareUpdateProjection(sessionKey, workspaceID, worktreeID, planName, expectedContentID, phases, next.DerivedV2Progress().CompletedPhases, contentID)
+}
+
+func (m *ExecutionManager) prepareUpdateProjection(sessionKey, workspaceID, worktreeID, planName, expectedContentID string, phases []Phase, nextCompleted int, contentID string) (ExecutionTransition, error) {
 	sessionKey = strings.TrimSpace(sessionKey)
 	workspaceID = strings.TrimSpace(workspaceID)
 	worktreeID = strings.TrimSpace(worktreeID)
@@ -140,7 +158,6 @@ func (m *ExecutionManager) PrepareUpdateWorktree(sessionKey, workspaceID, worktr
 	if binding.BaselineContentID != expectedContentID {
 		return ExecutionTransition{}, fmt.Errorf("%w: expected content %q does not match bound baseline %q", ErrExecutionBindingConflict, expectedContentID, binding.BaselineContentID)
 	}
-	phases := next.Phases()
 	if binding.CompletedPhases < 0 || binding.CompletedPhases >= len(phases) {
 		return ExecutionTransition{}, errors.New("bound plan phase is missing from the updated document")
 	}
@@ -148,7 +165,6 @@ func (m *ExecutionManager) PrepareUpdateWorktree(sessionKey, workspaceID, worktr
 	if bound.ID != binding.Phase.ID || bound.Title != binding.Phase.Title {
 		return ExecutionTransition{}, fmt.Errorf("bound phase %s cannot be removed, renamed, or reordered", binding.Phase.ID)
 	}
-	nextCompleted := next.CompletedPhaseCount()
 	if nextCompleted < binding.CompletedPhases {
 		return ExecutionTransition{}, errors.New("completed plan progress cannot regress behind the bound phase")
 	}
@@ -162,7 +178,7 @@ func (m *ExecutionManager) PrepareUpdateWorktree(sessionKey, workspaceID, worktr
 	if !closes && bound.Completed {
 		return ExecutionTransition{}, fmt.Errorf("bound phase %s completion state is inconsistent with plan progress", binding.Phase.ID)
 	}
-	return ExecutionTransition{binding: binding, nextContentID: next.ContentID(), nextCompleted: nextCompleted, closes: closes}, nil
+	return ExecutionTransition{binding: binding, nextContentID: contentID, nextCompleted: nextCompleted, closes: closes}, nil
 }
 
 func (m *ExecutionManager) CommitUpdate(sessionKey string, transition ExecutionTransition) error {

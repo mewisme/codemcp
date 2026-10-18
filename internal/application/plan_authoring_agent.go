@@ -1,12 +1,15 @@
 package application
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/instructioncontext"
+	plandoc "go.mewis.me/codemcp/internal/plan"
 	"go.mewis.me/codemcp/internal/workspace"
 )
 
@@ -35,13 +38,48 @@ func (p *AgentPlanAuthoringProvider) AuthorPlan(ctx context.Context, args map[st
 	if err != nil {
 		return nil, operationError(operation, ErrorInvalidArgument, err)
 	}
-	planContent, err := authoringProviderString(args, "plan_content")
+	version := 1
+	if raw, exists := args["schema_version"]; exists {
+		switch number := raw.(type) {
+		case float64:
+			if number != 1 && number != 2 {
+				return nil, operationError(operation, ErrorInvalidArgument, errors.New("unsupported schema_version"))
+			}
+			version = int(number)
+		case int:
+			version = number
+		default:
+			return nil, operationError(operation, ErrorInvalidArgument, errors.New("schema_version must be an integer"))
+		}
+	}
+	if version != 1 && version != plandoc.V2SchemaVersion {
+		return nil, operationError(operation, ErrorInvalidArgument, errors.New("unsupported schema_version"))
+	}
+	planContent, err := planAuthoringOptionalString(args, "plan_content")
 	if err != nil {
 		return nil, operationError(operation, ErrorInvalidArgument, err)
 	}
-	implementationOrder, err := authoringProviderString(args, "implementation_order")
+	implementationOrder, err := planAuthoringOptionalString(args, "implementation_order")
 	if err != nil {
 		return nil, operationError(operation, ErrorInvalidArgument, err)
+	}
+	details, err := planAuthoringOptionalString(args, "details")
+	if err != nil {
+		return nil, operationError(operation, ErrorInvalidArgument, err)
+	}
+	var tree *plandoc.PlanTree
+	if raw, exists := args["plan_tree"]; exists {
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			return nil, operationError(operation, ErrorInvalidArgument, errors.New("invalid plan_tree"))
+		}
+		var parsed plandoc.PlanTree
+		decoder := json.NewDecoder(bytes.NewReader(encoded))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&parsed); err != nil {
+			return nil, operationError(operation, ErrorInvalidArgument, errors.New("invalid plan_tree structure"))
+		}
+		tree = &parsed
 	}
 	expectedContentID, err := planAuthoringOptionalString(args, "expected_content_id")
 	if err != nil {
@@ -54,6 +92,7 @@ func (p *AgentPlanAuthoringProvider) AuthorPlan(ctx context.Context, args map[st
 	result, err := p.service.Write(ctx, PlanAuthoringRequest{
 		WorkspaceID: workspaceID, Mode: PlanAuthoringMode(mode), Name: name,
 		PlanContent: planContent, ImplementationOrder: implementationOrder,
+		SchemaVersion: version, PlanTree: tree, Details: details,
 		ExpectedContentID: expectedContentID, DryRun: dryRun,
 	})
 	return result, classifyAgentPlanAuthoringError(operation, err)
