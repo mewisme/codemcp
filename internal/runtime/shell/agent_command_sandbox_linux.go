@@ -1,3 +1,5 @@
+//go:build linux
+
 package shell
 
 import (
@@ -97,11 +99,26 @@ func trustedBubblewrap() (string, error) {
 			continue
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
-		if ok && stat.Uid == 0 && sandboxPathWithin("/usr", path) {
+		if ok && trustedBubblewrapOwner(stat.Uid) && sandboxPathWithin("/usr", path) {
 			return path, nil
 		}
 	}
 	return "", fmt.Errorf("%w: trusted bubblewrap executable is not installed", ErrAgentShellIsolationUnavailable)
+}
+
+func trustedBubblewrapOwner(uid uint32) bool {
+	if uid == 0 {
+		return true
+	}
+	if uid != 65534 {
+		return false
+	}
+	data, err := os.ReadFile("/proc/self/uid_map")
+	if err != nil {
+		return false
+	}
+	fields := strings.Fields(string(data))
+	return len(fields) == 3 && fields[2] == "1" && (fields[0] != "0" || fields[1] != "0")
 }
 
 func sandboxWorkspacePaths(workspaceRoot, workingDirectory string) (string, string, error) {
