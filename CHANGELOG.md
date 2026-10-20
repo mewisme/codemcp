@@ -77,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Managed-agent background sandbox regression coverage now executes the actual Linux Bubblewrap launcher and verifies workspace access, isolated HOME, and denial of a private credential fixture outside the workspace.
+
 - Destructive config lifecycle operations now validate the entire managed root and owned-entry structure before purging secrets or removing files; browser profile discovery/locking runs before secret purge, and unsafe or substituted paths fail closed.
 
 - Tunnel admin verification is now persisted through a dedicated credential-and-scope-checked path; ordinary config writes cannot forge or promote verified Read/Manage access, stale scope/key changes invalidate proof, and legacy plaintext verification metadata is removed from `config.json`.

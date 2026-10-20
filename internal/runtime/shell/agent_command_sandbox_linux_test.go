@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"go.mewis.me/codemcp/internal/configformat"
 )
@@ -61,5 +62,52 @@ func TestManagedShellBubblewrapCannotSeeOperatorConfig(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(workspace, "agent-written.txt")); err != nil || string(data) != "ok" {
 		t.Fatalf("agent workspace write failed: %s %v", data, err)
+	}
+}
+func TestManagedBackgroundBubblewrapCannotSeeOperatorConfig(t *testing.T) {
+	if _, err := trustedBubblewrap(); err != nil {
+		t.Skipf("Bubblewrap unavailable: %v", err)
+	}
+	hostHome := t.TempDir()
+	secretRoot := filepath.Join(hostHome, ".cm")
+	if err := os.MkdirAll(secretRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	secretPath := filepath.Join(secretRoot, "private-key")
+	if err := os.WriteFile(secretPath, []byte("private-fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", hostHome)
+	t.Setenv(configformat.EnvConfigDir, secretRoot)
+	shellManager, workspaceID, workspaceRoot := newShellTestManager(t)
+	if err := os.WriteFile(filepath.Join(workspaceRoot, "visible.txt"), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewProcessManager(shellManager.workspaces, shellManager)
+	identity := AgentIdentity{ID: "agent_abcdef1234567891", Generation: 1}
+	ctx := WithAgentIdentity(context.Background(), identity)
+	command := fmt.Sprintf("test -f visible.txt && test ! -e %q && test \"$HOME\" = /tmp/home && printf background-contained", secretPath)
+	started, err := manager.Start(ctx, workspaceID, command)
+	if err != nil {
+		t.Fatalf("OS sandbox background start: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = manager.CleanupAgentResources(context.Background(), identity)
+		_ = manager.Shutdown(context.Background())
+	})
+	manager.mu.Lock()
+	process := manager.processes[started.ID]
+	manager.mu.Unlock()
+	if process == nil {
+		t.Fatal("sandboxed background process was not tracked")
+	}
+	select {
+	case <-process.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("sandboxed background command did not exit")
+	}
+	output, err := manager.OutputContext(ctx, workspaceID, started.ID, 256)
+	if err != nil || output.Running || strings.TrimSpace(output.Stdout) != "background-contained" {
+		t.Fatalf("background output=%#v err=%v", output, err)
 	}
 }
