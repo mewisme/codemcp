@@ -210,6 +210,7 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 	RegisterPlanLeaseRecoveryTool(registry, runtime)
 	RegisterPlanInterruptionTools(registry, runtime)
 	RegisterPlanSchedulingTools(registry, runtime)
+	RegisterPlanExecutionTool(registry, runtime)
 	RegisterPlanTaskCheckpointTool(registry, runtime)
 	RegisterPlanArchiveTool(registry, runtime)
 	RegisterPromptTools(registry, runtime)

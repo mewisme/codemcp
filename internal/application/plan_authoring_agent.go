@@ -46,6 +46,12 @@ func (p *AgentPlanAuthoringProvider) AuthorPlan(ctx context.Context, args map[st
 				return nil, operationError(operation, ErrorInvalidArgument, errors.New("unsupported schema_version"))
 			}
 			version = int(number)
+		case json.Number:
+			parsed, err := number.Int64()
+			if err != nil {
+				return nil, operationError(operation, ErrorInvalidArgument, errors.New("schema_version must be an integer"))
+			}
+			version = int(parsed)
 		case int:
 			version = number
 		default:
@@ -132,6 +138,23 @@ func (p *AgentPlanAuthoringProvider) SchedulePlan(ctx context.Context, args map[
 		return nil, fmt.Errorf("%w: invalid scheduling patch: %v", ErrPlanInvalid, err)
 	}
 	return p.service.PatchScheduling(ctx, request)
+}
+
+func (p *AgentPlanAuthoringProvider) UpdateExecutionMode(ctx context.Context, args map[string]any) (any, error) {
+	if p == nil || p.service == nil {
+		return nil, ErrPlanUnavailable
+	}
+	encoded, err := json.Marshal(args)
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid execution mode request", ErrPlanInvalid)
+	}
+	var request PlanExecutionModeRequest
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		return nil, fmt.Errorf("%w: invalid execution mode request: %v", ErrPlanInvalid, err)
+	}
+	return p.service.SetExecutionMode(ctx, request)
 }
 
 func (p *AgentPlanAuthoringProvider) MigratePlan(ctx context.Context, args map[string]any) (any, error) {

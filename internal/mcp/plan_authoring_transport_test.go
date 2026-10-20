@@ -22,6 +22,7 @@ func TestCanonicalPlanToolSchemasPreserveVersionedAuthoringAndMigrationGates(t *
 		tools.MigratePlanToolName:       {"expected_content_id", "preview_content_id", "acknowledge_migration", "dry_run"},
 		tools.UpdatePlanTasksToolName:   {"phase_id", "expected_content_id", "tasks"},
 		tools.SetPlanSchedulingToolName: {"expected_content_id", "patch"},
+		tools.SetPlanExecutionToolName:  {"expected_content_id", "mode"},
 	}
 	for name, keys := range checks {
 		t.Run(name, func(t *testing.T) {
@@ -170,6 +171,7 @@ func TestPlanAuthoringAndMigrationContractsEquivalentAcrossHTTPAndStdio(t *testi
 		tools.MigratePlanToolName,
 		tools.UpdatePlanTasksToolName,
 		tools.SetPlanSchedulingToolName,
+		tools.SetPlanExecutionToolName,
 		tools.PreviewPlanQueueToolName,
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -211,9 +211,13 @@ func (s *PlanAuthoringService) writeLocked(ctx context.Context, request PlanAuth
 	rendered := document.Render()
 	result := planAuthoringResult(target, request.Name, document, request.DryRun)
 	if request.Mode == PlanUpdate && currentValid && document.SchemaVersion() == plandoc.V2SchemaVersion &&
-		currentDocument.Scheduling().Fingerprint() != document.Scheduling().Fingerprint() &&
 		s.SchedulingLeaseActive != nil && s.SchedulingLeaseActive(target.workspaceID, target.worktreeID, request.Name) {
-		return PlanAuthoringResult{}, fmt.Errorf("%w: authored scheduling cannot change during an active plan execution lease", ErrPlanConflict)
+		if currentDocument.Scheduling().Fingerprint() != document.Scheduling().Fingerprint() {
+			return PlanAuthoringResult{}, fmt.Errorf("%w: authored scheduling cannot change during an active plan execution lease", ErrPlanConflict)
+		}
+		if currentDocument.ExecutionMode() != document.ExecutionMode() {
+			return PlanAuthoringResult{}, fmt.Errorf("%w: execution mode cannot change during an active plan execution lease", ErrPlanConflict)
+		}
 	}
 	if request.Mode == PlanUpdate && currentValid {
 		if err := plandoc.ValidateVersionedUpdate(currentDocument, document); err != nil {
