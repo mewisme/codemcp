@@ -149,6 +149,9 @@ func TestPurgeStoredSecretsRemovesAuthCredentials(t *testing.T) {
 	if err := configformat.SetRootPath(root); err != nil {
 		t.Fatal(err)
 	}
+	if err := configformat.MarkRoot(root); err != nil {
+		t.Fatal(err)
+	}
 	restore := secretstore.UseMemoryForTesting()
 	defer restore()
 

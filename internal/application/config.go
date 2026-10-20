@@ -152,15 +152,21 @@ func UninitializeContext(ctx context.Context, root string) error {
 
 func uninitializeContext(ctx context.Context, root string, resolve ownedBrowserProfileResolver) error {
 	span := tracepkg.Start(ctx, "CONFIG", "config.uninitialize", "Removing local configuration and state", tracepkg.String("root", root))
-	if err := PurgeStoredSecretsContext(ctx, root); err != nil {
-		span.FailMessage("Local configuration secret purge failed", err, tracepkg.String("root", root))
+	clean, err := validateManagedConfigRoot(root)
+	if err != nil {
+		span.FailMessage("Configuration root validation failed", err, tracepkg.String("root", root))
 		return err
 	}
-	if err := removeOwnedBrowserProfiles(ctx, root, resolve); err != nil {
-		span.FailMessage("CodeMCP browser profile cleanup failed", err, tracepkg.String("root", root))
+	if err := removeOwnedBrowserProfiles(ctx, clean, resolve, func() error {
+		if err := PurgeStoredSecretsContext(ctx, clean); err != nil {
+			return fmt.Errorf("purge stored configuration secrets: %w", err)
+		}
+		return nil
+	}); err != nil {
+		span.FailMessage("Configuration secret or browser profile cleanup failed", err, tracepkg.String("root", root))
 		return err
 	}
-	if err := RemoveConfigRootContext(ctx, root); err != nil {
+	if err := RemoveConfigRootContext(ctx, clean); err != nil {
 		span.FailMessage("Local configuration root removal failed", err, tracepkg.String("root", root))
 		return err
 	}
@@ -174,7 +180,12 @@ func PurgeStoredSecrets(root string) error {
 
 func PurgeStoredSecretsContext(ctx context.Context, root string) error {
 	span := tracepkg.Start(ctx, "CONFIG", "config.secrets.purge", "Purging stored configuration secrets", tracepkg.String("root", root))
-	inventory, err := secretinventory.Inventory(root)
+	clean, err := validateManagedConfigRoot(root)
+	if err != nil {
+		span.FailMessage("Configuration root validation failed", err, tracepkg.String("root", root))
+		return err
+	}
+	inventory, err := secretinventory.Inventory(clean)
 	if err != nil {
 		span.FailMessage("Managed secret inventory failed", err)
 		return err
@@ -187,7 +198,7 @@ func PurgeStoredSecretsContext(ctx context.Context, root string) error {
 	// The old Admin HTTP bearer secret is no longer an active credential,
 	// but must still be deleted when removing an upgraded config root.
 	changes = append(changes, secretstore.Change{Name: auth.AdminTokenSecretName})
-	if err := secretstore.New(root).Apply(changes); err != nil {
+	if err := secretstore.New(clean).Apply(changes); err != nil {
 		span.FailMessage("Stored configuration secret purge failed", err, tracepkg.Int("secret_count", len(entries)))
 		return err
 	}
@@ -200,22 +211,10 @@ func RemoveConfigRoot(root string) error {
 }
 
 func RemoveConfigRootContext(ctx context.Context, root string) error {
-	clean := filepath.Clean(root)
-	span := tracepkg.Start(ctx, "CONFIG", "config.root.remove", "Removing configuration root", tracepkg.String("path", clean))
-	if clean == "." || clean == string(filepath.Separator) {
-		err := fmt.Errorf("refusing to remove unsafe config root: %s", clean)
-		span.FailMessage("Configuration root removal refused", err, tracepkg.String("path", clean))
-		return err
-	}
-	volume := filepath.VolumeName(clean)
-	if clean == volume+string(filepath.Separator) {
-		err := fmt.Errorf("refusing to remove volume root: %s", clean)
-		span.FailMessage("Configuration root removal refused", err, tracepkg.String("path", clean))
-		return err
-	}
-	if clean != filepath.Clean(configformat.DefaultRootPath()) && !configformat.IsManagedRoot(clean) {
-		err := fmt.Errorf("refusing to remove unmanaged config root: %s", clean)
-		span.FailMessage("Configuration root removal refused", err, tracepkg.String("path", clean))
+	span := tracepkg.Start(ctx, "CONFIG", "config.root.remove", "Removing configuration root", tracepkg.String("path", root))
+	clean, err := validateManagedConfigRoot(root)
+	if err != nil {
+		span.FailMessage("Configuration root removal refused", err, tracepkg.String("path", root))
 		return err
 	}
 	if err := removeOwnedConfigRootEntries(clean); err != nil {
@@ -241,42 +240,138 @@ func RemoveConfigRootContext(ctx context.Context, root string) error {
 	return nil
 }
 
+func validateManagedConfigRoot(root string) (string, error) {
+	if strings.TrimSpace(root) == "" {
+		return "", errors.New("refusing to remove empty config root")
+	}
+	clean := filepath.Clean(root)
+	if !filepath.IsAbs(clean) || clean == filepath.VolumeName(clean)+string(filepath.Separator) {
+		return "", fmt.Errorf("refusing to remove unsafe config root: %s", root)
+	}
+	if len(strings.FieldsFunc(strings.TrimPrefix(clean, filepath.VolumeName(clean)), func(r rune) bool { return r == '/' || r == '\\' })) < 2 {
+		return "", fmt.Errorf("refusing to remove broad config root: %s", clean)
+	}
+	for _, component := range strings.Split(filepath.ToSlash(root), "/") {
+		if component == ".." {
+			return "", fmt.Errorf("refusing to remove config root with parent traversal: %s", root)
+		}
+	}
+	if home, err := os.UserHomeDir(); err != nil {
+		return "", fmt.Errorf("resolve user home before removing config root: %w", err)
+	} else if unsafeConfigRootContains(clean, home) {
+		return "", fmt.Errorf("refusing to remove config root containing user home: %s", clean)
+	} else if resolvedHome, err := filepath.EvalSymlinks(home); err != nil {
+		return "", fmt.Errorf("resolve user home before removing config root: %w", err)
+	} else if unsafeConfigRootContains(clean, resolvedHome) {
+		return "", fmt.Errorf("refusing to remove config root containing resolved user home: %s", clean)
+	}
+	if cwd, err := os.Getwd(); err != nil {
+		return "", fmt.Errorf("resolve working directory before removing config root: %w", err)
+	} else if unsafeConfigRootContains(clean, cwd) || unsafeConfigRootContains(cwd, clean) {
+		return "", fmt.Errorf("refusing to remove config root overlapping working directory: %s", clean)
+	}
+	if unsafeConfigRootContains(clean, os.TempDir()) {
+		return "", fmt.Errorf("refusing to remove config root containing temporary directory: %s", clean)
+	}
+	for path := clean; ; path = filepath.Dir(path) {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return "", fmt.Errorf("inspect config root path %s: %w", path, err)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("refusing to remove config root through non-directory or symlink: %s", path)
+		}
+		if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+			return "", fmt.Errorf("refusing to remove config root inside a Git workspace: %s", clean)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("inspect Git workspace at %s: %w", path, err)
+		}
+		if parent := filepath.Dir(path); parent == path {
+			break
+		}
+	}
+	marker := filepath.Join(clean, ".cm-root")
+	info, err := os.Lstat(marker)
+	if err != nil {
+		return "", fmt.Errorf("refusing to remove config root without managed marker: %s: %w", clean, err)
+	}
+	if !info.Mode().IsRegular() || !configformat.IsManagedRoot(clean) {
+		return "", fmt.Errorf("refusing to remove unmanaged config root: %s", clean)
+	}
+	if err := validateManagedConfigEntries(clean); err != nil {
+		return "", err
+	}
+	return clean, nil
+}
+
+func unsafeConfigRootContains(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+var managedConfigDirectories = []string{
+	"state", "logs", "instructions", "workspaces", "tunnels", "llm", "rules", "skills", "prompts", "managed-assets", "runtime", "browser",
+}
+
+var managedConfigFiles = []string{
+	"tui-state.json", ".runtime-control.json", ".llm-providers.lock", "workspace-registry.mutation.lock",
+	"executions.json", "background-deliveries.json", "telegram-topics.json", "telegram-approval-messages.json", "telegram-operation-messages.json",
+}
+
+var managedConfigStructuredStems = []string{"config", "tunnel", "workspaces", "upstream", "upstreams", "oauth"}
+var managedConfigStructuredExtensions = []string{".json", ".yaml", ".yml", ".toml"}
+
+func validateManagedConfigEntries(root string) error {
+	check := func(relative string, directory bool) error {
+		path := filepath.Join(root, relative)
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("inspect managed config entry %s: %w", path, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || (directory && !info.IsDir()) || (!directory && !info.Mode().IsRegular()) {
+			return fmt.Errorf("refusing to remove unexpected managed config entry: %s", path)
+		}
+		return nil
+	}
+	for _, name := range managedConfigDirectories {
+		if err := check(name, true); err != nil {
+			return err
+		}
+	}
+	if err := check(filepath.Join("state", "secrets"), true); err != nil {
+		return err
+	}
+	for _, name := range managedConfigFiles {
+		if err := check(name, false); err != nil {
+			return err
+		}
+	}
+	for _, stem := range managedConfigStructuredStems {
+		for _, extension := range managedConfigStructuredExtensions {
+			if err := check(stem+extension, false); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func removeOwnedConfigRootEntries(root string) error {
-	for _, name := range []string{
-		"state",
-		"logs",
-		"instructions",
-		"workspaces",
-		"tunnels",
-		"llm",
-		"rules",
-		"skills",
-		"prompts",
-		"managed-assets",
-		"runtime",
-		"browser",
-	} {
+	for _, name := range managedConfigDirectories {
 		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
 			return err
 		}
 	}
-	for _, name := range []string{
-		"tui-state.json",
-		".runtime-control.json",
-		".llm-providers.lock",
-		"workspace-registry.mutation.lock",
-		"executions.json",
-		"background-deliveries.json",
-		"telegram-topics.json",
-		"telegram-approval-messages.json",
-		"telegram-operation-messages.json",
-	} {
+	for _, name := range managedConfigFiles {
 		if err := removeIfExists(filepath.Join(root, name)); err != nil {
 			return err
 		}
 	}
-	for _, stem := range []string{"config", "tunnel", "workspaces", "upstream", "upstreams", "oauth"} {
-		for _, extension := range []string{".json", ".yaml", ".yml", ".toml"} {
+	for _, stem := range managedConfigStructuredStems {
+		for _, extension := range managedConfigStructuredExtensions {
 			if err := removeIfExists(filepath.Join(root, stem+extension)); err != nil {
 				return err
 			}
@@ -287,7 +382,7 @@ func removeOwnedConfigRootEntries(root string) error {
 
 type ownedBrowserProfileResolver func(context.Context, browser.OwnedProfileOptions) ([]browser.ProfileRef, error)
 
-func removeOwnedBrowserProfiles(ctx context.Context, root string, resolve ownedBrowserProfileResolver) error {
+func removeOwnedBrowserProfiles(ctx context.Context, root string, resolve ownedBrowserProfileResolver, beforeRemoval ...func() error) error {
 	if resolve == nil {
 		return errors.New("browser profile resolver is unavailable")
 	}
@@ -318,6 +413,11 @@ func removeOwnedBrowserProfiles(ctx context.Context, root string, resolve ownedB
 			return browser.ErrProfileBusy
 		}
 		locks = append(locks, lock)
+	}
+	if len(beforeRemoval) > 0 && beforeRemoval[0] != nil {
+		if err := beforeRemoval[0](); err != nil {
+			return errors.Join(err, releaseLocks())
+		}
 	}
 	for _, profile := range profiles {
 		if err := browser.RemoveProfile(profile); err != nil {
