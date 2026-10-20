@@ -273,3 +273,69 @@ func TestWorktreeLeaseCannotReleaseOrTransferDuringInFlightMutation(t *testing.T
 		t.Fatal("terminal release after mutation failed")
 	}
 }
+
+func TestRecoveryRejectsMalformedUncertainLeaseBeforeAuthorization(t *testing.T) {
+	for _, token := range []string{
+		strings.Repeat("z", 64),
+		strings.Repeat("A", 64),
+		strings.Repeat("a", 63),
+		strings.Repeat("a", 64) + "\n\n",
+	} {
+		t.Run(token[:2], func(t *testing.T) {
+			state := t.TempDir()
+			directory := filepath.Join(state, "plan-execution-leases")
+			if err := os.MkdirAll(directory, 0700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(directory, MainWorktreeID+".lease")
+			if err := os.WriteFile(path, []byte(token), 0600); err != nil {
+				t.Fatal(err)
+			}
+			approved := false
+			err := NewExecutionManager().RecoverUncertainLease(state, "ws_a", MainWorktreeID, func() error {
+				approved = true
+				return nil
+			})
+			if !errors.Is(err, ErrExecutionBindingConflict) || approved {
+				t.Fatalf("malformed lease accepted: err=%v, approved=%t", err, approved)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != token {
+				t.Fatalf("malformed lease changed after denial: %v", err)
+			}
+		})
+	}
+}
+
+func TestRecoveryRejectsMarkerReplacementDuringAuthorization(t *testing.T) {
+	for _, replacement := range []string{"new-file", "same-file"} {
+		t.Run(replacement, func(t *testing.T) {
+			state := t.TempDir()
+			directory := filepath.Join(state, "plan-execution-leases")
+			if err := os.MkdirAll(directory, 0700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(directory, MainWorktreeID+".lease")
+			initial := strings.Repeat("a", 64) + "\n"
+			replaced := strings.Repeat("b", 64) + "\n"
+			if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
+				t.Fatal(err)
+			}
+			err := NewExecutionManager().RecoverUncertainLease(state, "ws_a", MainWorktreeID, func() error {
+				if replacement == "new-file" {
+					if err := os.Rename(path, path+".old"); err != nil {
+						return err
+					}
+				}
+				return os.WriteFile(path, []byte(replaced), 0600)
+			})
+			if !errors.Is(err, ErrExecutionBindingConflict) {
+				t.Fatalf("replaced lease authorized: %v", err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != replaced {
+				t.Fatalf("replaced lease was deleted or overwritten: %v", err)
+			}
+		})
+	}
+}

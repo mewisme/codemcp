@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -138,16 +139,16 @@ func (m *ExecutionManager) RecoverUncertainLease(stateRoot, workspaceID, worktre
 		return fmt.Errorf("%w: execution lease directory is not trusted", ErrExecutionBindingConflict)
 	}
 	path := filepath.Join(directory, worktreeID+".lease")
-	info, err = os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("%w: canonical uncertain lease marker is unavailable", ErrExecutionBindingConflict)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || len(strings.TrimSpace(string(data))) != 64 {
-		return fmt.Errorf("%w: uncertain lease marker is malformed", ErrExecutionBindingConflict)
+	info, token, err := inspectUncertainLeaseMarker(path)
+	if err != nil {
+		return err
 	}
 	if err := authorize(); err != nil {
 		return fmt.Errorf("%w: operator recovery declined: %v", ErrExecutionBindingConflict, err)
+	}
+	current, currentToken, err := inspectUncertainLeaseMarker(path)
+	if err != nil || !os.SameFile(info, current) || currentToken != token {
+		return fmt.Errorf("%w: execution lease changed during operator authorization", ErrExecutionBindingConflict)
 	}
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
@@ -161,6 +162,32 @@ func (m *ExecutionManager) RecoverUncertainLease(stateRoot, workspaceID, worktre
 		return err
 	}
 	return nil
+}
+
+func inspectUncertainLeaseMarker(path string) (os.FileInfo, string, error) {
+	entry, err := os.Lstat(path)
+	if err != nil || !entry.Mode().IsRegular() {
+		return nil, "", fmt.Errorf("%w: canonical uncertain lease marker is unavailable", ErrExecutionBindingConflict)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: open uncertain lease marker: %v", ErrExecutionBindingConflict, err)
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
+		return nil, "", fmt.Errorf("%w: uncertain lease marker changed while opening", ErrExecutionBindingConflict)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, 67))
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: read uncertain lease marker: %v", ErrExecutionBindingConflict, err)
+	}
+	token := strings.TrimSuffix(string(data), "\n")
+	decoded, err := hex.DecodeString(token)
+	if err != nil || len(decoded) != 32 || hex.EncodeToString(decoded) != token {
+		return nil, "", fmt.Errorf("%w: uncertain lease marker is malformed", ErrExecutionBindingConflict)
+	}
+	return opened, token, nil
 }
 
 func verifyLeaseFile(lease executionLease) error {
