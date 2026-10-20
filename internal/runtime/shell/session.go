@@ -234,7 +234,7 @@ func (m *Manager) Exec(ctx context.Context, workspaceID, command string) (ExecRe
 		stop = func() { stopAfter(); cancel() }
 	}
 	defer stop()
-	result, err := runOnce(runCtx, plan.Effective, cwd, m.timeout, run, provider, mergeExecutablePath(provider.Path, commandSearchPath(plan, m.workspaces.ShellPath())))
+	result, err := runOnce(runCtx, plan.Effective, cwd, item.Path, item.ID, m.timeout, run, provider, mergeExecutablePath(provider.Path, commandSearchPath(plan, m.workspaces.ShellPath())))
 	if saveErr != nil && err == nil {
 		return ExecResult{}, saveErr
 	}
@@ -390,7 +390,7 @@ func (m *Manager) CleanupAgentResources(identity AgentIdentity) error {
 			delete(m.sessions, name)
 		}
 	}
-	return nil
+	return CleanupAgentShellEnvironment(identity)
 }
 
 func (m *Manager) load(workspaceID, workspaceRoot string) (SessionState, error) {
@@ -519,7 +519,7 @@ func statusFromState(state SessionState) Status {
 	return Status{Active: true, CWD: state.CWD, StartedAt: state.StartedAt, RecentCommands: recent}
 }
 
-func runOnce(ctx context.Context, command, cwd string, timeout time.Duration, execution *ExecutionRun, provider Provider, shellPath []string) (ExecResult, error) {
+func runOnce(ctx context.Context, command, cwd, workspaceRoot, workspaceID string, timeout time.Duration, execution *ExecutionRun, provider Provider, shellPath []string) (ExecResult, error) {
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd, err := commandForProvider(runCtx, command, provider)
@@ -527,7 +527,21 @@ func runOnce(ctx context.Context, command, cwd string, timeout time.Duration, ex
 		return ExecResult{}, errors.Join(err, execution.Finish(ExecutionStatusFailed, nil, false))
 	}
 	cmd.Dir = cwd
-	cmd.Env = shellEnvironment(ctx, shellPath)
+	environment, envErr := shellEnvironmentForExecution(ctx, shellPath)
+	if envErr != nil {
+		return ExecResult{}, errors.Join(envErr, execution.Finish(ExecutionStatusFailed, nil, false))
+	}
+	cmd.Env = environment.values
+	if identity, managed := AgentIdentityFromContext(ctx); managed {
+		var cleanup func()
+		cmd, cleanup, err = PrepareRestrictedAgentCommand(runCtx, AgentProcessRequest{
+			WorkspaceID: workspaceID, WorkspaceRoot: workspaceRoot, CWD: cwd, Identity: identity,
+		}, cmd)
+		if err != nil {
+			return ExecResult{}, errors.Join(err, execution.Finish(ExecutionStatusFailed, nil, false))
+		}
+		defer cleanup()
+	}
 	configureCommandLifecycle(cmd)
 	stdout, stderr := &logBuffer{}, &logBuffer{}
 	cmd.Stdout = io.MultiWriter(stdout, execution.Writer("stdout"))

@@ -77,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Linux/WSL managed-agent shell commands now use OS-enforced Bubblewrap filesystem/network isolation with private HOME/config, while agent background processes use the same restricted launcher and process-tree cleanup; unsupported hosts fail closed. Developer shell and Makefile access to `$HOME/.cm` remains unchanged.
+
 - Legacy tunnel admin credentials are scrubbed from merged `config.json` during migration after being stored in the encrypted secretstore, preventing plaintext admin key retention across repeated config saves.
 
 - Recovery of uncertain plan execution leases now validates the canonical marker token and rechecks file identity and contents after operator authorization; malformed or replaced markers remain preserved and recovery fails closed.

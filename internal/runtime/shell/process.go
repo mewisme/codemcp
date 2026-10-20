@@ -28,9 +28,30 @@ const (
 )
 
 var (
-	ErrProcessRunning = errors.New("process is still running")
-	ErrProcessLimit   = errors.New("background process limit reached")
+	ErrProcessRunning                   = errors.New("process is still running")
+	ErrProcessLimit                     = errors.New("background process limit reached")
+	ErrAgentProcessIsolationUnavailable = errors.New("OS-enforced agent background process isolation is unavailable")
 )
+
+type AgentProcessRequest struct {
+	WorkspaceID   string
+	WorkspaceRoot string
+	CWD           string
+	Identity      AgentIdentity
+}
+
+// Start must establish OS-enforced filesystem containment before untrusted
+// execution; Terminate(true) must kill all descendants, including after the
+// leader exits. Environment changes and process groups alone are insufficient.
+type AgentProcessSandbox interface {
+	Prepare(context.Context, AgentProcessRequest, *exec.Cmd) (AgentProcessIsolation, error)
+}
+
+type AgentProcessIsolation interface {
+	Start() error
+	Terminate(force bool) error
+	Close() error
+}
 
 type ProcessInfo struct {
 	ID          string  `json:"id"`
@@ -116,6 +137,7 @@ type managedProcess struct {
 	cwd        string
 	startedAt  string
 	cmd        *exec.Cmd
+	isolation  AgentProcessIsolation
 	stdout     *logBuffer
 	stderr     *logBuffer
 	exitCode   *int
@@ -140,6 +162,7 @@ type ProcessManager struct {
 	retention           time.Duration
 	executions          *ExecutionHub
 	terminal            *sequence.Stream[BackgroundWorkTerminalEvent]
+	agentSandbox        AgentProcessSandbox
 }
 
 type logBuffer struct {
@@ -152,7 +175,8 @@ func NewProcessManager(workspaces *workspace.Manager, shell *Manager) *ProcessMa
 	return &ProcessManager{
 		workspaces: workspaces, shell: shell, processes: map[string]*managedProcess{}, closedAgents: map[string]struct{}{},
 		maxFinished: maxFinishedProcesses, maxRunning: maxRunningProcesses, maxWorkspaceRunning: maxWorkspaceProcesses,
-		retention: finishedProcessRetention,
+		retention:    finishedProcessRetention,
+		agentSandbox: defaultAgentProcessSandbox(),
 		terminal: sequence.New[BackgroundWorkTerminalEvent](512, terminalEventBuffer, func(event *BackgroundWorkTerminalEvent, value uint64) {
 			event.Sequence = value
 		}),
@@ -163,6 +187,15 @@ func NewProcessManagerWithExecutions(workspaces *workspace.Manager, shell *Manag
 	manager := NewProcessManager(workspaces, shell)
 	manager.executions = executions
 	return manager
+}
+
+func (m *ProcessManager) SetAgentProcessSandbox(sandbox AgentProcessSandbox) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.agentSandbox = sandbox
+	m.mu.Unlock()
 }
 
 func (m *ProcessManager) SubscribeTerminal() *BackgroundWorkTerminalSubscription {
@@ -265,6 +298,13 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	}
 	workspaceID = workspaceItem.ID
 	owner := agentKey(ctx)
+	identity, isAgent := AgentIdentityFromContext(ctx)
+	m.mu.RLock()
+	sandbox := m.agentSandbox
+	m.mu.RUnlock()
+	if isAgent && sandbox == nil {
+		return StartResult{}, ErrAgentProcessIsolationUnavailable
+	}
 	cwd, plan, err := m.shell.prepareBackgroundCommand(ctx, workspaceID, command)
 	if err != nil {
 		return StartResult{}, err
@@ -279,48 +319,90 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		return StartResult{}, err
 	}
 	cmd.Dir = cwd
-	cmd.Env = shellEnvironment(ctx, mergeExecutablePath(provider.Path, commandSearchPath(plan, m.workspaces.ShellPath())))
-	configureCommandLifecycle(cmd)
-	stdoutPipe, err := cmd.StdoutPipe()
+	environment, err := shellEnvironmentForExecution(ctx, mergeExecutablePath(provider.Path, commandSearchPath(plan, m.workspaces.ShellPath())))
 	if err != nil {
 		return StartResult{}, err
 	}
-	stderrPipe, err := cmd.StderrPipe()
+	cmd.Env = environment.values
+	configureCommandLifecycle(cmd)
+	var isolation AgentProcessIsolation
+	if isAgent {
+		isolation, err = sandbox.Prepare(ctx, AgentProcessRequest{
+			WorkspaceID: workspaceID, WorkspaceRoot: workspaceItem.Path, CWD: cwd, Identity: identity,
+		}, cmd)
+		if err != nil {
+			if isolation != nil {
+				_ = isolation.Close()
+			}
+			return StartResult{}, fmt.Errorf("%w: %v", ErrAgentProcessIsolationUnavailable, err)
+		}
+		if isolation == nil {
+			return StartResult{}, ErrAgentProcessIsolationUnavailable
+		}
+	}
+	stdoutPipe, stderrPipe, closeWriters, err := openProcessPipes(cmd, isolation != nil)
 	if err != nil {
-		_ = stdoutPipe.Close()
+		if isolation != nil {
+			_ = isolation.Close()
+		}
 		return StartResult{}, err
 	}
 	closePipes := func() {
+		closeWriters()
 		_ = stdoutPipe.Close()
 		_ = stderrPipe.Close()
+	}
+	closeIsolation := func() {
+		if isolation != nil {
+			_ = isolation.Close()
+		}
 	}
 	id, err := processID()
 	if err != nil {
 		closePipes()
+		closeIsolation()
 		return StartResult{}, err
 	}
 	metadata := executionMetadata(ctx)
 	process := &managedProcess{
 		workspace: workspaceID, owner: owner, id: id, tool: "start_process", command: plan.Effective, cwd: cwd,
-		startedAt: time.Now().UTC().Format(time.RFC3339Nano), cmd: cmd, stdout: &logBuffer{}, stderr: &logBuffer{}, metadata: metadata, done: make(chan struct{}),
+		startedAt: time.Now().UTC().Format(time.RFC3339Nano), cmd: cmd, isolation: isolation, stdout: &logBuffer{}, stderr: &logBuffer{}, metadata: metadata, done: make(chan struct{}),
 	}
 	m.mu.Lock()
 	if _, closed := m.closedAgents[owner]; owner != "" && closed {
 		m.mu.Unlock()
 		closePipes()
+		closeIsolation()
 		return StartResult{}, ErrAgentResourcesClosed
 	}
 	m.pruneLocked(time.Now().UTC())
 	if err := m.checkStartLimitLocked(workspaceID, owner); err != nil {
 		m.mu.Unlock()
 		closePipes()
+		closeIsolation()
 		return StartResult{}, err
 	}
-	if err := cmd.Start(); err != nil {
+	if isolation != nil {
+		err = isolation.Start()
+	} else {
+		err = cmd.Start()
+	}
+	if err == nil && cmd.Process == nil {
+		err = errors.New("background process launcher returned without a process handle")
+	}
+	if err != nil {
 		m.mu.Unlock()
+		if isolation != nil {
+			_ = isolation.Terminate(true)
+		}
 		closePipes()
+		if cmd.Process != nil {
+			_ = cmd.Wait()
+		}
+		closeIsolation()
 		return StartResult{}, err
 	}
+	closeWriters()
 	m.processes[id] = process
 	m.order = append(m.order, id)
 	m.mu.Unlock()
@@ -328,9 +410,10 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	if m.executions != nil {
 		execution, err = m.executions.Begin(ExecutionInput{WorkspaceID: workspaceID, Tool: "start_process", Command: plan.Effective, RequestedCommand: command, EffectiveCommand: plan.Effective, SecurityCommand: plan.Security, CWD: cwd, Shell: providerLanguage(ctx, provider), Source: metadata.Source, CallID: metadata.CallID, SessionHash: metadata.SessionHash, ReceivedByInstanceID: metadata.ReceivedByInstanceID, ExecutedByInstanceID: metadata.ExecutedByInstanceID})
 		if err != nil {
-			_ = signalCommandTree(cmd, true)
+			_ = process.terminate(true)
 			closePipes()
 			_ = cmd.Wait()
+			closeIsolation()
 			close(process.done)
 			m.mu.Lock()
 			delete(m.processes, id)
@@ -348,11 +431,29 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	go copyProcessLog(&outputWG, process.stdout, execution, "stdout", stdoutPipe)
 	go copyProcessLog(&outputWG, process.stderr, execution, "stderr", stderrPipe)
 	go func() {
-		outputWG.Wait()
-		waitErr := cmd.Wait()
+		var waitErr, isolationErr error
+		if isolation != nil {
+			waitErr = cmd.Wait()
+			isolationErr = isolation.Terminate(true)
+			if errors.Is(isolationErr, os.ErrProcessDone) {
+				isolationErr = nil
+			}
+			isolationErr = errors.Join(isolationErr, isolation.Close())
+			if isolationErr != nil {
+				_ = stdoutPipe.Close()
+				_ = stderrPipe.Close()
+			}
+			outputWG.Wait()
+		} else {
+			outputWG.Wait()
+			waitErr = cmd.Wait()
+		}
 		process.mu.Lock()
 		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) {
+		if isolationErr != nil {
+			code := -1
+			process.exitCode = &code
+		} else if errors.As(waitErr, &exitErr) {
 			code := exitErr.ExitCode()
 			process.exitCode = &code
 		} else if waitErr == nil {
@@ -373,6 +474,9 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		terminalIntent := process.terminal
 		process.mu.Unlock()
 		status, reason := processTerminalStatus(false, signal, exitCode, terminalIntent)
+		if isolationErr != nil {
+			status, reason = ExecutionStatusFailed, BackgroundTerminalFailure
+		}
 		if execution != nil {
 			_ = execution.Finish(status, exitCode, false)
 		}
@@ -480,7 +584,7 @@ func (m *ProcessManager) stopFor(ctx context.Context, workspaceID, id string, fo
 	if item.terminal == "" {
 		item.terminal = BackgroundTerminalStopped
 	}
-	if err := signalCommandTree(item.cmd, force); err != nil {
+	if err := item.terminate(force); err != nil {
 		item.terminal = previousTerminal
 		return StopResult{}, err
 	}
@@ -515,7 +619,7 @@ func (m *ProcessManager) Shutdown(ctx context.Context) error {
 			item.terminal = BackgroundTerminalShutdown
 		}
 		item.mu.Unlock()
-		if err := signalCommandTree(item.cmd, false); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		if err := item.terminate(false); err != nil && !errors.Is(err, os.ErrProcessDone) {
 			shutdownErr = errors.Join(shutdownErr, err)
 		}
 	}
@@ -527,7 +631,7 @@ func (m *ProcessManager) Shutdown(ctx context.Context) error {
 		running := item.exitCode == nil
 		item.mu.Unlock()
 		if running {
-			if err := signalCommandTree(item.cmd, true); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			if err := item.terminate(true); err != nil && !errors.Is(err, os.ErrProcessDone) {
 				shutdownErr = errors.Join(shutdownErr, err)
 			}
 		}
@@ -735,7 +839,7 @@ func (m *ProcessManager) CleanupAgentResources(ctx context.Context, identity Age
 		item.mu.Lock()
 		if item.exitCode == nil && item.cmd.Process != nil {
 			item.terminal = BackgroundTerminalStopped
-			if err := signalCommandTree(item.cmd, true); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			if err := item.terminate(true); err != nil && !errors.Is(err, os.ErrProcessDone) {
 				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("stop process %s: %w", item.id, err))
 			}
 		}
@@ -743,6 +847,8 @@ func (m *ProcessManager) CleanupAgentResources(ctx context.Context, identity Age
 	}
 	if !waitProcesses(ctx, items) {
 		cleanupErr = errors.Join(cleanupErr, ctx.Err())
+	} else {
+		cleanupErr = errors.Join(cleanupErr, CleanupAgentShellEnvironment(identity))
 	}
 	m.mu.Lock()
 	for _, item := range items {
@@ -879,6 +985,45 @@ func (p *managedProcess) info() ProcessInfo {
 		ID: p.id, ExecutionID: processExecutionID(p.execution), PID: pid, Command: tracepkg.SanitizeCommand(p.command), CWD: p.cwd, StartedAt: p.startedAt,
 		Running: p.exitCode == nil, ExitCode: cloneInt(p.exitCode), Signal: cloneString(p.signal),
 	}
+}
+
+func (p *managedProcess) terminate(force bool) error {
+	if p.isolation != nil {
+		return p.isolation.Terminate(force)
+	}
+	return signalCommandTree(p.cmd, force)
+}
+
+func openProcessPipes(cmd *exec.Cmd, isolated bool) (io.ReadCloser, io.ReadCloser, func(), error) {
+	noWriters := func() {}
+	if !isolated {
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, nil, noWriters, err
+		}
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			_ = stdout.Close()
+			return nil, nil, noWriters, err
+		}
+		return stdout, stderr, noWriters, nil
+	}
+	stdout, stdoutWriter, err := os.Pipe()
+	if err != nil {
+		return nil, nil, noWriters, err
+	}
+	stderr, stderrWriter, err := os.Pipe()
+	if err != nil {
+		_ = stdout.Close()
+		_ = stdoutWriter.Close()
+		return nil, nil, noWriters, err
+	}
+	cmd.Stdout, cmd.Stderr = stdoutWriter, stderrWriter
+	closeWriters := func() {
+		_ = stdoutWriter.Close()
+		_ = stderrWriter.Close()
+	}
+	return stdout, stderr, closeWriters, nil
 }
 
 func copyProcessLog(wg *sync.WaitGroup, target *logBuffer, execution *ExecutionRun, stream string, reader io.Reader) {

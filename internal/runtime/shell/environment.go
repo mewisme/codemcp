@@ -2,11 +2,14 @@ package shell
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/controlguard"
@@ -18,20 +21,88 @@ type environmentValue struct {
 	value string
 }
 
+type shellExecutionEnvironment struct {
+	values    []string
+	agentRoot string
+}
+
+var ErrAgentEnvironmentUnavailable = errors.New("managed agent shell environment unavailable")
+
+var agentEnvironmentRoots = struct {
+	sync.Mutex
+	roots  map[string]string
+	closed map[string]struct{}
+}{roots: make(map[string]string), closed: make(map[string]struct{})}
+
 func shellEnvironment(ctx context.Context, shellPath []string) []string {
+	result, err := shellEnvironmentForExecution(ctx, shellPath)
+	if err != nil {
+		panic(err)
+	}
+	if result.agentRoot != "" {
+		panic("managed agent shell requires OS isolation before execution")
+	}
+	return result.values
+}
+
+func shellEnvironmentForExecution(ctx context.Context, shellPath []string) (shellExecutionEnvironment, error) {
 	parent := parentEnvironment()
 	values := map[string]environmentValue{}
-	for key, entry := range parent {
-		if protectedShellEnvironment(key) {
-			continue
+	result := shellExecutionEnvironment{}
+	identity, agent := AgentIdentityFromContext(ctx)
+	if agent {
+		root, err := ensureAgentEnvironmentRoot(identity)
+		if err != nil {
+			return shellExecutionEnvironment{}, fmt.Errorf("%w: %v", ErrAgentEnvironmentUnavailable, err)
 		}
-		values[key] = entry
+		result.agentRoot = root
+		for _, name := range []string{
+			"PATH", "PATHEXT", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TERM", "COLORTERM", "TZ",
+			"SYSTEMROOT", "WINDIR", "COMSPEC", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
+		} {
+			if entry, ok := parent[name]; ok {
+				values[name] = entry
+			}
+		}
+		home := filepath.Join(root, "home")
+		setShellEnvironment(values, "HOME", home)
+		setShellEnvironment(values, configformat.EnvConfigDir, filepath.Join(home, ".cm"))
+		setShellEnvironment(values, "XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+		setShellEnvironment(values, "XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+		setShellEnvironment(values, "XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+		setShellEnvironment(values, "XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+		setShellEnvironment(values, "XDG_RUNTIME_DIR", filepath.Join(root, "run"))
+		setShellEnvironment(values, "TMPDIR", filepath.Join(root, "tmp"))
+		setShellEnvironment(values, "TMP", filepath.Join(root, "tmp"))
+		setShellEnvironment(values, "TEMP", filepath.Join(root, "tmp"))
+		setShellEnvironment(values, "GIT_CONFIG_GLOBAL", filepath.Join(home, ".config", "git", "config"))
+		setShellEnvironment(values, "GIT_CONFIG_NOSYSTEM", "1")
+		setShellEnvironment(values, "GIT_TERMINAL_PROMPT", "0")
+		setShellEnvironment(values, "NPM_CONFIG_USERCONFIG", filepath.Join(home, ".npmrc"))
+		if runtime.GOOS == "windows" {
+			setShellEnvironment(values, "USERPROFILE", home)
+			setShellEnvironment(values, "HOMEDRIVE", filepath.VolumeName(home))
+			setShellEnvironment(values, "HOMEPATH", strings.TrimPrefix(home, filepath.VolumeName(home)))
+			setShellEnvironment(values, "APPDATA", filepath.Join(home, "AppData", "Roaming"))
+			setShellEnvironment(values, "LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+		}
+	} else {
+		for key, entry := range parent {
+			if !protectedShellEnvironment(key) {
+				values[key] = entry
+			}
+		}
+		setShellEnvironment(values, configformat.EnvConfigDir, configformat.RootPath())
 	}
-	if len(shellPath) > 0 {
-		current := []string{}
-		if entry, ok := values["PATH"]; ok {
-			current = filepath.SplitList(entry.value)
-		}
+	current := []string{}
+	if entry, ok := values["PATH"]; ok {
+		current = filepath.SplitList(entry.value)
+	}
+	if agent {
+		shellPath = filterAgentExecutablePath(shellPath)
+		current = filterAgentExecutablePath(current)
+	}
+	if len(shellPath) > 0 || agent {
 		setShellEnvironment(values, "PATH", strings.Join(mergeExecutablePath(shellPath, current), string(os.PathListSeparator)))
 	}
 	setShellEnvironment(values, "CI", "true")
@@ -40,23 +111,147 @@ func shellEnvironment(ctx context.Context, shellPath []string) []string {
 	setShellEnvironment(values, "NO_COLOR", "1")
 	setShellEnvironment(values, "npm_config_yes", "true")
 	setShellEnvironment(values, controlplane.ToolContextEnv, "1")
-	setShellEnvironment(values, configformat.EnvConfigDir, configformat.RootPath())
-	if granted, ok := controlguard.ApprovalFromContext(ctx); ok {
-		setShellEnvironment(values, controlplane.ControlApprovalEnv, granted.Capability)
-	} else {
-		delete(values, strings.ToUpper(controlplane.ControlApprovalEnv))
+	if !agent {
+		if granted, ok := controlguard.ApprovalFromContext(ctx); ok {
+			setShellEnvironment(values, controlplane.ControlApprovalEnv, granted.Capability)
+		}
 	}
 	keys := make([]string, 0, len(values))
 	for key := range values {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	out := make([]string, 0, len(keys))
+	result.values = make([]string, 0, len(keys))
 	for _, key := range keys {
 		entry := values[key]
-		out = append(out, entry.name+"="+entry.value)
+		result.values = append(result.values, entry.name+"="+entry.value)
 	}
-	return out
+	return result, nil
+}
+
+func ensureAgentEnvironmentRoot(identity AgentIdentity) (string, error) {
+	key := identity.key()
+	if key == "" {
+		return "", errors.New("invalid agent identity")
+	}
+	agentEnvironmentRoots.Lock()
+	defer agentEnvironmentRoots.Unlock()
+	if _, closed := agentEnvironmentRoots.closed[key]; closed {
+		return "", ErrAgentResourcesClosed
+	}
+	if root := agentEnvironmentRoots.roots[key]; root != "" {
+		if err := validateAgentEnvironmentRoot(root); err != nil {
+			return "", err
+		}
+		return root, nil
+	}
+	root, err := os.MkdirTemp("", "cm-agent-env-")
+	if err != nil {
+		return "", err
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		_ = os.RemoveAll(root)
+		return "", err
+	}
+	home, _ := os.UserHomeDir()
+	protected := []string{configformat.RootPath()}
+	if home != "" {
+		protected = append(protected, filepath.Join(home, ".cm"), filepath.Join(home, ".config", "cm"))
+	}
+	for _, forbidden := range protected {
+		if pathWithinRoot(resolvedRoot, forbidden) {
+			_ = os.RemoveAll(root)
+			return "", errors.New("agent environment root overlaps operator configuration")
+		}
+	}
+	for _, subdir := range []string{
+		"home", "home/.cm", "home/.config", "home/.local/share", "home/.local/state", "home/.cache", "run", "tmp",
+		"home/AppData/Roaming", "home/AppData/Local",
+	} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(subdir)), 0700); err != nil {
+			_ = os.RemoveAll(root)
+			return "", err
+		}
+	}
+	if err := validateAgentEnvironmentRoot(root); err != nil {
+		_ = os.RemoveAll(root)
+		return "", err
+	}
+	agentEnvironmentRoots.roots[key] = root
+	return root, nil
+}
+
+func validateAgentEnvironmentRoot(root string) error {
+	for _, subdir := range []string{
+		"", "home", "home/.cm", "home/.config", "home/.local", "home/.local/share", "home/.local/state",
+		"home/.cache", "run", "tmp", "home/AppData", "home/AppData/Roaming", "home/AppData/Local",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(subdir))
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
+			return fmt.Errorf("agent environment directory is not private: %s", path)
+		}
+	}
+	return nil
+}
+
+func CleanupAgentShellEnvironment(identity AgentIdentity) error {
+	key := identity.key()
+	if key == "" {
+		return errors.New("invalid agent identity")
+	}
+	agentEnvironmentRoots.Lock()
+	defer agentEnvironmentRoots.Unlock()
+	agentEnvironmentRoots.closed[key] = struct{}{}
+	root := agentEnvironmentRoots.roots[key]
+	delete(agentEnvironmentRoots.roots, key)
+	if root == "" {
+		return nil
+	}
+	return os.RemoveAll(root)
+}
+
+func filterAgentExecutablePath(paths []string) []string {
+	home, _ := os.UserHomeDir()
+	protected := []string{configformat.RootPath()}
+	if home != "" {
+		protected = append(protected, filepath.Join(home, ".cm"), filepath.Join(home, ".config", "cm"))
+	}
+	filtered := make([]string, 0, len(paths))
+	for _, candidate := range paths {
+		candidate = strings.TrimSpace(candidate)
+		if !filepath.IsAbs(candidate) {
+			continue
+		}
+		clean := filepath.Clean(candidate)
+		resolved, err := filepath.EvalSymlinks(clean)
+		if err != nil {
+			resolved = clean
+		}
+		allowed := true
+		for _, root := range protected {
+			if root != "" && (pathWithinRoot(clean, root) || pathWithinRoot(resolved, root)) {
+				allowed = false
+				break
+			}
+		}
+		if allowed {
+			filtered = append(filtered, clean)
+		}
+	}
+	return filtered
+}
+
+func pathWithinRoot(path, root string) bool {
+	if !filepath.IsAbs(root) {
+		return false
+	}
+	relative, err := filepath.Rel(filepath.Clean(root), path)
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator))
 }
 
 func mergeExecutablePath(groups ...[]string) []string {

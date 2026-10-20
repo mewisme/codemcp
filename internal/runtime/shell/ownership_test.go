@@ -83,9 +83,10 @@ func TestAgentProcessNamespaceAndCleanup(t *testing.T) {
 	t.Setenv(configformat.EnvConfigDir, t.TempDir())
 	shellManager, workspaceID, root := newShellTestManager(t)
 	manager := NewProcessManager(shellManager.workspaces, shellManager)
-	firstID := AgentIdentity{ID: "agent_1111111111111111", Generation: 1}
+	manager.SetAgentProcessSandbox(&testAgentProcessSandbox{})
+	firstID := AgentIdentity{ID: "agent_9191919191919191", Generation: 1}
 	first := WithAgentIdentity(context.Background(), firstID)
-	second := agentTestContext("agent_2222222222222222", 1)
+	second := agentTestContext("agent_9292929292929292", 1)
 	ordinary := context.Background()
 	firstDir := filepath.Join(root, "agent")
 	if err := os.Mkdir(firstDir, 0755); err != nil {
