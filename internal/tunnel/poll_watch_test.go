@@ -132,7 +132,6 @@ func TestPollFailuresNeverRestartTunnelGeneration(t *testing.T) {
 				created <- fake
 				return fake, nil
 			}
-			c.idleInterval = time.Hour
 			parent, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if err := c.StartContext(parent); err != nil {

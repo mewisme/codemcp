@@ -531,91 +531,40 @@ func TestDefaultRestartDelayIsBoundedExponential(t *testing.T) {
 	}
 }
 
-func TestTunnelIdleReconnectRepeats(t *testing.T) {
+func TestTunnelIdleDoesNotRestartHealthyGeneration(t *testing.T) {
 	runtime := &tools.Runtime{Registry: tools.NewRegistry()}
-	created := make(chan *fakeBackend, 8)
+	created := make(chan *fakeBackend, 2)
 	client := newConfigured(Config{Enabled: true, ID: "tunnel_test", APIKey: "secret"}, runtime, func(Config, sdkmcp.Transport) (backend, error) {
 		fake := newFakeBackend()
 		created <- fake
 		return fake, nil
 	})
-	client.idleInterval = 25 * time.Millisecond
-	client.restartDelay = func(int) time.Duration { return time.Millisecond }
-	events := make(chan LifecycleEvent, 32)
-	client.SetLifecycleObserver(func(event LifecycleEvent) { events <- event })
-	if err := client.Start(); err != nil {
-		t.Fatal(err)
-	}
-	first := waitBackendCreated(t, created)
-	waitLifecycleState(t, events, LifecycleReady)
-	second := waitBackendCreated(t, created)
-	if second == first {
-		t.Fatal("idle reconnect reused the previous backend")
-	}
-	waitLifecycleState(t, events, LifecycleReady)
-	third := waitBackendCreated(t, created)
-	if third == second {
-		t.Fatal("repeated idle reconnect reused the previous backend")
-	}
-	waitLifecycleState(t, events, LifecycleReady)
-	if err := client.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	for index, backend := range []*fakeBackend{first, second, third} {
-		backend.mu.Lock()
-		stopped := backend.stopped
-		backend.mu.Unlock()
-		if !stopped {
-			t.Fatalf("backend generation %d was not stopped", index+1)
-		}
-	}
-	select {
-	case extra := <-created:
-		t.Fatalf("tunnel created a backend after shutdown: %#v", extra)
-	case <-time.After(50 * time.Millisecond):
-	}
-	if status := client.Status(); status.Running || status.Ready || status.Restarting {
-		t.Fatalf("tunnel remained active after repeated reconnect shutdown: %+v", status)
-	}
-}
-
-func TestTunnelMCPActivityResetsIdleDeadline(t *testing.T) {
-	runtime := &tools.Runtime{Registry: tools.NewRegistry()}
-	created := make(chan *fakeBackend, 4)
-	client := newConfigured(Config{Enabled: true, ID: "tunnel_test", APIKey: "secret"}, runtime, func(Config, sdkmcp.Transport) (backend, error) {
-		fake := newFakeBackend()
-		created <- fake
-		return fake, nil
-	})
-	client.idleInterval = 500 * time.Millisecond
 	client.restartDelay = func(int) time.Duration { return time.Millisecond }
 	events := make(chan LifecycleEvent, 16)
 	client.SetLifecycleObserver(func(event LifecycleEvent) { events <- event })
 	if err := client.Start(); err != nil {
 		t.Fatal(err)
 	}
-	waitBackendCreated(t, created)
+	first := waitBackendCreated(t, created)
 	waitLifecycleState(t, events, LifecycleReady)
-	client.mu.RLock()
-	session, before := client.session, client.lastActivity
-	client.mu.RUnlock()
-	time.Sleep(100 * time.Millisecond)
-	client.markMCPActivity(session)
-	client.mu.RLock()
-	after := client.lastActivity
-	client.mu.RUnlock()
-	if !after.After(before) {
-		t.Fatalf("last activity did not advance: before=%s after=%s", before, after)
-	}
+	initial := client.Snapshot()
 	select {
-	case <-created:
-		t.Fatal("MCP activity did not postpone idle reconnect")
-	case <-time.After(150 * time.Millisecond):
+	case extra := <-created:
+		t.Fatalf("idle tunnel restarted without backend failure: %#v", extra)
+	case <-time.After(100 * time.Millisecond):
 	}
-	waitBackendCreated(t, created)
-	waitLifecycleState(t, events, LifecycleReady)
+	current := client.Snapshot()
+	if current.Generation != initial.Generation || !current.Status.Running || !current.Status.Ready || current.Status.Restarting {
+		t.Fatalf("idle tunnel changed healthy generation: before=%+v after=%+v", initial, current)
+	}
 	if err := client.Stop(); err != nil {
 		t.Fatal(err)
+	}
+	first.mu.Lock()
+	stopped := first.stopped
+	first.mu.Unlock()
+	if !stopped {
+		t.Fatal("explicit stop did not close healthy backend")
 	}
 }
 

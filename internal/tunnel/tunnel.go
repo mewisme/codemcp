@@ -28,7 +28,6 @@ const (
 	defaultStopTimeout = 5 * time.Second
 	restartMinDelay    = time.Second
 	restartMaxDelay    = 30 * time.Second
-	idleReconnectDelay = 10 * time.Minute
 	metadataTTL        = 5 * time.Minute
 )
 
@@ -209,9 +208,6 @@ type Client struct {
 	generation       uint64
 	restartAttempt   int
 	restartDelay     func(int) time.Duration
-	idleInterval     time.Duration
-	lastActivity     time.Time
-	idleWake         chan struct{}
 	pollFailureSince time.Time
 	pollFailures     uint64
 	pollLastAttempt  time.Time
@@ -248,7 +244,7 @@ func newConfigured(cfg Config, runtime *tools.Runtime, factory backendFactory) *
 	if factory == nil {
 		factory = newOpenAIBackendFactory(nil)
 	}
-	return &Client{config: cfg, runtime: runtime, factory: factory, restartDelay: defaultRestartDelay, idleInterval: idleReconnectDelay, metadataFetch: FetchMetadata}
+	return &Client{config: cfg, runtime: runtime, factory: factory, restartDelay: defaultRestartDelay, metadataFetch: FetchMetadata}
 }
 
 func FetchMetadata(ctx context.Context, cfg Config) (Metadata, error) {
@@ -836,12 +832,9 @@ func (c *Client) StartContext(parent context.Context) error {
 	c.restartAttempt = 0
 	c.recovering = false
 	c.restarting = false
-	c.lastActivity = time.Now()
-	c.idleWake = make(chan struct{}, 1)
 	c.resetPollHealthLocked()
 	c.pollLastAttempt = time.Time{}
 	c.pollLastSuccess = time.Time{}
-	idleWake := c.idleWake
 	c.mu.Unlock()
 
 	if err := c.startGeneration(session, sessionCtx, true); err != nil {
@@ -851,14 +844,11 @@ func (c *Client) StartContext(parent context.Context) error {
 			c.sessionCtx = nil
 			c.sessionCancel = nil
 			c.sessionReady = nil
-			c.lastActivity = time.Time{}
-			c.idleWake = nil
 		}
 		c.mu.Unlock()
 		return err
 	}
 	go c.watchSession(session, sessionCtx)
-	go c.watchIdleReconnect(session, sessionCtx, idleWake)
 	return nil
 }
 
@@ -891,7 +881,7 @@ func (c *Client) startGeneration(session uint64, parent context.Context, initial
 		return err
 	}
 	serverTransport, tunnelTransport := newCancellationSafeInMemoryTransports()
-	tunnelBackend, err := c.factory(c.config, withSessionTransportActivity(tunnelTransport, func() { c.markMCPActivity(session) }))
+	tunnelBackend, err := c.factory(c.config, withSessionTransport(tunnelTransport))
 	if err != nil {
 		err = redactConfigSecrets(err, c.config)
 		c.lastError = err.Error()
@@ -981,94 +971,6 @@ func (c *Client) watchSession(session uint64, ctx context.Context) {
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultStopTimeout)
 	defer cancel()
 	_ = c.stopSession(stopCtx, session, true)
-}
-
-func (c *Client) markMCPActivity(session uint64) {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	if c.session != session || c.sessionCtx == nil {
-		c.mu.Unlock()
-		return
-	}
-	c.lastActivity = time.Now()
-	wake := c.idleWake
-	c.mu.Unlock()
-	if wake != nil {
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
-	}
-}
-
-func (c *Client) watchIdleReconnect(session uint64, ctx context.Context, wake <-chan struct{}) {
-	for {
-		c.mu.RLock()
-		if c.session != session || c.idleWake == nil || c.idleWake != wake {
-			c.mu.RUnlock()
-			return
-		}
-		interval := c.idleInterval
-		if interval <= 0 {
-			interval = idleReconnectDelay
-		}
-		lastActivity := c.lastActivity
-		c.mu.RUnlock()
-		if lastActivity.IsZero() {
-			lastActivity = time.Now()
-		}
-		delay := time.Until(lastActivity.Add(interval))
-		if delay < 0 {
-			delay = 0
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-			return
-		case <-wake:
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-			continue
-		case <-timer.C:
-			c.reconnectIdle(session, ctx)
-		}
-	}
-}
-
-func (c *Client) reconnectIdle(session uint64, parent context.Context) {
-	now := time.Now()
-	c.mu.Lock()
-	if c.session != session || parent.Err() != nil {
-		c.mu.Unlock()
-		return
-	}
-	interval := c.idleInterval
-	if interval <= 0 {
-		interval = idleReconnectDelay
-	}
-	if !c.lastActivity.IsZero() && now.Before(c.lastActivity.Add(interval)) {
-		c.mu.Unlock()
-		return
-	}
-	c.lastActivity = now
-	generation := c.generation
-	canRestart := c.config.Enabled && c.running && c.ready && !c.stopping && !c.recovering && !c.restarting
-	c.mu.Unlock()
-	if canRestart {
-		c.restartGeneration(session, generation, parent, "MCP idle timeout reached", false)
-	}
 }
 
 func (c *Client) watchServer(session, generation uint64, run *serverRun, parent context.Context) {
@@ -1264,8 +1166,6 @@ func (c *Client) stopSession(ctx context.Context, expectedSession uint64, emitSt
 	c.restarting = false
 	c.recovering = false
 	c.restartAttempt = 0
-	c.lastActivity = time.Time{}
-	c.idleWake = nil
 	c.resetPollHealthLocked()
 	c.pollLastAttempt = time.Time{}
 	c.pollLastSuccess = time.Time{}
