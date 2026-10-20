@@ -77,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Canonical plan runtime tool registration now includes `set_plan_execution` capability metadata, scheduling changes to a different plan are fenced without blocking active worktree execution, and bound final-phase completion permits valid terminal acceptance. Regression tests also cover inline recovery approval metadata and CLI resolver pagination with an expanding public command catalog.
+
 - Configuration persistence now refuses to recreate an initialized or orphaned root over existing state, preserves tunnel credentials unless an explicit Set/Clear intent is supplied, and reports reconciliation instead of rolling back with stale settings on runtime reload failure. Developer Makefile commands continue to use the normal `$HOME/.cm`.
 
 - Encrypted secretstore state now fails closed when its master key is missing, corrupt, changed or incompatible with existing records; writes and deletes validate existing ciphertext instead of silently losing recoverable secrets.

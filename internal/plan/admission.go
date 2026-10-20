@@ -273,6 +273,45 @@ func (m *ExecutionManager) BeginScopedMutation(session, workspaceID, worktreeID,
 	}, nil
 }
 
+func (m *ExecutionManager) BeginScopedSchedulingMutation(session, workspaceID, worktreeID, stateRoot, targetPlan string) (func(), error) {
+	if m == nil {
+		return nil, ErrExecutionBindingConflict
+	}
+	m.mu.Lock()
+	key := executionWorktreeKey(workspaceID, worktreeID)
+	if m.sealed[key] != "" {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w: cooperative interruption sealed this worktree epoch", ErrExecutionBindingConflict)
+	}
+	lease, exists := m.leases[key]
+	if !exists {
+		m.mu.Unlock()
+		return m.BeginScopedMutation(session, workspaceID, worktreeID, stateRoot)
+	}
+	binding, found := m.bindings[executionBindingKey(lease.session, workspaceID, worktreeID)]
+	if !found || binding.PlanName == targetPlan {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w: cannot mutate scheduling for the executing plan", ErrExecutionBindingConflict)
+	}
+	if err := verifyLeaseFile(lease); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	m.inflight[key]++
+	m.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.mu.Lock()
+			m.inflight[key]--
+			if m.inflight[key] == 0 {
+				delete(m.inflight, key)
+			}
+			m.mu.Unlock()
+		})
+	}, nil
+}
+
 func (m *ExecutionManager) AssertTerminalReleaseReady(session, workspaceID, worktreeID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

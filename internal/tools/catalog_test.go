@@ -202,15 +202,16 @@ func TestFirstPartyApprovableToolsAdvertiseInlineApproval(t *testing.T) {
 	defer runtime.CompletionHooks.Stop()
 
 	want := map[string]bool{
-		"archive_plan":  true,
-		"config_set":    true,
-		"git_push":      true,
-		"git_reset":     true,
-		"git_restore":   true,
-		"rewind":        true,
-		"run_command":   true,
-		"screenshot":    true,
-		"start_process": true,
+		"archive_plan":                 true,
+		"recover_plan_execution_lease": true,
+		"config_set":                   true,
+		"git_push":                     true,
+		"git_reset":                    true,
+		"git_restore":                  true,
+		"rewind":                       true,
+		"run_command":                  true,
+		"screenshot":                   true,
+		"start_process":                true,
 	}
 	got := map[string]bool{}
 	for _, schema := range runtime.Registry.ListSchemas() {

@@ -62,6 +62,7 @@ const (
 	PlanTaskCheckpoint              ID = "plan.task.checkpoint"
 	PlanQueuePreview                ID = "plan.queue.preview"
 	PlanSchedulingSet               ID = "plan.scheduling.set"
+	PlanExecutionSet                ID = "plan.execution.set"
 	PlanQueueOverride               ID = "plan.queue.override"
 	PlanLeaseRecover                ID = "plan.lease.recover"
 	PlanInterruptRequest            ID = "plan.interrupt.request"
@@ -166,6 +167,7 @@ var mcpToolBindings = map[ID][]string{
 	PlanTaskCheckpoint:              {"update_plan_tasks"},
 	PlanQueuePreview:                {"preview_plan_queue"},
 	PlanSchedulingSet:               {"set_plan_scheduling"},
+	PlanExecutionSet:                {"set_plan_execution"},
 	PlanQueueOverride:               {"authorize_plan_queue_override"},
 	PlanLeaseRecover:                {"recover_plan_execution_lease"},
 	PlanInterruptRequest:            {"request_plan_interrupt"},
@@ -264,6 +266,7 @@ func agentOnlySpecs() []Spec {
 		agentMutationSpec(PlanTaskCheckpoint, RiskState, false),
 		agentQuerySpec(PlanQueuePreview, false),
 		agentMutationSpec(PlanSchedulingSet, RiskState, false),
+		agentMutationSpec(PlanExecutionSet, RiskState, false),
 		agentMutationSpec(PlanQueueOverride, RiskSensitive, false),
 		agentPlanLeaseRecoverySpec(),
 		agentMutationSpec(PlanInterruptRequest, RiskSensitive, false),

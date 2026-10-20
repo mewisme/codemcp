@@ -56,7 +56,7 @@ func TestCorrectiveRegressionEvidenceMatrix(t *testing.T) {
 			tests: []string{
 				"TestConfigSetApprovedStaticBatchAppliesOnceAndReloadsOnce",
 				"TestConfigSetInvalidBatchIsRejectedBeforeApproval",
-				"TestConfigSetReloadFailureRollsBackWithSafeError",
+				"TestConfigSetReloadFailureRequiresReconciliationWithoutLosingPersistedConfig",
 			},
 		},
 		{

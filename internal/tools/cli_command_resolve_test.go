@@ -144,7 +144,7 @@ func TestCLICommandResolverListsAllVisiblePathsWithBoundedCursor(t *testing.T) {
 			break
 		}
 	}
-	if total != 328 || len(seen) != total {
+	if total < 328 || len(seen) != total {
 		t.Fatalf("pagination did not cover entire public CLI: total=%d unique=%d", total, len(seen))
 	}
 	for _, path := range []string{"<root>", "upstream server add", "agent spawn", "config set", "workspace show", "tunnel create"} {

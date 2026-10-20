@@ -269,10 +269,13 @@ func validateBoundV2AuthoringScope(previous, next plandoc.PlanTree, binding plan
 		return errors.New("bound V2 update cannot change plan identity")
 	}
 	if previous.Execution.EffectiveMode() != next.Execution.EffectiveMode() || previous.Scheduling.Fingerprint() != next.Scheduling.Fingerprint() {
-		return errors.New("bound V2 update cannot change scheduling or execution policy")
+		return errors.New("bound V2 update cannot change scheduling policy or execution mode")
 	}
 	if !sameBoundV2Acceptance(previous.Acceptance, next.Acceptance) {
-		return errors.New("bound V2 update cannot change terminal acceptance")
+		terminalPhase := len(previous.Phases) > 0 && binding.CompletedPhases == len(previous.Phases)-1
+		if !terminalPhase || next.DerivedV2Progress().CompletedPhases != len(next.Phases) || !sameBoundV2AcceptanceIdentity(previous.Acceptance, next.Acceptance) {
+			return errors.New("bound V2 update may change terminal acceptance only after final phase completion")
+		}
 	}
 	for index, phase := range previous.Phases {
 		updated := next.Phases[index]
@@ -303,6 +306,20 @@ func sameBoundV2Phase(before, after plandoc.TreePhase) bool {
 		}
 	}
 	return sameBoundV2Acceptance(before.Acceptance, after.Acceptance)
+}
+
+func sameBoundV2AcceptanceIdentity(before, after []plandoc.TreeAcceptance) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	for i, gate := range before {
+		updated := after[i]
+		if gate.ID != updated.ID || gate.Title != updated.Title ||
+			(gate.ContentRef != "" && gate.ContentRef != updated.ContentRef) {
+			return false
+		}
+	}
+	return true
 }
 
 func sameBoundV2Acceptance(before, after []plandoc.TreeAcceptance) bool {
