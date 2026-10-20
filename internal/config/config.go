@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -353,6 +354,9 @@ func loadRuntimeAt(configPath, secretPath string) (Config, error) {
 
 func loadAtWithTunnelSecretPolicy(configPath, secretPath string, policy tunnelSecretLoadPolicy) (Config, error) {
 	cfg := Default()
+	if err := rejectOrphanedConfigSave(configPath, secretPath); err != nil {
+		return cfg, err
+	}
 	data, _, err := readConfigFile(configPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -655,12 +659,29 @@ func Save(cfg Config) error {
 	return saveAt(path, configformat.StructuredPathFrom(path, "tunnel"), cfg)
 }
 
+func SaveWithTunnelCredentialMutations(cfg Config, mutations TunnelCredentialMutations) error {
+	path := DefaultPath()
+	return saveAtWithSecretSaver(path, configformat.StructuredPathFrom(path, "tunnel"), cfg, func(secretPath string, tunnelConfig tunnel.Config) error {
+		return saveTunnelSecretAtWithMutations(secretPath, tunnelConfig, mutations)
+	})
+}
+
 func SaveAt(root string, cfg Config) error {
 	root = filepath.Clean(strings.TrimSpace(root))
 	if root == "." || root == "" {
 		return errors.New("config root is required")
 	}
 	return saveAt(configformat.StructuredPath(root, "config"), configformat.StructuredPath(root, "tunnel"), cfg)
+}
+
+func SaveAtWithTunnelCredentialMutations(root string, cfg Config, mutations TunnelCredentialMutations) error {
+	root = filepath.Clean(strings.TrimSpace(root))
+	if root == "." || root == "" {
+		return errors.New("config root is required")
+	}
+	return saveAtWithSecretSaver(configformat.StructuredPath(root, "config"), configformat.StructuredPath(root, "tunnel"), cfg, func(secretPath string, tunnelConfig tunnel.Config) error {
+		return saveTunnelSecretAtWithMutations(secretPath, tunnelConfig, mutations)
+	})
 }
 
 func saveAt(configPath, secretPath string, cfg Config) error {
@@ -671,11 +692,11 @@ func saveAtWithSecretSaver(configPath, secretPath string, cfg Config, saveSecret
 	if err := ValidateMCPTransports(cfg); err != nil {
 		return err
 	}
-	root := filepath.Dir(configPath)
-	if err := os.MkdirAll(root, 0700); err != nil {
+	if err := rejectOrphanedConfigSave(configPath, secretPath); err != nil {
 		return err
 	}
-	if err := configformat.MarkRoot(root); err != nil {
+	root := filepath.Dir(configPath)
+	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}
 	persisted := cfg
@@ -713,9 +734,195 @@ func saveAtWithSecretSaver(configPath, secretPath string, cfg Config, saveSecret
 		return err
 	}
 	if err := saveSecret(secretPath, cfg.Tunnel); err != nil {
-		return errors.Join(err, restoreSnapshot(configPath, configSnapshot), restoreSnapshot(secretPath, secretSnapshot))
+		return errors.Join(err, restoreSnapshotIfUnchanged(configPath, configSnapshot, data), restoreSnapshot(secretPath, secretSnapshot))
+	}
+	if err := configformat.MarkRoot(root); err != nil {
+		return errors.Join(err, restoreSnapshotIfUnchanged(configPath, configSnapshot, data), restoreSnapshot(secretPath, secretSnapshot))
 	}
 	return nil
+}
+
+func rejectOrphanedConfigSave(configPath, secretPath string) error {
+	root := filepath.Dir(configPath)
+	if info, err := os.Lstat(root); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("config root %q is not a directory", root)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect config root %q: %w", root, err)
+	}
+
+	data, _, configErr := readConfigFile(configPath)
+	markerPath := filepath.Join(root, ".cm-root")
+	marker, _, markerErr := readConfigFile(markerPath)
+	if markerErr == nil {
+		if strings.TrimSpace(string(marker)) != "cm" {
+			if errors.Is(configErr, os.ErrNotExist) {
+				return fmt.Errorf("orphaned configuration: %q is missing while root marker %q is invalid", configPath, markerPath)
+			}
+			return fmt.Errorf("invalid managed root marker %q; refusing to replace it", markerPath)
+		}
+	} else if !errors.Is(markerErr, os.ErrNotExist) {
+		if errors.Is(configErr, os.ErrNotExist) {
+			return fmt.Errorf("orphaned configuration: %q is missing while root marker %q is unsafe: %w", configPath, markerPath, markerErr)
+		}
+		return fmt.Errorf("inspect managed root marker %q: %w", markerPath, markerErr)
+	}
+
+	if configErr == nil {
+		if err := validatePersistedConfigState(configPath, data); err != nil {
+			return err
+		}
+		secretData, _, secretErr := readConfigFile(secretPath)
+		if secretErr == nil {
+			if err := requireConfigJSONObject(secretPath, secretData); err != nil {
+				return err
+			}
+			if _, err := loadTunnelSecretAt(secretPath); err != nil {
+				return fmt.Errorf("validate existing tunnel state %q: %w", secretPath, err)
+			}
+		} else if !errors.Is(secretErr, os.ErrNotExist) {
+			return fmt.Errorf("inspect tunnel state %q: %w", secretPath, secretErr)
+		}
+		return rejectUnsafeSecretDirectories(root)
+	}
+	if !errors.Is(configErr, os.ErrNotExist) {
+		return fmt.Errorf("inspect config path %q: %w", configPath, configErr)
+	}
+
+	for _, candidate := range orphanedConfigPaths(root, secretPath) {
+		if _, err := os.Lstat(candidate); err == nil {
+			return fmt.Errorf("orphaned configuration: %q is missing while managed state %q exists; restore config.json before continuing", configPath, candidate)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("inspect managed state %q: %w", candidate, err)
+		}
+	}
+
+	statePath := filepath.Join(root, "state")
+	info, err := os.Lstat(statePath)
+	if err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("orphaned configuration: %q is missing while managed state %q exists", configPath, statePath)
+		}
+		entries, err := os.ReadDir(statePath)
+		if err != nil {
+			return fmt.Errorf("inspect managed state %q: %w", statePath, err)
+		}
+		for _, entry := range entries {
+			candidate := filepath.Join(statePath, entry.Name())
+			if entry.Name() == "secrets" && entry.IsDir() {
+				secrets, err := os.ReadDir(candidate)
+				if err != nil {
+					return fmt.Errorf("inspect secret state %q: %w", candidate, err)
+				}
+				if len(secrets) == 0 {
+					continue
+				}
+			}
+			return fmt.Errorf("orphaned configuration: %q is missing while managed state %q exists; restore config.json before continuing", configPath, candidate)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect managed state %q: %w", statePath, err)
+	}
+	return nil
+}
+
+func rejectUnsafeSecretDirectories(root string) error {
+	for _, candidate := range []string{filepath.Join(root, "state"), filepath.Join(root, "state", "secrets")} {
+		info, err := os.Lstat(candidate)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect secret directory %q: %w", candidate, err)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("secret directory path %q is not a directory", candidate)
+		}
+	}
+	return nil
+}
+
+func requireConfigJSONObject(path string, data []byte) error {
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(data, &root); err != nil {
+		return fmt.Errorf("decode existing state %q: %w", path, err)
+	}
+	if root == nil {
+		return fmt.Errorf("existing state %q must be a JSON object", path)
+	}
+	if err := rejectDuplicateJSONKeys(json.NewDecoder(bytes.NewReader(data))); err != nil {
+		return fmt.Errorf("decode existing state %q: %w", path, err)
+	}
+	return nil
+}
+
+func rejectDuplicateJSONKeys(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	switch token {
+	case json.Delim('{'):
+		seen := make(map[string]bool)
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			key := keyToken.(string)
+			if seen[key] {
+				return fmt.Errorf("duplicate JSON key %q", key)
+			}
+			seen[key] = true
+			if err := rejectDuplicateJSONKeys(decoder); err != nil {
+				return err
+			}
+		}
+		_, err = decoder.Token()
+	case json.Delim('['):
+		for decoder.More() {
+			if err := rejectDuplicateJSONKeys(decoder); err != nil {
+				return err
+			}
+		}
+		_, err = decoder.Token()
+	}
+	return err
+}
+
+func validatePersistedConfigState(path string, data []byte) error {
+	if err := requireConfigJSONObject(path, data); err != nil {
+		return err
+	}
+	cfg := Default()
+	if err := configformat.Unmarshal(configformat.JSON, data, &cfg); err != nil {
+		return fmt.Errorf("decode existing configuration %q: %w", path, err)
+	}
+	if _, err := migrateLegacyNotificationConfig(data, &cfg); err != nil {
+		return fmt.Errorf("validate existing notifications %q: %w", path, err)
+	}
+	if _, err := migrateLegacyHTTPConfig(data, &cfg); err != nil {
+		return fmt.Errorf("validate existing HTTP configuration %q: %w", path, err)
+	}
+	if _, err := migrateLegacyExplainConfig(data, &cfg); err != nil {
+		return fmt.Errorf("validate existing explain configuration %q: %w", path, err)
+	}
+	return nil
+}
+
+func orphanedConfigPaths(root, secretPath string) []string {
+	paths := []string{filepath.Join(root, ".cm-root"), secretPath}
+	for _, name := range []string{
+		"config.yaml", "config.yml", "config.toml", "tunnel.yaml", "tunnel.yml", "tunnel.toml",
+		"oauth.json", "upstream.json", "upstreams.json", "workspaces.json", "tui-state.json",
+		".runtime-control.json", "executions.json", "background-deliveries.json",
+		"telegram-topics.json", "telegram-approval-messages.json", "telegram-operation-messages.json",
+		"tunnels", "workspaces", "llm", "instructions", "runtime", "executions", "background-deliveries",
+	} {
+		paths = append(paths, filepath.Join(root, name))
+	}
+	return paths
 }
 
 const secretFileMarker = "<secret-file>"
@@ -820,4 +1027,15 @@ func restoreSnapshot(path string, snapshot fileSnapshot) error {
 		return removeConfigFile(path)
 	}
 	return writeConfigFile(path, snapshot.data, snapshot.mode)
+}
+
+func restoreSnapshotIfUnchanged(path string, snapshot fileSnapshot, expected []byte) error {
+	current, _, err := readConfigFile(path)
+	if err != nil {
+		return fmt.Errorf("refuse configuration rollback without verifying current state %q: %w", path, err)
+	}
+	if !bytes.Equal(current, expected) {
+		return fmt.Errorf("refuse configuration rollback: %q changed since save", path)
+	}
+	return restoreSnapshot(path, snapshot)
 }

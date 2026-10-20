@@ -362,6 +362,33 @@ func TestDeleteManagedTunnelCanClearSelectedRuntimeConfig(t *testing.T) {
 	}
 }
 
+func TestManagedTunnelSelectionOnlyRotatesExplicitRuntimeKey(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/tunnels/tunnel_next" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"id":"tunnel_next","name":"Next","workspace_ids":["ws_admin"]}`))
+	}))
+	defer server.Close()
+	setupTunnelApplicationRoot(t, tunnel.Config{
+		Enabled: true, ID: "tunnel_old", APIKey: "runtime-old", ControlPlaneBaseURL: server.URL,
+		Admin: tunnel.AdminConfig{Key: "admin-protected", WorkspaceID: "ws_admin", ReadAccess: true, ManageAccess: true},
+	})
+	if _, err := UseManagedTunnel(t.Context(), "tunnel_next", ManagedTunnelUseOptions{RuntimeAPIKey: "runtime-new"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UseManagedTunnel(t.Context(), "tunnel_next", ManagedTunnelUseOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Tunnel.ID != "tunnel_next" || cfg.Tunnel.APIKey != "runtime-new" || cfg.Tunnel.Admin.Key != "admin-protected" {
+		t.Fatalf("managed tunnel selection changed unintended credentials: %#v", cfg.Tunnel)
+	}
+}
+
 func TestTunnelOnlyConfigCannotDisableTunnel(t *testing.T) {
 	setupTunnelApplicationRoot(t, tunnel.Config{Enabled: true, ID: "tunnel_only", APIKey: "runtime-secret"})
 	cfg, err := config.Load()
@@ -420,6 +447,18 @@ func setupTunnelApplicationRoot(t *testing.T, tunnelConfig tunnel.Config) {
 	cfg.Tunnel = tunnelConfig
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
+	}
+	if tunnelConfig.Admin.Verified || tunnelConfig.Admin.ReadAccess || tunnelConfig.Admin.ManageAccess {
+		persisted, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		persisted.Tunnel.Admin.Verified = tunnelConfig.Admin.Verified
+		persisted.Tunnel.Admin.ReadAccess = tunnelConfig.Admin.ReadAccess
+		persisted.Tunnel.Admin.ManageAccess = tunnelConfig.Admin.ManageAccess
+		if err := config.Save(persisted); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

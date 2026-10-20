@@ -385,7 +385,7 @@ func TestSettingServiceApplyStaticStoppedRuntimeReportsNoReload(t *testing.T) {
 	}
 }
 
-func TestSettingServiceApplyStaticReloadFailureRollsBack(t *testing.T) {
+func TestSettingServiceApplyStaticReloadFailureRequiresReconciliation(t *testing.T) {
 	root := isolateSettingServiceConfig(t)
 	before, err := config.Load()
 	if err != nil {
@@ -405,7 +405,7 @@ func TestSettingServiceApplyStaticReloadFailureRollsBack(t *testing.T) {
 		{Key: "http.mcp.port", Value: "40123"},
 		{Key: "agent.max_parallel", Value: "6"},
 	})
-	if err == nil || !strings.Contains(err.Error(), "persisted configuration rolled back") {
+	if !errors.Is(err, ErrConfigReconciliationRequired) {
 		t.Fatalf("err=%v", err)
 	}
 	if calls.Load() != 1 {
@@ -415,12 +415,12 @@ func TestSettingServiceApplyStaticReloadFailureRollsBack(t *testing.T) {
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
-	if !reflect.DeepEqual(before, after) {
-		t.Fatalf("reload failure did not restore persisted config\nbefore=%#v\nafter=%#v", before, after)
+	if reflect.DeepEqual(before, after) || after.HTTP.MCP.Port != 40123 || after.Agent.MaxParallel != 6 {
+		t.Fatalf("reload failure unexpectedly discarded persisted config\nbefore=%#v\nafter=%#v", before, after)
 	}
 }
 
-func TestSettingServiceApplyStaticRollbackFailureRequiresManualReconciliation(t *testing.T) {
+func TestSettingServiceApplyStaticRootDisappearanceRequiresManualReconciliation(t *testing.T) {
 	root := isolateSettingServiceConfig(t)
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -439,7 +439,7 @@ func TestSettingServiceApplyStaticRollbackFailureRequiresManualReconciliation(t 
 	})
 
 	_, err := NewSettingService().Apply(t.Context(), []SettingChange{{Key: "http.mcp.port", Value: "40123"}})
-	if err == nil || !strings.Contains(err.Error(), "manual reconciliation required") || !strings.Contains(err.Error(), "rollback persisted configuration") {
+	if !errors.Is(err, ErrConfigReconciliationRequired) || strings.Contains(err.Error(), "rollback persisted configuration") {
 		t.Fatalf("err=%v", err)
 	}
 	if calls.Load() != 1 {
@@ -1390,12 +1390,11 @@ func isolateSettingServiceConfig(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv(configformat.EnvConfigDir, root)
-	previous := configformat.RootPath()
 	if err := configformat.SetRootPath(root); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = configformat.SetRootPath(previous)
+		_ = configformat.SetRootPath("")
 	})
 	cfg := config.Default()
 	cfg.Tunnel.Enabled = false

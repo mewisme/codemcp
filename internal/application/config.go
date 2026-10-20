@@ -114,16 +114,23 @@ func Initialize(options InitOptions) (result InitResult, resultErr error) {
 		return InitResult{}, err
 	}
 	validateSpan.EndMessage("Initial configuration validated")
+	if !source.Exists {
+		if err := config.Save(cfg); err != nil {
+			return InitResult{}, fmt.Errorf("persist initial configuration before generating secret state: %w", err)
+		}
+	}
 	rollbackSecrets, err := replaceAuthSecrets(config.RootPath(), map[string]string{"mcp": mcpToken})
 	if err != nil {
 		return InitResult{}, fmt.Errorf("store initial authentication tokens: %w", err)
 	}
 	path := source.Path
 	persistSpan := tracepkg.Start(ctx, "CONFIG", "config.persist", "Persisting initial configuration", tracepkg.String("path", path), tracepkg.String("format", string(configformat.JSON)), tracepkg.Bool("replace", source.Exists), tracepkg.Bool("atomic", true))
-	if err := config.Save(cfg); err != nil {
-		err = errors.Join(err, rollbackSecrets())
-		persistSpan.FailMessage("Initial configuration persistence failed", err)
-		return InitResult{}, err
+	if source.Exists {
+		if err := config.Save(cfg); err != nil {
+			err = errors.Join(err, rollbackSecrets())
+			persistSpan.FailMessage("Initial configuration persistence failed", err)
+			return InitResult{}, err
+		}
 	}
 	path = config.Path()
 	persistFields := []tracepkg.Field{tracepkg.String("path", path), tracepkg.String("format", string(configformat.JSON))}
@@ -510,15 +517,27 @@ func reloadPersistedConfigIfRunning(ctx context.Context) (configReloadResult, bo
 	return result, true, nil
 }
 
-func saveConfigMutation(ctx context.Context, previous, next config.Config) (configReloadResult, bool, error) {
+func saveConfigMutation(ctx context.Context, _ config.Config, next config.Config, saveOverride ...func(config.Config) error) (configReloadResult, bool, error) {
+	return persistConfigAndReload(ctx, next, saveOverride...)
+}
+
+func saveConfigMutationWithoutRollback(ctx context.Context, next config.Config, saveOverride ...func(config.Config) error) (configReloadResult, bool, error) {
+	return persistConfigAndReload(ctx, next, saveOverride...)
+}
+
+func persistConfigAndReload(ctx context.Context, next config.Config, saveOverride ...func(config.Config) error) (configReloadResult, bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	source, _ := config.Source()
-	persistSpan := tracepkg.Start(ctx, "CONFIG", "config.persist", "Persisting configuration", tracepkg.String("path", source.Path), tracepkg.String("format", string(source.Format)), tracepkg.Bool("atomic", true))
-	if err := config.Save(next); err != nil {
+	persistSpan := tracepkg.Start(ctx, "CONFIG", "config.persist", "Persisting configuration", tracepkg.String("path", source.Path), tracepkg.String("format", string(source.Format)), tracepkg.Bool("atomic", true), tracepkg.Bool("rollback", false))
+	save := config.Save
+	if len(saveOverride) > 0 && saveOverride[0] != nil {
+		save = saveOverride[0]
+	}
+	if err := save(next); err != nil {
 		persistSpan.FailMessage("Configuration persistence failed", err)
-		return configReloadResult{}, false, err
+		return configReloadResult{}, false, errors.Join(fmt.Errorf("persist configuration: %w", err), ErrConfigReconciliationRequired)
 	}
 	persistFields := []tracepkg.Field{tracepkg.String("path", source.Path), tracepkg.String("format", string(source.Format))}
 	if info, statErr := os.Stat(source.Path); statErr == nil {
@@ -532,47 +551,10 @@ func saveConfigMutation(ctx context.Context, previous, next config.Config) (conf
 	if err == nil {
 		return result, reloaded, nil
 	}
-	rollbackSpan := tracepkg.Start(ctx, "CONFIG", "config.persist.rollback", "Rolling back persisted configuration", tracepkg.String("path", source.Path), tracepkg.String("format", string(source.Format)), tracepkg.Bool("atomic", true))
-	rollbackErr := config.Save(previous)
-	if rollbackErr != nil {
-		rollbackSpan.FailMessage("Persisted configuration rollback failed", rollbackErr)
-		return configReloadResult{}, false, errors.Join(
-			fmt.Errorf("reload running configuration: %w", err),
-			fmt.Errorf("rollback persisted configuration: %w", rollbackErr),
-			ErrConfigReconciliationRequired,
-		)
-	}
-	rollbackFields := []tracepkg.Field{tracepkg.String("path", source.Path)}
-	if info, statErr := os.Stat(source.Path); statErr == nil {
-		rollbackFields = append(rollbackFields, tracepkg.Int64("bytes", info.Size()))
-	}
-	rollbackSpan.EndMessage("Persisted configuration rolled back", rollbackFields...)
 	return configReloadResult{}, false, errors.Join(
 		fmt.Errorf("reload running configuration: %w", err),
-		ErrConfigMutationRolledBack,
+		ErrConfigReconciliationRequired,
 	)
-}
-
-func saveConfigMutationWithoutRollback(ctx context.Context, next config.Config) (configReloadResult, bool, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	source, _ := config.Source()
-	persistSpan := tracepkg.Start(ctx, "CONFIG", "config.persist", "Persisting configuration", tracepkg.String("path", source.Path), tracepkg.String("format", string(source.Format)), tracepkg.Bool("atomic", true), tracepkg.Bool("rollback", false))
-	if err := config.Save(next); err != nil {
-		persistSpan.FailMessage("Configuration persistence failed", err)
-		return configReloadResult{}, false, err
-	}
-	persistFields := []tracepkg.Field{tracepkg.String("path", source.Path), tracepkg.String("format", string(source.Format))}
-	if info, statErr := os.Stat(source.Path); statErr == nil {
-		persistFields = append(persistFields, tracepkg.Int64("bytes", info.Size()))
-	}
-	persistSpan.EndMessage("Configuration persisted", persistFields...)
-	result, reloaded, err := reloadPersistedConfigIfRunning(ctx)
-	if err != nil {
-		return configReloadResult{}, false, fmt.Errorf("reload running configuration: %w", err)
-	}
-	return result, reloaded, nil
 }
 
 func loadConfigTraced(ctx context.Context, name, message string) (config.Config, configformat.Source, error) {

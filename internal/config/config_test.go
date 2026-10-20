@@ -857,7 +857,7 @@ func TestClearingTunnelAPIKeyPreservesTunnelConfigFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Tunnel.APIKey = ""
-	if err := saveAt(configPath, secretPath, cfg); err != nil {
+	if err := SaveAtWithTunnelCredentialMutations(root, cfg, TunnelCredentialMutations{RuntimeKey: TunnelCredentialMutation{Operation: TunnelCredentialClear}}); err != nil {
 		t.Fatal(err)
 	}
 	secretData, err := os.ReadFile(secretPath)
@@ -964,6 +964,35 @@ func TestConfigSaveRollsBackMainConfigWhenTunnelSecretWriteFails(t *testing.T) {
 	if string(secret) != `{"api_key":"old-secret"}` {
 		t.Fatalf("tunnel secret was not rolled back: %s", secret)
 	}
+	if _, err := os.Lstat(filepath.Join(root, ".cm-root")); !os.IsNotExist(err) {
+		t.Fatalf("failed legacy config save created managed root metadata: %v", err)
+	}
+}
+
+func TestConfigSaveDoesNotOverwriteConcurrentChangeDuringRollback(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, "config.json")
+	secretPath := filepath.Join(root, "tunnel.json")
+	original := []byte(`{"http":{"mcp":{"port":41001}}}`)
+	concurrent := []byte(`{"http":{"mcp":{"port":41002}}}`)
+	if err := os.WriteFile(configPath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := saveAtWithSecretSaver(configPath, secretPath, Default(), func(string, tunnel.Config) error {
+		if err := os.WriteFile(configPath, concurrent, 0600); err != nil {
+			return err
+		}
+		return errors.New("injected persistence failure")
+	})
+	if err == nil || !strings.Contains(err.Error(), "refuse configuration rollback") {
+		t.Fatalf("concurrent modification rollback error = %v", err)
+	}
+	if data, err := os.ReadFile(configPath); err != nil || string(data) != string(concurrent) {
+		t.Fatalf("concurrent configuration update lost: %s, %v", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".cm-root")); !os.IsNotExist(err) {
+		t.Fatalf("failed save created managed root metadata: %v", err)
+	}
 }
 
 func TestConfigSaveDoesNotTouchTunnelSecretWhenMainConfigWriteFails(t *testing.T) {
@@ -1063,7 +1092,7 @@ func TestClearingRuntimeKeyPreservesAdminKeySecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Tunnel.APIKey = ""
-	if err := saveAt(configPath, secretPath, cfg); err != nil {
+	if err := SaveAtWithTunnelCredentialMutations(root, cfg, TunnelCredentialMutations{RuntimeKey: TunnelCredentialMutation{Operation: TunnelCredentialClear}}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := loadAt(configPath, secretPath)

@@ -77,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Configuration persistence now refuses to recreate an initialized or orphaned root over existing state, preserves tunnel credentials unless an explicit Set/Clear intent is supplied, and reports reconciliation instead of rolling back with stale settings on runtime reload failure. Developer Makefile commands continue to use the normal `$HOME/.cm`.
+
 - Encrypted secretstore state now fails closed when its master key is missing, corrupt, changed or incompatible with existing records; writes and deletes validate existing ciphertext instead of silently losing recoverable secrets.
 
 - OpenAI Secure MCP Tunnel no longer forces a full backend and embedded MCP server restart solely because no tool request arrived for ten minutes. Healthy long-poll sessions remain connected during inactivity; SDK poll recovery, explicit stop, configuration changes, and actual backend failures retain their existing lifecycle handling.

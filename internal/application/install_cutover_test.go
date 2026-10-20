@@ -17,8 +17,7 @@ import (
 
 func TestInstallCurrentKeepsPrimaryInstallSuccessfulWhenSupplementalBootstrapWarns(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "config")
-	previous := configformat.RootPath()
-	t.Cleanup(func() { _ = configformat.SetRootPath(previous) })
+	t.Cleanup(func() { _ = configformat.SetRootPath("") })
 	if err := configformat.SetRootPath(root); err != nil {
 		t.Fatal(err)
 	}
@@ -120,8 +119,7 @@ func TestInstallCurrentCompletesConfigurationRuntimeAndSupplements(t *testing.T)
 
 func TestReleasedInstallMigrationRunsStageActivateRetireBeforeSupplementalBootstrap(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "canonical")
-	previous := configformat.RootPath()
-	t.Cleanup(func() { _ = configformat.SetRootPath(previous) })
+	t.Cleanup(func() { _ = configformat.SetRootPath("") })
 	if err := configformat.SetRootPath(root); err != nil {
 		t.Fatal(err)
 	}
@@ -315,8 +313,7 @@ func TestInstallCurrentMigrationErrorsCleanAndFreshInstall(t *testing.T) {
 
 func TestInstallCurrentMigrationCleanupErrorStillFreshInstalls(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "canonical")
-	previous := configformat.RootPath()
-	t.Cleanup(func() { _ = configformat.SetRootPath(previous) })
+	t.Cleanup(func() { _ = configformat.SetRootPath("") })
 	if err := configformat.SetRootPath(root); err != nil {
 		t.Fatal(err)
 	}
@@ -361,8 +358,7 @@ func TestInstallCurrentMigrationCleanupErrorStillFreshInstalls(t *testing.T) {
 
 func TestInstallCurrentDiscardsUnsupportedReleasedStateThenFreshInstalls(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "canonical")
-	previous := configformat.RootPath()
-	t.Cleanup(func() { _ = configformat.SetRootPath(previous) })
+	t.Cleanup(func() { _ = configformat.SetRootPath("") })
 	if err := configformat.SetRootPath(root); err != nil {
 		t.Fatal(err)
 	}

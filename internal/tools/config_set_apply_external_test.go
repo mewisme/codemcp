@@ -329,7 +329,7 @@ func TestConfigSetClaimedApprovalSurvivesDisablingHTTPListener(t *testing.T) {
 	}
 }
 
-func TestConfigSetReloadFailureRollsBackWithSafeError(t *testing.T) {
+func TestConfigSetReloadFailureRequiresReconciliationWithoutLosingPersistedConfig(t *testing.T) {
 	harness := newRealConfigSetHarness(t)
 	before, err := config.Load()
 	if err != nil {
@@ -353,20 +353,68 @@ func TestConfigSetReloadFailureRollsBackWithSafeError(t *testing.T) {
 		t.Fatalf("reload failure unexpectedly succeeded: %#v", result)
 	}
 	mutation, ok := result.StructuredContent.(mcpconfigwire.MutationError)
-	if !ok || mutation.Code != mcpconfigwire.ErrorApplyFailed || mutation.State != mcpconfigwire.MutationRolledBack ||
-		mutation.RuntimeSync != mcpconfigwire.RuntimeSyncCurrent || mutation.RuntimeReloaded ||
+	if !ok || mutation.Code != mcpconfigwire.ErrorReconciliationNeeded || mutation.State != mcpconfigwire.MutationReconciliationRequired ||
+		mutation.RuntimeSync != mcpconfigwire.RuntimeSyncPending || mutation.RuntimeReloaded ||
 		harness.provider.applies.Load() != 1 || reloads.Load() != 1 {
-		t.Fatalf("rollback mutation=%#v applies=%d reloads=%d", mutation, harness.provider.applies.Load(), reloads.Load())
+		t.Fatalf("reconciliation mutation=%#v applies=%d reloads=%d", mutation, harness.provider.applies.Load(), reloads.Load())
 	}
 	after, err := config.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.HTTP.MCP.Port != before.HTTP.MCP.Port {
-		t.Fatalf("rollback did not restore config: before=%#v after=%#v", before, after)
+	if after.HTTP.MCP.Port != 40123 || after.Agent.MaxParallel != 6 || after.HTTP.MCP.Port == before.HTTP.MCP.Port {
+		t.Fatalf("reload failure lost persisted config: before=%#v after=%#v", before, after)
 	}
 	data, _ := json.Marshal(result)
 	if strings.Contains(string(data), "40123") || strings.Contains(string(data), "40124") || strings.Contains(string(data), "reload failed") {
 		t.Fatalf("reload failure leaked values/details: %s", data)
+	}
+}
+
+func TestConfigSetFailedReloadPreservesConcurrentConfigWriter(t *testing.T) {
+	harness := newRealConfigSetHarness(t)
+	var reloads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reloads.Add(1)
+		current, err := config.Load()
+		if err != nil {
+			t.Errorf("load concurrent config: %v", err)
+			http.Error(w, "load failed", http.StatusInternalServerError)
+			return
+		}
+		current.HTTP.MCP.Port = 40125
+		current.Integrations.CodeGraph.Enabled = !current.Integrations.CodeGraph.Enabled
+		if err := config.Save(current); err != nil {
+			t.Errorf("save concurrent config: %v", err)
+		}
+		http.Error(w, "reload failed", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	writeConfigSetRuntimeState(t, harness.root, runtimecontrol.State{
+		PID: os.Getpid(), Address: strings.TrimPrefix(server.URL, "http://"), Token: "token", ConfigRoot: harness.root,
+	})
+	before, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := approveAndRetryConfigSet(t, harness, "concurrent-reload", configSetArgs(harness.workspaceID,
+		mcpconfigwire.Change{Key: "http.mcp.port", Value: "40123"},
+		mcpconfigwire.Change{Key: "agent.max_parallel", Value: "6"},
+	))
+	if !result.IsError {
+		t.Fatalf("failed reload returned success: %#v", result)
+	}
+	mutation, ok := result.StructuredContent.(mcpconfigwire.MutationError)
+	if !ok || mutation.Code != mcpconfigwire.ErrorReconciliationNeeded || mutation.State != mcpconfigwire.MutationReconciliationRequired ||
+		mutation.RuntimeSync != mcpconfigwire.RuntimeSyncPending || mutation.RuntimeReloaded || reloads.Load() != 1 {
+		t.Fatalf("failure receipt=%#v reloads=%d", result.StructuredContent, reloads.Load())
+	}
+	actual, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actual.HTTP.MCP.Port != 40125 || actual.Agent.MaxParallel != 6 ||
+		actual.Integrations.CodeGraph.Enabled == before.Integrations.CodeGraph.Enabled {
+		t.Fatalf("concurrent persisted changes were lost: actual=%+v before=%+v", actual, before)
 	}
 }

@@ -41,6 +41,9 @@ func TestApplicationProjectContextMapsExactPlanMissToNotFound(t *testing.T) {
 
 func TestApplicationProjectContextUsesLiveRuntimeInventoryWhenAvailable(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	if err := config.Save(config.Default()); err != nil {
+		t.Fatal(err)
+	}
 	runtime := tools.NewRuntime()
 	defer runtime.CompletionHooks.Stop()
 	item, err := runtime.Workspaces.Register(t.TempDir())
@@ -84,6 +87,9 @@ func TestApplicationProjectContextUsesCodeGraphProjection(t *testing.T) {
 		t.Skip("executable fixture")
 	}
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	if err := config.Save(config.Default()); err != nil {
+		t.Fatal(err)
+	}
 
 	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
 	root := t.TempDir()

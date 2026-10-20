@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/secretstore"
@@ -30,6 +31,25 @@ type tunnelAdminSecret struct {
 }
 
 const tunnelSecretVersion = 1
+
+type TunnelCredentialOperation string
+
+const (
+	TunnelCredentialKeep   TunnelCredentialOperation = "keep"
+	TunnelCredentialSet    TunnelCredentialOperation = "set"
+	TunnelCredentialClear  TunnelCredentialOperation = "clear"
+	TunnelCredentialRevoke TunnelCredentialOperation = "revoke"
+)
+
+type TunnelCredentialMutation struct {
+	Operation TunnelCredentialOperation
+	Value     string
+}
+
+type TunnelCredentialMutations struct {
+	RuntimeKey TunnelCredentialMutation
+	AdminKey   TunnelCredentialMutation
+}
 
 var (
 	tunnelRuntimeSecretName = secretstore.AccountName(secretstore.DomainTunnel, "runtime-key")
@@ -142,12 +162,166 @@ func saveTunnelSecretAt(path string, cfg tunnel.Config) error {
 	if err != nil {
 		return err
 	}
+	mutations := TunnelCredentialMutations{}
+	if _, _, err := readConfigFile(path); err == nil {
+		if cfg.APIKey != "" && !previous.RuntimeKeyConfigured && previous.APIKey == "" {
+			return errors.New("tunnel runtime key is not configured; use an explicit Set operation")
+		}
+		if cfg.Admin.Key != "" && (previous.Admin == nil || !previous.Admin.KeyConfigured) {
+			return errors.New("tunnel admin key is not configured; use an explicit Set operation")
+		}
+		mutations.RuntimeKey.Operation = TunnelCredentialKeep
+		mutations.AdminKey.Operation = TunnelCredentialKeep
+	} else if errors.Is(err, os.ErrNotExist) {
+		store := secretstore.New(filepath.Dir(path))
+		for _, item := range []struct{ name, value string }{
+			{tunnelRuntimeSecretName, cfg.APIKey},
+			{tunnelAdminSecretName, cfg.Admin.Key},
+		} {
+			if existing, getErr := store.Get(item.name); getErr == nil {
+				if item.value == "" || existing != item.value {
+					return fmt.Errorf("tunnel credential %s exists without matching state; explicit recovery required", item.name)
+				}
+			} else if !errors.Is(getErr, secretstore.ErrNotFound) {
+				return fmt.Errorf("inspect tunnel credential %s before initialization: %w", item.name, getErr)
+			}
+		}
+		mutations.RuntimeKey = implicitTunnelCredentialMutation(cfg.APIKey)
+		mutations.AdminKey = implicitTunnelCredentialMutation(cfg.Admin.Key)
+	} else {
+		return err
+	}
+	return saveTunnelSecretAtWithMutations(path, cfg, mutations)
+}
+
+func implicitTunnelCredentialMutation(value string) TunnelCredentialMutation {
+	if strings.TrimSpace(value) == "" {
+		return TunnelCredentialMutation{Operation: TunnelCredentialKeep}
+	}
+	return TunnelCredentialMutation{Operation: TunnelCredentialSet, Value: value}
+}
+
+func validateTunnelCredentialMutation(name string, mutation TunnelCredentialMutation) error {
+	switch mutation.Operation {
+	case "", TunnelCredentialKeep:
+		if mutation.Value == "" {
+			return nil
+		}
+	case TunnelCredentialSet:
+		if strings.TrimSpace(mutation.Value) != "" && !secretstore.IsMarker(mutation.Value) && !strings.ContainsRune(mutation.Value, '\x00') {
+			return nil
+		}
+	case TunnelCredentialClear:
+		if mutation.Value == "" {
+			return nil
+		}
+	case TunnelCredentialRevoke:
+		return fmt.Errorf("%s revocation requires an explicit remote revoke operation before local clear", name)
+	}
+	return fmt.Errorf("invalid %s credential mutation: %q", name, mutation.Operation)
+}
+
+func saveTunnelSecretAtWithMutations(path string, cfg tunnel.Config, mutations TunnelCredentialMutations) error {
+	if err := validateTunnelCredentialMutation("tunnel runtime key", mutations.RuntimeKey); err != nil {
+		return err
+	}
+	if err := validateTunnelCredentialMutation("tunnel admin key", mutations.AdminKey); err != nil {
+		return err
+	}
+	if (mutations.RuntimeKey.Operation == TunnelCredentialSet && cfg.APIKey != mutations.RuntimeKey.Value) ||
+		(mutations.RuntimeKey.Operation == TunnelCredentialClear && cfg.APIKey != "") {
+		return errors.New("tunnel runtime credential value does not match explicit mutation")
+	}
+	if (mutations.AdminKey.Operation == TunnelCredentialSet && cfg.Admin.Key != mutations.AdminKey.Value) ||
+		(mutations.AdminKey.Operation == TunnelCredentialClear && cfg.Admin.Key != "") {
+		return errors.New("tunnel admin credential value does not match explicit mutation")
+	}
+	previous, err := loadTunnelSecretAt(path)
+	if err != nil {
+		return err
+	}
+	if (mutations.RuntimeKey.Operation == "" || mutations.RuntimeKey.Operation == TunnelCredentialKeep) && cfg.APIKey != "" && !previous.RuntimeKeyConfigured && previous.APIKey == "" {
+		return errors.New("tunnel runtime key is not configured; use an explicit Set operation")
+	}
+	if (mutations.AdminKey.Operation == "" || mutations.AdminKey.Operation == TunnelCredentialKeep) && cfg.Admin.Key != "" && (previous.Admin == nil || !previous.Admin.KeyConfigured) {
+		return errors.New("tunnel admin key is not configured; use an explicit Set operation")
+	}
+	store := secretstore.New(filepath.Dir(path))
+	if mutations.RuntimeKey.Operation == "" || mutations.RuntimeKey.Operation == TunnelCredentialKeep {
+		if previous.RuntimeKeyConfigured {
+			if _, getErr := store.Get(tunnelRuntimeSecretName); errors.Is(getErr, secretstore.ErrNotFound) && previous.APIKey == "" {
+				return errors.New("configured tunnel runtime key is missing; explicit set or clear required")
+			} else if getErr != nil && !errors.Is(getErr, secretstore.ErrNotFound) {
+				return fmt.Errorf("inspect existing tunnel runtime key: %w", getErr)
+			}
+		} else if previous.APIKey == "" {
+			if _, getErr := store.Get(tunnelRuntimeSecretName); getErr == nil {
+				return errors.New("orphaned tunnel runtime key exists; explicit set or clear required")
+			} else if !errors.Is(getErr, secretstore.ErrNotFound) {
+				return fmt.Errorf("inspect unconfigured tunnel runtime key: %w", getErr)
+			}
+		}
+	}
+	var currentAdminKey string
+	if mutations.AdminKey.Operation == "" || mutations.AdminKey.Operation == TunnelCredentialKeep {
+		if previous.Admin != nil && previous.Admin.KeyConfigured {
+			currentAdminKey, err = store.Get(tunnelAdminSecretName)
+			if errors.Is(err, secretstore.ErrNotFound) {
+				return errors.New("configured tunnel admin key is missing; explicit set or clear required")
+			}
+			if err != nil {
+				return fmt.Errorf("inspect existing tunnel admin key: %w", err)
+			}
+		} else {
+			if _, getErr := store.Get(tunnelAdminSecretName); getErr == nil {
+				return errors.New("orphaned tunnel admin key exists; explicit set or clear required")
+			} else if !errors.Is(getErr, secretstore.ErrNotFound) {
+				return fmt.Errorf("inspect unconfigured tunnel admin key: %w", getErr)
+			}
+		}
+	}
+	runtimeConfigured := previous.RuntimeKeyConfigured || previous.APIKey != ""
+	adminConfigured := previous.Admin != nil && previous.Admin.KeyConfigured
+	switch mutations.RuntimeKey.Operation {
+	case TunnelCredentialSet:
+		runtimeConfigured = true
+	case TunnelCredentialClear:
+		runtimeConfigured = false
+	}
+	switch mutations.AdminKey.Operation {
+	case TunnelCredentialSet:
+		adminConfigured = true
+	case TunnelCredentialClear:
+		adminConfigured = false
+	}
+	changes := make([]secretstore.Change, 0, 2)
+	switch mutations.RuntimeKey.Operation {
+	case TunnelCredentialSet:
+		changes = append(changes, secretstore.Change{Name: tunnelRuntimeSecretName, Value: mutations.RuntimeKey.Value})
+	case TunnelCredentialClear:
+		changes = append(changes, secretstore.Change{Name: tunnelRuntimeSecretName, Value: ""})
+	default:
+		if previous.APIKey != "" && !secretstore.IsMarker(previous.APIKey) {
+			_, getErr := secretstore.New(filepath.Dir(path)).Get(tunnelRuntimeSecretName)
+			if errors.Is(getErr, secretstore.ErrNotFound) {
+				changes = append(changes, secretstore.Change{Name: tunnelRuntimeSecretName, Value: previous.APIKey})
+			} else if getErr != nil {
+				return fmt.Errorf("read existing tunnel runtime key before legacy migration: %w", getErr)
+			}
+		}
+	}
+	switch mutations.AdminKey.Operation {
+	case TunnelCredentialSet:
+		changes = append(changes, secretstore.Change{Name: tunnelAdminSecretName, Value: mutations.AdminKey.Value})
+	case TunnelCredentialClear:
+		changes = append(changes, secretstore.Change{Name: tunnelAdminSecretName, Value: ""})
+	}
 	var adminEnabled *bool
 	if !tunnel.AdminEnabled(cfg) || (previous.Admin != nil && previous.Admin.Enabled != nil) {
 		adminEnabled = boolRef(tunnel.AdminEnabled(cfg))
 	}
 	admin := &tunnelAdminSecret{
-		KeyConfigured:  cfg.Admin.Key != "",
+		KeyConfigured:  adminConfigured,
 		Enabled:        adminEnabled,
 		OrganizationID: cfg.Admin.OrganizationID,
 		WorkspaceID:    cfg.Admin.WorkspaceID,
@@ -156,12 +330,25 @@ func saveTunnelSecretAt(path string, cfg tunnel.Config) error {
 		ReadAccess:     cfg.Admin.ReadAccess,
 		ManageAccess:   cfg.Admin.ManageAccess,
 	}
+	if mutations.AdminKey.Operation == TunnelCredentialSet || mutations.AdminKey.Operation == TunnelCredentialClear {
+		admin.Verified = false
+		admin.ReadAccess = false
+		admin.ManageAccess = false
+		if mutations.AdminKey.Operation == TunnelCredentialClear {
+			admin.OrganizationID = ""
+			admin.WorkspaceID = ""
+			admin.TenantID = ""
+		}
+	}
+	if (mutations.AdminKey.Operation == "" || mutations.AdminKey.Operation == TunnelCredentialKeep) && previous.Admin != nil && previous.Admin.KeyConfigured && cfg.Admin.Key != currentAdminKey {
+		admin = previous.Admin
+	}
 	if !admin.KeyConfigured && admin.Enabled == nil && admin.OrganizationID == "" && admin.WorkspaceID == "" && admin.TenantID == "" && !admin.Verified && !admin.ReadAccess && !admin.ManageAccess {
 		admin = nil
 	}
 	stored := tunnelSecret{
 		Version:              tunnelSecretVersion,
-		RuntimeKeyConfigured: cfg.APIKey != "",
+		RuntimeKeyConfigured: runtimeConfigured,
 		Admin:                admin,
 	}
 	exists := true
@@ -171,7 +358,7 @@ func saveTunnelSecretAt(path string, cfg tunnel.Config) error {
 		}
 		exists = false
 	}
-	if exists || stored.RuntimeKeyConfigured || stored.Admin != nil {
+	if exists || stored.RuntimeKeyConfigured || stored.Admin != nil || mutations.RuntimeKey.Operation == TunnelCredentialClear || mutations.AdminKey.Operation == TunnelCredentialClear {
 		data, err := mergeTunnelSecretData(path, stored, cfg)
 		if err != nil {
 			return err
@@ -180,16 +367,7 @@ func saveTunnelSecretAt(path string, cfg tunnel.Config) error {
 			return err
 		}
 	}
-	changes := make([]secretstore.Change, 0, 2)
-	if stored.RuntimeKeyConfigured || previous.RuntimeKeyConfigured || previous.APIKey != "" {
-		changes = append(changes, secretstore.Change{Name: tunnelRuntimeSecretName, Value: cfg.APIKey})
-	}
-	storedAdminConfigured := stored.Admin != nil && stored.Admin.KeyConfigured
-	previousAdminConfigured := previous.Admin != nil && previous.Admin.KeyConfigured
-	if storedAdminConfigured || previousAdminConfigured {
-		changes = append(changes, secretstore.Change{Name: tunnelAdminSecretName, Value: cfg.Admin.Key})
-	}
-	return secretstore.New(filepath.Dir(path)).Apply(changes)
+	return store.Apply(changes)
 }
 
 func mergeTunnelSecretData(path string, stored tunnelSecret, runtime tunnel.Config) ([]byte, error) {
@@ -240,7 +418,11 @@ func mergeTunnelSecretData(path string, stored tunnelSecret, runtime tunnel.Conf
 	}
 	if existing, ok := base.(map[string]any); ok {
 		if _, exists := existing["api_key"]; exists {
-			merged["api_key"] = secretMarkerValue(runtime.APIKey)
+			if stored.RuntimeKeyConfigured {
+				merged["api_key"] = secretFileMarker
+			} else {
+				merged["api_key"] = ""
+			}
 		}
 	}
 	if stored.Admin == nil {

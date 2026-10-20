@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,7 +17,7 @@ import (
 	"go.mewis.me/codemcp/internal/secretstore"
 )
 
-func TestSetupTelegramRollsBackTokenWhenAuthorizationReloadFails(t *testing.T) {
+func TestSetupTelegramPreservesPersistedConfigWhenAuthorizationReloadFails(t *testing.T) {
 	root := isolateSettingServiceConfig(t)
 	restoreSecrets := secretstore.UseMemoryForTesting()
 	defer restoreSecrets()
@@ -40,7 +41,7 @@ func TestSetupTelegramRollsBackTokenWhenAuthorizationReloadFails(t *testing.T) {
 	})
 
 	_, err = SetupTelegram(t.Context(), TelegramSetupInput{Token: "123456:setup-token", UserID: 42})
-	if err == nil || !errors.Is(err, ErrConfigMutationRolledBack) {
+	if err == nil || !errors.Is(err, ErrConfigReconciliationRequired) {
 		t.Fatalf("setup err=%v", err)
 	}
 	if calls.Load() != 3 {
@@ -53,7 +54,7 @@ func TestSetupTelegramRollsBackTokenWhenAuthorizationReloadFails(t *testing.T) {
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
-	if !reflect.DeepEqual(before, after) {
-		t.Fatalf("setup rollback changed config\nbefore=%#v\nafter=%#v", before, after)
+	if reflect.DeepEqual(before, after) || !slices.Contains(after.Telegram.AllowedUserIDs, int64(42)) {
+		t.Fatalf("failed reload lost persisted authorization\nbefore=%#v\nafter=%#v", before, after)
 	}
 }

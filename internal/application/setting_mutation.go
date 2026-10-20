@@ -323,9 +323,32 @@ func (s *SettingService) applyStaticSettingChanges(ctx context.Context, resolved
 		}
 	}
 
+	save := config.Save
+	if replaceRuntimeKey || replaceAdminKey {
+		mutations := config.TunnelCredentialMutations{}
+		for _, item := range resolved {
+			mutation := config.TunnelCredentialMutation{Operation: config.TunnelCredentialSet}
+			if item.change.Unset {
+				mutation.Operation = config.TunnelCredentialClear
+			}
+			switch item.spec.Key {
+			case "tunnel.api_key":
+				if !item.change.Unset {
+					mutation.Value = next.Tunnel.APIKey
+				}
+				mutations.RuntimeKey = mutation
+			case "tunnel.admin.key":
+				if !item.change.Unset {
+					mutation.Value = next.Tunnel.Admin.Key
+				}
+				mutations.AdminKey = mutation
+			}
+		}
+		save = func(cfg config.Config) error { return config.SaveWithTunnelCredentialMutations(cfg, mutations) }
+	}
 	reloaded := false
-	if !reflect.DeepEqual(previous, next) {
-		if _, reloaded, err = saveConfigMutation(ctx, previous, next); err != nil {
+	if !reflect.DeepEqual(previous, next) || replaceRuntimeKey || replaceAdminKey {
+		if _, reloaded, err = saveConfigMutation(ctx, previous, next, save); err != nil {
 			return SettingApplyResult{}, err
 		}
 	}
@@ -514,6 +537,9 @@ func resolveSettingChanges(changes []SettingChange) ([]resolvedSettingChange, er
 		if change.Unset && !spec.Clearable && !spec.DefaultReset {
 			return nil, fmt.Errorf("setting %q cannot be cleared or reset", change.Key)
 		}
+		if (spec.Key == "tunnel.api_key" || spec.Key == "tunnel.admin.key") && !change.Unset && strings.TrimSpace(change.Value) == "" {
+			return nil, fmt.Errorf("setting %q requires a nonempty credential; unset it explicitly to clear", change.Key)
+		}
 		identity := spec.Key
 		if selector != nil {
 			identity = dynamicReadKey(*selector)
@@ -608,7 +634,7 @@ func (s *SettingService) applyDynamicUpstreamSettingChanges(ctx context.Context,
 
 	updated := current.Value
 	reconciled := false
-	if !reflect.DeepEqual(current.Value, normalized) {
+	if !reflect.DeepEqual(current.Value, staged) {
 		updated, reconciled, err = service.applySettingUpdate(ctx, resourceID, normalized)
 		if err != nil {
 			return SettingApplyResult{}, err

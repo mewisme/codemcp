@@ -468,7 +468,7 @@ func GetManagedTunnel(ctx context.Context, id string, options ManagedTunnelOptio
 		if err := configureManagedTunnel(&cfg, metadata, options.RuntimeAPIKey, options.Enable); err != nil {
 			return ManagedTunnelResult{}, err
 		}
-		if _, _, err := saveConfigMutation(ctx, previous, cfg); err != nil {
+		if err := saveManagedTunnelConfig(ctx, previous, cfg, strings.TrimSpace(options.RuntimeAPIKey) != ""); err != nil {
 			return ManagedTunnelResult{}, err
 		}
 		configured = true
@@ -523,7 +523,7 @@ func UseManagedTunnel(ctx context.Context, id string, options ManagedTunnelUseOp
 		span.FailMessage("Managed tunnel local configuration failed", err, tracepkg.String("runtime_key_source", keySource))
 		return ManagedTunnelResult{}, err
 	}
-	if _, _, err := saveConfigMutation(ctx, previous, cfg); err != nil {
+	if err := saveManagedTunnelConfig(ctx, previous, cfg, keySource != "stored"); err != nil {
 		span.FailMessage("Managed tunnel local configuration persistence failed", err, tracepkg.String("runtime_key_source", keySource))
 		return ManagedTunnelResult{}, err
 	}
@@ -574,7 +574,7 @@ func CreateManagedTunnel(ctx context.Context, request tunnel.CreateRequest, opti
 		if err := configureManagedTunnel(&cfg, metadata, options.RuntimeAPIKey, options.Enable); err != nil {
 			return ManagedTunnelResult{}, err
 		}
-		if _, _, err := saveConfigMutation(ctx, previous, cfg); err != nil {
+		if err := saveManagedTunnelConfig(ctx, previous, cfg, strings.TrimSpace(options.RuntimeAPIKey) != ""); err != nil {
 			return ManagedTunnelResult{}, err
 		}
 		configured = true
@@ -613,7 +613,7 @@ func UpdateManagedTunnel(ctx context.Context, id string, request tunnel.UpdateRe
 		if err := configureManagedTunnel(&cfg, metadata, options.RuntimeAPIKey, options.Enable); err != nil {
 			return ManagedTunnelResult{}, err
 		}
-		if _, _, err := saveConfigMutation(ctx, previous, cfg); err != nil {
+		if err := saveManagedTunnelConfig(ctx, previous, cfg, strings.TrimSpace(options.RuntimeAPIKey) != ""); err != nil {
 			return ManagedTunnelResult{}, err
 		}
 		configured = true
@@ -659,7 +659,12 @@ func DeleteManagedTunnel(ctx context.Context, id string, clearConfig bool) (Mana
 	}
 	cleared := clearConfigured && cfg.Tunnel.ID == metadata.ID
 	if cleared {
-		if _, _, err := saveConfigMutationWithoutRollback(ctx, clearedConfig); err != nil {
+		save := func(next config.Config) error {
+			return config.SaveWithTunnelCredentialMutations(next, config.TunnelCredentialMutations{
+				RuntimeKey: config.TunnelCredentialMutation{Operation: config.TunnelCredentialClear},
+			})
+		}
+		if _, _, err := saveConfigMutationWithoutRollback(ctx, clearedConfig, save); err != nil {
 			return ManagedTunnelResult{}, err
 		}
 	}
@@ -706,6 +711,20 @@ func configureManagedTunnel(cfg *config.Config, metadata tunnel.Metadata, runtim
 		cfg.Tunnel.Enabled = true
 	}
 	return config.Validate(*cfg)
+}
+
+func saveManagedTunnelConfig(ctx context.Context, previous, next config.Config, replaceRuntimeKey bool) error {
+	mutations := config.TunnelCredentialMutations{
+		RuntimeKey: config.TunnelCredentialMutation{Operation: config.TunnelCredentialKeep},
+		AdminKey:   config.TunnelCredentialMutation{Operation: config.TunnelCredentialKeep},
+	}
+	if replaceRuntimeKey {
+		mutations.RuntimeKey = config.TunnelCredentialMutation{Operation: config.TunnelCredentialSet, Value: next.Tunnel.APIKey}
+	}
+	_, _, err := saveConfigMutation(ctx, previous, next, func(cfg config.Config) error {
+		return config.SaveWithTunnelCredentialMutations(cfg, mutations)
+	})
+	return err
 }
 
 func tunnelRuntimeInputFields(input TunnelRuntimeInput) []string {
