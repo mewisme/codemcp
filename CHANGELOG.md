@@ -77,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Encrypted secretstore state now fails closed when its master key is missing, corrupt, changed or incompatible with existing records; writes and deletes validate existing ciphertext instead of silently losing recoverable secrets.
+
 - OpenAI Secure MCP Tunnel no longer forces a full backend and embedded MCP server restart solely because no tool request arrived for ten minutes. Healthy long-poll sessions remain connected during inactivity; SDK poll recovery, explicit stop, configuration changes, and actual backend failures retain their existing lifecycle handling.
 
 - Managed ChatGPT Web subagents now require verified effort control discovery before any connector mention or prompt input, including when controls hydrate late, are missing, or become ambiguous. Composer-local effort dropdowns take precedence over separate header model selectors. Real WebView2 tracing confirmed that the power slider's ARIA thumb is `aria-hidden`, while native Arrow keys must be sent to its focusable `data-reasoning-slider` menu row; driver discovery and per-step verification now handle this layout without changing the default model. The combined model/effort menu is never treated as a selectable model-radio effort menu. Native connector activation waits for its first `@` to settle and safely clears an exact duplicate before proceeding. The Go driver also recognizes ChatGPT's current contenteditable textbox and conversation search-unit DOM, so successful submissions and completed assistant replies are recognized using per-turn status and final response actions rather than obsolete message attributes.

@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const (
@@ -67,6 +68,14 @@ func (b *fileBackend) seal(plaintext []byte, keyID string) ([]byte, error) {
 }
 
 func (b *fileBackend) open(data []byte, keyID string) ([]byte, error) {
+	key, err := b.masterKey()
+	if err != nil {
+		return nil, err
+	}
+	return openSecretWithKey(data, keyID, key)
+}
+
+func openSecretWithKey(data []byte, keyID string, key []byte) ([]byte, error) {
 	envelope, err := decodeSecretEnvelope(data)
 	if err != nil {
 		return nil, err
@@ -81,10 +90,6 @@ func (b *fileBackend) open(data []byte, keyID string) ([]byte, error) {
 	ciphertext, err := base64.RawStdEncoding.DecodeString(envelope.Ciphertext)
 	if err != nil {
 		return nil, fmt.Errorf("decode encrypted secret ciphertext: %w", err)
-	}
-	key, err := b.masterKey()
-	if err != nil {
-		return nil, err
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -143,9 +148,6 @@ func secretAAD(keyID string) []byte {
 func (b *fileBackend) masterKey() ([]byte, error) {
 	b.keyMu.Lock()
 	defer b.keyMu.Unlock()
-	if len(b.key) == masterKeySize {
-		return b.key, nil
-	}
 	root, err := b.openConfigRoot(true)
 	if err != nil {
 		return nil, err
@@ -158,10 +160,24 @@ func (b *fileBackend) masterKey() ([]byte, error) {
 	path := filepath.Join(dir, masterKeyName)
 	data, err := readMasterKey(root, path)
 	if err == nil {
+		if len(b.key) == masterKeySize && !bytes.Equal(b.key, data) {
+			return nil, errors.New("master key changed after initialization; refusing to use a different key")
+		}
+		if len(b.key) == 0 {
+			if err := verifyStoredSecretsWithKey(root, dir, data); err != nil {
+				return nil, fmt.Errorf("verify master key against existing secrets: %w", err)
+			}
+		}
 		b.key = data
 		return b.key, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if len(b.key) == masterKeySize {
+		return nil, errors.New("master key disappeared after initialization; refusing to replace it")
+	}
+	if err := ensureNoEncryptedSecretsWithoutMasterKey(root, dir); err != nil {
 		return nil, err
 	}
 	key := make([]byte, masterKeySize)
@@ -174,6 +190,94 @@ func (b *fileBackend) masterKey() ([]byte, error) {
 	}
 	b.key = data
 	return b.key, nil
+}
+
+func verifyStoredSecretsWithKey(root *os.Root, dir string, key []byte) error {
+	directory, err := root.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	for {
+		entries, readErr := directory.ReadDir(128)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return readErr
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, ".secret") {
+				continue
+			}
+			data, err := readRootedSecretFile(root, filepath.Join(dir, name), maxSecretEnvelopeSize)
+			if err != nil {
+				return fmt.Errorf("read existing secret %q: %w", name, err)
+			}
+			if strings.HasSuffix(name, ".json") {
+				if _, err := openSecretWithKey(data, strings.TrimSuffix(name, ".json"), key); err != nil {
+					return fmt.Errorf("decrypt existing secret %q: %w", name, err)
+				}
+				continue
+			}
+			raw := bytes.TrimSpace(data)
+			if !bytes.HasPrefix(raw, []byte(legacyEncryptedPrefix)) {
+				continue
+			}
+			payload, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(string(raw), legacyEncryptedPrefix))
+			if err != nil {
+				return fmt.Errorf("decode legacy encrypted secret %q: %w", name, err)
+			}
+			block, err := aes.NewCipher(key)
+			if err != nil {
+				return err
+			}
+			gcm, err := cipher.NewGCM(block)
+			if err != nil {
+				return err
+			}
+			if len(payload) < gcm.NonceSize()+gcm.Overhead() {
+				return fmt.Errorf("legacy encrypted secret %q is truncated", name)
+			}
+			if _, err := gcm.Open(nil, payload[:gcm.NonceSize()], payload[gcm.NonceSize():], nil); err != nil {
+				return fmt.Errorf("decrypt legacy encrypted secret %q: %w", name, err)
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			return nil
+		}
+	}
+}
+
+func ensureNoEncryptedSecretsWithoutMasterKey(root *os.Root, dir string) error {
+	directory, err := root.Open(dir)
+	if err != nil {
+		return fmt.Errorf("inspect secret directory before creating master key: %w", err)
+	}
+	defer directory.Close()
+	for {
+		entries, readErr := directory.ReadDir(128)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return fmt.Errorf("inspect secret directory before creating master key: %w", readErr)
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasSuffix(name, ".json") {
+				return fmt.Errorf("master key missing while encrypted secret record %q exists; refusing to replace the key", name)
+			}
+			if !strings.HasSuffix(name, ".secret") {
+				continue
+			}
+			data, err := readRootedSecretFile(root, filepath.Join(dir, name), maxSecretEnvelopeSize)
+			if err != nil {
+				return fmt.Errorf("cannot verify legacy secret %q before creating master key: %w", name, err)
+			}
+			if bytes.HasPrefix(bytes.TrimSpace(data), []byte(legacyEncryptedPrefix)) {
+				return fmt.Errorf("master key missing while legacy encrypted secret record %q exists; refusing to replace the key", name)
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			return nil
+		}
+	}
 }
 
 func publishMasterKey(root *os.Root, dir, path string, key []byte) ([]byte, error) {

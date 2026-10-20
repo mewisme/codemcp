@@ -54,6 +54,13 @@ func (b *fileBackend) set(service, account, value string) error {
 	if err := ensureSecretDirectory(root, true); err != nil {
 		return err
 	}
+	if existing, err := readRootedSecretFile(root, relative, maxSecretEnvelopeSize); err == nil {
+		if _, err := b.open(existing, keyIDFromRelative(relative)); err != nil {
+			return fmt.Errorf("verify existing secret before overwrite: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return state.WriteFileAtomicRoot(root, relative, sealed, 0600)
 }
 
@@ -141,6 +148,9 @@ func (b *fileBackend) Apply(service string, changes []Change) error {
 		if err != nil {
 			return err
 		}
+		if _, err := b.open(previous, keyIDFromRelative(mutations[index].relative)); err != nil {
+			return fmt.Errorf("verify existing secret before mutation: %w", err)
+		}
 		mutations[index].previous = previous
 		mutations[index].existed = true
 	}
@@ -205,6 +215,15 @@ func (b *fileBackend) delete(service, account string) error {
 		return ErrNotFound
 	} else if err != nil {
 		return err
+	}
+	data, err := readRootedSecretFile(root, relative, maxSecretEnvelopeSize)
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if _, err := b.open(data, keyIDFromRelative(relative)); err != nil {
+		return fmt.Errorf("verify encrypted secret before deleting: %w", err)
 	}
 	if err := root.Remove(relative); errors.Is(err, os.ErrNotExist) {
 		return ErrNotFound
