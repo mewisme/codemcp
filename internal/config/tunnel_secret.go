@@ -89,7 +89,46 @@ func loadTunnelSecretAt(path string) (tunnelSecret, error) {
 		return tunnelSecret{}, fmt.Errorf("unsupported tunnel state version: %d", secret.Version)
 	}
 	secret.Version = tunnelSecretVersion
+	if secret.Admin != nil && !tunnelAdminProofScopeValid(secret.Admin) {
+		secret.Admin.Verified = false
+		secret.Admin.ReadAccess = false
+		secret.Admin.ManageAccess = false
+	}
 	return secret, nil
+}
+
+func tunnelAdminProofScopeValid(admin *tunnelAdminSecret) bool {
+	if admin == nil || !admin.KeyConfigured {
+		return false
+	}
+	return tunnel.ValidateAdminScope(tunnel.AdminScope{
+		OrganizationID: admin.OrganizationID,
+		WorkspaceID:    admin.WorkspaceID,
+		TenantID:       admin.TenantID,
+	}) == nil
+}
+
+func requireMatchingTunnelAdminVerification(path string, cfg tunnel.Config) error {
+	stored, err := loadTunnelSecretAt(path)
+	if err != nil {
+		return err
+	}
+	if !cfg.Admin.Verified || stored.Admin == nil || !tunnelAdminProofScopeValid(stored.Admin) ||
+		tunnel.AdminScopeFromConfig(cfg) != (tunnel.AdminScope{
+			OrganizationID: stored.Admin.OrganizationID,
+			WorkspaceID:    stored.Admin.WorkspaceID,
+			TenantID:       stored.Admin.TenantID,
+		}) {
+		return errors.New("tunnel admin verification requires the configured credential and unchanged scope")
+	}
+	key, err := secretstore.New(filepath.Dir(path)).Get(tunnelAdminSecretName)
+	if err != nil {
+		return fmt.Errorf("inspect tunnel admin credential before verification persistence: %w", err)
+	}
+	if strings.TrimSpace(cfg.Admin.Key) == "" || cfg.Admin.Key != key {
+		return errors.New("tunnel admin verification credential changed since remote verification")
+	}
+	return nil
 }
 
 type tunnelSecretLoadPolicy struct {
@@ -102,6 +141,7 @@ func loadTunnelSecretsWithPolicy(path string, cfg *tunnel.Config, legacyRuntime,
 	if err != nil {
 		return false, err
 	}
+	tunnel.InvalidateAdminVerification(cfg)
 	if stored.APIKey == secretFileMarker {
 		stored.APIKey = ""
 	}
@@ -132,6 +172,9 @@ func loadTunnelSecretsWithPolicy(path string, cfg *tunnel.Config, legacyRuntime,
 	}
 	cfg.APIKey = runtimeKey
 	cfg.Admin.Key = adminKey
+	if strings.TrimSpace(adminKey) == "" || tunnel.ValidateAdminScope(tunnel.AdminScopeFromConfig(*cfg)) != nil {
+		tunnel.InvalidateAdminVerification(cfg)
+	}
 	return runtimeMigration || adminMigration || stored.APIKey != "" || legacyRuntimeConfigured || legacyAdminConfigured, nil
 }
 
@@ -222,6 +265,10 @@ func validateTunnelCredentialMutation(name string, mutation TunnelCredentialMuta
 }
 
 func saveTunnelSecretAtWithMutations(path string, cfg tunnel.Config, mutations TunnelCredentialMutations) error {
+	return saveTunnelSecretAtWithVerification(path, cfg, mutations, false)
+}
+
+func saveTunnelSecretAtWithVerification(path string, cfg tunnel.Config, mutations TunnelCredentialMutations, verified bool) error {
 	if err := validateTunnelCredentialMutation("tunnel runtime key", mutations.RuntimeKey); err != nil {
 		return err
 	}
@@ -342,6 +389,27 @@ func saveTunnelSecretAtWithMutations(path string, cfg tunnel.Config, mutations T
 	}
 	if (mutations.AdminKey.Operation == "" || mutations.AdminKey.Operation == TunnelCredentialKeep) && previous.Admin != nil && previous.Admin.KeyConfigured && cfg.Admin.Key != currentAdminKey {
 		admin = previous.Admin
+	}
+	scopeChanged := previous.Admin != nil && (admin.OrganizationID != previous.Admin.OrganizationID ||
+		admin.WorkspaceID != previous.Admin.WorkspaceID || admin.TenantID != previous.Admin.TenantID)
+	if verified && (previous.Admin == nil || !previous.Admin.KeyConfigured || cfg.Admin.Key != currentAdminKey ||
+		scopeChanged || !tunnelAdminProofScopeValid(admin)) {
+		return errors.New("tunnel admin verification result does not match the stored credential and scope")
+	}
+	if !tunnelAdminProofScopeValid(admin) || scopeChanged {
+		admin.Verified = false
+		admin.ReadAccess = false
+		admin.ManageAccess = false
+	} else if !verified {
+		if previous.Admin == nil || !previous.Admin.Verified {
+			admin.Verified = false
+		}
+		if previous.Admin == nil || !previous.Admin.ReadAccess {
+			admin.ReadAccess = false
+		}
+		if previous.Admin == nil || !previous.Admin.ManageAccess {
+			admin.ManageAccess = false
+		}
 	}
 	if !admin.KeyConfigured && admin.Enabled == nil && admin.OrganizationID == "" && admin.WorkspaceID == "" && admin.TenantID == "" && !admin.Verified && !admin.ReadAccess && !admin.ManageAccess {
 		admin = nil

@@ -378,7 +378,7 @@ func VerifyTunnelAdminKey(ctx context.Context) (int, tunnel.AdminScope, error) {
 	}
 	previous := cfg
 	tunnel.MarkAdminVerified(&cfg.Tunnel, access)
-	if _, _, err := saveConfigMutation(ctx, previous, cfg); err != nil {
+	if _, _, err := saveConfigMutation(ctx, previous, cfg, config.SaveWithTunnelAdminVerification); err != nil {
 		span.FailMessage("Stored tunnel admin access persistence failed", err, tracepkg.Bool("read_access", access.Read), tracepkg.Bool("manage_access", access.Manage))
 		return 0, scope, err
 	}

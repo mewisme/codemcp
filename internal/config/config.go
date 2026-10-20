@@ -666,6 +666,20 @@ func SaveWithTunnelCredentialMutations(cfg Config, mutations TunnelCredentialMut
 	})
 }
 
+func SaveWithTunnelAdminVerification(cfg Config) error {
+	path := DefaultPath()
+	return saveAtWithTunnelAdminVerification(path, configformat.StructuredPathFrom(path, "tunnel"), cfg)
+}
+
+func saveAtWithTunnelAdminVerification(configPath, secretPath string, cfg Config) error {
+	if err := requireMatchingTunnelAdminVerification(secretPath, cfg.Tunnel); err != nil {
+		return err
+	}
+	return saveAtWithSecretSaver(configPath, secretPath, cfg, func(secretPath string, tunnelConfig tunnel.Config) error {
+		return saveTunnelSecretAtWithVerification(secretPath, tunnelConfig, TunnelCredentialMutations{}, true)
+	})
+}
+
 func SaveAt(root string, cfg Config) error {
 	root = filepath.Clean(strings.TrimSpace(root))
 	if root == "." || root == "" {
@@ -718,6 +732,9 @@ func saveAtWithSecretSaver(configPath, secretPath string, cfg Config, saveSecret
 	persisted.Tunnel.Admin.OrganizationID = ""
 	persisted.Tunnel.Admin.WorkspaceID = ""
 	persisted.Tunnel.Admin.TenantID = ""
+	persisted.Tunnel.Admin.Verified = false
+	persisted.Tunnel.Admin.ReadAccess = false
+	persisted.Tunnel.Admin.ManageAccess = false
 	data, err := mergeConfigData(configPath, persisted, cfg)
 	if err != nil {
 		return err
@@ -969,6 +986,9 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 	if tunnelRoot, ok := merged["tunnel"].(map[string]any); ok {
 		if admin, ok := tunnelRoot["admin"].(map[string]any); ok {
 			delete(admin, "key")
+			for _, field := range []string{"organization_id", "workspace_id", "tenant_id", "verified", "read_access", "manage_access"} {
+				delete(admin, field)
+			}
 		}
 	}
 	delete(merged, "server")

@@ -77,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Tunnel admin verification is now persisted through a dedicated credential-and-scope-checked path; ordinary config writes cannot forge or promote verified Read/Manage access, stale scope/key changes invalidate proof, and legacy plaintext verification metadata is removed from `config.json`.
+
 - Encrypted secretstore master-key publication now synchronizes key and parent directories on Unix, verifies file identity through publish and read paths, and fails closed on observed substitution. Windows retains file sync and directory identity checks without promising unsupported directory-metadata fsync.
 
 - Linux/WSL managed-agent shell commands now use OS-enforced Bubblewrap filesystem/network isolation with private HOME/config, while agent background processes use the same restricted launcher and process-tree cleanup; unsupported hosts fail closed. Trusted Bubblewrap discovery also handles root-owned executables appearing with unmapped UID in nested user namespaces. Developer shell and Makefile access to `$HOME/.cm` remains unchanged.

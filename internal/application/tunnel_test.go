@@ -317,7 +317,7 @@ func TestUseManagedTunnelAutoGeneratesRuntimeKey(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	setupTunnelApplicationRoot(t, tunnel.Config{Admin: tunnel.AdminConfig{Key: "admin-secret", OrganizationID: "org_admin", ReadAccess: true, ManageAccess: true}, ControlPlaneBaseURL: server.URL})
+	setupTunnelApplicationRoot(t, tunnel.Config{Admin: tunnel.AdminConfig{Key: "admin-secret", OrganizationID: "org_admin", Verified: true, ReadAccess: true, ManageAccess: true}, ControlPlaneBaseURL: server.URL})
 
 	result, err := UseManagedTunnel(t.Context(), tunnelID, ManagedTunnelUseOptions{AutoGenerateRuntimeKey: true})
 	if err != nil {
@@ -345,7 +345,7 @@ func TestDeleteManagedTunnelCanClearSelectedRuntimeConfig(t *testing.T) {
 		t.Fatalf("unexpected request=%s %s", r.Method, r.URL.Path)
 	}))
 	defer server.Close()
-	setupTunnelApplicationRoot(t, tunnel.Config{Enabled: true, ID: "tunnel_selected", APIKey: "runtime-secret", Admin: tunnel.AdminConfig{Key: "admin-secret", OrganizationID: "org_admin", ReadAccess: true, ManageAccess: true}, ControlPlaneBaseURL: server.URL, OrganizationID: "org_admin"})
+	setupTunnelApplicationRoot(t, tunnel.Config{Enabled: true, ID: "tunnel_selected", APIKey: "runtime-secret", Admin: tunnel.AdminConfig{Key: "admin-secret", OrganizationID: "org_admin", Verified: true, ReadAccess: true, ManageAccess: true}, ControlPlaneBaseURL: server.URL, OrganizationID: "org_admin"})
 	if _, err := config.SaveTunnelMetadata(tunnel.Metadata{ID: "tunnel_selected", Name: "Selected"}); err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +372,7 @@ func TestManagedTunnelSelectionOnlyRotatesExplicitRuntimeKey(t *testing.T) {
 	defer server.Close()
 	setupTunnelApplicationRoot(t, tunnel.Config{
 		Enabled: true, ID: "tunnel_old", APIKey: "runtime-old", ControlPlaneBaseURL: server.URL,
-		Admin: tunnel.AdminConfig{Key: "admin-protected", WorkspaceID: "ws_admin", ReadAccess: true, ManageAccess: true},
+		Admin: tunnel.AdminConfig{Key: "admin-protected", WorkspaceID: "ws_admin", Verified: true, ReadAccess: true, ManageAccess: true},
 	})
 	if _, err := UseManagedTunnel(t.Context(), "tunnel_next", ManagedTunnelUseOptions{RuntimeAPIKey: "runtime-new"}); err != nil {
 		t.Fatal(err)
@@ -456,7 +456,7 @@ func setupTunnelApplicationRoot(t *testing.T, tunnelConfig tunnel.Config) {
 		persisted.Tunnel.Admin.Verified = tunnelConfig.Admin.Verified
 		persisted.Tunnel.Admin.ReadAccess = tunnelConfig.Admin.ReadAccess
 		persisted.Tunnel.Admin.ManageAccess = tunnelConfig.Admin.ManageAccess
-		if err := config.Save(persisted); err != nil {
+		if err := config.SaveWithTunnelAdminVerification(persisted); err != nil {
 			t.Fatal(err)
 		}
 	}
