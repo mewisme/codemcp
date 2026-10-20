@@ -15,6 +15,283 @@ func isolatedCryptoRoot(t *testing.T) string {
 	return t.TempDir()
 }
 
+func TestMasterKeyDirectorySyncFailurePreventsCiphertextWrite(t *testing.T) {
+	root := isolatedCryptoRoot(t)
+	store := New(root)
+	name := AccountName(DomainOAuth, "first-token")
+	keyPath := filepath.Join(root, "state", "secrets", masterKeyName)
+	secretPath, err := store.backend.(*fileBackend).path(store.service, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantErr := errors.New("injected directory sync failure")
+	originalSync := syncMasterKeyDirectory
+	t.Cleanup(func() { syncMasterKeyDirectory = originalSync })
+	called := 0
+	syncMasterKeyDirectory = func(rooted *os.Root, dir string) error {
+		called++
+		if _, err := readMasterKey(rooted, filepath.Join(dir, masterKeyName)); err != nil {
+			t.Fatalf("master key must be linked before sync: %v", err)
+		}
+		return wantErr
+	}
+	if err := store.Set(name, "should-not-be-encrypted"); !errors.Is(err, wantErr) {
+		t.Fatalf("missing directory sync failure: %v", err)
+	}
+	if called != 1 {
+		t.Fatalf("directory sync called %d times, want 1", called)
+	}
+	if _, err := os.Stat(secretPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ciphertext was written before directory sync: %v", err)
+	}
+	keyBefore, err := os.ReadFile(keyPath)
+	if err != nil || len(keyBefore) != masterKeySize {
+		t.Fatalf("master key was removed after sync failure: size=%d err=%v", len(keyBefore), err)
+	}
+	assertNoMasterKeyTemps(t, filepath.Dir(keyPath))
+
+	syncMasterKeyDirectory = originalSync
+	if err := store.Set(name, "retained-key"); err != nil {
+		t.Fatalf("retry with existing key: %v", err)
+	}
+	keyAfter, err := os.ReadFile(keyPath)
+	if err != nil || !bytes.Equal(keyAfter, keyBefore) {
+		t.Fatalf("retry replaced a published key: %v", err)
+	}
+	if got, err := New(root).Get(name); err != nil || got != "retained-key" {
+		t.Fatalf("retry read: %q, %v", got, err)
+	}
+}
+
+func TestMasterKeyDirectorySyncFailurePreservesExistingRecords(t *testing.T) {
+	root := isolatedCryptoRoot(t)
+	store := New(root)
+	name := AccountName(DomainTunnel, "existing")
+	if err := store.Set(name, "original"); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(root, "state", "secrets", masterKeyName)
+	secretPath, err := store.backend.(*fileBackend).path(store.service, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyBefore, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretBefore, err := os.ReadFile(secretPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantErr := errors.New("injected existing directory sync failure")
+	originalSync := syncMasterKeyDirectory
+	t.Cleanup(func() { syncMasterKeyDirectory = originalSync })
+	syncMasterKeyDirectory = func(*os.Root, string) error { return wantErr }
+	if err := store.Set(name, "replacement"); !errors.Is(err, wantErr) {
+		t.Fatalf("existing master key sync failure not propagated: %v", err)
+	}
+	if after, err := os.ReadFile(keyPath); err != nil || !bytes.Equal(after, keyBefore) {
+		t.Fatalf("existing key changed on failure: %v", err)
+	}
+	if after, err := os.ReadFile(secretPath); err != nil || !bytes.Equal(after, secretBefore) {
+		t.Fatalf("existing ciphertext changed on failure: %v", err)
+	}
+	if got, err := New(root).Get(name); err != nil || got != "original" {
+		t.Fatalf("existing ciphertext could not be read after sync failure: %q, %v", got, err)
+	}
+}
+
+func TestMasterKeyReadDoesNotCreateOrSyncDirectories(t *testing.T) {
+	root := isolatedCryptoRoot(t)
+	backend := newFileBackend(root).(*fileBackend)
+	if _, err := backend.masterKeyForRead(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing read did not fail without initializing: %v", err)
+	}
+	dir := filepath.Join(root, "state", "secrets")
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("read initialized secret directory: %v", err)
+	}
+	key, err := backend.masterKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantErr := errors.New("injected directory sync failure")
+	originalSync := syncMasterKeyDirectory
+	t.Cleanup(func() { syncMasterKeyDirectory = originalSync })
+	syncMasterKeyDirectory = func(*os.Root, string) error { return wantErr }
+	readKey, err := backend.masterKeyForRead()
+	if err != nil || !bytes.Equal(readKey, key) {
+		t.Fatalf("read unexpectedly requires directory sync: %v", err)
+	}
+	if _, err := backend.masterKey(); !errors.Is(err, wantErr) {
+		t.Fatalf("write accepted directory sync failure: %v", err)
+	}
+}
+
+func TestMasterKeyReplacementDuringDirectorySyncFailsClosed(t *testing.T) {
+	root := isolatedCryptoRoot(t)
+	store := New(root)
+	name := AccountName(DomainOAuth, "replacement-race")
+	secretPath, err := store.backend.(*fileBackend).path(store.service, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(root, "state", "secrets", masterKeyName)
+	originalSync := syncMasterKeyDirectory
+	t.Cleanup(func() { syncMasterKeyDirectory = originalSync })
+	syncMasterKeyDirectory = func(*os.Root, string) error {
+		return os.WriteFile(keyPath, bytes.Repeat([]byte{0x8a}, masterKeySize), 0600)
+	}
+	if err := store.Set(name, "sensitive"); err == nil || !strings.Contains(err.Error(), "changed during publish") {
+		t.Fatalf("master key changed during publish without aborting: %v", err)
+	}
+	if _, err := os.Stat(secretPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("encrypted record written with replaced key: %v", err)
+	}
+	assertNoMasterKeyTemps(t, filepath.Dir(keyPath))
+}
+
+func TestMasterKeyDirectoryReplacedBySymlinkDuringSyncFailsClosed(t *testing.T) {
+	if os.PathSeparator == '\\' {
+		t.Skip("symlink creation may require Windows Developer Mode or elevation")
+	}
+	root := isolatedCryptoRoot(t)
+	store := New(root)
+	name := AccountName(DomainOAuth, "directory-race")
+	secretPath, err := store.backend.(*fileBackend).path(store.service, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "state", "secrets")
+	archived := filepath.Join(root, "state", "secrets-moved")
+	originalSync := syncMasterKeyDirectory
+	t.Cleanup(func() { syncMasterKeyDirectory = originalSync })
+	syncMasterKeyDirectory = func(*os.Root, string) error {
+		if err := os.Rename(dir, archived); err != nil {
+			return err
+		}
+		return os.Symlink(archived, dir)
+	}
+	if err := store.Set(name, "sensitive"); err == nil || !strings.Contains(err.Error(), "verify master key directory after publish") {
+		t.Fatalf("directory symlink swap not detected: %v", err)
+	}
+	if _, err := os.Stat(secretPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("encrypted record written through swapped directory: %v", err)
+	}
+	assertNoMasterKeyTemps(t, archived)
+}
+
+func TestMasterKeyDirectorySyncRejectsSymlinkedAncestor(t *testing.T) {
+	if os.PathSeparator == '\\' {
+		t.Skip("symlink creation may require Windows Developer Mode or elevation")
+	}
+	root := isolatedCryptoRoot(t)
+	inside := filepath.Join(root, "redirected", "secrets")
+	if err := os.MkdirAll(inside, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("redirected", filepath.Join(root, "state")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	store := New(root)
+	name := AccountName(DomainOAuth, "ancestor-symlink")
+	if err := store.Set(name, "sensitive"); err == nil || !strings.Contains(err.Error(), "master key directory path") {
+		t.Fatalf("symlinked ancestor permitted master key publish: %v", err)
+	}
+	secretPath, err := store.backend.(*fileBackend).path(store.service, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(secretPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ciphertext written through symlinked ancestor: %v", err)
+	}
+}
+
+func TestMasterKeySymlinkReplacementPreservesCiphertext(t *testing.T) {
+	if os.PathSeparator == '\\' {
+		t.Skip("symlink creation may require Windows Developer Mode or elevation")
+	}
+	root := isolatedCryptoRoot(t)
+	store := New(root)
+	name := AccountName(DomainTunnel, "key-symlink")
+	if err := store.Set(name, "original"); err != nil {
+		t.Fatal(err)
+	}
+	secretPath, err := store.backend.(*fileBackend).path(store.service, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(secretPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(root, "state", "secrets", masterKeyName)
+	backup := filepath.Join(root, "state", "secrets", "saved-master-key")
+	if err := os.Rename(keyPath, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(backup, keyPath); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := store.Set(name, "replacement"); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("master key symlink accepted for write: %v", err)
+	}
+	if _, err := New(root).Get(name); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("master key symlink accepted for read: %v", err)
+	}
+	if after, err := os.ReadFile(secretPath); err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("ciphertext changed despite master key symlink: %v", err)
+	}
+}
+
+func TestPublishMasterKeyNeverReplacesExistingKey(t *testing.T) {
+	rootPath := isolatedCryptoRoot(t)
+	rooted, err := os.OpenRoot(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rooted.Close()
+	dir := filepath.Join("state", "secrets")
+	if err := rooted.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, masterKeyName)
+	existing := bytes.Repeat([]byte{0x31}, masterKeySize)
+	if err := os.WriteFile(filepath.Join(rootPath, path), existing, 0600); err != nil {
+		t.Fatal(err)
+	}
+	wantErr := errors.New("injected colliding key sync failure")
+	originalSync := syncMasterKeyDirectory
+	t.Cleanup(func() { syncMasterKeyDirectory = originalSync })
+	syncMasterKeyDirectory = func(*os.Root, string) error { return wantErr }
+	if key, err := publishMasterKey(rooted, dir, path, bytes.Repeat([]byte{0x52}, masterKeySize)); key != nil || !errors.Is(err, wantErr) {
+		t.Fatalf("colliding publish accepted unsynced key: key=%v err=%v", key, err)
+	}
+	if after, err := os.ReadFile(filepath.Join(rootPath, path)); err != nil || !bytes.Equal(after, existing) {
+		t.Fatalf("colliding publish replaced existing key: %v", err)
+	}
+	assertNoMasterKeyTemps(t, filepath.Join(rootPath, dir))
+	syncMasterKeyDirectory = originalSync
+	key, err := publishMasterKey(rooted, dir, path, bytes.Repeat([]byte{0x52}, masterKeySize))
+	if err != nil || !bytes.Equal(key, existing) {
+		t.Fatalf("colliding publish did not reuse existing key: %v", err)
+	}
+	assertNoMasterKeyTemps(t, filepath.Join(rootPath, dir))
+}
+
+func assertNoMasterKeyTemps(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "."+masterKeyName+".") && strings.HasSuffix(entry.Name(), ".tmp") {
+			t.Fatalf("master key staging file leaked: %s", entry.Name())
+		}
+	}
+}
+
 func TestMissingMasterKeyRejectsEncryptedRecordsWithoutModifyingThem(t *testing.T) {
 	root := isolatedCryptoRoot(t)
 	store := New(root)

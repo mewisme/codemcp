@@ -23,6 +23,8 @@ const (
 	maxSecretEnvelopeSize = 1 << 20
 )
 
+var syncMasterKeyDirectory = syncMasterKeyDirectories
+
 type secretEnvelope struct {
 	Version    int    `json:"version"`
 	Algorithm  string `json:"algorithm"`
@@ -68,7 +70,7 @@ func (b *fileBackend) seal(plaintext []byte, keyID string) ([]byte, error) {
 }
 
 func (b *fileBackend) open(data []byte, keyID string) ([]byte, error) {
-	key, err := b.masterKey()
+	key, err := b.masterKeyForRead()
 	if err != nil {
 		return nil, err
 	}
@@ -146,15 +148,23 @@ func secretAAD(keyID string) []byte {
 }
 
 func (b *fileBackend) masterKey() ([]byte, error) {
+	return b.masterKeyWithSync(true)
+}
+
+func (b *fileBackend) masterKeyForRead() ([]byte, error) {
+	return b.masterKeyWithSync(false)
+}
+
+func (b *fileBackend) masterKeyWithSync(requireSync bool) ([]byte, error) {
 	b.keyMu.Lock()
 	defer b.keyMu.Unlock()
-	root, err := b.openConfigRoot(true)
+	root, err := b.openConfigRoot(requireSync)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
 	dir := filepath.Join("state", "secrets")
-	if err := ensureSecretDirectory(root, true); err != nil {
+	if err := ensureSecretDirectory(root, requireSync); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(dir, masterKeyName)
@@ -162,6 +172,18 @@ func (b *fileBackend) masterKey() ([]byte, error) {
 	if err == nil {
 		if len(b.key) == masterKeySize && !bytes.Equal(b.key, data) {
 			return nil, errors.New("master key changed after initialization; refusing to use a different key")
+		}
+		if requireSync {
+			if err := syncMasterKeyDirectory(root, dir); err != nil {
+				return nil, fmt.Errorf("sync master key directory: %w", err)
+			}
+			if err := ensureSecretDirectory(root, false); err != nil {
+				return nil, fmt.Errorf("verify master key directory after sync: %w", err)
+			}
+			confirmed, err := readMasterKey(root, path)
+			if err != nil || !bytes.Equal(data, confirmed) {
+				return nil, fmt.Errorf("master key changed while syncing directory: %w", errors.Join(err, errors.New("master key identity must remain unchanged")))
+			}
 		}
 		if len(b.key) == 0 {
 			if err := verifyStoredSecretsWithKey(root, dir, data); err != nil {
@@ -173,6 +195,9 @@ func (b *fileBackend) masterKey() ([]byte, error) {
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
+	}
+	if !requireSync {
+		return nil, fmt.Errorf("master key missing: %w", os.ErrNotExist)
 	}
 	if len(b.key) == masterKeySize {
 		return nil, errors.New("master key disappeared after initialization; refusing to replace it")
@@ -285,7 +310,12 @@ func publishMasterKey(root *os.Root, dir, path string, key []byte) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	defer root.Remove(tempPath)
+	tempPresent := true
+	defer func() {
+		if tempPresent {
+			_ = root.Remove(tempPath)
+		}
+	}()
 	if _, err := file.Write(key); err != nil {
 		_ = file.Close()
 		return nil, fmt.Errorf("write master key: %w", err)
@@ -297,11 +327,29 @@ func publishMasterKey(root *os.Root, dir, path string, key []byte) ([]byte, erro
 	if err := file.Close(); err != nil {
 		return nil, fmt.Errorf("close master key: %w", err)
 	}
-	if err := root.Link(tempPath, path); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return readMasterKey(root, path)
+	linkErr := root.Link(tempPath, path)
+	if linkErr != nil && !errors.Is(linkErr, os.ErrExist) {
+		return nil, fmt.Errorf("publish master key: %w", linkErr)
+	}
+	if err := root.Remove(tempPath); err != nil {
+		return nil, fmt.Errorf("remove master key staging file: %w", err)
+	}
+	tempPresent = false
+	if errors.Is(linkErr, os.ErrExist) {
+		key, err = readMasterKey(root, path)
+		if err != nil {
+			return nil, err
 		}
-		return nil, fmt.Errorf("publish master key: %w", err)
+	}
+	if err := syncMasterKeyDirectory(root, dir); err != nil {
+		return nil, fmt.Errorf("sync master key directory after publish: %w", err)
+	}
+	if err := ensureSecretDirectory(root, false); err != nil {
+		return nil, fmt.Errorf("verify master key directory after publish: %w", err)
+	}
+	confirmed, err := readMasterKey(root, path)
+	if err != nil || !bytes.Equal(key, confirmed) {
+		return nil, fmt.Errorf("master key changed during publish: %w", errors.Join(err, errors.New("master key identity must remain unchanged")))
 	}
 	return append([]byte(nil), key...), nil
 }
