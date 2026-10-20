@@ -101,6 +101,8 @@ type driverFakeTab struct {
 	keyboardText                     []string
 	keyboardErr                      error
 	keyboardAtDropped                bool
+	keyboardAtDuplicates             bool
+	keyboardAtDuplicated             bool
 	keyboardAtReady                  bool
 	keyboardAtFallbacks              int
 	primeCalls                       int
@@ -117,6 +119,7 @@ type driverFakeTab struct {
 func newDriverFakeTab() *driverFakeTab {
 	return &driverFakeTab{
 		done:             make(chan struct{}),
+		probe:            controlCapabilities{Origin: "https://chatgpt.com", ComposerCount: 1, ThinkControlCount: 1},
 		controls:         controlResult{ModelVerified: true},
 		send:             sendResult{Activated: true},
 		sliderAdjustment: sliderAdjustmentResult{Verified: true},
@@ -379,6 +382,7 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 		return nil
 	case strings.Contains(expression, "/*codemcp:connector-reset*/"):
 		tab.keyboardAtReady = false
+		tab.keyboardAtDuplicated = false
 		value, ok := result.(*composerResetResult)
 		if !ok {
 			return errors.New("connector reset result type mismatch")
@@ -390,7 +394,7 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 		if !ok {
 			return errors.New("native @ trigger result type mismatch")
 		}
-		*value = connectorAtTriggerStatus{Ready: tab.keyboardAtReady, Empty: !tab.keyboardAtReady}
+		*value = connectorAtTriggerStatus{Ready: tab.keyboardAtReady && !tab.keyboardAtDuplicated, Empty: !tab.keyboardAtReady && !tab.keyboardAtDuplicated, Duplicate: tab.keyboardAtDuplicated}
 		return nil
 	case strings.Contains(expression, "/*codemcp:connector-probe*/"):
 		value, ok := result.(*connectorProbeResult)
@@ -564,6 +568,7 @@ func (tab *driverFakeTab) PressKey(_ context.Context, key string) error {
 		tab.composerFocused = true
 		if !tab.keyboardAtDropped && tab.keyboardErr == nil {
 			tab.keyboardAtReady = true
+			tab.keyboardAtDuplicated = tab.keyboardAtDuplicates
 		}
 	}
 	return tab.keyboardErr
@@ -1260,6 +1265,21 @@ func TestNativeConnectorKeyboardActivationPrecedesPromptAndSend(t *testing.T) {
 	}
 	if len(tab.keyboardText) != 0 || len(tab.connectorMenuSelections) != 1 || !strings.Contains(tab.connectorMenuSelections[0], jsString(testConnectorName)) || tab.attachCalls != 1 || tab.sendCalls != 1 {
 		t.Fatalf("menu activation or submission changed: text=%v selections=%v attach=%d send=%d", tab.keyboardText, len(tab.connectorMenuSelections), tab.attachCalls, tab.sendCalls)
+	}
+}
+
+func TestDuplicateNativeAtTriggerIsClearedBeforeConnectorRouting(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.keyboardAtDuplicates = true
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := enterConnectorAtTrigger(ctx, tab, tab); err != nil {
+		t.Fatalf("duplicate @ was not recovered: %v", err)
+	}
+	if tab.keyboardAtDuplicated || !tab.keyboardAtReady || tab.keyboardAtFallbacks != 1 ||
+		len(tab.keyboardKeys) != 1 || tab.keyboardKeys[0] != "@" {
+		t.Fatalf("duplicate @ remained after bounded reset: ready=%t duplicated=%t fallback=%d keys=%v",
+			tab.keyboardAtReady, tab.keyboardAtDuplicated, tab.keyboardAtFallbacks, tab.keyboardKeys)
 	}
 }
 

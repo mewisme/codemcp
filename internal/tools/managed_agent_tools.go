@@ -37,7 +37,7 @@ func registerManagedAgentSpawnTool(registry *Registry, runtime *Runtime) {
 		Name:         AgentSpawnToolName,
 		Title:        "Spawn Managed Agent",
 		Description:  "Delegate meaningful, well-scoped independent work when parallelism, specialization, or deliberate independent review has positive payoff. Avoid trivial work, immediate dependencies, duplicate workers without review intent, and conflicting mutation. Keep the child prompt self-contained with only parent-only decisions, constraints, references, scope, and expected output.",
-		InputSchema:  json.RawMessage(`{"type":"object","properties":{"workspace_id":{"type":"string"},"prompt":{"type":"string","minLength":1,"maxLength":65536},"backend":{"type":"string","maxLength":64},"model":{"type":"string","maxLength":128}},"required":["workspace_id","prompt"],"additionalProperties":false}`),
+		InputSchema:  json.RawMessage(`{"type":"object","properties":{"workspace_id":{"type":"string"},"prompt":{"type":"string","minLength":1,"maxLength":65536},"backend":{"type":"string","maxLength":64},"model":{"type":"string","maxLength":128},"effort":{"type":"string","enum":["auto","low","medium","high"]}},"required":["workspace_id","prompt"],"additionalProperties":false}`),
 		OutputSchema: json.RawMessage(managedAgentSnapshotSchema),
 		Annotations:  ToolAnnotations(RiskEdit),
 		Capability:   toolCapability(CapabilityDomainAgents),
@@ -66,10 +66,14 @@ func registerManagedAgentSpawnTool(registry *Registry, runtime *Runtime) {
 		if err != nil {
 			return Result{}, err
 		}
+		effort, err := optionalString(args, "effort")
+		if err != nil {
+			return Result{}, err
+		}
 		snapshot, err := runtime.Agents.Spawn(ctx, controller, managedagent.ManagedSpawnRequest{Input: managedagent.SpawnInput{
 			WorkspaceID: resolution.WorkspaceID,
 			Prompt:      prompt, Backend: managedagent.BackendID(backend),
-			Model: model,
+			Model: model, Effort: effort,
 		}})
 		if err != nil {
 			return Result{}, err

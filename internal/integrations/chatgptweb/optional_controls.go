@@ -3,6 +3,7 @@ package chatgptweb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -19,9 +20,9 @@ type optionalControlDiagnostic struct {
 }
 
 func optionalProbeTimeout(controlTimeout time.Duration) time.Duration {
-	budget := controlTimeout / 3
-	if budget > 4*time.Second {
-		return 4 * time.Second
+	budget := controlTimeout / 2
+	if budget > 8*time.Second {
+		return 8 * time.Second
 	}
 	return budget
 }
@@ -52,7 +53,7 @@ func (driver *Driver) discoverOptionalControls(ctx context.Context) (controlCapa
 		}
 		if capabilities.ComposerCount != 1 || capabilities.ModelControlCount > 1 || capabilities.ThinkControlCount > 1 || capabilities.SliderCount > 1 || capabilities.ModelMenuCount > 1 {
 			driver.recordOptionalControlDiagnostic("skipped", "ambiguous_controls")
-			return controlCapabilities{}, false
+			return capabilities, false
 		}
 		if capabilities.ModelControlCount != 0 || capabilities.ThinkControlCount != 0 {
 			driver.recordOptionalControlDiagnostic("available", "capabilities_detected")
@@ -61,7 +62,7 @@ func (driver *Driver) discoverOptionalControls(ctx context.Context) (controlCapa
 		select {
 		case <-probeCtx.Done():
 			driver.recordOptionalControlDiagnostic("skipped", "controls_unavailable")
-			return controlCapabilities{}, false
+			return capabilities, false
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -87,13 +88,25 @@ func (driver *Driver) configurePaidControls(ctx context.Context, capabilities co
 	}
 	controlCtx, cancel := context.WithTimeout(ctx, optionalAdjustmentTimeout(driver.controlTimeout))
 	defer cancel()
-	inspected, err := inspectPaidSlider(controlCtx, driver.tab)
-	if err != nil {
-		driver.recordOptionalControlDiagnostic("skipped", "slider_inspection_unavailable")
-		return
-	}
-	if !inspected.Available {
-		driver.recordOptionalControlDiagnostic("skipped", "slider_unavailable")
+	inspected, inspectionErr := inspectPaidSlider(controlCtx, driver.tab)
+	if inspectionErr != nil || !inspected.Available {
+		driver.mu.Lock()
+		effort := driver.effortIntent
+		driver.mu.Unlock()
+		if managed && effort == EffortLow {
+			effort = EffortMedium
+		}
+		if _, menu, err := selectEffortMenu(controlCtx, driver.tab, effort); err != nil {
+			reason := "slider_unavailable"
+			if inspectionErr != nil {
+				reason = "slider_inspection_unavailable"
+			} else if menu.RadioCount > 0 || menu.ItemCount > 0 {
+				reason = fmt.Sprintf("effort_menu_unverified_radio_%d_item_%d_owned_%t", menu.RadioCount, menu.ItemCount, menu.ComposerOwned)
+			}
+			driver.recordOptionalControlDiagnostic("skipped", reason)
+			return
+		}
+		driver.recordOptionalControlDiagnostic("adjusted", "effort_menu_verified")
 		return
 	}
 	ticks, ok := sliderTicks(inspected.Minimum, inspected.Maximum, inspected.Step)
@@ -158,9 +171,8 @@ func (driver *Driver) configureStandaloneThink(ctx context.Context, capabilities
 	driver.recordOptionalControlDiagnostic("adjusted", "free_think_verified")
 }
 
-// prepareControlsAndComposer never treats optional capability discovery as a
-// reason to fail a turn. Explicit model selection is a separate strict gate.
-// All paths attempt bounded popover recovery, including a cancelled selection.
+// Explicit model selection is a separate strict gate. Managed connector turns
+// require effort verification even when capability discovery finds no controls.
 func (driver *Driver) prepareControlsAndComposer(ctx context.Context, request TurnRequest, initial bool) error {
 	var capabilities controlCapabilities
 	capabilityAvailable := false
@@ -213,13 +225,13 @@ func (driver *Driver) prepareControlsAndComposer(ctx context.Context, request Tu
 	if selectionErr != nil {
 		return selectionErr
 	}
-	if initial && request.RequireConnector && capabilityAvailable &&
-		(capabilities.ModelControlCount == 1 || capabilities.ThinkControlCount == 1) {
+	if initial && request.RequireConnector {
 		driver.mu.Lock()
-		verified := driver.optionalControls.Status == "adjusted"
+		verified := capabilityAvailable && driver.optionalControls.Status == "adjusted"
+		reason := driver.optionalControls.Reason
 		driver.mu.Unlock()
 		if !verified {
-			return driverError(ErrorUIContract, "effort", "managed ChatGPT Web effort could not be verified; prompt was not submitted", nil)
+			return driverError(ErrorUIContract, "effort", fmt.Sprintf("managed ChatGPT Web effort controls were unavailable or could not be verified (reason=%s, composer_buttons=%d, popup_buttons=%d, text_buttons=%d, effort_buttons=%d, model_controls=%d); connector and prompt were not entered", reason, capabilities.ComposerButtons, capabilities.ComposerPopupButtons, capabilities.ComposerTextButtons, capabilities.ComposerEffortButtons, capabilities.ModelControlCount), nil)
 		}
 	}
 	if recoveryErr != nil {

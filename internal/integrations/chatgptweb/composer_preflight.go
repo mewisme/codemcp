@@ -13,20 +13,34 @@ import (
 // radio items while the unique model trigger is expanded. Unrelated menus
 // must never be closed as part of composer recovery.
 func modelPopoverDetectionPrelude() string {
-	return fmt.Sprintf(`const controls=()=>[...document.querySelectorAll('button[aria-label="Select ChatGPT model"],button[data-testid="model-switcher-dropdown-button"]')].filter(visible);
+	return fmt.Sprintf(`const controls=()=>{
+  const editors=[...document.querySelectorAll(%s)].filter(visible);
+  const form=editors.length===1?editors[0].closest('form'):null;
+  if(form){
+    const region=form.parentElement&&form.parentElement!==document.body?form.parentElement:form;
+    const special=[...region.querySelectorAll('button[data-testid*="effort"],button[data-testid*="thinking"],button[data-testid*="intelligence"],button[aria-label*="effort" i],button[aria-label*="thinking" i]')].filter(visible);
+    if(special.length)return special;
+    const popup=[...region.querySelectorAll('button[aria-haspopup="menu"],button[aria-haspopup="listbox"],button[aria-expanded]')].filter(visible)
+      .filter(el=>!el.disabled&&((el.innerText||el.textContent||'').trim().length>0));
+    if(popup.length)return popup;
+  }
+  return [...document.querySelectorAll('button[aria-label="Select ChatGPT model"],button[data-testid="model-switcher-dropdown-button"]')].filter(visible);
+};
 const expanded=el=>el.getAttribute('aria-expanded')==='true'||el.getAttribute('data-state')==='open';
 const allModelPopovers=()=>{
-  const triggerOpen=controls().some(expanded);
-  return [...document.querySelectorAll(%s)].filter(visible).filter(el=>
+  const triggers=controls(),triggerOpen=triggers.some(expanded);
+  const linked=triggers.filter(expanded).map(el=>el.getAttribute('aria-controls')).filter(Boolean)
+    .map(id=>document.getElementById(id)).filter(Boolean);
+  return [...new Set([...document.querySelectorAll(%s),...linked])].filter(visible).filter(el=>
     el.matches('[data-testid="composer-intelligence-picker-content"],[data-model-picker-view]')||
     Boolean(el.querySelector('[data-model-picker-view],[data-model-picker-view-toggle],[data-model-picker-power-slider]'))||
-    (triggerOpen&&Boolean(el.querySelector('[role="menuitemradio"]')))
+    (triggerOpen&&Boolean(el.querySelector('[role="menuitemradio"],[role="radio"],[role="option"],[role="menuitem"]')))
   );
 };
 const knownPopovers=()=>{
   const menus=allModelPopovers();
   return menus.filter(el=>!menus.some(other=>other!==el&&other.contains(el)));
-};`, jsString(ModelMenuSelector))
+};`, jsString(ComposerSelector), jsString(ModelMenuSelector))
 }
 
 // composerSafetyPrelude is re-evaluated immediately before prompt insertion,
@@ -137,7 +151,9 @@ func modelPopoverStatusExpression() string {
 %s
 if(location.origin!=='https://chatgpt.com')throw new Error('model popover status origin changed');
 if(controls().length>1||knownPopovers().length>1)throw new Error('model picker is ambiguous');
-if([...document.querySelectorAll('[role="dialog"],[role="alertdialog"]')].some(visible))throw new Error('dialog intercepts model picker recovery');
+const owned=allModelPopovers();
+if([...document.querySelectorAll('[role="dialog"],[role="alertdialog"]')].filter(visible)
+  .some(el=>!owned.some(pop=>pop===el||pop.contains(el))))throw new Error('dialog intercepts model picker recovery');
 return {open:allModelPopovers().length>0||controls().some(expanded)};
 })()`, visiblePrelude(), modelPopoverDetectionPrelude())
 }

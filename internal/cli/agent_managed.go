@@ -31,7 +31,7 @@ func managedAgentCommands() []*cobra.Command {
 }
 
 func managedAgentSpawnCommand() *cobra.Command {
-	var workspaceID, backend, model string
+	var workspaceID, backend, model, effort string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "spawn <prompt>",
@@ -43,7 +43,7 @@ func managedAgentSpawnCommand() *cobra.Command {
 			}
 			input := application.ManagedAgentSpawnInput{
 				WorkspaceID: workspaceID, Prompt: args[0], Backend: backend,
-				Model: model,
+				Model: model, Effort: effort,
 			}
 			var snapshot managedagent.Snapshot
 			if err := managedAgentRuntimeRequest(cmd.Context(), http.MethodPost, "/agents/spawn", input, &snapshot); err != nil {
@@ -55,6 +55,7 @@ func managedAgentSpawnCommand() *cobra.Command {
 	cmd.Flags().StringVar(&workspaceID, "workspace", "", "workspace ID assigned to the child")
 	cmd.Flags().StringVar(&backend, "backend", "", "managed-agent backend ID")
 	cmd.Flags().StringVar(&model, "model", "", "backend model name")
+	cmd.Flags().StringVar(&effort, "effort", "", "requested reasoning effort: auto, low, medium, high (ignored if unsupported)")
 	addJSONResultFlag(cmd, &asJSON)
 	return cmd
 }

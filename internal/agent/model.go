@@ -110,6 +110,7 @@ type SpawnInput struct {
 	Prompt      string    `json:"prompt"`
 	Backend     BackendID `json:"backend,omitempty"`
 	Model       string    `json:"model,omitempty"`
+	Effort      string    `json:"effort,omitempty"`
 }
 
 // ResultFormat identifies the canonical agent result representation.
@@ -152,6 +153,12 @@ func NormalizeSpawnInput(input SpawnInput) (SpawnInput, error) {
 	var err error
 	if input.Model, err = normalizeOptionalText("model", input.Model, MaxModelBytes); err != nil {
 		return SpawnInput{}, err
+	}
+	input.Effort = strings.ToLower(strings.TrimSpace(input.Effort))
+	switch input.Effort {
+	case "", "auto", "low", "medium", "high":
+	default:
+		return SpawnInput{}, errors.New("effort must be auto, low, medium or high")
 	}
 	return input, nil
 }

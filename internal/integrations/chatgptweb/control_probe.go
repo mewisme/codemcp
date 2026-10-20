@@ -10,21 +10,25 @@ import (
 // controlCapabilities is a bounded, read-only description of supported UI controls.
 // It intentionally excludes page HTML, account details, and arbitrary dialog text.
 type controlCapabilities struct {
-	Origin            string            `json:"origin"`
-	ComposerCount     int               `json:"composer_count"`
-	ModelControlCount int               `json:"model_control_count"`
-	ModelMenuCount    int               `json:"model_menu_count"`
-	NestedModelPicker bool              `json:"nested_model_picker"`
-	ModelPickerView   string            `json:"model_picker_view"`
-	ModelRows         []modelCapability `json:"model_rows"`
-	ThinkControlCount int               `json:"think_control_count"`
-	ThinkPressed      *bool             `json:"think_pressed,omitempty"`
-	SliderCount       int               `json:"slider_count"`
-	SliderValue       string            `json:"slider_value"`
-	SliderMinimum     string            `json:"slider_minimum"`
-	SliderMaximum     string            `json:"slider_maximum"`
-	SliderDescription string            `json:"slider_description"`
-	OnboardingVisible bool              `json:"onboarding_visible"`
+	Origin                string            `json:"origin"`
+	ComposerCount         int               `json:"composer_count"`
+	ComposerButtons       int               `json:"composer_buttons"`
+	ComposerPopupButtons  int               `json:"composer_popup_buttons"`
+	ComposerTextButtons   int               `json:"composer_text_buttons"`
+	ComposerEffortButtons int               `json:"composer_effort_buttons"`
+	ModelControlCount     int               `json:"model_control_count"`
+	ModelMenuCount        int               `json:"model_menu_count"`
+	NestedModelPicker     bool              `json:"nested_model_picker"`
+	ModelPickerView       string            `json:"model_picker_view"`
+	ModelRows             []modelCapability `json:"model_rows"`
+	ThinkControlCount     int               `json:"think_control_count"`
+	ThinkPressed          *bool             `json:"think_pressed,omitempty"`
+	SliderCount           int               `json:"slider_count"`
+	SliderValue           string            `json:"slider_value"`
+	SliderMinimum         string            `json:"slider_minimum"`
+	SliderMaximum         string            `json:"slider_maximum"`
+	SliderDescription     string            `json:"slider_description"`
+	OnboardingVisible     bool              `json:"onboarding_visible"`
 }
 
 type modelCapability struct {
@@ -45,12 +49,19 @@ const out={origin:location.origin,composer_count:composers.length,model_control_
 if(composers.length!==1)return out;
 const form=composers[0].closest('form');
 if(!form)return out;
-const local=query(form,%s);
-const primary=local.filter(el=>el.getAttribute('aria-label')==='Select ChatGPT model'||el.getAttribute('data-testid')==='model-switcher-dropdown-button');
+const buttons=query(form,'button');
+out.composer_buttons=buttons.length;
+out.composer_popup_buttons=buttons.filter(el=>['menu','listbox'].includes(el.getAttribute('aria-haspopup'))||el.hasAttribute('aria-expanded')).length;
+out.composer_text_buttons=buttons.filter(el=>((el.innerText||el.textContent||'').trim().length>0)).length;
+const region=form.parentElement&&form.parentElement!==document.body?form.parentElement:form;
+const special=query(region,'button[data-testid*="effort"],button[data-testid*="thinking"],button[data-testid*="intelligence"],button[aria-label*="effort" i],button[aria-label*="thinking" i]');
+out.composer_effort_buttons=special.length;
+const popup=query(region,'button[aria-haspopup="menu"],button[aria-haspopup="listbox"],button[aria-expanded]')
+  .filter(el=>!disabled(el)&&((el.innerText||el.textContent||'').trim().length>0));
 const global=query(document,'button[aria-label="Select ChatGPT model"],button[data-testid="model-switcher-dropdown-button"]');
-const controls=primary.length?primary:(local.length?local:global);
+const controls=special.length?special:(popup.length?popup:global);
 out.model_control_count=controls.length;
-const menus=query(document,%s).filter(el=>query(el,%s).length>0||query(el,%s).length>0||query(el,%s).length>0);
+const menus=query(document,%s).filter(el=>query(el,%s).length>0||query(el,%s).length>0||query(el,%s).length>0||query(el,'[role="radio"],[role="option"],[role="menuitem"]').length>0);
 const deepest=menus.filter(el=>!menus.some(other=>other!==el&&el.contains(other)));
 out.model_menu_count=deepest.length;
 if(deepest.length===1){
@@ -69,7 +80,7 @@ if(think.length===1){const value=think[0].getAttribute('aria-pressed')??think[0]
 const onboarding=query(document,'[role="dialog"]').filter(el=>{const text=(el.innerText||el.textContent||'').replace(/\s+/g,' ');return /Not in history/i.test(text)&&/No model training/i.test(text)&&/Memory off/i.test(text);});
 out.onboarding_visible=onboarding.length===1&&query(onboarding[0],'button').some(el=>label(el)==='Continue');
 return out;})()`,
-		visiblePrelude(), jsString(ComposerSelector), jsString(ModelControlSelector),
+		visiblePrelude(), jsString(ComposerSelector),
 		jsString(ModelMenuSelector), jsString(ModelItemSelector), jsString(ModelViewToggleSelector),
 		jsString(EffortSliderSelector), jsString(ModelViewToggleSelector),
 		jsString(ModelItemSelector), jsString(EffortSliderSelector), jsString(ThinkControlSelector))

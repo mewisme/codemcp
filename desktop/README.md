@@ -50,6 +50,8 @@ Artifact ownership:
 
 The Desktop artifact is never copied into a Go embed directory.
 
+For isolated Windows WebView2 debugging outside Tauri, see [`../tools/webview2-trace/README.md`](../tools/webview2-trace/README.md). The harness has a separate lifecycle and accepts explicit profile and command-file paths.
+
 ## Native Desktop shell
 
 The Tauri v2 crate lives under `src-tauri/`. Rust owns only native window state and WebView hosting. Runtime state, setup, services, workspaces, agents, approvals, integrations, and ChatGPT automation remain Go-owned.

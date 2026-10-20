@@ -81,8 +81,9 @@ type composerResetResult struct {
 }
 
 type connectorAtTriggerStatus struct {
-	Empty bool `json:"empty"`
-	Ready bool `json:"ready"`
+	Empty     bool `json:"empty"`
+	Ready     bool `json:"ready"`
+	Duplicate bool `json:"duplicate"`
 }
 
 type sendResult struct {
@@ -107,8 +108,10 @@ func domSnapshotExpression() string {
 const composers=[...document.querySelectorAll(%s)].filter(visible);
 const composer=composers.length===1?composers[0]:null;
 const form=composer?.closest('form')??null;
-const users=[...document.querySelectorAll(%s)].filter(visible);
-const assistants=[...document.querySelectorAll(%s)].filter(visible);
+const modernUsers=[...document.querySelectorAll(%s)].filter(visible);
+const modernAssistants=[...document.querySelectorAll(%s)].filter(visible);
+const users=modernUsers.length?modernUsers:[...document.querySelectorAll(%s)].filter(visible);
+const assistants=modernAssistants.length?modernAssistants:[...document.querySelectorAll(%s)].filter(visible);
 const latest=assistants.length?assistants[assistants.length-1]:null;
 const answerRootSelector='.markdown, [data-message-author-role="assistant"] .puik-root.not-markdown > [class*="_DilResponseRoot"], [data-markdown-text-style="assistant-message"]';
 const answerCandidates=latest?[...latest.querySelectorAll(answerRootSelector)].filter(visible).filter(candidate=>!candidate.parentElement?.closest(answerRootSelector)):[];
@@ -125,15 +128,18 @@ const finalAction=button=>{
   const id=[button.getAttribute('data-testid'),button.getAttribute('aria-label'),button.getAttribute('title'),button.getAttribute('data-state')].filter(Boolean).join(' ').toLowerCase();
   return /(?:^|[^a-z])(?:copy|thumbs-up|thumbs-down|good-response|bad-response|read-aloud)(?:$|[^a-z])/.test(id);
 };
-const completion=ownedBars.length===1&&[...ownedBars[0].querySelectorAll('button')].filter(visible).some(finalAction);
-const turnKey=latest?.getAttribute('data-turn-key')||'';
-const uniqueKey=turnKey!==''&&assistants.filter(el=>el.getAttribute('data-turn-key')===turnKey).length===1;
+const latestTurn=latest?.closest('[data-turn-key]');
+const completedModernTurn=Boolean(latest?.matches('[data-content-search-unit-key$=":assistant"]')&&latestTurn?.querySelector('[data-talvt-turn-state="complete"]'));
+const modernActions=completedModernTurn?[...latestTurn.querySelectorAll('button')].filter(visible).filter(button=>/^(copy|rate response|read aloud|regenerate response)$/i.test((button.getAttribute('aria-label')||'').trim())):[];
+const completion=ownedBars.length===1&&[...ownedBars[0].querySelectorAll('button')].filter(visible).some(finalAction)||completedModernTurn&&modernActions.length>0;
+const turnKey=latest?.getAttribute('data-turn-key')||latestTurn?.getAttribute('data-turn-key')||'';
+const uniqueKey=turnKey!==''&&assistants.filter(el=>(el.getAttribute('data-turn-key')||el.closest('[data-turn-key]')?.getAttribute('data-turn-key'))===turnKey).length===1;
 const stop=form?[...form.querySelectorAll(%s)].filter(visible):[];
 const send=form?[...form.querySelectorAll(%s)].filter(visible):[];
 const tool=latest?[...latest.querySelectorAll('[data-testid*="tool"], [data-tool-call-id], [data-mcp-tool], [data-state="running"], [data-testid*="connector"]')].some(visible):false;
 const alerts=[...document.querySelectorAll('[role="alert"],[role="dialog"]')].filter(visible).map(el=>(el.textContent||'').replace(/\s+/g,' ').trim());
 return {origin:location.origin,title:document.title,path:location.pathname,temporary_chat:location.origin==='https://chatgpt.com'&&location.pathname==='/'&&new URL(location.href).searchParams.get('temporary-chat')==='true',composer_count:composers.length,composer_text:(composer?.textContent||'').trim(),user_turns:users.length,assistant_turns:assistants.length,latest_assistant_text:answerText,latest_assistant_turn_key:uniqueKey?turnKey:'',completion_action_visible:completion,generating:stop.length===1,tool_active:tool,rate_limited:alerts.some(t=>/too many requests|making requests too quickly/i.test(t)),session_expired:alerts.some(t=>/session has expired/i.test(t)),upstream_error:Boolean(document.querySelector('[data-testid="regenerate-thread-error-button"]'))||alerts.some(t=>/something went wrong[\s\S]*help\.openai\.com/i.test(t)),send_visible:send.length===1,send_enabled:send.length===1&&!send[0].disabled&&send[0].getAttribute('aria-disabled')!=='true'};})()`,
-		visiblePrelude(), jsString(ComposerSelector), jsString(UserTurnSelector), jsString(AssistantTurnSelector), jsString(CompletionActionSelector), jsString(StopButtonSelector), jsString(SendButtonSelector))
+		visiblePrelude(), jsString(ComposerSelector), jsString(ModernUserUnitSelector), jsString(ModernAssistantUnitSelector), jsString(UserTurnSelector), jsString(AssistantTurnSelector), jsString(CompletionActionSelector), jsString(StopButtonSelector), jsString(SendButtonSelector))
 }
 
 func inspectDOM(ctx context.Context, tab browser.BrowserTab) (domSnapshot, error) {
@@ -228,7 +234,7 @@ return {ready:true};})()`, composerSafetyPrelude())
 func connectorAtTriggerExpression() string {
 	return fmt.Sprintf(`/*codemcp:connector-at-trigger*/(()=>{%s
 const c=readComposer(),text=(c.innerText||c.textContent||'').trim();
-return {empty:text==='',ready:text==='@'};})()`, connectorReadOnlyComposerPrelude())
+return {empty:text==='',ready:text==='@',duplicate:text==='@@'};})()`, connectorReadOnlyComposerPrelude())
 }
 
 // Native key dispatch can report success without inserting @ into ChatGPT's
@@ -238,14 +244,33 @@ return {empty:text==='',ready:text==='@'};})()`, connectorReadOnlyComposerPrelud
 func enterConnectorAtTrigger(ctx context.Context, tab browser.BrowserTab, keyboard browser.KeyboardInputTab) error {
 	keyErr := keyboard.PressKey(ctx, "@")
 	var status connectorAtTriggerStatus
-	if err := tab.Evaluate(ctx, connectorAtTriggerExpression(), &status); err != nil {
-		return err
-	}
-	if status.Ready {
-		return nil
-	}
-	if !status.Empty {
-		return fmt.Errorf("native @ trigger left unexpected composer content")
+	deadline := time.Now().Add(220 * time.Millisecond)
+	for {
+		if err := tab.Evaluate(ctx, connectorAtTriggerExpression(), &status); err != nil {
+			return err
+		}
+		if status.Ready {
+			return nil
+		}
+		if status.Duplicate {
+			if err := dismissConnectorMentionPicker(ctx, tab); err != nil {
+				return err
+			}
+			var reset composerResetResult
+			if err := tab.Evaluate(ctx, resetComposerForConnectorExpression(), &reset); err != nil || !reset.Ready {
+				return fmt.Errorf("duplicate native @ trigger could not be safely cleared")
+			}
+			break
+		}
+		if !status.Empty {
+			return fmt.Errorf("native @ trigger left unexpected composer content")
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		if err := waitConnectorControl(ctx, 55*time.Millisecond); err != nil {
+			return err
+		}
 	}
 	if err := keyboard.InsertText(ctx, "@"); err != nil {
 		if keyErr != nil {

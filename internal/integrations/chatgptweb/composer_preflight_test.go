@@ -170,6 +170,43 @@ func TestMissingControlsWaitIsBoundedAndPromptRemainsSafe(t *testing.T) {
 	}
 }
 
+func TestManagedEffortDiscoveryFailureNeverTouchesComposer(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*driverFakeTab)
+	}{
+		{"no effort control after DOM hydration", func(tab *driverFakeTab) {
+			tab.probe = controlCapabilities{Origin: "https://chatgpt.com", ComposerCount: 1}
+		}},
+		{"selector evaluation failed", func(tab *driverFakeTab) {
+			tab.probeErr = errors.New("untrusted DOM details")
+		}},
+		{"probe deadline exceeded", func(tab *driverFakeTab) { tab.probeUntilTimeout = true }},
+		{"ambiguous controls", func(tab *driverFakeTab) {
+			tab.probe = controlCapabilities{Origin: "https://chatgpt.com", ComposerCount: 1, ModelControlCount: 2}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tab := readyComposerTurnTab()
+			tc.setup(tab)
+			driver := testDriver(t, tab)
+			driver.controlTimeout = 250 * time.Millisecond
+			_, err := driver.Start(t.Context(), TurnRequest{
+				Prompt: "Audit the backend", WorkspaceID: "ws_test",
+				RequireConnector: true, ConnectorName: testConnectorName,
+			})
+			if !IsDriverErrorCode(err, ErrorUIContract) {
+				t.Fatalf("unverified managed effort did not fail closed: %v", err)
+			}
+			if tab.attachCalls != 0 || tab.plainAttachCalls != 0 || tab.sendCalls != 0 ||
+				len(tab.keyboardKeys) != 0 || len(tab.keyboardText) != 0 || len(tab.connectorMenuSelections) != 0 {
+				t.Fatalf("effort preflight leaked connector or prompt input: keys=%v text=%v menu=%d attach=%d plain=%d send=%d",
+					tab.keyboardKeys, tab.keyboardText, len(tab.connectorMenuSelections), tab.attachCalls, tab.plainAttachCalls, tab.sendCalls)
+			}
+		})
+	}
+}
+
 func TestExplicitModelFailureRemainsStrictAndRecoversPopover(t *testing.T) {
 	cases := []struct {
 		name      string

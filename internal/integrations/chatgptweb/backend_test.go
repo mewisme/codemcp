@@ -604,7 +604,7 @@ func TestAgentBackendClaimCompletionFinalAndRelease(t *testing.T) {
 	})
 	owner, _ := managedagent.NewMCPController("parent-session")
 	spawned, err := manager.Spawn(context.Background(), owner, managedagent.ManagedSpawnRequest{Input: managedagent.SpawnInput{
-		WorkspaceID: "ws_test", Prompt: "inspect the delegated issue", Model: "GPT-5.6 Sol",
+		WorkspaceID: "ws_test", Prompt: "inspect the delegated issue", Model: "GPT-5.6 Sol", Effort: "high",
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -621,7 +621,7 @@ func TestAgentBackendClaimCompletionFinalAndRelease(t *testing.T) {
 		t.Fatal("driver was not associated with managed agent")
 	}
 	request := driver.request()
-	if request.Prompt != "inspect the delegated issue" || request.WorkspaceID != "ws_test" || request.Model != "GPT-5.6 Sol" || request.ConnectorName != "CodeMCP" || !request.RequireConnector {
+	if request.Prompt != "inspect the delegated issue" || request.WorkspaceID != "ws_test" || request.Model != "GPT-5.6 Sol" || request.Effort != EffortHigh || request.ConnectorName != "CodeMCP" || !request.RequireConnector {
 		t.Fatalf("driver request=%#v", request)
 	}
 	for _, required := range []string{string(spawned.ID), "Workspace ID: ws_test", "agent_claim", "project_context", "memory enabled", "no parent transcript", "agent_complete", "result_markdown", "canonical result", "final CodeMCP tool call"} {

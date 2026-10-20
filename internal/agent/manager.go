@@ -466,7 +466,7 @@ func (manager *Manager) Spawn(ctx context.Context, controller Controller, reques
 
 	spawnRequest := BackendSpawnRequest{
 		AgentID: id, AttemptGeneration: 1, WorkspaceID: input.WorkspaceID, Prompt: input.Prompt,
-		Model:    input.Model,
+		Model: input.Model, Effort: input.Effort,
 		ParentID: request.ParentID, Depth: request.Depth,
 	}
 	handle, spawnErr := backend.Spawn(ctx, spawnRequest)

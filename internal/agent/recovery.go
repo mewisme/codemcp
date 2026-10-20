@@ -108,6 +108,7 @@ func (manager *Manager) runRecovery(ctx context.Context, id ID, item *entry, gen
 			AgentID: id, AttemptGeneration: generation,
 			WorkspaceID: item.originalSpawn.WorkspaceID,
 			Prompt:      item.originalSpawn.Prompt, Model: item.originalSpawn.Model,
+			Effort:   item.originalSpawn.Effort,
 			ParentID: item.record.ParentID, Depth: item.record.Depth,
 			Continuation: continuationContextLocked(item),
 		}
