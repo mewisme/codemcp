@@ -12,6 +12,8 @@ type CompletionEvent struct {
 	AgentID     ID
 	WorkspaceID string
 	Status      State
+	Title       string
+	Summary     string
 	// AttemptGeneration is supplied from trusted claimed-session state when
 	// completion comes from MCP. Zero retains compatibility for server-owned
 	// observers that are not bound to an individual backend generation.

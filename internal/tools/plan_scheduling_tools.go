@@ -8,6 +8,7 @@ import (
 
 	plandoc "go.mewis.me/codemcp/internal/plan"
 	"go.mewis.me/codemcp/internal/projectcontext"
+	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
 )
 
 const (
@@ -35,6 +36,20 @@ func RegisterPlanSchedulingTools(registry *Registry, runtime *Runtime) {
 			return ErrorResult(err), nil
 		}
 		ctx = plandoc.WithWorktreeID(ctx, worktree)
+		if runtime.PlanExecutions != nil {
+			if len(runtime.PlanExecutions.WorktreeBindings(workspaceID, worktree)) > 0 {
+				return boundedPlanAuthoringError(errors.New("active worktree execution binding prevents scheduling updates")), nil
+			}
+			item, lookupErr := runtime.Workspaces.Get(workspaceID)
+			if lookupErr != nil {
+				return boundedPlanAuthoringError(lookupErr), nil
+			}
+			finish, mutationErr := runtime.PlanExecutions.BeginScopedMutation(planExecutionSessionKey(ctx), workspaceID, worktree, workspacestate.New(item.Path).Root())
+			if mutationErr != nil {
+				return boundedPlanAuthoringError(mutationErr), nil
+			}
+			defer finish()
+		}
 		provider, ok := runtime.planAuthoringProvider().(interface {
 			SchedulePlan(context.Context, map[string]any) (any, error)
 		})

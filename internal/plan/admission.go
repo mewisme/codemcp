@@ -21,6 +21,28 @@ type executionLease struct {
 	path    string
 }
 
+var persistNewLeaseMarker = func(file *os.File, token string) error {
+	_, writeErr := file.WriteString(token + "\n")
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	return errors.Join(writeErr, file.Close())
+}
+
+func cleanupNewLeaseMarker(path string, created os.FileInfo) error {
+	current, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(created, current) {
+		return fmt.Errorf("%w: execution lease marker was replaced before cleanup", ErrExecutionBindingConflict)
+	}
+	return os.Remove(path)
+}
+
 func executionWorktreeKey(workspaceID, worktreeID string) string {
 	if worktreeID == "" {
 		worktreeID = MainWorktreeID
@@ -76,13 +98,13 @@ func (m *ExecutionManager) acquireLeaseLocked(session string, binding ExecutionB
 		if err != nil {
 			return "", err
 		}
-		_, writeErr := file.WriteString(token + "\n")
-		if writeErr == nil {
-			writeErr = file.Sync()
+		created, statErr := file.Stat()
+		if statErr != nil {
+			closeErr := file.Close()
+			return "", errors.Join(statErr, closeErr)
 		}
-		closeErr := file.Close()
-		if writeErr != nil || closeErr != nil {
-			return "", errors.Join(writeErr, closeErr)
+		if persistErr := persistNewLeaseMarker(file, token); persistErr != nil {
+			return "", errors.Join(persistErr, cleanupNewLeaseMarker(lease.path, created))
 		}
 	}
 	m.leases[key] = lease

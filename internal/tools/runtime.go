@@ -477,10 +477,16 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 				workspace, _ := args["workspace_id"].(string)
 				markdown, _ := args["result_markdown"].(string)
 				statusText, _ := args["status"].(string)
+				title, _ := args["title"].(string)
+				summary, _ := args["summary"].(string)
 				if terminal, stateErr := managedCompletionState(agentcompletion.Status(statusText)); stateErr == nil {
 					idempotent = r.Agents.IsIdempotentCanonicalCompletion(managedagent.CompletionEvent{
 						AgentID: binding.AgentID, WorkspaceID: workspace, Status: terminal,
 						AttemptGeneration: binding.AttemptGeneration, ResultMarkdown: markdown,
+						Title: title, Summary: summary,
+					}) && canonicalCompletionMetadataMatches(r.Completions, agentcompletion.DeriveAgentID(stateIdentity, r.runtimeInstanceID()), managedagent.CompletionEvent{
+						AgentID: binding.AgentID, WorkspaceID: workspace, Status: terminal,
+						Title: title, Summary: summary,
 					})
 				}
 			}

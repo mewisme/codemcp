@@ -195,3 +195,39 @@ func TestPlanSchedulingPatchEmitsBoundedChangeEventOnlyAfterCommit(t *testing.T)
 		t.Fatal("stale scheduling update emitted audit event")
 	}
 }
+
+func TestPlanSchedulingIdenticalPatchDoesNotWriteOrPublish(t *testing.T) {
+	service, _, workspace := newPlanAuthoringHarness(t)
+	stream := instructioncontext.NewChangeStream()
+	service.Changes = stream
+	tree := v2AuthoringFixture()
+	tree.Scheduling.Priority = plandoc.PriorityP1
+	created, err := service.Write(t.Context(), PlanAuthoringRequest{
+		WorkspaceID: workspace.ID, Mode: PlanCreate, Name: "no-op-plan",
+		SchemaVersion: 2, PlanTree: &tree, Details: v2AuthoringDetails,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(created.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := service.PatchScheduling(t.Context(), PlanSchedulingRequest{
+		WorkspaceID: workspace.ID, Name: "no-op-plan", ExpectedContentID: created.ContentID,
+		Patch: PlanSchedulingPatch{Priority: ptrPriority(plandoc.PriorityP1)},
+	})
+	if err != nil || result.ContentID != created.ContentID {
+		t.Fatalf("identical patch changed revision: %#v, %v", result, err)
+	}
+	after, err := os.ReadFile(created.Path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("identical patch changed bytes: %v", err)
+	}
+	_, snapshot := stream.Subscribe(64)
+	for _, event := range snapshot.Events {
+		if event.Operation == "scheduling_update" {
+			t.Fatal("identical scheduling patch published a change")
+		}
+	}
+}

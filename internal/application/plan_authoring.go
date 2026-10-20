@@ -225,7 +225,7 @@ func (s *PlanAuthoringService) writeLocked(ctx context.Context, request PlanAuth
 		}
 	}
 	if tree, ok := document.V2Tree(); ok {
-		if err := validateAuthoredPlanDependencies(root, target, tree, scopeExists); err != nil {
+		if err := validateAuthoredPlanGraph(root, target, tree, request.Mode, scopeExists); err != nil {
 			return PlanAuthoringResult{}, err
 		}
 	}

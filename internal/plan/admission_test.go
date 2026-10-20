@@ -17,6 +17,73 @@ func leaseTestBinding(workspace, worktree, name, phase string) ExecutionBinding 
 	}
 }
 
+func TestFailedNewLeaseMarkerDoesNotBlockAdmission(t *testing.T) {
+	for _, failure := range []string{"write", "sync", "close"} {
+		t.Run(failure, func(t *testing.T) {
+			state := t.TempDir()
+			previous := persistNewLeaseMarker
+			t.Cleanup(func() { persistNewLeaseMarker = previous })
+			failed := errors.New("injected " + failure + " failure")
+			persistNewLeaseMarker = func(file *os.File, token string) error {
+				switch failure {
+				case "write":
+					return errors.Join(failed, file.Close())
+				case "sync":
+					_, _ = file.WriteString(token + "\n")
+					return errors.Join(failed, file.Close())
+				default:
+					_, _ = file.WriteString(token + "\n")
+					_ = file.Sync()
+					_ = file.Close()
+					return failed
+				}
+			}
+			manager := NewExecutionManager()
+			binding := leaseTestBinding("ws_a", MainWorktreeID, "failure", "1A")
+			if _, err := manager.BindScoped("first", binding, state); !errors.Is(err, failed) {
+				t.Fatalf("lost marker persistence error: %v", err)
+			}
+			marker := filepath.Join(state, "plan-execution-leases", "main.lease")
+			if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("orphan marker: %v", err)
+			}
+			persistNewLeaseMarker = previous
+			if _, err := manager.BindScoped("second", binding, state); err != nil {
+				t.Fatalf("failure prevented fresh admission: %v", err)
+			}
+		})
+	}
+}
+
+func TestFailedLeaseMarkerPreservesReplacement(t *testing.T) {
+	state := t.TempDir()
+	previous := persistNewLeaseMarker
+	t.Cleanup(func() { persistNewLeaseMarker = previous })
+	failure := errors.New("persist failed")
+	persistNewLeaseMarker = func(file *os.File, token string) error {
+		path := file.Name()
+		if err := file.Close(); err != nil {
+			return err
+		}
+		if err := os.Rename(path, path+".previous"); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, []byte("replacement"), 0600); err != nil {
+			return err
+		}
+		return failure
+	}
+	binding := leaseTestBinding("ws_a", MainWorktreeID, "replacement", "1A")
+	_, err := NewExecutionManager().BindScoped("first", binding, state)
+	if !errors.Is(err, failure) || !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("expected joined persistence and replacement errors, got %v", err)
+	}
+	marker := filepath.Join(state, "plan-execution-leases", "main.lease")
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "replacement" {
+		t.Fatalf("replacement marker was removed: %q %v", data, err)
+	}
+}
+
 func TestWorktreeLeaseOneWriterAndUnrelatedWorktreesRemainIndependent(t *testing.T) {
 	state := t.TempDir()
 	manager := NewExecutionManager()

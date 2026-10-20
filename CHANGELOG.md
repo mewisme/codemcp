@@ -163,6 +163,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Desktop OpenAI Workspace now allows Managed Agents to occupy up to half of the shared session area while preserving the previous one-third default. Panel defaults match persisted layouts, and native WebView placement, visibility acknowledgements, failed-move fallback, and agent geometry reconciliation reduce stale browser rectangles overlapping resized panes.
 
+- Canonical V2 plan writes now enforce bounded-phase ownership and complete dependency-cycle checks before persistence, fence scheduling changes against concurrent execution admission, and preserve exact persisted revisions across legacy context normalization. Failed execution-lease marker creation is cleaned up safely; repeated managed-agent completion with changed title or summary no longer creates a second completion record.
+
 ### Added
 
 - Desktop capability coverage now has a deterministic, source-derived review snapshot for every canonical Go operation, plus native launcher and Desktop navigation entry points. CI detects capability, permission, ownership and risk drift; incomplete typed Desktop workflows remain explicit gaps, agent-only operations remain excluded, and Desktop surface activation remains disabled until parity is proven.

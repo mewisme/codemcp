@@ -431,6 +431,35 @@ func TestAgentCompleteCanonicalUnlimitedMarkdownPrecedesBrowserResult(t *testing
 	if err == nil && !conflicting.IsError {
 		t.Fatal("conflicting duplicate result_markdown replaced accepted answer")
 	}
+	for _, mutation := range []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{"title", "title", "Different report title"},
+		{"summary", "summary", "Different summary"},
+		{"missing summary", "summary", ""},
+	} {
+		t.Run(mutation.name, func(t *testing.T) {
+			changed := make(map[string]any, len(args))
+			for key, value := range args {
+				changed[key] = value
+			}
+			changed[mutation.key] = mutation.value
+			before := runtime.Completions.LatestSequence()
+			result, err := runtime.Call(ctx, AgentCompleteToolName, changed)
+			if err == nil && !result.IsError {
+				t.Fatal("metadata drift was accepted as an idempotent retry")
+			}
+			if after := runtime.Completions.LatestSequence(); after != before {
+				t.Fatalf("metadata drift appended history: before=%d after=%d", before, after)
+			}
+		})
+	}
+	current, found, err := runtime.Completions.Current(accepted.Record.AgentID, workspaceID)
+	if err != nil || !found || current.ID != accepted.Record.ID || current.Title != "Large Markdown report" || current.Summary != "Done" {
+		t.Fatalf("metadata drift changed the durable completion: %#v found=%v err=%v", current, found, err)
+	}
 	persistInvoked := false
 	stale := managedagent.CompletionEvent{
 		AgentID: spawned.ID, WorkspaceID: workspaceID,

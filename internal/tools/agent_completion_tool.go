@@ -100,8 +100,8 @@ func registerAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 					if stateErr != nil || resultMarkdown == "" || managedBinding.WorkspaceID != workspaceID {
 						return Result{}, managedagent.ErrClaimRejected
 					}
-					candidate := managedagent.CompletionEvent{AgentID: managedBinding.AgentID, WorkspaceID: workspaceID, Status: terminal, AttemptGeneration: managedBinding.AttemptGeneration, ResultMarkdown: resultMarkdown}
-					if !managedAgents.IsIdempotentCanonicalCompletion(candidate) {
+					candidate := managedagent.CompletionEvent{AgentID: managedBinding.AgentID, WorkspaceID: workspaceID, Status: terminal, AttemptGeneration: managedBinding.AttemptGeneration, ResultMarkdown: resultMarkdown, Title: title, Summary: summary}
+					if !managedAgents.IsIdempotentCanonicalCompletion(candidate) || !canonicalCompletionMetadataMatches(service, correlation.AgentID, candidate) {
 						return Result{}, managedagent.ErrClaimRejected
 					}
 					canonicalRetry = true
@@ -116,7 +116,7 @@ func registerAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 			if stateErr != nil {
 				return Result{}, stateErr
 			}
-			event := managedagent.CompletionEvent{AgentID: managedBinding.AgentID, WorkspaceID: workspaceID, Status: terminal, AttemptGeneration: managedBinding.AttemptGeneration, ResultMarkdown: resultMarkdown}
+			event := managedagent.CompletionEvent{AgentID: managedBinding.AgentID, WorkspaceID: workspaceID, Status: terminal, AttemptGeneration: managedBinding.AttemptGeneration, ResultMarkdown: resultMarkdown, Title: title, Summary: summary}
 			managedEvent = &event
 		}
 		if markdownSupplied && managedEvent == nil {
@@ -223,6 +223,15 @@ func registerAgentCompletionTool(registry *Registry, service *agentcompletion.Se
 		}
 		return JSONResult(AgentCompleteResult{Record: record, Created: created}), nil
 	})
+}
+
+func canonicalCompletionMetadataMatches(service *agentcompletion.Service, historyAgentID string, event managedagent.CompletionEvent) bool {
+	if service == nil {
+		return false
+	}
+	record, found, err := service.Current(historyAgentID, event.WorkspaceID)
+	return err == nil && found && record.Status == agentcompletion.Status(event.Status) &&
+		record.Title == strings.TrimSpace(event.Title) && record.Summary == strings.TrimSpace(event.Summary)
 }
 
 func managedCompletionState(status agentcompletion.Status) (managedagent.State, error) {

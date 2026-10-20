@@ -123,6 +123,10 @@ func (s *PlanAuthoringService) patchSchedulingLocked(ctx context.Context, req Pl
 	if err = updated.Validate(req.Name); err != nil {
 		return PlanSchedulingResult{}, fmt.Errorf("%w: %v", ErrPlanInvalid, err)
 	}
+	if updated.Fingerprint() == tree.Scheduling.Fingerprint() {
+		result := planAuthoringResult(target, req.Name, document, req.DryRun)
+		return PlanSchedulingResult{PlanAuthoringResult: result, Previous: previous, Updated: previous, QueueSafe: true}, nil
+	}
 	if s.SchedulingLeaseActive != nil && s.SchedulingLeaseActive(req.WorkspaceID, worktree, req.Name) &&
 		updated.Fingerprint() != tree.Scheduling.Fingerprint() {
 		return PlanSchedulingResult{}, fmt.Errorf("%w: active execution binding forbids scheduling updates", ErrPlanConflict)
