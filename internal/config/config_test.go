@@ -1103,3 +1103,55 @@ func TestClearingRuntimeKeyPreservesAdminKeySecret(t *testing.T) {
 		t.Fatalf("loaded tunnel = %#v", loaded.Tunnel)
 	}
 }
+
+func TestLegacyTunnelAdminKeyMigrationScrubsPlaintext(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, "config.json")
+	secretPath := filepath.Join(root, "tunnel.json")
+	cfg := Default()
+	cfg.Tunnel.Admin.Key = "legacy-admin-plaintext-migration"
+	cfg.Tunnel.Admin.OrganizationID = "org-legacy"
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for pass := 0; pass < 2; pass++ {
+		loaded, err := loadAt(configPath, secretPath)
+		if err != nil {
+			t.Fatalf("load pass %d: %v", pass, err)
+		}
+		if loaded.Tunnel.Admin.Key != cfg.Tunnel.Admin.Key {
+			t.Fatalf("migrated admin credential changed on pass %d", pass)
+		}
+		if err := saveAt(configPath, secretPath, loaded); err != nil {
+			t.Fatalf("save pass %d: %v", pass, err)
+		}
+		for _, path := range []string{configPath, secretPath} {
+			saved, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(saved), cfg.Tunnel.Admin.Key) {
+				t.Fatalf("legacy admin credential remained plaintext in %s", filepath.Base(path))
+			}
+			if path == configPath {
+				var document map[string]any
+				if err := json.Unmarshal(saved, &document); err != nil {
+					t.Fatal(err)
+				}
+				tunnelData := document["tunnel"].(map[string]any)
+				adminData := tunnelData["admin"].(map[string]any)
+				if _, exists := adminData["key"]; exists {
+					t.Fatal("legacy admin key field remained in config.json")
+				}
+			}
+		}
+		stored, err := secretstore.New(root).Get(tunnelAdminSecretName)
+		if err != nil || stored != cfg.Tunnel.Admin.Key {
+			t.Fatalf("encrypted admin credential migration failed: %v", err)
+		}
+	}
+}

@@ -77,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Legacy tunnel admin credentials are scrubbed from merged `config.json` during migration after being stored in the encrypted secretstore, preventing plaintext admin key retention across repeated config saves.
+
 - Recovery of uncertain plan execution leases now validates the canonical marker token and rechecks file identity and contents after operator authorization; malformed or replaced markers remain preserved and recovery fails closed.
 
 - Canonical plan runtime tool registration now includes `set_plan_execution` capability metadata, scheduling changes to a different plan are fenced without blocking active worktree execution, and bound final-phase completion permits valid terminal acceptance. Regression tests also cover inline recovery approval metadata and CLI resolver pagination with an expanding public command catalog.

@@ -966,6 +966,11 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 			mergedTunnel["api_key"] = secretMarkerValue(runtime.Tunnel.APIKey)
 		}
 	}
+	if tunnelRoot, ok := merged["tunnel"].(map[string]any); ok {
+		if admin, ok := tunnelRoot["admin"].(map[string]any); ok {
+			delete(admin, "key")
+		}
+	}
 	delete(merged, "server")
 	delete(merged, "admin")
 	delete(merged, "auth")
