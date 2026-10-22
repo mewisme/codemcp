@@ -43,8 +43,21 @@ func (set *sandboxExecutableMountSet) include(path, workspaceRoot string, availa
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || sandboxForbiddenExecutablePath(path) {
 		return fmt.Errorf("%w: invalid or protected host executable path", ErrAgentShellIsolationUnavailable)
 	}
-	if sandboxPathWithin(workspaceRoot, path) || sandboxPreMountedExecutable(path) {
+	if sandboxPathWithin(workspaceRoot, path) {
 		return nil
+	}
+	if sandboxPreMountedExecutable(path) {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil || sandboxForbiddenExecutablePath(resolved) {
+			return fmt.Errorf("%w: unsafe system executable symlink", ErrAgentShellIsolationUnavailable)
+		}
+		if sandboxPreMountedExecutable(resolved) || sandboxPathWithin(workspaceRoot, resolved) {
+			return nil
+		}
+		// A system PATH alias can resolve into a custom toolchain path. The
+		// alias remains in the readonly system tree, but its target still
+		// needs an individual verified file mount.
+		return set.include(resolved, workspaceRoot, available, seen, depth+1)
 	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil || sandboxForbiddenExecutablePath(resolved) || sandboxPathWithin(workspaceRoot, resolved) {
@@ -80,20 +93,17 @@ func (set *sandboxExecutableMountSet) include(path, workspaceRoot string, availa
 	}
 	if envName != "" {
 		for _, candidate := range available[envName] {
-			if sandboxPreMountedExecutable(candidate) || sandboxPathWithin(workspaceRoot, candidate) {
-				return nil
-			}
 			return set.include(candidate, workspaceRoot, available, seen, depth+1)
 		}
 		// An env-style shebang can refer to a system interpreter already
 		// mounted by Bubblewrap, even when system PATH dirs were not scanned.
 		for _, root := range []string{"/usr/local/bin", "/usr/bin", "/bin"} {
 			candidate := filepath.Join(root, envName)
-			if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 && sandboxPreMountedExecutable(candidate) {
-				return nil
+			if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+				return set.include(candidate, workspaceRoot, available, seen, depth+1)
 			}
 		}
-		return nil
+		return fmt.Errorf("%w: host shebang interpreter unavailable", ErrAgentShellIsolationUnavailable)
 	}
 	if interpreter != "" {
 		if err := set.include(interpreter, workspaceRoot, available, seen, depth+1); err != nil {

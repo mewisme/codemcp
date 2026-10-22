@@ -156,6 +156,25 @@ func TestAppendSandboxExecutableMountsRejectsInvalidEnvInterpreterName(t *testin
 	}
 }
 
+func TestAppendSandboxExecutableMountsRejectsMissingRequiredEnvInterpreter(t *testing.T) {
+	root, workspace := t.TempDir(), t.TempDir()
+	script := filepath.Join(root, "bin", "required")
+	sandboxTestExecutable(t, script, "#!/usr/bin/env cm-fixture-interpreter-not-installed-xyz\n")
+	if _, err := appendSandboxExecutableMountsRequired(nil, []string{script}, workspace, script); !errors.Is(err, ErrAgentShellIsolationUnavailable) {
+		t.Fatalf("missing required env interpreter must fail closed: %v", err)
+	}
+	provider := filepath.Join(root, "bin", "provider")
+	sandboxTestExecutable(t, provider, "#!/bin/sh\n")
+	args, err := appendSandboxExecutableMountsRequired(nil, []string{provider, script}, workspace, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sandboxTestMountContains(args, "--ro-bind", provider, provider) ||
+		sandboxTestMountContains(args, "--ro-bind", script, script) {
+		t.Fatalf("broken optional env-script must not block provider or be mounted: %q", args)
+	}
+}
+
 func TestAppendSandboxExecutableMountsSkipsBrokenOptionalExecutable(t *testing.T) {
 	root, workspace := t.TempDir(), t.TempDir()
 	broken := filepath.Join(root, "bin", "optional-broken")
