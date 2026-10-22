@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,14 +13,35 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
+
+	"go.mewis.me/codemcp/internal/oslock"
 )
 
 var ErrExecutionRecoveryRequired = errors.New("worktree execution lease is uncertain after restart; explicit operator recovery is required")
+
+type LeaseRecoveryAudit struct {
+	Actor      string
+	ApprovalID string
+	Rationale  string
+}
+
+type leaseRecoveryRecord struct {
+	At         time.Time `json:"at"`
+	Event      string    `json:"event"`
+	Workspace  string    `json:"workspace_id"`
+	Worktree   string    `json:"worktree_id"`
+	LeaseHash  string    `json:"lease_sha256"`
+	Actor      string    `json:"actor,omitempty"`
+	ApprovalID string    `json:"approval_id,omitempty"`
+	Rationale  string    `json:"rationale,omitempty"`
+}
 
 type executionLease struct {
 	session string
 	token   string
 	path    string
+	guard   *oslock.Lock
 }
 
 var persistNewLeaseMarker = func(file *os.File, token string) error {
@@ -92,20 +114,36 @@ func (m *ExecutionManager) acquireLeaseLocked(session string, binding ExecutionB
 			return "", err
 		}
 		lease.path = filepath.Join(directory, id+".lease")
+		guard, acquired, lockErr := oslock.TryAcquire(filepath.Join(directory, id+".owner.lock"), oslock.Exclusive)
+		if lockErr != nil {
+			return "", lockErr
+		}
+		if !acquired {
+			return "", fmt.Errorf("%w: %w (another runtime holds the worktree execution lock)", ErrExecutionBindingConflict, ErrExecutionRecoveryRequired)
+		}
+		lease.guard = guard
 		file, err := os.OpenFile(lease.path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if errors.Is(err, os.ErrExist) {
+			_ = guard.Release()
 			return "", fmt.Errorf("%w: %w", ErrExecutionBindingConflict, ErrExecutionRecoveryRequired)
 		}
 		if err != nil {
+			_ = guard.Release()
 			return "", err
 		}
 		created, statErr := file.Stat()
 		if statErr != nil {
 			closeErr := file.Close()
+			_ = guard.Release()
 			return "", errors.Join(statErr, closeErr)
 		}
 		if persistErr := persistNewLeaseMarker(file, token); persistErr != nil {
-			return "", errors.Join(persistErr, cleanupNewLeaseMarker(lease.path, created))
+			cleanupErr := cleanupNewLeaseMarker(lease.path, created)
+			return "", errors.Join(persistErr, cleanupErr, guard.Release())
+		}
+		if err := guard.ReplaceContent([]byte(leaseOwnerDigest(token))); err != nil {
+			cleanupErr := cleanupNewLeaseMarker(lease.path, created)
+			return "", errors.Join(err, cleanupErr, guard.Release())
 		}
 	}
 	m.leases[key] = lease
@@ -113,6 +151,15 @@ func (m *ExecutionManager) acquireLeaseLocked(session string, binding ExecutionB
 }
 
 func (m *ExecutionManager) RecoverUncertainLease(stateRoot, workspaceID, worktreeID string, authorize func() error) error {
+	if authorize == nil {
+		return fmt.Errorf("%w: trusted operator confirmation is required", ErrExecutionBindingConflict)
+	}
+	return m.RecoverUncertainLeaseWithAudit(stateRoot, workspaceID, worktreeID, func() (LeaseRecoveryAudit, error) {
+		return LeaseRecoveryAudit{}, authorize()
+	})
+}
+
+func (m *ExecutionManager) RecoverUncertainLeaseWithAudit(stateRoot, workspaceID, worktreeID string, authorize func() (LeaseRecoveryAudit, error)) error {
 	if m == nil || authorize == nil {
 		return fmt.Errorf("%w: trusted operator confirmation is required", ErrExecutionBindingConflict)
 	}
@@ -123,32 +170,77 @@ func (m *ExecutionManager) RecoverUncertainLease(stateRoot, workspaceID, worktre
 		return ErrExecutionBindingConflict
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	key := executionWorktreeKey(workspaceID, worktreeID)
 	if _, ok := m.leases[key]; ok {
+		m.mu.Unlock()
 		return fmt.Errorf("%w: live owner cannot be recovered", ErrExecutionBindingConflict)
 	}
 	for _, binding := range m.bindings {
 		if binding.WorkspaceID == workspaceID && executionWorktreeKey(binding.WorkspaceID, binding.WorktreeID) == key {
+			m.mu.Unlock()
 			return fmt.Errorf("%w: live session still bound to worktree", ErrExecutionBindingConflict)
 		}
 	}
+	m.mu.Unlock()
 	directory := filepath.Join(stateRoot, "plan-execution-leases")
 	info, err := os.Lstat(directory)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("%w: execution lease directory is not trusted", ErrExecutionBindingConflict)
 	}
+	lockPath := filepath.Join(directory, worktreeID+".owner.lock")
+	lockInfo, err := os.Lstat(lockPath)
+	if err != nil || !lockInfo.Mode().IsRegular() {
+		return fmt.Errorf("%w: trusted owner lock is unavailable for this execution epoch", ErrExecutionBindingConflict)
+	}
+	guard, acquired, err := oslock.TryAcquireExisting(lockPath, oslock.Exclusive)
+	if err != nil {
+		return err
+	}
+	if !acquired {
+		return fmt.Errorf("%w: another runtime holds the worktree execution lock", ErrExecutionBindingConflict)
+	}
+	defer guard.Release()
 	path := filepath.Join(directory, worktreeID+".lease")
 	info, token, err := inspectUncertainLeaseMarker(path)
 	if err != nil {
 		return err
 	}
-	if err := authorize(); err != nil {
+	same, err := guard.SameFile(lockPath)
+	if err != nil || !same {
+		return fmt.Errorf("%w: owner lock identity changed", ErrExecutionBindingConflict)
+	}
+	metadata, err := guard.ReadContent()
+	if err != nil || strings.TrimSpace(string(metadata)) != leaseOwnerDigest(token) {
+		return fmt.Errorf("%w: lease owner provenance is missing or inconsistent", ErrExecutionBindingConflict)
+	}
+	audit, err := authorize()
+	if err != nil {
 		return fmt.Errorf("%w: operator recovery declined: %v", ErrExecutionBindingConflict, err)
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, exists := m.leases[key]; exists || m.inflight[key] != 0 {
+		return fmt.Errorf("%w: worktree ownership changed during operator authorization", ErrExecutionBindingConflict)
+	}
+	for _, binding := range m.bindings {
+		if binding.WorkspaceID == workspaceID && executionWorktreeKey(binding.WorkspaceID, binding.WorktreeID) == key {
+			return fmt.Errorf("%w: worktree binding changed during operator authorization", ErrExecutionBindingConflict)
+		}
+	}
 	current, currentToken, err := inspectUncertainLeaseMarker(path)
-	if err != nil || !os.SameFile(info, current) || currentToken != token {
+	if err != nil || current == nil || !os.SameFile(info, current) || currentToken != token {
 		return fmt.Errorf("%w: execution lease changed during operator authorization", ErrExecutionBindingConflict)
+	}
+	if same, err := guard.SameFile(lockPath); err != nil || !same {
+		return fmt.Errorf("%w: owner lock replaced during operator authorization", ErrExecutionBindingConflict)
+	}
+	record := leaseRecoveryRecord{
+		At: time.Now().UTC(), Workspace: workspaceID, Worktree: worktreeID,
+		LeaseHash: leaseOwnerDigest(token), Actor: audit.Actor, ApprovalID: audit.ApprovalID,
+		Rationale: audit.Rationale, Event: "revocation_authorized",
+	}
+	if err := appendLeaseRecoveryRecord(directory, record); err != nil {
+		return fmt.Errorf("%w: persist recovery audit before revocation: %v", ErrExecutionBindingConflict, err)
 	}
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
@@ -158,10 +250,50 @@ func (m *ExecutionManager) RecoverUncertainLease(stateRoot, workspaceID, worktre
 	if err := os.Rename(path, revoked); err != nil {
 		return fmt.Errorf("%w: execution lease changed during recovery: %v", ErrExecutionBindingConflict, err)
 	}
+	renamed, statErr := os.Lstat(revoked)
+	if statErr != nil || renamed == nil || !os.SameFile(info, renamed) {
+		return fmt.Errorf("%w: execution lease changed during recovery rename", ErrExecutionBindingConflict)
+	}
 	if err := os.Remove(revoked); err != nil {
 		return err
 	}
+	record.At = time.Now().UTC()
+	record.Event = "lease_revoked"
+	if err := appendLeaseRecoveryRecord(directory, record); err != nil {
+		return fmt.Errorf("lease revoked but completion audit persistence failed: %w", err)
+	}
 	return nil
+}
+
+func appendLeaseRecoveryRecord(directory string, record leaseRecoveryRecord) error {
+	path := filepath.Join(directory, "recovery-audit.jsonl")
+	previous, err := os.Lstat(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil && !previous.Mode().IsRegular() {
+		return fmt.Errorf("%w: recovery audit journal is not a regular file", ErrExecutionBindingConflict)
+	}
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	opened, statErr := file.Stat()
+	if statErr != nil || !opened.Mode().IsRegular() || previous != nil && !os.SameFile(previous, opened) {
+		return errors.Join(fmt.Errorf("%w: recovery audit journal changed", ErrExecutionBindingConflict), file.Close())
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		return errors.Join(err, file.Close())
+	}
+	written, writeErr := file.Write(append(data, '\n'))
+	if writeErr == nil && written != len(data)+1 {
+		writeErr = io.ErrShortWrite
+	}
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	return errors.Join(writeErr, file.Close())
 }
 
 func inspectUncertainLeaseMarker(path string) (os.FileInfo, string, error) {
@@ -190,9 +322,52 @@ func inspectUncertainLeaseMarker(path string) (os.FileInfo, string, error) {
 	return opened, token, nil
 }
 
+func leaseOwnerDigest(token string) string {
+	digest := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(digest[:])
+}
+
+func ExecutionLeaseMarkerPresent(stateRoot, worktreeID string) (bool, error) {
+	if err := ValidateWorktreeID(worktreeID); err != nil {
+		return false, err
+	}
+	directory := filepath.Join(stateRoot, "plan-execution-leases")
+	info, err := os.Lstat(directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false, fmt.Errorf("%w: unsafe execution lease directory", ErrExecutionBindingConflict)
+	}
+	path := filepath.Join(directory, worktreeID+".lease")
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if _, _, err := inspectUncertainLeaseMarker(path); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func verifyLeaseFile(lease executionLease) error {
 	if lease.path == "" {
 		return nil
+	}
+	if lease.guard == nil {
+		return fmt.Errorf("%w: execution lease owner lock is missing", ErrExecutionBindingConflict)
+	}
+	lockPath := strings.TrimSuffix(lease.path, ".lease") + ".owner.lock"
+	if same, err := lease.guard.SameFile(lockPath); err != nil || !same {
+		return fmt.Errorf("%w: execution lease owner lock was replaced", ErrExecutionBindingConflict)
+	}
+	content, err := lease.guard.ReadContent()
+	if err != nil || strings.TrimSpace(string(content)) != leaseOwnerDigest(lease.token) {
+		return fmt.Errorf("%w: execution lease owner identity changed", ErrExecutionBindingConflict)
 	}
 	data, err := os.ReadFile(lease.path)
 	if err != nil || strings.TrimSpace(string(data)) != lease.token {
@@ -389,5 +564,8 @@ func (m *ExecutionManager) releaseLeaseLocked(session, workspaceID, worktreeID s
 	}
 	delete(m.leases, key)
 	delete(m.sealed, key)
+	if lease.guard != nil {
+		_ = lease.guard.Release()
+	}
 	return true
 }

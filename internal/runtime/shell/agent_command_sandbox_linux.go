@@ -37,6 +37,10 @@ func (linuxAgentCommandSandbox) Prepare(ctx context.Context, request AgentProces
 	if err := validateSandboxExecutable(original.Path, root); err != nil {
 		return nil, nil, err
 	}
+	leaseDirectory, err := sandboxExecutionLeaseDirectory(root)
+	if err != nil {
+		return nil, nil, err
+	}
 	scratch, err := os.MkdirTemp("/tmp", "codemcp-shell-")
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: create isolated scratch: %v", ErrAgentShellIsolationUnavailable, err)
@@ -71,6 +75,7 @@ func (linuxAgentCommandSandbox) Prepare(ctx context.Context, request AgentProces
 	args = append(args,
 		"--bind", scratch, "/tmp",
 		"--bind", root, root,
+		"--tmpfs", leaseDirectory,
 		"--chdir", cwd,
 		"--clearenv",
 	)
@@ -86,6 +91,26 @@ func (linuxAgentCommandSandbox) Prepare(ctx context.Context, request AgentProces
 	cmd.Env = childEnv
 	cmd.Stdin = original.Stdin
 	return cmd, cleanup, nil
+}
+
+func sandboxExecutionLeaseDirectory(workspaceRoot string) (string, error) {
+	state := filepath.Join(workspaceRoot, ".cm")
+	if err := os.Mkdir(state, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", fmt.Errorf("%w: prepare trusted workspace state root: %v", ErrAgentShellIsolationUnavailable, err)
+	}
+	info, err := os.Lstat(state)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("%w: trusted workspace state root is unavailable", ErrAgentShellIsolationUnavailable)
+	}
+	directory := filepath.Join(state, "plan-execution-leases")
+	if err := os.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", fmt.Errorf("%w: prepare protected execution lease mount: %v", ErrAgentShellIsolationUnavailable, err)
+	}
+	info, err = os.Lstat(directory)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("%w: execution lease mount is not a trusted directory", ErrAgentShellIsolationUnavailable)
+	}
+	return directory, nil
 }
 
 func trustedBubblewrap() (string, error) {

@@ -141,6 +141,50 @@ func TestFilesystemMutationToolsCannotBypassManagedPlanAuthoring(t *testing.T) {
 	}
 }
 
+func TestFilesystemMutationToolsCannotAlterExecutionLeaseState(t *testing.T) {
+	runtime, workspaceID, root := newToolTestRuntime(t)
+	leaseDirectory := filepath.Join(workspacestate.New(root).Root(), "plan-execution-leases")
+	if err := os.MkdirAll(leaseDirectory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(leaseDirectory, "main.lease")
+	if err := os.WriteFile(marker, []byte("lease sentinel"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "source.txt"), []byte("source"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		tool string
+		args map[string]any
+	}{
+		{"overwrite", "write_file", map[string]any{"path": ".cm/plan-execution-leases/main.lease", "content": "replaced"}},
+		{"edit", "edit_file", map[string]any{"path": ".cm/plan-execution-leases/main.lease", "old_text": "lease", "new_text": "stolen"}},
+		{"remove marker", "delete_file", map[string]any{"path": ".cm/plan-execution-leases/main.lease"}},
+		{"remove state root", "delete_directory", map[string]any{"path": ".cm"}},
+		{"remove lease directory", "delete_directory", map[string]any{"path": ".cm/plan-execution-leases"}},
+		{"copy into epoch", "copy_file", map[string]any{"source": "source.txt", "destination": ".cm/plan-execution-leases/copied"}},
+		{"move epoch out", "move_file", map[string]any{"source": ".cm/plan-execution-leases/main.lease", "destination": "stolen"}},
+		{"move epoch in", "move_file", map[string]any{"source": "source.txt", "destination": ".cm/plan-execution-leases/new.lease"}},
+		{"patch", "apply_patch", map[string]any{"patch": "*** Begin Patch\n*** Update File: .cm/plan-execution-leases/main.lease\n@@\n-lease sentinel\n+replaced\n*** End Patch"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := map[string]any{"workspace_id": workspaceID}
+			for key, value := range tc.args {
+				args[key] = value
+			}
+			result := callTool(t, runtime, tc.tool, args)
+			if !result.IsError || len(result.Content) == 0 || (!strings.Contains(result.Content[0].Text, "execution lease authority") && !strings.Contains(result.Content[0].Text, "canonical plan authoring service")) {
+				t.Fatalf("epoch mutation was accepted by %s: %#v", tc.tool, result)
+			}
+			if data, err := os.ReadFile(marker); err != nil || string(data) != "lease sentinel" {
+				t.Fatalf("epoch marker changed: %q %v", data, err)
+			}
+		})
+	}
+}
+
 func TestFilesystemMutationToolsKeepDynamicInstructionProvidersReadOnly(t *testing.T) {
 	runtime, workspaceID, root := newToolTestRuntime(t)
 	providerRoot := filepath.Join(root, "packages", "app", ".future-provider")

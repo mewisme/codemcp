@@ -2,7 +2,10 @@ package tools_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,5 +177,66 @@ func TestWorktreeLeaseRecoveryToolDeniesImplicitAndUnapprovedRecovery(t *testing
 	after, err := os.ReadFile(marker)
 	if err != nil || string(before) != string(after) {
 		t.Fatalf("unapproved recovery removed live epoch: %v", err)
+	}
+}
+
+func TestWorktreeLeaseRecoveryWithApprovedOperatorAndPersistedMarker(t *testing.T) {
+	runtime, workspaceID, root := newPlanAuthoringRuntime(t)
+	markerDir := filepath.Join(workspacestate.New(root).Root(), "plan-execution-leases")
+	if err := os.MkdirAll(markerDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(markerDir, "main.lease")
+	token := strings.Repeat("a", 64)
+	if err := os.WriteFile(marker, []byte(token+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(markerDir, "main.owner.lock"), []byte(fmt.Sprintf("%x", sha256.Sum256([]byte(token)))), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := tools.WithApprovalCorrelation(
+		tools.WithCallSource(tools.WithMCPSessionID(context.Background(), "local-lease-operator"), "tunnel"),
+		"local-lease-operator", "request-lease-recovery")
+	args := map[string]any{"workspace_id": workspaceID, "rationale": "Verified old execution owner has terminated"}
+	guarded, err := runtime.Call(ctx, tools.RecoverPlanExecutionLeaseToolName, args)
+	if err != nil || !guarded.IsError {
+		t.Fatalf("recovery did not demand approval: %v %#v", err, guarded)
+	}
+	payload, err := json.Marshal(guarded.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var challenge struct {
+		ChallengeID string `json:"challenge_id"`
+	}
+	if err := json.Unmarshal(payload, &challenge); err != nil || challenge.ChallengeID == "" {
+		t.Fatalf("missing recovery approval challenge: %s %v", payload, err)
+	}
+	request, _, err := runtime.Approvals.CreateRequestWithTitle(challenge.ChallengeID, "local-lease-operator", workspaceID, "Recover stopped execution")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Approvals.Approve(request.ID, "verified-local-operator", "runtime terminated"); err != nil {
+		t.Fatal(err)
+	}
+	approved, err := runtime.Call(ctx, tools.RecoverPlanExecutionLeaseToolName, args)
+	if err != nil || approved.IsError {
+		t.Fatalf("approved recovery failed: %v %#v", err, approved)
+	}
+	result := approved.StructuredContent.(map[string]any)
+	if result["recovered"] != true || result["actor"] != "verified-local-operator" {
+		t.Fatalf("unattributed recovery: %#v", result)
+	}
+	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("approved recovery left marker: %v", err)
+	}
+	journal, err := os.ReadFile(filepath.Join(markerDir, "recovery-audit.jsonl"))
+	if err != nil || !strings.Contains(string(journal), "verified-local-operator") ||
+		!strings.Contains(string(journal), request.ID) || !strings.Contains(string(journal), "lease_revoked") ||
+		strings.Contains(string(journal), token) {
+		t.Fatalf("missing or unsafe durable recovery audit: %v %s", err, journal)
+	}
+	if retry, err := runtime.Call(ctx, tools.RecoverPlanExecutionLeaseToolName, args); err == nil && !retry.IsError {
+		t.Fatalf("used recovery approval was replayed: %#v", retry)
 	}
 }

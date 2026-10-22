@@ -73,6 +73,9 @@ func TestInterruptedLeaseCrashRequiresManualRevocationAndFencesStaleAgent(t *tes
 	if err := restarted.RecoverUncertainLease(state, "ws_a", MainWorktreeID, nil); !errors.Is(err, ErrExecutionBindingConflict) {
 		t.Fatalf("automatic recovery succeeded: %v", err)
 	}
+	if err := previous.leases[executionWorktreeKey("ws_a", MainWorktreeID)].guard.Release(); err != nil {
+		t.Fatal(err)
+	}
 	confirmed := 0
 	if err := restarted.RecoverUncertainLease(state, "ws_a", MainWorktreeID, func() error { confirmed++; return nil }); err != nil {
 		t.Fatal(err)

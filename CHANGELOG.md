@@ -77,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Plan execution lease recovery now uses an exact, one-shot operator approval decision instead of an unconfigured production authorizer; a cross-process worktree owner lock prevents revoking active runtimes, and recovery revalidates the marker after approval without holding the manager mutex during reviewer actions and writes an on-disk approval/outcome journal without exposing lease tokens. Queue previews distinguish abandoned durable leases from eligible plans and continue to permit verified same-session phase readmission. Generic workspace file tools cannot modify or delete the managed execution lease directory, and managed Linux agent shells see a private mount instead of the host's execution markers.
+
 - Managed-agent background sandbox regression coverage now executes the actual Linux Bubblewrap launcher and verifies workspace access, isolated HOME, and denial of a private credential fixture outside the workspace.
 
 - Destructive config lifecycle operations now validate the entire managed root and owned-entry structure before purging secrets or removing files; browser profile discovery/locking runs before secret purge, and unsafe or substituted paths fail closed.

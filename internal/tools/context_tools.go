@@ -317,7 +317,16 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 					}
 					leases = append(leases, projectcontext.PlanQueueLease{PlanName: owner.PlanName, PhaseID: owner.PhaseID, Closed: owner.Closed})
 				}
-				preview, previewErr := projectcontext.PreviewPlanQueue(item.Path, requested.WorktreeID, target.Name, leases)
+				var preview projectcontext.PlanQueuePreview
+				var previewErr error
+				if exists && previous.Closed {
+					if err := planExecutions.AssertWorktreeLease(sessionKey, item.ID, requested.WorktreeID); err != nil {
+						return Result{}, err
+					}
+					preview, previewErr = projectcontext.PreviewPlanQueueForBoundSession(item.Path, requested.WorktreeID, target.Name, leases)
+				} else {
+					preview, previewErr = projectcontext.PreviewPlanQueue(item.Path, requested.WorktreeID, target.Name, leases)
+				}
 				if previewErr != nil {
 					return Result{}, previewErr
 				}

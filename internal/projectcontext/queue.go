@@ -41,6 +41,7 @@ type PlanQueueCandidate struct {
 
 type PlanQueuePreview struct {
 	WorktreeID           string               `json:"worktree_id"`
+	LeaseState           string               `json:"lease_state"`
 	ScanComplete         bool                 `json:"scan_complete"`
 	AdmissionAllowed     bool                 `json:"admission_allowed"`
 	TotalEntries         int                  `json:"total_entries"`
@@ -63,14 +64,18 @@ type queueArtifact struct {
 }
 
 func PreviewPlanQueue(workspaceRoot, worktreeID, focusName string, leases []PlanQueueLease) (PlanQueuePreview, error) {
-	return previewPlanQueueWithScheduling(workspaceRoot, worktreeID, focusName, leases, nil)
+	return previewPlanQueueWithScheduling(workspaceRoot, worktreeID, focusName, leases, nil, false)
 }
 
 func PreviewPlanQueueWithScheduling(workspaceRoot, worktreeID, name string, policy plandoc.PlanScheduling, leases []PlanQueueLease) (PlanQueuePreview, error) {
-	return previewPlanQueueWithScheduling(workspaceRoot, worktreeID, name, leases, &policy)
+	return previewPlanQueueWithScheduling(workspaceRoot, worktreeID, name, leases, &policy, false)
 }
 
-func previewPlanQueueWithScheduling(workspaceRoot, worktreeID, focusName string, leases []PlanQueueLease, proposed *plandoc.PlanScheduling) (PlanQueuePreview, error) {
+func PreviewPlanQueueForBoundSession(workspaceRoot, worktreeID, focusName string, leases []PlanQueueLease) (PlanQueuePreview, error) {
+	return previewPlanQueueWithScheduling(workspaceRoot, worktreeID, focusName, leases, nil, true)
+}
+
+func previewPlanQueueWithScheduling(workspaceRoot, worktreeID, focusName string, leases []PlanQueueLease, proposed *plandoc.PlanScheduling, verifiedOwner bool) (PlanQueuePreview, error) {
 	if worktreeID == "" {
 		worktreeID = plandoc.MainWorktreeID
 	}
@@ -83,7 +88,7 @@ func previewPlanQueueWithScheduling(workspaceRoot, worktreeID, focusName string,
 		}
 	}
 	result := PlanQueuePreview{
-		WorktreeID: worktreeID, ScanComplete: true,
+		WorktreeID: worktreeID, ScanComplete: true, LeaseState: "available",
 		Candidates: []PlanQueueCandidate{}, Diagnostics: []PlanDiagnostic{},
 		ActiveBindings:       append([]PlanQueueLease(nil), leases...),
 		RecommendationReason: "No eligible plan can be recommended.",
@@ -341,12 +346,26 @@ func previewPlanQueueWithScheduling(workspaceRoot, worktreeID, focusName string,
 	if result.DiagnosticCount > 0 {
 		result.ScanComplete = false
 	}
-	result.AdmissionAllowed = result.ScanComplete && len(leases) == 0
+	if len(leases) > 0 {
+		result.LeaseState = "active"
+	} else if !verifiedOwner {
+		marker, markerErr := plandoc.ExecutionLeaseMarkerPresent(workspacestate.New(workspaceRoot).Root(), worktreeID)
+		if markerErr != nil {
+			result.LeaseState = "invalid"
+			result.ScanComplete = false
+			addQueueDiagnostic(&result, "", "", fmt.Errorf("inspect durable worktree execution lease: %w", markerErr))
+		} else if marker {
+			result.LeaseState = "recovery_required"
+		}
+	}
+	result.AdmissionAllowed = result.ScanComplete && result.LeaseState == "available"
 	switch {
 	case !result.ScanComplete:
 		result.RecommendationReason = "Incomplete, invalid, ambiguous or cyclic plan discovery prevents queue admission; explicit plan inspection remains read-only."
 	case len(leases) > 0:
 		result.RecommendationReason = "A trusted execution binding already owns this worktree; no replacement admission is recommended."
+	case result.LeaseState == "recovery_required":
+		result.RecommendationReason = "A durable execution lease remains without a live in-memory binding; trusted operator recovery is required before admission."
 	case len(result.Candidates) > 0 && result.Candidates[0].Eligible:
 		result.Recommended = result.Candidates[0].Name
 		result.RecommendationReason = "Highest authored eligible priority; ties are resolved by exact plan name. Dependency blockers never receive a priority override."

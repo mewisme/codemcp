@@ -489,7 +489,9 @@ func TestProjectContextPlanExecutionBindsDeterministicNextPhase(t *testing.T) {
 	if repeated.Summary.PlanExecution == nil || *repeated.Summary.PlanExecution != *binding {
 		t.Fatalf("repeated binding=%#v want=%#v", repeated.Summary.PlanExecution, binding)
 	}
-	if after := workspaceStateFiles(t, root); !slices.Equal(append(append([]string(nil), before[:1]...), append([]string{"plan-execution-leases/main.lease"}, before[1:]...)...), after) {
+	expectedFiles := append(append([]string{}, before...), "plan-execution-leases/main.lease", "plan-execution-leases/main.owner.lock")
+	slices.Sort(expectedFiles)
+	if after := workspaceStateFiles(t, root); !slices.Equal(expectedFiles, after) {
 		t.Fatalf("execution lease marker missing or unexpected worktree changes: before=%v after=%v", before, after)
 	}
 }

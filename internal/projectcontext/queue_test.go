@@ -58,6 +58,45 @@ func queueCandidate(t *testing.T, result PlanQueuePreview, name string) PlanQueu
 	return PlanQueueCandidate{}
 }
 
+func TestPlanQueueRequiresRecoveryForPersistedLeaseWithoutLiveBinding(t *testing.T) {
+	root := t.TempDir()
+	queueFixture(t, root, plandoc.MainWorktreeID, "ready", PlanViewActive, plandoc.PriorityP0, plandoc.AvailabilityEnabled, nil)
+	directory := filepath.Join(workspacestate.New(root).Root(), "plan-execution-leases")
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, "main.lease")
+	marker := strings.Repeat("a", 64) + "\n"
+	if err := os.WriteFile(path, []byte(marker), 0600); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := PreviewPlanQueue(root, plandoc.MainWorktreeID, "", nil)
+	if err != nil || preview.AdmissionAllowed || preview.LeaseState != "recovery_required" || !queueCandidate(t, preview, "ready").Eligible {
+		t.Fatalf("stale lease was not visible: %#v %v", preview, err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != marker {
+		t.Fatalf("read-only queue changed marker: %v", err)
+	}
+	active, err := PreviewPlanQueue(root, plandoc.MainWorktreeID, "", []PlanQueueLease{{PlanName: "ready", PhaseID: "1A"}})
+	if err != nil || active.AdmissionAllowed || active.LeaseState != "active" {
+		t.Fatalf("active lease preview = %#v %v", active, err)
+	}
+	if err := os.WriteFile(path, []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	invalid, err := PreviewPlanQueue(root, plandoc.MainWorktreeID, "", nil)
+	if err != nil || invalid.AdmissionAllowed || invalid.ScanComplete || invalid.LeaseState != "invalid" {
+		t.Fatalf("malformed marker admitted: %#v %v", invalid, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	released, err := PreviewPlanQueue(root, plandoc.MainWorktreeID, "", nil)
+	if err != nil || !released.AdmissionAllowed || released.LeaseState != "available" {
+		t.Fatalf("released marker still blocks queue: %#v %v", released, err)
+	}
+}
+
 func TestPlanQueuePriorityDependsOnCompletedTerminalAcceptanceAndHold(t *testing.T) {
 	root := t.TempDir()
 	queueFixture(t, root, plandoc.MainWorktreeID, "trusted-base", PlanViewDone, "", plandoc.AvailabilityEnabled, nil)

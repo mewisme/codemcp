@@ -64,6 +64,43 @@ func TestManagedShellBubblewrapCannotSeeOperatorConfig(t *testing.T) {
 		t.Fatalf("agent workspace write failed: %s %v", data, err)
 	}
 }
+
+func TestManagedShellBubblewrapCannotMutateExecutionLease(t *testing.T) {
+	if _, err := trustedBubblewrap(); err != nil {
+		t.Skipf("Bubblewrap unavailable: %v", err)
+	}
+	workspace := t.TempDir()
+	directory := filepath.Join(workspace, ".cm", "plan-execution-leases")
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(directory, "main.lease")
+	if err := os.WriteFile(marker, []byte("host-epoch"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	identity := AgentIdentity{ID: "agent_abcdef1234567892", Generation: 1}
+	t.Cleanup(func() { _ = CleanupAgentShellEnvironment(identity) })
+	ctx := WithAgentIdentity(context.Background(), identity)
+	environment, err := shellEnvironmentForExecution(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "test ! -e .cm/plan-execution-leases/main.lease && printf fake-epoch > .cm/plan-execution-leases/main.lease && test -f .cm/plan-execution-leases/main.lease")
+	cmd.Dir, cmd.Env = workspace, environment.values
+	sandboxed, cleanup, err := PrepareRestrictedAgentCommand(ctx, AgentProcessRequest{
+		WorkspaceID: "workspace-fixture", WorkspaceRoot: workspace, CWD: workspace, Identity: identity,
+	}, cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if output, err := sandboxed.CombinedOutput(); err != nil {
+		t.Fatalf("isolated execution lease mount failed: %v: %s", err, output)
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "host-epoch" {
+		t.Fatalf("host execution lease changed: %q %v", data, err)
+	}
+}
 func TestManagedBackgroundBubblewrapCannotSeeOperatorConfig(t *testing.T) {
 	if _, err := trustedBubblewrap(); err != nil {
 		t.Skipf("Bubblewrap unavailable: %v", err)

@@ -31,11 +31,15 @@ const (
 func rejectManagedFilesystemMutation(item workspace.Workspace, paths ...string) error {
 	store := workspacestate.New(item.Path)
 	plansRoot := filepath.Clean(store.PlansRoot())
+	leaseRoot := filepath.Join(store.Root(), "plan-execution-leases")
 	instructionRoots := []string{filepath.Clean(store.RulesRoot()), filepath.Clean(store.SkillsRoot())}
 	for _, candidate := range paths {
 		candidate = filepath.Clean(candidate)
 		if pathsOverlap(candidate, plansRoot) {
 			return fmt.Errorf("path is managed by the canonical plan authoring service: %s", candidate)
+		}
+		if pathsOverlap(candidate, leaseRoot) {
+			return fmt.Errorf("path is managed by the execution lease authority: %s", candidate)
 		}
 		for _, instructionRoot := range instructionRoots {
 			if pathsOverlap(candidate, instructionRoot) {

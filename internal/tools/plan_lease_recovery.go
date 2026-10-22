@@ -6,12 +6,31 @@ import (
 	"errors"
 	"strings"
 
+	"go.mewis.me/codemcp/internal/approval"
 	"go.mewis.me/codemcp/internal/controlguard"
 	"go.mewis.me/codemcp/internal/instructioncontext"
+	plandoc "go.mewis.me/codemcp/internal/plan"
 	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
 )
 
 const RecoverPlanExecutionLeaseToolName = "recover_plan_execution_lease"
+
+func (runtime *Runtime) authorizeApprovedLeaseRecovery(ctx context.Context, workspaceID, _ string) (string, error) {
+	if runtime == nil || runtime.Approvals == nil {
+		return "", errors.New("operator approval manager is unavailable")
+	}
+	grant, hasGrant := controlguard.GrantFromContext(ctx)
+	if !hasGrant || grant.Code != controlguard.CodeDestructiveMutation {
+		return "", errors.New("trusted destructive-mutation approval is required")
+	}
+	request, found := runtime.Approvals.Get(grant.RequestID)
+	if !found || request.Status != approval.StatusConsumed || request.TargetTool != RecoverPlanExecutionLeaseToolName ||
+		request.WorkspaceID != workspaceID || request.GuardCode != controlguard.CodeDestructiveMutation ||
+		request.ConsumedAt.IsZero() || strings.TrimSpace(request.ResolvedBy) == "" {
+		return "", errors.New("a consumed, scope-matched operator approval is required")
+	}
+	return request.ResolvedBy, nil
+}
 
 func RegisterPlanLeaseRecoveryTool(registry *Registry, runtime *Runtime) {
 	registry.MustRegister(RecoverPlanExecutionLeaseToolName, Schema{
@@ -60,16 +79,16 @@ func RegisterPlanLeaseRecoveryTool(registry *Registry, runtime *Runtime) {
 			return ErrorResult(err), nil
 		}
 		actor := ""
-		err = runtime.PlanExecutions.RecoverUncertainLease(workspacestate.New(item.Path).Root(), workspaceID, worktree, func() error {
+		err = runtime.PlanExecutions.RecoverUncertainLeaseWithAudit(workspacestate.New(item.Path).Root(), workspaceID, worktree, func() (plandoc.LeaseRecoveryAudit, error) {
 			name, approvalErr := runtime.PlanLeaseRecoveryAuthorization(ctx, workspaceID, worktree)
 			if approvalErr != nil {
-				return approvalErr
+				return plandoc.LeaseRecoveryAudit{}, approvalErr
 			}
 			if strings.TrimSpace(name) == "" || len(name) > 128 {
-				return errors.New("operator identity is unavailable")
+				return plandoc.LeaseRecoveryAudit{}, errors.New("operator identity is unavailable")
 			}
 			actor = name
-			return nil
+			return plandoc.LeaseRecoveryAudit{Actor: name, ApprovalID: grant.RequestID, Rationale: rationale}, nil
 		})
 		if err != nil {
 			return ErrorResult(err), nil

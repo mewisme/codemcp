@@ -170,6 +170,33 @@ func TestWorktreeLeaseTamperingFencesCheckpointsAndTerminalRelease(t *testing.T)
 	}
 }
 
+func TestWorktreeLeaseRejectsReplacedOwnerLock(t *testing.T) {
+	state := t.TempDir()
+	manager := NewExecutionManager()
+	binding := leaseTestBinding("ws_a", MainWorktreeID, "guarded", "1A")
+	if _, err := manager.BindScoped("owner", binding, state); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(state, "plan-execution-leases", "main.owner.lock")
+	if err := os.Rename(lockPath, lockPath+".previous"); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(state, "plan-execution-leases", "main.lease")
+	content, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, []byte(leaseOwnerDigest(strings.TrimSpace(string(content)))), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.AssertWorktreeLease("owner", "ws_a", MainWorktreeID); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("replaced owner lock retained execution authority: %v", err)
+	}
+	if manager.ReleaseWorktree("owner", "ws_a", MainWorktreeID) {
+		t.Fatal("replaced owner lock permitted terminal release")
+	}
+}
+
 func TestWorktreePhaseReceiptRequiresOwnedVerifiedClosure(t *testing.T) {
 	state := t.TempDir()
 	manager := NewExecutionManager()
@@ -218,6 +245,12 @@ func TestWorktreeLeaseRecoveryRequiresAuthenticatedOperatorAndNoLiveOwner(t *tes
 	}
 	if err := first.RecoverUncertainLease(state, "ws_a", MainWorktreeID, func() error { return nil }); !errors.Is(err, ErrExecutionBindingConflict) {
 		t.Fatalf("live owner revoked itself: %v", err)
+	}
+	if err := newRuntime.RecoverUncertainLease(state, "ws_a", MainWorktreeID, func() error { return nil }); !errors.Is(err, ErrExecutionBindingConflict) {
+		t.Fatalf("live owner lock was bypassed: %v", err)
+	}
+	if err := first.leases[executionWorktreeKey("ws_a", MainWorktreeID)].guard.Release(); err != nil {
+		t.Fatal(err)
 	}
 	confirmed := 0
 	if err := newRuntime.RecoverUncertainLease(state, "ws_a", MainWorktreeID, func() error { confirmed++; return nil }); err != nil {
@@ -321,7 +354,12 @@ func TestRecoveryRejectsMarkerReplacementDuringAuthorization(t *testing.T) {
 			if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.WriteFile(filepath.Join(directory, MainWorktreeID+".owner.lock"), []byte(leaseOwnerDigest(strings.Repeat("a", 64))), 0600); err != nil {
+				t.Fatal(err)
+			}
+			called := false
 			err := NewExecutionManager().RecoverUncertainLease(state, "ws_a", MainWorktreeID, func() error {
+				called = true
 				if replacement == "new-file" {
 					if err := os.Rename(path, path+".old"); err != nil {
 						return err
@@ -329,13 +367,56 @@ func TestRecoveryRejectsMarkerReplacementDuringAuthorization(t *testing.T) {
 				}
 				return os.WriteFile(path, []byte(replaced), 0600)
 			})
-			if !errors.Is(err, ErrExecutionBindingConflict) {
-				t.Fatalf("replaced lease authorized: %v", err)
+			if !errors.Is(err, ErrExecutionBindingConflict) || !called {
+				t.Fatalf("replaced lease authorization was not revalidated: err=%v callback=%t", err, called)
 			}
 			data, err := os.ReadFile(path)
 			if err != nil || string(data) != replaced {
 				t.Fatalf("replaced lease was deleted or overwritten: %v", err)
 			}
 		})
+	}
+}
+
+func TestRecoveryRequiresOwnedLockEvidenceAndAllowsReentrantAuthorization(t *testing.T) {
+	state := t.TempDir()
+	directory := filepath.Join(state, "plan-execution-leases")
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Repeat("a", 64)
+	marker := filepath.Join(directory, MainWorktreeID+".lease")
+	if err := os.WriteFile(marker, []byte(token+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewExecutionManager()
+	approved := false
+	if err := manager.RecoverUncertainLease(state, "ws_a", MainWorktreeID, func() error {
+		approved = true
+		return nil
+	}); !errors.Is(err, ErrExecutionBindingConflict) || approved {
+		t.Fatalf("unattributed legacy marker was revoked: %v, called=%t", err, approved)
+	}
+	lockPath := filepath.Join(directory, MainWorktreeID+".owner.lock")
+	if err := os.WriteFile(lockPath, []byte(strings.Repeat("f", 64)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.RecoverUncertainLease(state, "ws_a", MainWorktreeID, func() error {
+		approved = true
+		return nil
+	}); !errors.Is(err, ErrExecutionBindingConflict) || approved {
+		t.Fatalf("unmatched owner metadata was trusted: %v, called=%t", err, approved)
+	}
+	if err := os.WriteFile(lockPath, []byte(leaseOwnerDigest(token)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.RecoverUncertainLease(state, "ws_a", MainWorktreeID, func() error {
+		if got := manager.WorktreeBindings("ws_a", MainWorktreeID); len(got) != 0 {
+			t.Fatalf("unexpected ownership during authorization: %v", got)
+		}
+		approved = true
+		return nil
+	}); err != nil || !approved {
+		t.Fatalf("reentrant approved recovery failed: %v approved=%t", err, approved)
 	}
 }
