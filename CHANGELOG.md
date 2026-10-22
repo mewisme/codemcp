@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Managed agent sandbox policy now has a typed execution/environment contract with sandbox and full host-environment inheritance as its explicit defaults, optional environment opt-outs, and protection for runtime-owned environment keys. Synthetic host-only Go, Node, pnpm, Rust and Cargo executable fixtures capture the current managed Bubblewrap toolchain visibility gap. Runtime execution and global/workspace configuration behavior are unchanged until the remaining sandbox work is integrated.
+
 - Canonical V2 plan execution mode can now be changed independently with `set_plan_execution`, preserving completed-phase history, task evidence, scheduling and Markdown through expected-revision CAS; attempts to change policy during an active worktree execution lease are rejected.
 
 - A standalone Windows WebView2 trace harness under `tools/webview2-trace/` supports isolated or explicitly shared browser profiles, lifecycle/navigation diagnostics, bounded DOM snapshots, native CDP mouse and keyboard input, opt-in JavaScript/CDP commands, screenshots, console/network metadata, and script or live JSONL command automation. Built-in Temporary Chat scenarios now trace and verify Medium/High effort selection and exact runtime-configured connector mention attachment, prompt insertion, and single-attempt submission, with explicit submit permission and fail-closed integrity checks. Trace files are local and excluded from version control.

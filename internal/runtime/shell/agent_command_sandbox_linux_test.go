@@ -148,3 +148,55 @@ func TestManagedBackgroundBubblewrapCannotSeeOperatorConfig(t *testing.T) {
 		t.Fatalf("background output=%#v err=%v", output, err)
 	}
 }
+
+func TestManagedShellSyntheticHostToolchainsBaseline(t *testing.T) {
+	if _, err := trustedBubblewrap(); err != nil {
+		t.Skipf("Bubblewrap unavailable: %v", err)
+	}
+	workspace, hostHome := t.TempDir(), t.TempDir()
+	bin := filepath.Join(hostHome, ".local", "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"node", "pnpm", "rustc", "cargo", "go"} {
+		binary := filepath.Join(bin, "cm-fixture-"+name)
+		if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf '"+name+"-host-ok\\n'\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		output, err := exec.Command(binary).CombinedOutput()
+		if err != nil || strings.TrimSpace(string(output)) != name+"-host-ok" {
+			t.Fatalf("synthetic host toolchain %s unavailable: %v %s", name, err, output)
+		}
+	}
+	secretPath := filepath.Join(hostHome, ".ssh", "fixture-key")
+	if err := os.MkdirAll(filepath.Dir(secretPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretPath, []byte("synthetic-credential"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", hostHome)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	identity := AgentIdentity{ID: "agent_abcdef1234567893", Generation: 1}
+	t.Cleanup(func() { _ = CleanupAgentShellEnvironment(identity) })
+	ctx := WithAgentIdentity(context.Background(), identity)
+	environment, err := shellEnvironmentForExecution(ctx, []string{bin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := fmt.Sprintf("if test -x %q; then printf toolchain-mounted; else printf toolchain-not-mounted; fi; test ! -e %q", filepath.Join(bin, "cm-fixture-go"), secretPath)
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", probe)
+	cmd.Dir, cmd.Env = workspace, environment.values
+	sandboxed, cleanup, err := PrepareRestrictedAgentCommand(ctx, AgentProcessRequest{
+		WorkspaceID: "workspace-fixture", WorkspaceRoot: workspace, CWD: workspace, Identity: identity,
+	}, cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	output, err := sandboxed.CombinedOutput()
+	if err != nil || !strings.HasPrefix(string(output), "toolchain-") {
+		t.Fatalf("managed toolchain probe failed: %v %s", err, output)
+	}
+	t.Logf("host-only developer toolchain visibility in managed sandbox: %s", output)
+}
