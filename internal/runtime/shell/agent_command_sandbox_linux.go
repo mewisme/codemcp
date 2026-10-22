@@ -34,8 +34,17 @@ func (linuxAgentCommandSandbox) Prepare(ctx context.Context, request AgentProces
 	if err != nil {
 		return nil, nil, err
 	}
+	directories, executables, err := discoverSandboxExecutablePaths(original.Env, root)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: discover available host commands: %v", ErrAgentShellIsolationUnavailable, err)
+	}
 	if err := validateSandboxExecutable(original.Path, root); err != nil {
-		return nil, nil, err
+		// Configured shell providers may live outside the system roots and
+		// effective PATH; mount only their verified executable file.
+		if sandboxForbiddenExecutablePath(original.Path) || !filepath.IsAbs(original.Path) {
+			return nil, nil, err
+		}
+		executables = append(executables, original.Path)
 	}
 	leaseDirectory, err := sandboxExecutionLeaseDirectory(root)
 	if err != nil {
@@ -72,18 +81,16 @@ func (linuxAgentCommandSandbox) Prepare(ctx context.Context, request AgentProces
 			return nil, nil, fmt.Errorf("%w: check toolchain dependency: %v", ErrAgentShellIsolationUnavailable, statErr)
 		}
 	}
-	args = append(args,
-		"--bind", scratch, "/tmp",
-		"--bind", root, root,
-		"--tmpfs", leaseDirectory,
-		"--chdir", cwd,
-		"--clearenv",
-	)
-	childEnv := sandboxCommandEnvironment(original.Env, root)
-	for _, entry := range childEnv {
-		name, value, _ := strings.Cut(entry, "=")
-		args = append(args, "--setenv", name, value)
+	args = append(args, "--bind", scratch, "/tmp", "--bind", root, root, "--tmpfs", leaseDirectory)
+	args, err = appendSandboxExecutableMounts(args, executables, root)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
 	}
+	args = append(args, "--chdir", cwd)
+	// Bubblewrap inherits the supplied launcher environment. Never put
+	// environment values in --setenv argv (visible through process listings).
+	childEnv := sandboxCommandEnvironment(original.Env, root, directories...)
 	args = append(args, "--", original.Path)
 	args = append(args, original.Args[1:]...)
 	cmd := exec.CommandContext(ctx, bwrap, args...)
@@ -229,19 +236,31 @@ func sandboxSystemMount(args []string, path string) ([]string, error) {
 	return append(args, "--ro-bind", path, path), nil
 }
 
-func sandboxCommandEnvironment(inherited []string, root string) []string {
-	path := []string{"/usr/local/bin", "/usr/local/sbin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}
+func sandboxCommandEnvironment(inherited []string, root string, discoveredDirectories ...string) []string {
+	path := []string{}
+	allowed := make(map[string]bool, len(discoveredDirectories))
+	for _, dir := range discoveredDirectories {
+		allowed[dir] = true
+	}
 	for _, entry := range inherited {
 		name, value, ok := strings.Cut(entry, "=")
 		if !ok || name != "PATH" {
 			continue
 		}
 		for _, candidate := range filepath.SplitList(value) {
-			if filepath.IsAbs(candidate) && (sandboxPathWithin(root, candidate) || sandboxPathWithin("/usr", candidate) || sandboxPathWithin("/opt", candidate)) {
-				path = append(path, candidate)
+			if !filepath.IsAbs(candidate) {
+				continue
+			}
+			resolved, err := filepath.EvalSymlinks(candidate)
+			if err != nil {
+				continue
+			}
+			if sandboxPathWithin(root, resolved) || sandboxPreMountedExecutable(resolved) || allowed[resolved] {
+				path = append(path, resolved)
 			}
 		}
 	}
+	path = mergeExecutablePath(path, []string{"/usr/local/bin", "/usr/local/sbin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"})
 	return []string{
 		"HOME=/tmp/home", "USER=agent", "LOGNAME=agent", "TMPDIR=/tmp", "PATH=" + strings.Join(mergeExecutablePath(path), string(os.PathListSeparator)),
 		"CM_CONFIG_DIR=/tmp/home/.cm", "XDG_CONFIG_HOME=/tmp/home/.config", "XDG_CACHE_HOME=/tmp/home/.cache", "XDG_DATA_HOME=/tmp/home/.local",

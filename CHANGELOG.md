@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Linux managed-agent Bubblewrap now discovers additional executable files from effective host PATH instead of a fixed set of system directories and maps selected host binaries read-only without binding whole user homes. Managed shell PATH retains accepted external tool directories; Bubblewrap no longer serializes its current child environment values through `--setenv` argv. Comprehensive runtime/toolchain integration acceptance remains pending the isolated Go dependency-cache setup.
+
 - Plan execution lease recovery can now revoke an unattributed legacy lease after verified local operator approval, without forging ownership metadata or bypassing active locks. Recovery records whether the lease had verified provenance, rejects inconsistent owner metadata, and rechecks ownership before revocation. Plan recovery approval responses now explain local Desktop and CLI review options and report pending requests when a waiting tool call expires.
 
 - OpenAI Tunnel now attempts bounded generation recovery when repeated control-plane `tunnel_client_not_seen` or `tunnel_client_not_connected` poll errors persist for at least two minutes and three failures. Isolated poll errors, normal empty long polls, and authorization failures do not trigger that recovery; successful polls reset the failure history.

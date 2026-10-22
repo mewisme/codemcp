@@ -175,6 +175,19 @@ func TestManagedShellSyntheticHostToolchainsBaseline(t *testing.T) {
 	if output, err := exec.Command(linked).CombinedOutput(); err != nil || strings.TrimSpace(string(output)) != "go-host-ok" {
 		t.Fatalf("symlinked host toolchain unavailable: %v %s", err, output)
 	}
+	custom := filepath.Join(bin, "cm-fixture-aurora")
+	if err := os.WriteFile(custom, []byte("#!/bin/sh\nprintf 'aurora-host-ok\\n'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	customAlias := filepath.Join(bin, "cm-fixture-aurora-alias")
+	if err := os.Symlink(filepath.Base(custom), customAlias); err != nil {
+		t.Fatal(err)
+	}
+	for _, executable := range []string{custom, customAlias} {
+		if output, err := exec.Command(executable).CombinedOutput(); err != nil || string(output) != "aurora-host-ok\n" {
+			t.Fatalf("synthetic host executable %s unavailable: %v %q", executable, err, output)
+		}
+	}
 	secretPath := filepath.Join(hostHome, ".ssh", "fixture-key")
 	if err := os.MkdirAll(filepath.Dir(secretPath), 0700); err != nil {
 		t.Fatal(err)
@@ -187,11 +200,11 @@ func TestManagedShellSyntheticHostToolchainsBaseline(t *testing.T) {
 	identity := AgentIdentity{ID: "agent_abcdef1234567893", Generation: 1}
 	t.Cleanup(func() { _ = CleanupAgentShellEnvironment(identity) })
 	ctx := WithAgentIdentity(context.Background(), identity)
-	environment, err := shellEnvironmentForExecution(ctx, []string{bin})
+	environment, err := shellEnvironmentForExecution(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	probe := fmt.Sprintf("if test -x %q; then printf toolchain-mounted; else printf toolchain-not-mounted; fi; test ! -e %q", filepath.Join(bin, "cm-fixture-go"), secretPath)
+	probe := fmt.Sprintf("%q && cm-fixture-aurora-alias && test ! -e %q", custom, secretPath)
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", probe)
 	cmd.Dir, cmd.Env = workspace, environment.values
 	sandboxed, cleanup, err := PrepareRestrictedAgentCommand(ctx, AgentProcessRequest{
@@ -202,10 +215,9 @@ func TestManagedShellSyntheticHostToolchainsBaseline(t *testing.T) {
 	}
 	defer cleanup()
 	output, err := sandboxed.CombinedOutput()
-	if err != nil || !strings.HasPrefix(string(output), "toolchain-") {
-		t.Fatalf("managed toolchain probe failed: %v %s", err, output)
+	if err != nil || string(output) != "aurora-host-ok\naurora-host-ok\n" {
+		t.Fatalf("managed host executable probe failed: %v %q", err, output)
 	}
-	t.Logf("host-only developer toolchain visibility in managed sandbox: %s", output)
 
 	shellManager, workspaceID, _ := newShellTestManager(t)
 	processes := NewProcessManager(shellManager.workspaces, shellManager)
@@ -213,7 +225,7 @@ func TestManagedShellSyntheticHostToolchainsBaseline(t *testing.T) {
 		_ = processes.CleanupAgentResources(context.Background(), identity)
 		_ = processes.Shutdown(context.Background())
 	})
-	backgroundProbe := fmt.Sprintf("sh -c 'if test -x %q; then printf linked-tool-mounted; else printf linked-tool-not-mounted; fi; test ! -e %q'", linked, secretPath)
+	backgroundProbe := fmt.Sprintf("sh -c 'cm-fixture-aurora && %s && test ! -e %s'", customAlias, secretPath)
 	started, err := processes.Start(ctx, workspaceID, backgroundProbe)
 	if err != nil {
 		t.Fatalf("background nested shell probe unavailable: %v", err)
@@ -230,8 +242,7 @@ func TestManagedShellSyntheticHostToolchainsBaseline(t *testing.T) {
 		t.Fatal("background nested shell probe timed out")
 	}
 	result, err := processes.OutputContext(ctx, workspaceID, started.ID, 256)
-	if err != nil || result.Running || !strings.HasPrefix(strings.TrimSpace(result.Stdout), "linked-tool-") {
-		t.Fatalf("background nested shell probe failed: %+v %v", result, err)
+	if err != nil || result.Running || result.ExitCode == nil || *result.ExitCode != 0 || result.Stdout != "aurora-host-ok\naurora-host-ok\n" || result.Stderr != "" {
+		t.Fatalf("background host executable probe failed: %+v %v", result, err)
 	}
-	t.Logf("symlinked host-only toolchain visibility in background nested shell: %s", result.Stdout)
 }
