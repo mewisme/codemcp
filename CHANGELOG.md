@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Managed Linux agent shells now bound external executable mounts to avoid both the previous 4,096-executable startup failure and Bubblewrap's 9,000-argument limit, prioritizing the selected shell provider and earlier host PATH entries. PATH discovery preserves user ordering; Bubblewrap also accepts commands with empty Args and preserves explicit argv[0]. Added regression coverage for oversized lists, the Bubblewrap argument budget and environment-value exposure; tools beyond the current mount budget still need on-demand closure support. Full Bubblewrap integration tests remain required before acceptance.
+
 - Linux managed-agent Bubblewrap now discovers additional executable files from effective host PATH instead of a fixed set of system directories and maps selected host binaries read-only without binding whole user homes. Managed shell PATH retains accepted external tool directories; Bubblewrap no longer serializes its current child environment values through `--setenv` argv. Comprehensive runtime/toolchain integration acceptance remains pending the isolated Go dependency-cache setup.
 
 - Plan execution lease recovery can now revoke an unattributed legacy lease after verified local operator approval, without forging ownership metadata or bypassing active locks. Recovery records whether the lease had verified provenance, rejects inconsistent owner metadata, and rechecks ownership before revocation. Plan recovery approval responses now explain local Desktop and CLI review options and report pending requests when a waiting tool call expires.

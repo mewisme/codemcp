@@ -13,12 +13,15 @@ import (
 // appendSandboxExecutableMounts exposes only executable files. Parent --dir
 // entries are new directories inside the mount namespace, not host binds.
 func appendSandboxExecutableMounts(args []string, files []string, workspaceRoot string) ([]string, error) {
-	if len(files) > 4096 {
-		return nil, fmt.Errorf("%w: too many host PATH executables", ErrAgentShellIsolationUnavailable)
-	}
+	// Bubblewrap refuses commands with more than 9000 argv entries. Each
+	// executable can contribute a bind, a symlink and namespace directories;
+	// cap discovery far below that limit and reserve space for command args.
+	const maximumMappedExecutables = 256
+	const maximumMountPathBytes = 96 * 1024
 	regular := map[string]string{}
 	links := map[string]string{}
 	dirs := map[string]bool{}
+	mountPathBytes := 0
 	for _, original := range files {
 		if !filepath.IsAbs(original) || filepath.Clean(original) != original ||
 			sandboxPathWithin(workspaceRoot, original) || sandboxPreMountedExecutable(original) {
@@ -36,12 +39,24 @@ func appendSandboxExecutableMounts(args []string, files []string, workspaceRoot 
 			return nil, fmt.Errorf("%w: host executable is missing or not executable", ErrAgentShellIsolationUnavailable)
 		}
 		if !sandboxPreMountedExecutable(resolved) {
-			regular[resolved] = resolved
+			if _, exists := regular[resolved]; !exists {
+				regular[resolved] = resolved
+				mountPathBytes += 2*len(resolved) + 32
+			}
 		}
 		if original != resolved {
 			// Resolve the alias to a namespace-visible absolute target. This
 			// avoids depending on a mutable host symlink after validation.
-			links[original] = resolved
+			if _, exists := links[original]; !exists {
+				links[original] = resolved
+				mountPathBytes += len(original) + len(resolved) + 32
+			}
+		}
+		// An oversized host PATH must not make every managed shell command
+		// fail to start. Give the selected provider and earlier PATH entries
+		// precedence; keep the mount plan bounded for Linux execve ARG_MAX.
+		if len(regular)+len(links) >= maximumMappedExecutables || mountPathBytes >= maximumMountPathBytes {
+			break
 		}
 	}
 	for path := range regular {
@@ -55,6 +70,9 @@ func appendSandboxExecutableMounts(args []string, files []string, workspaceRoot 
 			!sandboxPathWithin(workspaceRoot, parent); parent = filepath.Dir(parent) {
 			dirs[parent] = true
 		}
+	}
+	if len(dirs) > 1024 {
+		return nil, fmt.Errorf("%w: excessive namespace directory depth for host executable mounts", ErrAgentShellIsolationUnavailable)
 	}
 	parents := make([]string, 0, len(dirs))
 	for path := range dirs {

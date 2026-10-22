@@ -81,3 +81,24 @@ func TestDiscoverSandboxExecutablePathsDirectoryLinksAndMissing(t *testing.T) {
 		t.Fatalf("empty PATH: dirs=%q files=%q err=%v", dirs, files, err)
 	}
 }
+
+func TestDiscoverSandboxExecutablePathsPreservesHostPathOrder(t *testing.T) {
+	root := t.TempDir()
+	first, second := filepath.Join(root, "z-first"), filepath.Join(root, "a-second")
+	for _, dir := range []string{first, second} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "tool"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dirs, files, err := discoverSandboxExecutablePaths([]string{"PATH=" + first + ":" + second}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(dirs, []string{first, second}) ||
+		!reflect.DeepEqual(files, []string{filepath.Join(first, "tool"), filepath.Join(second, "tool")}) {
+		t.Fatalf("effective host PATH order lost: dirs=%q files=%q", dirs, files)
+	}
+}

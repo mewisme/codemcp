@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 )
 
@@ -55,6 +54,20 @@ func discoverSandboxExecutablePaths(inherited []string, workspaceRoot string) ([
 	}
 	directories := make(map[string]struct{})
 	executables := make(map[string]struct{})
+	orderedDirs := []string{}
+	orderedFiles := []string{}
+	addDir := func(path string) {
+		if _, present := directories[path]; !present {
+			directories[path] = struct{}{}
+			orderedDirs = append(orderedDirs, path)
+		}
+	}
+	addFile := func(path string) {
+		if _, present := executables[path]; !present {
+			executables[path] = struct{}{}
+			orderedFiles = append(orderedFiles, path)
+		}
+	}
 	for _, inheritedEntry := range inherited {
 		var candidates []string
 		if name, value, ok := strings.Cut(inheritedEntry, "="); ok {
@@ -80,14 +93,14 @@ func discoverSandboxExecutablePaths(inherited []string, workspaceRoot string) ([
 			// Already read-only mounted system roots need no per-file discovery.
 			if within("/usr", dir) || within("/bin", dir) || within("/sbin", dir) ||
 				within("/lib", dir) || within("/lib64", dir) || within("/opt", dir) {
-				directories[dir] = struct{}{}
+				addDir(dir)
 				continue
 			}
 			entries, err := os.ReadDir(dir)
 			if err != nil {
 				continue
 			}
-			directories[dir] = struct{}{}
+			addDir(dir)
 			for _, entry := range entries {
 				original := filepath.Join(dir, entry.Name())
 				if !eligible(original) {
@@ -103,20 +116,10 @@ func discoverSandboxExecutablePaths(inherited []string, workspaceRoot string) ([
 				}
 				// Preserve both the invoked alias and its resolved target. Binding
 				// the resolved file alone would break tools reached through PATH links.
-				executables[original] = struct{}{}
-				executables[resolved] = struct{}{}
+				addFile(original)
+				addFile(resolved)
 			}
 		}
 	}
-	dirs := make([]string, 0, len(directories))
-	for dir := range directories {
-		dirs = append(dirs, dir)
-	}
-	files := make([]string, 0, len(executables))
-	for file := range executables {
-		files = append(files, file)
-	}
-	sort.Strings(dirs)
-	sort.Strings(files)
-	return dirs, files, nil
+	return orderedDirs, orderedFiles, nil
 }

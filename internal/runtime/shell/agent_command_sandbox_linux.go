@@ -44,7 +44,7 @@ func (linuxAgentCommandSandbox) Prepare(ctx context.Context, request AgentProces
 		if sandboxForbiddenExecutablePath(original.Path) || !filepath.IsAbs(original.Path) {
 			return nil, nil, err
 		}
-		executables = append(executables, original.Path)
+		executables = append([]string{original.Path}, executables...)
 	}
 	leaseDirectory, err := sandboxExecutionLeaseDirectory(root)
 	if err != nil {
@@ -91,8 +91,13 @@ func (linuxAgentCommandSandbox) Prepare(ctx context.Context, request AgentProces
 	// Bubblewrap inherits the supplied launcher environment. Never put
 	// environment values in --setenv argv (visible through process listings).
 	childEnv := sandboxCommandEnvironment(original.Env, root, directories...)
+	if len(original.Args) > 0 && original.Args[0] != "" && original.Args[0] != original.Path {
+		args = append(args, "--argv0", original.Args[0])
+	}
 	args = append(args, "--", original.Path)
-	args = append(args, original.Args[1:]...)
+	if len(original.Args) > 1 {
+		args = append(args, original.Args[1:]...)
+	}
 	cmd := exec.CommandContext(ctx, bwrap, args...)
 	cmd.Dir = "/"
 	cmd.Env = childEnv

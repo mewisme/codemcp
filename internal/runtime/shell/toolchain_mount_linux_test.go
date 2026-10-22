@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,5 +60,57 @@ func TestAppendSandboxExecutableMountsRejectsProtectedPath(t *testing.T) {
 	}
 	if _, err := appendSandboxExecutableMounts(nil, []string{secret}, workspace); err == nil {
 		t.Fatal("protected executable was mapped into sandbox")
+	}
+}
+
+func TestAppendSandboxExecutableMountsLargeHostPathCannotBlockAllCommands(t *testing.T) {
+	root, workspace := t.TempDir(), t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(bin, "one-executable")
+	if err := os.WriteFile(file, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	paths := make([]string, 5000)
+	for i := range paths {
+		paths[i] = file
+	}
+	args, err := appendSandboxExecutableMounts(nil, paths, workspace)
+	if err != nil {
+		t.Fatalf("oversized duplicate PATH blocked managed shell: %v", err)
+	}
+	for i := 0; i+2 < len(args); i++ {
+		if args[i] == "--ro-bind" && args[i+1] == file && args[i+2] == file {
+			return
+		}
+	}
+	t.Fatal("valid executable omitted from bounded mapping")
+}
+
+func TestAppendSandboxExecutableMountsStaysWithinBubblewrapArgumentBudget(t *testing.T) {
+	root, workspace := t.TempDir(), t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	paths := make([]string, 1500)
+	for i := range paths {
+		file := filepath.Join(bin, fmt.Sprintf("test-%04d", i))
+		if err := os.WriteFile(file, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		paths[i] = file
+	}
+	args, err := appendSandboxExecutableMounts(nil, paths, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(args) > 2048 {
+		t.Fatalf("mount argv too large for Bubblewrap: %d", len(args))
+	}
+	if !slices.Contains(args, paths[0]) {
+		t.Fatal("first executable omitted from bounded PATH")
 	}
 }
