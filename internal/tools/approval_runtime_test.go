@@ -226,6 +226,48 @@ func TestApprovalRequiredGuidanceUsesSameToolInlineRetry(t *testing.T) {
 	}
 }
 
+func TestPlanLeaseRecoveryApprovalOffersLocalReviewFallback(t *testing.T) {
+	challenge := approval.Challenge{
+		ID: "chg_recovery", WorkspaceID: "ws_a", TargetTool: RecoverPlanExecutionLeaseToolName,
+		Arguments: json.RawMessage(`{"workspace_id":"ws_a","rationale":"Previous owner stopped"}`),
+	}
+	result := approvalRequiredResult(challenge)
+	response, ok := result.StructuredContent.(approvalRequiredResponse)
+	if !ok || !strings.Contains(response.Instruction, "cm request list") ||
+		!strings.Contains(response.Instruction, "cm request approve <request_id>") ||
+		!strings.Contains(response.Instruction, "previous runtime has stopped") {
+		t.Fatalf("lease recovery review guidance unavailable: %#v", result.StructuredContent)
+	}
+}
+
+func TestInlineApprovalDeadlineReportsPendingReviewAndSupportsRetry(t *testing.T) {
+	runtime, workspaceID := newApprovalRuntime(t)
+	ctx := approvalContext("session-expiring")
+	args := map[string]any{"workspace_id": workspaceID, "command": "cm update"}
+	first, err := runtime.Call(ctx, "guarded_action", args)
+	if err != nil || !first.IsError {
+		t.Fatalf("approval challenge unavailable: %v %#v", err, first)
+	}
+	challenge := first.StructuredContent.(approvalRequiredResponse)
+	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	result, err := runtime.Call(short, "guarded_action", inlineApprovalArgs(args, challenge.ChallengeID, "Review local operation"))
+	if err != nil || !result.IsError {
+		t.Fatalf("pending approval did not return actionable result: %v %#v", err, result)
+	}
+	pending, ok := result.StructuredContent.(approvalResolutionResponse)
+	if !ok || pending.Status != approval.StatusPending || pending.ID == "" || !strings.Contains(pending.Instruction, "cm request list") {
+		t.Fatalf("pending approval hid local review status: %#v", result.StructuredContent)
+	}
+	if _, err := runtime.Approvals.Approve(pending.ID, "local-reviewer", "verified"); err != nil {
+		t.Fatal(err)
+	}
+	retried, err := runtime.Call(ctx, "guarded_action", args)
+	if err != nil || retried.IsError {
+		t.Fatalf("approved request could not be retried: %v %#v", err, retried)
+	}
+}
+
 func TestWorkspaceRegisterIsNotExposedAsAgentTool(t *testing.T) {
 	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
 	registry := NewRegistry()

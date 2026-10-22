@@ -240,3 +240,67 @@ func TestWorktreeLeaseRecoveryWithApprovedOperatorAndPersistedMarker(t *testing.
 		t.Fatalf("used recovery approval was replayed: %#v", retry)
 	}
 }
+
+func TestWorktreeLeaseRecoveryWithApprovedOperatorAndUnattributedMarker(t *testing.T) {
+	runtime, workspaceID, root := newPlanAuthoringRuntime(t)
+	created, err := runtime.Call(context.Background(), tools.CreatePlanToolName,
+		v2ToolArgs(t, workspaceID, "create", "resume-after-legacy-recovery", "", v2ToolTree()))
+	if err != nil || created.IsError {
+		t.Fatalf("create plan before recovery: %v %#v", err, created)
+	}
+	markerDir := filepath.Join(workspacestate.New(root).Root(), "plan-execution-leases")
+	if err := os.MkdirAll(markerDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(markerDir, "main.lease")
+	if err := os.WriteFile(marker, []byte(strings.Repeat("a", 64)+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := tools.WithApprovalCorrelation(
+		tools.WithCallSource(tools.WithMCPSessionID(context.Background(), "unattributed-recovery-operator"), "tunnel"),
+		"unattributed-recovery-operator", "request-unattributed-recovery")
+	args := map[string]any{"workspace_id": workspaceID, "rationale": "Verified previous runtime process terminated"}
+	guarded, err := runtime.Call(ctx, tools.RecoverPlanExecutionLeaseToolName, args)
+	if err != nil || !guarded.IsError {
+		t.Fatalf("legacy recovery did not require approval: %v %#v", err, guarded)
+	}
+	payload, err := json.Marshal(guarded.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var challenge struct {
+		ChallengeID string `json:"challenge_id"`
+	}
+	if err := json.Unmarshal(payload, &challenge); err != nil || challenge.ChallengeID == "" {
+		t.Fatalf("missing challenge: %s %v", payload, err)
+	}
+	if _, err := os.Lstat(marker); err != nil {
+		t.Fatalf("challenge alone revoked marker: %v", err)
+	}
+	request, _, err := runtime.Approvals.CreateRequestWithTitle(challenge.ChallengeID, "unattributed-recovery-operator", workspaceID, "Recover legacy owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Approvals.Approve(request.ID, "verified-local-operator", "old runtime stopped"); err != nil {
+		t.Fatal(err)
+	}
+	approved, err := runtime.Call(ctx, tools.RecoverPlanExecutionLeaseToolName, args)
+	if err != nil || approved.IsError {
+		t.Fatalf("approved unattributed recovery failed: %v %#v", err, approved)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy marker not revoked after approval: %v", err)
+	}
+	journal, err := os.ReadFile(filepath.Join(markerDir, "recovery-audit.jsonl"))
+	if err != nil || !strings.Contains(string(journal), `"provenance":"unattributed"`) ||
+		!strings.Contains(string(journal), request.ID) || !strings.Contains(string(journal), "lease_revoked") {
+		t.Fatalf("unattributed recovery audit missing: %v %s", err, journal)
+	}
+	bind, err := runtime.Call(ctx, "project_context", map[string]any{
+		"workspace_id": workspaceID, "plan_name": "resume-after-legacy-recovery", "plan_execution": true,
+		"include_git": false, "include_memory": false, "include_skills": false,
+	})
+	if err != nil || bind.IsError || bind.StructuredContent.(tools.ProjectContextResult).Summary.PlanExecution == nil {
+		t.Fatalf("fresh phase admission failed after approved recovery: %v %#v", err, bind)
+	}
+}

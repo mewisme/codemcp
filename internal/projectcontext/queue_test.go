@@ -74,6 +74,9 @@ func TestPlanQueueRequiresRecoveryForPersistedLeaseWithoutLiveBinding(t *testing
 	if err != nil || preview.AdmissionAllowed || preview.LeaseState != "recovery_required" || !queueCandidate(t, preview, "ready").Eligible {
 		t.Fatalf("stale lease was not visible: %#v %v", preview, err)
 	}
+	if !strings.Contains(preview.RecommendationReason, "no matching owner-lock metadata") {
+		t.Fatalf("unattributed lease lacked actionable diagnosis: %q", preview.RecommendationReason)
+	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != marker {
 		t.Fatalf("read-only queue changed marker: %v", err)
 	}

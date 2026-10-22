@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -32,6 +33,7 @@ type leaseRecoveryRecord struct {
 	Workspace  string    `json:"workspace_id"`
 	Worktree   string    `json:"worktree_id"`
 	LeaseHash  string    `json:"lease_sha256"`
+	Provenance string    `json:"provenance,omitempty"`
 	Actor      string    `json:"actor,omitempty"`
 	ApprovalID string    `json:"approval_id,omitempty"`
 	Rationale  string    `json:"rationale,omitempty"`
@@ -189,10 +191,19 @@ func (m *ExecutionManager) RecoverUncertainLeaseWithAudit(stateRoot, workspaceID
 	}
 	lockPath := filepath.Join(directory, worktreeID+".owner.lock")
 	lockInfo, err := os.Lstat(lockPath)
-	if err != nil || !lockInfo.Mode().IsRegular() {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: inspect trusted owner lock: %v", ErrExecutionBindingConflict, err)
+	}
+	if err == nil && (!lockInfo.Mode().IsRegular() || lockInfo.Mode()&os.ModeSymlink != 0) {
 		return fmt.Errorf("%w: trusted owner lock is unavailable for this execution epoch", ErrExecutionBindingConflict)
 	}
-	guard, acquired, err := oslock.TryAcquireExisting(lockPath, oslock.Exclusive)
+	var guard *oslock.Lock
+	var acquired bool
+	if lockInfo == nil {
+		guard, acquired, err = oslock.TryAcquire(lockPath, oslock.Exclusive)
+	} else {
+		guard, acquired, err = oslock.TryAcquireExisting(lockPath, oslock.Exclusive)
+	}
 	if err != nil {
 		return err
 	}
@@ -209,8 +220,19 @@ func (m *ExecutionManager) RecoverUncertainLeaseWithAudit(stateRoot, workspaceID
 	if err != nil || !same {
 		return fmt.Errorf("%w: owner lock identity changed", ErrExecutionBindingConflict)
 	}
+	currentLock, err := os.Lstat(lockPath)
+	if err != nil || !currentLock.Mode().IsRegular() || currentLock.Mode()&os.ModeSymlink != 0 ||
+		(lockInfo != nil && !os.SameFile(lockInfo, currentLock)) {
+		return fmt.Errorf("%w: trusted owner lock changed while acquiring recovery authority", ErrExecutionBindingConflict)
+	}
 	metadata, err := guard.ReadContent()
-	if err != nil || strings.TrimSpace(string(metadata)) != leaseOwnerDigest(token) {
+	if err != nil {
+		return fmt.Errorf("%w: read lease owner provenance: %v", ErrExecutionBindingConflict, err)
+	}
+	provenance := "verified"
+	if len(metadata) == 0 {
+		provenance = "unattributed"
+	} else if strings.TrimSpace(string(metadata)) != leaseOwnerDigest(token) {
 		return fmt.Errorf("%w: lease owner provenance is missing or inconsistent", ErrExecutionBindingConflict)
 	}
 	audit, err := authorize()
@@ -234,9 +256,17 @@ func (m *ExecutionManager) RecoverUncertainLeaseWithAudit(stateRoot, workspaceID
 	if same, err := guard.SameFile(lockPath); err != nil || !same {
 		return fmt.Errorf("%w: owner lock replaced during operator authorization", ErrExecutionBindingConflict)
 	}
+	currentLock, err = os.Lstat(lockPath)
+	if err != nil || !currentLock.Mode().IsRegular() || currentLock.Mode()&os.ModeSymlink != 0 ||
+		(lockInfo != nil && !os.SameFile(lockInfo, currentLock)) {
+		return fmt.Errorf("%w: owner lock changed during operator authorization", ErrExecutionBindingConflict)
+	}
+	if currentMetadata, err := guard.ReadContent(); err != nil || !bytes.Equal(currentMetadata, metadata) {
+		return fmt.Errorf("%w: owner provenance changed during operator authorization", ErrExecutionBindingConflict)
+	}
 	record := leaseRecoveryRecord{
 		At: time.Now().UTC(), Workspace: workspaceID, Worktree: worktreeID,
-		LeaseHash: leaseOwnerDigest(token), Actor: audit.Actor, ApprovalID: audit.ApprovalID,
+		LeaseHash: leaseOwnerDigest(token), Provenance: provenance, Actor: audit.Actor, ApprovalID: audit.ApprovalID,
 		Rationale: audit.Rationale, Event: "revocation_authorized",
 	}
 	if err := appendLeaseRecoveryRecord(directory, record); err != nil {

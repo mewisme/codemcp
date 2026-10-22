@@ -102,6 +102,10 @@ func (r *Runtime) prepareInlineApproval(ctx context.Context, inline *inlineAppro
 	}
 	resolved, err := r.Approvals.Wait(ctx, request.ID)
 	if err != nil {
+		if resolved.Status == approval.StatusPending && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			result := approvalResolutionResult(resolved)
+			return ctx, approval.Request{}, &result, nil
+		}
 		return ctx, approval.Request{}, nil, err
 	}
 	if resolved.Status != approval.StatusApproved {

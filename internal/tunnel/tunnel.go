@@ -210,6 +210,8 @@ type Client struct {
 	restartDelay     func(int) time.Duration
 	pollFailureSince time.Time
 	pollFailures     uint64
+	pollRemoteSince  time.Time
+	pollRemoteErrors uint64
 	pollLastAttempt  time.Time
 	pollLastSuccess  time.Time
 	pollErrorCode    string

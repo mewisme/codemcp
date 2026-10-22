@@ -77,6 +77,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Plan execution lease recovery can now revoke an unattributed legacy lease after verified local operator approval, without forging ownership metadata or bypassing active locks. Recovery records whether the lease had verified provenance, rejects inconsistent owner metadata, and rechecks ownership before revocation. Plan recovery approval responses now explain local Desktop and CLI review options and report pending requests when a waiting tool call expires.
+
+- OpenAI Tunnel now attempts bounded generation recovery when repeated control-plane `tunnel_client_not_seen` or `tunnel_client_not_connected` poll errors persist for at least two minutes and three failures. Isolated poll errors, normal empty long polls, and authorization failures do not trigger that recovery; successful polls reset the failure history.
+
 - Plan execution lease recovery now uses an exact, one-shot operator approval decision instead of an unconfigured production authorizer; a cross-process worktree owner lock prevents revoking active runtimes, and recovery revalidates the marker after approval without holding the manager mutex during reviewer actions and writes an on-disk approval/outcome journal without exposing lease tokens. Queue previews distinguish abandoned durable leases from eligible plans and continue to permit verified same-session phase readmission. Generic workspace file tools cannot modify or delete the managed execution lease directory, and managed Linux agent shells see a private mount instead of the host's execution markers.
 
 - Managed-agent background sandbox regression coverage now executes the actual Linux Bubblewrap launcher and verifies workspace access, isolated HOME, and denial of a private credential fixture outside the workspace.

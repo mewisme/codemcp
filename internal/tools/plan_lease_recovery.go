@@ -36,7 +36,7 @@ func RegisterPlanLeaseRecoveryTool(registry *Registry, runtime *Runtime) {
 	registry.MustRegister(RecoverPlanExecutionLeaseToolName, Schema{
 		Name:         RecoverPlanExecutionLeaseToolName,
 		Title:        "Recover Uncertain Plan Execution Lease",
-		Description:  "Dangerous operator-only recovery of a stale worktree execution lease after the previous owning runtime is confirmed terminated. Requires local destructive-mutation approval and a trusted host recovery authorizer. Refuses recovery of a live in-memory session, never accepts arbitrary worktree paths or tokens, and records an audit event. Recovery never binds a new phase or bypasses queue admission.",
+		Description:  "Dangerous operator-only recovery of a stale worktree execution lease after the previous owning runtime is confirmed terminated. Requires local destructive-mutation approval and a trusted host recovery authorizer. Supports legacy leases missing owner-lock metadata under that approval, rejects live locks and inconsistent provenance, and records an audit event. Recovery never binds a new phase or bypasses queue admission. Review pending requests in CodeMCP Desktop or with cm request list and cm request approve.",
 		InputSchema:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"workspace_id":{"type":"string","minLength":1},"rationale":{"type":"string","minLength":12,"maxLength":240}},"required":["workspace_id","rationale"]}`),
 		OutputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"recovered":{"type":"boolean"},"worktree_id":{"type":"string"},"actor":{"type":"string"}},"required":["recovered","worktree_id","actor"]}`),
 		Annotations:  ToolAnnotations(RiskDestructive),

@@ -165,3 +165,85 @@ func TestPollFailuresNeverRestartTunnelGeneration(t *testing.T) {
 		})
 	}
 }
+
+func TestPersistentRemoteClientDisconnectRestartsTunnelGeneration(t *testing.T) {
+	log := logger.NewWithWriter(logger.Info, io.Discard)
+	c := NewConfiguredWithLogger(Config{Enabled: true, ID: "tunnel_test", APIKey: "secret"}, &tools.Runtime{Registry: tools.NewRegistry()}, log)
+	created := make(chan *fakeBackend, 3)
+	c.factory = func(Config, sdkmcp.Transport) (backend, error) {
+		fake := newFakeBackend()
+		created <- fake
+		return fake, nil
+	}
+	c.restartDelay = func(int) time.Duration { return time.Millisecond }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := c.StartContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	first := waitBackendCreated(t, created)
+	readyCtx, readyCancel := context.WithTimeout(ctx, time.Second)
+	defer readyCancel()
+	if err := c.WaitUntilReady(readyCtx); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < pollLostClientRecoveryFailures; i++ {
+		if _, err := io.WriteString(log.LineWriter("TUNNEL"), "level=WARN msg=\"poll failed; backing off\" error_code=tunnel_client_not_connected status_code=502\n"); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			c.mu.Lock()
+			c.pollRemoteSince = time.Now().Add(-pollLostClientRecoveryDelay - time.Second)
+			c.mu.Unlock()
+		}
+	}
+	second := waitBackendCreated(t, created)
+	if first == second {
+		t.Fatal("remote disconnected client reused previous backend")
+	}
+	first.mu.Lock()
+	stopped := first.stopped
+	first.mu.Unlock()
+	if !stopped {
+		t.Fatal("recovery left prior backend running")
+	}
+	deadline := time.Now().Add(time.Second)
+	for !c.Status().Ready {
+		if time.Now().After(deadline) {
+			t.Fatalf("recovered backend did not become ready: %+v", c.Status())
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestPersistentAuthorizationFailuresDoNotRestartTunnel(t *testing.T) {
+	c := newConfigured(Config{Enabled: true, ID: "tunnel_test", APIKey: "secret"}, &tools.Runtime{Registry: tools.NewRegistry()}, nil)
+	created := make(chan *fakeBackend, 2)
+	c.factory = func(Config, sdkmcp.Transport) (backend, error) {
+		fake := newFakeBackend()
+		created <- fake
+		return fake, nil
+	}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	waitBackendCreated(t, created)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := c.WaitUntilReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.pollFailureSince = time.Now().Add(-pollLostClientRecoveryDelay - time.Second)
+	c.mu.Unlock()
+	for i := 0; i < pollLostClientRecoveryFailures+1; i++ {
+		c.observePollFailure(time.Now(), "unauthorized", 401, "")
+	}
+	select {
+	case <-created:
+		t.Fatal("authentication failures restarted backend instead of preserving diagnostics")
+	case <-time.After(60 * time.Millisecond):
+	}
+}

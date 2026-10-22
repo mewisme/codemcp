@@ -366,6 +366,10 @@ func previewPlanQueueWithScheduling(workspaceRoot, worktreeID, focusName string,
 		result.RecommendationReason = "A trusted execution binding already owns this worktree; no replacement admission is recommended."
 	case result.LeaseState == "recovery_required":
 		result.RecommendationReason = "A durable execution lease remains without a live in-memory binding; trusted operator recovery is required before admission."
+		ownerLock := filepath.Join(workspacestate.New(workspaceRoot).Root(), "plan-execution-leases", worktreeID+".owner.lock")
+		if _, err := os.Lstat(ownerLock); errors.Is(err, os.ErrNotExist) {
+			result.RecommendationReason = "A durable execution lease has no matching owner-lock metadata; it may be from an older runtime or interrupted acquisition. Operator-approved legacy lease recovery is required before admission."
+		}
 	case len(result.Candidates) > 0 && result.Candidates[0].Eligible:
 		result.Recommended = result.Candidates[0].Name
 		result.RecommendationReason = "Highest authored eligible priority; ties are resolved by exact plan name. Dependency blockers never receive a priority override."

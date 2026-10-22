@@ -393,10 +393,14 @@ func TestRecoveryRequiresOwnedLockEvidenceAndAllowsReentrantAuthorization(t *tes
 	approved := false
 	if err := manager.RecoverUncertainLease(state, "ws_a", MainWorktreeID, func() error {
 		approved = true
-		return nil
-	}); !errors.Is(err, ErrExecutionBindingConflict) || approved {
-		t.Fatalf("unattributed legacy marker was revoked: %v, called=%t", err, approved)
+		return errors.New("operator declined recovery")
+	}); !errors.Is(err, ErrExecutionBindingConflict) || !approved {
+		t.Fatalf("unattributed marker bypassed operator decision: %v, called=%t", err, approved)
 	}
+	if _, err := os.Lstat(marker); err != nil {
+		t.Fatalf("denied recovery revoked unattributed marker: %v", err)
+	}
+	approved = false
 	lockPath := filepath.Join(directory, MainWorktreeID+".owner.lock")
 	if err := os.WriteFile(lockPath, []byte(strings.Repeat("f", 64)), 0600); err != nil {
 		t.Fatal(err)
@@ -418,5 +422,39 @@ func TestRecoveryRequiresOwnedLockEvidenceAndAllowsReentrantAuthorization(t *tes
 		return nil
 	}); err != nil || !approved {
 		t.Fatalf("reentrant approved recovery failed: %v approved=%t", err, approved)
+	}
+}
+
+func TestOperatorRecoveryOfLegacyUnattributedLease(t *testing.T) {
+	state := t.TempDir()
+	directory := filepath.Join(state, "plan-execution-leases")
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(directory, MainWorktreeID+".lease")
+	token := strings.Repeat("a", 64)
+	if err := os.WriteFile(marker, []byte(token+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewExecutionManager()
+	called := 0
+	err := manager.RecoverUncertainLeaseWithAudit(state, "ws_a", MainWorktreeID, func() (LeaseRecoveryAudit, error) {
+		called++
+		return LeaseRecoveryAudit{Actor: "local-operator", ApprovalID: "approval_123", Rationale: "Verified previous runtime terminated"}, nil
+	})
+	if err != nil || called != 1 {
+		t.Fatalf("operator-approved legacy recovery failed: err=%v called=%d", err, called)
+	}
+	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unattributed marker remained after recovery: %v", err)
+	}
+	journal, err := os.ReadFile(filepath.Join(directory, "recovery-audit.jsonl"))
+	if err != nil || !strings.Contains(string(journal), `"provenance":"unattributed"`) ||
+		!strings.Contains(string(journal), "local-operator") || !strings.Contains(string(journal), "approval_123") ||
+		!strings.Contains(string(journal), "lease_revoked") || strings.Contains(string(journal), token) {
+		t.Fatalf("unattributed recovery audit invalid: %v %s", err, journal)
+	}
+	if _, err := manager.BindScoped("new-session", leaseTestBinding("ws_a", MainWorktreeID, "new-owner", "1A"), state); err != nil {
+		t.Fatalf("new session denied after legacy recovery: %v", err)
 	}
 }
