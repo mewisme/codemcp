@@ -4,6 +4,7 @@ import * as React from "react"
 import ReactMarkdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { cn } from "cn"
+import { ScrollArea } from "@/components/ui/scroll-area"
 
 // Keep navigation explicit: untrusted Markdown must not execute code or
 // auto-load third-party images. No rehype-raw / HTML injection is enabled.
@@ -130,12 +131,17 @@ const components: Components = {
           ?.slice(9)
       : undefined
     return (
-      <pre
-        data-language={language}
-        className="my-3 max-w-full overflow-x-auto rounded-md border border-border bg-muted/50 p-3 text-xs leading-relaxed [tab-size:2] text-foreground [&_code]:!bg-transparent [&_code]:!p-0"
+      <ScrollArea
+        scrollbarOrientation="horizontal"
+        className="my-3 max-w-full min-w-0 rounded-md border border-border bg-muted/50"
       >
-        {children}
-      </pre>
+        <pre
+          data-language={language}
+          className="w-max min-w-full p-3 pb-4 text-xs leading-relaxed [tab-size:2] text-foreground [&_code]:!bg-transparent [&_code]:!p-0"
+        >
+          {children}
+        </pre>
+      </ScrollArea>
     )
   },
   code: ({ children, className }) => (
@@ -149,8 +155,9 @@ const components: Components = {
     </code>
   ),
   table: ({ children }) => (
-    <div
-      className="my-3 max-w-full overflow-x-auto rounded-md border border-border"
+    <ScrollArea
+      scrollbarOrientation="horizontal"
+      className="my-3 max-w-full min-w-0 rounded-md border border-border"
       role="region"
       aria-label="Markdown table"
       tabIndex={0}
@@ -158,7 +165,7 @@ const components: Components = {
       <table className="w-full min-w-max border-collapse text-left text-xs">
         {children}
       </table>
-    </div>
+    </ScrollArea>
   ),
   thead: ({ children }) => <thead className="bg-muted/60">{children}</thead>,
   tr: ({ children }) => (

@@ -192,9 +192,25 @@ describe("shared AgentResultInspect", () => {
         .getByLabelText("Agent result inspect")
         .querySelector('[data-slot="scroll-area"]')
     ).toBeNull()
-    expect(screen.getByRole("region", { name: "Markdown table" })).toHaveClass(
-      "overflow-x-auto"
-    )
+    const tableRegion = screen.getByRole("region", { name: "Markdown table" })
+    expect(tableRegion).toHaveAttribute("data-slot", "scroll-area")
+    expect(tableRegion.querySelector('[data-orientation="horizontal"]')).not.toBeNull()
     expect(screen.getByRole("table")).toBeInTheDocument()
+    rerender(
+      <AgentResultInspect
+        details={{
+          result_format: "markdown",
+          result: "```sh\n" + "x".repeat(300) + "\n```",
+        }}
+        loading={false}
+        error=""
+      />
+    )
+    const codeBlock = screen.getByLabelText("Agent result").querySelector("pre")
+    expect(codeBlock?.closest('[data-slot="scroll-area"]')).toHaveAttribute(
+      "data-slot",
+      "scroll-area"
+    )
+    expect(codeBlock?.closest('[data-slot="scroll-area"]')?.querySelector('[data-orientation="horizontal"]')).not.toBeNull()
   })
 })
