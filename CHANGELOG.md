@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Linux managed-agent shell preparation now skips broken **optional** PATH executables (such as invalid shebang or symlink closures) while failing closed for the selected required shell provider. This prevents an unrelated host utility from denying every agent shell launch; regression tests check both paths. Foreground/background end-to-end verification remains separate.
+
 - Managed Linux agent executable closure now discovers ELF `DT_NEEDED` libraries from explicit `RUNPATH`/`RPATH` entries (including `$ORIGIN` paths), recursively maps individual trusted shared-library files, and rejects protected library sources without binding whole runtime directories. Synthetic GCC-built dynamic executable tests cover permitted and protected library locations. Broader loader search rules and full Bubblewrap runtime regression remain pending.
 
 - Linux managed-shell toolchain mounts now inspect bounded shebang chains and ELF `PT_INTERP` to locate interpreter executables without granting broad host filesystem mounts. `#!/usr/bin/env` accepts arbitrary safe executable names rather than a language allowlist; protected paths, invalid links and interpreter cycles fail closed. Removed the blanket read-only `/opt` system mount so third-party executables must use scoped per-file mappings. Additional dynamic-loader search paths and complete Bubblewrap integration tests remain outstanding.

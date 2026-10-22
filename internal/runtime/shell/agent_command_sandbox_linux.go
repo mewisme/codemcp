@@ -82,7 +82,7 @@ func (linuxAgentCommandSandbox) Prepare(ctx context.Context, request AgentProces
 		}
 	}
 	args = append(args, "--bind", scratch, "/tmp", "--bind", root, root, "--tmpfs", leaseDirectory)
-	args, err = appendSandboxExecutableMounts(args, executables, root)
+	args, err = appendSandboxExecutableMountsRequired(args, executables, root, original.Path)
 	if err != nil {
 		cleanup()
 		return nil, nil, err

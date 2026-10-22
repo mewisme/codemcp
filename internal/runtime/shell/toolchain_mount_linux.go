@@ -194,6 +194,16 @@ func sandboxShebangInterpreter(path string, validated os.FileInfo) (absolute, en
 // appendSandboxExecutableMounts exposes only executable files. Parent --dir
 // entries are new directories inside the mount namespace, not host binds.
 func appendSandboxExecutableMounts(args []string, files []string, workspaceRoot string) ([]string, error) {
+	required := ""
+	if len(files) > 0 {
+		required = files[0]
+	}
+	return appendSandboxExecutableMountsRequired(args, files, workspaceRoot, required)
+}
+
+// The shell provider is mandatory, while other host PATH executables are
+// opportunistic. A broken optional binary cannot block unrelated agent tools.
+func appendSandboxExecutableMountsRequired(args []string, files []string, workspaceRoot, required string) ([]string, error) {
 	// Bubblewrap refuses commands with more than 9000 argv entries. Each
 	// executable can contribute a bind, a symlink and namespace directories;
 	// cap discovery far below that limit and reserve space for command args.
@@ -217,7 +227,10 @@ func appendSandboxExecutableMounts(args []string, files []string, workspaceRoot 
 		processed[original] = true
 		candidate := mounts.clone()
 		if err := candidate.include(original, workspaceRoot, available, map[string]bool{}, 0); err != nil {
-			return nil, err
+			if original == required {
+				return nil, err
+			}
+			continue
 		}
 		if len(candidate.regular)+len(candidate.links) > maximumMappedExecutables ||
 			candidate.mountPathBytes > maximumMountPathBytes {

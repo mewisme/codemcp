@@ -156,6 +156,26 @@ func TestAppendSandboxExecutableMountsRejectsInvalidEnvInterpreterName(t *testin
 	}
 }
 
+func TestAppendSandboxExecutableMountsSkipsBrokenOptionalExecutable(t *testing.T) {
+	root, workspace := t.TempDir(), t.TempDir()
+	broken := filepath.Join(root, "bin", "optional-broken")
+	provider := filepath.Join(root, "bin", "selected-provider")
+	sandboxTestExecutable(t, broken, "#!/missing/fixture-interpreter\n")
+	sandboxTestExecutable(t, provider, "#!/bin/sh\nexit 0\n")
+	files := []string{broken, provider}
+	args, err := appendSandboxExecutableMountsRequired(nil, files, workspace, provider)
+	if err != nil {
+		t.Fatalf("optional invalid executable blocked provider: %v", err)
+	}
+	if !sandboxTestMountContains(args, "--ro-bind", provider, provider) ||
+		sandboxTestMountContains(args, "--ro-bind", broken, broken) {
+		t.Fatalf("optional executable closure was mapped or required provider was lost: %q", args)
+	}
+	if _, err := appendSandboxExecutableMountsRequired(nil, files, workspace, broken); !errors.Is(err, ErrAgentShellIsolationUnavailable) {
+		t.Fatalf("invalid required executable was not rejected: %v", err)
+	}
+}
+
 func TestAppendSandboxExecutableMountsRejectsUnsafeShebangDependencies(t *testing.T) {
 	for _, test := range []struct {
 		name        string
