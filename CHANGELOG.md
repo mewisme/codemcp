@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Linux managed-shell toolchain mounts now inspect bounded shebang chains and ELF `PT_INTERP` to locate interpreter executables without granting broad host filesystem mounts. `#!/usr/bin/env` accepts arbitrary safe executable names rather than a language allowlist; protected paths, invalid links and interpreter cycles fail closed. Removed the blanket read-only `/opt` system mount so third-party executables must use scoped per-file mappings. The remaining dynamic shared-library closure and complete Bubblewrap integration tests are still outstanding.
+
 - Fixed Linux managed-shell Bubblewrap `--args FD` dispatch: only sandbox setup options are loaded from the argument file; the command and its arguments remain on the caller argv as required by Bubblewrap. Previously a large mount plan could produce only a usage message because Bubblewrap received no executable. Added regression assertions that the FD manifest contains options and preserves the inline command, and rejects manifests without a command.
 
 - Linux Bubblewrap launch now supports passing large argument manifests through an unlinked private file descriptor (`--args FD`) instead of process argv. This reduces host `execve` argv pressure for long mount plans without changing Bubblewrap's independent 9,000-parsed-argument limit; executable mount counts remain separately bounded. The manifest excludes environment values; tests cover NUL validation, manifest ordering and a real Bubblewrap fd handoff.

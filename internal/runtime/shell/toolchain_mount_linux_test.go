@@ -3,12 +3,253 @@
 package shell
 
 import (
+	"debug/elf"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
+
+func sandboxTestExecutable(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func sandboxTestMountContains(args []string, operation string, values ...string) bool {
+	segment := append([]string{operation}, values...)
+	for i := 0; i+len(segment) <= len(args); i++ {
+		if slices.Equal(args[i:i+len(segment)], segment) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestAppendSandboxExecutableMountsAbsoluteShebangClosure(t *testing.T) {
+	root, workspace := t.TempDir(), t.TempDir()
+	bin := filepath.Join(root, "bin")
+	tool := filepath.Join(bin, "tool")
+	interpreter := filepath.Join(bin, "runtime")
+	alias := filepath.Join(bin, "interpreter")
+	sandboxTestExecutable(t, tool, "#!"+alias+"\nexit 0\n")
+	sandboxTestExecutable(t, interpreter, "#!/bin/sh\nexit 0\n")
+	if err := os.Symlink("runtime", alias); err != nil {
+		t.Fatal(err)
+	}
+	args, err := appendSandboxExecutableMounts(nil, []string{tool}, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{tool, interpreter} {
+		if !sandboxTestMountContains(args, "--ro-bind", file, file) {
+			t.Errorf("missing required executable %q: %q", file, args)
+		}
+	}
+	if !sandboxTestMountContains(args, "--symlink", interpreter, alias) {
+		t.Errorf("missing interpreter alias: %q", args)
+	}
+	if sandboxTestMountContains(args, "--ro-bind", root, root) {
+		t.Errorf("bound host directory instead of executable files: %q", args)
+	}
+}
+
+func TestAppendSandboxExecutableMountsEnvShebangClosure(t *testing.T) {
+	for _, shebang := range []string{"#!/usr/bin/env python3", "#!/usr/bin/env -S python3 -I", "#!/bin/env python3"} {
+		t.Run(strings.TrimPrefix(shebang, "#!"), func(t *testing.T) {
+			root, workspace := t.TempDir(), t.TempDir()
+			bin := filepath.Join(root, "bin")
+			script := filepath.Join(bin, "script")
+			interpreter := filepath.Join(bin, "python3")
+			sandboxTestExecutable(t, script, shebang+"\nprint('ok')\n")
+			sandboxTestExecutable(t, interpreter, "#!/bin/sh\nexit 0\n")
+			args, err := appendSandboxExecutableMounts(nil, []string{script, interpreter}, workspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !sandboxTestMountContains(args, "--ro-bind", interpreter, interpreter) {
+				t.Fatalf("env interpreter not mounted: %q", args)
+			}
+		})
+	}
+}
+
+func TestAppendSandboxExecutableMountsEnvKnownInterpreterAlias(t *testing.T) {
+	root, workspace := t.TempDir(), t.TempDir()
+	bin := filepath.Join(root, "bin")
+	script, interpreter, alias := filepath.Join(bin, "script"), filepath.Join(bin, "node-runtime"), filepath.Join(bin, "node")
+	sandboxTestExecutable(t, script, "#!/usr/bin/env node\n")
+	sandboxTestExecutable(t, interpreter, "#!/bin/sh\n")
+	if err := os.Symlink("node-runtime", alias); err != nil {
+		t.Fatal(err)
+	}
+	args, err := appendSandboxExecutableMounts(nil, []string{script, alias}, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sandboxTestMountContains(args, "--ro-bind", interpreter, interpreter) ||
+		!sandboxTestMountContains(args, "--symlink", interpreter, alias) {
+		t.Fatalf("env executable alias closure is incomplete: %q", args)
+	}
+}
+
+func TestAppendSandboxExecutableMountsArbitraryEnvInterpreter(t *testing.T) {
+	root, workspace := t.TempDir(), t.TempDir()
+	bin := filepath.Join(root, "bin")
+	tool, interpreter := filepath.Join(bin, "fixture-unknown-language-tool"), filepath.Join(bin, "fixture-unknown-language-runtime")
+	sandboxTestExecutable(t, tool, "#!/usr/bin/env fixture-unknown-language-runtime\n")
+	sandboxTestExecutable(t, interpreter, "#!/bin/sh\nexit 0\n")
+	args, err := appendSandboxExecutableMounts(nil, []string{tool, interpreter}, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sandboxTestMountContains(args, "--ro-bind", interpreter, interpreter) ||
+		!sandboxTestMountContains(args, "--ro-bind", tool, tool) {
+		t.Fatalf("arbitrary env interpreter closure omitted: %q", args)
+	}
+}
+
+func TestSandboxExecutableInterpreterReadsELFLoader(t *testing.T) {
+	const executable = "/bin/sh"
+	image, err := elf.Open(executable)
+	if err != nil {
+		t.Skipf("system shell is not ELF: %v", err)
+	}
+	defer image.Close()
+	var want string
+	for _, program := range image.Progs {
+		if program.Type == elf.PT_INTERP {
+			data := make([]byte, program.Filesz)
+			if _, err := program.ReadAt(data, 0); err != nil {
+				t.Fatal(err)
+			}
+			want = strings.TrimSuffix(string(data), "\x00")
+			break
+		}
+	}
+	if want == "" {
+		t.Skip("system shell is statically linked")
+	}
+	info, err := os.Stat(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, name, err := sandboxShebangInterpreter(executable, info)
+	if err != nil || got != want || name != "" {
+		t.Fatalf("ELF PT_INTERP not resolved: got=%q env=%q want=%q error=%v", got, name, want, err)
+	}
+}
+
+func TestAppendSandboxExecutableMountsRejectsInvalidEnvInterpreterName(t *testing.T) {
+	root, workspace := t.TempDir(), t.TempDir()
+	tool := filepath.Join(root, "bin", "tool")
+	sandboxTestExecutable(t, tool, "#!/usr/bin/env INVALID=VALUE\n")
+	if _, err := appendSandboxExecutableMounts(nil, []string{tool}, workspace); !errors.Is(err, ErrAgentShellIsolationUnavailable) {
+		t.Fatalf("malformed env interpreter unexpectedly accepted: %v", err)
+	}
+}
+
+func TestAppendSandboxExecutableMountsRejectsUnsafeShebangDependencies(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		interpreter func(t *testing.T, root string) string
+	}{
+		{"missing", func(t *testing.T, root string) string { return filepath.Join(root, "missing") }},
+		{"not-executable", func(t *testing.T, root string) string {
+			path := filepath.Join(root, "read-only")
+			sandboxTestExecutable(t, path, "#!/bin/sh\n")
+			if err := os.Chmod(path, 0600); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		}},
+		{"directory", func(t *testing.T, root string) string {
+			return root
+		}},
+		{"protected", func(t *testing.T, root string) string {
+			path := filepath.Join(root, ".ssh", "credential")
+			sandboxTestExecutable(t, path, "#!/bin/sh\n")
+			return path
+		}},
+		{"protected-link", func(t *testing.T, root string) string {
+			secret := filepath.Join(root, ".config", "private")
+			sandboxTestExecutable(t, secret, "#!/bin/sh\n")
+			alias := filepath.Join(root, "interpreter")
+			if err := os.Symlink(secret, alias); err != nil {
+				t.Fatal(err)
+			}
+			return alias
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root, workspace := t.TempDir(), t.TempDir()
+			interpreter := test.interpreter(t, root)
+			script := filepath.Join(root, "bin", "script")
+			sandboxTestExecutable(t, script, "#!"+interpreter+"\nexit 0\n")
+			_, err := appendSandboxExecutableMounts(nil, []string{script}, workspace)
+			if !errors.Is(err, ErrAgentShellIsolationUnavailable) {
+				t.Fatalf("unsafe shebang must fail closed: %v", err)
+			}
+		})
+	}
+}
+
+func TestAppendSandboxExecutableMountsRejectsInterpreterCyclesAndDeepChains(t *testing.T) {
+	for _, chainSize := range []int{2, 7} {
+		t.Run(fmt.Sprint(chainSize), func(t *testing.T) {
+			root, workspace := t.TempDir(), t.TempDir()
+			files := make([]string, chainSize)
+			for i := range files {
+				files[i] = filepath.Join(root, fmt.Sprintf("script-%d", i))
+			}
+			for i, file := range files {
+				next := files[(i+1)%len(files)]
+				if chainSize != 2 && i == len(files)-1 {
+					next = "/bin/sh"
+				} else if i == len(files)-1 {
+					next = files[0]
+				}
+				sandboxTestExecutable(t, file, "#!"+next+"\n")
+			}
+			_, err := appendSandboxExecutableMounts(nil, []string{files[0]}, workspace)
+			if !errors.Is(err, ErrAgentShellIsolationUnavailable) {
+				t.Fatalf("cyclic or excessive shebang closure must fail: %v", err)
+			}
+		})
+	}
+}
+
+func TestAppendSandboxExecutableMountsInterpreterBudgetIsAtomic(t *testing.T) {
+	root, workspace := t.TempDir(), t.TempDir()
+	paths := make([]string, 255)
+	for i := range paths {
+		paths[i] = filepath.Join(root, "bin", fmt.Sprintf("tool-%03d", i))
+		sandboxTestExecutable(t, paths[i], "#!/bin/sh\n")
+	}
+	interpreter := filepath.Join(root, "runtime", "interpreter")
+	script := filepath.Join(root, "bin", "script")
+	sandboxTestExecutable(t, interpreter, "#!/bin/sh\n")
+	sandboxTestExecutable(t, script, "#!"+interpreter+"\n")
+	paths = append(paths, script)
+	args, err := appendSandboxExecutableMounts(nil, paths, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(args) > 2048 {
+		t.Fatalf("mount budget exceeded: %d", len(args))
+	}
+	if sandboxTestMountContains(args, "--ro-bind", script, script) ||
+		sandboxTestMountContains(args, "--ro-bind", interpreter, interpreter) {
+		t.Fatalf("partial shebang closure escaped mapping budget: %q", args)
+	}
+}
 
 func TestAppendSandboxExecutableMountsFilesAndAliases(t *testing.T) {
 	root, workspace := t.TempDir(), t.TempDir()

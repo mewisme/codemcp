@@ -66,7 +66,7 @@ func (linuxAgentCommandSandbox) Prepare(ctx context.Context, request AgentProces
 		}
 	}
 	args := []string{"--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--tmpfs", "/", "--proc", "/proc", "--dev", "/dev"}
-	for _, mount := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt"} {
+	for _, mount := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64"} {
 		args, err = sandboxSystemMount(args, mount)
 		if err != nil {
 			cleanup()
@@ -227,7 +227,7 @@ func validateSandboxExecutable(executable, root string) error {
 	if err != nil {
 		return fmt.Errorf("%w: resolve shell executable: %v", ErrAgentShellIsolationUnavailable, err)
 	}
-	for _, mount := range []string{root, "/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt"} {
+	for _, mount := range []string{root, "/usr", "/bin", "/sbin", "/lib", "/lib64"} {
 		if sandboxPathWithin(mount, path) {
 			return nil
 		}

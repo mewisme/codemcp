@@ -92,7 +92,7 @@ func discoverSandboxExecutablePaths(inherited []string, workspaceRoot string) ([
 			}
 			// Already read-only mounted system roots need no per-file discovery.
 			if within("/usr", dir) || within("/bin", dir) || within("/sbin", dir) ||
-				within("/lib", dir) || within("/lib64", dir) || within("/opt", dir) {
+				within("/lib", dir) || within("/lib64", dir) {
 				addDir(dir)
 				continue
 			}
