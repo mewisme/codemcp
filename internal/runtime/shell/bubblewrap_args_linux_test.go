@@ -107,3 +107,44 @@ func TestPrepareBubblewrapArgumentsRejectsTooManyParsedArguments(t *testing.T) {
 		t.Fatalf("Bubblewrap argument count beyond safety budget accepted: %v", err)
 	}
 }
+
+func TestPrepareBubblewrapArgumentsStartsBackgroundWithFD(t *testing.T) {
+	bwrap, err := exec.LookPath("bwrap")
+	if err != nil {
+		t.Skipf("Bubblewrap unavailable: %v", err)
+	}
+	args := []string{
+		"--unshare-all", "--die-with-parent", "--new-session", "--tmpfs", "/",
+		"--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",
+		"--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+		"--proc", "/proc", "--dev", "/dev", "--dir", "/tmp",
+	}
+	for i := 0; i < 400; i++ {
+		args = append(args, "--dir", fmt.Sprintf("/tmp/fixture-%03d", i))
+	}
+	args = append(args, "--", "/bin/sh", "-c", "printf background-sandbox-ok")
+	wrapped, manifest, err := prepareBubblewrapArguments(args, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest == nil {
+		t.Fatal("large background launch did not use argument fd")
+	}
+	defer manifest.Close()
+	cmd := exec.Command(bwrap, wrapped...)
+	cmd.ExtraFiles = []*os.File{manifest}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start Bubblewrap process with inherited fd: %v", err)
+	}
+	if err := cmd.Wait(); err != nil {
+		if strings.Contains(stderr.String(), "Operation not permitted") || strings.Contains(stderr.String(), "Creating new namespace failed") {
+			t.Skipf("nested Bubblewrap namespaces unavailable: %s", stderr.String())
+		}
+		t.Fatalf("background Bubblewrap process failed: %v: %s", err, stderr.String())
+	}
+	if stdout.String() != "background-sandbox-ok" {
+		t.Fatalf("unexpected background Bubblewrap output: %q", stdout.String())
+	}
+}
