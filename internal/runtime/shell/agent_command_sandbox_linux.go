@@ -98,7 +98,22 @@ func (linuxAgentCommandSandbox) Prepare(ctx context.Context, request AgentProces
 	if len(original.Args) > 1 {
 		args = append(args, original.Args[1:]...)
 	}
-	cmd := exec.CommandContext(ctx, bwrap, args...)
+	transportedArgs, manifest, err := prepareBubblewrapArguments(args, scratch)
+	if err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf("%w: prepare Bubblewrap argument transport: %v", ErrAgentShellIsolationUnavailable, err)
+	}
+	if manifest != nil {
+		previousCleanup := cleanup
+		cleanup = func() {
+			_ = manifest.Close()
+			previousCleanup()
+		}
+	}
+	cmd := exec.CommandContext(ctx, bwrap, transportedArgs...)
+	if manifest != nil {
+		cmd.ExtraFiles = []*os.File{manifest}
+	}
 	cmd.Dir = "/"
 	cmd.Env = childEnv
 	cmd.Stdin = original.Stdin
