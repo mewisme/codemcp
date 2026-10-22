@@ -96,9 +96,11 @@ func (set *sandboxExecutableMountSet) include(path, workspaceRoot string, availa
 		return nil
 	}
 	if interpreter != "" {
-		return set.include(interpreter, workspaceRoot, available, seen, depth+1)
+		if err := set.include(interpreter, workspaceRoot, available, seen, depth+1); err != nil {
+			return err
+		}
 	}
-	return nil
+	return set.includeELFRunpathLibraries(resolved, workspaceRoot, map[string]bool{}, 0)
 }
 
 func sandboxShebangInterpreter(path string, validated os.FileInfo) (absolute, envName string, err error) {

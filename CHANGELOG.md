@@ -79,7 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Linux managed-shell toolchain mounts now inspect bounded shebang chains and ELF `PT_INTERP` to locate interpreter executables without granting broad host filesystem mounts. `#!/usr/bin/env` accepts arbitrary safe executable names rather than a language allowlist; protected paths, invalid links and interpreter cycles fail closed. Removed the blanket read-only `/opt` system mount so third-party executables must use scoped per-file mappings. The remaining dynamic shared-library closure and complete Bubblewrap integration tests are still outstanding.
+- Managed Linux agent executable closure now discovers ELF `DT_NEEDED` libraries from explicit `RUNPATH`/`RPATH` entries (including `$ORIGIN` paths), recursively maps individual trusted shared-library files, and rejects protected library sources without binding whole runtime directories. Synthetic GCC-built dynamic executable tests cover permitted and protected library locations. Broader loader search rules and full Bubblewrap runtime regression remain pending.
+
+- Linux managed-shell toolchain mounts now inspect bounded shebang chains and ELF `PT_INTERP` to locate interpreter executables without granting broad host filesystem mounts. `#!/usr/bin/env` accepts arbitrary safe executable names rather than a language allowlist; protected paths, invalid links and interpreter cycles fail closed. Removed the blanket read-only `/opt` system mount so third-party executables must use scoped per-file mappings. Additional dynamic-loader search paths and complete Bubblewrap integration tests remain outstanding.
 
 - Fixed Linux managed-shell Bubblewrap `--args FD` dispatch: only sandbox setup options are loaded from the argument file; the command and its arguments remain on the caller argv as required by Bubblewrap. Previously a large mount plan could produce only a usage message because Bubblewrap received no executable. Added regression assertions that the FD manifest contains options and preserves the inline command, and rejects manifests without a command.
 
