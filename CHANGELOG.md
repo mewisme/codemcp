@@ -79,7 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Linux Bubblewrap launch now supports passing large argument manifests through an unlinked private file descriptor (`--args FD`) instead of process argv. This avoids the host argv and Bubblewrap option-count limits for long mount plans and commands without copying environment values into the argument manifest; tests cover NUL validation, manifest ordering and a real Bubblewrap fd handoff.
+- Fixed Linux managed-shell Bubblewrap `--args FD` dispatch: only sandbox setup options are loaded from the argument file; the command and its arguments remain on the caller argv as required by Bubblewrap. Previously a large mount plan could produce only a usage message because Bubblewrap received no executable. Added regression assertions that the FD manifest contains options and preserves the inline command, and rejects manifests without a command.
+
+- Linux Bubblewrap launch now supports passing large argument manifests through an unlinked private file descriptor (`--args FD`) instead of process argv. This reduces host `execve` argv pressure for long mount plans without changing Bubblewrap's independent 9,000-parsed-argument limit; executable mount counts remain separately bounded. The manifest excludes environment values; tests cover NUL validation, manifest ordering and a real Bubblewrap fd handoff.
 
 - Managed Linux agent shells now bound external executable mounts to avoid both the previous 4,096-executable startup failure and Bubblewrap's 9,000-argument limit, prioritizing the selected shell provider and earlier host PATH entries. PATH discovery preserves user ordering; Bubblewrap also accepts commands with empty Args and preserves explicit argv[0]. Added regression coverage for oversized lists, the Bubblewrap argument budget and environment-value exposure; tools beyond the current mount budget still need on-demand closure support. Full Bubblewrap integration tests remain required before acceptance.
 

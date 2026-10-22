@@ -17,7 +17,9 @@ func prepareBubblewrapArguments(args []string, scratch string) ([]string, *os.Fi
 	const inlineArgumentLimit = 768
 	const inlineByteLimit = 64 * 1024
 	const maximumArgumentBytes = 8 * 1024 * 1024
-	const maximumArguments = 32768
+	// Bubblewrap enforces a separate 9,000 parsed-argument ceiling even
+	// when the options arrive through --args FD. Reserve headroom below it.
+	const maximumArguments = 8192
 	bytes := 0
 	for _, argument := range args {
 		if strings.IndexByte(argument, 0) >= 0 {
@@ -34,6 +36,24 @@ func prepareBubblewrapArguments(args []string, scratch string) ([]string, *os.Fi
 	if len(args) <= inlineArgumentLimit && bytes <= inlineByteLimit {
 		return args, nil, nil
 	}
+	// Bubblewrap's --args FD parses setup options only. COMMAND [ARGS...]
+	// must remain in the main argv; placing them in the manifest causes bwrap
+	// to print usage because the top-level parser has no command to execute.
+	separator := -1
+	for index, argument := range args {
+		if argument == "--" {
+			separator = index
+			break
+		}
+	}
+	if separator < 0 || separator+1 >= len(args) || args[separator+1] == "" {
+		return nil, nil, errors.New("Bubblewrap argument manifest needs an external command")
+	}
+	options := args[:separator]
+	command := args[separator+1:]
+	if len(command) > inlineArgumentLimit || len(command) > maximumArguments {
+		return nil, nil, errors.New("Bubblewrap command argument count exceeds budget")
+	}
 	f, err := os.CreateTemp(scratch, ".bwrap-args-")
 	if err != nil {
 		return nil, nil, fmt.Errorf("create Bubblewrap argument manifest: %w", err)
@@ -47,7 +67,7 @@ func prepareBubblewrapArguments(args []string, scratch string) ([]string, *os.Fi
 		return nil, nil, err
 	}
 	writer := bufio.NewWriter(f)
-	for _, argument := range args {
+	for _, argument := range options {
 		if _, err := writer.WriteString(argument); err != nil {
 			return failure(fmt.Errorf("write Bubblewrap argument manifest: %w", err))
 		}
@@ -61,5 +81,8 @@ func prepareBubblewrapArguments(args []string, scratch string) ([]string, *os.Fi
 	if _, err := f.Seek(0, 0); err != nil {
 		return failure(fmt.Errorf("rewind Bubblewrap argument manifest: %w", err))
 	}
-	return []string{"--args", "3"}, f, nil
+	mainArgs := make([]string, 0, len(command)+3)
+	mainArgs = append(mainArgs, "--args", "3", "--")
+	mainArgs = append(mainArgs, command...)
+	return mainArgs, f, nil
 }
