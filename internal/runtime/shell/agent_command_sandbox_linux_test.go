@@ -168,6 +168,13 @@ func TestManagedShellSyntheticHostToolchainsBaseline(t *testing.T) {
 			t.Fatalf("synthetic host toolchain %s unavailable: %v %s", name, err, output)
 		}
 	}
+	linked := filepath.Join(bin, "cm-fixture-go-linked")
+	if err := os.Symlink("cm-fixture-go", linked); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command(linked).CombinedOutput(); err != nil || strings.TrimSpace(string(output)) != "go-host-ok" {
+		t.Fatalf("symlinked host toolchain unavailable: %v %s", err, output)
+	}
 	secretPath := filepath.Join(hostHome, ".ssh", "fixture-key")
 	if err := os.MkdirAll(filepath.Dir(secretPath), 0700); err != nil {
 		t.Fatal(err)
@@ -199,4 +206,32 @@ func TestManagedShellSyntheticHostToolchainsBaseline(t *testing.T) {
 		t.Fatalf("managed toolchain probe failed: %v %s", err, output)
 	}
 	t.Logf("host-only developer toolchain visibility in managed sandbox: %s", output)
+
+	shellManager, workspaceID, _ := newShellTestManager(t)
+	processes := NewProcessManager(shellManager.workspaces, shellManager)
+	t.Cleanup(func() {
+		_ = processes.CleanupAgentResources(context.Background(), identity)
+		_ = processes.Shutdown(context.Background())
+	})
+	backgroundProbe := fmt.Sprintf("sh -c 'if test -x %q; then printf linked-tool-mounted; else printf linked-tool-not-mounted; fi; test ! -e %q'", linked, secretPath)
+	started, err := processes.Start(ctx, workspaceID, backgroundProbe)
+	if err != nil {
+		t.Fatalf("background nested shell probe unavailable: %v", err)
+	}
+	processes.mu.Lock()
+	tracked := processes.processes[started.ID]
+	processes.mu.Unlock()
+	if tracked == nil {
+		t.Fatal("background nested shell probe was not tracked")
+	}
+	select {
+	case <-tracked.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("background nested shell probe timed out")
+	}
+	result, err := processes.OutputContext(ctx, workspaceID, started.ID, 256)
+	if err != nil || result.Running || !strings.HasPrefix(strings.TrimSpace(result.Stdout), "linked-tool-") {
+		t.Fatalf("background nested shell probe failed: %+v %v", result, err)
+	}
+	t.Logf("symlinked host-only toolchain visibility in background nested shell: %s", result.Stdout)
 }
