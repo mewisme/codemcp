@@ -38,6 +38,7 @@ func (linuxAgentCommandSandbox) Prepare(ctx context.Context, request AgentProces
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: discover available host commands: %v", ErrAgentShellIsolationUnavailable, err)
 	}
+	executables = prioritizeSandboxCommandExecutables(executables, original.Args)
 	if err := validateSandboxExecutable(original.Path, root); err != nil {
 		// Configured shell providers may live outside the system roots and
 		// effective PATH; mount only their verified executable file.

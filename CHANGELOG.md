@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Linux managed shells now prioritize executables named by a bounded inspection of their command arguments and shell source before mapping optional host PATH binaries. This makes explicitly invoked custom tools reachable beyond the 256-file mount budget without mounting whole toolchain folders; regression tests cover late-PATH ordering and the real Bubblewrap foreground command path. Dynamically constructed commands and full OS-level acceptance remain pending.
+
 - Managed Linux executable closure now rejects an unavailable `#!/usr/bin/env` interpreter for a required shell provider, while skipping an invalid optional PATH entry without blocking unrelated agents. System executable symlinks are resolved and checked before trusting their target, preventing references to protected host paths. Added synthetic missing-interpreter and optional-tool regression coverage.
 
 - Linux managed-agent shell preparation now skips broken **optional** PATH executables (such as invalid shebang or symlink closures) while failing closed for the selected required shell provider. This prevents an unrelated host utility from denying every agent shell launch; regression tests check both paths. Foreground/background end-to-end verification remains separate.

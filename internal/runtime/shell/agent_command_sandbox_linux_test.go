@@ -246,3 +246,41 @@ func TestManagedShellSyntheticHostToolchainsBaseline(t *testing.T) {
 		t.Fatalf("background host executable probe failed: %+v %v", result, err)
 	}
 }
+
+func TestManagedShellPrioritizesExecutableAfterMountBudget(t *testing.T) {
+	if _, err := trustedBubblewrap(); err != nil {
+		t.Skipf("Bubblewrap unavailable: %v", err)
+	}
+	workspace, toolsRoot := t.TempDir(), t.TempDir()
+	bin := filepath.Join(toolsRoot, "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 280; i++ {
+		name := filepath.Join(bin, fmt.Sprintf("early-%03d", i))
+		if err := os.WriteFile(name, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	late := filepath.Join(bin, "custom-late-tool")
+	if err := os.WriteFile(late, []byte("#!/bin/sh\nprintf 'late-tool-ready\\n'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	identity := AgentIdentity{ID: "agent_abcdef1234567897", Generation: 1}
+	t.Cleanup(func() { _ = CleanupAgentShellEnvironment(identity) })
+	ctx := WithAgentIdentity(context.Background(), identity)
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "custom-late-tool")
+	cmd.Dir, cmd.Env = workspace, []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	sandboxed, cleanup, err := PrepareRestrictedAgentCommand(ctx, AgentProcessRequest{
+		WorkspaceID: "workspace-fixture", WorkspaceRoot: workspace, CWD: workspace, Identity: identity,
+	}, cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	output, err := sandboxed.CombinedOutput()
+	if err != nil || !strings.Contains(string(output), "late-tool-ready") {
+		t.Fatalf("late PATH executable was not usable through Bubblewrap: %v: %s", err, output)
+	}
+}
