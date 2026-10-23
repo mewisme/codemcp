@@ -60,7 +60,7 @@ func (linuxAgentCommandSandbox) Prepare(ctx context.Context, request AgentProces
 		cleanup()
 		return nil, nil, fmt.Errorf("%w: scratch overlaps writable workspace", ErrAgentShellIsolationUnavailable)
 	}
-	for _, name := range []string{"home", "home/.cm", "home/.config", "home/.cache", "home/.local", "go", "cache"} {
+	for _, name := range []string{"home", "home/.cm", "home/.config", "home/.cache", "home/.local", "go", "go/pkg", "go/pkg/mod", "cache"} {
 		if err := os.MkdirAll(filepath.Join(scratch, name), 0700); err != nil {
 			cleanup()
 			return nil, nil, fmt.Errorf("%w: initialize scratch: %v", ErrAgentShellIsolationUnavailable, err)
@@ -83,6 +83,11 @@ func (linuxAgentCommandSandbox) Prepare(ctx context.Context, request AgentProces
 		}
 	}
 	args = append(args, "--bind", scratch, "/tmp", "--bind", root, root, "--tmpfs", leaseDirectory)
+	args, err = appendSandboxGoModuleCacheMount(args, root)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
 	args, err = appendSandboxExecutableMountsRequired(args, executables, root, original.Path)
 	if err != nil {
 		cleanup()
@@ -285,7 +290,7 @@ func sandboxCommandEnvironment(inherited []string, root string, discoveredDirect
 	return []string{
 		"HOME=/tmp/home", "USER=agent", "LOGNAME=agent", "TMPDIR=/tmp", "PATH=" + strings.Join(mergeExecutablePath(path), string(os.PathListSeparator)),
 		"CM_CONFIG_DIR=/tmp/home/.cm", "XDG_CONFIG_HOME=/tmp/home/.config", "XDG_CACHE_HOME=/tmp/home/.cache", "XDG_DATA_HOME=/tmp/home/.local",
-		"GOPATH=/tmp/go", "GOCACHE=/tmp/cache", "GOPROXY=off", "GOSUMDB=off", "GOTELEMETRY=off",
+		"GOPATH=/tmp/go", "GOMODCACHE=/tmp/go/pkg/mod", "GOCACHE=/tmp/cache", "GOPROXY=off", "GOSUMDB=off", "GOTELEMETRY=off",
 		"CI=true", "PAGER=cat", "GIT_PAGER=cat", "NO_COLOR=1", "LANG=C", "TERM=dumb",
 	}
 }
