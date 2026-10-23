@@ -73,6 +73,11 @@ Official release builds receive the product telemetry endpoint at release build 
 
 CodeMCP cannot contain hostile native code already executing with the same OS permissions. Use an OS sandbox, container/VM, restricted account, or separate machine when that isolation is required.
 
+The [native execution and protected credential architecture contract](native-execution-and-credential-boundaries.md)
+describes the proposed distinct worker and broker OS identities, migration
+constraints, and required platform checks. It is not an implemented or
+released protection guarantee.
+
 ### Static analysis and accepted residual risks
 
 `make security-gosec` compares individual findings against the reviewed, versioned
