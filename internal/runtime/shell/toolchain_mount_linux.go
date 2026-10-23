@@ -229,6 +229,21 @@ func appendSandboxExecutableMountsRequired(args []string, files []string, worksp
 		}
 	}
 	processed := make(map[string]bool, len(files))
+	// The required shell provider must be resolved before optional PATH
+	// entries. Otherwise a large host PATH can fill the mount budget first,
+	// silently omit the provider, and leave every agent command unlaunchable.
+	if required != "" {
+		if !filepath.IsAbs(required) || filepath.Clean(required) != required {
+			return nil, fmt.Errorf("%w: required shell executable is not absolute", ErrAgentShellIsolationUnavailable)
+		}
+		if err := mounts.include(required, workspaceRoot, available, map[string]bool{}, 0); err != nil {
+			return nil, err
+		}
+		if len(mounts.regular)+len(mounts.links) > maximumMappedExecutables || mounts.mountPathBytes > maximumMountPathBytes {
+			return nil, fmt.Errorf("%w: required shell executable exceeds safe mount budget", ErrAgentShellIsolationUnavailable)
+		}
+		processed[required] = true
+	}
 	for _, original := range files {
 		if !filepath.IsAbs(original) || filepath.Clean(original) != original ||
 			sandboxPathWithin(workspaceRoot, original) || sandboxPreMountedExecutable(original) || processed[original] {

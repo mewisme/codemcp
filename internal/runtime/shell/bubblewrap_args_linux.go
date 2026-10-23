@@ -11,8 +11,9 @@ import (
 )
 
 // Bubblewrap can read a NUL-delimited argument manifest from an inherited fd.
-// Using that fd for large mount plans avoids both execve's argv size limit and
-// the Bubblewrap argv count ceiling without putting the manifest on disk.
+// Using that fd for large mount plans reduces execve argv pressure without
+// putting the manifest on disk. The separate Bubblewrap parsed-option limit
+// still applies and is bounded below.
 func prepareBubblewrapArguments(args []string, scratch string) ([]string, *os.File, error) {
 	const inlineArgumentLimit = 768
 	const inlineByteLimit = 64 * 1024

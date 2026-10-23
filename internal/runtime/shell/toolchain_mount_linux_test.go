@@ -394,3 +394,40 @@ func TestAppendSandboxExecutableMountsStaysWithinBubblewrapArgumentBudget(t *tes
 		t.Fatal("first executable omitted from bounded PATH")
 	}
 }
+
+func TestAppendSandboxExecutableMountsRequiredProviderAfterOptionalBudget(t *testing.T) {
+	root, workspace := t.TempDir(), t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	paths := make([]string, 0, 302)
+	for i := 0; i < 300; i++ {
+		path := filepath.Join(bin, fmt.Sprintf("optional-%03d", i))
+		sandboxTestExecutable(t, path, "#!/bin/sh\nexit 0\n")
+		paths = append(paths, path)
+	}
+	provider := filepath.Join(bin, "mandatory-shell")
+	sandboxTestExecutable(t, provider, "#!/bin/sh\nprintf required\n")
+	paths = append(paths, provider)
+	args, err := appendSandboxExecutableMountsRequired(nil, paths, workspace, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sandboxTestMountContains(args, "--ro-bind", provider, provider) {
+		t.Fatal("mandatory shell provider was skipped after optional mount budget")
+	}
+	if sandboxTestMountContains(args, "--ro-bind", paths[299], paths[299]) {
+		t.Fatal("mount planner unexpectedly ignored bounded optional budget")
+	}
+}
+
+func TestAppendSandboxExecutableMountsRequiredMissingFailsEvenWhenOmittedFromPATH(t *testing.T) {
+	root, workspace := t.TempDir(), t.TempDir()
+	optional := filepath.Join(root, "bin", "optional")
+	sandboxTestExecutable(t, optional, "#!/bin/sh\nexit 0\n")
+	required := filepath.Join(root, "bin", "missing-required")
+	if _, err := appendSandboxExecutableMountsRequired(nil, []string{optional}, workspace, required); !errors.Is(err, ErrAgentShellIsolationUnavailable) {
+		t.Fatalf("missing mandatory shell provider was accepted: %v", err)
+	}
+}
