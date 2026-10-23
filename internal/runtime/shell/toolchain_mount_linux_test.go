@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -429,5 +430,44 @@ func TestAppendSandboxExecutableMountsRequiredMissingFailsEvenWhenOmittedFromPAT
 	required := filepath.Join(root, "bin", "missing-required")
 	if _, err := appendSandboxExecutableMountsRequired(nil, []string{optional}, workspace, required); !errors.Is(err, ErrAgentShellIsolationUnavailable) {
 		t.Fatalf("missing mandatory shell provider was accepted: %v", err)
+	}
+}
+
+func TestRequiredProviderAfterOptionalBudgetRunsInsideBubblewrap(t *testing.T) {
+	bwrap, err := exec.LookPath("bwrap")
+	if err != nil {
+		t.Skipf("Bubblewrap unavailable: %v", err)
+	}
+	root, workspace := t.TempDir(), t.TempDir()
+	bin := filepath.Join(root, "bin")
+	paths := make([]string, 0, 281)
+	for i := 0; i < 280; i++ {
+		file := filepath.Join(bin, fmt.Sprintf("optional-%03d", i))
+		sandboxTestExecutable(t, file, "#!/bin/sh\nexit 0\n")
+		paths = append(paths, file)
+	}
+	provider := filepath.Join(bin, "required-shell")
+	sandboxTestExecutable(t, provider, "#!/bin/sh\nprintf required-provider-ok\n")
+	paths = append(paths, provider)
+	args := []string{
+		"--unshare-all", "--die-with-parent", "--new-session", "--tmpfs", "/",
+		"--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",
+		"--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+		"--proc", "/proc", "--dev", "/dev", "--dir", "/tmp",
+	}
+	args, err = appendSandboxExecutableMountsRequired(args, paths, workspace, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args = append(args, "--", provider)
+	output, err := exec.Command(bwrap, args...).CombinedOutput()
+	if err != nil {
+		if strings.Contains(string(output), "Creating new namespace failed") || strings.Contains(string(output), "Operation not permitted") {
+			t.Skipf("nested Bubblewrap unavailable: %s", output)
+		}
+		t.Fatalf("required provider was not executable inside Bubblewrap: %v: %s", err, output)
+	}
+	if string(output) != "required-provider-ok" {
+		t.Fatalf("incorrect required-provider output: %q", output)
 	}
 }
