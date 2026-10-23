@@ -30,6 +30,7 @@ const (
 var (
 	ErrProcessRunning                   = errors.New("process is still running")
 	ErrProcessLimit                     = errors.New("background process limit reached")
+	ErrProcessManagerShuttingDown       = errors.New("background process manager is shutting down")
 	ErrAgentProcessIsolationUnavailable = errors.New("OS-enforced agent background process isolation is unavailable")
 )
 
@@ -154,6 +155,7 @@ type ProcessManager struct {
 	shell               *Manager
 	mu                  sync.RWMutex
 	processes           map[string]*managedProcess
+	shuttingDown        bool
 	closedAgents        map[string]struct{}
 	order               []string
 	maxFinished         int
@@ -374,6 +376,12 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		startedAt: time.Now().UTC().Format(time.RFC3339Nano), cmd: cmd, isolation: isolation, stdout: &logBuffer{}, stderr: &logBuffer{}, metadata: metadata, done: make(chan struct{}),
 	}
 	m.mu.Lock()
+	if m.shuttingDown {
+		m.mu.Unlock()
+		closePipes()
+		closeIsolation()
+		return StartResult{}, ErrProcessManagerShuttingDown
+	}
 	if _, closed := m.closedAgents[owner]; owner != "" && closed {
 		m.mu.Unlock()
 		closePipes()
@@ -607,7 +615,10 @@ func (m *ProcessManager) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	m.mu.RLock()
+	// Fence admissions before snapshotting. Start uses the same write lock
+	// to register processes, so no new process can escape this teardown.
+	m.mu.Lock()
+	m.shuttingDown = true
 	items := make([]*managedProcess, 0, len(m.processes))
 	for _, item := range m.processes {
 		item.mu.Lock()
@@ -617,7 +628,7 @@ func (m *ProcessManager) Shutdown(ctx context.Context) error {
 			items = append(items, item)
 		}
 	}
-	m.mu.RUnlock()
+	m.mu.Unlock()
 	if len(items) == 0 {
 		return nil
 	}

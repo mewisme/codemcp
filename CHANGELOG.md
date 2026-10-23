@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Background `ProcessManager.Shutdown` now permanently fences future process starts under the same admission mutex before snapshotting running processes. This prevents a concurrently admitted process from escaping shutdown; new regression coverage checks rejection after shutdown and idempotent teardown. Full package verification remains blocked by uncached Go `golang.org/x/sys` under the isolated offline runtime.
+
 - Linux sandbox ELF dependency closure now inspects `DT_NEEDED` even when a binary has no explicit RUNPATH and fails closed if an imported library cannot be verified in its scoped dependency closure or mounted system-library roots. Regression fixtures cover a deleted custom shared library, protected `.ssh` library, and real Bubblewrap execution of an ELF with a `$ORIGIN`-relative `.so`; this remains a bounded loader search rather than complete dynamic-linker emulation.
 
 - Linux managed shell mount planning now validates and reserves the required shell executable and its interpreter/library closure **before** consuming the bounded optional host PATH mount budget. Missing/unsafe required executables fail closed instead of being silently skipped when PATH contains hundreds of entries. Added isolated regression coverage for provider-last and provider-missing cases.

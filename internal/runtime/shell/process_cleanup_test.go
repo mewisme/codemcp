@@ -27,6 +27,34 @@ func TestProcessManagerCloseSubscriptionsClosesTerminalSubscribers(t *testing.T)
 	}
 }
 
+func TestProcessManagerShutdownRejectsNewBackgroundStarts(t *testing.T) {
+	if os.PathSeparator != '\\' && os.Getenv("SHELL") == "" {
+		t.Setenv("SHELL", "/bin/sh")
+	}
+	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
+	item, err := manager.Register(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := NewManager(manager, filepath.Join(t.TempDir(), "shell-state"))
+	processes := NewProcessManager(manager, shell)
+	if err := processes.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := processes.Start(context.Background(), item.ID, "printf should-not-launch"); !errors.Is(err, ErrProcessManagerShuttingDown) {
+		t.Fatalf("start after shutdown was not fenced: %v", err)
+	}
+	if err := processes.Shutdown(context.Background()); err != nil {
+		t.Fatalf("second shutdown is not idempotent: %v", err)
+	}
+	processes.mu.RLock()
+	count := len(processes.processes)
+	processes.mu.RUnlock()
+	if count != 0 {
+		t.Fatalf("shutdown left %d registered background processes", count)
+	}
+}
+
 func TestTerminalSourceOverflowSupportsAtomicSnapshotResubscription(t *testing.T) {
 	manager := NewProcessManager(nil, nil)
 	defer manager.CloseSubscriptions()
