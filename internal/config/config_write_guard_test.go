@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.mewis.me/codemcp/internal/secretstore"
 	"go.mewis.me/codemcp/internal/tunnel"
 )
 
@@ -22,6 +23,118 @@ func TestConfigWriteGuardAllowsFreshRoot(t *testing.T) {
 	}
 	if err := SaveAt(root, Default()); err != nil {
 		t.Fatalf("existing config SaveAt: %v", err)
+	}
+}
+
+func TestConfigGenericSaveCannotEraseMissingRuntimeCredential(t *testing.T) {
+	t.Cleanup(secretstore.UseFileForTesting())
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	cfg := Default()
+	cfg.Tunnel.APIKey = "runtime-secret"
+	if err := SaveAt(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := secretstore.New(root).Clear(tunnelRuntimeSecretName); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, "config.json")
+	tunnelPath := filepath.Join(root, "tunnel.json")
+	beforeConfig, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeTunnel, err := os.ReadFile(tunnelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeConfig, err := loadRuntimeAt(configPath, tunnelPath)
+	if err != nil {
+		t.Fatalf("runtime load should retain explicit missing-key recovery: %v", err)
+	}
+	if runtimeConfig.Tunnel.APIKey != "" {
+		t.Fatal("runtime load used missing tunnel credential")
+	}
+	if err := SaveAt(root, runtimeConfig); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("generic settings save accepted missing configured credential: %v", err)
+	}
+	if after, err := os.ReadFile(configPath); err != nil || string(after) != string(beforeConfig) {
+		t.Fatalf("config mutated after rejected save: %v", err)
+	}
+	if after, err := os.ReadFile(tunnelPath); err != nil || string(after) != string(beforeTunnel) {
+		t.Fatalf("tunnel metadata mutated after rejected save: %v", err)
+	}
+	if _, err := secretstore.New(root).Get(tunnelRuntimeSecretName); !errors.Is(err, secretstore.ErrNotFound) {
+		t.Fatalf("missing credential unexpectedly recreated: %v", err)
+	}
+}
+
+func TestConfigGenericSaveCannotRekeyMissingMasterKey(t *testing.T) {
+	t.Cleanup(secretstore.UseFileForTesting())
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	cfg := Default()
+	cfg.Tunnel.APIKey = "runtime-secret"
+	if err := SaveAt(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, "config.json")
+	before, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(root, "state", "secrets", ".master.key")
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadRuntimeAt(configPath, filepath.Join(root, "tunnel.json")); err == nil {
+		t.Fatal("runtime ignored lost master key")
+	}
+	if err := SaveAt(root, cfg); err == nil || !strings.Contains(err.Error(), "master key") {
+		t.Fatalf("settings save accepted missing master key: %v", err)
+	}
+	if after, err := os.ReadFile(configPath); err != nil || string(after) != string(before) {
+		t.Fatalf("config mutated after lost master key: %v", err)
+	}
+	if _, err := os.Lstat(keyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing master key was silently replaced: %v", err)
+	}
+}
+
+func TestConfigRootMarkerLossCannotReclaimExistingCredentialState(t *testing.T) {
+	t.Cleanup(secretstore.UseFileForTesting())
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	cfg := Default()
+	cfg.Tunnel.APIKey = "runtime-secret"
+	if err := SaveAt(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(root, ".cm-root")
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, "config.json")
+	before, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range []func() error{
+		func() error { _, err := LoadAt(root); return err },
+		func() error { return SaveAt(root, cfg) },
+	} {
+		if err := operation(); err == nil || !strings.Contains(err.Error(), "root marker") {
+			t.Fatalf("accepted credential-owned root with lost marker: %v", err)
+		}
+		if after, err := os.ReadFile(configPath); err != nil || string(after) != string(before) {
+			t.Fatalf("config changed after marker loss: %v", err)
+		}
+		if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("missing marker was silently restored: %v", err)
+		}
+	}
+	if value, err := secretstore.New(root).Get(tunnelRuntimeSecretName); err != nil || value != "runtime-secret" {
+		t.Fatalf("credential changed when marker disappeared: %q, %v", value, err)
 	}
 }
 

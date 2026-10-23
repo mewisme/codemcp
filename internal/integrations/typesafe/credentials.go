@@ -34,5 +34,10 @@ func LoadAPIKey(root string) (string, error) {
 }
 
 func UpdateAPIKey(root, value string) error {
-	return secretstore.New(root).Set(APIKeySecretName, strings.TrimSpace(value))
+	value = strings.TrimSpace(value)
+	store := secretstore.New(root)
+	if value == "" {
+		return store.Clear(APIKeySecretName)
+	}
+	return store.Put(APIKeySecretName, value)
 }

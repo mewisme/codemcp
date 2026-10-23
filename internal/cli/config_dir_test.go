@@ -149,7 +149,7 @@ func TestRemoveConfigRootRequiresManagedCustomRoot(t *testing.T) {
 	if err := removeConfigRoot(custom); err == nil {
 		t.Fatal("unmanaged custom root was removed")
 	}
-	if err := configformat.MarkRoot(custom); err != nil {
+	if err := config.SaveAt(custom, config.Default()); err != nil {
 		t.Fatal(err)
 	}
 	if err := removeConfigRoot(custom); err != nil {
@@ -157,5 +157,18 @@ func TestRemoveConfigRootRequiresManagedCustomRoot(t *testing.T) {
 	}
 	if _, err := os.Stat(custom); !os.IsNotExist(err) {
 		t.Fatalf("managed custom root still exists: %v", err)
+	}
+}
+
+func TestRemoveConfigRootRejectsMarkerWithoutConfig(t *testing.T) {
+	custom := filepath.Join(t.TempDir(), "incomplete")
+	if err := configformat.MarkRoot(custom); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeConfigRoot(custom); err == nil {
+		t.Fatal("marker-only root was removed without valid configuration")
+	}
+	if _, err := os.Stat(filepath.Join(custom, ".cm-root")); err != nil {
+		t.Fatalf("rejected removal modified root ownership marker: %v", err)
 	}
 }

@@ -23,9 +23,14 @@ func configureCommandLifecycle(cmd *exec.Cmd) {
 }
 
 func signalCommandTree(cmd *exec.Cmd, force bool) error {
-	if cmd == nil || cmd.Process == nil {
+	if cmd == nil || cmd.Process == nil || cmd.Process.Pid <= 0 {
 		return os.ErrProcessDone
 	}
+	if cmd.SysProcAttr == nil || !cmd.SysProcAttr.Setpgid || cmd.SysProcAttr.Pgid != 0 {
+		return errors.New("refusing process-group signal without an owned process group")
+	}
+	// Group signals do not reach children that call setsid/setpgid. Complete
+	// confinement of such descendants requires an OS-owned supervisor.
 	signal := syscall.SIGINT
 	if force {
 		signal = syscall.SIGKILL

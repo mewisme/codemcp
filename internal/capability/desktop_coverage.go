@@ -457,7 +457,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.SourceEvidence = "desktop/src/operator/approvals/decisions.ts; desktop/src/operator/approvals/confirmation.tsx; desktop/src/operator/client.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go"
 				row.TestEvidence = []string{
 					"internal/runtime/desktoptransport/approval_management_contract_test.go#TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants",
-					"internal/runtime/desktoptransport/approval_confirmation_gate_phase21_test.go#TestDesktopReviewerDecisionsRequireNativeConfirmation",
+					"internal/runtime/desktoptransport/approval_confirmation_gate_test.go#TestDesktopReviewerDecisionsRequireNativeConfirmation",
 					"desktop/src/operator/approvals/index.test.tsx#revalidates the Go request before a native approval and blocks a changed deadline",
 					"desktop/src/operator/approvals/index.test.tsx#rejects confirmation after target generation changes",
 					"desktop/src/operator/approvals/index.test.tsx#submits one decision while an approval response is in flight",
@@ -506,7 +506,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.Progress = "Canonical Go server/authorization status or unavailable result, never a fabricated connected state"
 				row.SourceEvidence = "desktop/src/operator/upstream/index.tsx; desktop/src/operator/upstream/model.ts; internal/application/upstream.go; internal/runtime/desktoptransport/operations.go"
 				row.TestEvidence = []string{
-					"internal/runtime/desktoptransport/upstream_status_phase21_test.go#TestDesktopUpstreamInspectionAndOAuthOfflineOwner",
+					"internal/runtime/desktoptransport/upstream_status_contract_test.go#TestDesktopUpstreamInspectionAndOAuthOfflineOwner",
 					"desktop/src/operator/upstream/inspection-owner.test.tsx#presents disabled status without implying Live and never discovers tools automatically",
 					"desktop/src/operator/upstream/inspection-owner.test.tsx#exposes a first-class OAuth state without starting a browser or fabricating an authorization",
 				}
@@ -528,7 +528,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.Progress = "Go canonical managed-agent lifecycle state/revision or coded denial; idle, cancelled and unavailable remain distinct"
 				row.SourceEvidence = "desktop/src/operator/agents/index.tsx; desktop/src/operator/agents/actions.ts; desktop/src/operator/client.ts; internal/application/managed_agent.go; internal/runtime/desktoptransport/operations.go"
 				row.TestEvidence = []string{
-					"internal/runtime/desktoptransport/agent_management_phase21_test.go#TestDesktopManagedAgentAuthenticatedOfflineLifecycle",
+					"internal/runtime/desktoptransport/agent_management_lifecycle_test.go#TestDesktopManagedAgentAuthenticatedOfflineLifecycle",
 					"desktop/src/operator/agents/managed-agent-lifecycle.test.tsx#reads canonical detail, waits on an observed revision, and sends only an idle follow-up",
 					"desktop/src/operator/agents/index.test.tsx#discards in-flight list responses after a runtime binding switch",
 					"desktop/src/operator/agents/index.test.tsx#submits a cancellation to the bound Go runtime only after confirmation",
@@ -564,7 +564,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.Progress = "Go-owned provider list/detail or coded not-found/denied result; never status-derived invented providers"
 				row.SourceEvidence = "desktop/src/operator/llm/index.tsx; desktop/src/operator/llm/model.ts; internal/application/llm.go; internal/runtime/desktoptransport/operations.go"
 				row.TestEvidence = []string{
-					"internal/runtime/desktoptransport/llm_provider_reads_phase21_test.go#TestDesktopLLMProviderReadsAuthenticatedAndRedacted",
+					"internal/runtime/desktoptransport/llm_provider_reads_contract_test.go#TestDesktopLLMProviderReadsAuthenticatedAndRedacted",
 					"desktop/src/operator/llm/provider-reads.test.tsx#uses authenticated canonical provider list and detail, not status inventory",
 					"desktop/src/operator/llm/provider-reads.test.tsx#rejects missing, foreign, malformed and duplicated provider reads",
 				}
@@ -586,7 +586,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.Progress = "Go-authoritative persisted TypeSafeStatus with enabled, model and credential-configured flags, without treating no-key as ready"
 				row.SourceEvidence = "desktop/src/operator/integrations/model.ts; desktop/src/operator/integrations/index.tsx; internal/application/typesafe.go; internal/runtime/desktoptransport/operations.go"
 				row.TestEvidence = []string{
-					"internal/runtime/desktoptransport/integration_mutations_phase21_test.go#TestDesktopTypeSafeMutationsAreConfirmedPersistedAndOffline",
+					"internal/runtime/desktoptransport/integration_mutations_contract_test.go#TestDesktopTypeSafeMutationsAreConfirmedPersistedAndOffline",
 					"desktop/src/operator/integrations/confirmed-typesafe-mutation.test.ts#requests both mutations with confirmation and preserves the Go status distinction",
 					"desktop/src/operator/integrations/confirmed-typesafe-mutation.test.ts#rejects invalid Go status and propagates denied mutations instead of implying success",
 				}
@@ -608,40 +608,40 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.Progress = "Go-authored workspace-scoped context snapshot or real index status/mutation receipt, with post-action terminal read for freshness"
 				row.SourceEvidence = "desktop/src/workspace-management/client.ts; desktop/src/workspace-management/context-controls.tsx; desktop/src/workspace-management/codegraph.tsx; internal/application/operator_views.go; internal/application/codegraph.go; internal/runtime/desktoptransport/operations.go"
 				row.TestEvidence = []string{
-					"internal/runtime/desktoptransport/workspace_context_phase21_parity_test.go#TestDesktopProjectContextAndWorkspaceCodeGraphAuthenticatedLifecycle",
+					"internal/runtime/desktoptransport/workspace_context_contract_test.go#TestDesktopProjectContextAndWorkspaceCodeGraphAuthenticatedLifecycle",
 					"desktop/src/workspace-management/client.test.ts#binds workspace CodeGraph status and mutations to the exact Go project and run",
 					"desktop/src/workspace-management/client.test.ts#fails closed on CodeGraph action without a complete target/run/generation binding",
-					"desktop/src/workspace-management/context-codegraph-phase21.test.tsx#rejects a changed project before sync without dispatching the operation",
+					"desktop/src/workspace-management/context-codegraph-contract.test.tsx#rejects a changed project before sync without dispatching the operation",
 				}
 				switch spec.ID {
 				case ProjectContextRead:
 					row.TypedInput = "project.context.read {WorkspaceID:string,Options:bounded ProjectContextOptions} through checksummed Desktop read transfer"
 					row.TypedOutput = "Go ProjectContextResult with workspace ID, summary, explicit budget/truncation and integration diagnostics"
 					row.TestEvidence = append(row.TestEvidence,
-						"desktop/src/workspace-management/context-codegraph-phase21.test.tsx#shows Go context truncation and diagnostics without representing the snapshot as complete",
-						"desktop/src/workspace-management/context-codegraph-phase21.test.tsx#refuses invalid context limits before dispatching a context transfer",
+						"desktop/src/workspace-management/context-codegraph-contract.test.tsx#shows Go context truncation and diagnostics without representing the snapshot as complete",
+						"desktop/src/workspace-management/context-codegraph-contract.test.tsx#refuses invalid context limits before dispatching a context transfer",
 						"desktop/src/workspace-management/client.test.ts#rejects a mismatched checksum and cancels the transfer")
 					row.Reason = "Canonical Go parameterized workspace-context read, authenticated transfer and explicit checksum/truncation/containment denials are proven."
 				case IntegrationCodeGraphWorkspaceStatus:
 					row.TypedInput = "integration.codegraph.workspace.status {workspace_id:string,path?:string}"
 					row.TypedOutput = "Go WorkspaceCodeGraphStatus with canonical workspace/project path, index state, freshness, verified executable eligibility"
 					row.TestEvidence = append(row.TestEvidence,
-						"desktop/src/workspace-management/context-codegraph-phase21.test.tsx#invalidates a stale status when the project subdirectory changes")
+						"desktop/src/workspace-management/context-codegraph-contract.test.tsx#invalidates a stale status when the project subdirectory changes")
 					row.Reason = "Go-authored per-project index metadata remains separate from global CodeGraph availability and is refreshed for selected workspace."
 				case IntegrationCodeGraphWorkspaceInit:
 					row.TypedInput = "integration.codegraph.workspace.init {workspace_id:string,path?:string}, confirmed=true"
 					row.TypedOutput = "Go CodeGraphWorkspaceActionResult with persisted initialized index and explicit skipped or terminal readiness"
 					row.TestEvidence = append(row.TestEvidence,
-						"internal/runtime/desktoptransport/codegraph_confirmation_phase21_test.go#TestDesktopWorkspaceCodeGraphMutationsRequireNativeConfirmation",
+						"internal/runtime/desktoptransport/codegraph_confirmation_test.go#TestDesktopWorkspaceCodeGraphMutationsRequireNativeConfirmation",
 						"desktop/src/workspace-management/codegraph.test.tsx#requires explicit project-impact confirmation and rechecks Go state before init")
 					row.Reason = "Explicit Desktop dialog, native confirmation and authenticated Go executable/index commit are verified; disabled/unverified owners fail closed."
 				case IntegrationCodeGraphWorkspaceSync:
 					row.TypedInput = "integration.codegraph.workspace.sync {workspace_id:string,path?:string}, confirmed=true"
 					row.TypedOutput = "Go CodeGraphWorkspaceActionResult with persisted index refresh and verified fresh state or explicit skipped result"
 					row.TestEvidence = append(row.TestEvidence,
-						"internal/runtime/desktoptransport/codegraph_confirmation_phase21_test.go#TestDesktopWorkspaceCodeGraphMutationsRequireNativeConfirmation",
-						"desktop/src/workspace-management/context-codegraph-phase21.test.tsx#requires explicit sync confirmation, rechecks Go status and preserves typed skipped outcome",
-						"desktop/src/workspace-management/context-codegraph-phase21.test.tsx#does not claim sync success on a typed result from a different workspace")
+						"internal/runtime/desktoptransport/codegraph_confirmation_test.go#TestDesktopWorkspaceCodeGraphMutationsRequireNativeConfirmation",
+						"desktop/src/workspace-management/context-codegraph-contract.test.tsx#requires explicit sync confirmation, rechecks Go status and preserves typed skipped outcome",
+						"desktop/src/workspace-management/context-codegraph-contract.test.tsx#does not claim sync success on a typed result from a different workspace")
 					row.Reason = "Go index change and filesystem freshness are verified by authenticated transport plus UI preflight/re-read; acknowledgment alone never becomes terminal success."
 				}
 			}
@@ -794,9 +794,9 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.Progress = "One canonical Go overview read or coded source failure; no inferred readiness from Desktop/native acknowledgements"
 				row.SourceEvidence = "desktop/src/operator/runtime-observability.tsx; desktop/src/operator/runtime-observability-model.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go"
 				row.TestEvidence = []string{
-					"desktop/src/operator/runtime-config-parity-phase21.test.ts#loads Go status.overview from the actual observability panel and strips unrelated private fields",
-					"desktop/src/operator/runtime-config-parity-phase21.test.ts#refuses stale or foreign bindings in visible UI and never reuses the previous run",
-					"internal/runtime/desktoptransport/overview_parity_phase21_test.go#TestDesktopOverviewAndAboutUseBoundCanonicalGoOwners",
+					"desktop/src/operator/runtime-config-contract.test.ts#loads Go status.overview from the actual observability panel and strips unrelated private fields",
+					"desktop/src/operator/runtime-config-contract.test.ts#refuses stale or foreign bindings in visible UI and never reuses the previous run",
+					"internal/runtime/desktoptransport/overview_contract_test.go#TestDesktopOverviewAndAboutUseBoundCanonicalGoOwners",
 				}
 				row.Reason = "Canonical Go owner status transport and first-class run-bound Desktop observability UI prove typed offline/ready distinctions without claiming runtime lifecycle authority."
 			}
@@ -837,9 +837,9 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 					row.TypedInput = "config.list {Prefix?:string,Query?:string,IncludeCatalog:boolean,Offset:int,Limit:1..8} paginated under bound Desktop run"
 					row.TypedOutput = "Go SettingResult[] up to eight FieldSpecs per response, with secrets reduced to configured metadata and filtered canonical keys"
 					row.TestEvidence = []string{
-						"internal/runtime/desktoptransport/config_inventory_phase21_test.go#TestDesktopConfigListAuthenticatedSetupCatalogRedactsSecrets",
-						"desktop/src/setup/config-pagination-phase21.test.ts#loads a full catalog using bound, 8-item Go pages rather than a single oversized frame",
-						"desktop/src/setup/config-pagination-phase21.test.ts#fails closed on an unbound session and rejects malformed owner page sizes",
+						"internal/runtime/desktoptransport/config_inventory_contract_test.go#TestDesktopConfigListAuthenticatedSetupCatalogRedactsSecrets",
+						"desktop/src/setup/config-pagination-contract.test.ts#loads a full catalog using bound, 8-item Go pages rather than a single oversized frame",
+						"desktop/src/setup/config-pagination-contract.test.ts#fails closed on an unbound session and rejects malformed owner page sizes",
 						"desktop/src/setup/client.test.ts#captures the initiating target, generation and run for both read and write",
 					}
 					row.SourceEvidence = "desktop/src/setup/client.ts; desktop/src/runtime/runtime-client.ts; desktop/src/lib/runtime-client.ts; internal/application/settings_operations.go; internal/runtime/desktoptransport/operations.go"
@@ -849,25 +849,25 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 					row.TypedOutput = "SettingResult {spec.key,value} with presentation-safe Go-owned CodeGraph boolean"
 					row.TestEvidence = []string{
 						"desktop/src/operator/integrations/model.test.ts#uses Go config compare-and-set to toggle global CodeGraph configuration",
-						"internal/runtime/desktoptransport/config_get_parity_phase21_test.go#TestDesktopCodeGraphConfigGetAuthenticatedPresentation",
-						"internal/application/desktop_settings_policy_phase21_test.go#TestDesktopGenericSettingsRejectCredentialRevealRotationAndMutation",
+						"internal/runtime/desktoptransport/config_get_contract_test.go#TestDesktopCodeGraphConfigGetAuthenticatedPresentation",
+						"internal/application/desktop_settings_policy_test.go#TestDesktopGenericSettingsRejectCredentialRevealRotationAndMutation",
 					}
 					row.Reason = "Read-only canonical CodeGraph setting presentation is authenticated, run-bound and typed; generic Desktop reveal is denied independently of CLI secret tools."
 				case ConfigVerify:
 					row.TypedInput = "config.verify {} with authenticated current Desktop session"
 					row.TypedOutput = "Go VerifyResult with bounded format and verified files or a coded invalid configuration error"
 					row.TestEvidence = []string{
-						"desktop/src/operator/runtime-config-parity-phase21.test.ts#routes the visible verify action to Go without confirmation and exposes only bounded metadata",
-						"desktop/src/operator/runtime-config-parity-phase21.test.ts#rejects disconnected and unbound config/overview calls before invoking the native operator",
-						"internal/runtime/desktoptransport/config_security_phase21_test.go#TestDesktopConfigurationVerifyAuthenticatedGoOwner",
+						"desktop/src/operator/runtime-config-contract.test.ts#routes the visible verify action to Go without confirmation and exposes only bounded metadata",
+						"desktop/src/operator/runtime-config-contract.test.ts#rejects disconnected and unbound config/overview calls before invoking the native operator",
+						"internal/runtime/desktoptransport/config_security_contract_test.go#TestDesktopConfigurationVerifyAuthenticatedGoOwner",
 					}
 					row.Reason = "Dedicated Runtime Security Verify action, bounded output and Go config validation are proven against valid/invalid offline fixtures."
 				case ConfigExport:
 					row.TypedInput = "config.export {}, confirmed=true, bound to current authenticated operator run"
 					row.TypedOutput = "ConfigExportDocument with Go-authored portable bundle policy secret_policy=excluded and no managed credential data"
 					row.TestEvidence = []string{
-						"desktop/src/operator/runtime-config-parity-phase21.test.ts#requires explicit true native confirmation for the visible safe-export handler and rejects unsafe bundles",
-						"internal/runtime/desktoptransport/config_security_phase21_test.go#TestDesktopConfigurationExportConfirmedSecretExcludedGoOwner",
+						"desktop/src/operator/runtime-config-contract.test.ts#requires explicit true native confirmation for the visible safe-export handler and rejects unsafe bundles",
+						"internal/runtime/desktoptransport/config_security_contract_test.go#TestDesktopConfigurationExportConfirmedSecretExcludedGoOwner",
 						"internal/application/settings_operations_test.go#TestConfigExportOperationExcludesManagedSecrets",
 					}
 					row.Reason = "Explicit confirmed Desktop safe export and authenticated Go owner portable document excluding managed secrets are verified; raw export authority remains Go-only."
@@ -915,7 +915,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.TestEvidence = []string{
 					"desktop/src/operator/integrations/model.test.ts#refuses unbound or stale operator sessions and preserves full binding",
 					"desktop/src/operator/integrations/index.test.tsx#fails closed offline and never launches probes/installations",
-					"internal/runtime/desktoptransport/integrations_phase21_test.go#TestDesktopIntegrationsAuthenticatedOfflineGoOwner",
+					"internal/runtime/desktoptransport/integrations_contract_test.go#TestDesktopIntegrationsAuthenticatedOfflineGoOwner",
 				}
 				switch spec.ID {
 				case IntegrationRTKStatus:
@@ -1001,9 +1001,9 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.SourceEvidence = "desktop/src/operator/upstream/model.ts; desktop/src/operator/upstream/index.tsx; internal/application/upstream.go; internal/upstream/manager.go; internal/runtime/desktoptransport/operations.go"
 				row.TestEvidence = []string{
 					"desktop/src/operator/upstream/model.test.ts#refuses stale changes and preserves the same selected server",
-					"desktop/src/operator/upstream/atomic-precondition-phase21.test.ts#uses fresh Go precondition and current runtime binding for each operation",
-					"desktop/src/operator/upstream/atomic-precondition-phase21.test.ts#does not dispatch mutation if current Go state differs from selected sanitized snapshot",
-					"internal/runtime/desktoptransport/upstream_parity_phase21_test.go#TestDesktopUpstreamAuthenticatedOfflineOwnerParity",
+					"desktop/src/operator/upstream/atomic-precondition-contract.test.ts#uses fresh Go precondition and current runtime binding for each operation",
+					"desktop/src/operator/upstream/atomic-precondition-contract.test.ts#does not dispatch mutation if current Go state differs from selected sanitized snapshot",
+					"internal/runtime/desktoptransport/upstream_contract_test.go#TestDesktopUpstreamAuthenticatedOfflineOwnerParity",
 					"internal/application/upstream_test.go#TestDesktopUpstreamShowProvidesOwnerFingerprint",
 					"internal/upstream/manager_conditional_test.go#TestConditionalMutationSerializesCompetingWriters",
 					"internal/upstream/manager_conditional_test.go#TestConditionalMutationRejectsStaleAndMissingWithoutCleanup",
@@ -1037,7 +1037,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.TestEvidence = []string{
 					"desktop/src/operator/upstream/model.test.ts#fails closed on missing run/generation/connected and preserves exact bound invocation",
 					"desktop/src/operator/upstream/index.test.tsx#does not call any Go operation without a current session",
-					"internal/runtime/desktoptransport/upstream_parity_phase21_test.go#TestDesktopUpstreamAuthenticatedOfflineOwnerParity",
+					"internal/runtime/desktoptransport/upstream_contract_test.go#TestDesktopUpstreamAuthenticatedOfflineOwnerParity",
 				}
 				switch spec.ID {
 				case UpstreamServerList:

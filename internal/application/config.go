@@ -157,14 +157,17 @@ func uninitializeContext(ctx context.Context, root string, resolve ownedBrowserP
 		span.FailMessage("Configuration root validation failed", err, tracepkg.String("root", root))
 		return err
 	}
-	if err := removeOwnedBrowserProfiles(ctx, clean, resolve, func() error {
-		if err := PurgeStoredSecretsContext(ctx, clean); err != nil {
-			return fmt.Errorf("purge stored configuration secrets: %w", err)
-		}
-		return nil
-	}); err != nil {
-		span.FailMessage("Configuration secret or browser profile cleanup failed", err, tracepkg.String("root", root))
+	if err := config.ValidateExistingRootState(clean); err != nil {
+		span.FailMessage("Configuration state integrity validation failed", err, tracepkg.String("root", root))
 		return err
+	}
+	if err := removeOwnedBrowserProfiles(ctx, clean, resolve); err != nil {
+		span.FailMessage("Configuration browser profile cleanup failed", err, tracepkg.String("root", root))
+		return err
+	}
+	if err := PurgeStoredSecretsContext(ctx, clean); err != nil {
+		span.FailMessage("Configuration secret cleanup failed", err, tracepkg.String("root", root))
+		return fmt.Errorf("purge stored configuration secrets: %w", err)
 	}
 	if err := RemoveConfigRootContext(ctx, clean); err != nil {
 		span.FailMessage("Local configuration root removal failed", err, tracepkg.String("root", root))
@@ -215,6 +218,10 @@ func RemoveConfigRootContext(ctx context.Context, root string) error {
 	clean, err := validateManagedConfigRoot(root)
 	if err != nil {
 		span.FailMessage("Configuration root removal refused", err, tracepkg.String("path", root))
+		return err
+	}
+	if err := config.ValidateExistingRootState(clean); err != nil {
+		span.FailMessage("Configuration state integrity validation failed", err, tracepkg.String("path", root))
 		return err
 	}
 	if err := removeOwnedConfigRootEntries(clean); err != nil {
@@ -483,6 +490,10 @@ func MigrateSecretEnvelopes() (int, error) {
 func MigrateSecretEnvelopesContext(ctx context.Context) (int, error) {
 	root := config.RootPath()
 	span := tracepkg.Start(ctx, "CONFIG", "config.secrets.envelope.migrate", "Migrating legacy secret files to encrypted JSON envelopes", tracepkg.String("root", root))
+	if err := config.ValidateExistingRootState(root); err != nil {
+		span.FailMessage("Secret envelope migration preflight failed", err, tracepkg.String("root", root))
+		return 0, err
+	}
 	migrated, err := secretstore.New(root).MigrateLegacyFiles()
 	if err != nil {
 		span.FailMessage("Secret envelope migration failed", err, tracepkg.String("root", root))

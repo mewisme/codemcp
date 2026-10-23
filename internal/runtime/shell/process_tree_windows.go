@@ -26,7 +26,7 @@ func configureCommandLifecycle(cmd *exec.Cmd) {
 }
 
 func signalCommandTree(cmd *exec.Cmd, force bool) error {
-	if cmd == nil || cmd.Process == nil {
+	if cmd == nil || cmd.Process == nil || cmd.Process.Pid <= 0 {
 		return os.ErrProcessDone
 	}
 	pid := uint32(cmd.Process.Pid)
@@ -36,12 +36,48 @@ func signalCommandTree(cmd *exec.Cmd, force bool) error {
 	return terminateProcessTree(pid)
 }
 
-func terminateProcessTree(root uint32) error {
+func processTreeTerminationOrder(root uint32, children map[uint32][]uint32) []uint32 {
+	if root == 0 {
+		return nil
+	}
+	type entry struct {
+		pid      uint32
+		expanded bool
+	}
+	stack := []entry{{pid: root}}
+	seen := make(map[uint32]bool)
+	var order []uint32
+	for len(stack) != 0 {
+		item := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if item.expanded {
+			order = append(order, item.pid)
+			continue
+		}
+		if item.pid == 0 || seen[item.pid] {
+			continue
+		}
+		seen[item.pid] = true
+		stack = append(stack, entry{pid: item.pid, expanded: true})
+		for _, child := range children[item.pid] {
+			if child != 0 && !seen[child] {
+				stack = append(stack, entry{pid: child})
+			}
+		}
+	}
+	return order
+}
+
+func terminateProcessTree(root uint32) (result error) {
+	if root == 0 {
+		return os.ErrProcessDone
+	}
+	snapshotStarted := time.Now()
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return err
 	}
-	defer windows.CloseHandle(snapshot)
+	defer func() { result = errors.Join(result, windows.CloseHandle(snapshot)) }()
 	children := map[uint32][]uint32{}
 	entry := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
 	if err := windows.Process32First(snapshot, &entry); err != nil {
@@ -57,24 +93,33 @@ func terminateProcessTree(root uint32) error {
 			return err
 		}
 	}
-	var terminate func(uint32) error
-	terminate = func(pid uint32) error {
-		var result error
-		for _, child := range children[pid] {
-			result = errors.Join(result, terminate(child))
-		}
-		handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid)
+	// Toolhelp is a best-effort snapshot for non-worker commands. Protected
+	// workers instead require a Job Object assigned before thread resume.
+	for _, pid := range processTreeTerminationOrder(root, children) {
+		handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, pid)
 		if err != nil {
 			if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-				return result
+				continue
 			}
-			return errors.Join(result, err)
-		}
-		defer windows.CloseHandle(handle)
-		if err := windows.TerminateProcess(handle, 1); err != nil {
 			result = errors.Join(result, err)
+			continue
 		}
-		return result
+		var created, exited, kernel, user windows.Filetime
+		if err := windows.GetProcessTimes(handle, &created, &exited, &kernel, &user); err != nil {
+			result = errors.Join(result, err, windows.CloseHandle(handle))
+			continue
+		}
+		if created.Nanoseconds() > snapshotStarted.UnixNano() {
+			result = errors.Join(result, errors.New("Windows process PID was reused during tree termination"), windows.CloseHandle(handle))
+			continue
+		}
+		state, waitErr := windows.WaitForSingleObject(handle, 0)
+		if waitErr != nil {
+			result = errors.Join(result, waitErr)
+		} else if state != uint32(windows.WAIT_OBJECT_0) {
+			result = errors.Join(result, windows.TerminateProcess(handle, 1))
+		}
+		result = errors.Join(result, windows.CloseHandle(handle))
 	}
-	return terminate(root)
+	return result
 }

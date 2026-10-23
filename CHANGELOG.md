@@ -89,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Native foreground commands preserve the leader's successful exit status when descendants keep output pipes open past Go's wait deadline, reporting truncated output instead of a generic command failure. Background processes now reap exited leaders without waiting indefinitely on inherited pipes, serialize stop/close operations, and retain failed cleanup records instead of pruning evidence that private state is unsafe to delete. Windows Job Object release checks for remaining processes; Unix termination rejects process groups not owned by the launched command.
+
 - Installing an opt-in native shell launcher now requires an explicit broker readiness preflight and broker-owned worker-root release capability. An OS native launcher additionally rejects missing worker-root provisioning and filesystem-access verification contracts rather than treating a noncancelled context as evidence that privileged broker readiness succeeded.
 
 - Background process admission no longer holds the global process manager mutex during potentially blocking provider preparation, broker checks or OS startup. Pending starts reserve capacity before preparation and remain tracked until execution-journal persistence and process registration finish. Cleanup fences admissions, waits for them, then rechecks the committed process list before deleting agent-private state. Native worker root leases are bound to one canonical workspace for each agent attempt rather than silently accepting cross-workspace reuse.

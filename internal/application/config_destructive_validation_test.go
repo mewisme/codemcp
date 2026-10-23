@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"go.mewis.me/codemcp/internal/auth"
+	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/integrations/browser"
 	"go.mewis.me/codemcp/internal/secretstore"
@@ -308,7 +309,7 @@ func TestDestructiveConfigOperationsRejectSymlinkedManagedEntries(t *testing.T) 
 
 func TestUninitializePreservesSecretsWhenBrowserDiscoveryFails(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "config")
-	if err := configformat.MarkRoot(root); err != nil {
+	if err := config.SaveAt(root, config.Default()); err != nil {
 		t.Fatal(err)
 	}
 	restore := secretstore.UseMemoryForTesting()
@@ -329,5 +330,117 @@ func TestUninitializePreservesSecretsWhenBrowserDiscoveryFails(t *testing.T) {
 	}
 	if !configformat.IsManagedRoot(root) {
 		t.Fatal("browser discovery error removed config root marker")
+	}
+}
+
+func TestDestructiveConfigOperationsRejectCorruptInitializedRoot(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		corrupt func(*testing.T, string)
+	}{
+		{"missing config", func(t *testing.T, root string) {
+			if err := os.Remove(filepath.Join(root, "config.json")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"malformed config", func(t *testing.T, root string) {
+			if err := os.WriteFile(filepath.Join(root, "config.json"), []byte("{broken"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"duplicate fields", func(t *testing.T, root string) {
+			if err := os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"http":{"mcp":{"port":41001,"port":42001}}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "config")
+			t.Setenv("CM_CONFIG_DIR", root)
+			if err := config.SaveAt(root, config.Default()); err != nil {
+				t.Fatal(err)
+			}
+			store := secretstore.New(root)
+			if err := store.Put(auth.AdminTokenSecretName, "preserve"); err != nil {
+				t.Fatal(err)
+			}
+			keyPath := filepath.Join(root, "state", "secrets", ".master.key")
+			keyBefore, err := os.ReadFile(keyPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.corrupt(t, root)
+			configPath := filepath.Join(root, "config.json")
+			beforeConfig, configErr := os.ReadFile(configPath)
+			if configErr != nil && !errors.Is(configErr, os.ErrNotExist) {
+				t.Fatal(configErr)
+			}
+			resolverCalled := false
+			resolver := func(context.Context, browser.OwnedProfileOptions) ([]browser.ProfileRef, error) {
+				resolverCalled = true
+				return nil, nil
+			}
+			for _, run := range []func() error{
+				func() error { return uninitializeContext(t.Context(), root, resolver) },
+				func() error { return RemoveConfigRootContext(t.Context(), root) },
+			} {
+				if err := run(); err == nil {
+					t.Fatal("destructive operation accepted corrupt initialized root")
+				}
+				if resolverCalled {
+					t.Fatal("browser profile resolver ran before integrity preflight")
+				}
+				if !configformat.IsManagedRoot(root) {
+					t.Fatal("managed root marker was deleted")
+				}
+				if value, err := store.Get(auth.AdminTokenSecretName); err != nil || value != "preserve" {
+					t.Fatalf("stored secret changed: %q %v", value, err)
+				}
+				if after, err := os.ReadFile(keyPath); err != nil || string(after) != string(keyBefore) {
+					t.Fatalf("master key changed: %v", err)
+				}
+				afterConfig, afterErr := os.ReadFile(configPath)
+				if (configErr == nil) != (afterErr == nil) ||
+					(configErr != nil && !errors.Is(afterErr, os.ErrNotExist)) || string(afterConfig) != string(beforeConfig) {
+					t.Fatalf("config was unexpectedly changed: %v -> %v", configErr, afterErr)
+				}
+			}
+		})
+	}
+}
+
+func TestSecretEnvelopeMigrationRejectsDamagedRootBeforeTouchingLegacyFiles(t *testing.T) {
+	for _, broken := range []string{"missing", "malformed"} {
+		t.Run(broken, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "config")
+			t.Setenv(configformat.EnvConfigDir, root)
+			if err := config.SaveAt(root, config.Default()); err != nil {
+				t.Fatal(err)
+			}
+			legacy := filepath.Join(root, "state", "secrets", "original.secret")
+			if err := os.MkdirAll(filepath.Dir(legacy), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(legacy, []byte("unchanged-ciphertext"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			configPath := filepath.Join(root, "config.json")
+			if broken == "missing" {
+				if err := os.Remove(configPath); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(configPath, []byte("{broken"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if count, err := MigrateSecretEnvelopesContext(t.Context()); err == nil || count != 0 {
+				t.Fatalf("corrupt initialized root accepted legacy migration: count=%d err=%v", count, err)
+			}
+			if contents, err := os.ReadFile(legacy); err != nil || string(contents) != "unchanged-ciphertext" {
+				t.Fatalf("migration changed legacy file: %v", err)
+			}
+			if _, err := os.Lstat(filepath.Join(root, "state", "secrets", ".master.key")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("migration generated a key in corrupt root: %v", err)
+			}
+		})
 	}
 }

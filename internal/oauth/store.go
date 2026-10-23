@@ -268,7 +268,7 @@ func (s *Store) writeLocked(previous, next diskStore) error {
 		return fmt.Errorf("write oauth store: %w", err)
 	}
 	changes := oauthSecretChanges(previous, next)
-	if err := s.secrets.Apply(changes); err != nil {
+	if err := s.secrets.ApplyMutations(changes); err != nil {
 		restoreErr := restoreOAuthFile(root, s.name, snapshot)
 		span.FailMessage("OAuth protected-value persistence failed", errors.New("OAuth protected-value persistence failed"), tracepkg.Int64("bytes", int64(len(data))), tracepkg.Int("protected_value_changes", len(changes)), tracepkg.Bool("store_rollback_succeeded", restoreErr == nil))
 		return errors.Join(err, restoreErr)
@@ -277,7 +277,7 @@ func (s *Store) writeLocked(previous, next diskStore) error {
 	return nil
 }
 
-func oauthSecretChanges(previous, next diskStore) []secretstore.Change {
+func oauthSecretChanges(previous, next diskStore) []secretstore.Mutation {
 	ids := map[string]bool{}
 	for id := range previous.Credentials {
 		ids[id] = true
@@ -285,7 +285,7 @@ func oauthSecretChanges(previous, next diskStore) []secretstore.Change {
 	for id := range next.Credentials {
 		ids[id] = true
 	}
-	changes := []secretstore.Change{}
+	changes := []secretstore.Mutation{}
 	for id := range ids {
 		old := previous.Credentials[id]
 		value, exists := next.Credentials[id]
@@ -293,7 +293,12 @@ func oauthSecretChanges(previous, next diskStore) []secretstore.Change {
 			{"client-secret", old.ClientSecret, value.ClientSecret}, {"access-token", old.AccessToken, value.AccessToken}, {"refresh-token", old.RefreshToken, value.RefreshToken},
 		} {
 			if field.next != "" || field.old != "" || !exists {
-				changes = append(changes, secretstore.Change{Name: oauthSecretName(id, field.name), Value: field.next})
+				mutation := secretstore.Mutation{Name: oauthSecretName(id, field.name), Operation: secretstore.MutationClear}
+				if field.next != "" {
+					mutation.Operation = secretstore.MutationSet
+					mutation.Value = field.next
+				}
+				changes = append(changes, mutation)
 			}
 		}
 	}

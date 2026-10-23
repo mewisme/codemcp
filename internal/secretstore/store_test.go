@@ -25,6 +25,70 @@ func TestStoreMemoryRoundTrip(t *testing.T) {
 	}
 }
 
+func TestTypedCredentialMutationsRequireExplicitIntent(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	store := New(t.TempDir())
+	first := AccountName(DomainTunnel, "runtime-key")
+	second := AccountName(DomainTunnel, "admin-key")
+	if err := store.Put(first, "original"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		mutation Mutation
+	}{
+		{"empty-set", Mutation{Name: first, Operation: MutationSet}},
+		{"blank-set", Mutation{Name: first, Operation: MutationSet, Value: " "}},
+		{"marker-set", Mutation{Name: first, Operation: MutationSet, Value: Marker}},
+		{"nul-set", Mutation{Name: first, Operation: MutationSet, Value: "x\x00y"}},
+		{"keep-with-value", Mutation{Name: first, Operation: MutationKeep, Value: "unexpected"}},
+		{"clear-with-value", Mutation{Name: first, Operation: MutationClear, Value: "unexpected"}},
+		{"unverified-revoke", Mutation{Name: first, Operation: MutationRevoke}},
+		{"unknown", Mutation{Name: first, Operation: "change", Value: "unexpected"}},
+		{"empty-account", Mutation{Name: "", Operation: MutationClear}},
+		{"trimmed-account", Mutation{Name: first + " ", Operation: MutationClear}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := store.ApplyMutations([]Mutation{{Name: second, Operation: MutationSet, Value: "new"}, tc.mutation}); err == nil {
+				t.Fatal("accepted an invalid credential mutation")
+			}
+			if value, err := store.Get(first); err != nil || value != "original" {
+				t.Fatalf("original credential changed: %q, %v", value, err)
+			}
+			if _, err := store.Get(second); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("invalid mutation partially wrote a credential: %v", err)
+			}
+		})
+	}
+	if err := store.ApplyMutations([]Mutation{{Name: first, Operation: MutationKeep}, {Name: first, Operation: MutationClear}}); err == nil {
+		t.Fatal("accepted duplicate mutation for the same account")
+	}
+	if err := store.Put(first, ""); err == nil {
+		t.Fatal("blank typed set was treated as deletion")
+	}
+	if value, err := store.Get(first); err != nil || value != "original" {
+		t.Fatalf("credential changed after blank typed set: %q, %v", value, err)
+	}
+	if err := store.ApplyMutations([]Mutation{{Name: first, Operation: MutationKeep}, {Name: second, Operation: MutationSet, Value: "another"}}); err != nil {
+		t.Fatal(err)
+	}
+	if value, err := store.Get(first); err != nil || value != "original" {
+		t.Fatalf("keep changed credential: %q, %v", value, err)
+	}
+	if value, err := store.Get(second); err != nil || value != "another" {
+		t.Fatalf("typed set value=%q err=%v", value, err)
+	}
+	if err := store.Clear(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Clear(first); err != nil {
+		t.Fatalf("repeated typed clear: %v", err)
+	}
+	if _, err := store.Get(first); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("explicit clear did not delete credential: %v", err)
+	}
+}
+
 func TestStoreCanBindPhysicalStateToFinalRootIdentity(t *testing.T) {
 	cleanup := UseMemoryForTesting()
 	defer cleanup()

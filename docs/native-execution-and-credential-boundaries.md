@@ -211,8 +211,36 @@ wait for in-flight startup to finish or reject it, and only then release agent
 state. A broker call must never block unrelated workspace status operations.
 The launcher is intentionally not installed by default until provisioning,
 ACL/ownership reconciliation, peer authentication and real-platform process
-conformance are complete. Local synthetic unit tests for launcher preflight do
-not establish these OS security properties.
+conformance are complete.
+
+Native lifecycle host verification must exercise command exit, inherited
+stdout/stderr pipes, cancellation, deadline, shutdown, and a live child or
+grandchild. POSIX process-group cleanup does not cover descendants that call
+setsid/setpgid and detach; those require an OS supervisor with independent
+process ownership and recovery. The Windows kill-on-close Job Object must be
+verified on a real Windows host with a separately provisioned worker token,
+including suspended assignment and an attempted nested Job Object. Static
+cross-builds check only compilation.
+
+Run the focused portable lifecycle tests from an isolated config root on
+Linux/WSL and macOS, then run the same package suite on Windows:
+
+```sh
+CM_CONFIG_DIR="$PWD/.cm/tmp/native-lifecycle-check" go test ./internal/runtime/shell -run 'Test(Native|Unix|ManagedProcess)' -count=1
+GOOS=windows GOARCH=amd64 go test -c -o .cm/tmp/shell-windows.test.exe ./internal/runtime/shell
+GOOS=darwin GOARCH=arm64 go test -c -o .cm/tmp/shell-darwin.test ./internal/runtime/shell
+```
+
+These commands require independently created private test directories and
+locally available Go module dependencies; cross-compiled tests are not
+executed on the host that builds them. A Windows host must additionally
+execute `go test ./internal/runtime/shell -count=1` and verify Job Object
+descendant termination; a macOS host must execute the native suite and verify
+process-group signal coverage. Do not treat unit/cross-build success as
+production worker or credential readiness.
+
+Local synthetic unit tests for launcher preflight do not establish these OS
+security properties.
 The `Manager.SetNativeAgentLauncher` install boundary rejects launchers
 without an explicit preflight and broker-owned root release implementation.
 The OS launcher independently requires a broker root provisioner, access

@@ -18,11 +18,11 @@ func Set(root, token string) error {
 	if token == "" {
 		return errors.New("telegram bot token is required")
 	}
-	return secretstore.New(root).Set(BotTokenSecretName, token)
+	return secretstore.New(root).Put(BotTokenSecretName, token)
 }
 
 func Clear(root string) error {
-	return secretstore.New(root).Set(BotTokenSecretName, "")
+	return secretstore.New(root).Clear(BotTokenSecretName)
 }
 
 func Configured(root string) (bool, error) {

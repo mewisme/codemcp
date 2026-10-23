@@ -785,6 +785,16 @@ func rejectOrphanedConfigSave(configPath, secretPath string) error {
 		}
 		return fmt.Errorf("inspect managed root marker %q: %w", markerPath, markerErr)
 	}
+	if configErr == nil && errors.Is(markerErr, os.ErrNotExist) {
+		secretDirectory := filepath.Join(root, "state", "secrets")
+		entries, err := os.ReadDir(secretDirectory)
+		switch {
+		case err == nil && len(entries) > 0:
+			return fmt.Errorf("managed root marker %q is missing while credential state remains; explicit root recovery required", markerPath)
+		case err != nil && !errors.Is(err, os.ErrNotExist):
+			return fmt.Errorf("inspect credential state before recovering root marker: %w", err)
+		}
+	}
 
 	if configErr == nil {
 		if err := validatePersistedConfigState(configPath, data); err != nil {
@@ -840,6 +850,25 @@ func rejectOrphanedConfigSave(configPath, secretPath string) error {
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect managed state %q: %w", statePath, err)
+	}
+	return nil
+}
+
+func ValidateExistingRootState(root string) error {
+	root = filepath.Clean(strings.TrimSpace(root))
+	if root == "." || root == "" {
+		return errors.New("config root is required")
+	}
+	configPath := configformat.StructuredPath(root, "config")
+	secretPath := configformat.StructuredPath(root, "tunnel")
+	if err := rejectOrphanedConfigSave(configPath, secretPath); err != nil {
+		return err
+	}
+	if _, _, err := readConfigFile(configPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("existing configuration %q is missing; restore config.json before continuing", configPath)
+		}
+		return fmt.Errorf("inspect existing configuration %q: %w", configPath, err)
 	}
 	return nil
 }

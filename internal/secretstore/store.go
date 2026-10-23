@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -77,6 +78,21 @@ type Store struct {
 type Change struct {
 	Name  string
 	Value string
+}
+
+type MutationOperation string
+
+const (
+	MutationKeep   MutationOperation = "keep"
+	MutationSet    MutationOperation = "set"
+	MutationClear  MutationOperation = "clear"
+	MutationRevoke MutationOperation = "revoke"
+)
+
+type Mutation struct {
+	Name      string
+	Operation MutationOperation
+	Value     string
 }
 
 type snapshot struct {
@@ -171,6 +187,53 @@ func (s *Store) Set(name, value string) error {
 		return &Error{Operation: "write", Account: name, Err: err}
 	}
 	return nil
+}
+
+func (s *Store) Put(name, value string) error {
+	return s.ApplyMutations([]Mutation{{Name: name, Operation: MutationSet, Value: value}})
+}
+
+func (s *Store) Clear(name string) error {
+	return s.ApplyMutations([]Mutation{{Name: name, Operation: MutationClear}})
+}
+
+func (s *Store) ApplyMutations(mutations []Mutation) error {
+	if len(mutations) == 0 {
+		return nil
+	}
+	changes := make([]Change, 0, len(mutations))
+	seen := make(map[string]struct{}, len(mutations))
+	for _, mutation := range mutations {
+		name := strings.TrimSpace(mutation.Name)
+		if name == "" || name != mutation.Name {
+			return errors.New("credential mutation requires an exact nonempty account")
+		}
+		if _, exists := seen[name]; exists {
+			return fmt.Errorf("duplicate credential mutation for account %q", name)
+		}
+		seen[name] = struct{}{}
+		switch mutation.Operation {
+		case MutationKeep:
+			if mutation.Value != "" {
+				return fmt.Errorf("keep credential mutation for %q cannot supply a value", name)
+			}
+		case MutationSet:
+			if strings.TrimSpace(mutation.Value) == "" || IsMarker(mutation.Value) || strings.ContainsRune(mutation.Value, '\x00') {
+				return fmt.Errorf("set credential mutation for %q requires a nonempty secret value", name)
+			}
+			changes = append(changes, Change{Name: name, Value: mutation.Value})
+		case MutationClear:
+			if mutation.Value != "" {
+				return fmt.Errorf("clear credential mutation for %q cannot supply a value", name)
+			}
+			changes = append(changes, Change{Name: name})
+		case MutationRevoke:
+			return fmt.Errorf("credential revocation for %q requires a completed remote revoke before local clear", name)
+		default:
+			return fmt.Errorf("unsupported credential mutation operation for %q", name)
+		}
+	}
+	return s.Apply(changes)
 }
 
 func (s *Store) MigrateLegacyFiles() (int, error) {
@@ -269,6 +332,18 @@ func UseMemoryForTesting() func() {
 	backendMu.Lock()
 	previous := defaultBackendFactory
 	defaultBackendFactory = func(string) Backend { return memory }
+	backendMu.Unlock()
+	return func() {
+		backendMu.Lock()
+		defaultBackendFactory = previous
+		backendMu.Unlock()
+	}
+}
+
+func UseFileForTesting() func() {
+	backendMu.Lock()
+	previous := defaultBackendFactory
+	defaultBackendFactory = func(root string) Backend { return newFileBackend(root) }
 	backendMu.Unlock()
 	return func() {
 		backendMu.Lock()

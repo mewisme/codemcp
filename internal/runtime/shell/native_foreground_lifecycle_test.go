@@ -2,9 +2,11 @@ package shell
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"testing"
+	"time"
 )
 
 type foregroundIsolationFixture struct {
@@ -47,7 +49,10 @@ func TestNativeForegroundStartFailureAfterInternalReapDoesNotWaitTwice(t *testin
 	command := nativeForegroundFixtureCommand(t, false)
 	startErr := errors.New("worker failed admission after internal reap")
 	isolation := &reapedBeforeStartReturnsIsolation{cmd: command, startErr: startErr}
-	runErr, cleanupErr := runNativeForegroundCommand(command, isolation)
+	runErr, truncated, cleanupErr := runNativeForegroundCommand(command, isolation)
+	if truncated {
+		t.Fatal("reaped native worker incorrectly reported output truncation")
+	}
 	if !errors.Is(runErr, startErr) || cleanupErr != nil {
 		t.Fatalf("reaped native worker was treated as a live process: run=%v cleanup=%v", runErr, cleanupErr)
 	}
@@ -77,8 +82,22 @@ func TestNativeForegroundProcessChild(t *testing.T) {
 	if os.Getenv("CM_NATIVE_FOREGROUND_CHILD") != "1" {
 		return
 	}
+	if os.Getenv("CM_NATIVE_FOREGROUND_SPAWN_GRANDCHILD") == "1" {
+		grandchild := exec.Command(os.Args[0], "-test.run=^TestNativeForegroundProcessGrandchild$")
+		grandchild.Env = append(os.Environ(), "CM_NATIVE_FOREGROUND_GRANDCHILD=1")
+		grandchild.Stdout, grandchild.Stderr = os.Stdout, os.Stderr
+		if err := grandchild.Start(); err != nil {
+			os.Exit(8)
+		}
+	}
 	if os.Getenv("CM_NATIVE_FOREGROUND_FAIL") == "1" {
 		os.Exit(7)
+	}
+}
+
+func TestNativeForegroundProcessGrandchild(t *testing.T) {
+	if os.Getenv("CM_NATIVE_FOREGROUND_GRANDCHILD") == "1" {
+		time.Sleep(350 * time.Millisecond)
 	}
 }
 
@@ -111,7 +130,10 @@ func TestNativeForegroundProcessAlwaysClosesLifecycle(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := nativeForegroundFixtureCommand(t, tc.failChild)
 			fixture := &foregroundIsolationFixture{cmd: cmd, startErr: tc.startErr, terminateErr: tc.cleanupErr}
-			runErr, cleanupErr := runNativeForegroundCommand(cmd, fixture)
+			runErr, truncated, cleanupErr := runNativeForegroundCommand(cmd, fixture)
+			if truncated {
+				t.Fatal("ordinary native foreground command unexpectedly truncated output")
+			}
 			if fixture.terminateCalls != 1 || fixture.closeCalls != 1 {
 				t.Fatalf("native process lifecycle not finalized: termination=%d close=%d", fixture.terminateCalls, fixture.closeCalls)
 			}
@@ -134,5 +156,33 @@ func TestNativeForegroundProcessAlwaysClosesLifecycle(t *testing.T) {
 				t.Fatalf("unexpected lifecycle cleanup failure: %v", cleanupErr)
 			}
 		})
+	}
+}
+
+func TestNativeForegroundInheritedOutputPipePreservesLeaderExit(t *testing.T) {
+	cmd := nativeForegroundFixtureCommand(t, false)
+	cmd.Env = append(cmd.Env, "CM_NATIVE_FOREGROUND_SPAWN_GRANDCHILD=1")
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	cmd.WaitDelay = 25 * time.Millisecond
+	fixture := &foregroundIsolationFixture{cmd: cmd}
+	runErr, truncated, cleanupErr := runNativeForegroundCommand(cmd, fixture)
+	if runErr != nil || cleanupErr != nil || !truncated {
+		t.Fatalf("inherited pipe changed leader outcome or hid truncation: run=%v cleanup=%v truncated=%t", runErr, cleanupErr, truncated)
+	}
+	if fixture.terminateCalls != 1 || fixture.closeCalls != 1 {
+		t.Fatalf("native foreground did not release process resources: terminate=%d close=%d", fixture.terminateCalls, fixture.closeCalls)
+	}
+}
+
+func TestNativeForegroundInheritedOutputPipePreservesNonzeroExit(t *testing.T) {
+	cmd := nativeForegroundFixtureCommand(t, true)
+	cmd.Env = append(cmd.Env, "CM_NATIVE_FOREGROUND_SPAWN_GRANDCHILD=1")
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	cmd.WaitDelay = 25 * time.Millisecond
+	fixture := &foregroundIsolationFixture{cmd: cmd}
+	runErr, _, cleanupErr := runNativeForegroundCommand(cmd, fixture)
+	var exitErr *exec.ExitError
+	if !errors.As(runErr, &exitErr) || exitErr.ExitCode() != 7 || cleanupErr != nil {
+		t.Fatalf("inherited pipe obscured nonzero leader status: run=%v cleanup=%v", runErr, cleanupErr)
 	}
 }

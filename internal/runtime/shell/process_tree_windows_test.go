@@ -1,0 +1,131 @@
+//go:build windows
+
+package shell
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"syscall"
+	"testing"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+func TestWindowsWorkerJobChild(t *testing.T) {
+	if os.Getenv("CM_NATIVE_JOB_CHILD") == "1" {
+		time.Sleep(10 * time.Second)
+	}
+}
+
+func TestWindowsWorkerJobCloseReapsActiveChild(t *testing.T) {
+	command := exec.Command(os.Args[0], "-test.run=^TestWindowsWorkerJobChild$")
+	command.Env = append(os.Environ(), "CM_NATIVE_JOB_CHILD=1")
+	command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = command.Process.Kill()
+		if command.ProcessState == nil {
+			_ = command.Wait()
+		}
+	}()
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if job != 0 {
+			_ = windows.CloseHandle(job)
+		}
+	}()
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(command.Process.Pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(handle)
+	if err := windows.AssignProcessToJobObject(job, handle); err != nil {
+		t.Fatal(err)
+	}
+	if err := resumeNativeWorkerProcess(uint32(command.Process.Pid)); err != nil {
+		t.Fatal(err)
+	}
+	process := &nativeWorkerProcess{cmd: command, job: job, assigned: true}
+	if err := process.Close(); err != nil {
+		t.Fatalf("active worker job failed to close: %v", err)
+	}
+	job = 0
+	if err := command.Wait(); err == nil {
+		t.Fatal("active worker survived kill-on-close")
+	}
+}
+
+func TestWindowsProcessTreeTerminationOrderRejectsCyclesAndDuplicateChildren(t *testing.T) {
+	children := map[uint32][]uint32{
+		1: {2, 3, 2, 0},
+		2: {4, 1},
+		3: {4, 5},
+		5: {3},
+	}
+	order := processTreeTerminationOrder(1, children)
+	if len(order) != 5 || order[len(order)-1] != 1 {
+		t.Fatalf("invalid postorder: %v", order)
+	}
+	indices := map[uint32]int{}
+	for i, pid := range order {
+		if pid == 0 {
+			t.Fatal("termination order contained the Windows system idle PID")
+		}
+		if _, exists := indices[pid]; exists {
+			t.Fatalf("duplicate PID %d in termination order: %v", pid, order)
+		}
+		indices[pid] = i
+	}
+	for _, pid := range []uint32{2, 3, 4, 5} {
+		if _, exists := indices[pid]; !exists {
+			t.Fatalf("missing descendant %d: %v", pid, order)
+		}
+		if indices[pid] >= indices[1] {
+			t.Fatalf("descendant %d terminated after its root: %v", pid, order)
+		}
+	}
+	if order := processTreeTerminationOrder(0, children); len(order) != 0 {
+		t.Fatalf("invalid root produced termination order: %v", order)
+	}
+	if err := terminateProcessTree(0); !errors.Is(err, os.ErrProcessDone) {
+		t.Fatalf("invalid root was not rejected before snapshot: %v", err)
+	}
+}
+
+func TestWindowsWorkerJobCloseIsIdempotentAndReleasesHandle(t *testing.T) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		_ = windows.CloseHandle(job)
+		t.Fatal(err)
+	}
+	process := &nativeWorkerProcess{job: job, assigned: true}
+	if err := process.Close(); err != nil {
+		t.Fatalf("failed to release an empty owned job: %v", err)
+	}
+	if err := process.Close(); err != nil {
+		t.Fatalf("job close is not idempotent: %v", err)
+	}
+	if err := windows.TerminateJobObject(job, 1); !errors.Is(err, windows.ERROR_INVALID_HANDLE) {
+		t.Fatalf("owned job handle remained live after close: %v", err)
+	}
+}

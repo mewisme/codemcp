@@ -341,17 +341,17 @@ func saveTunnelSecretAtWithVerification(path string, cfg tunnel.Config, mutation
 	case TunnelCredentialClear:
 		adminConfigured = false
 	}
-	changes := make([]secretstore.Change, 0, 2)
+	changes := make([]secretstore.Mutation, 0, 2)
 	switch mutations.RuntimeKey.Operation {
 	case TunnelCredentialSet:
-		changes = append(changes, secretstore.Change{Name: tunnelRuntimeSecretName, Value: mutations.RuntimeKey.Value})
+		changes = append(changes, secretstore.Mutation{Name: tunnelRuntimeSecretName, Operation: secretstore.MutationSet, Value: mutations.RuntimeKey.Value})
 	case TunnelCredentialClear:
-		changes = append(changes, secretstore.Change{Name: tunnelRuntimeSecretName, Value: ""})
+		changes = append(changes, secretstore.Mutation{Name: tunnelRuntimeSecretName, Operation: secretstore.MutationClear})
 	default:
 		if previous.APIKey != "" && !secretstore.IsMarker(previous.APIKey) {
 			_, getErr := secretstore.New(filepath.Dir(path)).Get(tunnelRuntimeSecretName)
 			if errors.Is(getErr, secretstore.ErrNotFound) {
-				changes = append(changes, secretstore.Change{Name: tunnelRuntimeSecretName, Value: previous.APIKey})
+				changes = append(changes, secretstore.Mutation{Name: tunnelRuntimeSecretName, Operation: secretstore.MutationSet, Value: previous.APIKey})
 			} else if getErr != nil {
 				return fmt.Errorf("read existing tunnel runtime key before legacy migration: %w", getErr)
 			}
@@ -359,9 +359,9 @@ func saveTunnelSecretAtWithVerification(path string, cfg tunnel.Config, mutation
 	}
 	switch mutations.AdminKey.Operation {
 	case TunnelCredentialSet:
-		changes = append(changes, secretstore.Change{Name: tunnelAdminSecretName, Value: mutations.AdminKey.Value})
+		changes = append(changes, secretstore.Mutation{Name: tunnelAdminSecretName, Operation: secretstore.MutationSet, Value: mutations.AdminKey.Value})
 	case TunnelCredentialClear:
-		changes = append(changes, secretstore.Change{Name: tunnelAdminSecretName, Value: ""})
+		changes = append(changes, secretstore.Mutation{Name: tunnelAdminSecretName, Operation: secretstore.MutationClear})
 	}
 	var adminEnabled *bool
 	if !tunnel.AdminEnabled(cfg) || (previous.Admin != nil && previous.Admin.Enabled != nil) {
@@ -435,7 +435,7 @@ func saveTunnelSecretAtWithVerification(path string, cfg tunnel.Config, mutation
 			return err
 		}
 	}
-	return store.Apply(changes)
+	return store.ApplyMutations(changes)
 }
 
 func mergeTunnelSecretData(path string, stored tunnelSecret, runtime tunnel.Config) ([]byte, error) {

@@ -200,13 +200,13 @@ func (s *Store) saveWithPrevious(previous, servers []Server) error {
 	if err := state.WriteFileAtomicRoot(root, s.name, data, 0600); err != nil {
 		return err
 	}
-	if err := s.secrets.Apply(upstreamSecretChanges(previous, servers)); err != nil {
+	if err := s.secrets.ApplyMutations(upstreamSecretChanges(previous, servers)); err != nil {
 		return errors.Join(err, restoreStoreFile(root, s.name, snapshot))
 	}
 	return nil
 }
 
-func upstreamSecretChanges(previous, next []Server) []secretstore.Change {
+func upstreamSecretChanges(previous, next []Server) []secretstore.Mutation {
 	old := serversByID(previous)
 	current := serversByID(next)
 	ids := map[string]bool{}
@@ -216,7 +216,7 @@ func upstreamSecretChanges(previous, next []Server) []secretstore.Change {
 	for id := range current {
 		ids[id] = true
 	}
-	changes := []secretstore.Change{}
+	changes := []secretstore.Mutation{}
 	for id := range ids {
 		changes = append(changes, mapSecretChanges(id, "header", old[id].Headers, current[id].Headers)...)
 		changes = append(changes, mapSecretChanges(id, "env", old[id].Env, current[id].Env)...)
@@ -224,7 +224,7 @@ func upstreamSecretChanges(previous, next []Server) []secretstore.Change {
 	return changes
 }
 
-func mapSecretChanges(id, kind string, previous, next map[string]string) []secretstore.Change {
+func mapSecretChanges(id, kind string, previous, next map[string]string) []secretstore.Mutation {
 	keys := map[string]bool{}
 	for key := range previous {
 		if SensitiveConfigKey(key) {
@@ -236,9 +236,14 @@ func mapSecretChanges(id, kind string, previous, next map[string]string) []secre
 			keys[key] = true
 		}
 	}
-	changes := make([]secretstore.Change, 0, len(keys))
+	changes := make([]secretstore.Mutation, 0, len(keys))
 	for key := range keys {
-		changes = append(changes, secretstore.Change{Name: upstreamSecretName(id, kind, key), Value: next[key]})
+		mutation := secretstore.Mutation{Name: upstreamSecretName(id, kind, key), Operation: secretstore.MutationClear}
+		if next[key] != "" {
+			mutation.Operation = secretstore.MutationSet
+			mutation.Value = next[key]
+		}
+		changes = append(changes, mutation)
 	}
 	return changes
 }

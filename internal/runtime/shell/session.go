@@ -833,9 +833,10 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 	stdout, stderr := &logBuffer{}, &logBuffer{}
 	cmd.Stdout = io.MultiWriter(stdout, execution.Writer("stdout"))
 	cmd.Stderr = io.MultiWriter(stderr, execution.Writer("stderr"))
+	var nativeOutputTruncated bool
 	if nativeProcess != nil {
 		var cleanupErr error
-		err, cleanupErr = runNativeForegroundCommand(cmd, nativeProcess)
+		err, nativeOutputTruncated, cleanupErr = runNativeForegroundCommand(cmd, nativeProcess)
 		if cleanupErr != nil {
 			if identity, managed := AgentIdentityFromContext(ctx); managed {
 				m.markNativeWorkerUnsafe(identity)
@@ -866,16 +867,16 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 	finishErr := execution.Finish(status, &exitCode, false)
 	stdoutText, stdoutTruncated := stdout.snapshot()
 	stderrText, stderrTruncated := stderr.snapshot()
-	result := ExecResult{Command: tracepkg.SanitizeCommand(command), CWD: cwd, Stdout: strings.TrimSpace(stdoutText), Stderr: strings.TrimSpace(stderrText), StdoutTruncated: stdoutTruncated, StderrTruncated: stderrTruncated, ExitCode: exitCode, TimedOut: false}
+	result := ExecResult{Command: tracepkg.SanitizeCommand(command), CWD: cwd, Stdout: strings.TrimSpace(stdoutText), Stderr: strings.TrimSpace(stderrText), StdoutTruncated: stdoutTruncated || nativeOutputTruncated, StderrTruncated: stderrTruncated || nativeOutputTruncated, ExitCode: exitCode, TimedOut: false}
 	if finishErr != nil {
 		return result, finishErr
 	}
 	return result, nil
 }
 
-func runNativeForegroundCommand(cmd *exec.Cmd, process AgentProcessIsolation) (error, error) {
+func runNativeForegroundCommand(cmd *exec.Cmd, process AgentProcessIsolation) (error, bool, error) {
 	if process == nil || cmd == nil {
-		return ErrNativeAgentLauncherUnavailable, nil
+		return ErrNativeAgentLauncherUnavailable, false, nil
 	}
 	if err := process.Start(); err != nil {
 		var stopErr error
@@ -888,14 +889,18 @@ func runNativeForegroundCommand(cmd *exec.Cmd, process AgentProcessIsolation) (e
 				_ = cmd.Wait()
 			}
 		}
-		return err, errors.Join(stopErr, process.Close())
+		return err, false, errors.Join(stopErr, process.Close())
 	}
 	result := cmd.Wait()
+	outputTruncated := errors.Is(result, exec.ErrWaitDelay)
+	if outputTruncated {
+		result = nil
+	}
 	stopErr := process.Terminate(true)
 	if errors.Is(stopErr, os.ErrProcessDone) {
 		stopErr = nil
 	}
-	return result, errors.Join(stopErr, process.Close())
+	return result, outputTruncated, errors.Join(stopErr, process.Close())
 }
 
 func commandForProvider(ctx context.Context, command string, provider Provider) (*exec.Cmd, error) {

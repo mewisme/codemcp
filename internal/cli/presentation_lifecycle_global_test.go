@@ -14,6 +14,7 @@ import (
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/configformat"
+	"go.mewis.me/codemcp/internal/tunnel"
 )
 
 func TestPresentationFamilyRepresentativesCoverTopLevelCommands(t *testing.T) {
@@ -279,9 +280,12 @@ func TestTunnelUseExactLifecycleContract(t *testing.T) {
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.Admin.Key = "admin-test"
 	cfg.Tunnel.Admin.WorkspaceID = "ws_admin"
-	cfg.Tunnel.Admin.ReadAccess = true
 	cfg.Tunnel.ControlPlaneBaseURL = server.URL
 	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	tunnel.MarkAdminVerified(&cfg.Tunnel, tunnel.AdminAccess{Read: true})
+	if err := config.SaveWithTunnelAdminVerification(cfg); err != nil {
 		t.Fatal(err)
 	}
 

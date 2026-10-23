@@ -136,6 +136,7 @@ type ProcessDiagnostics struct {
 
 type managedProcess struct {
 	mu              sync.Mutex
+	lifecycleMu     sync.Mutex
 	workspace       string
 	owner           string
 	id              string
@@ -151,6 +152,7 @@ type managedProcess struct {
 	signal          *string
 	outputTruncated bool
 	cleanupFailed   bool
+	reaped          bool
 	finishedAt      time.Time
 	execution       *ExecutionRun
 	metadata        ExecutionMetadata
@@ -463,7 +465,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 			} else {
 				stopErr = signalCommandTree(cmd, true)
 			}
-			if errors.Is(stopErr, os.ErrProcessDone) {
+			if stopErr == os.ErrProcessDone {
 				stopErr = nil
 			}
 		}
@@ -564,26 +566,30 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	go func() {
 		var waitErr, isolationErr error
 		var outputErr error
+		waitErr = cmd.Wait()
+		process.mu.Lock()
+		process.reaped = true
+		process.mu.Unlock()
 		if isolation != nil {
-			waitErr = cmd.Wait()
+			process.lifecycleMu.Lock()
 			isolationErr = isolation.Terminate(true)
-			if errors.Is(isolationErr, os.ErrProcessDone) {
+			if isolationErr == os.ErrProcessDone {
 				isolationErr = nil
 			}
+		}
+		outputErr = waitIsolatedProcessOutput(&outputWG, stdoutPipe, stderrPipe)
+		if isolation != nil {
 			isolationErr = errors.Join(isolationErr, isolation.Close())
-			outputErr = waitIsolatedProcessOutput(&outputWG, stdoutPipe, stderrPipe)
+			process.lifecycleMu.Unlock()
 			if errors.Is(outputErr, ErrNativeOutputReaderStuck) {
 				isolationErr = errors.Join(isolationErr, outputErr)
 			}
 			if isolationErr != nil && native != nil {
 				m.shell.markNativeWorkerUnsafe(identity)
 			}
-		} else {
-			outputWG.Wait()
-			waitErr = cmd.Wait()
 		}
 		process.mu.Lock()
-		process.outputTruncated = outputErr != nil
+		process.outputTruncated = outputErr != nil || process.stdout.wasTruncated() || process.stderr.wasTruncated()
 		process.cleanupFailed = isolationErr != nil
 		var exitErr *exec.ExitError
 		if isolationErr != nil {
@@ -610,20 +616,20 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		terminalIntent := process.terminal
 		process.mu.Unlock()
 		status, reason := processTerminalStatus(false, signal, exitCode, terminalIntent)
-		if isolationErr != nil {
+		if isolationErr != nil || errors.Is(outputErr, ErrNativeOutputReaderStuck) {
 			status, reason = ExecutionStatusFailed, BackgroundTerminalFailure
 		}
 		if execution != nil {
 			_ = execution.Finish(status, exitCode, false)
 		}
 		m.publishTerminal(process, status, reason, exitCode, signal, false)
-		m.mu.Lock()
-		m.pruneLocked(time.Now().UTC())
-		m.mu.Unlock()
 		if releaseNative != nil {
 			releaseNative()
 		}
 		close(process.done)
+		m.mu.Lock()
+		m.pruneLocked(time.Now().UTC())
+		m.mu.Unlock()
 	}()
 
 	executionID := ""
@@ -634,6 +640,8 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 }
 
 func waitIsolatedProcessOutput(wg *sync.WaitGroup, stdout, stderr io.ReadCloser) error {
+	defer stdout.Close()
+	defer stderr.Close()
 	drained := make(chan struct{})
 	go func() {
 		wg.Wait()
@@ -739,6 +747,9 @@ func (m *ProcessManager) stopFor(ctx context.Context, workspaceID, id string, fo
 	if item.exitCode != nil {
 		return StopResult{ID: id, AlreadyExited: true}, nil
 	}
+	if item.reaped {
+		return StopResult{ID: id, AlreadyExited: true}, nil
+	}
 	if item.cmd.Process == nil {
 		return StopResult{}, errors.New("process handle is unavailable")
 	}
@@ -793,9 +804,13 @@ func (m *ProcessManager) Shutdown(ctx context.Context) error {
 	}
 	for _, item := range items {
 		item.mu.Lock()
-		item.terminal = preserveBackgroundTerminalIntent(item.terminal, BackgroundTerminalShutdown)
+		var err error
+		if !item.reaped && item.exitCode == nil {
+			item.terminal = preserveBackgroundTerminalIntent(item.terminal, BackgroundTerminalShutdown)
+			err = item.terminate(false)
+		}
 		item.mu.Unlock()
-		if err := item.terminate(false); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		if err != nil && err != os.ErrProcessDone {
 			shutdownErr = errors.Join(shutdownErr, err)
 		}
 	}
@@ -804,12 +819,14 @@ func (m *ProcessManager) Shutdown(ctx context.Context) error {
 	}
 	for _, item := range items {
 		item.mu.Lock()
-		running := item.exitCode == nil
-		item.mu.Unlock()
+		running := item.exitCode == nil && !item.reaped
+		var err error
 		if running {
-			if err := item.terminate(true); err != nil && !errors.Is(err, os.ErrProcessDone) {
-				shutdownErr = errors.Join(shutdownErr, err)
-			}
+			err = item.terminate(true)
+		}
+		item.mu.Unlock()
+		if err != nil && err != os.ErrProcessDone {
+			shutdownErr = errors.Join(shutdownErr, err)
 		}
 	}
 	forceCtx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -922,10 +939,7 @@ func (m *ProcessManager) clearFor(ctx context.Context, workspaceID string, scope
 		if !m.processWorkspaceMatches(item.workspace, workspaceID) || (scoped && item.owner != agentKey(ctx)) {
 			continue
 		}
-		item.mu.Lock()
-		finished := item.exitCode != nil
-		item.mu.Unlock()
-		if finished {
+		if item.finishedForRelease() {
 			delete(m.processes, id)
 			cleared++
 		}
@@ -940,10 +954,13 @@ func (m *ProcessManager) ClearFinished(workspaceID, id string) error {
 		return err
 	}
 	item.mu.Lock()
-	running := item.exitCode == nil
+	cleanupFailed := item.cleanupFailed
 	item.mu.Unlock()
-	if running {
+	if !item.finishedForRelease() && !cleanupFailed {
 		return ErrProcessRunning
+	}
+	if cleanupFailed {
+		return errors.New("process isolation cleanup failed; retained for agent cleanup safety")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1036,9 +1053,9 @@ func (m *ProcessManager) CleanupAgentResources(ctx context.Context, identity Age
 	m.mu.Unlock()
 	for _, item := range items {
 		item.mu.Lock()
-		if item.exitCode == nil && item.cmd.Process != nil {
+		if item.exitCode == nil && !item.reaped && item.cmd.Process != nil {
 			item.terminal = preserveBackgroundTerminalIntent(item.terminal, BackgroundTerminalStopped)
-			if err := item.terminate(true); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			if err := item.terminate(true); err != nil && err != os.ErrProcessDone {
 				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("stop process %s: %w", item.id, err))
 			}
 		}
@@ -1075,10 +1092,7 @@ func (m *ProcessManager) CleanupAgentResources(ctx context.Context, identity Age
 	}
 	m.mu.Lock()
 	for _, item := range items {
-		item.mu.Lock()
-		finished := item.exitCode != nil
-		item.mu.Unlock()
-		if finished {
+		if item.finishedForRelease() {
 			delete(m.processes, item.id)
 		}
 	}
@@ -1160,9 +1174,9 @@ func (m *ProcessManager) pruneLocked(now time.Time) {
 			continue
 		}
 		item.mu.Lock()
-		isFinished := item.exitCode != nil
 		finishedAt := item.finishedAt
 		item.mu.Unlock()
+		isFinished := item.finishedForRelease()
 		if isFinished && !finishedAt.IsZero() && now.Sub(finishedAt) > retention {
 			delete(m.processes, id)
 			continue
@@ -1181,10 +1195,7 @@ func (m *ProcessManager) pruneLocked(now time.Time) {
 			if item == nil {
 				continue
 			}
-			item.mu.Lock()
-			isFinished := item.exitCode != nil
-			item.mu.Unlock()
-			if isFinished {
+			if item.finishedForRelease() {
 				delete(m.processes, id)
 				remove--
 			}
@@ -1216,27 +1227,34 @@ func (p *managedProcess) info() ProcessInfo {
 	}
 }
 
+func (p *managedProcess) finishedForRelease() bool {
+	p.mu.Lock()
+	finished := p.exitCode != nil && !p.cleanupFailed
+	p.mu.Unlock()
+	if !finished {
+		return false
+	}
+	if p.done != nil {
+		select {
+		case <-p.done:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func (p *managedProcess) terminate(force bool) error {
+	p.lifecycleMu.Lock()
+	defer p.lifecycleMu.Unlock()
 	if p.isolation != nil {
 		return p.isolation.Terminate(force)
 	}
 	return signalCommandTree(p.cmd, force)
 }
 
-func openProcessPipes(cmd *exec.Cmd, isolated bool) (io.ReadCloser, io.ReadCloser, func(), error) {
+func openProcessPipes(cmd *exec.Cmd, _ bool) (io.ReadCloser, io.ReadCloser, func(), error) {
 	noWriters := func() {}
-	if !isolated {
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			return nil, nil, noWriters, err
-		}
-		stderr, err := cmd.StderrPipe()
-		if err != nil {
-			_ = stdout.Close()
-			return nil, nil, noWriters, err
-		}
-		return stdout, stderr, noWriters, nil
-	}
 	stdout, stdoutWriter, err := os.Pipe()
 	if err != nil {
 		return nil, nil, noWriters, err
@@ -1286,6 +1304,12 @@ func (b *logBuffer) snapshot() (string, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return string(b.data), b.truncated
+}
+
+func (b *logBuffer) wasTruncated() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.truncated
 }
 
 func (b *logBuffer) tail(chars int) string {

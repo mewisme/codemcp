@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -733,9 +735,21 @@ func createCLISkillGitRepository(t *testing.T, skillName string) (string, string
 
 func configureCLIGitHubRewrite(t *testing.T, repository, owner, name string) {
 	t.Helper()
-	fileURL := "file://" + filepath.ToSlash(repository)
-	t.Setenv("GIT_CONFIG_COUNT", "1")
-	t.Setenv("GIT_CONFIG_KEY_0", "url."+fileURL+".insteadOf")
-	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/"+owner+"/"+name+".git")
-	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	path := filepath.ToSlash(repository)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", home)
+		path = "/" + path
+	}
+	fileURL := (&url.URL{Scheme: "file", Path: path}).String()
+	globalConfig := filepath.Join(home, ".gitconfig")
+	if _, err := gitpkg.OrThrow(t.Context(), repository, "config", "--file", globalConfig,
+		"url."+fileURL+".insteadOf", "https://github.com/"+owner+"/"+name+".git"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitpkg.OrThrow(t.Context(), repository, "config", "--file", globalConfig, "protocol.file.allow", "always"); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -30,7 +30,12 @@ func StoreToken(root, kind, token string) error {
 	if err != nil {
 		return err
 	}
-	return secretstore.New(root).Set(name, strings.TrimSpace(token))
+	token = strings.TrimSpace(token)
+	store := secretstore.New(root)
+	if token == "" {
+		return store.Clear(name)
+	}
+	return store.Put(name, token)
 }
 
 func TokenConfigured(root, kind string) (bool, error) {

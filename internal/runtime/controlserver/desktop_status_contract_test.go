@@ -38,7 +38,7 @@ func TestDesktopStatusPhase21RunSwitchRejectsPreviousCursor(t *testing.T) {
 			Status: func() runtimecontrol.RuntimeStatus {
 				return runtimecontrol.RuntimeStatus{PID: os.Getpid(), RunID: run}
 			},
-			Reload: func(context.Context) (runtimecontrol.ReloadResult, error) { return runtimecontrol.ReloadResult{}, nil },
+			Reload:   func(context.Context) (runtimecontrol.ReloadResult, error) { return runtimecontrol.ReloadResult{}, nil },
 			Shutdown: func() {}, ClearLogs: func() error { return nil },
 		})
 		if err != nil {
@@ -98,8 +98,8 @@ func TestDesktopStatusPhase21ConcurrentHTTPReadsShareSlowOwnerRefresh(t *testing
 		StatusScope: func(context.Context) (statussync.Scope, error) {
 			return statussync.NewScope(statussync.Grant{SubjectKind: statussync.SubjectRuntimeOperator, PrincipalID: "desktop_operator", RunID: run, AllTargets: true, IncludeGlobal: true})
 		},
-		Status: func() runtimecontrol.RuntimeStatus { return runtimecontrol.RuntimeStatus{PID: os.Getpid(), RunID: run} },
-		Reload: func(context.Context) (runtimecontrol.ReloadResult, error) { return runtimecontrol.ReloadResult{}, nil },
+		Status:   func() runtimecontrol.RuntimeStatus { return runtimecontrol.RuntimeStatus{PID: os.Getpid(), RunID: run} },
+		Reload:   func(context.Context) (runtimecontrol.ReloadResult, error) { return runtimecontrol.ReloadResult{}, nil },
 		Shutdown: func() {}, ClearLogs: func() error { return nil },
 	})
 	if err != nil {

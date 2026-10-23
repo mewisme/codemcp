@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
 )
 
@@ -58,9 +59,12 @@ func prepareOSNativeWorkerCommand(command *exec.Cmd, principal NativeWorkerPrinc
 }
 
 type nativeWorkerProcess struct {
+	mu         sync.Mutex
 	cmd        *exec.Cmd
 	credential syscall.Credential
 	prepared   bool
+	started    bool
+	closed     bool
 }
 
 func newNativeWorkerProcess(command *exec.Cmd) AgentProcessIsolation {
@@ -77,24 +81,53 @@ func (process *nativeWorkerProcess) Start() error {
 	if process == nil || process.cmd == nil {
 		return ErrNativeAgentLauncherUnavailable
 	}
-	if !process.prepared || process.cmd.SysProcAttr == nil || process.cmd.SysProcAttr.Credential == nil || process.cmd.Process != nil {
+	process.mu.Lock()
+	defer process.mu.Unlock()
+	if process.closed || process.started || !process.prepared || process.cmd.SysProcAttr == nil ||
+		process.cmd.SysProcAttr.Credential == nil || process.cmd.Process != nil {
 		return ErrNativeAgentLauncherUnavailable
 	}
 	actual := process.cmd.SysProcAttr.Credential
 	if actual.Uid != process.credential.Uid || actual.Gid != process.credential.Gid ||
-		actual.NoSetGroups || len(actual.Groups) != 0 || process.credential.Uid == 0 || process.credential.Gid == 0 {
+		actual.NoSetGroups || len(actual.Groups) != 0 || process.credential.Uid == 0 || process.credential.Gid == 0 ||
+		!process.cmd.SysProcAttr.Setpgid || process.cmd.SysProcAttr.Pgid != 0 {
 		return ErrNativeAgentLauncherUnavailable
 	}
-	return process.cmd.Start()
+	err := process.cmd.Start()
+	process.started = process.cmd.Process != nil
+	return err
 }
 
 func (process *nativeWorkerProcess) Terminate(force bool) error {
-	if process == nil || process.cmd == nil || process.cmd.Process == nil {
+	if process == nil || process.cmd == nil {
+		return os.ErrProcessDone
+	}
+	process.mu.Lock()
+	defer process.mu.Unlock()
+	if !process.started || process.cmd.Process == nil {
 		return os.ErrProcessDone
 	}
 	return signalCommandTree(process.cmd, force)
 }
 
 func (process *nativeWorkerProcess) Close() error {
-	return nil
+	if process == nil {
+		return nil
+	}
+	process.mu.Lock()
+	defer process.mu.Unlock()
+	if process.closed {
+		return nil
+	}
+	process.closed = true
+	if !process.started {
+		return nil
+	}
+	// A reaped leader can leave children in its process group. The OS
+	// cannot reach descendants that intentionally detached into a new group.
+	err := signalCommandTree(process.cmd, true)
+	if errors.Is(err, os.ErrProcessDone) {
+		return nil
+	}
+	return err
 }

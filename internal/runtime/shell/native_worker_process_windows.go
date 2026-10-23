@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -250,6 +251,7 @@ type nativeWorkerProcess struct {
 	job             windows.Handle
 	token           windows.Token
 	cancelRequested atomic.Bool
+	cancelQueued    atomic.Bool
 	assigned        bool
 	closed          bool
 }
@@ -276,8 +278,57 @@ func (process *nativeWorkerProcess) closeWorkerToken() error {
 
 func (process *nativeWorkerProcess) cancelWorker() error {
 	process.cancelRequested.Store(true)
-	go func() { _ = process.Terminate(true) }()
+	if process.cancelQueued.CompareAndSwap(false, true) {
+		go func() { _ = process.Terminate(true) }()
+	}
 	return nil
+}
+
+type nativeWorkerJobAccounting struct {
+	totalUserTime             int64
+	totalKernelTime           int64
+	thisPeriodTotalUserTime   int64
+	thisPeriodTotalKernelTime int64
+	totalPageFaultCount       uint32
+	totalProcesses            uint32
+	activeProcesses           uint32
+	totalTerminatedProcesses  uint32
+}
+
+func closeNativeWorkerJob(job windows.Handle, assigned bool) error {
+	if job == 0 {
+		return nil
+	}
+	var err error
+	if assigned {
+		var accounting nativeWorkerJobAccounting
+		queryErr := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation,
+			uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil)
+		if queryErr != nil || accounting.activeProcesses != 0 {
+			err = errors.Join(queryErr, windows.TerminateJobObject(job, 1))
+		}
+		if err == nil {
+			deadline := time.Now().Add(3 * time.Second)
+			for {
+				var accounting nativeWorkerJobAccounting
+				queryErr := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation,
+					uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil)
+				if queryErr != nil {
+					err = queryErr
+					break
+				}
+				if accounting.activeProcesses == 0 {
+					break
+				}
+				if !time.Now().Before(deadline) {
+					err = errors.New("native Windows worker Job Object still has active processes after termination")
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+	}
+	return errors.Join(err, windows.CloseHandle(job))
 }
 
 func (process *nativeWorkerProcess) Start() (launchErr error) {
@@ -307,26 +358,25 @@ func (process *nativeWorkerProcess) Start() (launchErr error) {
 	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
 		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
-		_ = windows.CloseHandle(job)
-		return err
+		return errors.Join(err, windows.CloseHandle(job))
 	}
 	process.job = job
 	process.cmd.Cancel = process.cancelWorker
 	process.cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	if err := process.cmd.Start(); err != nil {
-		_ = windows.CloseHandle(job)
 		process.job = 0
-		return err
+		return errors.Join(err, windows.CloseHandle(job))
 	}
 	cleanupLaunch := func(cause error) error {
 		killErr := process.cmd.Process.Kill()
-		if process.assigned {
-			killErr = errors.Join(killErr, windows.TerminateJobObject(job, 1))
-		}
+		jobErr := closeNativeWorkerJob(job, process.assigned)
 		_ = process.cmd.Wait()
 		process.job = 0
 		process.assigned = false
-		return errors.Join(cause, killErr, windows.CloseHandle(job))
+		if errors.Is(killErr, os.ErrProcessDone) {
+			killErr = nil
+		}
+		return errors.Join(cause, killErr, jobErr)
 	}
 	if process.cancelRequested.Load() {
 		return cleanupLaunch(context.Canceled)
@@ -335,7 +385,7 @@ func (process *nativeWorkerProcess) Start() (launchErr error) {
 	if err != nil {
 		return cleanupLaunch(err)
 	}
-	defer windows.CloseHandle(handle)
+	defer func() { launchErr = errors.Join(launchErr, windows.CloseHandle(handle)) }()
 	if err := windows.AssignProcessToJobObject(job, handle); err != nil {
 		return cleanupLaunch(err)
 	}
@@ -352,12 +402,12 @@ func (process *nativeWorkerProcess) Start() (launchErr error) {
 	return nil
 }
 
-func resumeNativeWorkerProcess(pid uint32) error {
+func resumeNativeWorkerProcess(pid uint32) (result error) {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
 	if err != nil {
 		return err
 	}
-	defer windows.CloseHandle(snapshot)
+	defer func() { result = errors.Join(result, windows.CloseHandle(snapshot)) }()
 	entry := windows.ThreadEntry32{Size: uint32(unsafe.Sizeof(windows.ThreadEntry32{}))}
 	if err := windows.Thread32First(snapshot, &entry); err != nil {
 		return err
@@ -385,7 +435,7 @@ func resumeNativeWorkerProcess(pid uint32) error {
 	if err != nil {
 		return err
 	}
-	defer windows.CloseHandle(thread)
+	defer func() { result = errors.Join(result, windows.CloseHandle(thread)) }()
 	previous, err := windows.ResumeThread(thread)
 	if err != nil {
 		return err
@@ -402,6 +452,9 @@ func (process *nativeWorkerProcess) Terminate(force bool) error {
 	}
 	process.mu.Lock()
 	defer process.mu.Unlock()
+	if process.closed {
+		return os.ErrProcessDone
+	}
 	if process.assigned && process.job != 0 {
 		if !force && process.cmd.Process != nil {
 			if windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, uint32(process.cmd.Process.Pid)) == nil {
@@ -432,6 +485,7 @@ func (process *nativeWorkerProcess) Close() error {
 	}
 	job := process.job
 	process.job = 0
+	assigned := process.assigned
 	process.assigned = false
-	return errors.Join(closeErr, windows.CloseHandle(job))
+	return errors.Join(closeErr, closeNativeWorkerJob(job, assigned))
 }

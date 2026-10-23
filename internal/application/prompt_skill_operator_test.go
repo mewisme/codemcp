@@ -6,12 +6,18 @@ import (
 	"testing"
 
 	"go.mewis.me/codemcp/internal/capability"
+	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/instructioncontext"
 	"go.mewis.me/codemcp/internal/workspace"
 )
 
 func TestPromptOperatorCRUDInheritedOverrideAndScopedDelete(t *testing.T) {
-	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	configRoot := t.TempDir()
+	t.Setenv(configformat.EnvConfigDir, configRoot)
+	if err := configformat.SetRootPath(configRoot); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = configformat.SetRootPath("") })
 	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
 	item, err := manager.Register(t.TempDir())
 	if err != nil {
