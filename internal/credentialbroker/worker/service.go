@@ -1,0 +1,364 @@
+package worker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+var (
+	ErrUnsupported   = errors.New("protected worker: independent OS service/ACL enforcement unavailable")
+	ErrUnprovisioned = errors.New("protected worker: independent provisioning authority is not configured")
+	ErrIdentity      = errors.New("protected worker: distinct broker, controller and worker principals required")
+	ErrGrant         = errors.New("protected worker: authenticated operation-scoped grant required")
+	ErrUnsafePath    = errors.New("protected worker: resource path crosses a protected boundary")
+	ErrAccess        = errors.New("protected worker: worker access cannot be independently verified")
+	ErrLease         = errors.New("protected worker: missing or mismatched resource lease")
+)
+
+type Operation string
+
+const (
+	OperationProvision Operation = "worker.provision"
+	OperationVerify    Operation = "worker.verify"
+	OperationRelease   Operation = "worker.release"
+)
+
+// Config is supplied by the authenticated protected service, never by a worker process.
+type Config struct {
+	BrokerUID           uint32
+	BrokerGID           uint32
+	ControllerUID       uint32
+	ControllerGID       uint32
+	StagingParent       string
+	OperatorConfigRoots []string
+}
+
+type Request struct {
+	WorkspaceID   string
+	AttemptID     string
+	WorkspaceRoot string
+	Root          string
+	WorkerUID     uint32
+	WorkerGID     uint32
+}
+
+// GrantScope must be authenticated by the service's real controller peer and
+// bound to this exact operation; caller-supplied strings are not grants.
+type GrantScope struct {
+	Operation     Operation
+	BrokerUID     uint32
+	ControllerUID uint32
+	WorkspaceID   string
+	AttemptID     string
+	WorkspaceRoot string
+	Root          string
+	WorkerUID     uint32
+	WorkerGID     uint32
+}
+
+type GrantAuthority interface {
+	AuthorizeWorkerGrant(context.Context, GrantScope) error
+}
+
+type FileIdentity struct {
+	Device uint64
+	Inode  uint64
+}
+
+type RootLease struct {
+	Request Request
+	File    FileIdentity
+}
+
+// OSAuthority must be an independently provisioned privileged helper/service.
+// Its access report must come from kernel checks executed as the specified
+// worker UID/GID with no inherited supplementary groups, not mode-bit guesses.
+// A permissive in-process callback cannot establish this security boundary.
+type OSAuthority interface {
+	ProvisionRoot(context.Context, RootLease) error
+	InspectWorkerAccess(context.Context, RootLease, []string) (AccessReport, error)
+	ReleaseRoot(context.Context, RootLease) error
+}
+
+type DirectoryEvidence struct {
+	Path      string
+	UID       uint32
+	GID       uint32
+	Mode      uint32
+	Directory bool
+	Symlink   bool
+}
+
+type DeniedPathEvidence struct {
+	Path           string
+	DeniedRead     bool
+	DeniedWrite    bool
+	DeniedTraverse bool
+}
+
+type AccessReport struct {
+	WorkerUID           uint32
+	WorkerGID           uint32
+	File                FileIdentity
+	WorkspaceRoot       string
+	WorkspaceAccessible bool
+	Directories         []DirectoryEvidence
+	OperatorRoots       []DeniedPathEvidence
+}
+
+type leaseState struct {
+	root  RootLease
+	ready bool
+}
+
+type Service struct {
+	config    Config
+	grants    GrantAuthority
+	authority OSAuthority
+	mu        sync.Mutex
+	leases    map[string]leaseState
+}
+
+func NewService(cfg Config, grants GrantAuthority, authority OSAuthority) (*Service, error) {
+	if err := validateConfigPaths(cfg); err != nil {
+		return nil, err
+	}
+	if err := verifyServiceIdentity(cfg); err != nil {
+		return nil, err
+	}
+	if grants == nil || authority == nil {
+		return nil, ErrUnprovisioned
+	}
+	copyConfig := cfg
+	copyConfig.OperatorConfigRoots = append([]string(nil), cfg.OperatorConfigRoots...)
+	return &Service{config: copyConfig, grants: grants, authority: authority, leases: make(map[string]leaseState)}, nil
+}
+
+func (s *Service) authorize(ctx context.Context, req Request, operation Operation) error {
+	if s == nil || s.authority == nil || s.grants == nil {
+		return ErrUnprovisioned
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := verifyServiceIdentity(s.config); err != nil {
+		return err
+	}
+	if err := validateRequest(s.config, req); err != nil {
+		return err
+	}
+	scope := GrantScope{
+		Operation: operation, BrokerUID: s.config.BrokerUID, ControllerUID: s.config.ControllerUID,
+		WorkspaceID: req.WorkspaceID, AttemptID: req.AttemptID, WorkspaceRoot: req.WorkspaceRoot,
+		Root: req.Root, WorkerUID: req.WorkerUID, WorkerGID: req.WorkerGID,
+	}
+	if err := s.grants.AuthorizeWorkerGrant(ctx, scope); err != nil {
+		return errors.Join(ErrGrant, err)
+	}
+	return ctx.Err()
+}
+
+func (s *Service) ProvisionWorkerResources(ctx context.Context, req Request) error {
+	if err := s.authorize(ctx, req, OperationProvision); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.leases[req.Root]; exists {
+		return ErrLease
+	}
+	if err := verifyStagingBoundary(s.config); err != nil {
+		return err
+	}
+	file, err := inspectRoot(req.Root, s.config, s.config.ControllerUID, s.config.ControllerGID)
+	if err != nil {
+		return err
+	}
+	lease := RootLease{Request: req, File: file}
+	// Record even a partially completed handoff: cleanup requires an explicit
+	// release grant, never an operator-side recursive delete.
+	s.leases[req.Root] = leaseState{root: lease}
+	if err := s.authority.ProvisionRoot(ctx, lease); err != nil {
+		return err
+	}
+	return s.verifyLocked(ctx, lease)
+}
+
+func (s *Service) VerifyWorkerResources(ctx context.Context, req Request) error {
+	if err := s.authorize(ctx, req, OperationVerify); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, exists := s.leases[req.Root]
+	if !exists || state.root.Request != req {
+		return ErrLease
+	}
+	return s.verifyLocked(ctx, state.root)
+}
+
+func (s *Service) verifyLocked(ctx context.Context, lease RootLease) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := verifyStagingBoundary(s.config); err != nil {
+		return err
+	}
+	actual, err := inspectRoot(lease.Request.Root, s.config, lease.Request.WorkerUID, lease.Request.WorkerGID)
+	if err != nil || actual != lease.File {
+		return errors.Join(ErrAccess, err)
+	}
+	report, err := s.authority.InspectWorkerAccess(ctx, lease, append([]string(nil), s.config.OperatorConfigRoots...))
+	if err != nil {
+		return errors.Join(ErrAccess, err)
+	}
+	if err := validateAccessReport(s.config, lease, report); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	actual, err = inspectRoot(lease.Request.Root, s.config, lease.Request.WorkerUID, lease.Request.WorkerGID)
+	if err != nil || actual != lease.File {
+		return errors.Join(ErrAccess, err)
+	}
+	state := s.leases[lease.Request.Root]
+	state.ready = true
+	s.leases[lease.Request.Root] = state
+	return nil
+}
+
+func (s *Service) ReleaseWorkerResources(ctx context.Context, req Request) error {
+	if err := s.authorize(ctx, req, OperationRelease); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, exists := s.leases[req.Root]
+	if !exists || state.root.Request != req {
+		return ErrLease
+	}
+	if err := verifyStagingBoundary(s.config); err != nil {
+		return err
+	}
+	file, err := inspectRootForRelease(req.Root, s.config, req)
+	if err != nil {
+		return err
+	}
+	if file != state.root.File {
+		return ErrUnsafePath
+	}
+	if err := s.authority.ReleaseRoot(ctx, state.root); err != nil {
+		return err
+	}
+	if err := requireRootAbsent(req.Root, s.config); err != nil {
+		return err
+	}
+	delete(s.leases, req.Root)
+	return ctx.Err()
+}
+
+func validateConfigPaths(cfg Config) error {
+	if !canonicalPath(cfg.StagingParent) || cfg.StagingParent == string(filepath.Separator) ||
+		len(cfg.OperatorConfigRoots) == 0 {
+		return ErrUnsafePath
+	}
+	seen := make(map[string]bool, len(cfg.OperatorConfigRoots))
+	for _, forbidden := range cfg.OperatorConfigRoots {
+		if !canonicalPath(forbidden) || forbidden == string(filepath.Separator) ||
+			seen[forbidden] || pathsOverlap(forbidden, cfg.StagingParent) {
+			return ErrUnsafePath
+		}
+		seen[forbidden] = true
+	}
+	return nil
+}
+
+func validateRequest(cfg Config, req Request) error {
+	if strings.TrimSpace(req.WorkspaceID) == "" || strings.TrimSpace(req.AttemptID) == "" ||
+		len(req.WorkspaceID) > 128 || len(req.AttemptID) > 128 ||
+		!canonicalPath(req.Root) || !canonicalPath(req.WorkspaceRoot) ||
+		req.Root == string(filepath.Separator) || req.WorkspaceRoot == string(filepath.Separator) ||
+		filepath.Dir(req.Root) != cfg.StagingParent || pathsOverlap(req.Root, req.WorkspaceRoot) ||
+		pathsOverlap(cfg.StagingParent, req.WorkspaceRoot) {
+		return ErrUnsafePath
+	}
+	for _, forbidden := range cfg.OperatorConfigRoots {
+		if pathsOverlap(req.Root, forbidden) || pathsOverlap(req.WorkspaceRoot, forbidden) {
+			return ErrUnsafePath
+		}
+	}
+	if req.WorkerUID == 0 || req.WorkerGID == 0 || req.WorkerUID == cfg.BrokerUID ||
+		req.WorkerUID == cfg.ControllerUID || req.WorkerGID == cfg.BrokerGID ||
+		req.WorkerGID == cfg.ControllerGID {
+		return ErrIdentity
+	}
+	return nil
+}
+
+func canonicalPath(path string) bool {
+	return path != "" && filepath.IsAbs(path) && filepath.Clean(path) == path &&
+		!strings.ContainsRune(path, 0)
+}
+
+func pathsOverlap(a, b string) bool {
+	rel, err := filepath.Rel(a, b)
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return true
+	}
+	rel, err = filepath.Rel(b, a)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func expectedDirectories(root string) []string {
+	subdirs := []string{"", "home", "home/.cm", "home/.config", "home/.local", "home/.local/share",
+		"home/.local/state", "home/.cache", "run", "tmp", "home/AppData", "home/AppData/Roaming",
+		"home/AppData/Local"}
+	paths := make([]string, 0, len(subdirs))
+	for _, path := range subdirs {
+		paths = append(paths, filepath.Join(root, filepath.FromSlash(path)))
+	}
+	return paths
+}
+
+func validateAccessReport(cfg Config, lease RootLease, report AccessReport) error {
+	req := lease.Request
+	if report.WorkerUID != req.WorkerUID || report.WorkerGID != req.WorkerGID ||
+		report.File != lease.File || report.WorkspaceRoot != req.WorkspaceRoot || !report.WorkspaceAccessible {
+		return ErrAccess
+	}
+	expected := expectedDirectories(req.Root)
+	if len(report.Directories) != len(expected) || len(report.OperatorRoots) != len(cfg.OperatorConfigRoots) {
+		return ErrAccess
+	}
+	seen := make(map[string]bool, len(expected))
+	for _, item := range report.Directories {
+		if !containsPath(expected, item.Path) || seen[item.Path] || !item.Directory || item.Symlink ||
+			item.UID != req.WorkerUID || item.GID != req.WorkerGID || item.Mode != 0700 {
+			return fmt.Errorf("%w: private worker directory is not independently attested", ErrAccess)
+		}
+		seen[item.Path] = true
+	}
+	seen = make(map[string]bool, len(cfg.OperatorConfigRoots))
+	for _, item := range report.OperatorRoots {
+		if !containsPath(cfg.OperatorConfigRoots, item.Path) || seen[item.Path] ||
+			!item.DeniedRead || !item.DeniedWrite || !item.DeniedTraverse {
+			return ErrAccess
+		}
+		seen[item.Path] = true
+	}
+	return nil
+}
+
+func containsPath(paths []string, path string) bool {
+	for _, candidate := range paths {
+		if candidate == path {
+			return true
+		}
+	}
+	return false
+}

@@ -3,10 +3,14 @@
 This document defines the intended security and compatibility contracts for
 CodeMCP's native process execution and protected credential service. It is an
 architecture specification, **not a description of already shipped behavior**.
-The current implementation still uses Bubblewrap for Linux managed-agent shell
-commands and does not provide an equivalent native managed-agent executor on
-Windows or macOS. The protected credential broker and transactional SQLite
-vault described here do not yet exist.
+The default implementation still uses Bubblewrap for Linux managed-agent shell
+commands, while non-Linux default managed-agent execution remains unavailable.
+An opt-in native foreground/background launcher contract and platform-native
+OS principal preparation now exist, but no protected broker currently installs
+or authorizes that launcher. This is a staged code path, not an operational
+cross-platform worker or evidence of protected credential isolation. The readiness-only broker bootstrap and provisional SQLite vault are not
+production credential authorities. Independently provisioned key custody,
+authenticated vault IPC and reversible credential migration remain unavailable.
 
 ## Authority and existing implementation
 
@@ -16,6 +20,7 @@ vault described here do not yet exist.
 | Foreground command planning and execution | `internal/runtime/shell/session.go`, `provider.go`, `environment.go` | Preserve workspace authorization, effective command review, shell selection, CWD, output limits and control approvals. |
 | Background processes and execution journal | `internal/runtime/shell/process.go`, `execution.go`, `process_tree_windows.go`, `process_tree_unix.go` | Retain one owner for start, status, stream, stop, terminal event and teardown, including cancellation and retry generations. |
 | Existing Linux-only sandbox adapter | `internal/runtime/shell/agent_command_sandbox_linux.go`, `agent_background_sandbox_linux.go`, `agent_command_sandbox_other.go`, `agent_background_sandbox_other.go` | Migration input only. Neither an unconnected `host` policy nor non-Linux `nil` providers constitute native support. Do not remove them until a safe cutover passes acceptance. |
+| Staged native execution contract | `internal/runtime/shell/native_agent_launch.go`, `native_worker_process.go`, OS-specific launch preparation, `session.go` and `process.go` | Requires an explicitly installed launcher, matching managed-agent context, rooted workspace, independent agent state root, distinct kernel principal and an independent readiness check per attempt. A missing or denying native launcher never falls back to same-user native execution. |
 | JSON configuration and root identity | `internal/config`, `internal/configformat/path.go`, `internal/application/config.go` | One canonical owner for config generations, typed mutations, recovery and runtime reload. |
 | Managed credential facade and inventory | `internal/secretstore`, `internal/secretinventory` | Preserve all supported consumers while moving storage and key operations behind a broker-owned authority. |
 | Domain credential consumers | `internal/auth`, `internal/config/tunnel_secret.go`, `internal/oauth`, `internal/upstream`, `internal/llm`, `internal/telegram`, `internal/integrations/typesafe` | Preserve domain-scoped permission, lifecycle and credential identity; prevent raw secret export through unrelated settings updates. |
@@ -141,7 +146,168 @@ control-plane variables cannot be replaced by untrusted settings. Per-agent
 scratch and caches are removed only after owned processes terminate,
 outputs are drained for a bounded period and process handles are reaped.
 
+The staged `NativeAgentLauncher` permits foreground and background processes
+to use an independently permissioned OS identity rather than Linux mount
+namespaces. Unix preparation requests a distinct non-root UID/GID and resets
+supplementary groups; Windows preparation requires a worker token from the
+trusted service and rejects the operator SID. A `NativeWorkerReadiness`
+implementation must independently validate protected broker state, the
+exact requested worker principal, its restricted identity and access to the
+workspace and private agent home/cache directories. The Go runtime's existing
+operator-owned temporary HOME directory is **not** automatically writable by
+a different OS user.
+The native request guard now validates the child's private HOME, config,
+XDG/cache, Git and temporary-directory environment paths. Unix native
+preparation rejects a private agent root that is not owned by the target UID
+with strictly private permissions. Once that root becomes worker-owned, the
+controller cannot traverse its private children, so an authenticated broker
+must separately verify their ownership, rights and denied access to operator
+credentials before execution.
+After a native attempt claims its private root, it must be released by the
+protected broker, not by an operator-side `RemoveAll`. The controller
+retains the root lease until broker cleanup succeeds and the root is visibly
+absent; failed cleanup is retryable, and the native launcher cannot be
+replaced while any such lease exists. Each agent attempt's native root is
+bound to one canonical workspace identity; switching to another workspace
+requires an independently authorized new attempt, not reusing the lease.
+The launcher additionally requires a `NativeWorkerRootProvisioner` to
+convert the operator-created scratch root into correctly owned worker state.
+Provisioning occurs only after broker authorization, then resource access and
+principal separation are checked again before the process can start. The
+bootstrap readiness broker cannot provision, release or authorize these roots;
+an explicit trusted operating-system provisioning authority is still needed.
+Both native foreground and background commands now share the same
+`AgentProcessIsolation` lifecycle, including start, wait, forced descendant
+cleanup and handle close. A failed cleanup is treated as a failed command,
+not hidden by a zero command exit code. Workspace command authorization
+still runs before the native launcher is called.
+Windows native processes start with their primary thread
+suspended, are assigned to a kill-on-close Job Object and are resumed only
+after assignment succeeds. Failed thread discovery, job assignment or resume
+must terminate the unfinished process without executing its command. This
+requires real-Windows behavioral verification; an independently provisioned
+restricted worker token and checked ACLs are still mandatory. Windows
+launch preparation duplicates the primary token into a per-command handle;
+that duplicate is closed after process creation, or on any failed/cancelled
+admission, rather than reusing an unowned broker handle across launches.
+On every
+native launch, the protected broker must provide both agent/principal
+authorization and an independent `NativeWorkerAccessVerifier` attestation
+covering the approved workspace, worker scratch and denial of operator
+credential storage. This is required on Unix and Windows; an authorization
+callback without the access verifier or broker-owned cleanup contract is
+rejected. These checks are repeated immediately before the actual process
+start to catch expired or revoked readiness after preparation. Atomic
+broker-owned worker creation remains a later security milestone.
+Native background process output readers now stop waiting indefinitely
+for pipes inherited by detached children: a bounded drain closes the pipes
+and reports `output_truncated` separately from the command exit code when
+the readers can be stopped. A reader that cannot be stopped is still a
+cleanup failure, not a successful completed drain.
+Native background startup maintains an explicit pending-admission reservation
+while it contacts the broker and starts the OS process without holding the
+global process manager lock. Shutdown and agent cleanup fence the reservation,
+wait for in-flight startup to finish or reject it, and only then release agent
+state. A broker call must never block unrelated workspace status operations.
+The launcher is intentionally not installed by default until provisioning,
+ACL/ownership reconciliation, peer authentication and real-platform process
+conformance are complete. Local synthetic unit tests for launcher preflight do
+not establish these OS security properties.
+The `Manager.SetNativeAgentLauncher` install boundary rejects launchers
+without an explicit preflight and broker-owned root release implementation.
+The OS launcher independently requires a broker root provisioner, access
+verifier and release authority. An unprovisioned controller cannot satisfy
+these requirements by supplying a permissive callback or a synthetic HOME.
+
+### Dedicated broker bootstrap
+
+The separate `cmd/credentialbroker` entrypoint can start a nonsecret
+readiness endpoint under a dedicated Unix UID after an administrator provisions
+the broker-owned runtime directory, an independent controller UID, and their
+explicit Unix-socket access policy. Its version-1, length-bounded local
+protocol authenticates both controller and broker OS-peer UIDs on Linux and
+macOS. An operator invoking it under the wrong UID or without the expected
+socket parent is rejected. On Windows the equivalent bootstrap uses a local
+named pipe: server and controller require explicitly provisioned, distinct
+broker/controller SIDs; a protected DACL permits only those identities,
+Windows rejects remote pipe clients, and the server checks both the client's
+process SID and its impersonated token SID before replying. The controller
+checks the broker process SID. Named-pipe requests use bounded framed I/O
+and cancellation-aware overlapped operations. No same-SID fallback exists.
+The Windows implementation is source-only until a real cross-account Windows
+service test verifies DACLs, peer tokens, impersonation and cancellation.
+The independent executable can also query its own authenticated status as the
+controller with `--status`. All replies remain `NOT_READY` until a real
+broker-owned encrypted vault, authenticated request authorization, worker
+provisioning, access verification, and recovery are implemented. This bootstrap
+cannot supply credentials or authorize secret migration.
+The native shell provides `NativeBrokerGate` and
+`NewBrokerBackedNativeAgentLauncher` for an explicitly configured
+authenticated readiness probe. These entrypoints reject transport errors,
+unsupported broker/worker principal separation and all status-only replies,
+including a forged `READY` string without a scoped worker grant. A failed
+preflight occurs **before** reserving a broker-owned worker HOME, so a
+missing or unready broker cannot strand an operator-owned temporary root.
+They remain fail-closed scaffolding rather than permission to run an
+untrusted native worker. Broker-side stale Unix sockets may be reclaimed
+only when the disconnected socket is still owned by the broker; active
+endpoints and non-socket files are never replaced.
+Broker status IPC now enforces an unambiguous top-level JSON object with
+no duplicate or unknown fields or trailing payload after its bounded frame.
+The separate `--verify-storage` command checks an explicitly specified
+broker storage root, key file and existing SQLite file against OS ownership
+and permission rules and verifies that the provisioned key is readable and
+not an all-zero placeholder. It clears the temporary key buffer and never
+prints or exports the key. It does not initialize a
+database, import credentials or change readiness.
+
 ## Configuration, credential and migration contract
+
+### Staged transactional vault library
+
+`internal/credentialbroker/vault` now contains a **non-activated**
+SQLite-backed credential registry. It accepts a caller-provided
+`*sql.DB` and an externally provisioned 32-byte key; it does not open
+the operator's configuration root, select a storage path or generate a
+replacement key. Schema initialization is explicit and checks the stored
+schema version and a purpose-separated key verifier. The tables hold
+encrypted scope identifiers, AES-256-GCM ciphertext and nonces, keyed
+HMAC identifiers/fingerprints, monotonically numbered immutable value
+revisions, active selection and pin metadata, and mutation receipts.
+
+The typed `Register`, `Keep`, `Set`, `Clear`, `Revoke`, `Pin`,
+and `Unpin` operations use SQLite `BEGIN IMMEDIATE` transactions and
+expected generation/active-revision compare-and-swap. A repeated mutation
+identifier with a different payload is rejected; an unchanged Set updates
+the revision's last-seen timestamp instead of writing another ciphertext.
+Registration is explicit, empty Set does not imply deletion, Clear retains
+history without selecting a credential and Revoke invalidates a revision
+without exporting plaintext. Raw secret bytes may be read only by an
+explicit in-process trusted broker operation; the secret wrapper suppresses
+normal formatting and JSON disclosure.
+
+On Linux, `internal/credentialbroker/provision` independently checks the
+dedicated, non-root broker UID against distinct controller/worker UIDs and
+verifies the entire absolute storage path without following symlinks.
+The storage root must be broker-owned/private; the externally provisioned
+raw 32-byte key and existing SQLite database must be broker-owned, have
+private modes, be regular files with one hard link, and pass file-descriptor
+identity checks. The SQLite header and pre-existing WAL/SHM paths are
+validated before opening. The key is never generated, replaced or emitted.
+`vault.OpenProvisioned` additionally checks that the injected database
+connection reports the exact protected SQLite main file and the stored
+schema/key verifier matches, erasing the temporary raw key copy after
+deriving the vault keys. Non-Linux protected storage support remains
+explicitly unavailable until equivalent OS ACL/key-custody verification
+is implemented.
+
+**This is not yet an operational protected vault.** The service does not
+install a SQLite driver, provision the storage/key files or own their
+installation lifecycle, route credential domains through the vault, import legacy
+secrets or expose a privileged vault IPC API. A separate authenticated
+broker identity, dedicated key protection, backup/recovery and full
+platform/SQLite verification are still required before any migration,
+readiness transition or native worker activation.
 
 Keep nonsecret declarative settings in JSON; use one Go-owned transactional
 config mutation authority with canonical root identity, cross-process lock,

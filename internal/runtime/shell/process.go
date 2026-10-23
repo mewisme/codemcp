@@ -32,18 +32,21 @@ var (
 	ErrProcessLimit                     = errors.New("background process limit reached")
 	ErrProcessManagerShuttingDown       = errors.New("background process manager is shutting down")
 	ErrAgentProcessIsolationUnavailable = errors.New("OS-enforced agent background process isolation is unavailable")
+	ErrNativeOutputTruncated            = errors.New("native process output exceeded its drain deadline and was truncated")
+	ErrNativeOutputReaderStuck          = errors.New("native process output readers could not be stopped")
 )
 
 type AgentProcessRequest struct {
 	WorkspaceID   string
 	WorkspaceRoot string
 	CWD           string
+	AgentRoot     string
 	Identity      AgentIdentity
 }
 
-// Start must establish OS-enforced filesystem containment before untrusted
-// execution; Terminate(true) must kill all descendants, including after the
-// leader exits. Environment changes and process groups alone are insufficient.
+// Prepare must establish an OS-enforced boundary before untrusted execution,
+// either filesystem containment or a distinct restricted worker principal.
+// Environment changes and process groups alone are insufficient.
 type AgentProcessSandbox interface {
 	Prepare(context.Context, AgentProcessRequest, *exec.Cmd) (AgentProcessIsolation, error)
 }
@@ -55,15 +58,16 @@ type AgentProcessIsolation interface {
 }
 
 type ProcessInfo struct {
-	ID          string  `json:"id"`
-	ExecutionID string  `json:"execution_id,omitempty"`
-	PID         int     `json:"pid"`
-	Command     string  `json:"command"`
-	CWD         string  `json:"cwd"`
-	StartedAt   string  `json:"started_at"`
-	Running     bool    `json:"running"`
-	ExitCode    *int    `json:"exit_code"`
-	Signal      *string `json:"signal"`
+	ID              string  `json:"id"`
+	ExecutionID     string  `json:"execution_id,omitempty"`
+	PID             int     `json:"pid"`
+	Command         string  `json:"command"`
+	CWD             string  `json:"cwd"`
+	StartedAt       string  `json:"started_at"`
+	Running         bool    `json:"running"`
+	ExitCode        *int    `json:"exit_code"`
+	Signal          *string `json:"signal"`
+	OutputTruncated bool    `json:"output_truncated,omitempty"`
 }
 
 type StartResult struct {
@@ -76,12 +80,13 @@ type StartResult struct {
 }
 
 type OutputResult struct {
-	ID       string  `json:"id"`
-	Running  bool    `json:"running"`
-	ExitCode *int    `json:"exit_code"`
-	Signal   *string `json:"signal"`
-	Stdout   string  `json:"stdout"`
-	Stderr   string  `json:"stderr"`
+	ID              string  `json:"id"`
+	Running         bool    `json:"running"`
+	ExitCode        *int    `json:"exit_code"`
+	Signal          *string `json:"signal"`
+	Stdout          string  `json:"stdout"`
+	Stderr          string  `json:"stderr"`
+	OutputTruncated bool    `json:"output_truncated,omitempty"`
 }
 
 type StopResult struct {
@@ -114,6 +119,7 @@ type BackgroundWorkTerminalEvent struct {
 	ExitCode              *int                     `json:"exit_code,omitempty"`
 	Signal                *string                  `json:"signal,omitempty"`
 	TimedOut              bool                     `json:"timed_out,omitempty"`
+	OutputTruncated       bool                     `json:"output_truncated,omitempty"`
 	StartedAt             string                   `json:"started_at"`
 	FinishedAt            string                   `json:"finished_at"`
 	SuppressNotifications bool                     `json:"-"`
@@ -129,25 +135,33 @@ type ProcessDiagnostics struct {
 }
 
 type managedProcess struct {
-	mu         sync.Mutex
-	workspace  string
-	owner      string
-	id         string
-	tool       string
-	command    string
-	cwd        string
-	startedAt  string
-	cmd        *exec.Cmd
-	isolation  AgentProcessIsolation
-	stdout     *logBuffer
-	stderr     *logBuffer
-	exitCode   *int
-	signal     *string
-	finishedAt time.Time
-	execution  *ExecutionRun
-	metadata   ExecutionMetadata
-	terminal   BackgroundTerminalReason
-	done       chan struct{}
+	mu              sync.Mutex
+	workspace       string
+	owner           string
+	id              string
+	tool            string
+	command         string
+	cwd             string
+	startedAt       string
+	cmd             *exec.Cmd
+	isolation       AgentProcessIsolation
+	stdout          *logBuffer
+	stderr          *logBuffer
+	exitCode        *int
+	signal          *string
+	outputTruncated bool
+	cleanupFailed   bool
+	finishedAt      time.Time
+	execution       *ExecutionRun
+	metadata        ExecutionMetadata
+	terminal        BackgroundTerminalReason
+	done            chan struct{}
+}
+
+type pendingProcessStart struct {
+	owner     string
+	workspace string
+	done      chan struct{}
 }
 
 type ProcessManager struct {
@@ -155,6 +169,7 @@ type ProcessManager struct {
 	shell               *Manager
 	mu                  sync.RWMutex
 	processes           map[string]*managedProcess
+	pendingStarts       map[string]*pendingProcessStart
 	shuttingDown        bool
 	closedAgents        map[string]struct{}
 	order               []string
@@ -175,7 +190,7 @@ type logBuffer struct {
 
 func NewProcessManager(workspaces *workspace.Manager, shell *Manager) *ProcessManager {
 	return &ProcessManager{
-		workspaces: workspaces, shell: shell, processes: map[string]*managedProcess{}, closedAgents: map[string]struct{}{},
+		workspaces: workspaces, shell: shell, processes: map[string]*managedProcess{}, pendingStarts: map[string]*pendingProcessStart{}, closedAgents: map[string]struct{}{},
 		maxFinished: maxFinishedProcesses, maxRunning: maxRunningProcesses, maxWorkspaceRunning: maxWorkspaceProcesses,
 		retention:    finishedProcessRetention,
 		agentSandbox: defaultAgentProcessSandbox(),
@@ -304,7 +319,11 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	m.mu.RLock()
 	sandbox := m.agentSandbox
 	m.mu.RUnlock()
-	if isAgent && sandbox == nil {
+	var native NativeAgentLauncher
+	if isAgent {
+		native = m.shell.nativeAgentLauncher()
+	}
+	if isAgent && sandbox == nil && native == nil {
 		return StartResult{}, ErrAgentProcessIsolationUnavailable
 	}
 	cwd, plan, err := m.shell.prepareBackgroundCommand(ctx, workspaceID, command)
@@ -332,16 +351,79 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	}
 	cmd.Env = environment.values
 	configureCommandLifecycle(cmd)
+	id, err := processID()
+	if err != nil {
+		return StartResult{}, err
+	}
+	m.mu.Lock()
+	if m.shuttingDown {
+		m.mu.Unlock()
+		return StartResult{}, ErrProcessManagerShuttingDown
+	}
+	if _, closed := m.closedAgents[owner]; owner != "" && closed {
+		m.mu.Unlock()
+		return StartResult{}, ErrAgentResourcesClosed
+	}
+	m.pruneLocked(time.Now().UTC())
+	if err := m.checkStartLimitLocked(workspaceID, owner); err != nil {
+		m.mu.Unlock()
+		return StartResult{}, err
+	}
+	if m.pendingStarts == nil {
+		m.pendingStarts = make(map[string]*pendingProcessStart)
+	}
+	pending := &pendingProcessStart{owner: owner, workspace: workspaceID, done: make(chan struct{})}
+	m.pendingStarts[id] = pending
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		if current := m.pendingStarts[id]; current == pending {
+			delete(m.pendingStarts, id)
+			close(pending.done)
+		}
+		m.mu.Unlock()
+	}()
+	var releaseNative func()
+	nativePending := false
+	defer func() {
+		if nativePending {
+			releaseNative()
+		}
+	}()
 	var isolation AgentProcessIsolation
 	if isAgent {
-		isolation, err = sandbox.Prepare(processCtx, AgentProcessRequest{
-			WorkspaceID: workspaceID, WorkspaceRoot: workspaceItem.Path, CWD: cwd, Identity: identity,
-		}, cmd)
+		request := AgentProcessRequest{
+			WorkspaceID: workspaceID, WorkspaceRoot: workspaceItem.Path, CWD: cwd, AgentRoot: environment.agentRoot, Identity: identity,
+		}
+		if native != nil {
+			err = validateNativeAgentRequest(processCtx, request, cmd)
+			if err == nil {
+				err = checkNativeAdmissionPreflight(ctx, native)
+			}
+			if err == nil {
+				err = m.shell.claimNativeAgentRoot(identity, request.WorkspaceID, request.AgentRoot, native)
+			}
+			if err == nil {
+				releaseNative, err = m.shell.beginNativeWorkerUse(identity)
+				if err == nil {
+					nativePending = true
+				}
+			}
+			if err == nil {
+				isolation, err = m.shell.prepareNativeAgentProcess(ctx, request, cmd, native, true)
+			}
+		} else {
+			isolation, err = sandbox.Prepare(processCtx, request, cmd)
+		}
 		if err != nil {
 			if isolation != nil {
-				_ = isolation.Close()
+				closeErr := isolation.Close()
+				if closeErr != nil && native != nil {
+					m.shell.markNativeWorkerUnsafe(identity)
+				}
+				err = errors.Join(err, closeErr)
 			}
-			return StartResult{}, fmt.Errorf("%w: %v", ErrAgentProcessIsolationUnavailable, err)
+			return StartResult{}, errors.Join(ErrAgentProcessIsolationUnavailable, err)
 		}
 		if isolation == nil {
 			return StartResult{}, ErrAgentProcessIsolationUnavailable
@@ -350,7 +432,11 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	stdoutPipe, stderrPipe, closeWriters, err := openProcessPipes(cmd, isolation != nil)
 	if err != nil {
 		if isolation != nil {
-			_ = isolation.Close()
+			closeErr := isolation.Close()
+			if closeErr != nil && native != nil {
+				m.shell.markNativeWorkerUnsafe(identity)
+			}
+			err = errors.Join(err, closeErr)
 		}
 		return StartResult{}, err
 	}
@@ -359,16 +445,42 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		_ = stdoutPipe.Close()
 		_ = stderrPipe.Close()
 	}
-	closeIsolation := func() {
+	closeIsolation := func() error {
 		if isolation != nil {
-			_ = isolation.Close()
+			err := isolation.Close()
+			if err != nil && native != nil {
+				m.shell.markNativeWorkerUnsafe(identity)
+			}
+			return err
 		}
+		return nil
 	}
-	id, err := processID()
-	if err != nil {
+	abortStart := func() error {
+		var stopErr error
+		if cmd.Process != nil && cmd.ProcessState == nil {
+			if isolation != nil {
+				stopErr = isolation.Terminate(true)
+			} else {
+				stopErr = signalCommandTree(cmd, true)
+			}
+			if errors.Is(stopErr, os.ErrProcessDone) {
+				stopErr = nil
+			}
+		}
 		closePipes()
-		closeIsolation()
-		return StartResult{}, err
+		var waitErr error
+		if cmd.Process != nil && cmd.ProcessState == nil {
+			waitErr = cmd.Wait()
+			var exitErr *exec.ExitError
+			if errors.As(waitErr, &exitErr) {
+				waitErr = nil
+			}
+		}
+		closeErr := closeIsolation()
+		if native != nil && (stopErr != nil || waitErr != nil || closeErr != nil) {
+			m.shell.markNativeWorkerUnsafe(identity)
+		}
+		return errors.Join(stopErr, waitErr, closeErr)
 	}
 	metadata := executionMetadata(ctx)
 	process := &managedProcess{
@@ -378,25 +490,15 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	m.mu.Lock()
 	if m.shuttingDown {
 		m.mu.Unlock()
-		closePipes()
-		closeIsolation()
-		return StartResult{}, ErrProcessManagerShuttingDown
+		return StartResult{}, errors.Join(ErrProcessManagerShuttingDown, abortStart())
 	}
 	if _, closed := m.closedAgents[owner]; owner != "" && closed {
 		m.mu.Unlock()
-		closePipes()
-		closeIsolation()
-		return StartResult{}, ErrAgentResourcesClosed
+		return StartResult{}, errors.Join(ErrAgentResourcesClosed, abortStart())
 	}
-	m.pruneLocked(time.Now().UTC())
-	if err := m.checkStartLimitLocked(workspaceID, owner); err != nil {
-		m.mu.Unlock()
-		closePipes()
-		closeIsolation()
-		return StartResult{}, err
-	}
-	// The request must still be valid at the launch-admission boundary.
-	// Once accepted, the process uses processCtx and survives request exit.
+	m.mu.Unlock()
+	// Broker/OS process creation must not hold the process manager lock:
+	// cleanup/shutdown fence admission while the pending start is resolved.
 	if err = ctx.Err(); err == nil {
 		if isolation != nil {
 			err = isolation.Start()
@@ -405,43 +507,55 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		}
 	}
 	if err == nil && cmd.Process == nil {
+		if native != nil {
+			m.shell.markNativeWorkerUnsafe(identity)
+		}
 		err = errors.New("background process launcher returned without a process handle")
+	}
+	m.mu.Lock()
+	if err == nil && m.shuttingDown {
+		err = ErrProcessManagerShuttingDown
+	}
+	if _, closed := m.closedAgents[owner]; err == nil && owner != "" && closed {
+		err = ErrAgentResourcesClosed
 	}
 	if err != nil {
 		m.mu.Unlock()
-		if isolation != nil {
-			_ = isolation.Terminate(true)
-		}
-		closePipes()
-		if cmd.Process != nil {
-			_ = cmd.Wait()
-		}
-		closeIsolation()
-		return StartResult{}, err
+		return StartResult{}, errors.Join(err, abortStart())
 	}
-	closeWriters()
-	m.processes[id] = process
-	m.order = append(m.order, id)
 	m.mu.Unlock()
 	var execution *ExecutionRun
 	if m.executions != nil {
 		execution, err = m.executions.Begin(ExecutionInput{WorkspaceID: workspaceID, Tool: "start_process", Command: plan.Effective, RequestedCommand: command, EffectiveCommand: plan.Effective, SecurityCommand: plan.Security, CWD: cwd, Shell: providerLanguage(ctx, provider), Source: metadata.Source, CallID: metadata.CallID, SessionHash: metadata.SessionHash, ReceivedByInstanceID: metadata.ReceivedByInstanceID, ExecutedByInstanceID: metadata.ExecutedByInstanceID})
 		if err != nil {
-			_ = process.terminate(true)
-			closePipes()
-			_ = cmd.Wait()
-			closeIsolation()
-			close(process.done)
-			m.mu.Lock()
-			delete(m.processes, id)
-			m.compactOrderLocked()
-			m.mu.Unlock()
-			return StartResult{}, fmt.Errorf("persist background execution start: %w", err)
+			return StartResult{}, errors.Join(fmt.Errorf("persist background execution start: %w", err), abortStart())
 		}
 		process.mu.Lock()
 		process.execution = execution
 		process.mu.Unlock()
 	}
+
+	m.mu.Lock()
+	if m.shuttingDown {
+		err = ErrProcessManagerShuttingDown
+	} else if _, closed := m.closedAgents[owner]; owner != "" && closed {
+		err = ErrAgentResourcesClosed
+	}
+	if err != nil {
+		m.mu.Unlock()
+		cleanupErr := abortStart()
+		if execution != nil {
+			_ = execution.Finish(ExecutionStatusFailed, nil, false)
+		}
+		return StartResult{}, errors.Join(err, cleanupErr)
+	}
+	closeWriters()
+	m.processes[id] = process
+	m.order = append(m.order, id)
+	delete(m.pendingStarts, id)
+	close(pending.done)
+	m.mu.Unlock()
+	nativePending = false
 
 	var outputWG sync.WaitGroup
 	outputWG.Add(2)
@@ -449,6 +563,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	go copyProcessLog(&outputWG, process.stderr, execution, "stderr", stderrPipe)
 	go func() {
 		var waitErr, isolationErr error
+		var outputErr error
 		if isolation != nil {
 			waitErr = cmd.Wait()
 			isolationErr = isolation.Terminate(true)
@@ -456,16 +571,20 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 				isolationErr = nil
 			}
 			isolationErr = errors.Join(isolationErr, isolation.Close())
-			if isolationErr != nil {
-				_ = stdoutPipe.Close()
-				_ = stderrPipe.Close()
+			outputErr = waitIsolatedProcessOutput(&outputWG, stdoutPipe, stderrPipe)
+			if errors.Is(outputErr, ErrNativeOutputReaderStuck) {
+				isolationErr = errors.Join(isolationErr, outputErr)
 			}
-			outputWG.Wait()
+			if isolationErr != nil && native != nil {
+				m.shell.markNativeWorkerUnsafe(identity)
+			}
 		} else {
 			outputWG.Wait()
 			waitErr = cmd.Wait()
 		}
 		process.mu.Lock()
+		process.outputTruncated = outputErr != nil
+		process.cleanupFailed = isolationErr != nil
 		var exitErr *exec.ExitError
 		if isolationErr != nil {
 			code := -1
@@ -501,6 +620,9 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		m.mu.Lock()
 		m.pruneLocked(time.Now().UTC())
 		m.mu.Unlock()
+		if releaseNative != nil {
+			releaseNative()
+		}
 		close(process.done)
 	}()
 
@@ -509,6 +631,27 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		executionID = execution.ID()
 	}
 	return StartResult{ID: id, ExecutionID: executionID, PID: cmd.Process.Pid, Command: tracepkg.SanitizeCommand(plan.Effective), CWD: cwd, StartedAt: process.startedAt}, nil
+}
+
+func waitIsolatedProcessOutput(wg *sync.WaitGroup, stdout, stderr io.ReadCloser) error {
+	drained := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+		return nil
+	case <-time.After(time.Second):
+	}
+	_ = stdout.Close()
+	_ = stderr.Close()
+	select {
+	case <-drained:
+		return ErrNativeOutputTruncated
+	case <-time.After(time.Second):
+		return ErrNativeOutputReaderStuck
+	}
 }
 
 func (m *ProcessManager) Status(workspaceID, id string) ([]ProcessInfo, error) {
@@ -569,10 +712,12 @@ func (m *ProcessManager) outputFor(ctx context.Context, workspaceID, id string, 
 	running := item.exitCode == nil
 	exitCode := cloneInt(item.exitCode)
 	signal := cloneString(item.signal)
+	truncated := item.outputTruncated
 	item.mu.Unlock()
 	return OutputResult{
 		ID: id, Running: running, ExitCode: exitCode, Signal: signal,
 		Stdout: item.stdout.tail(tailChars), Stderr: item.stderr.tail(tailChars),
+		OutputTruncated: truncated,
 	}, nil
 }
 
@@ -615,10 +760,24 @@ func (m *ProcessManager) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// Fence admissions before snapshotting. Start uses the same write lock
-	// to register processes, so no new process can escape this teardown.
+	// Fence admission and wait for OS launches already in progress before
+	// snapshotting processes for teardown.
 	m.mu.Lock()
 	m.shuttingDown = true
+	pending := make([]*pendingProcessStart, 0, len(m.pendingStarts))
+	for _, item := range m.pendingStarts {
+		pending = append(pending, item)
+	}
+	m.mu.Unlock()
+	pendingCtx, cancelPending := context.WithTimeout(ctx, 5*time.Second)
+	pendingFinished := waitPendingProcessStarts(pendingCtx, pending)
+	pendingErr := pendingCtx.Err()
+	cancelPending()
+	var shutdownErr error
+	if !pendingFinished {
+		shutdownErr = fmt.Errorf("native background admission did not finish before shutdown: %w", pendingErr)
+	}
+	m.mu.Lock()
 	items := make([]*managedProcess, 0, len(m.processes))
 	for _, item := range m.processes {
 		item.mu.Lock()
@@ -630,9 +789,8 @@ func (m *ProcessManager) Shutdown(ctx context.Context) error {
 	}
 	m.mu.Unlock()
 	if len(items) == 0 {
-		return nil
+		return shutdownErr
 	}
-	var shutdownErr error
 	for _, item := range items {
 		item.mu.Lock()
 		item.terminal = preserveBackgroundTerminalIntent(item.terminal, BackgroundTerminalShutdown)
@@ -694,6 +852,7 @@ func (m *ProcessManager) publishTerminal(process *managedProcess, status string,
 		ExitCode:              cloneInt(exitCode),
 		Signal:                cloneString(signal),
 		TimedOut:              timedOut,
+		OutputTruncated:       process.outputTruncated,
 		StartedAt:             process.startedAt,
 		FinishedAt:            process.finishedAt.UTC().Format(time.RFC3339Nano),
 		SuppressNotifications: process.metadata.SuppressNotifications,
@@ -718,6 +877,17 @@ func waitProcesses(ctx context.Context, items []*managedProcess) bool {
 		if item.done == nil {
 			continue
 		}
+		select {
+		case <-item.done:
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
+}
+
+func waitPendingProcessStarts(ctx context.Context, items []*pendingProcessStart) bool {
+	for _, item := range items {
 		select {
 		case <-item.done:
 		case <-ctx.Done():
@@ -842,6 +1012,21 @@ func (m *ProcessManager) CleanupAgentResources(ctx context.Context, identity Age
 		m.closedAgents = make(map[string]struct{})
 	}
 	m.closedAgents[key] = struct{}{}
+	pending := make([]*pendingProcessStart, 0)
+	for _, item := range m.pendingStarts {
+		if item.owner == key {
+			pending = append(pending, item)
+		}
+	}
+	m.mu.Unlock()
+	var cleanupErr error
+	if m.shell != nil {
+		cleanupErr = errors.Join(cleanupErr, m.shell.fenceAgentResources(identity))
+	}
+	if !waitPendingProcessStarts(ctx, pending) {
+		return errors.Join(cleanupErr, fmt.Errorf("agent native process admissions have not stopped: %w", ctx.Err()))
+	}
+	m.mu.Lock()
 	items := make([]*managedProcess, 0)
 	for _, item := range m.processes {
 		if item.owner == key {
@@ -849,10 +1034,6 @@ func (m *ProcessManager) CleanupAgentResources(ctx context.Context, identity Age
 		}
 	}
 	m.mu.Unlock()
-	var cleanupErr error
-	if m.shell != nil {
-		cleanupErr = errors.Join(cleanupErr, m.shell.CleanupAgentResources(identity))
-	}
 	for _, item := range items {
 		item.mu.Lock()
 		if item.exitCode == nil && item.cmd.Process != nil {
@@ -863,10 +1044,34 @@ func (m *ProcessManager) CleanupAgentResources(ctx context.Context, identity Age
 		}
 		item.mu.Unlock()
 	}
-	if !waitProcesses(ctx, items) {
+	backgroundStopped := waitProcesses(ctx, items)
+	if !backgroundStopped {
 		cleanupErr = errors.Join(cleanupErr, ctx.Err())
-	} else {
-		cleanupErr = errors.Join(cleanupErr, CleanupAgentShellEnvironment(identity))
+	}
+	backgroundClean := backgroundStopped
+	if backgroundStopped {
+		for _, item := range items {
+			item.mu.Lock()
+			if item.cleanupFailed || item.exitCode == nil {
+				backgroundClean = false
+			}
+			item.mu.Unlock()
+		}
+	}
+	if backgroundStopped && !backgroundClean {
+		cleanupErr = errors.Join(cleanupErr, errors.New("agent background isolation cleanup is incomplete; native private state was retained"))
+	}
+	var foregroundErr error
+	if m.shell != nil {
+		foregroundErr = m.shell.waitAgentForeground(ctx, identity)
+		cleanupErr = errors.Join(cleanupErr, foregroundErr)
+	}
+	if backgroundClean && foregroundErr == nil {
+		if m.shell != nil {
+			cleanupErr = errors.Join(cleanupErr, m.shell.releaseAgentEnvironment(ctx, identity))
+		} else {
+			cleanupErr = errors.Join(cleanupErr, CleanupAgentShellEnvironment(identity))
+		}
 	}
 	m.mu.Lock()
 	for _, item := range items {
@@ -918,6 +1123,12 @@ func (m *ProcessManager) checkStartLimitLocked(workspaceID string, scope ...stri
 		}
 		running++
 		if m.processWorkspaceMatches(itemWorkspace, workspaceID) && itemOwner == owner {
+			workspaceRunning++
+		}
+	}
+	for _, item := range m.pendingStarts {
+		running++
+		if m.processWorkspaceMatches(item.workspace, workspaceID) && item.owner == owner {
 			workspaceRunning++
 		}
 	}
@@ -1001,7 +1212,7 @@ func (p *managedProcess) info() ProcessInfo {
 	}
 	return ProcessInfo{
 		ID: p.id, ExecutionID: processExecutionID(p.execution), PID: pid, Command: tracepkg.SanitizeCommand(p.command), CWD: p.cwd, StartedAt: p.startedAt,
-		Running: p.exitCode == nil, ExitCode: cloneInt(p.exitCode), Signal: cloneString(p.signal),
+		Running: p.exitCode == nil, ExitCode: cloneInt(p.exitCode), Signal: cloneString(p.signal), OutputTruncated: p.outputTruncated,
 	}
 }
 

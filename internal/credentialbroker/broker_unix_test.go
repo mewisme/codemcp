@@ -1,0 +1,254 @@
+//go:build linux || darwin
+
+package credentialbroker
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func brokerSocketFixture(t *testing.T) Config {
+	t.Helper()
+	if os.Getuid() == 0 {
+		t.Skip("broker fixture requires a non-root OS identity and access group")
+	}
+	temp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(temp, 0710); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(temp, "ipc")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, os.ModeSetgid|0710); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSetgid == 0 {
+		t.Skip("filesystem does not retain setgid directory mode")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Gid == 0 {
+		t.Skip("fixture requires a non-root Unix access group")
+	}
+	path := filepath.Join(dir, "b.sock")
+	if len(path) > 100 {
+		t.Skip("test temporary directory exceeds portable Unix socket length")
+	}
+	cfg := Config{SocketPath: path, BrokerUID: os.Getuid(), ControllerUID: os.Getuid() + 1, SocketGID: int(stat.Gid)}
+	if err := verifySocketDirectory(cfg); err != nil {
+		t.Skipf("test runtime cannot attest controller path traversal: %v", err)
+	}
+	return cfg
+}
+
+func TestBrokerRequiresIndependentPrincipalAndAccessGroup(t *testing.T) {
+	cfg := brokerSocketFixture(t)
+	if err := validateConfig(cfg, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*Config){
+		func(c *Config) { c.BrokerUID = c.ControllerUID },
+		func(c *Config) { c.BrokerUID = 0 },
+		func(c *Config) { c.SocketGID = 0 },
+		func(c *Config) { c.SocketPath = filepath.Dir(c.SocketPath) + "/../ipc/b.sock" },
+		func(c *Config) { c.ControllerUID = c.BrokerUID },
+	} {
+		bad := cfg
+		change(&bad)
+		if err := validateConfig(bad, true); err == nil {
+			t.Fatalf("unsafe broker configuration accepted: %#v", bad)
+		}
+	}
+	if err := validateConfig(cfg, false); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("broker process impersonated controller: %v", err)
+	}
+}
+
+func TestBrokerRejectsUnsafeRuntimeDirectory(t *testing.T) {
+	for _, mode := range []os.FileMode{0700, 0711, 0730, 0755, os.ModeSetgid | 0720} {
+		t.Run(mode.String(), func(t *testing.T) {
+			cfg := brokerSocketFixture(t)
+			if err := os.Chmod(filepath.Dir(cfg.SocketPath), mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := verifySocketDirectory(cfg); !errors.Is(err, ErrIdentity) {
+				t.Fatalf("unsafe runtime mode %v accepted: %v", mode, err)
+			}
+		})
+	}
+	cfg := brokerSocketFixture(t)
+	cfg.SocketGID++
+	if err := verifySocketDirectory(cfg); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("unprovisioned access group accepted: %v", err)
+	}
+	cfg = brokerSocketFixture(t)
+	if err := os.Chmod(filepath.Dir(filepath.Dir(cfg.SocketPath)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifySocketDirectory(cfg); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("controller-inaccessible ancestor accepted: %v", err)
+	}
+}
+
+func TestBrokerEndpointRequiresProtectedSocketPermissions(t *testing.T) {
+	cfg := brokerSocketFixture(t)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: cfg.SocketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := os.Chmod(cfg.SocketPath, 0666); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifySocketEndpoint(cfg); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("world-writable socket accepted: %v", err)
+	}
+	if err := os.Chmod(cfg.SocketPath, brokerSocketMode); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifySocketEndpoint(cfg); err != nil {
+		t.Fatalf("broker-owned socket with access group rejected: %v", err)
+	}
+}
+
+func TestBrokerRefusesActiveAndStaleSocketWithoutDeleting(t *testing.T) {
+	cfg := brokerSocketFixture(t)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: cfg.SocketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := requireVacantSocket(cfg.SocketPath); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("active socket was eligible for replacement: %v", err)
+	}
+	listener.SetUnlinkOnClose(false)
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireVacantSocket(cfg.SocketPath); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("stale socket was eligible for racy unlink: %v", err)
+	}
+	if info, err := os.Lstat(cfg.SocketPath); err != nil || info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("stale socket was modified: %v / %v", info, err)
+	}
+}
+
+func TestBrokerSocketRefusesNonSocketAndReplacementDuringCleanup(t *testing.T) {
+	cfg := brokerSocketFixture(t)
+	if err := os.WriteFile(cfg.SocketPath, []byte("not a socket"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireVacantSocket(cfg.SocketPath); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("regular file was eligible for replacement: %v", err)
+	}
+	original, err := os.Lstat(cfg.SocketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(cfg.SocketPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.SocketPath, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeOwnedSocket(cfg.SocketPath, original); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("cleanup removed replacement: %v", err)
+	}
+	if _, err := os.Stat(cfg.SocketPath); err != nil {
+		t.Fatalf("cleanup removed replacement file: %v", err)
+	}
+}
+
+func TestBrokerRejectsSameUIDPeerAndCleansUpOnCancel(t *testing.T) {
+	cfg := brokerSocketFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- ServeStatus(ctx, cfg) }()
+	var conn net.Conn
+	var err error
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, err = net.DialTimeout("unix", cfg.SocketPath, 50*time.Millisecond)
+		if err == nil {
+			break
+		}
+		select {
+		case serverErr := <-result:
+			t.Fatalf("broker failed during startup: %v", serverErr)
+		default:
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("broker did not accept connections: %v", err)
+	}
+	if _, err := verifySocketEndpoint(cfg); err != nil {
+		t.Fatalf("broker endpoint not protected: %v", err)
+	}
+	if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFrame(conn, request{Version: ProtocolVersion, Operation: "status"}); err != nil {
+		t.Fatal(err)
+	}
+	var reply response
+	if err := readFrame(conn, &reply); err == nil {
+		t.Fatalf("same-UID broker client received privileged status: %#v", reply)
+	}
+	_ = conn.Close()
+	cancel()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("cancelled broker returned error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("broker shutdown did not close pending handlers")
+	}
+	if _, err := os.Lstat(cfg.SocketPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("broker did not remove its owned socket on shutdown: %v", err)
+	}
+}
+
+func TestBrokerHandlerUnblocksWhenServerStops(t *testing.T) {
+	cfg := brokerSocketFixture(t)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: cfg.SocketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	client, err := net.Dial("unix", cfg.SocketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	accepted, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		serveConn(ctx, accepted, os.Getuid())
+		close(done)
+	}()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("broker handler remained blocked after shutdown")
+	}
+}

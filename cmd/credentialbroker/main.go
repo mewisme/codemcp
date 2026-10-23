@@ -1,0 +1,86 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"runtime"
+	"syscall"
+
+	"go.mewis.me/codemcp/internal/credentialbroker"
+	"go.mewis.me/codemcp/internal/credentialbroker/provision"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:]); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("credentialbroker", flag.ContinueOnError)
+	socket := flags.String("socket", "", "absolute path to an existing broker-owned runtime directory socket")
+	brokerUID := flags.Int("broker-uid", -1, "dedicated broker operating-system UID")
+	controllerUID := flags.Int("controller-uid", -1, "trusted controller operating-system UID")
+	socketGID := -1
+	if runtime.GOOS != "windows" {
+		flags.IntVar(&socketGID, "socket-gid", -1, "provisioned Unix socket access group GID (broker-owned setgid directory)")
+	}
+	status := flags.Bool("status", false, "query broker status as the trusted controller instead of serving")
+	verifyStorage := flags.Bool("verify-storage", false, "inspect separately provisioned broker-owned storage without modifying it")
+	storageRoot := flags.String("storage-root", "", "absolute broker-owned vault storage root")
+	keyFile := flags.String("key-file", "", "absolute path to externally provisioned broker key")
+	databaseFile := flags.String("database-file", "", "absolute path to existing broker-owned SQLite database")
+	workerUID := flags.Int("worker-uid", -1, "separate native worker operating-system UID for storage boundary verification")
+	var pipeName, brokerSID, controllerSID string
+	if runtime.GOOS == "windows" {
+		flags.StringVar(&pipeName, "pipe-name", "", "local named pipe path for the readiness broker")
+		flags.StringVar(&brokerSID, "broker-sid", "", "dedicated broker process SID")
+		flags.StringVar(&controllerSID, "controller-sid", "", "trusted controller process SID")
+	}
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("unexpected positional arguments")
+	}
+	if *status && *verifyStorage {
+		return errors.New("broker status and protected storage verification are separate operations")
+	}
+	if *verifyStorage {
+		if *socket != "" || socketGID != -1 || pipeName != "" || brokerSID != "" || controllerSID != "" {
+			return errors.New("broker transport flags cannot be combined with --verify-storage")
+		}
+		err := provision.ValidateStorage(provision.Config{
+			StorageRoot: *storageRoot, KeyPath: *keyFile, DatabasePath: *databaseFile,
+			BrokerUID: *brokerUID, ControllerUID: *controllerUID, WorkerUID: *workerUID,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(os.Stdout, "BROKER_STORAGE_VALIDATED; NATIVE_NOT_READY")
+		return err
+	}
+	if *storageRoot != "" || *keyFile != "" || *databaseFile != "" || *workerUID != -1 {
+		return errors.New("broker storage flags require --verify-storage")
+	}
+	config := credentialbroker.Config{
+		SocketPath: *socket, BrokerUID: *brokerUID, ControllerUID: *controllerUID, SocketGID: socketGID,
+		PipeName: pipeName, BrokerSID: brokerSID, ControllerSID: controllerSID,
+	}
+	if *status {
+		result, err := credentialbroker.QueryStatus(ctx, config)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(os.Stdout, result.State)
+		return err
+	}
+	return credentialbroker.ServeStatus(ctx, config)
+}
