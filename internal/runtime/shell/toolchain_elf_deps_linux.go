@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -27,9 +28,6 @@ func (set *sandboxExecutableMountSet) includeELFRunpathLibraries(executable, wor
 	runpaths, err := image.DynString(elf.DT_RUNPATH)
 	if err != nil || len(runpaths) == 0 {
 		runpaths, _ = image.DynString(elf.DT_RPATH)
-	}
-	if len(runpaths) == 0 {
-		return nil
 	}
 	needed, err := image.ImportedLibraries()
 	if err != nil {
@@ -71,10 +69,60 @@ func (set *sandboxExecutableMountSet) includeELFRunpathLibraries(executable, wor
 				break
 			}
 		}
-		// Unresolved system-library names are left to the already mounted
-		// system loader directories, not mapped from arbitrary host folders.
+		// The loader is not guaranteed to find an omitted dependency. Prove
+		// that a missing RUNPATH library is visible in a read-only system
+		// library root; never assume an arbitrary DT_NEEDED name exists.
+		if !found && !sandboxSystemLibraryAvailable(library) {
+			return fmt.Errorf("%w: unresolved ELF dependency %q", ErrAgentShellIsolationUnavailable, library)
+		}
 	}
 	return nil
+}
+
+// sandboxSystemLibraryAvailable is deliberately restricted to library roots
+// already mounted read-only by the Bubblewrap launcher. Distributions place
+// their multi-arch libraries one directory below /usr/lib or /lib.
+func sandboxSystemLibraryAvailable(name string) bool {
+	const maxArchitectureDirectories = 128
+	for _, root := range []string{"/lib", "/lib64", "/usr/lib", "/usr/lib64", "/usr/local/lib"} {
+		if !sandboxPreMountedExecutable(root) {
+			continue
+		}
+		if sandboxSystemLibraryFile(filepath.Join(root, name)) {
+			return true
+		}
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		// ReadDir returns sorted names; never recurse arbitrarily deep or
+		// traverse a host-controlled library tree.
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			if entry.IsDir() && !entry.Type().IsRegular() {
+				names = append(names, entry.Name())
+			}
+		}
+		sort.Strings(names)
+		for i, subdir := range names {
+			if i >= maxArchitectureDirectories {
+				break
+			}
+			if sandboxSystemLibraryFile(filepath.Join(root, subdir, name)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func sandboxSystemLibraryFile(path string) bool {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || !sandboxPreMountedExecutable(resolved) || sandboxForbiddenExecutablePath(resolved) {
+		return false
+	}
+	info, err := os.Stat(resolved)
+	return err == nil && info.Mode().IsRegular()
 }
 
 func (set *sandboxExecutableMountSet) includeELFSharedLibrary(original, workspaceRoot string, seen map[string]bool, depth int) error {

@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Linux sandbox ELF dependency closure now inspects `DT_NEEDED` even when a binary has no explicit RUNPATH and fails closed if an imported library cannot be verified in its scoped dependency closure or mounted system-library roots. Regression fixtures cover a deleted custom shared library, protected `.ssh` library, and real Bubblewrap execution of an ELF with a `$ORIGIN`-relative `.so`; this remains a bounded loader search rather than complete dynamic-linker emulation.
+
 - Linux managed shell mount planning now validates and reserves the required shell executable and its interpreter/library closure **before** consuming the bounded optional host PATH mount budget. Missing/unsafe required executables fail closed instead of being silently skipped when PATH contains hundreds of entries. Added isolated regression coverage for provider-last and provider-missing cases.
 
 - Managed background agent processes now keep their Linux OS-sandbox launcher bound to the process lifetime rather than the MCP request lifetime, preserving active jobs after request cancellation while rejecting canceled requests before launch admission. Added regression coverage for the replaced `exec.CommandContext` wrapper, request cancellation and explicit agent-owned process cleanup. Full `start_process` integration and Go package tests still require the isolated offline module cache.
