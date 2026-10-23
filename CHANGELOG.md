@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Managed background agent processes now keep their Linux OS-sandbox launcher bound to the process lifetime rather than the MCP request lifetime, preserving active jobs after request cancellation while rejecting canceled requests before launch admission. Added regression coverage for the replaced `exec.CommandContext` wrapper, request cancellation and explicit agent-owned process cleanup. Full `start_process` integration and Go package tests still require the isolated offline module cache.
+
 - Added a native Linux Bubblewrap process-start regression exercising a large `--args FD` manifest through `exec.Cmd.Start` and `Wait`, verifying the expected background command output. This tests the launcher FD transport independently; CodeMCP's `start_process` orchestration/transport and cleanup acceptance remain separate.
 
 - Linux managed shells now prioritize executables named by a bounded inspection of their command arguments and shell source before mapping optional host PATH binaries. This makes explicitly invoked custom tools reachable beyond the 256-file mount budget without mounting whole toolchain folders; regression tests cover late-PATH ordering and the real Bubblewrap foreground command path. Dynamically constructed commands and full OS-level acceptance remain pending.

@@ -106,6 +106,83 @@ func TestAgentBackgroundProcessRequiresOSIsolation(t *testing.T) {
 	}
 }
 
+func TestAgentBackgroundProcessRemainsAliveAfterRequestCancellation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX background-process fixture")
+	}
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	shell, workspaceID, _ := newShellTestManager(t)
+	processes := NewProcessManager(shell.workspaces, shell)
+	defer func() { _ = processes.Shutdown(context.Background()) }()
+	identity := AgentIdentity{ID: "agent_aabbccddee112233", Generation: 1}
+	sandbox := &testAgentProcessSandbox{}
+	processes.SetAgentProcessSandbox(testAgentProcessSandboxFunc(func(preparationContext context.Context, request AgentProcessRequest, command *exec.Cmd) (AgentProcessIsolation, error) {
+		if preparationContext.Done() != nil {
+			return nil, errors.New("background sandbox preparation inherited request deadline")
+		}
+		if got, valid := AgentIdentityFromContext(preparationContext); !valid || got != identity {
+			return nil, errors.New("background sandbox preparation lost agent identity")
+		}
+		// Model the Linux wrapper, which replaces the original Cmd with a
+		// command bound to the preparation context via exec.CommandContext.
+		wrapped := exec.CommandContext(preparationContext, command.Path, command.Args[1:]...)
+		wrapped.Dir, wrapped.Env, wrapped.SysProcAttr = command.Dir, command.Env, command.SysProcAttr
+		*command = *wrapped
+		return &testAgentProcessIsolation{sandbox: sandbox, cmd: command}, nil
+	}))
+	ctx, cancel := context.WithCancel(WithAgentIdentity(context.Background(), identity))
+	started, err := processes.Start(ctx, workspaceID, "sleep 3")
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	processes.mu.Lock()
+	process := processes.processes[started.ID]
+	processes.mu.Unlock()
+	if process == nil {
+		cancel()
+		t.Fatal("background process missing from owner tracking")
+	}
+	cancel()
+	select {
+	case <-process.done:
+		t.Fatal("tool request cancellation terminated accepted background process")
+	case <-time.After(120 * time.Millisecond):
+	}
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cleanupCancel()
+	if err := processes.CleanupAgentResources(cleanupCtx, identity); err != nil {
+		t.Fatalf("explicit owner cleanup failed: %v", err)
+	}
+	select {
+	case <-process.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("explicit owner cleanup failed to finish the background process")
+	}
+}
+
+func TestAgentBackgroundProcessCancelledBeforeAdmissionDoesNotStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX background-process fixture")
+	}
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	shell, workspaceID, _ := newShellTestManager(t)
+	processes := NewProcessManager(shell.workspaces, shell)
+	defer func() { _ = processes.Shutdown(context.Background()) }()
+	identity := AgentIdentity{ID: "agent_aabbccddee112244", Generation: 1}
+	ctx, cancel := context.WithCancel(WithAgentIdentity(context.Background(), identity))
+	cancel()
+	if _, err := processes.Start(ctx, workspaceID, "sleep 3"); err == nil {
+		t.Fatal("canceled request admitted a background process")
+	}
+	processes.mu.RLock()
+	count := len(processes.processes)
+	processes.mu.RUnlock()
+	if count != 0 {
+		t.Fatalf("canceled request left %d tracked background processes", count)
+	}
+}
+
 func TestAgentBackgroundProcessIsolationLifecycle(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX process tree fixture")

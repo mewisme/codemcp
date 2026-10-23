@@ -313,6 +313,11 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	if err != nil {
 		return StartResult{}, err
 	}
+	// Admission remains scoped to the tool request, but an accepted
+	// background process must not inherit its cancellation/deadline.
+	if err := ctx.Err(); err != nil {
+		return StartResult{}, err
+	}
 	processCtx := context.WithoutCancel(ctx)
 	cmd, err := commandForProvider(processCtx, plan.Effective, provider)
 	if err != nil {
@@ -327,7 +332,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	configureCommandLifecycle(cmd)
 	var isolation AgentProcessIsolation
 	if isAgent {
-		isolation, err = sandbox.Prepare(ctx, AgentProcessRequest{
+		isolation, err = sandbox.Prepare(processCtx, AgentProcessRequest{
 			WorkspaceID: workspaceID, WorkspaceRoot: workspaceItem.Path, CWD: cwd, Identity: identity,
 		}, cmd)
 		if err != nil {
@@ -382,10 +387,14 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		closeIsolation()
 		return StartResult{}, err
 	}
-	if isolation != nil {
-		err = isolation.Start()
-	} else {
-		err = cmd.Start()
+	// The request must still be valid at the launch-admission boundary.
+	// Once accepted, the process uses processCtx and survives request exit.
+	if err = ctx.Err(); err == nil {
+		if isolation != nil {
+			err = isolation.Start()
+		} else {
+			err = cmd.Start()
+		}
 	}
 	if err == nil && cmd.Process == nil {
 		err = errors.New("background process launcher returned without a process handle")
