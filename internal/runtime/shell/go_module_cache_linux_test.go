@@ -233,6 +233,26 @@ func TestOperatorGoModuleCacheRejectsHardlinkedSources(t *testing.T) {
 	}
 }
 
+func TestOperatorGoModuleCacheRejectsCredentialPathsInStage(t *testing.T) {
+	workspace := t.TempDir()
+	for _, private := range []string{".ssh/id_rsa", "golang.org/.config/credentials", "cache/.aws/credentials", "cache/.local/state/token"} {
+		t.Run(private, func(t *testing.T) {
+			root := sandboxTestOperatorGoModuleCache(t)
+			t.Setenv(operatorGoModuleCacheEnv, root)
+			secret := filepath.Join(root, filepath.FromSlash(private))
+			if err := os.MkdirAll(filepath.Dir(secret), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(secret, []byte("synthetic-secret"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := appendSandboxGoModuleCacheMount(nil, workspace); err == nil {
+				t.Fatal("protected host file was exported through module cache")
+			}
+		})
+	}
+}
+
 func TestOperatorGoModuleCacheNeverImportsControlPlaneOrWorkspace(t *testing.T) {
 	workspace := t.TempDir()
 	for _, candidate := range []string{

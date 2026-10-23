@@ -635,9 +635,7 @@ func (m *ProcessManager) Shutdown(ctx context.Context) error {
 	var shutdownErr error
 	for _, item := range items {
 		item.mu.Lock()
-		if item.terminal == "" {
-			item.terminal = BackgroundTerminalShutdown
-		}
+		item.terminal = preserveBackgroundTerminalIntent(item.terminal, BackgroundTerminalShutdown)
 		item.mu.Unlock()
 		if err := item.terminate(false); err != nil && !errors.Is(err, os.ErrProcessDone) {
 			shutdownErr = errors.Join(shutdownErr, err)
@@ -858,7 +856,7 @@ func (m *ProcessManager) CleanupAgentResources(ctx context.Context, identity Age
 	for _, item := range items {
 		item.mu.Lock()
 		if item.exitCode == nil && item.cmd.Process != nil {
-			item.terminal = BackgroundTerminalStopped
+			item.terminal = preserveBackgroundTerminalIntent(item.terminal, BackgroundTerminalStopped)
 			if err := item.terminate(true); err != nil && !errors.Is(err, os.ErrProcessDone) {
 				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("stop process %s: %w", item.id, err))
 			}

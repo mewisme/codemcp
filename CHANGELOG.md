@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Linux managed-agent Go module staging now rejects protected credential/config subtrees and entries owned by unrelated host users even if a staging directory is marked ready, preventing accidental disclosure through an operator-configured cache mount. Background process cleanup/shutdown now preserves the first accepted terminal intent, so a cleanup racing with global shutdown cannot misreport shutdown as agent-stopped. Added isolated regression coverage for both cases; full shell package tests still require the pinned Go module sources.
+
 - Linux managed-agent sandbox can opt in to an operator-provisioned **read-only Go module staging cache** without mounting the host `$HOME`, `.cm` configuration, or host `GOCACHE`. The trusted service-only `CM_AGENT_GO_MODCACHE_STAGING` selector validates a finalized Go module cache tree, rejects protected paths, linked/special files and unsafe permissions, and mounts it at `/tmp/go/pkg/mod`; per-agent `GOCACHE=/tmp/cache`, offline Go proxy and network isolation remain unchanged. Synthetic Go modules successfully compile inside real Bubblewrap with `GOPROXY=off`; full CodeMCP shell tests still require provisioning the project's actual pinned dependencies.
 
 - Background `ProcessManager.Shutdown` now permanently fences future process starts under the same admission mutex before snapshotting running processes. This prevents a concurrently admitted process from escaping shutdown; new regression coverage checks rejection after shutdown and idempotent teardown. Full package verification remains blocked by uncached Go `golang.org/x/sys` under the isolated offline runtime.

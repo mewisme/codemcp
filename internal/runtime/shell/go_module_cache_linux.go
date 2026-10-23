@@ -79,6 +79,12 @@ func validateOperatorGoModuleCache(source, workspaceRoot string) (string, error)
 		if walkErr != nil {
 			return walkErr
 		}
+		// A staging directory is not a general host filesystem export. Even
+		// if an operator accidentally copies credentials into it, do not
+		// expose protected directories to every managed agent.
+		if path != resolved && sandboxForbiddenExecutablePath(path) {
+			return errors.New("Go module stage contains a protected host path")
+		}
 		entries++
 		if entries > maxEntries {
 			return errors.New("Go module stage exceeds file count budget")
@@ -95,6 +101,9 @@ func validateOperatorGoModuleCache(source, workspaceRoot string) (string, error)
 		}
 		if info.Mode().Perm()&0022 != 0 {
 			return errors.New("Go module stage contains a group/world writable entry")
+		}
+		if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Uid != 0 && stat.Uid != uint32(os.Geteuid()) {
+			return errors.New("Go module stage contains a file owned by another account")
 		}
 		if info.Mode().IsRegular() {
 			if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Nlink != 1 {
