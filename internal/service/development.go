@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +12,6 @@ import (
 	"runtime/debug"
 	"strings"
 
-	statepkg "go.mewis.me/codemcp/internal/state"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 )
 
@@ -90,7 +90,7 @@ func stagedGoRunBinary(configRoot, binary string) bool {
 }
 
 func goRunSourceRootPath(configRoot string) string {
-	return filepath.Join(configRoot, "runtime", "bin", "go-run", "source-root")
+	return filepath.Join(configRoot, goRunSourceRootRelativePath())
 }
 
 func saveGoRunSourceRoot(configRoot, root string) error {
@@ -98,23 +98,73 @@ func saveGoRunSourceRoot(configRoot, root string) error {
 	if !validCodeMCPSourceRoot(root) {
 		return fmt.Errorf("invalid CodeMCP development source root %q", root)
 	}
-	path := goRunSourceRootPath(configRoot)
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	stagingRoot, accepted, err := openGoRunStagingRoot(configRoot)
+	if err != nil {
 		return err
 	}
-	return statepkg.WriteFileAtomic(path, []byte(root+"\n"), 0600)
+	defer stagingRoot.Close()
+	if _, err := validateGoRunStagePath(stagingRoot, goRunSourceRootRelativePath()); err != nil {
+		return err
+	}
+	if err := saveStagedGoRunSourceRoot(stagingRoot, root); err != nil {
+		return err
+	}
+	return validateGoRunStageRoot(filepath.Clean(configRoot), stagingRoot, accepted)
 }
 
 func loadGoRunSourceRoot(configRoot string) (string, error) {
-	data, err := os.ReadFile(goRunSourceRootPath(configRoot))
+	stagingRoot, accepted, err := openGoRunStagingRoot(configRoot)
 	if err != nil {
 		return "", err
+	}
+	defer stagingRoot.Close()
+	if _, err := validateGoRunStagePath(stagingRoot, goRunSourceRootRelativePath()); err != nil {
+		return "", err
+	}
+	file, err := stagingRoot.Open(goRunSourceRootRelativePath())
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 4097))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > 4096 {
+		return "", errors.New("stored CodeMCP development source root is too long")
 	}
 	root := filepath.Clean(strings.TrimSpace(string(data)))
 	if !validCodeMCPSourceRoot(root) {
 		return "", fmt.Errorf("stored CodeMCP development source root is invalid: %s", root)
 	}
+	if err := validateGoRunStageRoot(filepath.Clean(configRoot), stagingRoot, accepted); err != nil {
+		return "", err
+	}
 	return root, nil
+}
+
+func goRunSourceRootRelativePath() string {
+	return filepath.Join("runtime", "bin", "go-run", "source-root")
+}
+
+func openGoRunStagingRoot(configRoot string) (*os.Root, os.FileInfo, error) {
+	configRoot = filepath.Clean(configRoot)
+	accepted, err := os.Lstat(configRoot)
+	if err != nil {
+		return nil, nil, err
+	}
+	if accepted.Mode()&os.ModeType != os.ModeDir {
+		return nil, nil, fmt.Errorf("staged development config root is not a real directory: %s", configRoot)
+	}
+	root, err := os.OpenRoot(configRoot)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := validateGoRunStageRoot(configRoot, root, accepted); err != nil {
+		root.Close()
+		return nil, nil, err
+	}
+	return root, accepted, nil
 }
 
 func discoverCodeMCPSourceRoot() (string, bool) {
@@ -174,29 +224,16 @@ func validCodeMCPSourceRoot(root string) bool {
 
 func buildGoRunDevelopmentBinary(ctx context.Context, configRoot, currentBinary, sourceRoot string) (string, error) {
 	span := tracepkg.Start(ctx, "SERVICE", "service.development.build", "Preparing development runtime build", tracepkg.String("source_root", sourceRoot))
+	tempPath, err := createGoRunBuildOutputPath(configRoot)
+	if err != nil {
+		span.FailMessage("Development build directory preparation failed", err)
+		return "", err
+	}
+	defer os.Remove(tempPath)
 	if err := buildDevelopmentFrontend(ctx, sourceRoot); err != nil {
 		span.FailMessage("Development frontend build failed", err)
 		return "", err
 	}
-
-	buildDir := filepath.Join(configRoot, "runtime", "bin", "go-run", ".build")
-	if err := os.MkdirAll(buildDir, 0700); err != nil {
-		span.FailMessage("Development build directory creation failed", err)
-		return "", err
-	}
-	temp, err := os.CreateTemp(buildDir, "cm-*")
-	if err != nil {
-		span.FailMessage("Development binary temporary file creation failed", err)
-		return "", err
-	}
-	tempPath := temp.Name()
-	if closeErr := temp.Close(); closeErr != nil {
-		_ = os.Remove(tempPath)
-		span.FailMessage("Development binary temporary file close failed", closeErr)
-		return "", closeErr
-	}
-	_ = os.Remove(tempPath)
-	defer os.Remove(tempPath)
 
 	args := []string{"build", "-trimpath", "-o", tempPath}
 	args = append(args, currentBuildFlags()...)
@@ -221,6 +258,39 @@ func buildGoRunDevelopmentBinary(ctx context.Context, configRoot, currentBinary,
 	}
 	span.EndMessage("Development runtime build prepared", tracepkg.String("binary", prepared))
 	return prepared, nil
+}
+
+func createGoRunBuildOutputPath(configRoot string) (string, error) {
+	stagingRoot, accepted, err := openGoRunStagingRoot(configRoot)
+	if err != nil {
+		return "", err
+	}
+	defer stagingRoot.Close()
+	buildDir := filepath.Join("runtime", "bin", "go-run", ".build")
+	if _, err := validateGoRunStagePath(stagingRoot, filepath.Join(buildDir, "cm-build")); err != nil {
+		return "", err
+	}
+	if err := stagingRoot.MkdirAll(buildDir, 0700); err != nil {
+		return "", err
+	}
+	if _, err := validateGoRunStagePath(stagingRoot, filepath.Join(buildDir, "cm-build")); err != nil {
+		return "", err
+	}
+	temp, relative, err := createStagedTemporaryFile(stagingRoot, buildDir, "cm-", 0600)
+	if err != nil {
+		return "", err
+	}
+	if err := temp.Close(); err != nil {
+		_ = stagingRoot.Remove(relative)
+		return "", err
+	}
+	if err := stagingRoot.Remove(relative); err != nil {
+		return "", err
+	}
+	if err := validateGoRunStageRoot(filepath.Clean(configRoot), stagingRoot, accepted); err != nil {
+		return "", err
+	}
+	return filepath.Join(configRoot, relative), nil
 }
 
 func buildDevelopmentFrontend(ctx context.Context, sourceRoot string) error {

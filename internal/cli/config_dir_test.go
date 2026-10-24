@@ -13,6 +13,7 @@ import (
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/configformat"
+	managed "go.mewis.me/codemcp/internal/service"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 )
 
@@ -44,6 +45,10 @@ func TestConfigDirEnvironmentSelectsRoot(t *testing.T) {
 }
 
 func TestCLIConfigRootPrecedenceAndDispatchStability(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, scenario := range []struct {
 		name string
 		env  bool
@@ -79,11 +84,31 @@ func TestCLIConfigRootPrecedenceAndDispatchStability(t *testing.T) {
 					if got := config.RootPath(); got != expected || !filepath.IsAbs(got) {
 						t.Fatalf("dispatched root = %q, want absolute %q", got, expected)
 					}
+					originalUser, err := managed.NewSpec(config.RootPath(), binary, managed.ScopeUser, managed.Account{})
+					if err != nil {
+						return err
+					}
+					originalSystem, err := managed.NewSpec(config.RootPath(), binary, managed.ScopeSystem, managed.Account{})
+					if err != nil {
+						return err
+					}
 					t.Setenv(configformat.EnvConfigDir, filepath.Join(t.TempDir(), "changed-env"))
 					t.Setenv("HOME", t.TempDir())
 					t.Setenv("USERPROFILE", t.TempDir())
 					if got := config.RootPath(); got != expected {
 						t.Fatalf("root switched after dispatch: %q, want %q", got, expected)
+					}
+					for _, old := range []managed.Spec{originalUser, originalSystem} {
+						current, err := managed.NewSpec(config.RootPath(), binary, old.Scope, managed.Account{})
+						if err != nil {
+							return err
+						}
+						if current.ID != old.ID || current.ConfigRoot != expected || current.Binary != old.Binary {
+							t.Fatalf("managed identity drifted after environment change: old=%#v current=%#v", old, current)
+						}
+						if args := managed.Args(current); len(args) < 2 || args[0] != "--config-dir" || args[1] != expected {
+							t.Fatalf("managed process lost pinned root: %v", args)
+						}
 					}
 					return nil
 				},

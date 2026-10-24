@@ -95,6 +95,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Development managed-service restarts now validate Go-run source-root metadata and temporary build paths using rooted filesystem access. Symlink-backed metadata and build directories are rejected before rebuilding, while identical rebuilds retain the existing staged executable instead of replacing a binary potentially in use.
+
 - RTK command rewriting now accepts Go, Git and other supported commands preceded by unchanged `env` assignments or shell variable assignments, instead of rejecting valid environment-prefixed rewrites. Invalid RTK rewrites still fail closed, without printing potentially sensitive command arguments in validation errors.
 
 - Refreshing `project_context(plan_execution=true)` after a verified phase closure now retains the closed binding for terminal agent completion instead of silently binding the next phase. Sequential V2 `until_timeout` execution now requires explicit `continue_next_phase=true` and retains scheduler admission, closure verification and receipt safeguards.

@@ -114,6 +114,164 @@ func TestPrepareManagedRestartBinaryRebuildsStagedGoRunFromPersistedSource(t *te
 	}
 }
 
+func TestPrepareManagedRestartBinaryReusesIdenticalBuildWithoutReplacingActiveStage(t *testing.T) {
+	sourceRoot := writeDevelopmentSourceFixture(t)
+	t.Chdir(sourceRoot)
+	t.Setenv("PWD", sourceRoot)
+	configRoot := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", configRoot)
+	source := filepath.Join(t.TempDir(), "go-build-reuse", "exe", "cm")
+	if err := os.MkdirAll(filepath.Dir(source), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(source, []byte("unchanged-dev-binary"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := PrepareManagedBinary(configRoot, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installDevelopmentBuildFakes(t, []byte("unchanged-dev-binary"))
+	prepared, err := PrepareManagedRestartBinaryContext(t.Context(), configRoot, staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared != staged {
+		t.Fatalf("identical rebuild changed staged binary: before=%q after=%q", staged, prepared)
+	}
+	after, err := os.Stat(prepared)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("active staged binary was replaced: before=%v after=%v err=%v", before, after, err)
+	}
+	data, err := os.ReadFile(prepared)
+	if err != nil || string(data) != "unchanged-dev-binary" {
+		t.Fatalf("active staged content changed: data=%q err=%v", data, err)
+	}
+}
+
+func TestPrepareManagedRestartBinaryRepairsInvalidSourceRootFromWorkingTree(t *testing.T) {
+	sourceRoot := writeDevelopmentSourceFixture(t)
+	t.Chdir(sourceRoot)
+	t.Setenv("PWD", sourceRoot)
+	configRoot := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", configRoot)
+	source := filepath.Join(t.TempDir(), "go-build-repair", "exe", "cm")
+	if err := os.MkdirAll(filepath.Dir(source), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(source, []byte("original-dev-binary"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := PrepareManagedBinary(configRoot, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(goRunSourceRootPath(configRoot), []byte("/invalid/stale/source\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	installDevelopmentBuildFakes(t, []byte("repaired-dev-binary"))
+	prepared, err := PrepareManagedRestartBinaryContext(t.Context(), configRoot, staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared == staged {
+		t.Fatalf("changed development build reused active binary %q", prepared)
+	}
+	storedRoot, err := loadGoRunSourceRoot(configRoot)
+	if err != nil || storedRoot != sourceRoot {
+		t.Fatalf("source root recovery=%q err=%v want=%q", storedRoot, err, sourceRoot)
+	}
+	oldContents, err := os.ReadFile(staged)
+	if err != nil || string(oldContents) != "original-dev-binary" {
+		t.Fatalf("active binary changed during metadata repair: data=%q err=%v", oldContents, err)
+	}
+}
+
+func TestPrepareManagedRestartBinaryRejectsLinkedBuildDirectories(t *testing.T) {
+	for _, relative := range []string{
+		"config-root",
+		"runtime",
+		filepath.Join("runtime", "bin"),
+		filepath.Join("runtime", "bin", "go-run"),
+		filepath.Join("runtime", "bin", "go-run", ".build"),
+	} {
+		t.Run(filepath.ToSlash(relative), func(t *testing.T) {
+			sourceRoot := writeDevelopmentSourceFixture(t)
+			t.Chdir(sourceRoot)
+			t.Setenv("PWD", sourceRoot)
+			configRoot := t.TempDir()
+			t.Setenv("CM_CONFIG_DIR", configRoot)
+			outside := t.TempDir()
+			sentinel := filepath.Join(outside, "keep")
+			if err := os.WriteFile(sentinel, []byte("not-modified"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if relative == "config-root" {
+				configRoot = filepath.Join(t.TempDir(), "config")
+			} else {
+				link := filepath.Join(configRoot, relative)
+				if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := configRoot
+			if relative != "config-root" {
+				link = filepath.Join(configRoot, relative)
+			}
+			if err := os.Symlink(outside, link); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			calls := installDevelopmentBuildFakes(t, []byte("should-not-build"))
+			binary := filepath.Join(t.TempDir(), "go-build-restart", "exe", "cm")
+			if _, err := PrepareManagedRestartBinaryContext(t.Context(), configRoot, binary); err == nil {
+				t.Fatal("linked build directory was accepted")
+			}
+			if len(*calls) != 0 {
+				t.Fatalf("build commands executed before directory safety check: %v", *calls)
+			}
+			data, err := os.ReadFile(sentinel)
+			if err != nil || string(data) != "not-modified" {
+				t.Fatalf("outside sentinel changed: data=%q err=%v", data, err)
+			}
+			if entries, err := os.ReadDir(outside); err != nil || len(entries) != 1 {
+				t.Fatalf("build wrote through linked directory: entries=%v err=%v", entries, err)
+			}
+		})
+	}
+}
+
+func TestGoRunSourceMetadataRejectsSymlinks(t *testing.T) {
+	sourceRoot := writeDevelopmentSourceFixture(t)
+	configRoot := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", configRoot)
+	metadata := goRunSourceRootPath(configRoot)
+	if err := os.MkdirAll(filepath.Dir(metadata), 0700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside-source-root")
+	contents := []byte(sourceRoot + "\n")
+	if err := os.WriteFile(outside, contents, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, metadata); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := loadGoRunSourceRoot(configRoot); err == nil {
+		t.Fatal("linked source metadata was trusted")
+	}
+	if err := saveGoRunSourceRoot(configRoot, sourceRoot); err == nil {
+		t.Fatal("linked source metadata was replaced")
+	}
+	data, err := os.ReadFile(outside)
+	if err != nil || string(data) != string(contents) {
+		t.Fatalf("outside source metadata changed: data=%q err=%v", data, err)
+	}
+}
+
 func TestPrepareManagedRestartBinaryKeepsStableCMWithoutBuild(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "cm")
 	if err := os.WriteFile(source, []byte("installed"), 0755); err != nil {

@@ -27,6 +27,9 @@ go mod tidy -diff
 echo "==> go test (short packages smoke)"
 go test ./internal/outboundpolicy/ ./internal/approval/ ./internal/config/ ./internal/secretstore/ -count=1
 
+echo "==> developer Go toolchain launch contract"
+node --test scripts/dev/toolchain-contract.test.mjs
+
 echo "==> shellcheck install.sh"
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck install.sh scripts/installer/test-unix.sh scripts/release/verify-windows-setup-payload.sh
