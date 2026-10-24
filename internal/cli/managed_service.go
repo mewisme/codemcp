@@ -174,7 +174,11 @@ func preflightManagedRuntimeOwner(cmd *cobra.Command, scope managed.Scope, actio
 	if err != nil {
 		return err
 	}
-	return managed.ValidateRuntimeOwner(status, running, managed.Spec{ID: managed.ID(config.RootPath(), scope), Scope: scope}, action)
+	spec := managed.Spec{ID: managed.ID(config.RootPath(), scope), Scope: scope, ConfigRoot: config.RootPath(), Account: account}
+	if err := managed.ValidateRuntimeOwner(status, running, spec, action); err != nil {
+		return err
+	}
+	return managed.CheckInstalledConfigRootOwnership(spec)
 }
 
 func saveManagedEnvironmentContext(ctx context.Context, spec managed.Spec) (string, error) {
@@ -233,6 +237,9 @@ func managedServiceForCommandWithBinaryMode(cmd *cobra.Command, scope managed.Sc
 		return managed.Spec{}, nil, err
 	}
 	if err := resolveManagedConfigRoot(cmd, scope, account); err != nil {
+		return managed.Spec{}, nil, err
+	}
+	if err := managed.CheckInstalledConfigRootOwnership(managed.Spec{ID: managed.ID(config.RootPath(), scope), Scope: scope, ConfigRoot: config.RootPath(), Account: account}); err != nil {
 		return managed.Spec{}, nil, err
 	}
 	binary := binarySource
