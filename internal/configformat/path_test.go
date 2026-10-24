@@ -325,6 +325,61 @@ func TestMarkRootRejectsRootReplacedWithSymlinkAfterSelection(t *testing.T) {
 	}
 }
 
+func TestMarkRootRejectsReplacedAncestorBeforeCreatingConfig(t *testing.T) {
+	defer SetRootPath("")
+	base := t.TempDir()
+	parent := filepath.Join(base, "parent")
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	selected := filepath.Join(parent, "config")
+	if err := SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(parent, filepath.Join(base, "previous-parent")); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(base, "outside")
+	if err := os.Mkdir(outside, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, parent); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := MarkRoot(selected); err == nil {
+		t.Fatal("accepted a replaced selected config-root ancestor")
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "config")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("replaced ancestor caused external config creation: %v", err)
+	}
+}
+
+func TestMarkRootPreservesSafeSelectedAliasIdentity(t *testing.T) {
+	defer SetRootPath("")
+	base := t.TempDir()
+	physical := filepath.Join(base, "physical")
+	if err := os.Mkdir(physical, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(physical, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	selected := filepath.Join(alias, "config")
+	if err := SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkRoot(selected); err != nil {
+		t.Fatalf("valid selected alias initialization rejected: %v", err)
+	}
+	if got := RootPath(); got != selected {
+		t.Fatalf("selected lexical identity changed: %q", got)
+	}
+	if data, err := os.ReadFile(filepath.Join(physical, "config", rootMarker)); err != nil || strings.TrimSpace(string(data)) != "cm" {
+		t.Fatalf("selected alias did not initialize physical root: %q %v", data, err)
+	}
+}
+
 func TestSetRootPathRejectsWindowsProtectedPathCaseVariants(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows path semantics")

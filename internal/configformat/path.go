@@ -18,7 +18,8 @@ const (
 
 var rootOverride struct {
 	sync.RWMutex
-	path string
+	path     string
+	physical string
 }
 
 type Source struct {
@@ -57,6 +58,7 @@ func SetRootPath(path string) error {
 	if path == "" {
 		rootOverride.Lock()
 		rootOverride.path = ""
+		rootOverride.physical = ""
 		rootOverride.Unlock()
 		return nil
 	}
@@ -99,6 +101,7 @@ func SetRootPath(path string) error {
 	}
 	rootOverride.Lock()
 	rootOverride.path = clean
+	rootOverride.physical = physical
 	rootOverride.Unlock()
 	return nil
 }
@@ -152,6 +155,18 @@ func samePath(left, right string) bool {
 }
 
 func MarkRoot(root string) error {
+	rootOverride.RLock()
+	selected, selectedPhysical := rootOverride.path, rootOverride.physical
+	rootOverride.RUnlock()
+	if selected != "" && filepath.Clean(root) == selected {
+		currentPhysical, err := resolvePhysicalRoot(root)
+		if err != nil {
+			return fmt.Errorf("verify selected config root ancestry: %w", err)
+		}
+		if !samePath(selectedPhysical, currentPhysical) {
+			return fmt.Errorf("selected config root ancestry changed after selection: %s", root)
+		}
+	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}
@@ -167,6 +182,19 @@ func MarkRoot(root string) error {
 		return err
 	}
 	defer handle.Close()
+	if selected != "" && filepath.Clean(root) == selected {
+		opened, err := handle.Stat(".")
+		if err != nil {
+			return err
+		}
+		physical, err := os.Stat(selectedPhysical)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(opened, physical) {
+			return fmt.Errorf("selected config root changed before initialization: %s", root)
+		}
+	}
 	if info, err := handle.Lstat(rootMarker); err == nil {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("managed root marker is not a regular file: %s", rootMarker)

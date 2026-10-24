@@ -40,11 +40,27 @@ func checkInstalledLinuxRootOwnership(spec Spec, dirs map[Scope]string) error {
 		if err != nil {
 			return err
 		}
+		if scope == spec.Scope && installedLinuxUnitName.MatchString(spec.ID+".service") {
+			if err := inspectInstalledLinuxDropIns(root, spec.ID+".service"); err != nil {
+				_ = root.Close()
+				return fmt.Errorf("inspect requested service %s: %w", spec.ID, err)
+			}
+		}
 		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), ".service.d") && installedLinuxUnitName.MatchString(strings.TrimSuffix(entry.Name(), ".d")) {
+				if err := inspectInstalledLinuxDropIn(root, entry.Name()); err != nil {
+					_ = root.Close()
+					return fmt.Errorf("inspect installed service %s: %w", entry.Name(), err)
+				}
+				continue
+			}
 			if !installedLinuxUnitName.MatchString(entry.Name()) {
 				continue
 			}
 			owner, err := parseInstalledLinuxUnit(root, entry.Name(), scope)
+			if err == nil {
+				err = inspectInstalledLinuxDropIns(root, entry.Name())
+			}
 			if err == nil {
 				if strings.HasPrefix(owner.id, "chatgpt-mcp-") {
 					err = verifyHistoricalLinuxRootOwner(spec, owner)
@@ -60,6 +76,65 @@ func checkInstalledLinuxRootOwnership(spec Spec, dirs map[Scope]string) error {
 		if err := root.Close(); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func inspectInstalledLinuxDropIns(root *os.Root, name string) error {
+	stem := strings.TrimSuffix(name, ".service")
+	for {
+		if err := inspectInstalledLinuxDropIn(root, stem+".service.d"); err != nil {
+			return err
+		}
+		index := strings.LastIndexByte(strings.TrimSuffix(stem, "-"), '-')
+		if index < 0 {
+			return nil
+		}
+		stem = stem[:index+1]
+	}
+}
+
+func inspectInstalledLinuxDropIn(root *os.Root, name string) error {
+	invalid := errors.New("installed CodeMCP unit has an unverified systemd drop-in")
+	before, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !before.IsDir() {
+		return invalid
+	}
+	folder, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	opened, err := folder.Stat()
+	if err != nil || !opened.IsDir() || !os.SameFile(before, opened) {
+		_ = folder.Close()
+		return invalid
+	}
+	for {
+		entries, readErr := folder.ReadDir(32)
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), ".conf") {
+				_ = folder.Close()
+				return fmt.Errorf("%w: %s", invalid, filepath.Join(name, entry.Name()))
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			_ = folder.Close()
+			return readErr
+		}
+	}
+	closeErr := folder.Close()
+	after, statErr := root.Lstat(name)
+	if closeErr != nil || statErr != nil || !after.IsDir() || !os.SameFile(opened, after) {
+		return invalid
 	}
 	return nil
 }
