@@ -54,12 +54,18 @@ func runUp(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	if err := preflightManagedRuntimeOwner(cmd, scope, "up"); err != nil {
+		return err
+	}
 	spec, manager, err := managedServiceForCommand(cmd, scope)
 	if err != nil {
 		return err
 	}
 	environmentHash, _ := cmd.Flags().GetString("service-environment-hash")
 	if environmentHash == "" {
+		if err := preflightManagedRuntimeOwner(cmd, scope, "up"); err != nil {
+			return err
+		}
 		logCommandVerbose(cmd, "SERVICE", "service.environment.capturing", "Capturing managed service environment")
 		environmentHash, err = saveManagedEnvironmentContext(cmd.Context(), spec)
 		if err != nil {
@@ -97,6 +103,9 @@ func runRestart(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	if err := preflightManagedRuntimeOwner(cmd, scope, "restart"); err != nil {
+		return err
+	}
 	spec, manager, err := managedServiceForCommand(cmd, scope)
 	if err != nil {
 		return err
@@ -108,6 +117,9 @@ func runRestart(cmd *cobra.Command, _ []string) error {
 	spec.Binary = binary
 	environmentHash, _ := cmd.Flags().GetString("service-environment-hash")
 	if environmentHash == "" {
+		if err := preflightManagedRuntimeOwner(cmd, scope, "restart"); err != nil {
+			return err
+		}
 		logCommandVerbose(cmd, "SERVICE", "service.environment.capturing", "Capturing managed service environment")
 		environmentHash, err = saveManagedEnvironmentContext(cmd.Context(), spec)
 		if err != nil {
@@ -148,6 +160,21 @@ func runManagedRestart(cmd *cobra.Command, spec managed.Spec, manager managed.Ma
 
 func saveManagedEnvironment(spec managed.Spec) (string, error) {
 	return saveManagedEnvironmentContext(context.Background(), spec)
+}
+
+func preflightManagedRuntimeOwner(cmd *cobra.Command, scope managed.Scope, action string) error {
+	account, err := managed.InvokingAccountContext(cmd.Context(), scope)
+	if err != nil {
+		return err
+	}
+	if err := resolveManagedConfigRoot(cmd, scope, account); err != nil {
+		return err
+	}
+	status, running, err := managedRuntimeStatus(cmd.Context())
+	if err != nil {
+		return err
+	}
+	return managed.ValidateRuntimeOwner(status, running, managed.Spec{ID: managed.ID(config.RootPath(), scope), Scope: scope}, action)
 }
 
 func saveManagedEnvironmentContext(ctx context.Context, spec managed.Spec) (string, error) {

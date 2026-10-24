@@ -95,6 +95,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Managed `up` and `restart` now reject a conflicting running service identity before staging a development executable or writing a shared environment snapshot. This avoids corrupting a running service's restart environment when a different lexical config-root alias addresses the same directory, without silently changing existing service IDs.
+
 - Development managed-service restarts now validate Go-run source-root metadata and temporary build paths using rooted filesystem access. Symlink-backed metadata and build directories are rejected before rebuilding, while identical rebuilds retain the existing staged executable instead of replacing a binary potentially in use.
 
 - RTK command rewriting now accepts Go, Git and other supported commands preceded by unchanged `env` assignments or shell variable assignments, instead of rejecting valid environment-prefixed rewrites. Invalid RTK rewrites still fail closed, without printing potentially sensitive command arguments in validation errors.

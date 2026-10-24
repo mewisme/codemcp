@@ -1,6 +1,7 @@
 package configformat
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -226,6 +227,136 @@ func TestSetRootPathRejectsDanglingAlias(t *testing.T) {
 	}
 	if got := RootPath(); got != root {
 		t.Fatalf("rejected alias changed root to %q", got)
+	}
+}
+
+func TestSetRootPathResolvesSymlinkBeforeMissingDirectorySuffix(t *testing.T) {
+	defer SetRootPath("")
+	t.Setenv(EnvConfigDir, t.TempDir())
+	base := t.TempDir()
+	physical := filepath.Join(base, "physical")
+	if err := os.Mkdir(physical, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(physical, alias); err != nil {
+		t.Skipf("directory symlink unavailable: %v", err)
+	}
+	selected := filepath.Join(alias, "missing", "nested", "config")
+	resolved, err := resolvePhysicalRoot(selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(physical, "missing", "nested", "config"); resolved != want {
+		t.Fatalf("physical root = %q, want %q", resolved, want)
+	}
+	if err := SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	if got := RootPath(); got != selected {
+		t.Fatalf("selected root identity = %q, want %q", got, selected)
+	}
+	if _, err := os.Lstat(filepath.Join(physical, "missing")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("selection materialized missing ancestor: %v", err)
+	}
+}
+
+func TestSetRootPathRejectsDanglingSymlinkAncestorsWithoutChangingSelection(t *testing.T) {
+	defer SetRootPath("")
+	t.Setenv(EnvConfigDir, t.TempDir())
+	base := t.TempDir()
+	selected := filepath.Join(base, "selected")
+	if err := SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", filepath.Join("missing", "nested", "config")} {
+		t.Run("suffix="+suffix, func(t *testing.T) {
+			alias := filepath.Join(t.TempDir(), "dangling")
+			if err := os.Symlink(filepath.Join(base, "absent"), alias); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+			if err := SetRootPath(filepath.Join(alias, suffix)); err == nil {
+				t.Fatal("accepted dangling symlink in selected root ancestry")
+			}
+			if got := RootPath(); got != selected {
+				t.Fatalf("failed selection changed pinned root to %q", got)
+			}
+		})
+	}
+}
+
+func TestMarkRootRejectsRootReplacedWithSymlinkAfterSelection(t *testing.T) {
+	defer SetRootPath("")
+	t.Setenv(EnvConfigDir, t.TempDir())
+	base := t.TempDir()
+	selected := filepath.Join(base, "selected")
+	outside := filepath.Join(base, "outside")
+	if err := os.Mkdir(selected, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(outside, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(outside, "operator-data")
+	if err := os.WriteFile(sentinel, []byte("must-survive"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(selected, filepath.Join(base, "original")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, selected); err != nil {
+		t.Skipf("directory symlink unavailable: %v", err)
+	}
+	// The selected path stays pinned as a string; MarkRoot must reject a replaced root symlink.
+	if got := RootPath(); got != selected {
+		t.Fatalf("selected root changed after filesystem replacement: %q", got)
+	}
+	if err := MarkRoot(RootPath()); err == nil {
+		t.Fatal("accepted root replaced with symlink after selection")
+	}
+	if _, err := os.Lstat(filepath.Join(outside, rootMarker)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("root replacement wrote outside marker or failed unexpectedly: %v", err)
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "must-survive" {
+		t.Fatalf("root replacement modified synthetic outside data: %v", err)
+	}
+}
+
+func TestSetRootPathRejectsWindowsProtectedPathCaseVariants(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows path semantics")
+	}
+	defer SetRootPath("")
+	t.Setenv(EnvConfigDir, t.TempDir())
+	base := t.TempDir()
+	home := filepath.Join(base, "home")
+	if err := os.Mkdir(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	selected := filepath.Join(base, "selected")
+	if err := SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range []string{
+		strings.ToUpper(home),
+		strings.ToUpper(filepath.Dir(cwd)),
+		filepath.VolumeName(cwd) + string(filepath.Separator),
+	} {
+		if err := SetRootPath(candidate); err == nil {
+			t.Errorf("accepted Windows protected root %q", candidate)
+		}
+		if got := RootPath(); got != selected {
+			t.Fatalf("rejected Windows path changed selected root to %q", got)
+		}
 	}
 }
 

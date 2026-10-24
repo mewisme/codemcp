@@ -749,6 +749,74 @@ func TestManagedUpRejectsForegroundRuntime(t *testing.T) {
 	}
 }
 
+func TestManagedUpAndRestartRejectRootAliasBeforeEnvironmentCapture(t *testing.T) {
+	defer configformat.SetRootPath("")
+	physicalRoot := filepath.Join(t.TempDir(), "config")
+	if err := os.Mkdir(physicalRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "config-alias")
+	if err := os.Symlink(physicalRoot, alias); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	t.Setenv(configformat.EnvConfigDir, alias)
+	if err := configformat.SetRootPath(alias); err != nil {
+		t.Fatal(err)
+	}
+	environment := managed.EnvironmentPath(physicalRoot)
+	if err := os.MkdirAll(filepath.Dir(environment), 0700); err != nil {
+		t.Fatal(err)
+	}
+	initial := []byte("persisted-snapshot-must-not-change")
+	if err := os.WriteFile(environment, initial, 0600); err != nil {
+		t.Fatal(err)
+	}
+	scope := managed.DetectScope()
+	ownerID := managed.ID(physicalRoot, scope)
+	control, err := startRuntimeControl(runtimeControlOptions{
+		RunID: "root-alias-owner", Events: runtimeevent.NewStream(runtimeevent.Metadata{}),
+		Reload: func(context.Context) (runtimeReloadResult, error) { return runtimeReloadResult{PID: os.Getpid()}, nil },
+		Status: func() runtimeStatusResult {
+			return runtimeStatusResult{PID: os.Getpid(), Managed: true, ServiceID: ownerID, ServiceScope: string(scope), ConfigRoot: physicalRoot}
+		},
+		Shutdown: func() {}, ClearLogs: func() error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.Close()
+	for _, action := range []string{"up", "restart"} {
+		t.Run(action, func(t *testing.T) {
+			root := newRootCommand()
+			root.SetContext(context.Background())
+			root.SetOut(&bytes.Buffer{})
+			root.SetErr(&bytes.Buffer{})
+			cmd, _, err := root.Find([]string{action})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd.SetContext(context.Background())
+			var actionErr error
+			if action == "up" {
+				actionErr = runUp(cmd, nil)
+			} else {
+				actionErr = runRestart(cmd, nil)
+			}
+			var conflict *managed.RuntimeOwnerConflictError
+			if !errors.As(actionErr, &conflict) || conflict.Kind != managed.RuntimeOwnerOther {
+				t.Fatalf("root alias conflict not rejected before staging: %v", actionErr)
+			}
+			data, err := os.ReadFile(environment)
+			if err != nil || !bytes.Equal(data, initial) {
+				t.Fatalf("conflicting root changed existing service snapshot: %q, %v", data, err)
+			}
+			if _, err := os.Lstat(filepath.Join(physicalRoot, "runtime", "bin", "go-run")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("conflicting root staged new development binary: %v", err)
+			}
+		})
+	}
+}
+
 func TestResolveManagedConfigRootUsesInvokingUserForSudoDefault(t *testing.T) {
 	defer configformat.SetRootPath("")
 	t.Setenv(configformat.EnvConfigDir, "")
