@@ -884,7 +884,7 @@ func TestManagedSystemSpecStagesTransientGoRunBinaryBeforeElevation(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, _, err := managedServiceForCommandWithBinary(cmd, managed.ScopeSystem, source)
+	spec, _, err := managedServiceForCommandWithBinaryModeChecked(cmd, managed.ScopeSystem, source, true, func(managed.Spec) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -927,7 +927,8 @@ func TestManagedDownWithDeletedConfigRootDoesNotStageGoRunBinary(t *testing.T) {
 	cmd.SetContext(context.Background())
 	var output bytes.Buffer
 	cmd.SetOut(&output)
-	spec, backend, err := managedServiceForDownCommand(cmd, managed.ScopeUser)
+	checkOwnership := func(managed.Spec) error { return nil }
+	spec, backend, err := managedServiceForCommandWithBinaryModeChecked(cmd, managed.ScopeUser, os.Args[0], false, checkOwnership)
 	if err != nil {
 		t.Fatalf("down resolver failed with deleted config root: %v", err)
 	}
@@ -937,7 +938,7 @@ func TestManagedDownWithDeletedConfigRootDoesNotStageGoRunBinary(t *testing.T) {
 	if spec.ID != managed.ID(configRoot, managed.ScopeUser) || spec.ConfigRoot != configRoot || spec.Scope != managed.ScopeUser || spec.Account.Username == "" {
 		t.Fatalf("down resolver lost service identity: %#v", spec)
 	}
-	transientSpec, _, err := managedServiceForCommandWithBinaryMode(cmd, managed.ScopeUser, source, false)
+	transientSpec, _, err := managedServiceForCommandWithBinaryModeChecked(cmd, managed.ScopeUser, source, false, checkOwnership)
 	if err != nil {
 		t.Fatalf("down resolver attempted to stage transient binary: %v", err)
 	}
@@ -957,7 +958,7 @@ func TestManagedDownWithDeletedConfigRootDoesNotStageGoRunBinary(t *testing.T) {
 	if _, err := os.Stat(configRoot); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("down recreated deleted config root: %v", err)
 	}
-	if _, _, err := managedServiceForCommandWithBinary(cmd, managed.ScopeUser, source); err == nil {
+	if _, _, err := managedServiceForCommandWithBinaryModeChecked(cmd, managed.ScopeUser, source, true, checkOwnership); err == nil {
 		t.Fatal("up resolver unexpectedly staged transient binary into a deleted config root")
 	}
 	if _, err := os.Stat(configRoot); !errors.Is(err, os.ErrNotExist) {

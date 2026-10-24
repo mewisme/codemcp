@@ -18,8 +18,11 @@ const (
 
 var rootOverride struct {
 	sync.RWMutex
-	path     string
-	physical string
+	path       string
+	physical   string
+	anchor     *os.Root
+	anchorPath string
+	missing    []string
 }
 
 type Source struct {
@@ -57,8 +60,15 @@ func SetRootPath(path string) error {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		rootOverride.Lock()
+		previous := rootOverride.anchor
 		rootOverride.path = ""
 		rootOverride.physical = ""
+		rootOverride.anchor = nil
+		rootOverride.anchorPath = ""
+		rootOverride.missing = nil
+		if previous != nil {
+			_ = previous.Close()
+		}
 		rootOverride.Unlock()
 		return nil
 	}
@@ -99,11 +109,119 @@ func SetRootPath(path string) error {
 			return fmt.Errorf("config directory cannot contain the current working directory: %s", clean)
 		}
 	}
+	anchor, anchorPath, missing, err := pinRootAncestor(physical)
+	if err != nil {
+		return fmt.Errorf("pin config directory ancestry: %w", err)
+	}
+	currentPhysical, err := resolvePhysicalRoot(clean)
+	if err != nil || !samePath(currentPhysical, physical) {
+		_ = anchor.Close()
+		return fmt.Errorf("config directory ancestry changed during selection: %s: %v", clean, err)
+	}
 	rootOverride.Lock()
+	previous := rootOverride.anchor
 	rootOverride.path = clean
 	rootOverride.physical = physical
+	rootOverride.anchor = anchor
+	rootOverride.anchorPath = anchorPath
+	rootOverride.missing = missing
+	if previous != nil {
+		_ = previous.Close()
+	}
 	rootOverride.Unlock()
 	return nil
+}
+
+func pinRootAncestor(physical string) (*os.Root, string, []string, error) {
+	ancestor := physical
+	var missing []string
+	for {
+		info, err := os.Lstat(ancestor)
+		if err == nil {
+			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				return nil, "", nil, fmt.Errorf("config ancestor is not a real directory: %s", ancestor)
+			}
+			anchor, err := os.OpenRoot(ancestor)
+			if err != nil {
+				return nil, "", nil, err
+			}
+			opened, err := anchor.Stat(".")
+			if err != nil || !os.SameFile(info, opened) {
+				_ = anchor.Close()
+				return nil, "", nil, fmt.Errorf("config ancestor changed while opening: %s: %v", ancestor, err)
+			}
+			return anchor, ancestor, missing, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, "", nil, err
+		}
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			return nil, "", nil, fmt.Errorf("no existing config ancestor: %s", physical)
+		}
+		missing = append([]string{filepath.Base(ancestor)}, missing...)
+		ancestor = parent
+	}
+}
+
+func openSelectedRootLocked(create bool) (*os.Root, error) {
+	currentPhysical, err := resolvePhysicalRoot(rootOverride.path)
+	if err != nil {
+		return nil, fmt.Errorf("verify selected config root ancestry: %w", err)
+	}
+	if !samePath(currentPhysical, rootOverride.physical) {
+		return nil, fmt.Errorf("selected config root ancestry changed after selection: %s", rootOverride.path)
+	}
+	openedAnchor, err := rootOverride.anchor.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+	currentAnchor, err := os.Stat(rootOverride.anchorPath)
+	if err != nil || !os.SameFile(openedAnchor, currentAnchor) {
+		return nil, fmt.Errorf("selected config ancestor identity changed: %s: %v", rootOverride.anchorPath, err)
+	}
+	if len(rootOverride.missing) > 0 && !create {
+		return nil, os.ErrNotExist
+	}
+	root, err := rootOverride.anchor.OpenRoot(".")
+	if err != nil {
+		return nil, err
+	}
+	for _, component := range rootOverride.missing {
+		if err := root.Mkdir(component, 0700); err != nil {
+			_ = root.Close()
+			return nil, fmt.Errorf("create selected config directory %s: %w", component, err)
+		}
+		info, err := root.Lstat(component)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			_ = root.Close()
+			return nil, fmt.Errorf("selected config directory changed after creation: %s: %v", component, err)
+		}
+		next, err := root.OpenRoot(component)
+		if err != nil {
+			_ = root.Close()
+			return nil, err
+		}
+		opened, err := next.Stat(".")
+		if err != nil || !os.SameFile(info, opened) {
+			_ = next.Close()
+			_ = root.Close()
+			return nil, fmt.Errorf("selected config directory changed while opening: %s: %v", component, err)
+		}
+		_ = root.Close()
+		root = next
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	physical, err := os.Stat(rootOverride.physical)
+	if err != nil || !os.SameFile(opened, physical) {
+		_ = root.Close()
+		return nil, fmt.Errorf("selected config root changed before access: %s: %v", rootOverride.path, err)
+	}
+	return root, nil
 }
 
 func resolvePhysicalRoot(path string) (string, error) {
@@ -154,19 +272,43 @@ func samePath(left, right string) bool {
 	return leftAbs == rightAbs
 }
 
-func MarkRoot(root string) error {
-	rootOverride.RLock()
-	selected, selectedPhysical := rootOverride.path, rootOverride.physical
-	rootOverride.RUnlock()
-	if selected != "" && filepath.Clean(root) == selected {
-		currentPhysical, err := resolvePhysicalRoot(root)
-		if err != nil {
-			return fmt.Errorf("verify selected config root ancestry: %w", err)
-		}
-		if !samePath(selectedPhysical, currentPhysical) {
-			return fmt.Errorf("selected config root ancestry changed after selection: %s", root)
-		}
+func ensureSelectedRootLocked() (*os.Root, error) {
+	handle, err := openSelectedRootLocked(true)
+	if err != nil {
+		return nil, err
 	}
+	previous := rootOverride.anchor
+	rootOverride.anchor = handle
+	rootOverride.anchorPath = rootOverride.physical
+	rootOverride.missing = nil
+	_ = previous.Close()
+	return handle, nil
+}
+
+func EnsureRootDirectory(root string) error {
+	rootOverride.Lock()
+	if rootOverride.path != "" && filepath.Clean(root) == rootOverride.path {
+		_, err := ensureSelectedRootLocked()
+		rootOverride.Unlock()
+		return err
+	}
+	rootOverride.Unlock()
+	return os.MkdirAll(root, 0700)
+}
+
+func MarkRoot(root string) error {
+	rootOverride.Lock()
+	if rootOverride.path != "" && filepath.Clean(root) == rootOverride.path {
+		handle, err := ensureSelectedRootLocked()
+		if err != nil {
+			rootOverride.Unlock()
+			return err
+		}
+		err = markRootHandle(handle)
+		rootOverride.Unlock()
+		return err
+	}
+	rootOverride.Unlock()
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}
@@ -182,19 +324,10 @@ func MarkRoot(root string) error {
 		return err
 	}
 	defer handle.Close()
-	if selected != "" && filepath.Clean(root) == selected {
-		opened, err := handle.Stat(".")
-		if err != nil {
-			return err
-		}
-		physical, err := os.Stat(selectedPhysical)
-		if err != nil {
-			return err
-		}
-		if !os.SameFile(opened, physical) {
-			return fmt.Errorf("selected config root changed before initialization: %s", root)
-		}
-	}
+	return markRootHandle(handle)
+}
+
+func markRootHandle(handle *os.Root) error {
 	if info, err := handle.Lstat(rootMarker); err == nil {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("managed root marker is not a regular file: %s", rootMarker)
@@ -202,6 +335,11 @@ func MarkRoot(root string) error {
 		file, err := handle.Open(rootMarker)
 		if err != nil {
 			return err
+		}
+		opened, err := file.Stat()
+		if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() {
+			_ = file.Close()
+			return fmt.Errorf("managed root marker changed while opening: %v", err)
 		}
 		data, err := io.ReadAll(file)
 		closeErr := file.Close()
@@ -234,11 +372,44 @@ func MarkRoot(root string) error {
 }
 
 func IsManagedRoot(root string) bool {
+	rootOverride.RLock()
+	if rootOverride.path != "" && filepath.Clean(root) == rootOverride.path {
+		handle, err := openSelectedRootLocked(false)
+		if err != nil {
+			rootOverride.RUnlock()
+			return false
+		}
+		data, err := handle.ReadFile(rootMarker)
+		_ = handle.Close()
+		rootOverride.RUnlock()
+		return err == nil && strings.TrimSpace(string(data)) == "cm"
+	}
+	rootOverride.RUnlock()
 	data, err := os.ReadFile(filepath.Join(root, rootMarker))
 	return err == nil && strings.TrimSpace(string(data)) == "cm"
 }
 
 func RemoveRootMarker(root string) error {
+	rootOverride.RLock()
+	if rootOverride.path != "" && filepath.Clean(root) == rootOverride.path {
+		handle, err := openSelectedRootLocked(false)
+		if errors.Is(err, os.ErrNotExist) {
+			rootOverride.RUnlock()
+			return nil
+		}
+		if err != nil {
+			rootOverride.RUnlock()
+			return err
+		}
+		err = handle.Remove(rootMarker)
+		_ = handle.Close()
+		rootOverride.RUnlock()
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	rootOverride.RUnlock()
 	err := os.Remove(filepath.Join(root, rootMarker))
 	if os.IsNotExist(err) {
 		return nil

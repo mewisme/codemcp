@@ -181,7 +181,7 @@ func scanInstalledDarwinConfigRootOwners(spec Spec, directory string, scope Scop
 		if err != nil && !errors.Is(err, errLaunchdNotLoaded) {
 			return fmt.Errorf("cannot verify installed launchd service %s: %w", id, err)
 		}
-		if err == nil && !installedDarwinLaunchdPrintMatches(output, path, binary) {
+		if err == nil && !installedDarwinLaunchdPrintMatches(output, path, binary, args) {
 			return fmt.Errorf("launchd service %s does not match its installed definition", id)
 		}
 		owner := installedConfigRootOwner{id: id, scope: scope, configRoot: configRoot}
@@ -228,19 +228,76 @@ func installedDarwinPlistUserName(data []byte) (string, bool, bool) {
 	}
 }
 
-func installedDarwinLaunchdPrintMatches(output, path, binary string) bool {
-	fields := make(map[string]string)
-	for _, line := range strings.Split(output, "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), " = ")
-		if !ok || (key != "path" && key != "program") {
+func installedDarwinLaunchdPrintMatches(output, path, binary string, expectedArgs []string) bool {
+	lines := strings.Split(output, "\n")
+	if len(lines) < 5 || !strings.HasSuffix(lines[0], " = {") || strings.TrimSuffix(lines[0], " = {") == "" {
+		return false
+	}
+	var indent string
+	var pathSeen, programSeen, argsSeen, inArgs, closed bool
+	argIndex := 0
+	for _, line := range lines[1:] {
+		if closed {
+			if line != "" {
+				return false
+			}
 			continue
 		}
-		if _, exists := fields[key]; exists {
-			return false
+		if line == "}" {
+			if inArgs {
+				return false
+			}
+			closed = true
+			continue
 		}
-		fields[key] = strings.TrimSpace(value)
+		if line == "" && !inArgs {
+			continue
+		}
+		depth := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		if indent == "" {
+			if depth == "" {
+				return false
+			}
+			indent = depth
+		}
+		if inArgs {
+			if line == indent+"}" {
+				inArgs = false
+				continue
+			}
+			if !strings.HasPrefix(line, indent+indent) || argIndex >= len(expectedArgs) ||
+				strings.TrimPrefix(line, indent+indent) != expectedArgs[argIndex] {
+				return false
+			}
+			argIndex++
+			continue
+		}
+		if depth != indent {
+			continue
+		}
+		key, value, ok := strings.Cut(strings.TrimPrefix(line, indent), " = ")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "path":
+			if pathSeen || value != path {
+				return false
+			}
+			pathSeen = true
+		case "program":
+			if programSeen || value != binary {
+				return false
+			}
+			programSeen = true
+		case "arguments":
+			if argsSeen || value != "{" {
+				return false
+			}
+			argsSeen, inArgs = true, true
+		}
 	}
-	return fields["path"] == path && fields["program"] == binary
+	return closed && pathSeen && programSeen && argsSeen && !inArgs && argIndex == len(expectedArgs)
 }
 
 func rejectLegacyDarwinConfigRootAlias(spec Spec, owner installedConfigRootOwner) error {

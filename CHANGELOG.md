@@ -97,6 +97,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Selected config roots now retain an open handle to the verified physical ancestor when marking or removing the root marker, so later symlink or directory replacement cannot silently redirect those operations. Installed-service ownership checks also compare the loaded systemd unit and launchd argument list against the verified on-disk definition, failing closed on unverifiable overrides or stale loaded commands.
+
 - Windows managed-service ownership inspection now validates the installed Task Scheduler launcher script and its effective runtime command, not only the task XML and launcher pathname. Invalid or changed launchers are rejected before service operations; historical managed task names remain identifiable without silently changing service IDs.
 
 - Config-root initialization now checks that a selected root still resolves to its originally selected physical location, rejecting changed directory ancestors before writing the managed-root marker. Managed environment snapshots are now persisted using directory-anchored operations and reject linked runtime paths or root changes during writes. Linux managed-service ownership checks also reject systemd drop-in definitions that could override the verified service command.

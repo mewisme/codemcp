@@ -3,11 +3,51 @@
 package service
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
+
+func fakeLinuxUnitShow(dirs map[Scope]string) installedLinuxShow {
+	return func(ctx context.Context, args ...string) (string, error) {
+		scope := ScopeSystem
+		if len(args) > 0 && args[0] == "--user" {
+			scope = ScopeUser
+			args = args[1:]
+		}
+		if len(args) != 10 || args[0] != "--no-pager" || args[1] != "show" {
+			return "", fmt.Errorf("unexpected systemctl arguments: %v", args)
+		}
+		root, err := os.OpenRoot(dirs[scope])
+		if err != nil {
+			return "", err
+		}
+		parsed, err := parseInstalledLinuxUnit(root, args[2], scope)
+		_ = root.Close()
+		if err != nil {
+			return "", err
+		}
+		return fakeLinuxShowProperties(parsed, filepath.Join(dirs[scope], args[2])), nil
+	}
+}
+
+func fakeLinuxShowProperties(spec Spec, fragment string) string {
+	return strings.Join([]string{
+		"Id=" + spec.ID + ".service",
+		"LoadState=loaded",
+		"FragmentPath=" + fragment,
+		"DropInPaths=",
+		"ExecStart={ path=" + spec.Binary + " ; argv[]=" + strings.Join(append([]string{spec.Binary}, Args(spec)...), " ") + " ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }",
+		"Transient=no",
+		"NeedDaemonReload=no",
+	}, "\n") + "\n"
+}
 
 func TestInstalledLinuxRootOwnershipRejectsStoppedAliasWithoutRekeying(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
@@ -38,13 +78,13 @@ func TestInstalledLinuxRootOwnershipRejectsStoppedAliasWithoutRekeying(t *testin
 				t.Fatal(err)
 			}
 			selected := Spec{ID: ID(alias, ScopeUser), Scope: ScopeUser, ConfigRoot: alias}
-			if err := checkInstalledLinuxRootOwnership(selected, dirs); err == nil || !strings.Contains(err.Error(), owner.ID) {
+			if err := checkInstalledLinuxRootOwnershipWithShow(selected, dirs, fakeLinuxUnitShow(dirs)); err == nil || !strings.Contains(err.Error(), owner.ID) {
 				t.Fatalf("installed stopped %s alias was not rejected: %v", scope, err)
 			}
 			if stored, err := os.ReadFile(path); err != nil || string(stored) != string(data) {
 				t.Fatalf("installed unit changed: data=%q err=%v", stored, err)
 			}
-			if err := checkInstalledLinuxRootOwnership(owner, dirs); err != nil {
+			if err := checkInstalledLinuxRootOwnershipWithShow(owner, dirs, fakeLinuxUnitShow(dirs)); err != nil {
 				t.Fatalf("original installed ID rejected: %v", err)
 			}
 			if err := os.Remove(path); err != nil {
@@ -70,7 +110,8 @@ func TestInstalledLinuxRootOwnershipFailsClosedOnTamperedDefinition(t *testing.T
 		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := checkInstalledLinuxRootOwnership(owner, map[Scope]string{ScopeUser: dir}); err == nil {
+		dirs := map[Scope]string{ScopeUser: dir}
+		if err := checkInstalledLinuxRootOwnershipWithShow(owner, dirs, fakeLinuxUnitShow(dirs)); err == nil {
 			t.Fatal("tampered owned unit was accepted")
 		}
 	}
@@ -90,8 +131,118 @@ func TestInstalledLinuxRootOwnershipRejectsHistoricalStoppedAlias(t *testing.T) 
 		t.Fatal(err)
 	}
 	selected := Spec{ID: ID(config, ScopeUser), Scope: ScopeUser, ConfigRoot: config}
-	if err := checkInstalledLinuxRootOwnership(selected, map[Scope]string{ScopeUser: dir}); err == nil || !strings.Contains(err.Error(), legacyID) {
+	dirs := map[Scope]string{ScopeUser: dir}
+	if err := checkInstalledLinuxRootOwnershipWithShow(selected, dirs, fakeLinuxUnitShow(dirs)); err == nil || !strings.Contains(err.Error(), legacyID) {
 		t.Fatalf("historical installed unit was missed or automatically rekeyed: %v", err)
+	}
+}
+
+func TestInstalledLinuxRootOwnershipChecksLoadedSystemdDefinition(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	for _, scope := range []Scope{ScopeUser, ScopeSystem} {
+		t.Run(string(scope), func(t *testing.T) {
+			base := t.TempDir()
+			config := filepath.Join(base, "config")
+			if err := os.Mkdir(config, 0700); err != nil {
+				t.Fatal(err)
+			}
+			spec := Spec{ID: ID(config, scope), Scope: scope, ConfigRoot: config, Binary: filepath.Join(base, "cm"), EnvironmentHash: "hash", Account: Account{Username: "fixture-user"}}
+			dir := filepath.Join(base, "units")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			unit := filepath.Join(dir, spec.ID+".service")
+			if err := os.WriteFile(unit, []byte(LinuxUnit(spec)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			dirs := map[Scope]string{scope: dir}
+			good := fakeLinuxShowProperties(spec, unit)
+			for _, tc := range []struct {
+				name string
+				show string
+				err  error
+				want bool
+			}{
+				{"inactive", good + "ActiveState=inactive\n", nil, true},
+				{"active", good + "ActiveState=active\n", nil, true},
+				{"reordered extra metadata", strings.Replace(good, "ignore_errors=no ; start_time=[n/a]", "start_time=[n/a] ; ignore_errors=false", 1), nil, true},
+				{"crlf", strings.ReplaceAll(good, "\n", "\r\n"), nil, true},
+				{"manager offline", "", errors.New("no user bus"), false},
+				{"not loaded", strings.Replace(good, "LoadState=loaded", "LoadState=not-found", 1), nil, false},
+				{"transient", strings.Replace(good, "Transient=no", "Transient=yes", 1), nil, false},
+				{"run drop-in", strings.Replace(good, "DropInPaths=", "DropInPaths=/run/systemd/system/"+spec.ID+".service.d/override.conf", 1), nil, false},
+				{"manager stale", strings.Replace(good, "NeedDaemonReload=no", "NeedDaemonReload=yes", 1), nil, false},
+				{"wrong fragment", strings.Replace(good, "FragmentPath="+unit, "FragmentPath=/run/systemd/system/"+spec.ID+".service", 1), nil, false},
+				{"wrong unit", strings.Replace(good, "Id="+spec.ID, "Id=other", 1), nil, false},
+				{"changed exec", strings.Replace(good, "argv[]="+spec.Binary, "argv[]=/tmp/other", 1), nil, false},
+				{"changed executable", strings.Replace(good, "path="+spec.Binary, "path=/tmp/other", 1), nil, false},
+				{"ignored errors", strings.Replace(good, "ignore_errors=no", "ignore_errors=yes", 1), nil, false},
+				{"privileged exec flags", strings.Replace(good, "ignore_errors=no", "ignore_errors=no ; flags=full-privileges", 1), nil, false},
+				{"nonprivileged flags metadata", strings.Replace(good, "ignore_errors=no", "ignore_errors=no ; flags=none", 1), nil, true},
+				{"two execs", strings.Replace(good, "status=0/0 }", "status=0/0 } { path=/tmp/other }", 1), nil, false},
+				{"duplicate property", good + "LoadState=loaded\n", nil, false},
+				{"omitted identity", strings.Replace(good, "Id="+spec.ID+".service\n", "", 1), nil, false},
+				{"omitted reload", strings.Replace(good, "NeedDaemonReload=no\n", "", 1), nil, false},
+				{"unparseable show", "hello", nil, false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					calls := 0
+					show := func(ctx context.Context, args ...string) (string, error) {
+						calls++
+						if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 5*time.Second {
+							t.Fatalf("unbounded systemd show context")
+						}
+						want := []string{"--no-pager", "show", spec.ID + ".service", "--property=Id", "--property=LoadState", "--property=FragmentPath", "--property=DropInPaths", "--property=ExecStart", "--property=Transient", "--property=NeedDaemonReload"}
+						if scope == ScopeUser {
+							want = append([]string{"--user"}, want...)
+						}
+						if !reflect.DeepEqual(args, want) {
+							t.Fatalf("unexpected systemctl argv: %q", args)
+						}
+						return tc.show, tc.err
+					}
+					err := checkInstalledLinuxRootOwnershipWithShow(spec, dirs, show)
+					if (err == nil) != tc.want || calls != 1 {
+						t.Fatalf("accepted=%v, want=%v, calls=%d: %v", err == nil, tc.want, calls, err)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestInstalledLinuxRootOwnershipSkipsManagerWithoutManagedUnits(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	base := t.TempDir()
+	config := filepath.Join(base, "config")
+	if err := os.Mkdir(config, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "units")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	spec := Spec{ID: ID(config, ScopeUser), Scope: ScopeUser, ConfigRoot: config}
+	show := func(context.Context, ...string) (string, error) {
+		t.Fatal("systemctl should not be called for a fresh root")
+		return "", nil
+	}
+	if err := checkInstalledLinuxRootOwnershipWithShow(spec, map[Scope]string{ScopeUser: dir}, show); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkInstalledLinuxRootOwnershipWithShow(spec, map[Scope]string{ScopeUser: dir}, nil); err != nil {
+		t.Fatalf("a fresh root must not require a running manager: %v", err)
+	}
+}
+
+func TestInstalledLinuxSystemdOutputIsBounded(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	var output installedLinuxOutput
+	if count, err := output.Write(make([]byte, 64*1024)); err != nil || count != 64*1024 {
+		t.Fatalf("valid sized output rejected: %d, %v", count, err)
+	}
+	if _, err := output.Write([]byte("overflow")); err == nil || output.Len() != 64*1024 {
+		t.Fatal("unbounded systemctl output")
 	}
 }
 
@@ -125,7 +276,7 @@ func TestInstalledLinuxRootOwnershipRejectsSystemdDropIns(t *testing.T) {
 					}
 					selected := Spec{ID: ID(requested, ScopeUser), Scope: ScopeUser, ConfigRoot: requested}
 					dirs := map[Scope]string{scope: units}
-					if err := checkInstalledLinuxRootOwnership(selected, dirs); err != nil {
+					if err := checkInstalledLinuxRootOwnershipWithShow(selected, dirs, fakeLinuxUnitShow(dirs)); err != nil {
 						t.Fatalf("valid stopped unit rejected: %v", err)
 					}
 					dropInName := id + ".service.d"
@@ -136,14 +287,14 @@ func TestInstalledLinuxRootOwnershipRejectsSystemdDropIns(t *testing.T) {
 					if err := os.Mkdir(dropIn, 0700); err != nil {
 						t.Fatal(err)
 					}
-					if err := checkInstalledLinuxRootOwnership(selected, dirs); err != nil {
+					if err := checkInstalledLinuxRootOwnershipWithShow(selected, dirs, fakeLinuxUnitShow(dirs)); err != nil {
 						t.Fatalf("empty drop-in directory rejected: %v", err)
 					}
 					conf := filepath.Join(dropIn, "override.conf")
 					if err := os.WriteFile(conf, []byte("[Service]\nExecStart=\nExecStart=/tmp/other\n"), 0600); err != nil {
 						t.Fatal(err)
 					}
-					if err := checkInstalledLinuxRootOwnership(selected, dirs); err == nil || !strings.Contains(err.Error(), "unverified systemd drop-in") {
+					if err := checkInstalledLinuxRootOwnershipWithShow(selected, dirs, fakeLinuxUnitShow(dirs)); err == nil || !strings.Contains(err.Error(), "unverified systemd drop-in") {
 						t.Fatalf("ExecStart override accepted: %v", err)
 					}
 					if stored, err := os.ReadFile(unitPath); err != nil || string(stored) != unit {
@@ -177,7 +328,7 @@ func TestInstalledLinuxRootOwnershipDropInWithoutUnitAndUnrelatedNames(t *testin
 			t.Fatal(err)
 		}
 	}
-	if err := checkInstalledLinuxRootOwnership(owner, dirs); err != nil {
+	if err := checkInstalledLinuxRootOwnershipWithShow(owner, dirs, fakeLinuxUnitShow(dirs)); err != nil {
 		t.Fatalf("unrelated unit names should not fail ownership: %v", err)
 	}
 	dropIn := filepath.Join(dir, owner.ID+".service.d")
@@ -187,7 +338,7 @@ func TestInstalledLinuxRootOwnershipDropInWithoutUnitAndUnrelatedNames(t *testin
 	if err := os.WriteFile(filepath.Join(dropIn, "override.conf"), []byte("[Service]\nExecStart=/tmp/other\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkInstalledLinuxRootOwnership(owner, dirs); err == nil || !strings.Contains(err.Error(), owner.ID) {
+	if err := checkInstalledLinuxRootOwnershipWithShow(owner, dirs, fakeLinuxUnitShow(dirs)); err == nil || !strings.Contains(err.Error(), owner.ID) {
 		t.Fatalf("orphaned managed drop-in accepted: %v", err)
 	}
 	if err := os.RemoveAll(dropIn); err != nil {
@@ -196,7 +347,7 @@ func TestInstalledLinuxRootOwnershipDropInWithoutUnitAndUnrelatedNames(t *testin
 	if err := os.Symlink(filepath.Join(dir, "other-user-123456789abc.service.d"), dropIn); err != nil {
 		t.Skipf("directory symlinks unavailable: %v", err)
 	}
-	if err := checkInstalledLinuxRootOwnership(owner, dirs); err == nil {
+	if err := checkInstalledLinuxRootOwnershipWithShow(owner, dirs, fakeLinuxUnitShow(dirs)); err == nil {
 		t.Fatal("symlinked managed drop-in was accepted")
 	}
 	if err := os.Remove(dropIn); err != nil {
@@ -209,7 +360,7 @@ func TestInstalledLinuxRootOwnershipDropInWithoutUnitAndUnrelatedNames(t *testin
 	if err := os.WriteFile(filepath.Join(prefixDropIn, "override.conf"), []byte("[Service]\nExecStart=/tmp/other\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkInstalledLinuxRootOwnership(owner, dirs); err == nil || !strings.Contains(err.Error(), "unverified systemd drop-in") {
+	if err := checkInstalledLinuxRootOwnershipWithShow(owner, dirs, fakeLinuxUnitShow(dirs)); err == nil || !strings.Contains(err.Error(), "unverified systemd drop-in") {
 		t.Fatalf("requested unit prefix override without base unit accepted: %v", err)
 	}
 }

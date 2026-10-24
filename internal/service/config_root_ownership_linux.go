@@ -3,17 +3,42 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var installedLinuxUnitName = regexp.MustCompile(`^(cm|chatgpt-mcp)-(user|system)-[a-f0-9]{12}\.service$`)
 var installedLinuxExec = regexp.MustCompile(`(?m)^ExecStart="([^"\n]+)" "--config-dir" "([^"\n]+)" "_service" "run" "--service-id" "([^"\n]+)" "--service-scope" "(user|system)" "--service-environment-hash" "([^"\n]*)"$`)
+
+type installedLinuxShow func(context.Context, ...string) (string, error)
+
+type installedLinuxOutput struct{ strings.Builder }
+
+func (output *installedLinuxOutput) Write(data []byte) (int, error) {
+	if output.Len()+len(data) > 64*1024 {
+		return 0, errors.New("systemctl show output exceeds verification limit")
+	}
+	return output.Builder.Write(data)
+}
+
+func inspectInstalledLinuxSystemd(ctx context.Context, args ...string) (string, error) {
+	var output installedLinuxOutput
+	command := exec.CommandContext(ctx, "systemctl", args...)
+	command.Stdout, command.Stderr = &output, &output
+	err := command.Run()
+	if err != nil {
+		return "", fmt.Errorf("systemctl show: %w: %.512s", err, strings.TrimSpace(output.String()))
+	}
+	return output.String(), nil
+}
 
 func checkInstalledConfigRootOwnership(spec Spec) error {
 	if spec.Account.HomeDir == "" || !filepath.IsAbs(spec.Account.HomeDir) {
@@ -27,6 +52,12 @@ func checkInstalledConfigRootOwnership(spec Spec) error {
 }
 
 func checkInstalledLinuxRootOwnership(spec Spec, dirs map[Scope]string) error {
+	return checkInstalledLinuxRootOwnershipWithShow(spec, dirs, inspectInstalledLinuxSystemd)
+}
+
+func checkInstalledLinuxRootOwnershipWithShow(spec Spec, dirs map[Scope]string, show installedLinuxShow) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	for _, scope := range []Scope{ScopeUser, ScopeSystem} {
 		dir := dirs[scope]
 		entries, err := os.ReadDir(dir)
@@ -57,11 +88,15 @@ func checkInstalledLinuxRootOwnership(spec Spec, dirs map[Scope]string) error {
 			if !installedLinuxUnitName.MatchString(entry.Name()) {
 				continue
 			}
-			owner, err := parseInstalledLinuxUnit(root, entry.Name(), scope)
+			parsed, err := parseInstalledLinuxUnit(root, entry.Name(), scope)
 			if err == nil {
 				err = inspectInstalledLinuxDropIns(root, entry.Name())
 			}
 			if err == nil {
+				err = verifyLoadedLinuxUnit(ctx, scope, filepath.Join(dir, entry.Name()), parsed, show)
+			}
+			if err == nil {
+				owner := installedConfigRootOwner{id: parsed.ID, scope: parsed.Scope, configRoot: parsed.ConfigRoot}
 				if strings.HasPrefix(owner.id, "chatgpt-mcp-") {
 					err = verifyHistoricalLinuxRootOwner(spec, owner)
 				} else {
@@ -78,6 +113,76 @@ func checkInstalledLinuxRootOwnership(spec Spec, dirs map[Scope]string) error {
 		}
 	}
 	return nil
+}
+
+func verifyLoadedLinuxUnit(ctx context.Context, scope Scope, fragment string, spec Spec, show installedLinuxShow) error {
+	if show == nil {
+		return errors.New("systemd loaded-unit verification is unavailable")
+	}
+	args := []string{"--no-pager", "show", spec.ID + ".service",
+		"--property=Id", "--property=LoadState", "--property=FragmentPath",
+		"--property=DropInPaths", "--property=ExecStart", "--property=Transient",
+		"--property=NeedDaemonReload"}
+	if scope == ScopeUser {
+		args = append([]string{"--user"}, args...)
+	}
+	output, err := show(ctx, args...)
+	if err != nil {
+		return fmt.Errorf("cannot verify systemd loaded unit %s: %w", spec.ID, err)
+	}
+	if len(output) > 64*1024 {
+		return errors.New("systemd loaded unit response exceeds verification limit")
+	}
+	fields := make(map[string]string)
+	for _, line := range strings.Split(strings.TrimSuffix(output, "\n"), "\n") {
+		key, value, ok := strings.Cut(strings.TrimSuffix(line, "\r"), "=")
+		if !ok || key == "" {
+			return fmt.Errorf("unverifiable systemd loaded unit %s", spec.ID)
+		}
+		if _, duplicate := fields[key]; duplicate {
+			return fmt.Errorf("duplicate systemd property %s for %s", key, spec.ID)
+		}
+		fields[key] = value
+	}
+	if fields["Id"] != spec.ID+".service" || fields["LoadState"] != "loaded" ||
+		fields["FragmentPath"] != fragment || fields["DropInPaths"] != "" ||
+		fields["Transient"] != "no" || fields["NeedDaemonReload"] != "no" ||
+		!matchesLoadedLinuxExec(fields["ExecStart"], spec) {
+		return fmt.Errorf("systemd loaded unit %s does not match its verified installed definition", spec.ID)
+	}
+	return nil
+}
+
+func matchesLoadedLinuxExec(value string, spec Spec) bool {
+	args := append([]string{spec.Binary}, Args(spec)...)
+	for _, arg := range args {
+		if strings.ContainsAny(arg, " \t\r\n\\;\"'") {
+			return false
+		}
+	}
+	value = strings.TrimSpace(value)
+	if !strings.HasPrefix(value, "{") || !strings.HasSuffix(value, "}") ||
+		strings.Count(value, "{") != 1 || strings.Count(value, "}") != 1 {
+		return false
+	}
+	parts := strings.Split(strings.TrimSpace(value[1:len(value)-1]), " ; ")
+	fields := make(map[string]string)
+	for _, part := range parts {
+		key, field, ok := strings.Cut(strings.TrimLeft(part, " \t"), "=")
+		if !ok || key == "" {
+			return false
+		}
+		if key != "argv[]" {
+			field = strings.TrimSpace(field)
+		}
+		if _, duplicate := fields[key]; duplicate {
+			return false
+		}
+		fields[key] = field
+	}
+	return fields["path"] == spec.Binary && fields["argv[]"] == strings.Join(args, " ") &&
+		(fields["ignore_errors"] == "no" || fields["ignore_errors"] == "false") &&
+		(fields["flags"] == "" || fields["flags"] == "none" || fields["flags"] == "0")
 }
 
 func inspectInstalledLinuxDropIns(root *os.Root, name string) error {
@@ -139,32 +244,32 @@ func inspectInstalledLinuxDropIn(root *os.Root, name string) error {
 	return nil
 }
 
-func parseInstalledLinuxUnit(root *os.Root, name string, scope Scope) (installedConfigRootOwner, error) {
+func parseInstalledLinuxUnit(root *os.Root, name string, scope Scope) (Spec, error) {
 	invalid := errors.New("installed CodeMCP unit definition is unverified")
 	info, err := root.Lstat(name)
 	if err != nil {
-		return installedConfigRootOwner{}, err
+		return Spec{}, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > 64*1024 {
-		return installedConfigRootOwner{}, invalid
+		return Spec{}, invalid
 	}
 	file, err := root.Open(name)
 	if err != nil {
-		return installedConfigRootOwner{}, err
+		return Spec{}, err
 	}
 	opened, statErr := file.Stat()
 	data, readErr := io.ReadAll(io.LimitReader(file, 64*1024+1))
 	closeErr := file.Close()
 	if statErr != nil || readErr != nil || closeErr != nil {
-		return installedConfigRootOwner{}, fmt.Errorf("read installed CodeMCP unit: %v %v %v", statErr, readErr, closeErr)
+		return Spec{}, fmt.Errorf("read installed CodeMCP unit: %v %v %v", statErr, readErr, closeErr)
 	}
 	fresh, err := root.Lstat(name)
 	if err != nil || !opened.Mode().IsRegular() || !fresh.Mode().IsRegular() || !os.SameFile(info, opened) || !os.SameFile(opened, fresh) || len(data) > 64*1024 {
-		return installedConfigRootOwner{}, invalid
+		return Spec{}, invalid
 	}
 	match := installedLinuxExec.FindStringSubmatch(string(data))
 	if len(match) != 6 || match[4] != string(scope) || name != match[3]+".service" || !filepath.IsAbs(match[1]) || !filepath.IsAbs(match[2]) || filepath.Clean(match[2]) != match[2] {
-		return installedConfigRootOwner{}, invalid
+		return Spec{}, invalid
 	}
 	account := Account{}
 	if scope == ScopeSystem {
@@ -177,7 +282,7 @@ func parseInstalledLinuxUnit(root *os.Root, name string, scope Scope) (installed
 			}
 		}
 		if account.Username == "" {
-			return installedConfigRootOwner{}, invalid
+			return Spec{}, invalid
 		}
 	}
 	parsed := Spec{ID: match[3], Scope: scope, ConfigRoot: match[2], Binary: match[1], EnvironmentHash: match[5], Account: account}
@@ -186,9 +291,9 @@ func parseInstalledLinuxUnit(root *os.Root, name string, scope Scope) (installed
 		content = strings.Replace(content, "\nDescription=ChatGPT MCP managed runtime\n", "\nDescription=CodeMCP managed runtime\n", 1)
 	}
 	if content != LinuxUnit(parsed) {
-		return installedConfigRootOwner{}, invalid
+		return Spec{}, invalid
 	}
-	return installedConfigRootOwner{id: parsed.ID, scope: parsed.Scope, configRoot: parsed.ConfigRoot}, nil
+	return parsed, nil
 }
 
 func verifyHistoricalLinuxRootOwner(spec Spec, owner installedConfigRootOwner) error {

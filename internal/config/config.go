@@ -769,9 +769,6 @@ func saveAtWithSecretSaver(configPath, secretPath string, cfg Config, saveSecret
 		return err
 	}
 	root := filepath.Dir(configPath)
-	if err := os.MkdirAll(root, 0700); err != nil {
-		return err
-	}
 	persisted := cfg
 	allowDirs, err := NormalizeAllowDirs(persisted.Permissions.AllowDirs)
 	if err != nil {
@@ -809,6 +806,9 @@ func saveAtWithSecretSaver(configPath, secretPath string, cfg Config, saveSecret
 	}
 	credentialSnapshot, err := snapshotTunnelCredentials(root)
 	if err != nil {
+		return err
+	}
+	if err := configformat.EnsureRootDirectory(root); err != nil {
 		return err
 	}
 	if err := writeConfigFile(configPath, data, 0600); err != nil {

@@ -380,6 +380,226 @@ func TestMarkRootPreservesSafeSelectedAliasIdentity(t *testing.T) {
 	}
 }
 
+func TestMarkRootRejectsRealDirectoryReplacementAfterSelection(t *testing.T) {
+	defer SetRootPath("")
+	base := t.TempDir()
+	selected := filepath.Join(base, "selected")
+	if err := os.Mkdir(selected, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(selected, filepath.Join(base, "original")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(selected, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkRoot(selected); err == nil {
+		t.Fatal("accepted a different directory at the selected physical path")
+	}
+	for _, root := range []string{selected, filepath.Join(base, "original")} {
+		if _, err := os.Lstat(filepath.Join(root, rootMarker)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("marker written to swapped directory %s: %v", root, err)
+		}
+	}
+}
+
+func TestMarkRootRejectsCreatedMissingComponentAfterSelection(t *testing.T) {
+	defer SetRootPath("")
+	base := t.TempDir()
+	selected := filepath.Join(base, "new", "config")
+	if err := SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(base, "new"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkRoot(selected); err == nil {
+		t.Fatal("accepted a substituted directory that was missing at selection")
+	}
+	if _, err := os.Lstat(selected); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("created config beneath substituted directory: %v", err)
+	}
+}
+
+func TestEnsureRootDirectoryPinsMissingRootWithoutMarker(t *testing.T) {
+	defer SetRootPath("")
+	base := t.TempDir()
+	t.Setenv(EnvConfigDir, base)
+	selected := filepath.Join(base, "new", "config")
+	if err := SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureRootDirectory(selected); err != nil {
+		t.Fatalf("ensure selected root: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(selected, rootMarker)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ensure wrote managed root marker: %v", err)
+	}
+	if err := MarkRoot(selected); err != nil {
+		t.Fatalf("mark pinned root: %v", err)
+	}
+	if !IsManagedRoot(selected) {
+		t.Fatal("pinned root marker not recognized")
+	}
+}
+
+func TestEnsureRootDirectoryRejectsCreatedMissingComponentAfterSelection(t *testing.T) {
+	defer SetRootPath("")
+	base := t.TempDir()
+	t.Setenv(EnvConfigDir, base)
+	selected := filepath.Join(base, "new", "config")
+	if err := SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(base, "new"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureRootDirectory(selected); err == nil {
+		t.Fatal("accepted directory created outside the pinned root")
+	}
+	if err := MarkRoot(selected); err == nil {
+		t.Fatal("mark accepted directory created outside the pinned root")
+	}
+	if _, err := os.Lstat(selected); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("created config beneath untrusted directory: %v", err)
+	}
+}
+
+func TestMarkRootRejectsReplacedRealAncestorBeforeCreatingDirectory(t *testing.T) {
+	defer SetRootPath("")
+	base := t.TempDir()
+	parent := filepath.Join(base, "parent")
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	selected := filepath.Join(parent, "missing", "config")
+	if err := SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	previous := filepath.Join(base, "original-parent")
+	if err := os.Rename(parent, previous); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkRoot(selected); err == nil {
+		t.Fatal("accepted a replaced real ancestor")
+	}
+	for _, candidate := range []string{filepath.Join(previous, "missing"), filepath.Join(parent, "missing")} {
+		if _, err := os.Lstat(candidate); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("wrote a directory after the trusted ancestor changed: %s: %v", candidate, err)
+		}
+	}
+}
+
+func TestMarkRootPinsNewRootForRepeatedOperations(t *testing.T) {
+	defer SetRootPath("")
+	base := t.TempDir()
+	selected := filepath.Join(base, "new", "nested", "config")
+	if err := SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := MarkRoot(selected); err != nil {
+			t.Fatalf("mark selected root: %v", err)
+		}
+		if !IsManagedRoot(selected) {
+			t.Fatal("valid marker was lost across calls")
+		}
+	}
+	if err := RemoveRootMarker(selected); err != nil {
+		t.Fatalf("remove selected marker through pinned root: %v", err)
+	}
+	if IsManagedRoot(selected) {
+		t.Fatal("removed marker still reported as managed")
+	}
+	if err := MarkRoot(selected); err != nil {
+		t.Fatalf("recreate selected marker through pinned root: %v", err)
+	}
+	if err := os.Rename(filepath.Join(base, "new"), filepath.Join(base, "previous")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(selected, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkRoot(selected); err == nil {
+		t.Fatal("accepted root ancestry replacement after initial marking")
+	}
+	if IsManagedRoot(selected) {
+		t.Fatal("accepted a substituted selected root as managed")
+	}
+	if err := RemoveRootMarker(selected); err == nil {
+		t.Fatal("removed marker through substituted selected root")
+	}
+	if !IsManagedRoot(filepath.Join(base, "previous", "nested", "config")) {
+		t.Fatal("original root marker was modified")
+	}
+}
+
+func TestMarkRootAcceptsSafeAliasToExistingRoot(t *testing.T) {
+	defer SetRootPath("")
+	base := t.TempDir()
+	physical := filepath.Join(base, "physical")
+	if err := os.Mkdir(physical, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(physical, alias); err != nil {
+		t.Skipf("directory symlink unavailable: %v", err)
+	}
+	if err := SetRootPath(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkRoot(alias); err != nil {
+		t.Fatalf("rejected safe selected root alias: %v", err)
+	}
+	if RootPath() != alias || !IsManagedRoot(alias) {
+		t.Fatal("safe alias identity or marker lost")
+	}
+}
+
+func TestPinnedRootHandleDoesNotWriteThroughReplacedAlias(t *testing.T) {
+	defer SetRootPath("")
+	base := t.TempDir()
+	parent := filepath.Join(base, "parent")
+	outside := filepath.Join(base, "outside")
+	for _, name := range []string{parent, outside} {
+		if err := os.Mkdir(name, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	selected := filepath.Join(parent, "config")
+	if err := SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	rootOverride.RLock()
+	handle, err := openSelectedRootLocked(true)
+	rootOverride.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+	if err := os.Rename(parent, filepath.Join(base, "original-parent")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, parent); err != nil {
+		t.Skipf("directory symlink unavailable: %v", err)
+	}
+	if err := markRootHandle(handle); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "config")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("substituted alias received config: %v", err)
+	}
+	if !IsManagedRoot(filepath.Join(base, "original-parent", "config")) {
+		t.Fatal("pinned original directory was not marked")
+	}
+}
+
 func TestSetRootPathRejectsWindowsProtectedPathCaseVariants(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows path semantics")

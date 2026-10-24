@@ -231,6 +231,10 @@ func managedServiceForCommandWithBinary(cmd *cobra.Command, scope managed.Scope,
 }
 
 func managedServiceForCommandWithBinaryMode(cmd *cobra.Command, scope managed.Scope, binarySource string, prepareBinary bool) (managed.Spec, managed.Manager, error) {
+	return managedServiceForCommandWithBinaryModeChecked(cmd, scope, binarySource, prepareBinary, managed.CheckInstalledConfigRootOwnership)
+}
+
+func managedServiceForCommandWithBinaryModeChecked(cmd *cobra.Command, scope managed.Scope, binarySource string, prepareBinary bool, checkOwnership func(managed.Spec) error) (managed.Spec, managed.Manager, error) {
 	ctx := cmd.Context()
 	account, err := managed.InvokingAccountContext(ctx, scope)
 	if err != nil {
@@ -239,7 +243,7 @@ func managedServiceForCommandWithBinaryMode(cmd *cobra.Command, scope managed.Sc
 	if err := resolveManagedConfigRoot(cmd, scope, account); err != nil {
 		return managed.Spec{}, nil, err
 	}
-	if err := managed.CheckInstalledConfigRootOwnership(managed.Spec{ID: managed.ID(config.RootPath(), scope), Scope: scope, ConfigRoot: config.RootPath(), Account: account}); err != nil {
+	if err := checkOwnership(managed.Spec{ID: managed.ID(config.RootPath(), scope), Scope: scope, ConfigRoot: config.RootPath(), Account: account}); err != nil {
 		return managed.Spec{}, nil, err
 	}
 	binary := binarySource

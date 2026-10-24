@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/secretstore"
 	"go.mewis.me/codemcp/internal/tunnel"
 )
@@ -24,6 +25,68 @@ func TestConfigWriteGuardAllowsFreshRoot(t *testing.T) {
 	}
 	if err := SaveAt(root, Default()); err != nil {
 		t.Fatalf("existing config SaveAt: %v", err)
+	}
+}
+
+func TestConfigSaveCreatesPinnedMissingRoot(t *testing.T) {
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	defer configformat.SetRootPath("")
+	selected := filepath.Join(t.TempDir(), "missing", "config")
+	if err := configformat.SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(Default()); err != nil {
+		t.Fatalf("save into pinned missing root: %v", err)
+	}
+	if !configformat.IsManagedRoot(selected) {
+		t.Fatal("saved root missing managed marker")
+	}
+	if err := Save(Default()); err != nil {
+		t.Fatalf("second save into pinned root: %v", err)
+	}
+}
+
+func TestConfigSaveRejectsMissingComponentCreatedAfterSelection(t *testing.T) {
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	defer configformat.SetRootPath("")
+	base := t.TempDir()
+	selected := filepath.Join(base, "missing", "config")
+	if err := configformat.SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(base, "missing"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(Default()); err == nil {
+		t.Fatal("save accepted directory created after selection")
+	}
+	if _, err := os.Lstat(selected); !os.IsNotExist(err) {
+		t.Fatalf("save wrote into untrusted directory: %v", err)
+	}
+}
+
+func TestConfigSaveRollbackAtPinnedMissingRoot(t *testing.T) {
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	defer configformat.SetRootPath("")
+	selected := filepath.Join(t.TempDir(), "missing", "config")
+	if err := configformat.SetRootPath(selected); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(selected, "config.json")
+	secretPath := filepath.Join(selected, "tunnel.json")
+	err := saveAtWithSecretSaver(configPath, secretPath, Default(), func(string, tunnel.Config) error {
+		return errors.New("injected secret write failure")
+	})
+	if err == nil || !strings.Contains(err.Error(), "injected secret write failure") {
+		t.Fatalf("save error = %v", err)
+	}
+	for _, name := range []string{"config.json", "tunnel.json", ".cm-root"} {
+		if _, err := os.Lstat(filepath.Join(selected, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("rollback left %s: %v", name, err)
+		}
+	}
+	if err := Save(Default()); err != nil {
+		t.Fatalf("retry save after rollback: %v", err)
 	}
 }
 
