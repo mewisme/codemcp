@@ -181,7 +181,7 @@ func TestHTTPRuntimePonytailUsesBuiltInConfiguredMode(t *testing.T) {
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body.String())
 	}
-	for _, expected := range []string{`"available":true`, `"active":true`, `"mode":"ultra"`, "PONYTAIL MODE ACTIVE", "## The ladder"} {
+	for _, expected := range []string{`"available":true`, `"active":true`, `"mode":"ultra"`, "PONYTAIL MODE ACTIVE", "## The smallest complete change"} {
 		if !strings.Contains(res.Body.String(), expected) {
 			t.Fatalf("response missing %q: %s", expected, res.Body.String())
 		}

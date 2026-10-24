@@ -73,7 +73,14 @@ func RegisterAdvancedTools(registry *Registry, workspaces *workspace.Manager) {
 
 func ponytailToolEntries(workspaces *workspace.Manager, ponytailManager *ponytail.Manager) map[string]Entry {
 	return map[string]Entry{
-		"ponytail_turn": integrationEntry("ponytail_turn", "Ponytail Turn Controller", "Ponytail integration controller. Call before each user-facing coding response; configured active/mode values seed each workspace state. Pass the exact current user prompt.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"prompt":{"type":"string"},"action":{"type":"string","enum":["turn","refresh","status"],"default":"turn"}},"required":["workspace_id","prompt"],"additionalProperties":false}`, `{"type":"object","properties":{"available":{"type":"boolean"},"mode":{"type":"string","enum":["off","lite","full","ultra","review"]},"active":{"type":"boolean"},"active_instructions":{"type":"string"},"refresh_hint":{"type":"string"}},"required":["available","mode","active"],"additionalProperties":false}`, RiskRead, func(_ context.Context, args map[string]any) (Result, error) {
+		"ponytail_turn": integrationEntry("ponytail_turn", "Ponytail Turn Controller", "Ponytail integration controller. Call before each user-facing coding response; configured active/mode values seed each controller and workspace state. Pass the exact current user prompt. Status is read-only; review and other one-shot commands do not persist.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"prompt":{"type":"string"},"action":{"type":"string","enum":["turn","refresh","status"],"default":"turn"}},"required":["workspace_id","prompt"],"additionalProperties":false}`, `{"type":"object","properties":{"available":{"type":"boolean"},"mode":{"type":"string","enum":["off","lite","full","ultra","review"]},"active":{"type":"boolean"},"active_instructions":{"type":"string"},"refresh_hint":{"type":"string"},"notice":{"type":"string"},"one_shot":{"type":"string"}},"required":["available","mode","active"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
+			for key := range args {
+				switch key {
+				case "workspace_id", "prompt", "action":
+				default:
+					return Result{}, errors.New("unsupported ponytail controller argument")
+				}
+			}
 			item, err := workspaceFromArgs(workspaces, args)
 			if err != nil {
 				return Result{}, err
@@ -86,7 +93,7 @@ func ponytailToolEntries(workspaces *workspace.Manager, ponytailManager *ponytai
 			if err != nil {
 				return Result{}, err
 			}
-			value, err := ponytailManager.Turn(item.ID, prompt, action)
+			value, err := ponytailManager.TurnForController(RuntimeStateKey(ctx), item.ID, prompt, action)
 			if err != nil {
 				return Result{}, err
 			}

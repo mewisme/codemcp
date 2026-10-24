@@ -277,9 +277,20 @@ func callRaw(ctx context.Context, source, name string, args map[string]any) map[
 				params = observableToolEnvelope(name, details.Params, publicArgs)
 			}
 			if details.Request != nil {
-				request := cloneMap(details.Request)
-				if requestParams, ok := request["params"].(map[string]any); ok {
-					request["params"] = observableToolEnvelope(name, requestParams, publicArgs)
+				var request map[string]any
+				if name == "ponytail_turn" {
+					request = make(map[string]any, 4)
+					for _, key := range []string{"jsonrpc", "id", "method"} {
+						if value, exists := details.Request[key]; exists {
+							request[key] = cloneValue(value)
+						}
+					}
+					request["params"] = observableToolEnvelope(name, nil, publicArgs)
+				} else {
+					request = cloneMap(details.Request)
+					if requestParams, ok := request["params"].(map[string]any); ok {
+						request["params"] = observableToolEnvelope(name, requestParams, publicArgs)
+					}
 				}
 				return map[string]any{"method": method, "source": source, "tool": name, "arguments": publicArgs, "params": params, "request": request}
 			}
@@ -304,6 +315,16 @@ func observableToolArguments(name string, args map[string]any) map[string]any {
 		return observablePlanAuthoringArguments(args)
 	case AgentClaimToolName:
 		return map[string]any{"agent_id": stringArgument(args, "agent_id")}
+	case "ponytail_turn":
+		action := stringArgument(args, "action")
+		if action == "" {
+			action = "turn"
+		}
+		return map[string]any{
+			"workspace_id": stringArgument(args, "workspace_id"),
+			"action":       action,
+			"prompt_bytes": len([]byte(stringArgument(args, "prompt"))),
+		}
 	case AgentSpawnToolName:
 		return map[string]any{
 			"workspace_id": stringArgument(args, "workspace_id"),
@@ -329,7 +350,10 @@ func observableToolArguments(name string, args map[string]any) map[string]any {
 	}
 }
 
-func observableToolEnvelope(_ string, value, publicArgs map[string]any) map[string]any {
+func observableToolEnvelope(name string, value, publicArgs map[string]any) map[string]any {
+	if name == "ponytail_turn" {
+		return map[string]any{"name": name, "arguments": cloneMap(publicArgs)}
+	}
 	out := cloneMap(value)
 	if _, exists := out["arguments"]; exists {
 		out["arguments"] = cloneMap(publicArgs)

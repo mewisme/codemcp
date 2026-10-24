@@ -319,8 +319,95 @@ func TestPonytailToolReturnsBuiltInInstructionsAndConfiguredMode(t *testing.T) {
 		t.Fatalf("ponytail call = %#v %v", result, err)
 	}
 	value, ok := result.StructuredContent.(ponytail.Result)
-	if !ok || !value.Available || !value.Active || value.Mode != ponytail.Ultra || !strings.Contains(value.ActiveInstructions, "PONYTAIL MODE ACTIVE") || !strings.Contains(value.ActiveInstructions, "## The ladder") {
+	if !ok || !value.Available || !value.Active || value.Mode != ponytail.Ultra || !strings.Contains(value.ActiveInstructions, "PONYTAIL MODE ACTIVE") || !strings.Contains(value.ActiveInstructions, "## The smallest complete change") {
 		t.Fatalf("ponytail result = %#v", result.StructuredContent)
+	}
+}
+
+func TestPonytailToolIsolatesSessionsAndWorkspaces(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	runtime := NewRuntime()
+	first, err := runtime.Workspaces.Register(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := runtime.Workspaces.Register(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctxA := WithMCPSessionID(context.Background(), "ponytail-session-a")
+	ctxB := WithMCPSessionID(context.Background(), "ponytail-session-b")
+	call := func(ctx context.Context, workspaceID, prompt, action string) ponytail.Result {
+		t.Helper()
+		result, callErr := runtime.Call(ctx, "ponytail_turn", map[string]any{
+			"workspace_id": workspaceID, "prompt": prompt, "action": action,
+		})
+		if callErr != nil || result.IsError {
+			t.Fatalf("ponytail call err=%v result=%#v", callErr, result)
+		}
+		return result.StructuredContent.(ponytail.Result)
+	}
+	if value := call(ctxA, first.ID, "/ponytail ultra", "turn"); value.Mode != ponytail.Ultra || value.ActiveInstructions == "" {
+		t.Fatalf("session A=%#v", value)
+	}
+	if value := call(ctxB, first.ID, "continue", "turn"); value.Mode != ponytail.Full || value.ActiveInstructions == "" {
+		t.Fatalf("session B leaked mode/instructions=%#v", value)
+	}
+	if value := call(ctxA, second.ID, "continue", "turn"); value.Mode != ponytail.Full || value.ActiveInstructions == "" {
+		t.Fatalf("workspace leaked mode/instructions=%#v", value)
+	}
+	if value := call(ctxA, first.ID, "continue", "turn"); value.Mode != ponytail.Ultra || value.ActiveInstructions != "" {
+		t.Fatalf("session A lost mode=%#v", value)
+	}
+	if value := call(ctxA, first.ID, "/ponytail off", "status"); value.Mode != ponytail.Ultra || !value.Active || value.Notice != "" {
+		t.Fatalf("status mutated mode=%#v", value)
+	}
+	if value := call(ctxA, first.ID, "/ponytail-review target", "turn"); value.Mode != ponytail.Review || value.OneShot != "review" || value.ActiveInstructions == "" {
+		t.Fatalf("review=%#v", value)
+	}
+	if value := call(ctxA, first.ID, "continue", "turn"); value.Mode != ponytail.Ultra || value.ActiveInstructions != "" {
+		t.Fatalf("review latched=%#v", value)
+	}
+	if value := call(ctxA, first.ID, "/ponytail off", "turn"); value.Mode != ponytail.Off || value.Active || value.Notice == "" {
+		t.Fatalf("off=%#v", value)
+	}
+	if value := call(ctxB, first.ID, "continue", "turn"); value.Mode != ponytail.Full || !value.Active {
+		t.Fatalf("off leaked=%#v", value)
+	}
+	if value := call(ctxA, first.ID, "/ponytail", "turn"); value.Mode != ponytail.Full || value.ActiveInstructions == "" {
+		t.Fatalf("bare default=%#v", value)
+	}
+	if value := call(ctxA, first.ID, "continue", "refresh"); value.Mode != ponytail.Full || value.ActiveInstructions == "" {
+		t.Fatalf("refresh=%#v", value)
+	}
+	spoofed, err := runtime.Call(ctxA, "ponytail_turn", map[string]any{"workspace_id": first.ID, "prompt": "continue", "controller_id": "spoof"})
+	if err != nil || !spoofed.IsError {
+		t.Fatalf("accepted client-supplied controller id=%#v err=%v", spoofed, err)
+	}
+}
+
+func TestPonytailToolTrustedControllerAndUnknownFallback(t *testing.T) {
+	runtime, workspaceID, _ := newAdvancedRuntime(t)
+	call := func(ctx context.Context, prompt string) ponytail.Result {
+		t.Helper()
+		result, err := runtime.Call(ctx, "ponytail_turn", map[string]any{"workspace_id": workspaceID, "prompt": prompt})
+		if err != nil || result.IsError {
+			t.Fatalf("call err=%v result=%#v", err, result)
+		}
+		return result.StructuredContent.(ponytail.Result)
+	}
+	trusted := WithTrustedControllerID(context.Background(), "ponytail-trusted-controller")
+	if value := call(trusted, "/ponytail ultra"); value.Mode != ponytail.Ultra {
+		t.Fatalf("trusted controller=%#v", value)
+	}
+	if value := call(context.Background(), "continue"); value.Mode != ponytail.Full || value.ActiveInstructions == "" {
+		t.Fatalf("fallback unexpectedly inherited trusted mode=%#v", value)
+	}
+	if value := call(context.Background(), "/ponytail off"); value.Active || value.Notice == "" {
+		t.Fatalf("fallback off=%#v", value)
+	}
+	if value := call(trusted, "continue"); value.Mode != ponytail.Ultra || !value.Active {
+		t.Fatalf("fallback leaked to trusted mode=%#v", value)
 	}
 }
 

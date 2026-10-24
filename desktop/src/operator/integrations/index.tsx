@@ -129,10 +129,12 @@ export function DesktopIntegrationsPage({
       setDetail(null)
       setNotice("")
       setError("")
-      setLoading(Boolean(active && selected.status))
+      setLoading(
+        Boolean(active && (selected.status || selected.id === "ponytail"))
+      )
       setTab("overview")
     })
-    if (active && selected.status) {
+    if (active && (selected.status || selected.id === "ponytail")) {
       void readIntegration(bound, selected.id)
         .then((result) => {
           if (ref.current === marker) setDetail(result)
@@ -323,43 +325,72 @@ export function DesktopIntegrationsPage({
                       <Badge variant="outline">{selected.owner}</Badge>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2">
-                      <Evidence
-                        label="Enabled (Go)"
-                        value={boolEvidence(observed.enabled)}
-                      />
-                      <Evidence
-                        label="Configured path"
-                        value={boolEvidence(observed.configured)}
-                      />
-                      <Evidence
-                        label="Installed"
-                        value={boolEvidence(detail?.installed)}
-                      />
-                      <Evidence
-                        label={
-                          selectedId === "typesafe"
-                            ? "Local configuration readiness"
-                            : selectedId === "semantic"
-                              ? "Explanation effective"
-                              : "Binary verified"
-                        }
-                        value={boolEvidence(detail?.available)}
-                      />
-                      <Evidence
-                        label="Platform support"
-                        value={boolEvidence(detail?.supported)}
-                      />
-                      <Evidence
-                        label="Runtime ready"
-                        value={
-                          observed.stale
-                            ? "Unobserved"
-                            : boolEvidence(observed.ready)
-                        }
-                      />
+                      {selectedId === "ponytail" ? (
+                        <>
+                          <Evidence
+                            label="Configured default active (Go)"
+                            value={boolEvidence(detail?.ponytail?.active)}
+                          />
+                          <Evidence
+                            label="Configured default mode (Go)"
+                            value={detail?.ponytail?.defaultMode ?? "Unknown"}
+                          />
+                          <Evidence
+                            label="Go runtime observation"
+                            value={
+                              observed.stale ? "Unobserved" : observed.phase
+                            }
+                          />
+                          <Evidence
+                            label="Runtime ready (Go observation)"
+                            value={
+                              observed.stale
+                                ? "Unobserved"
+                                : boolEvidence(observed.ready)
+                            }
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <Evidence
+                            label="Enabled (Go)"
+                            value={boolEvidence(observed.enabled)}
+                          />
+                          <Evidence
+                            label="Configured path"
+                            value={boolEvidence(observed.configured)}
+                          />
+                          <Evidence
+                            label="Installed"
+                            value={boolEvidence(detail?.installed)}
+                          />
+                          <Evidence
+                            label={
+                              selectedId === "typesafe"
+                                ? "Local configuration readiness"
+                                : selectedId === "semantic"
+                                  ? "Explanation effective"
+                                  : "Binary verified"
+                            }
+                            value={boolEvidence(detail?.available)}
+                          />
+                          <Evidence
+                            label="Platform support"
+                            value={boolEvidence(detail?.supported)}
+                          />
+                          <Evidence
+                            label="Runtime ready"
+                            value={
+                              observed.stale
+                                ? "Unobserved"
+                                : boolEvidence(observed.ready)
+                            }
+                          />
+                        </>
+                      )}
                     </div>
                     {loading && <Skeleton className="h-16 w-full" />}
-                    {detail && (
+                    {detail && selectedId !== "ponytail" && (
                       <>
                         <Separator />
                         <p className="text-xs font-medium">
@@ -400,6 +431,30 @@ export function DesktopIntegrationsPage({
                           connection or Mini App.
                         </AlertDescription>
                       </Alert>
+                    )}
+                    {selectedId === "ponytail" && (
+                      <>
+                        <Alert>
+                          <AlertDescription>
+                            These are persisted Go defaults, not the current
+                            per-controller and workspace Ponytail mode. Runtime
+                            guidance may be lite, full, ultra or off; review is
+                            a one-shot response, not a stored mode. This
+                            inspector does not read or change runtime state.
+                          </AlertDescription>
+                        </Alert>
+                        <Separator />
+                        <p className="text-sm font-medium">
+                          Ponytail v5 guidance
+                        </p>
+                        <p className="text-sm text-muted-foreground">
+                          Lite: implement the request and suggest a smaller
+                          alternative. Full: reuse existing code and platform
+                          features before adding new code. Ultra: aggressively
+                          question speculative scope and favor minimal changes.
+                          Off suspends guidance for the controller.
+                        </p>
+                      </>
                     )}
                     {!isManagedIntegration(selectedId) && (
                       <p className="text-sm text-muted-foreground">
@@ -453,6 +508,42 @@ export function DesktopIntegrationsPage({
                           remains the authority.
                         </AlertDescription>
                       </Alert>
+                    )}
+                    {selectedId === "ponytail" && (
+                      <section
+                        aria-label="Ponytail prompt commands"
+                        className="space-y-3 text-sm"
+                      >
+                        <p className="font-medium">
+                          Ponytail v5 prompt commands
+                        </p>
+                        <p className="text-muted-foreground">
+                          Controller mode: <code>/ponytail</code> or{" "}
+                          <code>/ponytail default</code> restores the configured
+                          intensity; <code>/ponytail lite</code>,{" "}
+                          <code>/ponytail full</code>,{" "}
+                          <code>/ponytail ultra</code>, and{" "}
+                          <code>/ponytail off</code> select a runtime mode.
+                          "stop ponytail" and "normal mode" also turn off
+                          guidance. Off is not a persisted default mode.
+                        </p>
+                        <p className="text-muted-foreground">
+                          Review and one-shot workflows:{" "}
+                          <code>/ponytail-review</code> (change review),{" "}
+                          <code>/ponytail-audit</code> (repository audit),{" "}
+                          <code>/ponytail-debt</code> (shortcut ledger),{" "}
+                          <code>/ponytail-gain</code> (published benchmark), and{" "}
+                          <code>/ponytail-help</code> (command reference).
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          These are prompt references, not Desktop operations.
+                          The Go ponytail_turn controller returns instructions
+                          for the host agent to execute. One-shot workflows,
+                          including review, leave the controller mode and
+                          persisted defaults unchanged. No token or cost
+                          measurements are collected here.
+                        </p>
+                      </section>
                     )}
                     {(selectedId === "typesafe" ||
                       selectedId === "semantic" ||

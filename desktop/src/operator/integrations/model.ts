@@ -101,7 +101,7 @@ export const integrationDefinitions: IntegrationDefinition[] = [
     name: "Ponytail",
     owner: "Go integration configuration",
     description:
-      "Activation evidence comes from the canonical runtime owner; no install operation.",
+      "Ponytail v5 lean-coding guidance. Go configuration defaults are separate from each controller's runtime mode.",
     actions: {},
   },
   {
@@ -217,6 +217,10 @@ export type IntegrationDetail = {
   model: string
   timeout?: number
   extra: string[]
+  ponytail?: {
+    active: boolean
+    defaultMode: "lite" | "full" | "ultra"
+  }
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -338,6 +342,37 @@ export async function readIntegration(
   binding: IntegrationBinding,
   id: IntegrationId
 ) {
+  if (id === "ponytail") {
+    const [activeSetting, modeSetting] = await Promise.all([
+      callIntegration<unknown>(binding, "config.get", {
+        key: "integrations.ponytail.active",
+      }),
+      callIntegration<unknown>(binding, "config.get", {
+        key: "integrations.ponytail.mode",
+      }),
+    ])
+    const active = asRecord(activeSetting).Value
+    const mode = asRecord(modeSetting).Value
+    if (
+      (active !== "true" && active !== "false") ||
+      (mode !== "lite" && mode !== "full" && mode !== "ultra")
+    ) {
+      throw new Error("Invalid Go Ponytail default configuration")
+    }
+    return {
+      enabled: null,
+      configured: null,
+      available: null,
+      installed: null,
+      supported: null,
+      state: "",
+      source: "",
+      version: "",
+      model: "",
+      extra: [],
+      ponytail: { active: active === "true", defaultMode: mode },
+    } satisfies IntegrationDetail
+  }
   const definition = integrationDefinitions.find((item) => item.id === id)
   if (!definition?.status)
     throw new Error("Integration is available only through passive Go status")

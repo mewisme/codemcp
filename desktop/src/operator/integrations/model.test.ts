@@ -88,6 +88,61 @@ describe("Go-owned integrations", () => {
     expect(mocked).not.toHaveBeenCalled()
   })
 
+  it("reads Ponytail defaults only through bound, read-only Go config.get", async () => {
+    mocked
+      .mockResolvedValueOnce({ Value: "false" })
+      .mockResolvedValueOnce({ Value: "ultra" })
+    expect(await readIntegration(binding, "ponytail")).toMatchObject({
+      available: null,
+      installed: null,
+      enabled: null,
+      ponytail: { active: false, defaultMode: "ultra" },
+    })
+    expect(mocked.mock.calls).toEqual([
+      [
+        "config.get",
+        { key: "integrations.ponytail.active" },
+        false,
+        "runtime-a",
+        8,
+        "run-8",
+      ],
+      [
+        "config.get",
+        { key: "integrations.ponytail.mode" },
+        false,
+        "runtime-a",
+        8,
+        "run-8",
+      ],
+    ])
+    mocked.mockClear()
+    await expect(
+      readIntegration({ ...binding, connected: false }, "ponytail")
+    ).rejects.toThrow(/binding/)
+    expect(mocked).not.toHaveBeenCalled()
+  })
+
+  it("rejects malformed and session-only Ponytail modes as persisted defaults", async () => {
+    for (const [active, mode] of [
+      ["false", "review"],
+      ["true", "off"],
+      ["true", "invalid"],
+      ["yes", "full"],
+      [null, "lite"],
+    ]) {
+      mocked.mockReset()
+      mocked.mockResolvedValueOnce({ Value: active })
+      mocked.mockResolvedValueOnce({ Value: mode })
+      await expect(readIntegration(binding, "ponytail")).rejects.toThrow(
+        /Invalid Go Ponytail default configuration/
+      )
+      expect(
+        mocked.mock.calls.every(([operation]) => operation === "config.get")
+      ).toBe(true)
+    }
+  })
+
   it("does not convert enabled/configured into ready when canonical Go observation is unknown", () => {
     expect(integrationTargetID("semantic")).toBe("service:approval-explain")
     const stale = integrationSummary("rtk", {
