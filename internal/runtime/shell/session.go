@@ -875,6 +875,7 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 		hostMode = policy.Mode == AgentSandboxModeHost
 		if hostMode {
 			native = nil
+			appendHostToolchainEnvironment(environment.agentRoot, cmd)
 		}
 		var cleanup func()
 		request := AgentProcessRequest{

@@ -167,11 +167,38 @@ func TestEveryWritableStaticSettingMutatesFromFreshConfig(t *testing.T) {
 				raw = "ws_fresh"
 			case "tunnel.admin.tenant_id":
 				raw = "tenant_fresh"
+			case "shell.environment.set":
+				raw = `{"SHELL_RUNTIME_SETTING":"fixture"}`
 			}
 			if _, err := service.Set(t.Context(), spec.Key, raw); err != nil {
 				t.Fatalf("fresh mutation for %q failed: %v", spec.Key, err)
 			}
 		})
+	}
+}
+
+func TestSensitiveShellAssignmentsHaveRedactedSettingResponses(t *testing.T) {
+	isolateSettingServiceConfig(t)
+	service := NewSettingService()
+	const sentinel = "nonpublic-shell-value-for-test"
+	const field = "shell.environment.set"
+	result, err := service.Set(t.Context(), field, `{"PRIVATE_TEST_SETTING":"`+sentinel+`"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Value != config.RedactedValue || result.Configured == nil || !*result.Configured {
+		t.Fatalf("setting result was not redacted: %#v", result)
+	}
+	presented, err := service.Present(t.Context(), field)
+	if err != nil || presented.Value != config.RedactedValue || presented.Configured == nil || !*presented.Configured {
+		t.Fatalf("presentation was not redacted: %#v, err=%v", presented, err)
+	}
+	if _, err := service.Read(t.Context(), field); err == nil {
+		t.Fatal("sensitive assignments became readable through the generic settings API")
+	}
+	stored, err := config.Load()
+	if err != nil || stored.Shell.Environment.Set["PRIVATE_TEST_SETTING"] != sentinel {
+		t.Fatal("redacted response lost the original assignment at persistence")
 	}
 }
 

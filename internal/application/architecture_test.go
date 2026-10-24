@@ -71,6 +71,7 @@ var canonicalTopLevelScopes = map[string]string{
 	"sequence":               "domain",
 	"secretinventory":        "persistence",
 	"secretstore":            "persistence",
+	"shellpolicy":            "composition",
 	"service":                "platform",
 	"skills":                 "domain",
 	"state":                  "persistence",

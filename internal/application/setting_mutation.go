@@ -743,6 +743,15 @@ func settingResultFromConfig(cfg config.Config, spec config.FieldSpec) (SettingR
 		return result, nil
 	}
 	if !spec.Readable {
+		if spec.Sensitive {
+			value, err := config.RawValue(cfg, spec.Key)
+			if err != nil {
+				return SettingResult{}, err
+			}
+			result.Value = value
+			result.Configured = boolPointer(value != "")
+			return result, nil
+		}
 		return SettingResult{}, fmt.Errorf("setting %q is not readable", spec.Key)
 	}
 	value, err := config.RawValue(cfg, spec.ReadKey)

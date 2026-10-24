@@ -187,6 +187,13 @@ Use `cm config set shell.execution.mode sandbox` to return to the
 default isolated policy after outstanding managed processes have finished.
 Host mode is a trusted same-OS-user execution mode and does not protect
 controller-readable files or credentials from commands run in that mode.
+Both foreground and background host commands receive private Go, Cargo,
+Rustup, npm, pnpm, Python, Java/Gradle and other toolchain cache locations
+under the agent's ephemeral HOME. Host cache variables cannot redirect this
+agent-managed scratch area through an inherited or operator-supplied value,
+although the same OS user may still deliberately access host files. Explicit
+PATH removal is respected; private executable directories are prepended only
+when PATH was present in the approved environment.
 
 The staged `NativeAgentLauncher` permits foreground and background processes
 to use an independently permissioned OS identity rather than Linux mount

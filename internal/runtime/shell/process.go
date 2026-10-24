@@ -370,6 +370,9 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		return StartResult{}, err
 	}
 	cmd.Env = environment.values
+	if hostMode {
+		appendHostToolchainEnvironment(environment.agentRoot, cmd)
+	}
 	configureCommandLifecycle(cmd)
 	id, err := processID()
 	if err != nil {

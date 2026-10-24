@@ -112,6 +112,13 @@ func (s *SettingService) Present(ctx context.Context, key string) (SettingResult
 		return SettingResult{}, err
 	}
 	if !spec.Secret {
+		if spec.Sensitive {
+			cfg, err := LoadConfig(ctx)
+			if err != nil {
+				return SettingResult{}, err
+			}
+			return settingResultFromConfig(cfg, spec)
+		}
 		return s.Read(ctx, key)
 	}
 	if selector != nil {
