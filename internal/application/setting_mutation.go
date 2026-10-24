@@ -2,10 +2,13 @@ package application
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -42,14 +45,83 @@ type settingMutationHandler func(*config.Config, resolvedSettingChange) error
 var staticSettingTransactionMu sync.Mutex
 
 func withStaticSettingTransaction(run func() error) error {
+	root := config.RootPath()
+	return withConfigRootTransaction(root, func() error {
+		if err := config.ValidateExistingRootState(root); err != nil {
+			return err
+		}
+		return run()
+	})
+}
+
+func configMutationLockPath(root string) (string, error) {
+	if strings.TrimSpace(root) == "" {
+		return "", errors.New("configuration root is required for locking")
+	}
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve configuration root for locking: %w", err)
+	}
+	absolute = filepath.Clean(absolute)
+	if filepath.Dir(absolute) == absolute {
+		return "", fmt.Errorf("refusing to lock filesystem root: %s", root)
+	}
+	parent := filepath.Dir(absolute)
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return "", fmt.Errorf("prepare configuration lock directory: %w", err)
+	}
+	parent, err = filepath.EvalSymlinks(parent)
+	if err != nil {
+		return "", fmt.Errorf("resolve configuration lock directory: %w", err)
+	}
+	identity := filepath.Join(parent, filepath.Base(absolute))
+	if runtime.GOOS == "windows" {
+		identity = strings.ToLower(identity)
+	}
+	digest := sha256.Sum256([]byte(identity))
+	return filepath.Join(parent, fmt.Sprintf(".config-setting-%x.lock", digest[:16])), nil
+}
+
+func withConfigRootTransaction(root string, run func() error) error {
 	staticSettingTransactionMu.Lock()
 	defer staticSettingTransactionMu.Unlock()
-	lock, err := oslock.Acquire(filepath.Join(config.RootPath(), ".config-setting.lock"), oslock.Exclusive)
+	path, err := configMutationLockPath(root)
 	if err != nil {
-		return fmt.Errorf("lock static configuration mutation: %w", err)
+		return err
+	}
+	if err := validateConfigMutationLockFile(path); err != nil {
+		return err
+	}
+	lock, err := oslock.Acquire(path, oslock.Exclusive)
+	if err != nil {
+		return fmt.Errorf("lock configuration mutation: %w", err)
 	}
 	defer lock.Release()
+	if err := validateConfigMutationLockFile(path); err != nil {
+		return err
+	}
+	same, err := lock.SameFile(path)
+	if err != nil {
+		return fmt.Errorf("verify configuration lock identity: %w", err)
+	}
+	if !same {
+		return fmt.Errorf("configuration lock identity changed: %s", path)
+	}
 	return run()
+}
+
+func validateConfigMutationLockFile(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect configuration lock: %w", err)
+	}
+	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
+		return fmt.Errorf("refusing unsafe configuration lock file: %s", path)
+	}
+	return nil
 }
 
 func (s *SettingService) compareAndSet(ctx context.Context, key, expected, value string) (SettingResult, error) {
@@ -150,10 +222,13 @@ func (s *SettingService) ValidateApply(ctx context.Context, changes []SettingCha
 		if !item.change.Unset && strings.TrimSpace(item.change.Value) == "" {
 			return errors.New("integrations.typesafe.api_key must not be empty; unset it to clear the credential")
 		}
-		return nil
+		return validateSecretSettingConfiguration()
 	}
 	if _, ok, err := telegramSecretSettingChange(resolved); ok || err != nil {
-		return err
+		if err != nil {
+			return err
+		}
+		return validateSecretSettingConfiguration()
 	}
 
 	replaceRuntimeKey, replaceAdminKey := false, false
@@ -185,7 +260,10 @@ func (s *SettingService) ValidateApply(ctx context.Context, changes []SettingCha
 			return err
 		}
 	}
-	return config.Validate(staged)
+	if err := config.Validate(staged); err != nil {
+		return err
+	}
+	return validateMCPAuthEnable(current, staged, resolved)
 }
 
 func (s *SettingService) Apply(ctx context.Context, changes []SettingChange) (result SettingApplyResult, resultErr error) {
@@ -243,26 +321,49 @@ func (s *SettingService) Apply(ctx context.Context, changes []SettingChange) (re
 		} else if strings.TrimSpace(value) == "" {
 			return SettingApplyResult{}, errors.New("integrations.typesafe.api_key must not be empty; unset it to clear the credential")
 		}
-		reloaded, err := applyTypeSafeSecretSettingChange(ctx, value)
-		if err != nil {
+		if err := validateSecretSettingConfiguration(); err != nil {
 			return SettingApplyResult{}, err
 		}
-		presented, err := s.Present(ctx, item.spec.Key)
-		if err != nil {
-			return SettingApplyResult{}, err
-		}
-		cfg, err := LoadConfig(ctx)
-		if err != nil {
-			return SettingApplyResult{}, err
-		}
-		presented.RuntimeReloaded = reloaded
-		return SettingApplyResult{Results: []SettingResult{presented}, Config: cfg, RuntimeReloaded: reloaded}, nil
+		var applied SettingApplyResult
+		err = withStaticSettingTransaction(func() error {
+			if err := validateSecretSettingConfiguration(); err != nil {
+				return err
+			}
+			reloaded, err := applyTypeSafeSecretSettingChange(ctx, value)
+			if err != nil {
+				return err
+			}
+			presented, err := s.Present(ctx, item.spec.Key)
+			if err != nil {
+				return err
+			}
+			cfg, err := LoadConfig(ctx)
+			if err != nil {
+				return err
+			}
+			presented.RuntimeReloaded = reloaded
+			applied = SettingApplyResult{Results: []SettingResult{presented}, Config: cfg, RuntimeReloaded: reloaded}
+			return nil
+		})
+		return applied, err
 	}
 	if item, ok, err := telegramSecretSettingChange(resolved); ok || err != nil {
 		if err != nil {
 			return SettingApplyResult{}, err
 		}
-		return s.applyTelegramSecretSettingChange(ctx, item)
+		if err := validateSecretSettingConfiguration(); err != nil {
+			return SettingApplyResult{}, err
+		}
+		var applied SettingApplyResult
+		err = withStaticSettingTransaction(func() error {
+			if err := validateSecretSettingConfiguration(); err != nil {
+				return err
+			}
+			var applyErr error
+			applied, applyErr = s.applyTelegramSecretSettingChange(ctx, item)
+			return applyErr
+		})
+		return applied, err
 	}
 
 	err = withStaticSettingTransaction(func() error {
@@ -271,6 +372,26 @@ func (s *SettingService) Apply(ctx context.Context, changes []SettingChange) (re
 		return applyErr
 	})
 	return result, err
+}
+
+func validateSecretSettingConfiguration() error {
+	if err := config.ValidateExistingRootState(config.RootPath()); err != nil {
+		return err
+	}
+	_, err := config.Load()
+	return err
+}
+
+func validateMCPAuthEnable(previous, next config.Config, changes []resolvedSettingChange) error {
+	if previous.HTTP.MCP.Auth.Enabled || !next.HTTP.MCP.Auth.Enabled {
+		return nil
+	}
+	for _, item := range changes {
+		if item.spec.Key == "http.mcp.auth.enabled" {
+			return validateStoredMCPToken(config.RootPath(), next.HTTP.MCP.Auth.TokenHash)
+		}
+	}
+	return nil
 }
 
 func (s *SettingService) applyStaticSettingChanges(ctx context.Context, resolved []resolvedSettingChange, changes []SettingChange) (SettingApplyResult, error) {
@@ -309,6 +430,10 @@ func (s *SettingService) applyStaticSettingChanges(ctx context.Context, resolved
 	}
 	if err := config.Validate(next); err != nil {
 		validateSpan.FailMessage("Canonical setting mutation validation failed", err, tracepkg.Any("keys", keys))
+		return SettingApplyResult{}, err
+	}
+	if err := validateMCPAuthEnable(previous, next, resolved); err != nil {
+		validateSpan.FailMessage("Canonical setting mutation validation failed", err, tracepkg.String("key", "http.mcp.auth.enabled"))
 		return SettingApplyResult{}, err
 	}
 	if err := s.validateApprovalExplainEnable(ctx, previous, next, resolved); err != nil {

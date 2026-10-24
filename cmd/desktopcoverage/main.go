@@ -46,7 +46,7 @@ func main() {
 		fail(err)
 	}
 	if !bytes.Equal(prior, data) {
-		fail(fmt.Errorf("Desktop coverage drift: review canonical changes and run go run ./cmd/desktopcoverage -write"))
+		fail(fmt.Errorf("desktop coverage drift: review canonical changes and run go run ./cmd/desktopcoverage -write"))
 	}
 	counts := capability.DesktopCoverageReadinessOf(report)
 	fmt.Fprintf(os.Stderr, "Desktop parity: active=%t; live=%d exempt=%d unproven=%d; native gaps=%d; UI gaps=%d\n",

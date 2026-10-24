@@ -21,6 +21,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/install"
+	"go.mewis.me/codemcp/internal/migration/credentials024"
 	"go.mewis.me/codemcp/internal/secretstore"
 	"go.mewis.me/codemcp/internal/tunnel"
 	"go.mewis.me/codemcp/internal/workspace"
@@ -258,6 +259,222 @@ func TestStageLeavesPreviouslyStoppedHistoricalServiceUntouched(t *testing.T) {
 	if result.StagedSHA256 == "" || fixture.controller.running ||
 		len(fixture.controller.quiesced) != 0 || len(fixture.controller.restored) != 0 {
 		t.Fatalf("stopped historical service was changed: result=%#v controller=%#v", result, fixture.controller)
+	}
+}
+
+func TestStageRejectsSymlinkedDestinationBeforeWritingReleasedSource(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prepare func(*testing.T, stageFixture) string
+	}{
+		{
+			name: "parent symlink to released source",
+			prepare: func(t *testing.T, fixture stageFixture) string {
+				alias := filepath.Join(fixture.home, "released-alias")
+				if err := os.Symlink(fixture.sourceRoot, alias); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+				return filepath.Join(alias, ".cm")
+			},
+		},
+		{
+			name: "nested symlink to released source with missing descendants",
+			prepare: func(t *testing.T, fixture stageFixture) string {
+				nested := filepath.Join(fixture.home, "nested")
+				if err := os.MkdirAll(nested, 0700); err != nil {
+					t.Fatal(err)
+				}
+				alias := filepath.Join(nested, "released-alias")
+				if err := os.Symlink(fixture.sourceRoot, alias); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+				return filepath.Join(alias, "not-yet-created", ".cm")
+			},
+		},
+		{
+			name: "ancestor symlink hides released source",
+			prepare: func(t *testing.T, fixture stageFixture) string {
+				alias := filepath.Join(fixture.home, "home-alias")
+				if err := os.Symlink(fixture.home, alias); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+				return filepath.Join(alias, "released", ".cm")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newStageFixture(t, true)
+			target := tc.prepare(t, fixture)
+			before := treeSnapshot(t, fixture.sourceRoot)
+			stageRoot, journalPath, lockPath := stagePaths(target, fixture.manifest.SourceSHA256)
+			_, err := Stage(t.Context(), StageOptions{
+				Manifest: fixture.manifest, TargetRoot: target,
+				RefreshManifest: fixture.refresh, ServiceControl: fixture.controller,
+			})
+			if err == nil || (!strings.Contains(err.Error(), "symlink") && !strings.Contains(err.Error(), "overlaps released source")) {
+				t.Fatalf("unsafe target was not rejected: %v", err)
+			}
+			if len(fixture.controller.quiesced) != 0 {
+				t.Fatalf("historical service was quiesced before rejecting destination: %v", fixture.controller.quiesced)
+			}
+			for _, path := range []string{stageRoot, journalPath, lockPath} {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("migration wrote to released source via %q: %v", path, err)
+				}
+			}
+			if after := treeSnapshot(t, fixture.sourceRoot); !equalStringMaps(before, after) {
+				t.Fatalf("released source files or directory entries changed: before=%#v after=%#v", before, after)
+			}
+		})
+	}
+}
+
+func TestStageRejectsSymlinkedJournalAndLockBeforeWriting(t *testing.T) {
+	for _, name := range []string{"journal", "lock"} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newStageFixture(t, true)
+			stageRoot, journalPath, lockPath := stagePaths(fixture.targetRoot, fixture.manifest.SourceSHA256)
+			alias := journalPath
+			if name == "lock" {
+				alias = lockPath
+			}
+			if err := os.Symlink(filepath.Join(fixture.sourceRoot, "config.json"), alias); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			before := treeSnapshot(t, fixture.sourceRoot)
+			_, err := Stage(t.Context(), StageOptions{
+				Manifest: fixture.manifest, TargetRoot: fixture.targetRoot,
+				RefreshManifest: fixture.refresh, ServiceControl: fixture.controller,
+			})
+			if err == nil || !strings.Contains(err.Error(), "symlink") {
+				t.Fatalf("pre-existing %s symlink was not rejected: %v", name, err)
+			}
+			if pathExists(stageRoot) || len(fixture.controller.quiesced) != 0 {
+				t.Fatal("stage root created or historical service quiesced before rejecting symlink")
+			}
+			if after := treeSnapshot(t, fixture.sourceRoot); !equalStringMaps(before, after) {
+				t.Fatal("released source changed through migration journal or lock alias")
+			}
+		})
+	}
+}
+
+func TestStageAllowsMissingDestinationAncestors(t *testing.T) {
+	fixture := newStageFixture(t, false)
+	sourceBefore := treeSnapshot(t, fixture.sourceRoot)
+	target := filepath.Join(fixture.home, "new-parent", "new-child", ".cm")
+	result, err := Stage(t.Context(), StageOptions{
+		Manifest: fixture.manifest, TargetRoot: target,
+		RefreshManifest: fixture.refresh, ServiceControl: fixture.controller,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageRoot, journalPath, _ := stagePaths(target, fixture.manifest.SourceSHA256)
+	if result.StageRoot != stageRoot || result.JournalPath != journalPath || result.StagedSHA256 == "" {
+		t.Fatalf("missing destination ancestors were not staged normally: %#v", result)
+	}
+	if after := treeSnapshot(t, fixture.sourceRoot); !equalStringMaps(sourceBefore, after) {
+		t.Fatal("released source changed while staging into missing destination ancestors")
+	}
+}
+
+func TestStageWithoutReleasedConfigFailsClosedAndRetainsSource(t *testing.T) {
+	fixture := newStageFixture(t, false)
+	if err := os.Remove(filepath.Join(fixture.sourceRoot, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	sourceBefore := treeSnapshot(t, fixture.sourceRoot)
+	manifest, err := fixture.refresh(t.Context(), fixture.manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Stage(t.Context(), StageOptions{
+		Manifest: manifest, TargetRoot: fixture.targetRoot,
+		RefreshManifest: fixture.refresh, ServiceControl: fixture.controller,
+	})
+	if err == nil || !strings.Contains(err.Error(), "MCP auth is enabled but no token is configured") {
+		t.Fatalf("unconfigured released source was not rejected: %v", err)
+	}
+	stageRoot, journalPath, _ := stagePaths(fixture.targetRoot, manifest.SourceSHA256)
+	journal, ok := loadStageJournal(journalPath)
+	if !ok || journal.Phase != stagePhaseFailed || journal.FailureStage != "validate" {
+		t.Fatalf("failed stage journal=%#v ok=%t", journal, ok)
+	}
+	if pathExists(stageRoot) || pathExists(fixture.targetRoot) {
+		t.Fatal("invalid staged configuration left staging or final state behind")
+	}
+	if after := treeSnapshot(t, fixture.sourceRoot); !equalStringMaps(sourceBefore, after) {
+		t.Fatal("released source changed after failed staging")
+	}
+}
+
+func TestCanonicalizeStagedTunnelRejectsInconsistentCredentials(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	account := secretstore.AccountName(secretstore.DomainTunnel, "runtime-key")
+	for _, tc := range []struct {
+		name       string
+		configured bool
+		stored     bool
+	}{
+		{name: "missing configured credential", configured: true},
+		{name: "orphaned credential", stored: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := config.SaveAt(root, config.Default()); err != nil {
+				t.Fatal(err)
+			}
+			store := secretstore.New(root)
+			if tc.stored {
+				if err := store.Set(account, "must-survive"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result := credentials024.Result{Tunnel: credentials024.TunnelState{RuntimeKeyConfigured: tc.configured}}
+			if err := canonicalizeStagedTunnel(root, result); err == nil {
+				t.Fatal("inconsistent staged credential was accepted")
+			}
+			if _, err := config.LoadAt(root); err == nil {
+				t.Fatal("inconsistent staged credential passed strict config loading")
+			}
+			value, err := store.Get(account)
+			if tc.stored {
+				if err != nil || value != "must-survive" {
+					t.Fatalf("staged credential was discarded: value=%q err=%v", value, err)
+				}
+			} else if !errors.Is(err, secretstore.ErrNotFound) {
+				t.Fatalf("missing credential was unexpectedly created: %v", err)
+			}
+		})
+	}
+}
+
+func TestCanonicalizeStagedTunnelRefusesExistingMetadata(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	root := t.TempDir()
+	if err := config.SaveAt(root, config.Default()); err != nil {
+		t.Fatal(err)
+	}
+	account := secretstore.AccountName(secretstore.DomainTunnel, "runtime-key")
+	store := secretstore.New(root)
+	if err := store.Set(account, "must-survive"); err != nil {
+		t.Fatal(err)
+	}
+	metadataPath := filepath.Join(root, "tunnel.json")
+	original := []byte(`{"version":1,"runtime_key_configured":false,"marker":"unchanged"}`)
+	if err := os.WriteFile(metadataPath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := credentials024.Result{Tunnel: credentials024.TunnelState{RuntimeKeyConfigured: true}}
+	if err := canonicalizeStagedTunnel(root, result); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("preexisting metadata was not rejected: %v", err)
+	}
+	if after, err := os.ReadFile(metadataPath); err != nil || !bytes.Equal(after, original) {
+		t.Fatalf("preexisting metadata was overwritten: %s, %v", after, err)
+	}
+	if value, err := store.Get(account); err != nil || value != "must-survive" {
+		t.Fatalf("staged credential was discarded: value=%q err=%v", value, err)
 	}
 }
 

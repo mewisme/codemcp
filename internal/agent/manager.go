@@ -820,10 +820,7 @@ func (manager *Manager) annotateTerminalError(id ID, failure error) {
 	item.changedLocked(manager.now())
 }
 
-func (manager *Manager) SweepExpired(ctx context.Context) int {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (manager *Manager) SweepExpired(_ context.Context) int {
 	if manager == nil {
 		return 0
 	}

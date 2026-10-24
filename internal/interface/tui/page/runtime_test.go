@@ -11,11 +11,13 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/configformat"
+	"go.mewis.me/codemcp/internal/interface/tui/component"
 	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
 	"go.mewis.me/codemcp/internal/runtime/statussync"
 	managed "go.mewis.me/codemcp/internal/service"
@@ -288,6 +290,9 @@ func TestRuntimeTokenRotationRequiresConfirmAndSecretIsTransient(t *testing.T) {
 	if page.confirm.AffirmativeSelected() {
 		t.Fatal("token rotation confirmation defaulted affirmative")
 	}
+	if description := page.confirmDescription(); strings.Contains(description, "stops working immediately") || !strings.Contains(description, "may remain accepted until the runtime reloads") {
+		t.Fatalf("misleading rotation confirmation: %q", description)
+	}
 	page.operationID = 9
 	const token = "secret-token-value"
 	page.finishOperation(systemOperationMsg{id: 9, command: AuthMCPRotate, token: token})
@@ -304,6 +309,67 @@ func TestRuntimeTokenRotationRequiresConfirmAndSecretIsTransient(t *testing.T) {
 	}
 	if strings.Contains(page.notice, token) || strings.Contains(page.View(100, 30), token) {
 		t.Fatal("token leaked outside one-time overlay")
+	}
+}
+
+func TestRuntimeRotationPendingReloadWarningAndModalMouseTargets(t *testing.T) {
+	const token = "one-time-rotation-secret"
+	for _, test := range []struct {
+		name    string
+		pending bool
+	}{
+		{name: "runtime reload pending", pending: true},
+		{name: "runtime already synced", pending: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			page, _ := NewRuntime(t.Context())
+			page.loaded = true
+			page.operationID = 12
+			_, cmd := page.Update(systemOperationMsg{
+				id: 12, command: AuthMCPRotate, token: token,
+				runtimeSyncPending: test.pending, notice: "Token rotation completed",
+			})
+			if cmd == nil || page.overlay != systemOverlaySecret || page.secret != token || page.secretRuntimeSyncPending != test.pending {
+				t.Fatalf("operation result lost: overlay=%d token=%q pending=%t", page.overlay, page.secret, page.secretRuntimeSyncPending)
+			}
+			page.Update(systemCopyMsg{})
+			for _, dimensions := range [][2]int{{100, 30}, {78, 24}} {
+				width, height := dimensions[0], dimensions[1]
+				view := strings.Join(strings.Fields(ansi.Strip(page.View(width, height))), " ")
+				if strings.Count(view, token) != 1 {
+					t.Fatalf("one-time token not shown exactly once: %q", view)
+				}
+				if contains := strings.Contains(view, "Runtime reload pending") && strings.Contains(view, "previous MCP token may remain accepted"); contains != test.pending {
+					t.Fatalf("pending reload warning mismatch: pending=%t view=%q", test.pending, view)
+				}
+				modalWidth := overlayWidth(width, 88)
+				modal := component.Modal(component.WrapModalBody(page.secretOverlayBody(modalWidth), modalWidth), modalWidth)
+				var found bool
+				for _, target := range page.MouseTargets(3, 5, 7) {
+					if target.ID == "overlay.modal" {
+						found = true
+						want := component.Rect{
+							X:     3 + max(0, (width-lipgloss.Width(modal))/2),
+							Y:     5 + max(0, (height-lipgloss.Height(modal))/2),
+							Width: lipgloss.Width(modal), Height: lipgloss.Height(modal),
+						}
+						if target.Rect != want {
+							t.Fatalf("modal mouse geometry differs from view: got=%+v want=%+v", target.Rect, want)
+						}
+					}
+				}
+				if !found {
+					t.Fatal("one-time token modal has no mouse target")
+				}
+			}
+			page.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+			if page.overlay != systemOverlayNone || page.secret != "" || page.secretKind != "" || page.secretRuntimeSyncPending {
+				t.Fatal("one-time token or reload state survived overlay close")
+			}
+			if strings.Contains(page.notice, token) || strings.Contains(ansi.Strip(page.View(100, 30)), token) {
+				t.Fatal("one-time token leaked into page notice or view")
+			}
+		})
 	}
 }
 

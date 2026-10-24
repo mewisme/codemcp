@@ -140,7 +140,7 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 		{capability.ConfigList, typedOperation[ConfigListInput](capability.ConfigList, func(ctx context.Context, input ConfigListInput) (any, error) {
 			if input.Offset < 0 || input.Limit < 0 ||
 				(OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop && (input.Limit < 1 || input.Limit > 8)) {
-				return nil, operationError(capability.ConfigList, ErrorInvalidArgument, errors.New("Desktop config inventory requires bounded nonnegative pagination"))
+				return nil, operationError(capability.ConfigList, ErrorInvalidArgument, errors.New("desktop config inventory requires bounded nonnegative pagination"))
 			}
 			items, err := service.List(ctx, input.Prefix)
 			if input.IncludeCatalog {
@@ -174,7 +174,7 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 		})},
 		{capability.ConfigGet, typedOperation[ConfigGetInput](capability.ConfigGet, func(ctx context.Context, input ConfigGetInput) (any, error) {
 			if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop && input.Reveal {
-				return nil, operationError(capability.ConfigGet, ErrorUnsupported, errors.New("Desktop generic configuration reads cannot reveal credentials"))
+				return nil, operationError(capability.ConfigGet, ErrorUnsupported, errors.New("desktop generic configuration reads cannot reveal credentials"))
 			}
 			if input.Reveal {
 				return service.Reveal(ctx, input.Key)
@@ -191,7 +191,7 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 					!input.CheckExpected || input.SecretSource != "" || len(input.Changes) != 0 ||
 					(input.Value != "true" && input.Value != "false") ||
 					(input.ExpectedValue != "true" && input.ExpectedValue != "false") {
-					return nil, operationError(capability.ConfigSet, ErrorUnsupported, errors.New("Desktop generic configuration mutations are restricted to confirmed CodeGraph boolean changes"))
+					return nil, operationError(capability.ConfigSet, ErrorUnsupported, errors.New("desktop generic configuration mutations are restricted to confirmed CodeGraph boolean changes"))
 				}
 				return service.compareAndSet(ctx, input.Key, input.ExpectedValue, input.Value)
 			}

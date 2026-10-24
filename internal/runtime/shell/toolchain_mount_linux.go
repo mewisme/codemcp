@@ -347,8 +347,5 @@ func sandboxForbiddenExecutablePath(path string) bool {
 			return true
 		}
 	}
-	if strings.Contains(filepath.Clean(path), string(os.PathSeparator)+".local"+string(os.PathSeparator)+"state"+string(os.PathSeparator)) {
-		return true
-	}
-	return false
+	return strings.Contains(filepath.Clean(path), string(os.PathSeparator)+".local"+string(os.PathSeparator)+"state"+string(os.PathSeparator))
 }

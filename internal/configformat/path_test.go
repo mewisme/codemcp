@@ -67,6 +67,75 @@ func TestManagedRootMarker(t *testing.T) {
 	}
 }
 
+func TestMarkRootRefusesUnsafeMarkerAndRoot(t *testing.T) {
+	for _, name := range []string{"invalid marker", "symlink marker", "directory marker", "symlink root"} {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			root := filepath.Join(base, "managed")
+			if err := os.Mkdir(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			marker := filepath.Join(root, rootMarker)
+			outside := filepath.Join(base, "outside")
+			if err := os.WriteFile(outside, []byte("must-survive"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			switch name {
+			case "invalid marker":
+				err = os.WriteFile(marker, []byte("not-managed"), 0600)
+			case "symlink marker":
+				err = os.Symlink(outside, marker)
+			case "directory marker":
+				err = os.Mkdir(marker, 0700)
+			case "symlink root":
+				if err = os.Remove(root); err == nil {
+					err = os.Symlink(base, root)
+				}
+			}
+			if err != nil {
+				if name == "symlink marker" || name == "symlink root" {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+				t.Fatal(err)
+			}
+			if err := MarkRoot(root); err == nil {
+				t.Fatalf("accepted unsafe root state: %s", name)
+			}
+			if data, err := os.ReadFile(outside); err != nil || string(data) != "must-survive" {
+				t.Fatalf("outside file overwritten: %v", err)
+			}
+			if name == "invalid marker" {
+				if data, err := os.ReadFile(marker); err != nil || string(data) != "not-managed" {
+					t.Fatalf("invalid marker overwritten: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestMarkRootKeepsValidMarkerUnchanged(t *testing.T) {
+	root := t.TempDir()
+	marker := filepath.Join(root, rootMarker)
+	if err := os.WriteFile(marker, []byte("cm\n"), 0400); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkRoot(root); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != before.Mode().Perm() {
+		t.Fatalf("valid marker was rewritten: mode %v", info.Mode().Perm())
+	}
+}
+
 func TestSetRootPathRejectsCurrentWorkingDirectoryAndHome(t *testing.T) {
 	defer SetRootPath("")
 	cwd, err := os.Getwd()

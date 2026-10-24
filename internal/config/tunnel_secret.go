@@ -88,6 +88,27 @@ func loadTunnelSecretAt(path string) (tunnelSecret, error) {
 	if secret.Version != 0 && secret.Version != tunnelSecretVersion {
 		return tunnelSecret{}, fmt.Errorf("unsupported tunnel state version: %d", secret.Version)
 	}
+	store := secretstore.New(filepath.Dir(path))
+	for _, item := range []struct {
+		name       string
+		configured bool
+		legacy     string
+	}{
+		{tunnelRuntimeSecretName, secret.RuntimeKeyConfigured, secret.APIKey},
+		{tunnelAdminSecretName, secret.Admin != nil && secret.Admin.KeyConfigured, ""},
+	} {
+		if item.configured {
+			continue
+		}
+		if value, err := store.Get(item.name); err == nil {
+			if item.legacy != "" && !secretstore.IsMarker(item.legacy) && value == item.legacy {
+				continue
+			}
+			return tunnelSecret{}, fmt.Errorf("tunnel credential metadata is reset while %s remains; explicit recovery required", item.name)
+		} else if !errors.Is(err, secretstore.ErrNotFound) {
+			return tunnelSecret{}, fmt.Errorf("inspect unconfigured tunnel credential %s: %w", item.name, err)
+		}
+	}
 	secret.Version = tunnelSecretVersion
 	if secret.Admin != nil && !tunnelAdminProofScopeValid(secret.Admin) {
 		secret.Admin.Verified = false

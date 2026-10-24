@@ -279,7 +279,7 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		// rewrite index stat data even if an eventual commit fails.
 		for _, variable := range []string{"GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"} {
 			if _, err := runGit(ctx, location.CWD, "var", variable); err != nil {
-				return Result{}, fmt.Errorf("Git commit identity unavailable: %w", err)
+				return Result{}, fmt.Errorf("git commit identity unavailable: %w", err)
 			}
 		}
 		var staged *gitIndexChange
@@ -660,7 +660,7 @@ func resolveGitLocation(ctx context.Context, workspaces *workspace.Manager, args
 		return gitLocation{}, fmt.Errorf("resolve Git metadata directory: %w", err)
 	}
 	if _, err := workspaces.ResolvePath(workspaceID, item.Path, gitDir.Stdout, true); err != nil {
-		return gitLocation{}, fmt.Errorf("Git metadata directory escapes authorized workspace roots: %w", err)
+		return gitLocation{}, fmt.Errorf("git metadata directory escapes authorized workspace roots: %w", err)
 	}
 	infoLocation := gitLocation{Workspace: item, CWD: cwd, RepoRoot: repoRoot}
 	return infoLocation, nil
@@ -685,18 +685,6 @@ func gitPathspec(workspaces *workspace.Manager, location gitLocation, input stri
 		return "", err
 	}
 	return filepath.ToSlash(relative), nil
-}
-
-func gitPathspecs(workspaces *workspace.Manager, location gitLocation, values []string, mustExist bool) ([]string, error) {
-	result := make([]string, len(values))
-	for index, value := range values {
-		pathspec, err := gitPathspec(workspaces, location, value, mustExist)
-		if err != nil {
-			return nil, fmt.Errorf("files[%d]: %w", index, err)
-		}
-		result[index] = pathspec
-	}
-	return result, nil
 }
 
 func validateBranchName(ctx context.Context, cwd, name string) error {

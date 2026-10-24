@@ -67,7 +67,7 @@ func RunWithOptions(ctx context.Context, cwd string, opts Options, args ...strin
 	cmd.Env = environment()
 	if opts.IndexFile != "" {
 		if !filepath.IsAbs(opts.IndexFile) {
-			return Result{}, errors.New("Git index override must be an absolute path")
+			return Result{}, errors.New("git index override must be an absolute path")
 		}
 		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+opts.IndexFile)
 	}

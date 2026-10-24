@@ -79,19 +79,19 @@ func (c *gitMutationCoordinator) staged(ctx context.Context, loc gitLocation, ow
 	entry := c.entries[loc.RepoRoot]
 	if entry == nil {
 		c.mu.Unlock()
-		return errors.New("Git mutation coordinator lease is unavailable")
+		return errors.New("git mutation coordinator lease is unavailable")
 	}
 	if entry.owner != "" && entry.owner != owner {
 		c.mu.Unlock()
-		return errors.New("Git index is owned by another session")
+		return errors.New("git index is owned by another session")
 	}
 	if entry.owner == "" && stagedChanges {
 		c.mu.Unlock()
-		return errors.New("Git index contains staged changes without managed ownership")
+		return errors.New("git index contains staged changes without managed ownership")
 	}
 	if entry.owner != "" && (!entry.owned || !exists || !bytes.Equal(prior, entry.index)) {
 		c.mu.Unlock()
-		return errors.New("Git index changed outside the owning session")
+		return errors.New("git index changed outside the owning session")
 	}
 	c.mu.Unlock()
 	change, err := stage()
@@ -138,10 +138,10 @@ func (c *gitMutationCoordinator) claimCommit(ctx context.Context, loc gitLocatio
 		return nil
 	}
 	if entry.owner != "" && entry.owner != owner {
-		return errors.New("Git index is owned by another session")
+		return errors.New("git index is owned by another session")
 	}
 	if entry.owner != "" && (!entry.owned || !exists || !bytes.Equal(current, entry.index)) {
-		return errors.New("Git index changed outside the owning session")
+		return errors.New("git index changed outside the owning session")
 	}
 	if entry.owner == "" && stagedChanges {
 		return errors.New("unowned staged Git changes cannot be committed; stage files within the owning session")
@@ -221,7 +221,7 @@ func (c *gitMutationCoordinator) wrap(workspaces *workspace.Manager, name string
 		c.mu.Unlock()
 		if heldBy != "" && name != "git_add" && name != "git_commit" &&
 			!(name == "git_reset" && heldBy == owner) {
-			return Result{}, errors.New("Git index is reserved by a pending managed commit")
+			return Result{}, errors.New("git index is reserved by a pending managed commit")
 		}
 		result, err := handler(context.WithValue(ctx, gitLocationContextKey{}, location), args)
 		if err == nil && !result.IsError && name == "git_reset" {
@@ -250,7 +250,7 @@ func (c *gitMutationCoordinator) releaseAgent(identity shellruntime.AgentIdentit
 		release, err := c.acquire(ctx, root)
 		cancel()
 		if err != nil {
-			result = errors.Join(result, fmt.Errorf("Git cleanup %s: %w", root, err))
+			result = errors.Join(result, fmt.Errorf("git cleanup %s: %w", root, err))
 			continue
 		}
 		c.mu.Lock()
@@ -265,7 +265,7 @@ func (c *gitMutationCoordinator) releaseAgent(identity shellruntime.AgentIdentit
 		c.mu.Unlock()
 		if change != nil {
 			if err := change.rollback(); err != nil {
-				result = errors.Join(result, fmt.Errorf("Git staged index cleanup %s: %w", root, err))
+				result = errors.Join(result, fmt.Errorf("git staged index cleanup %s: %w", root, err))
 				release()
 				continue
 			}

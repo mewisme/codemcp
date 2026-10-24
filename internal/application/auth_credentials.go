@@ -34,14 +34,20 @@ func replaceAuthSecrets(root string, values map[string]string) (func() error, er
 	}
 	applied := 0
 	for _, snapshot := range snapshots {
-		if err := auth.StoreToken(root, snapshot.kind, values[snapshot.kind]); err != nil {
+		expectedHash := ""
+		if snapshot.exists {
+			expectedHash = auth.HashToken(snapshot.value)
+		}
+		if err := auth.MutateToken(root, snapshot.kind, auth.TokenMutation{
+			Operation: secretstore.MutationSet, Value: values[snapshot.kind], ExpectedHash: expectedHash,
+		}); err != nil {
+			var rollbackErr error
 			for i := applied - 1; i >= 0; i-- {
 				previous := snapshots[i]
-				value := ""
-				if previous.exists {
-					value = previous.value
-				}
-				_ = auth.StoreToken(root, previous.kind, value)
+				rollbackErr = errors.Join(rollbackErr, rollbackAuthSecretSnapshot(root, previous, values[previous.kind]))
+			}
+			if rollbackErr != nil {
+				return nil, errors.Join(err, rollbackErr, ErrConfigReconciliationRequired)
 			}
 			return nil, err
 		}
@@ -51,14 +57,33 @@ func replaceAuthSecrets(root string, values map[string]string) (func() error, er
 		var result error
 		for i := len(snapshots) - 1; i >= 0; i-- {
 			previous := snapshots[i]
-			value := ""
-			if previous.exists {
-				value = previous.value
-			}
-			result = errors.Join(result, auth.StoreToken(root, previous.kind, value))
+			result = errors.Join(result, rollbackAuthSecretSnapshot(root, previous, values[previous.kind]))
 		}
 		return result
 	}, nil
+}
+
+func rollbackAuthSecretSnapshot(root string, previous authSecretSnapshot, currentValue string) error {
+	mutation := auth.TokenMutation{Operation: secretstore.MutationClear, ExpectedHash: auth.HashToken(currentValue)}
+	if previous.exists {
+		mutation.Operation = secretstore.MutationSet
+		mutation.Value = previous.value
+	}
+	return auth.MutateToken(root, previous.kind, mutation)
+}
+
+func validateStoredMCPToken(root, expectedHash string) error {
+	if expectedHash == "" {
+		return errors.New("MCP credential hash is not configured; explicit recovery required")
+	}
+	token, err := auth.LoadToken(root, "mcp")
+	if err != nil && !errors.Is(err, secretstore.ErrNotFound) {
+		return err
+	}
+	if err != nil || !auth.VerifyToken(token, expectedHash) {
+		return errors.New("configured MCP credential is missing or inconsistent; explicit recovery required")
+	}
+	return nil
 }
 
 func authSecretPreview(root, kind string, configured bool) (string, error) {

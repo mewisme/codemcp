@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/configformat"
@@ -27,6 +28,62 @@ func TestAuthCommandUsesNestedHierarchy(t *testing.T) {
 	}
 	if resolved, _, err := cmd.Find([]string{"mcp-create"}); err == nil && resolved.Name() == "mcp-create" {
 		t.Fatal("legacy dashed auth command still exists")
+	}
+}
+
+func TestAuthTokenRotationPresentation(t *testing.T) {
+	const token = "mcp_new-credential-test-value"
+	for _, tc := range []struct {
+		name    string
+		pending bool
+		unicode bool
+	}{
+		{name: "applied plain"},
+		{name: "persisted plain", pending: true},
+		{name: "applied unicode", unicode: true},
+		{name: "persisted unicode", pending: true, unicode: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(configformat.EnvConfigDir, t.TempDir())
+			var output bytes.Buffer
+			caps := presentation.Capabilities{Width: 100, Unicode: tc.unicode, Interactive: true}
+			cmd := authCreateCommand("mcp")
+			cmd.SetOut(presentation.WrapWriter(&output, caps))
+			cmd.SetErr(presentation.WrapWriter(&output, caps))
+			setCommandPresentationTitle(cmd, "Authentication")
+			renderAuthTokenRotation(cmd, "mcp", application.SettingResult{Value: token, RuntimeSyncPending: tc.pending})
+			closeCommandProgress(cmd, nil)
+
+			text := output.String()
+			if strings.Count(text, token) != 1 {
+				t.Fatalf("one-time token should appear exactly once: %q", text)
+			}
+			glyphs := presentation.Glyphs(caps)
+			if tc.pending {
+				for _, expected := range []string{
+					glyphs.Warning + "  Token rotation persisted; runtime reload pending",
+					"runtime sync pending; reload/restart CodeMCP",
+					"previous token",
+					"may still be accepted by the running runtime",
+				} {
+					if !strings.Contains(text, expected) {
+						t.Fatalf("pending rotation missing %q: %q", expected, text)
+					}
+				}
+				if strings.Contains(text, glyphs.Success+"  Token rotated") {
+					t.Fatalf("pending rotation falsely reported runtime success: %q", text)
+				}
+			} else {
+				if !strings.Contains(text, glyphs.Success+"  Token rotated") {
+					t.Fatalf("normal rotation success changed: %q", text)
+				}
+				for _, forbidden := range []string{"runtime sync pending", "previous token", "runtime reload pending"} {
+					if strings.Contains(text, forbidden) {
+						t.Fatalf("normal rotation included pending-only warning %q: %q", forbidden, text)
+					}
+				}
+			}
+		})
 	}
 }
 

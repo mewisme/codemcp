@@ -444,3 +444,126 @@ func TestSecretEnvelopeMigrationRejectsDamagedRootBeforeTouchingLegacyFiles(t *t
 		})
 	}
 }
+
+func TestUninitializeValidatesSecretInventoryBeforeBrowserDiscovery(t *testing.T) {
+	for _, stateFile := range []string{"oauth.json", "upstreams.json"} {
+		t.Run(stateFile, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "config")
+			t.Setenv(configformat.EnvConfigDir, root)
+			if err := config.SaveAt(root, config.Default()); err != nil {
+				t.Fatal(err)
+			}
+			if err := auth.StoreToken(root, "mcp", "preserve-mcp-token"); err != nil {
+				t.Fatal(err)
+			}
+			profilePath := filepath.Join(root, "browser", "chatgpt")
+			if err := os.MkdirAll(profilePath, 0700); err != nil {
+				t.Fatal(err)
+			}
+			profileSentinel := filepath.Join(profilePath, "preserve.txt")
+			if err := os.WriteFile(profileSentinel, []byte("browser-data"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, stateFile), []byte("{malformed"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			resolverCalled := false
+			resolver := func(context.Context, browser.OwnedProfileOptions) ([]browser.ProfileRef, error) {
+				resolverCalled = true
+				return nil, nil
+			}
+			if err := uninitializeContext(t.Context(), root, resolver); err == nil {
+				t.Fatal("uninitialize accepted invalid credential metadata")
+			}
+			if resolverCalled {
+				t.Fatal("browser discovery ran before secret inventory validation")
+			}
+			if data, err := os.ReadFile(profileSentinel); err != nil || string(data) != "browser-data" {
+				t.Fatalf("browser data changed before secret inventory validation: %q, %v", data, err)
+			}
+			if token, err := auth.LoadToken(root, "mcp"); err != nil || token != "preserve-mcp-token" {
+				t.Fatalf("secret changed before validation: %q, %v", token, err)
+			}
+			if !configformat.IsManagedRoot(root) {
+				t.Fatal("uninitialize removed root marker before secret validation")
+			}
+		})
+	}
+}
+
+func TestUninitializeRevalidatesSecretInventoryAfterBrowserDiscovery(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "config")
+	t.Setenv(configformat.EnvConfigDir, root)
+	if err := config.SaveAt(root, config.Default()); err != nil {
+		t.Fatal(err)
+	}
+	profile := browser.ProfileRef{
+		HostPlatform: "linux", Transport: browser.TransportNative,
+		Path: filepath.Join(root, "browser", "chatgpt"), LocalPath: filepath.Join(root, "browser", "chatgpt"),
+		LockPath: filepath.Join(root, "browser", "chatgpt.lock"),
+	}
+	if err := browser.PrepareProfile(profile); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(profile.LocalPath, "preserve.txt")
+	if err := os.WriteFile(sentinel, []byte("browser-data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	resolver := func(context.Context, browser.OwnedProfileOptions) ([]browser.ProfileRef, error) {
+		if err := os.WriteFile(filepath.Join(root, "oauth.json"), []byte("{malformed"), 0600); err != nil {
+			return nil, err
+		}
+		return []browser.ProfileRef{profile}, nil
+	}
+	if err := uninitializeContext(t.Context(), root, resolver); err == nil {
+		t.Fatal("uninitialize removed browser despite metadata becoming invalid after discovery")
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "browser-data" {
+		t.Fatalf("browser data changed after failed second preflight: %q, %v", data, err)
+	}
+	if !configformat.IsManagedRoot(root) {
+		t.Fatal("uninitialize removed root marker after failed second preflight")
+	}
+}
+
+func TestUninitializeRejectsCorruptedLegacyAdminCredentialBeforeBrowserCleanup(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "config")
+	t.Setenv(configformat.EnvConfigDir, root)
+	if err := config.SaveAt(root, config.Default()); err != nil {
+		t.Fatal(err)
+	}
+	if err := secretstore.New(root).Put(auth.AdminTokenSecretName, "preserve-legacy-token"); err != nil {
+		t.Fatal(err)
+	}
+	secretDir := filepath.Join(root, "state", "secrets")
+	entries, err := os.ReadDir(secretDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var corruptedPath string
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) == ".json" {
+			corruptedPath = filepath.Join(secretDir, entry.Name())
+			if err := os.WriteFile(corruptedPath, []byte("{broken-envelope"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if corruptedPath == "" {
+		t.Fatal("legacy credential fixture did not create an envelope")
+	}
+	resolverCalled := false
+	resolver := func(context.Context, browser.OwnedProfileOptions) ([]browser.ProfileRef, error) {
+		resolverCalled = true
+		return nil, nil
+	}
+	if err := uninitializeContext(t.Context(), root, resolver); err == nil {
+		t.Fatal("uninitialize accepted corrupted legacy Admin credential")
+	}
+	if resolverCalled || !configformat.IsManagedRoot(root) {
+		t.Fatal("uninitialize advanced destructive cleanup before legacy credential validation")
+	}
+	if data, err := os.ReadFile(corruptedPath); err != nil || string(data) != "{broken-envelope" {
+		t.Fatalf("credential state changed after rejected uninitialize: %q, %v", data, err)
+	}
+}

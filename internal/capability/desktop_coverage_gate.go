@@ -52,12 +52,12 @@ func CheckDesktopActivationReady(report DesktopCoverageReport) error {
 	counts := DesktopCoverageReadinessOf(report)
 	if counts.OperationsGap > 0 || counts.NativeGap > 0 || counts.UIEntryGap > 0 {
 		return fmt.Errorf(
-			"Desktop cannot activate: %d unproven Go operations, %d native entrypoints, %d UI entrypoints",
+			"desktop cannot activate: %d unproven Go operations, %d native entrypoints, %d UI entrypoints",
 			counts.OperationsGap, counts.NativeGap, counts.UIEntryGap,
 		)
 	}
 	if !report.DesktopActive {
-		return fmt.Errorf("Desktop not activated in canonical product lifecycle")
+		return fmt.Errorf("desktop not activated in canonical product lifecycle")
 	}
 	return nil
 }

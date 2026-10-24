@@ -76,13 +76,14 @@ type systemLoadMsg struct {
 }
 
 type systemOperationMsg struct {
-	id       uint64
-	command  SystemCommand
-	token    string
-	external *application.ExternalCommand
-	update   updatepkg.CheckResult
-	notice   string
-	err      error
+	id                 uint64
+	command            SystemCommand
+	token              string
+	runtimeSyncPending bool
+	external           *application.ExternalCommand
+	update             updatepkg.CheckResult
+	notice             string
+	err                error
 }
 
 type systemCopyMsg struct{ err error }
@@ -94,34 +95,35 @@ type runtimeItem struct {
 }
 
 type RuntimePage struct {
-	ctx             context.Context
-	resourceID      string
-	action          string
-	browser         component.Browser
-	detail          component.DetailPage
-	runtime         application.RuntimeOverview
-	components      []statussync.Target
-	auth            application.AuthStatus
-	install         application.InstallationOverview
-	about           application.AboutInfo
-	loaded          bool
-	loading         bool
-	overlay         systemOverlay
-	editor          *component.Editor
-	installForm     *installFormData
-	updateForm      *updateFormData
-	confirm         component.ConfirmButtons
-	pending         SystemCommand
-	progress        *component.Progress
-	operationCancel context.CancelFunc
-	operationID     uint64
-	secret          string
-	secretKind      string
-	external        *application.ExternalCommand
-	notice          string
-	err             error
-	width           int
-	height          int
+	ctx                      context.Context
+	resourceID               string
+	action                   string
+	browser                  component.Browser
+	detail                   component.DetailPage
+	runtime                  application.RuntimeOverview
+	components               []statussync.Target
+	auth                     application.AuthStatus
+	install                  application.InstallationOverview
+	about                    application.AboutInfo
+	loaded                   bool
+	loading                  bool
+	overlay                  systemOverlay
+	editor                   *component.Editor
+	installForm              *installFormData
+	updateForm               *updateFormData
+	confirm                  component.ConfirmButtons
+	pending                  SystemCommand
+	progress                 *component.Progress
+	operationCancel          context.CancelFunc
+	operationID              uint64
+	secret                   string
+	secretKind               string
+	secretRuntimeSyncPending bool
+	external                 *application.ExternalCommand
+	notice                   string
+	err                      error
+	width                    int
+	height                   int
 }
 
 func NewRuntime(ctx context.Context) (*RuntimePage, error) {
@@ -354,11 +356,7 @@ func (page *RuntimePage) View(width, height int) string {
 		content = component.CenterOverlay(content, component.Modal(body, overlayWidth(width, 64)), width, height)
 	case systemOverlaySecret:
 		modalWidth := overlayWidth(width, 88)
-		title := strings.ToUpper(page.secretKind) + " token"
-		if page.secretKind == "initial credentials" {
-			title = "INITIAL CREDENTIALS"
-		}
-		body := component.Title(title) + "\n\n" + page.secret + "\n\n" + component.Muted("Shown once · c copy · Esc close")
+		body := page.secretOverlayBody(modalWidth)
 		content = component.CenterOverlay(content, component.Modal(component.WrapModalBody(body, modalWidth), modalWidth), width, height)
 	case systemOverlayExternal:
 		modalWidth := overlayWidth(width, 88)
@@ -376,8 +374,8 @@ func (page *RuntimePage) MouseTargets(originX, originY, z int) []component.Mouse
 	case systemOverlayConfirm:
 		return confirmOverlayMouseTargets(page.confirm, page.confirmTitle(), page.confirmDescription(), overlayWidth(page.width, 72), page.width, page.height, originX, originY, z+20)
 	case systemOverlaySecret:
-		body := component.Title(strings.ToUpper(page.secretKind)+" token") + "\n\n" + page.secret + "\n\n" + component.Muted("Shown once · c copy · Esc close")
-		return dismissibleOverlayMouseTargets(body, overlayWidth(page.width, 88), page.width, page.height, originX, originY, z+20)
+		modalWidth := overlayWidth(page.width, 88)
+		return dismissibleOverlayMouseTargets(page.secretOverlayBody(modalWidth), modalWidth, page.width, page.height, originX, originY, z+20)
 	case systemOverlayExternal:
 		if page.external == nil {
 			return []component.MouseTarget{mouseBlocker(originX, originY, page.width, page.height, z+20)}
@@ -563,7 +561,9 @@ func (page *RuntimePage) startOperation(command SystemCommand) tea.Cmd {
 		case AuthMCPDisable:
 			_, msg.err = application.SetAuthEnabled(ctx, "mcp", false)
 		case AuthMCPRotate:
-			msg.token, _, msg.err = application.RotateAuthToken(ctx, "mcp")
+			var status application.AuthStatus
+			msg.token, status, msg.err = application.RotateAuthToken(ctx, "mcp")
+			msg.runtimeSyncPending = status.RuntimeSyncPending
 		case ConfigInitialize:
 			result, err := application.Initialize(application.InitOptions{Context: ctx})
 			msg.err = err
@@ -606,9 +606,8 @@ func (page *RuntimePage) finishOperation(msg systemOperationMsg) tea.Cmd {
 	if msg.token != "" {
 		page.secret = msg.token
 		page.secretKind = "mcp"
-		if msg.command == AuthMCPRotate {
-			page.secretKind = "mcp"
-		} else if msg.command == ConfigInitialize {
+		page.secretRuntimeSyncPending = msg.command == AuthMCPRotate && msg.runtimeSyncPending
+		if msg.command == ConfigInitialize {
 			page.secretKind = "initial credentials"
 		}
 		page.overlay = systemOverlaySecret
@@ -650,8 +649,20 @@ func (page *RuntimePage) closeOverlay() {
 	} else {
 		page.editor.SetSubmitting(false)
 	}
-	page.secret, page.secretKind = "", ""
+	page.secret, page.secretKind, page.secretRuntimeSyncPending = "", "", false
 	page.external = nil
+}
+
+func (page *RuntimePage) secretOverlayBody(modalWidth int) string {
+	title := strings.ToUpper(page.secretKind) + " token"
+	if page.secretKind == "initial credentials" {
+		title = "INITIAL CREDENTIALS"
+	}
+	body := component.Title(title) + "\n\n" + page.secret
+	if page.secretRuntimeSyncPending {
+		body += "\n\n" + component.BannerWidth("Runtime reload pending: the previous MCP token may remain accepted until the runtime reloads. Reload the runtime to apply the new token.", component.ToneWarning, component.ModalContentWidth(modalWidth))
+	}
+	return body + "\n\n" + component.Muted("Shown once · c copy · Esc close")
 }
 
 func (page *RuntimePage) copyOverlayValue() tea.Cmd {
@@ -1060,7 +1071,7 @@ func (page *RuntimePage) confirmTitle() string {
 func (page *RuntimePage) confirmDescription() string {
 	switch page.pending {
 	case AuthMCPRotate:
-		return "The previous token stops working immediately. The new plaintext token is shown once and is not persisted by the TUI."
+		return "The new plaintext token is shown once and is not persisted by the TUI. The previous token may remain accepted until the runtime reloads."
 	case RuntimeDownUser, RuntimeDownSystem:
 		return "The managed service is stopped and uninstalled. Configuration and runtime logs are preserved."
 	case RuntimeRestartUser, RuntimeRestartSystem:

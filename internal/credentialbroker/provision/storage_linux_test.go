@@ -17,7 +17,11 @@ func brokerFixture(t *testing.T) (Config, [32]byte) {
 	if os.Getuid() == 0 {
 		t.Skip("dedicated non-root broker UID is required")
 	}
-	root := filepath.Join(t.TempDir(), "broker-storage")
+	base := t.TempDir()
+	if err := os.Chmod(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "broker-storage")
 	if err := os.Mkdir(root, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -304,6 +308,32 @@ func TestPrivateFileRejectsForeignOwnerAndHardlinks(t *testing.T) {
 	st.Nlink = 2
 	if privateRegularFile(&st, 123, privateKeyMode, 32) {
 		t.Fatal("hardlinked file accepted")
+	}
+}
+
+func TestSafeAncestorRequiresTrustedOwnershipAndMode(t *testing.T) {
+	const brokerUID = 123
+	cases := []struct {
+		name string
+		mode uint32
+		uid  uint32
+		want bool
+	}{
+		{"broker_private", unix.S_IFDIR | 0700, brokerUID, true},
+		{"broker_group_writable", unix.S_IFDIR | 0775, brokerUID, false},
+		{"broker_sticky_writable", unix.S_IFDIR | 01777, brokerUID, false},
+		{"root_sticky_writable", unix.S_IFDIR | 01777, 0, true},
+		{"root_writable_without_sticky", unix.S_IFDIR | 0777, 0, false},
+		{"foreign_owner", unix.S_IFDIR | 0755, brokerUID + 1, false},
+		{"non_directory", unix.S_IFREG | 0700, brokerUID, false},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			st := unix.Stat_t{Mode: tt.mode, Uid: tt.uid}
+			if got := safeAncestor(&st, brokerUID); got != tt.want {
+				t.Fatalf("safeAncestor(mode=%#o, uid=%d) = %t, want %t", tt.mode, tt.uid, got, tt.want)
+			}
+		})
 	}
 }
 

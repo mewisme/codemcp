@@ -13,7 +13,11 @@ import (
 
 func TestLinuxStagingRootIsPinnedToPrivateDirectoryInode(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
-	parent := filepath.Join(t.TempDir(), "staging")
+	base := t.TempDir()
+	if err := os.Chmod(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(base, "staging")
 	if err := os.Mkdir(parent, 0700); err != nil {
 		t.Fatal(err)
 	}

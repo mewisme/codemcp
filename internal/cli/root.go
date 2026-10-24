@@ -123,6 +123,9 @@ func initCommand() *cobra.Command {
 			fields := []presentation.Field{{Label: "config", Value: result.ConfigPath}, {Label: "format", Value: result.Format}}
 			fields = append(fields, endpointPresentationFields(result.Config)...)
 			fields = append(fields, presentation.Field{Label: "mcp token", Value: result.MCPToken})
+			if result.RuntimeSyncPending {
+				fields = append(fields, presentation.Field{Label: "runtime sync", Value: "pending; reload or restart CodeMCP"})
+			}
 			renderMutationSuccess(cmd, "CodeMCP initialized", fields...)
 			return nil
 		},
@@ -186,11 +189,24 @@ func authCreateCommand(kind string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			renderMutationSuccess(cmd, "Token rotated", presentation.Field{Label: "type", Value: kind}, presentation.Field{Label: strings.ToUpper(kind), Value: result.Value})
+			renderAuthTokenRotation(cmd, kind, result)
 			return nil
 		},
 	}
 	return markScopedSettings(cmd, "http.mcp.auth.token")
+}
+
+func renderAuthTokenRotation(cmd *cobra.Command, kind string, result application.SettingResult) {
+	fields := []presentation.Field{{Label: "type", Value: kind}, {Label: strings.ToUpper(kind), Value: result.Value}}
+	if result.RuntimeSyncPending {
+		fields = append(fields,
+			presentation.Field{Label: "activation", Value: "runtime sync pending; reload/restart CodeMCP"},
+			presentation.Field{Label: "previous token", Value: "may still be accepted by the running runtime"},
+		)
+		renderMutationResult(cmd, presentation.StatusWarning, "Token rotation persisted; runtime reload pending", fields...)
+		return
+	}
+	renderMutationSuccess(cmd, "Token rotated", fields...)
 }
 
 func authToggleCommand(kind string, enabled bool) *cobra.Command {

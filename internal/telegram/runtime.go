@@ -350,7 +350,7 @@ func (runtime *Runtime) reconcile(ctx context.Context, cfg config.TelegramConfig
 			runtime.stopping = nil
 		default:
 			runtime.mu.Unlock()
-			return errors.New("Telegram previous poller has not stopped; refusing overlapping polling generations")
+			return errors.New("telegram previous poller has not stopped; refusing overlapping polling generations")
 		}
 	}
 	runtime.mu.Unlock()
@@ -1271,13 +1271,6 @@ func (runtime *Runtime) offset() int64 {
 	return runtime.health.NextOffset
 }
 
-func (runtime *Runtime) markPollFailure(err error) {
-	runtime.mu.RLock()
-	generation := runtime.generation
-	runtime.mu.RUnlock()
-	runtime.markPollFailureFor(generation, err)
-}
-
 func (runtime *Runtime) markPollFailureFor(generation uint64, err error) {
 	runtime.mu.Lock()
 	if generation != runtime.generation || runtime.cancel == nil {
@@ -1304,13 +1297,6 @@ func (runtime *Runtime) markPollFailureFor(generation uint64, err error) {
 		runtime.health.LastError = "telegram polling failed"
 	}
 	runtime.mu.Unlock()
-}
-
-func (runtime *Runtime) markPollSuccess() {
-	runtime.mu.RLock()
-	generation := runtime.generation
-	runtime.mu.RUnlock()
-	runtime.markPollSuccessFor(generation)
 }
 
 func (runtime *Runtime) markPollSuccessFor(generation uint64) {

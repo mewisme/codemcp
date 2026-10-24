@@ -346,8 +346,9 @@ func TestHubManagedClaimRevocationDuringWaitAndCallbackOutsideLock(t *testing.T)
 		ClaimStillValid: func(string, uint64) bool {
 			// A claim owner's state probe must not run under the hub mutex.
 			h.mu.Lock()
+			valid := active.Load()
 			h.mu.Unlock()
-			return active.Load()
+			return valid
 		}})
 	if err != nil {
 		t.Fatal(err)

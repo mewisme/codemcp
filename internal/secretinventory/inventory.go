@@ -63,7 +63,27 @@ var registrations = []registration{
 	staticRegistration(secretstore.DomainAuth, CategoryAuthToken, true, false, auth.SecretEntries()),
 	{
 		domain: secretstore.DomainTunnel, category: CategoryTunnelKey, optional: true, runtimeRequired: true,
-		enumerate: configuredNames(func(root string) ([]string, error) { return config.TunnelSecretEntries(root) }),
+		enumerate: func(root string) ([]candidate, error) {
+			configured, err := config.TunnelSecretEntries(root)
+			if err != nil {
+				return nil, err
+			}
+			result := make([]candidate, 0, 2)
+			for _, account := range []string{
+				secretstore.AccountName(secretstore.DomainTunnel, "runtime-key"),
+				secretstore.AccountName(secretstore.DomainTunnel, "admin-key"),
+			} {
+				isConfigured := false
+				for _, name := range configured {
+					if account == name {
+						isConfigured = true
+						break
+					}
+				}
+				result = append(result, candidate{account: account, configured: isConfigured})
+			}
+			return result, nil
+		},
 		owns: exactAccounts(
 			secretstore.AccountName(secretstore.DomainTunnel, "runtime-key"),
 			secretstore.AccountName(secretstore.DomainTunnel, "admin-key"),

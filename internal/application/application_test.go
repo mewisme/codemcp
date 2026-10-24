@@ -116,6 +116,10 @@ func TestInitializeForcePreservesJSONAndExistingConfig(t *testing.T) {
 	if loaded.HTTP.MCP.Port != 40123 {
 		t.Fatalf("init --force reset existing config: %#v", loaded.HTTP)
 	}
+	storedToken, err := auth.LoadToken(root, "mcp")
+	if err != nil || storedToken != forced.MCPToken || !auth.VerifyToken(storedToken, loaded.HTTP.MCP.Auth.TokenHash) || storedToken == first.MCPToken {
+		t.Fatalf("init --force left an inconsistent rotated MCP credential: %v", err)
+	}
 	for _, name := range []string{"config.yaml", "config.yml", "config.toml"} {
 		if _, err := os.Stat(filepath.Join(root, name)); !os.IsNotExist(err) {
 			t.Fatalf("alternate config file exists after init --force: %s err=%v", name, err)
@@ -149,7 +153,7 @@ func TestPurgeStoredSecretsRemovesAuthCredentials(t *testing.T) {
 	if err := configformat.SetRootPath(root); err != nil {
 		t.Fatal(err)
 	}
-	if err := configformat.MarkRoot(root); err != nil {
+	if err := config.Save(config.Default()); err != nil {
 		t.Fatal(err)
 	}
 	restore := secretstore.UseMemoryForTesting()
@@ -344,8 +348,11 @@ func TestRotateAuthTokenTraceDoesNotLeakCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.TokenHash = "old-secret-hash"
+	cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("old-secret-token")
 	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.StoreToken(root, "mcp", "old-secret-token"); err != nil {
 		t.Fatal(err)
 	}
 	events := []tracepkg.Event{}

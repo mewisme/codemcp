@@ -1,7 +1,9 @@
 package configformat
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,7 +98,54 @@ func MarkRoot(root string) error {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(root, rootMarker), []byte("cm\n"), 0600)
+	info, err := os.Lstat(root)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("managed root is not a real directory: %s", root)
+	}
+	handle, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer handle.Close()
+	if info, err := handle.Lstat(rootMarker); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("managed root marker is not a regular file: %s", rootMarker)
+		}
+		file, err := handle.Open(rootMarker)
+		if err != nil {
+			return err
+		}
+		data, err := io.ReadAll(file)
+		closeErr := file.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if strings.TrimSpace(string(data)) != "cm" {
+			return errors.New("refusing to overwrite invalid managed root marker")
+		}
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	file, err := handle.OpenFile(rootMarker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write([]byte("cm\n")); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 func IsManagedRoot(root string) bool {

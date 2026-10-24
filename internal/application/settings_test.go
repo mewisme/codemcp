@@ -554,6 +554,18 @@ func TestTunnelAdminBatchRejectsCompetingScopesBeforePersistence(t *testing.T) {
 func TestSettingServiceAuthRotateUsesCredentialAuthority(t *testing.T) {
 	root := isolateSettingServiceConfig(t)
 	service := NewSettingService()
+	initial := "existing-mcp-credential"
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken(initial)
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.StoreToken(root, "mcp", initial); err != nil {
+		t.Fatal(err)
+	}
 
 	rotated, err := service.Rotate(t.Context(), "http.mcp.auth.token")
 	if err != nil {
@@ -562,7 +574,7 @@ func TestSettingServiceAuthRotateUsesCredentialAuthority(t *testing.T) {
 	if rotated.Value == "" || rotated.Configured == nil || !*rotated.Configured {
 		t.Fatalf("rotated=%#v", rotated)
 	}
-	cfg, err := config.Load()
+	cfg, err = config.Load()
 	if err != nil {
 		t.Fatal(err)
 	}

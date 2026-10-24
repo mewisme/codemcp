@@ -47,7 +47,7 @@ func (a *App) applyTelegramCompactStatus(ctx context.Context, overview *applicat
 
 func (a *App) telegramGlobalStatusTargets(ctx context.Context, requested []statussync.TargetID) ([]statussync.Target, error) {
 	if a == nil || ctx == nil {
-		return nil, errors.New("Telegram status owner unavailable")
+		return nil, errors.New("telegram status owner unavailable")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

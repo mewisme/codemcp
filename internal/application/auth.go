@@ -9,6 +9,7 @@ import (
 	"go.mewis.me/codemcp/internal/auth"
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/config"
+	"go.mewis.me/codemcp/internal/secretstore"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 )
 
@@ -18,6 +19,7 @@ type AuthStatus struct {
 	MCPLegacyBearer         bool `json:"mcp_legacy_bearer"`
 	UnauthenticatedLoopback bool `json:"unauthenticated_loopback"`
 	CleartextHTTP           bool `json:"cleartext_http"`
+	RuntimeSyncPending      bool `json:"runtime_sync_pending,omitempty"`
 }
 
 type AuthRotationResult struct {
@@ -72,6 +74,10 @@ func GetAuthStatusContext(ctx context.Context) (AuthStatus, error) {
 }
 
 func RotateAuthToken(ctx context.Context, kind string) (string, AuthStatus, error) {
+	return rotateAuthTokenWithSave(ctx, kind, nil)
+}
+
+func rotateAuthTokenWithSave(ctx context.Context, kind string, save func(config.Config) error) (string, AuthStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -84,39 +90,88 @@ func RotateAuthToken(ctx context.Context, kind string) (string, AuthStatus, erro
 		return "", AuthStatus{}, err
 	}
 	normalizeSpan.EndMessage("Authentication kind normalized", tracepkg.String("kind", kind))
-	previous, _, err := loadConfigTraced(ctx, "auth.config.load", "Loading configuration for authentication")
+	root := config.RootPath()
+	if err := config.ValidateExistingRootState(root); err != nil {
+		span.FailMessage("Authentication token rotation failed", err)
+		return "", AuthStatus{}, err
+	}
+	var token string
+	var status AuthStatus
+	err = withStaticSettingTransaction(func() error {
+		if err := config.ValidateExistingRootState(root); err != nil {
+			return err
+		}
+		previous, _, err := loadConfigTraced(ctx, "auth.config.load", "Loading configuration for authentication")
+		if err != nil {
+			return err
+		}
+		current, currentErr := auth.LoadToken(root, kind)
+		if currentErr != nil && !errors.Is(currentErr, secretstore.ErrNotFound) {
+			return currentErr
+		}
+		expectedHash := previous.HTTP.MCP.Auth.TokenHash
+		if expectedHash != "" {
+			if currentErr != nil || !auth.VerifyToken(current, expectedHash) {
+				return errors.New("configured MCP credential is missing or inconsistent; explicit recovery required")
+			}
+		} else if currentErr == nil {
+			return errors.New("orphaned MCP credential exists; explicit recovery required")
+		}
+		cfg := previous
+		generateSpan := tracepkg.Start(ctx, "AUTH", "auth.token.generate", "Generating authentication token", tracepkg.String("kind", kind))
+		token = auth.GenerateToken(kind)
+		generateSpan.EndMessage("Authentication token generated", tracepkg.String("kind", kind), tracepkg.Bool("generated", true))
+		hashSpan := tracepkg.Start(ctx, "AUTH", "auth.token.hash", "Hashing authentication token", tracepkg.String("kind", kind))
+		hash := auth.HashToken(token)
+		hashSpan.EndMessage("Authentication token hashed", tracepkg.String("kind", kind))
+		cfg.HTTP.MCP.Auth.TokenHash = hash
+		cfg.HTTP.MCP.Auth.Enabled = true
+		validateSpan := tracepkg.Start(ctx, "AUTH", "auth.config.validate", "Validating authentication configuration", tracepkg.String("kind", kind))
+		if err := config.Validate(cfg); err != nil {
+			validateSpan.FailMessage("Authentication configuration validation failed", err)
+			return err
+		}
+		validateSpan.EndMessage("Authentication configuration validated", tracepkg.String("kind", kind))
+		if err := auth.MutateToken(root, kind, auth.TokenMutation{
+			Operation: secretstore.MutationSet, Value: token, ExpectedHash: expectedHash,
+		}); err != nil {
+			return err
+		}
+		if _, _, err := saveConfigMutation(ctx, previous, cfg, save); err != nil {
+			committed, loadErr := config.Load()
+			if loadErr != nil {
+				return errors.Join(err, fmt.Errorf("verify persisted MCP credential revision: %w", loadErr), ErrConfigReconciliationRequired)
+			}
+			if committed.HTTP.MCP.Auth.TokenHash == hash {
+				stored, credentialErr := auth.LoadToken(root, kind)
+				if credentialErr != nil || stored != token {
+					return errors.Join(err, credentialErr, errors.New("persisted MCP credential cannot be verified"), ErrConfigReconciliationRequired)
+				}
+				status = authStatus(committed)
+				status.RuntimeSyncPending = true
+				return nil
+			}
+			if committed.HTTP.MCP.Auth.TokenHash != expectedHash {
+				return errors.Join(err, errors.New("MCP credential revision changed during persistence"), ErrConfigReconciliationRequired)
+			}
+			rollback := auth.TokenMutation{Operation: secretstore.MutationClear, ExpectedHash: hash}
+			if currentErr == nil {
+				rollback.Operation = secretstore.MutationSet
+				rollback.Value = current
+			}
+			return errors.Join(err, auth.MutateToken(root, kind, rollback))
+		}
+		status = authStatus(cfg)
+		return nil
+	})
 	if err != nil {
 		span.FailMessage("Authentication token rotation failed", err)
+		if status.MCPConfigured {
+			return token, status, err
+		}
 		return "", AuthStatus{}, err
 	}
-	cfg := previous
-	generateSpan := tracepkg.Start(ctx, "AUTH", "auth.token.generate", "Generating authentication token", tracepkg.String("kind", kind))
-	token := auth.GenerateToken(kind)
-	generateSpan.EndMessage("Authentication token generated", tracepkg.String("kind", kind), tracepkg.Bool("generated", true))
-	hashSpan := tracepkg.Start(ctx, "AUTH", "auth.token.hash", "Hashing authentication token", tracepkg.String("kind", kind))
-	hash := auth.HashToken(token)
-	hashSpan.EndMessage("Authentication token hashed", tracepkg.String("kind", kind))
-	cfg.HTTP.MCP.Auth.TokenHash = hash
-	cfg.HTTP.MCP.Auth.Enabled = true
-	validateSpan := tracepkg.Start(ctx, "AUTH", "auth.config.validate", "Validating authentication configuration", tracepkg.String("kind", kind))
-	if err := config.Validate(cfg); err != nil {
-		validateSpan.FailMessage("Authentication configuration validation failed", err)
-		span.FailMessage("Authentication token rotation failed", err)
-		return "", AuthStatus{}, err
-	}
-	validateSpan.EndMessage("Authentication configuration validated", tracepkg.String("kind", kind))
-	rollbackSecret, err := replaceAuthSecrets(config.RootPath(), map[string]string{kind: token})
-	if err != nil {
-		span.FailMessage("Authentication token rotation failed", err)
-		return "", AuthStatus{}, err
-	}
-	if _, _, err := saveConfigMutation(ctx, previous, cfg); err != nil {
-		err = errors.Join(err, rollbackSecret())
-		span.FailMessage("Authentication token rotation failed", err)
-		return "", AuthStatus{}, err
-	}
-	status := authStatus(cfg)
-	span.EndMessage("Authentication token rotated", tracepkg.String("kind", kind), tracepkg.Bool("enabled", authEnabled(status, kind)), tracepkg.Bool("configured", authConfigured(status, kind)))
+	span.EndMessage("Authentication token persisted", tracepkg.String("kind", kind), tracepkg.Bool("enabled", authEnabled(status, kind)), tracepkg.Bool("configured", authConfigured(status, kind)), tracepkg.Bool("runtime_sync_pending", status.RuntimeSyncPending))
 	return token, status, nil
 }
 
@@ -133,6 +188,21 @@ func SetAuthEnabled(ctx context.Context, kind string, enabled bool) (AuthStatus,
 		return AuthStatus{}, err
 	}
 	normalizeSpan.EndMessage("Authentication kind normalized", tracepkg.String("kind", kind))
+	if err := config.ValidateExistingRootState(config.RootPath()); err != nil {
+		span.FailMessage("Authentication state update failed", err)
+		return AuthStatus{}, err
+	}
+	if enabled {
+		cfg, _, err := loadConfigTraced(ctx, "auth.state.config.load", "Loading configuration before authentication enable")
+		if err != nil {
+			span.FailMessage("Authentication state update failed", err)
+			return AuthStatus{}, err
+		}
+		if err := validateStoredMCPToken(config.RootPath(), cfg.HTTP.MCP.Auth.TokenHash); err != nil {
+			span.FailMessage("Authentication state update failed", err)
+			return AuthStatus{}, err
+		}
+	}
 	applied, err := NewSettingService().Apply(ctx, []SettingChange{{Key: "http.mcp.auth.enabled", Value: fmt.Sprint(enabled)}})
 	if err != nil {
 		span.FailMessage("Authentication state update failed", err)

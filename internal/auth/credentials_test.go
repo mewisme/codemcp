@@ -29,7 +29,13 @@ func TestAuthTokenSecretStoreLifecycle(t *testing.T) {
 		if err != nil || !configured {
 			t.Fatalf("%s configured=%t err=%v", kind, configured, err)
 		}
-		if err := StoreToken(root, kind, ""); err != nil {
+		if err := StoreToken(root, kind, ""); err == nil {
+			t.Fatal("blank token silently removed a credential")
+		}
+		if current, err := LoadToken(root, kind); err != nil || current != token {
+			t.Fatal("rejected blank token modified the stored credential")
+		}
+		if err := MutateToken(root, kind, TokenMutation{Operation: secretstore.MutationClear, ExpectedHash: HashToken(token)}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := LoadToken(root, kind); !errors.Is(err, secretstore.ErrNotFound) {

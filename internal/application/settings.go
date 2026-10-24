@@ -15,10 +15,11 @@ import (
 )
 
 type SettingResult struct {
-	Spec            config.FieldSpec
-	Value           string
-	Configured      *bool
-	RuntimeReloaded bool
+	Spec               config.FieldSpec
+	Value              string
+	Configured         *bool
+	RuntimeReloaded    bool
+	RuntimeSyncPending bool
 }
 
 type SettingDiff struct {
@@ -304,11 +305,11 @@ func (s *SettingService) Rotate(ctx context.Context, key string) (result Setting
 	default:
 		return SettingResult{}, fmt.Errorf("setting %q is not rotatable", key)
 	}
-	token, _, err := RotateAuthToken(ctx, kind)
+	token, status, err := RotateAuthToken(ctx, kind)
 	if err != nil {
 		return SettingResult{}, err
 	}
-	return SettingResult{Spec: spec, Value: token, Configured: boolPointer(true)}, nil
+	return SettingResult{Spec: spec, Value: token, Configured: boolPointer(true), RuntimeSyncPending: status.RuntimeSyncPending}, nil
 }
 
 func (s *SettingService) Reveal(ctx context.Context, key string) (result SettingResult, resultErr error) {

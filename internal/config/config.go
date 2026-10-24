@@ -13,6 +13,7 @@ import (
 	"go.mewis.me/codemcp/internal/attribution"
 	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/integrations"
+	"go.mewis.me/codemcp/internal/secretstore"
 	"go.mewis.me/codemcp/internal/tunnel"
 )
 
@@ -30,6 +31,8 @@ type Config struct {
 	Integrations  IntegrationsConfig  `json:"integrations"`
 	Tunnel        tunnel.Config       `json:"tunnel"`
 }
+
+const configRecoveryMarker = ".cm-config-recovery-required"
 
 type AgentConfig struct {
 	DefaultBackend string `json:"default_backend"`
@@ -804,14 +807,18 @@ func saveAtWithSecretSaver(configPath, secretPath string, cfg Config, saveSecret
 	if err != nil {
 		return err
 	}
+	credentialSnapshot, err := snapshotTunnelCredentials(root)
+	if err != nil {
+		return err
+	}
 	if err := writeConfigFile(configPath, data, 0600); err != nil {
 		return err
 	}
 	if err := saveSecret(secretPath, cfg.Tunnel); err != nil {
-		return errors.Join(err, restoreSnapshotIfUnchanged(configPath, configSnapshot, data), restoreSnapshot(secretPath, secretSnapshot))
+		return errors.Join(err, rollbackFailedConfigSave(configPath, secretPath, configSnapshot, secretSnapshot, credentialSnapshot, cfg.Tunnel, data))
 	}
 	if err := configformat.MarkRoot(root); err != nil {
-		return errors.Join(err, restoreSnapshotIfUnchanged(configPath, configSnapshot, data), restoreSnapshot(secretPath, secretSnapshot))
+		return errors.Join(err, rollbackFailedConfigSave(configPath, secretPath, configSnapshot, secretSnapshot, credentialSnapshot, cfg.Tunnel, data))
 	}
 	return nil
 }
@@ -824,6 +831,11 @@ func rejectOrphanedConfigSave(configPath, secretPath string) error {
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect config root %q: %w", root, err)
+	}
+	if _, _, err := readConfigFile(filepath.Join(root, configRecoveryMarker)); err == nil {
+		return errors.New("configuration save rollback was incomplete; explicit root recovery required")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect configuration recovery marker: %w", err)
 	}
 
 	data, _, configErr := readConfigFile(configPath)
@@ -867,6 +879,8 @@ func rejectOrphanedConfigSave(configPath, secretPath string) error {
 			}
 		} else if !errors.Is(secretErr, os.ErrNotExist) {
 			return fmt.Errorf("inspect tunnel state %q: %w", secretPath, secretErr)
+		} else if err := rejectMissingTunnelCredentialState(root, data, markerErr == nil); err != nil {
+			return err
 		}
 		return rejectUnsafeSecretDirectories(root)
 	}
@@ -907,6 +921,33 @@ func rejectOrphanedConfigSave(configPath, secretPath string) error {
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect managed state %q: %w", statePath, err)
+	}
+	return nil
+}
+
+func rejectMissingTunnelCredentialState(root string, configData []byte, initialized bool) error {
+	var cfg Config
+	if err := configformat.Unmarshal(configformat.JSON, configData, &cfg); err != nil {
+		return err
+	}
+	store := secretstore.New(root)
+	for _, item := range []struct{ name, legacy string }{
+		{tunnelRuntimeSecretName, cfg.Tunnel.APIKey},
+		{tunnelAdminSecretName, cfg.Tunnel.Admin.Key},
+	} {
+		stored, err := store.Get(item.name)
+		if err == nil {
+			if item.legacy != "" && (item.legacy == stored || (item.legacy == secretFileMarker && !initialized)) {
+				continue
+			}
+			return errors.New("tunnel credential metadata is missing while a credential remains; explicit recovery required")
+		}
+		if !errors.Is(err, secretstore.ErrNotFound) {
+			return fmt.Errorf("inspect tunnel credential while metadata is missing: %w", err)
+		}
+		if item.legacy == secretFileMarker {
+			return errors.New("tunnel credential metadata is missing while config references a stored credential; explicit recovery required")
+		}
 	}
 	return nil
 }
@@ -1152,12 +1193,247 @@ func restoreSnapshot(path string, snapshot fileSnapshot) error {
 }
 
 func restoreSnapshotIfUnchanged(path string, snapshot fileSnapshot, expected []byte) error {
-	current, _, err := readConfigFile(path)
+	current, mode, err := readConfigFile(path)
 	if err != nil {
 		return fmt.Errorf("refuse configuration rollback without verifying current state %q: %w", path, err)
 	}
-	if !bytes.Equal(current, expected) {
+	if mode != 0600 || !bytes.Equal(current, expected) {
 		return fmt.Errorf("refuse configuration rollback: %q changed since save", path)
 	}
 	return restoreSnapshot(path, snapshot)
+}
+
+type tunnelCredentialSnapshot struct {
+	name   string
+	value  string
+	exists bool
+}
+
+func snapshotTunnelCredentials(root string) ([]tunnelCredentialSnapshot, error) {
+	store := secretstore.New(root)
+	result := make([]tunnelCredentialSnapshot, 0, 2)
+	for _, name := range []string{tunnelRuntimeSecretName, tunnelAdminSecretName} {
+		value, err := store.Get(name)
+		if err != nil && !errors.Is(err, secretstore.ErrNotFound) {
+			return nil, fmt.Errorf("snapshot tunnel credential %s: %w", name, err)
+		}
+		result = append(result, tunnelCredentialSnapshot{name: name, value: value, exists: err == nil})
+	}
+	return result, nil
+}
+
+func rollbackFailedConfigSave(configPath, secretPath string, configSnapshot, secretSnapshot fileSnapshot, credentials []tunnelCredentialSnapshot, proposed tunnel.Config, expectedConfig []byte) error {
+	expectedTunnel, err := snapshotFile(secretPath)
+	return rollbackConfigSave(configPath, secretPath, configSnapshot, secretSnapshot, expectedTunnel, err, credentials, proposed, expectedConfig)
+}
+
+func rollbackConfigSave(configPath, secretPath string, configSnapshot, secretSnapshot, expectedTunnel fileSnapshot, expectedTunnelErr error, credentials []tunnelCredentialSnapshot, proposed tunnel.Config, expectedConfig []byte) error {
+	marker := filepath.Join(filepath.Dir(configPath), configRecoveryMarker)
+	if err := writeConfigFile(marker, []byte("explicit recovery required\n"), 0600); err != nil {
+		return fmt.Errorf("cannot fence incomplete configuration save: %w", err)
+	}
+	if expectedTunnelErr != nil {
+		return fmt.Errorf("refuse tunnel rollback without inspecting proposed state: %w", expectedTunnelErr)
+	}
+	configNow, err := snapshotFile(configPath)
+	if err != nil || !configNow.exists || configNow.mode != 0600 || !bytes.Equal(configNow.data, expectedConfig) {
+		return errors.Join(errors.New("refuse configuration rollback: config changed since save"), err)
+	}
+	current, err := snapshotFile(secretPath)
+	if err != nil {
+		return fmt.Errorf("refuse tunnel rollback without inspecting current state: %w", err)
+	}
+	if !sameFileSnapshot(current, expectedTunnel) || !tunnelRollbackMatchesProposal(secretSnapshot, current, credentials, proposed) {
+		if sameFileSnapshot(current, expectedTunnel) && tunnelKnownFieldsUnchanged(secretSnapshot, current) {
+			latestCredentials, readErr := snapshotTunnelCredentials(filepath.Dir(configPath))
+			if readErr == nil && len(latestCredentials) == len(credentials) {
+				unchanged := true
+				for i, original := range credentials {
+					unchanged = unchanged && latestCredentials[i] == original
+				}
+				if unchanged {
+					if err := restoreSnapshotIfUnchanged(configPath, configSnapshot, expectedConfig); err != nil {
+						return errors.Join(errors.New("refuse tunnel rollback: metadata changed outside the attempted save"), err)
+					}
+				}
+			}
+		}
+		return errors.New("refuse tunnel rollback: metadata changed outside the attempted save; explicit recovery required")
+	}
+	store := secretstore.New(filepath.Dir(configPath))
+	changes := make([]secretstore.Mutation, 0, len(credentials))
+	for _, original := range credentials {
+		value, err := store.Get(original.name)
+		if err != nil && !errors.Is(err, secretstore.ErrNotFound) {
+			return fmt.Errorf("refuse credential rollback without inspecting %s: %w", original.name, err)
+		}
+		if (err == nil) == original.exists && value == original.value {
+			continue
+		}
+		intended := proposed.APIKey
+		if original.name == tunnelAdminSecretName {
+			intended = proposed.Admin.Key
+		}
+		if (err == nil && value != intended) || (errors.Is(err, secretstore.ErrNotFound) && intended != "") {
+			return fmt.Errorf("refuse credential rollback: %s changed outside the attempted save", original.name)
+		}
+		change := secretstore.Mutation{Name: original.name, Operation: secretstore.MutationClear}
+		if original.exists {
+			change.Operation = secretstore.MutationSet
+			change.Value = original.value
+		}
+		changes = append(changes, change)
+	}
+	if err := store.ApplyMutations(changes); err != nil {
+		return fmt.Errorf("restore tunnel credential snapshot: %w", err)
+	}
+	latest, err := snapshotFile(secretPath)
+	if err != nil || !sameFileSnapshot(latest, current) {
+		return errors.Join(errors.New("refuse tunnel rollback: metadata changed during compensation"), err)
+	}
+	if !sameFileSnapshot(current, secretSnapshot) {
+		if err := restoreSnapshot(secretPath, secretSnapshot); err != nil {
+			return fmt.Errorf("restore tunnel metadata snapshot: %w", err)
+		}
+	}
+	if err := restoreSnapshotIfUnchanged(configPath, configSnapshot, expectedConfig); err != nil {
+		return err
+	}
+	return removeConfigFile(marker)
+}
+
+func sameFileSnapshot(a, b fileSnapshot) bool {
+	return a.exists == b.exists && (!a.exists || (a.mode == b.mode && bytes.Equal(a.data, b.data)))
+}
+
+func tunnelRollbackMatchesProposal(before, current fileSnapshot, credentials []tunnelCredentialSnapshot, proposed tunnel.Config) bool {
+	if sameFileSnapshot(before, current) {
+		return true
+	}
+	if !tunnelRollbackOnlyKnownFields(before, current) {
+		return false
+	}
+	var old, now map[string]json.RawMessage
+	if before.exists && json.Unmarshal(before.data, &old) != nil {
+		return false
+	}
+	if current.exists && json.Unmarshal(current.data, &now) != nil {
+		return false
+	}
+	configured := map[string]bool{}
+	for _, original := range credentials {
+		configured[original.name] = original.exists
+	}
+	check := func(key string, value any) bool {
+		if bytes.Equal(old[key], now[key]) {
+			return true
+		}
+		want, err := json.Marshal(value)
+		return err == nil && (bytes.Equal(now[key], want) || (len(now[key]) == 0 && (bytes.Equal(want, []byte("false")) || bytes.Equal(want, []byte(`""`)))))
+	}
+	if !check("version", tunnelSecretVersion) ||
+		!check("runtime_key_configured", configured[tunnelRuntimeSecretName] || proposed.APIKey != "") {
+		return false
+	}
+	if !bytes.Equal(old["api_key"], now["api_key"]) {
+		want := ""
+		if configured[tunnelRuntimeSecretName] || proposed.APIKey != "" {
+			want = secretFileMarker
+		}
+		if !check("api_key", want) {
+			return false
+		}
+	}
+	var oldAdmin, nowAdmin map[string]json.RawMessage
+	if len(old["admin"]) > 0 && json.Unmarshal(old["admin"], &oldAdmin) != nil {
+		return false
+	}
+	if len(now["admin"]) > 0 && json.Unmarshal(now["admin"], &nowAdmin) != nil {
+		return false
+	}
+	checkAdmin := func(key string, value any) bool {
+		if bytes.Equal(oldAdmin[key], nowAdmin[key]) {
+			return true
+		}
+		want, err := json.Marshal(value)
+		return err == nil && (bytes.Equal(nowAdmin[key], want) || (len(nowAdmin[key]) == 0 && (bytes.Equal(want, []byte("false")) || bytes.Equal(want, []byte(`""`)))))
+	}
+	return checkAdmin("key_configured", configured[tunnelAdminSecretName] || proposed.Admin.Key != "") &&
+		checkAdmin("enabled", tunnel.AdminEnabled(proposed)) &&
+		checkAdmin("organization_id", proposed.Admin.OrganizationID) &&
+		checkAdmin("workspace_id", proposed.Admin.WorkspaceID) &&
+		checkAdmin("tenant_id", proposed.Admin.TenantID) &&
+		checkAdmin("verified", proposed.Admin.Verified) &&
+		checkAdmin("read_access", proposed.Admin.ReadAccess) &&
+		checkAdmin("manage_access", proposed.Admin.ManageAccess)
+}
+
+func tunnelKnownFieldsUnchanged(before, current fileSnapshot) bool {
+	var old, now map[string]json.RawMessage
+	if before.exists && json.Unmarshal(before.data, &old) != nil {
+		return false
+	}
+	if current.exists && json.Unmarshal(current.data, &now) != nil {
+		return false
+	}
+	for _, key := range []string{"version", "runtime_key_configured", "api_key"} {
+		if !bytes.Equal(old[key], now[key]) {
+			return false
+		}
+	}
+	var oldAdmin, nowAdmin map[string]json.RawMessage
+	if len(old["admin"]) > 0 && json.Unmarshal(old["admin"], &oldAdmin) != nil {
+		return false
+	}
+	if len(now["admin"]) > 0 && json.Unmarshal(now["admin"], &nowAdmin) != nil {
+		return false
+	}
+	for _, key := range []string{"key_configured", "enabled", "organization_id", "workspace_id", "tenant_id", "verified", "read_access", "manage_access"} {
+		if !bytes.Equal(oldAdmin[key], nowAdmin[key]) {
+			return false
+		}
+	}
+	return true
+}
+
+func tunnelRollbackOnlyKnownFields(before, current fileSnapshot) bool {
+	var previous, next map[string]json.RawMessage
+	if before.exists && json.Unmarshal(before.data, &previous) != nil {
+		return false
+	}
+	if current.exists && json.Unmarshal(current.data, &next) != nil {
+		return false
+	}
+	if (before.exists && previous == nil) || (current.exists && next == nil) {
+		return false
+	}
+	if !onlyKnownTunnelFieldsChanged(previous, next, map[string]bool{"version": true, "runtime_key_configured": true, "api_key": true, "admin": true}) {
+		return false
+	}
+	var previousAdmin, nextAdmin map[string]json.RawMessage
+	if len(previous["admin"]) > 0 && json.Unmarshal(previous["admin"], &previousAdmin) != nil {
+		return false
+	}
+	if len(next["admin"]) > 0 && json.Unmarshal(next["admin"], &nextAdmin) != nil {
+		return false
+	}
+	return onlyKnownTunnelFieldsChanged(previousAdmin, nextAdmin, map[string]bool{
+		"key_configured": true, "enabled": true, "organization_id": true,
+		"workspace_id": true, "tenant_id": true, "verified": true,
+		"read_access": true, "manage_access": true,
+	})
+}
+
+func onlyKnownTunnelFieldsChanged(before, next map[string]json.RawMessage, known map[string]bool) bool {
+	for key, value := range before {
+		if !known[key] && !bytes.Equal(value, next[key]) {
+			return false
+		}
+	}
+	for key, value := range next {
+		if !known[key] && !bytes.Equal(value, before[key]) {
+			return false
+		}
+	}
+	return true
 }

@@ -20,7 +20,7 @@ func gitPaths(raw string) ([]string, error) {
 		return nil, nil
 	}
 	if strings.HasPrefix(raw, "[output truncated") || !strings.HasSuffix(raw, "\x00") {
-		return nil, errors.New("Git pathname listing is incomplete")
+		return nil, errors.New("git pathname listing is incomplete")
 	}
 	paths := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
 	for _, p := range paths {
@@ -86,7 +86,7 @@ func gitMutationPaths(ctx context.Context, workspaces *workspace.Manager, loc gi
 	for _, candidate := range candidates {
 		absolute := filepath.Join(loc.RepoRoot, filepath.FromSlash(candidate))
 		if !isWithinGitDir(loc.RepoRoot, absolute) {
-			return nil, fmt.Errorf("Git pathname escapes repository: %s", candidate)
+			return nil, fmt.Errorf("git pathname escapes repository: %s", candidate)
 		}
 		selected := false
 		for i, parent := range parents {
@@ -100,7 +100,7 @@ func gitMutationPaths(ctx context.Context, workspaces *workspace.Manager, loc gi
 		}
 		// A recursive parent alone does not authorize a symlink to another root.
 		if _, err := workspaces.ResolvePath(loc.Workspace.ID, loc.RepoRoot, absolute, false); err != nil {
-			return nil, fmt.Errorf("Git target %q: %w", candidate, err)
+			return nil, fmt.Errorf("git target %q: %w", candidate, err)
 		}
 		seen[candidate] = true
 		paths = append(paths, candidate)
@@ -133,7 +133,7 @@ func runGitOptions(ctx context.Context, cwd string, opts gitexec.Options, args .
 	defer cancel()
 	result, err := gitexec.OrThrowWithOptions(runCtx, cwd, opts, args...)
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-		return gitexec.Result{}, fmt.Errorf("Git timed out after %s", gitTimeout)
+		return gitexec.Result{}, fmt.Errorf("git timed out after %s", gitTimeout)
 	}
 	return result, err
 }
@@ -144,7 +144,7 @@ func gitIndexPath(ctx context.Context, loc gitLocation) (string, error) {
 		return "", err
 	}
 	if r.Stdout == "" {
-		return "", errors.New("Git did not resolve index")
+		return "", errors.New("git did not resolve index")
 	}
 	if filepath.IsAbs(r.Stdout) {
 		return filepath.Clean(r.Stdout), nil
@@ -161,7 +161,7 @@ func gitIndexBytes(path string) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, false, errors.New("Git index is not a regular file")
+		return nil, false, errors.New("git index is not a regular file")
 	}
 	data, err := os.ReadFile(path)
 	return data, true, err
@@ -173,7 +173,7 @@ func gitIndexEquals(path string, expected []byte, present bool) error {
 		return err
 	}
 	if ok != present || !bytes.Equal(current, expected) {
-		return errors.New("Git index changed during operation")
+		return errors.New("git index changed during operation")
 	}
 	return nil
 }
@@ -187,7 +187,7 @@ func preserveGitIndexMode(path string, lock *os.File) error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return errors.New("Git index is not a regular file")
+		return errors.New("git index is not a regular file")
 	}
 	return lock.Chmod(info.Mode().Perm())
 }
@@ -197,7 +197,7 @@ func preserveGitIndexMode(path string, lock *os.File) error {
 func gitPublishIndex(path string, next []byte, prior []byte, priorPresent bool) error {
 	lock, err := os.OpenFile(path+".lock", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return fmt.Errorf("Git index is locked: %w", err)
+		return fmt.Errorf("git index is locked: %w", err)
 	}
 	defer os.Remove(path + ".lock")
 	if err := gitIndexEquals(path, prior, priorPresent); err != nil {
@@ -279,7 +279,7 @@ func gitStageValidated(ctx context.Context, workspaces *workspace.Manager, loc g
 		return nil, err
 	}
 	if _, err := workspaces.ResolvePath(loc.Workspace.ID, loc.RepoRoot, index, false); err != nil {
-		return nil, fmt.Errorf("Git index escapes authorized roots: %w", err)
+		return nil, fmt.Errorf("git index escapes authorized roots: %w", err)
 	}
 	before, hadIndex, err := gitIndexBytes(index)
 	if err != nil {
@@ -308,7 +308,7 @@ func gitStageValidated(ctx context.Context, workspaces *workspace.Manager, loc g
 	_, err = runGitOptions(ctx, loc.RepoRoot, gitexec.Options{IndexFile: name, Input: gitLiteralPathspecInput(paths)},
 		"add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul")
 	if err != nil {
-		return nil, fmt.Errorf("Git staging failed without changing the active index: %w", err)
+		return nil, fmt.Errorf("git staging failed without changing the active index: %w", err)
 	}
 	after, ok, err := gitIndexBytes(name)
 	if err != nil {

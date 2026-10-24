@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -441,5 +442,167 @@ func TestConfigWriteGuardRejectsSymlinkRoot(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(target, "config.json")); !os.IsNotExist(err) {
 		t.Fatalf("save wrote through symlink root: %v", err)
+	}
+}
+
+func TestConfigWriteGuardRejectsLostTunnelMetadataWithStoredCredentials(t *testing.T) {
+	t.Cleanup(secretstore.UseFileForTesting())
+	for _, credential := range []string{"runtime", "admin"} {
+		t.Run(credential, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("CM_CONFIG_DIR", root)
+			cfg := Default()
+			if credential == "runtime" {
+				cfg.Tunnel.APIKey = "test-runtime-key"
+			} else {
+				cfg.Tunnel.Admin.Key = "test-admin-key"
+			}
+			if err := SaveAt(root, cfg); err != nil {
+				t.Fatal(err)
+			}
+			configPath := filepath.Join(root, "config.json")
+			before, err := os.ReadFile(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			metadataPath := filepath.Join(root, "tunnel.json")
+			if err := os.Remove(metadataPath); err != nil {
+				t.Fatal(err)
+			}
+			for _, operation := range []func() error{
+				func() error { _, err := LoadAt(root); return err },
+				func() error { return SaveAt(root, cfg) },
+			} {
+				if err := operation(); err == nil || !strings.Contains(err.Error(), "metadata is missing") {
+					t.Fatalf("operation accepted lost tunnel metadata: %v", err)
+				}
+			}
+			if after, err := os.ReadFile(configPath); err != nil || string(after) != string(before) {
+				t.Fatalf("config changed after lost tunnel metadata: %v", err)
+			}
+			if _, err := os.Lstat(metadataPath); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("missing tunnel metadata was regenerated: %v", err)
+			}
+			name := tunnelRuntimeSecretName
+			want := cfg.Tunnel.APIKey
+			if credential == "admin" {
+				name = tunnelAdminSecretName
+				want = cfg.Tunnel.Admin.Key
+			}
+			if got, err := secretstore.New(root).Get(name); err != nil || got != want {
+				t.Fatalf("credential changed after rejected recovery: %v", err)
+			}
+		})
+	}
+}
+
+func TestConfigWriteGuardRefusesTunnelRollbackAfterConcurrentConfigChange(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	configPath := filepath.Join(root, "config.json")
+	secretPath := filepath.Join(root, "tunnel.json")
+	if err := os.WriteFile(configPath, []byte(`{"http":{"mcp":{"port":41001}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretPath, []byte(`{"version":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	concurrentConfig := []byte(`{"http":{"mcp":{"port":41002}}}`)
+	concurrentSecret := []byte(`{"version":1,"other_writer":"retained"}`)
+	err := saveAtWithSecretSaver(configPath, secretPath, Default(), func(string, tunnel.Config) error {
+		if err := os.WriteFile(configPath, concurrentConfig, 0600); err != nil {
+			return err
+		}
+		if err := os.WriteFile(secretPath, concurrentSecret, 0600); err != nil {
+			return err
+		}
+		return errors.New("injected secret save failure")
+	})
+	if err == nil || !strings.Contains(err.Error(), "refuse configuration rollback") {
+		t.Fatalf("concurrent save should block both rollbacks: %v", err)
+	}
+	for _, tc := range []struct {
+		path string
+		want []byte
+	}{
+		{configPath, concurrentConfig}, {secretPath, concurrentSecret},
+	} {
+		if actual, err := os.ReadFile(tc.path); err != nil || string(actual) != string(tc.want) {
+			t.Fatalf("concurrent state overwritten at %s: %s, %v", tc.path, actual, err)
+		}
+	}
+}
+
+func TestConfigWriteGuardPreservesConcurrentTunnelMetadataWithoutConfigChange(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	configPath := filepath.Join(root, "config.json")
+	secretPath := filepath.Join(root, "tunnel.json")
+	if err := os.WriteFile(configPath, []byte(`{"http":{"mcp":{"port":41001}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	original := []byte(`{"version":1}`)
+	if err := os.WriteFile(secretPath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	concurrentSecret := []byte(`{"version":1,"other_writer":"retained"}`)
+	err := saveAtWithSecretSaver(configPath, secretPath, Default(), func(string, tunnel.Config) error {
+		if err := os.WriteFile(secretPath, concurrentSecret, 0600); err != nil {
+			return err
+		}
+		return errors.New("injected write failure after concurrent metadata mutation")
+	})
+	if err == nil || !strings.Contains(err.Error(), "refuse tunnel rollback") {
+		t.Fatalf("unsafe tunnel rollback did not fail closed: %v", err)
+	}
+	actual, err := os.ReadFile(secretPath)
+	if err != nil || !bytes.Equal(actual, concurrentSecret) {
+		t.Fatalf("newer tunnel metadata was overwritten by stale rollback: %q, %v", actual, err)
+	}
+	actual, err = os.ReadFile(configPath)
+	if err != nil || string(actual) != `{"http":{"mcp":{"port":41001}}}` {
+		t.Fatalf("failed config save did not restore unchanged config: %q, %v", actual, err)
+	}
+}
+
+func TestConfigWriteGuardRejectsOrphanedTunnelCredentialMarker(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	if err := SaveAt(root, Default()); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "config.json")
+	corrupt := []byte(`{"tunnel":{"api_key":"<secret-file>"}}`)
+	if err := os.WriteFile(path, corrupt, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadAt(root); err == nil || !strings.Contains(err.Error(), "metadata is missing") {
+		t.Fatalf("accepted missing tunnel metadata for configured credential: %v", err)
+	}
+	if err := SaveAt(root, Default()); err == nil || !strings.Contains(err.Error(), "metadata is missing") {
+		t.Fatalf("overwrote orphaned credential marker: %v", err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != string(corrupt) {
+		t.Fatalf("orphaned config changed: %v", err)
+	}
+}
+
+func TestConfigWriteGuardAllowsUnrelatedSecretWithoutTunnelMetadata(t *testing.T) {
+	t.Cleanup(secretstore.UseFileForTesting())
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	if err := SaveAt(root, Default()); err != nil {
+		t.Fatal(err)
+	}
+	store := secretstore.New(root)
+	name := secretstore.AccountName(secretstore.DomainTelegram, "dummy")
+	if err := store.Put(name, "test-unrelated-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveAt(root, Default()); err != nil {
+		t.Fatalf("rejected ordinary settings save with unrelated credential: %v", err)
+	}
+	if value, err := store.Get(name); err != nil || value != "test-unrelated-secret" {
+		t.Fatalf("unrelated credential changed: %v", err)
 	}
 }

@@ -22,6 +22,12 @@ func TestRuntimePersistenceHasNoLegacyFormatReadersOrCGMBundles(t *testing.T) {
 		filepath.FromSlash("releaseverify/verify.go"): {
 			`"gopkg.in/yaml.v3"`: true, // Repository release configuration verification, not runtime persistence.
 		},
+		filepath.FromSlash("plan/render_v2.go"): {
+			`"gopkg.in/yaml.v3"`: true, // Canonical V2 plan frontmatter writer, not runtime configuration persistence.
+		},
+		filepath.FromSlash("plan/yaml_v2.go"): {
+			`"gopkg.in/yaml.v3"`: true, // V2 plan frontmatter parser and schema validator, not runtime configuration persistence.
+		},
 	}
 	err := filepath.WalkDir(internalRoot, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {

@@ -20,6 +20,7 @@ var (
 	ErrTunnelAdminManageRequired   = errors.New("tunnel admin key does not have verified Manage access")
 	ErrTunnelRuntimeConfigRequired = errors.New("configured tunnel id and runtime API key are required")
 	ErrTunnelAdminAPIKeyRequired   = errors.New("OpenAI admin key is required")
+	ErrTunnelConfigurationChanged  = errors.New("tunnel configuration changed during remote operation")
 )
 
 type ManagedTunnelRuntimeKeyRequiredError struct {
@@ -364,23 +365,38 @@ func VerifyTunnelAdminKey(ctx context.Context) (int, tunnel.AdminScope, error) {
 		return 0, tunnel.AdminScope{}, err
 	}
 	scope := tunnel.AdminScopeFromConfig(cfg.Tunnel)
-	access, count, err := tunnel.VerifyAdminKey(ctx, cfg.Tunnel)
-	if err != nil {
-		span.FailMessage("Stored tunnel admin access verification failed", errors.New("tunnel admin verification failed"), tunnelAdminScopeFields(scope)...)
-		if tunnel.AdminVerified(cfg.Tunnel) || cfg.Tunnel.Admin.ReadAccess || cfg.Tunnel.Admin.ManageAccess {
-			previous := cfg
-			tunnel.InvalidateAdminVerification(&cfg.Tunnel)
-			if _, _, persistErr := saveConfigMutation(ctx, previous, cfg); persistErr != nil {
-				return 0, scope, errors.Join(err, fmt.Errorf("invalidate stale tunnel admin verification: %w", persistErr))
-			}
+	access, count, verifyErr := tunnel.VerifyAdminKey(ctx, cfg.Tunnel)
+	persistErr := withStaticSettingTransaction(func() error {
+		current, err := config.Load()
+		if err != nil {
+			return err
 		}
-		return 0, scope, err
+		if current.Tunnel.Admin != cfg.Tunnel.Admin || current.Tunnel.ControlPlaneBaseURL != cfg.Tunnel.ControlPlaneBaseURL {
+			return ErrTunnelConfigurationChanged
+		}
+		next := current
+		if verifyErr != nil {
+			if !tunnel.AdminVerified(next.Tunnel) {
+				return nil
+			}
+			tunnel.InvalidateAdminVerification(&next.Tunnel)
+			_, _, err = saveConfigMutation(ctx, current, next)
+			return err
+		}
+		tunnel.MarkAdminVerified(&next.Tunnel, access)
+		_, _, err = saveConfigMutation(ctx, current, next, config.SaveWithTunnelAdminVerification)
+		return err
+	})
+	if verifyErr != nil {
+		span.FailMessage("Stored tunnel admin access verification failed", errors.New("tunnel admin verification failed"), tunnelAdminScopeFields(scope)...)
+		if persistErr != nil {
+			return 0, scope, errors.Join(verifyErr, fmt.Errorf("invalidate stale tunnel admin verification: %w", persistErr))
+		}
+		return 0, scope, verifyErr
 	}
-	previous := cfg
-	tunnel.MarkAdminVerified(&cfg.Tunnel, access)
-	if _, _, err := saveConfigMutation(ctx, previous, cfg, config.SaveWithTunnelAdminVerification); err != nil {
-		span.FailMessage("Stored tunnel admin access persistence failed", err, tracepkg.Bool("read_access", access.Read), tracepkg.Bool("manage_access", access.Manage))
-		return 0, scope, err
+	if persistErr != nil {
+		span.FailMessage("Stored tunnel admin access persistence failed", persistErr, tracepkg.Bool("read_access", access.Read), tracepkg.Bool("manage_access", access.Manage))
+		return 0, scope, persistErr
 	}
 	span.EndMessage("Stored tunnel admin access verified", append(tunnelAdminScopeFields(scope), tracepkg.Bool("read_access", access.Read), tracepkg.Bool("manage_access", access.Manage), tracepkg.Int("tunnel_count", count))...)
 	return count, scope, nil
@@ -641,11 +657,10 @@ func DeleteManagedTunnel(ctx context.Context, id string, clearConfig bool) (Mana
 		return ManagedTunnelResult{}, errors.New("cannot delete the configured OpenAI tunnel while MCP HTTP is disabled")
 	}
 	clearConfigured := clearConfig && configuredTunnel
-	var clearedConfig config.Config
 	if clearConfigured {
-		clearedConfig = cfg
-		clearedConfig.Tunnel = tunnel.ClearRuntimeConfig(clearedConfig.Tunnel)
-		if err := config.Validate(clearedConfig); err != nil {
+		preflight := cfg
+		preflight.Tunnel = tunnel.ClearRuntimeConfig(preflight.Tunnel)
+		if err := config.Validate(preflight); err != nil {
 			return ManagedTunnelResult{}, err
 		}
 	}
@@ -657,16 +672,35 @@ func DeleteManagedTunnel(ctx context.Context, id string, clearConfig bool) (Mana
 	if err != nil {
 		return ManagedTunnelResult{}, err
 	}
-	cleared := clearConfigured && cfg.Tunnel.ID == metadata.ID
-	if cleared {
-		save := func(next config.Config) error {
-			return config.SaveWithTunnelCredentialMutations(next, config.TunnelCredentialMutations{
-				RuntimeKey: config.TunnelCredentialMutation{Operation: config.TunnelCredentialClear},
-			})
-		}
-		if _, _, err := saveConfigMutationWithoutRollback(ctx, clearedConfig, save); err != nil {
+	cleared := false
+	if clearConfigured && cfg.Tunnel.ID == metadata.ID {
+		if err := withStaticSettingTransaction(func() error {
+			current, err := config.Load()
+			if err != nil {
+				return err
+			}
+			if current.Tunnel != cfg.Tunnel {
+				return ErrTunnelConfigurationChanged
+			}
+			if !current.HTTP.MCP.Enabled {
+				return errors.New("cannot delete the configured OpenAI tunnel while MCP HTTP is disabled")
+			}
+			next := current
+			next.Tunnel = tunnel.ClearRuntimeConfig(current.Tunnel)
+			if err := config.Validate(next); err != nil {
+				return err
+			}
+			save := func(next config.Config) error {
+				return config.SaveWithTunnelCredentialMutations(next, config.TunnelCredentialMutations{
+					RuntimeKey: config.TunnelCredentialMutation{Operation: config.TunnelCredentialClear},
+				})
+			}
+			_, _, err = saveConfigMutationWithoutRollback(ctx, next, save)
+			return err
+		}); err != nil {
 			return ManagedTunnelResult{}, err
 		}
+		cleared = true
 	}
 	if err := config.RemoveTunnelMetadataContext(ctx, metadata.ID); err != nil {
 		return ManagedTunnelResult{}, err
@@ -721,10 +755,24 @@ func saveManagedTunnelConfig(ctx context.Context, previous, next config.Config, 
 	if replaceRuntimeKey {
 		mutations.RuntimeKey = config.TunnelCredentialMutation{Operation: config.TunnelCredentialSet, Value: next.Tunnel.APIKey}
 	}
-	_, _, err := saveConfigMutation(ctx, previous, next, func(cfg config.Config) error {
-		return config.SaveWithTunnelCredentialMutations(cfg, mutations)
+	return withStaticSettingTransaction(func() error {
+		current, err := config.Load()
+		if err != nil {
+			return err
+		}
+		if current.Tunnel != previous.Tunnel {
+			return ErrTunnelConfigurationChanged
+		}
+		updated := current
+		updated.Tunnel = next.Tunnel
+		if err := config.Validate(updated); err != nil {
+			return err
+		}
+		_, _, err = saveConfigMutation(ctx, current, updated, func(cfg config.Config) error {
+			return config.SaveWithTunnelCredentialMutations(cfg, mutations)
+		})
+		return err
 	})
-	return err
 }
 
 func tunnelRuntimeInputFields(input TunnelRuntimeInput) []string {

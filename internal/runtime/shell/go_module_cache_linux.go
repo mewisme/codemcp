@@ -83,35 +83,35 @@ func validateOperatorGoModuleCache(source, workspaceRoot string) (string, error)
 		// if an operator accidentally copies credentials into it, do not
 		// expose protected directories to every managed agent.
 		if path != resolved && sandboxForbiddenExecutablePath(path) {
-			return errors.New("Go module stage contains a protected host path")
+			return errors.New("go module stage contains a protected host path")
 		}
 		entries++
 		if entries > maxEntries {
-			return errors.New("Go module stage exceeds file count budget")
+			return errors.New("go module stage exceeds file count budget")
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
-			return errors.New("Go module stage contains a symlink")
+			return errors.New("go module stage contains a symlink")
 		}
 		info, err := entry.Info()
 		if err != nil {
 			return err
 		}
 		if !info.IsDir() && !info.Mode().IsRegular() {
-			return errors.New("Go module stage contains a special file")
+			return errors.New("go module stage contains a special file")
 		}
 		if info.Mode().Perm()&0022 != 0 {
-			return errors.New("Go module stage contains a group/world writable entry")
+			return errors.New("go module stage contains a group/world writable entry")
 		}
 		if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Uid != 0 && stat.Uid != uint32(os.Geteuid()) {
-			return errors.New("Go module stage contains a file owned by another account")
+			return errors.New("go module stage contains a file owned by another account")
 		}
 		if info.Mode().IsRegular() {
 			if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Nlink != 1 {
-				return errors.New("Go module stage contains a hardlinked file")
+				return errors.New("go module stage contains a hardlinked file")
 			}
 			bytes += info.Size()
 			if bytes > maxBytes {
-				return errors.New("Go module stage exceeds total byte budget")
+				return errors.New("go module stage exceeds total byte budget")
 			}
 		}
 		return nil

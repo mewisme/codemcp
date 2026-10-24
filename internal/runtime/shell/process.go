@@ -1007,10 +1007,6 @@ func (m *ProcessManager) get(workspaceID, id string) (*managedProcess, error) {
 	return m.find(context.Background(), workspaceID, id, false)
 }
 
-func (m *ProcessManager) getFor(ctx context.Context, workspaceID, id string) (*managedProcess, error) {
-	return m.find(ctx, workspaceID, id, true)
-}
-
 func (m *ProcessManager) closedOwnerLocked(ctx context.Context) bool {
 	owner := agentKey(ctx)
 	_, closed := m.closedAgents[owner]

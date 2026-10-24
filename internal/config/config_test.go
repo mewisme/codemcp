@@ -915,10 +915,12 @@ func TestConfigJSONSaveDeepMergesUnknownKeys(t *testing.T) {
 	}
 }
 
-func TestConfigSaveRollsBackMainConfigWhenTunnelSecretWriteFails(t *testing.T) {
+func TestConfigSavePreservesDivergentTunnelMetadataForRecovery(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv(configformat.EnvConfigDir, root)
 	configPath := filepath.Join(root, "config.json")
 	secretPath := filepath.Join(root, "tunnel.json")
+	divergentMetadata := []byte(`{"api_key":"partial-new-secret"}`)
 	original := []byte(`{"server":{"port":4100},"admin":{"enabled":false,"port":4200},"auth":{"mcp_enabled":false,"admin_enabled":false},"tunnel":{"enabled":false}}`)
 	if err := os.WriteFile(configPath, original, 0600); err != nil {
 		t.Fatal(err)
@@ -931,7 +933,9 @@ func TestConfigSaveRollsBackMainConfigWhenTunnelSecretWriteFails(t *testing.T) {
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.APIKey = "new-secret"
 	called := false
-	if err := saveAtWithSecretSaver(configPath, secretPath, cfg, func(path string, value tunnel.Config) error {
+	var attemptedConfig []byte
+	failure := errors.New("injected tunnel secret write failure")
+	err := saveAtWithSecretSaver(configPath, secretPath, cfg, func(path string, _ tunnel.Config) error {
 		called = true
 		data, readErr := os.ReadFile(configPath)
 		if readErr != nil {
@@ -940,12 +944,14 @@ func TestConfigSaveRollsBackMainConfigWhenTunnelSecretWriteFails(t *testing.T) {
 		if string(data) == string(original) {
 			t.Fatal("main config was not written before secret persistence")
 		}
-		if writeErr := os.WriteFile(path, []byte(`{"api_key":"partial-new-secret"}`), 0600); writeErr != nil {
+		attemptedConfig = data
+		if writeErr := os.WriteFile(path, divergentMetadata, 0600); writeErr != nil {
 			return writeErr
 		}
-		return errors.New("injected tunnel secret write failure")
-	}); err == nil {
-		t.Fatal("expected tunnel secret write failure")
+		return failure
+	})
+	if !errors.Is(err, failure) || !strings.Contains(err.Error(), "refuse tunnel rollback") || !strings.Contains(err.Error(), "explicit recovery required") {
+		t.Fatalf("divergent tunnel metadata failure = %v", err)
 	}
 	if !called {
 		t.Fatal("secret saver was not called")
@@ -954,18 +960,85 @@ func TestConfigSaveRollsBackMainConfigWhenTunnelSecretWriteFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(saved) != string(original) {
-		t.Fatalf("main config was not rolled back:\n%s", saved)
+	if string(saved) != string(attemptedConfig) {
+		t.Fatalf("main config was overwritten despite divergent tunnel metadata:\n%s", saved)
 	}
 	secret, err := os.ReadFile(secretPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(secret) != `{"api_key":"old-secret"}` {
-		t.Fatalf("tunnel secret was not rolled back: %s", secret)
+	if string(secret) != string(divergentMetadata) {
+		t.Fatalf("divergent tunnel metadata was overwritten: %s", secret)
+	}
+	markerPath := filepath.Join(root, configRecoveryMarker)
+	marker, err := os.ReadFile(markerPath)
+	if err != nil || string(marker) != "explicit recovery required\n" {
+		t.Fatalf("missing or unexpected recovery marker: %q, %v", marker, err)
+	}
+	if info, err := os.Stat(markerPath); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("recovery marker mode = %v, %v", info, err)
+	}
+	if _, err := LoadAt(root); err == nil || !strings.Contains(err.Error(), "explicit root recovery required") {
+		t.Fatalf("incomplete save was not fenced on load: %v", err)
+	}
+	if err := SaveAt(root, cfg); err == nil || !strings.Contains(err.Error(), "explicit root recovery required") {
+		t.Fatalf("incomplete save was not fenced on subsequent save: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(root, ".cm-root")); !os.IsNotExist(err) {
 		t.Fatalf("failed legacy config save created managed root metadata: %v", err)
+	}
+}
+
+func TestConfigSaveRollsBackMainConfigWhenTunnelSecretWriteFails(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(configformat.EnvConfigDir, root)
+	configPath := filepath.Join(root, "config.json")
+	secretPath := filepath.Join(root, "tunnel.json")
+	original := []byte(`{"http":{"mcp":{"port":41001}}}`)
+	originalMetadata := []byte(`{"api_key":"old-secret"}`)
+	if err := os.WriteFile(configPath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretPath, originalMetadata, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Default()
+	cfg.HTTP.MCP.Auth.Enabled = false
+	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
+	cfg.Tunnel.APIKey = "new-secret"
+	failure := errors.New("injected failure without metadata mutation")
+	called := false
+	err := saveAtWithSecretSaver(configPath, secretPath, cfg, func(_ string, _ tunnel.Config) error {
+		called = true
+		current, err := os.ReadFile(configPath)
+		if err != nil {
+			return err
+		}
+		if string(current) == string(original) {
+			t.Fatal("main config was not written before secret persistence")
+		}
+		return failure
+	})
+	if !called || !errors.Is(err, failure) {
+		t.Fatalf("expected injected secret save failure: called=%v, err=%v", called, err)
+	}
+	for _, file := range []struct {
+		path string
+		want []byte
+	}{
+		{configPath, original},
+		{secretPath, originalMetadata},
+	} {
+		got, err := os.ReadFile(file.path)
+		if err != nil || string(got) != string(file.want) {
+			t.Fatalf("safe rollback did not restore %s: %q, %v", file.path, got, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(root, configRecoveryMarker)); !os.IsNotExist(err) {
+		t.Fatalf("successful rollback left recovery marker: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".cm-root")); !os.IsNotExist(err) {
+		t.Fatalf("failed save created managed root metadata: %v", err)
 	}
 }
 

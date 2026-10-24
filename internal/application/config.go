@@ -1,6 +1,7 @@
 package application
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -66,13 +67,32 @@ type InitOptions struct {
 }
 
 type InitResult struct {
-	Config     config.Config
-	ConfigPath string
-	Format     configformat.Format
-	MCPToken   string
+	Config             config.Config
+	ConfigPath         string
+	Format             configformat.Format
+	MCPToken           string
+	RuntimeSyncPending bool
 }
 
-func Initialize(options InitOptions) (result InitResult, resultErr error) {
+func Initialize(options InitOptions) (InitResult, error) {
+	var result InitResult
+	err := withConfigRootTransaction(config.RootPath(), func() error {
+		var err error
+		result, err = initializeConfiguration(options)
+		if err != nil {
+			return err
+		}
+		if options.Force {
+			if _, _, reloadErr := reloadPersistedConfigIfRunning(options.Context); reloadErr != nil {
+				result.RuntimeSyncPending = true
+			}
+		}
+		return nil
+	})
+	return result, err
+}
+
+func initializeConfiguration(options InitOptions) (result InitResult, resultErr error) {
 	ctx := options.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -97,11 +117,23 @@ func Initialize(options InitOptions) (result InitResult, resultErr error) {
 	}
 	cfg := config.Default()
 	if source.Exists {
+		if err := config.ValidateExistingRootState(config.RootPath()); err != nil {
+			return InitResult{}, fmt.Errorf("validate existing configuration before token rotation: %w", err)
+		}
 		cfg, err = config.Load()
 		if err != nil {
 			return InitResult{}, fmt.Errorf("load existing configuration: %w", err)
 		}
+		storedToken, tokenErr := auth.LoadToken(config.RootPath(), "mcp")
+		if tokenErr != nil && !errors.Is(tokenErr, secretstore.ErrNotFound) {
+			return InitResult{}, errors.Join(fmt.Errorf("inspect existing MCP credential before token rotation: %w", tokenErr), ErrConfigReconciliationRequired)
+		}
+		if (cfg.HTTP.MCP.Auth.TokenHash == "" && tokenErr == nil) ||
+			(cfg.HTTP.MCP.Auth.TokenHash != "" && (tokenErr != nil || !auth.VerifyToken(storedToken, cfg.HTTP.MCP.Auth.TokenHash))) {
+			return InitResult{}, errors.Join(errors.New("configured MCP credential is missing or inconsistent; explicit recovery required"), ErrConfigReconciliationRequired)
+		}
 	}
+	previousMCPHash := cfg.HTTP.MCP.Auth.TokenHash
 	tokenSpan := tracepkg.Start(ctx, "AUTH", "auth.tokens.generate", "Generating initial authentication tokens", tracepkg.String("kinds", "mcp"))
 	mcpToken := auth.GenerateToken("mcp")
 	tokenSpan.EndMessage("Initial authentication tokens generated", tracepkg.Bool("mcp_generated", true))
@@ -119,15 +151,43 @@ func Initialize(options InitOptions) (result InitResult, resultErr error) {
 			return InitResult{}, fmt.Errorf("persist initial configuration before generating secret state: %w", err)
 		}
 	}
+	var freshFiles []initialConfigFile
+	if !source.Exists {
+		freshFiles, err = snapshotInitialConfigFiles(config.RootPath())
+		if err != nil {
+			return InitResult{}, errors.Join(fmt.Errorf("inspect fresh configuration before storing token: %w", err), ErrConfigReconciliationRequired)
+		}
+	}
 	rollbackSecrets, err := replaceAuthSecrets(config.RootPath(), map[string]string{"mcp": mcpToken})
 	if err != nil {
+		if !source.Exists {
+			if rollbackErr := rollbackInitialConfigFiles(freshFiles); rollbackErr != nil {
+				err = errors.Join(err, fmt.Errorf("roll back fresh configuration: %w", rollbackErr), ErrConfigReconciliationRequired)
+			}
+			if entries, readErr := os.ReadDir(filepath.Join(config.RootPath(), "state", "secrets")); readErr == nil && len(entries) > 0 {
+				err = errors.Join(err, errors.New("secret state remains after failed initialization; explicit recovery required"), ErrConfigReconciliationRequired)
+			} else if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+				err = errors.Join(err, fmt.Errorf("inspect secret state after failed initialization: %w", readErr), ErrConfigReconciliationRequired)
+			}
+		}
 		return InitResult{}, fmt.Errorf("store initial authentication tokens: %w", err)
 	}
 	path := source.Path
 	persistSpan := tracepkg.Start(ctx, "CONFIG", "config.persist", "Persisting initial configuration", tracepkg.String("path", path), tracepkg.String("format", string(configformat.JSON)), tracepkg.Bool("replace", source.Exists), tracepkg.Bool("atomic", true))
 	if source.Exists {
 		if err := config.Save(cfg); err != nil {
-			err = errors.Join(err, rollbackSecrets())
+			committed, loadErr := config.Load()
+			if loadErr != nil {
+				err = errors.Join(err, fmt.Errorf("verify MCP credential revision after failed persistence: %w", loadErr), ErrConfigReconciliationRequired)
+			} else if committed.HTTP.MCP.Auth.TokenHash != auth.HashToken(mcpToken) {
+				if committed.HTTP.MCP.Auth.TokenHash != previousMCPHash {
+					err = errors.Join(err, errors.New("MCP credential revision changed during persistence"), ErrConfigReconciliationRequired)
+				} else if rollbackErr := rollbackSecrets(); rollbackErr != nil {
+					err = errors.Join(err, rollbackErr, ErrConfigReconciliationRequired)
+				}
+			} else {
+				err = errors.Join(err, ErrConfigReconciliationRequired)
+			}
 			persistSpan.FailMessage("Initial configuration persistence failed", err)
 			return InitResult{}, err
 		}
@@ -142,6 +202,68 @@ func Initialize(options InitOptions) (result InitResult, resultErr error) {
 	return result, nil
 }
 
+type initialConfigFile struct {
+	path string
+	info os.FileInfo
+	data []byte
+}
+
+func snapshotInitialConfigFiles(root string) ([]initialConfigFile, error) {
+	files := make([]initialConfigFile, 0, 2)
+	for _, name := range []string{"config.json", ".cm-root"} {
+		path := filepath.Join(root, name)
+		info, err := os.Lstat(path)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("fresh configuration file is not regular: %s", path)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, initialConfigFile{path: path, info: info, data: data})
+	}
+	return files, nil
+}
+
+func rollbackInitialConfigFiles(files []initialConfigFile) error {
+	if len(files) == 0 {
+		return errors.New("fresh configuration snapshot is empty")
+	}
+	for _, file := range files {
+		info, err := os.Lstat(file.path)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || !os.SameFile(info, file.info) {
+			return fmt.Errorf("fresh configuration file changed before rollback: %s", file.path)
+		}
+		data, err := os.ReadFile(file.path)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(data, file.data) {
+			return fmt.Errorf("fresh configuration content changed before rollback: %s", file.path)
+		}
+	}
+	secretDir := filepath.Join(filepath.Dir(files[0].path), "state", "secrets")
+	entries, err := os.ReadDir(secretDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect secret state before bootstrap rollback: %w", err)
+	}
+	if len(entries) != 0 {
+		return errors.New("secret state remains after failed initialization; explicit recovery required")
+	}
+	for _, file := range files {
+		if err := os.Remove(file.path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func Uninitialize(root string) error {
 	return UninitializeContext(context.Background(), root)
 }
@@ -151,6 +273,12 @@ func UninitializeContext(ctx context.Context, root string) error {
 }
 
 func uninitializeContext(ctx context.Context, root string, resolve ownedBrowserProfileResolver) error {
+	return withDestructiveConfigRootTransaction(root, func() error {
+		return uninitializeLocked(ctx, root, resolve)
+	})
+}
+
+func uninitializeLocked(ctx context.Context, root string, resolve ownedBrowserProfileResolver) error {
 	span := tracepkg.Start(ctx, "CONFIG", "config.uninitialize", "Removing local configuration and state", tracepkg.String("root", root))
 	clean, err := validateManagedConfigRoot(root)
 	if err != nil {
@@ -161,15 +289,28 @@ func uninitializeContext(ctx context.Context, root string, resolve ownedBrowserP
 		span.FailMessage("Configuration state integrity validation failed", err, tracepkg.String("root", root))
 		return err
 	}
-	if err := removeOwnedBrowserProfiles(ctx, clean, resolve); err != nil {
+	verifySecrets := func() error {
+		if _, err := secretinventory.Inventory(clean); err != nil {
+			return fmt.Errorf("validate managed secret inventory before browser profile removal: %w", err)
+		}
+		if _, err := secretstore.New(clean).Get(auth.AdminTokenSecretName); err != nil && !errors.Is(err, secretstore.ErrNotFound) {
+			return fmt.Errorf("validate legacy Admin credential before browser profile removal: %w", err)
+		}
+		return nil
+	}
+	if err := verifySecrets(); err != nil {
+		span.FailMessage("Configuration secret inventory validation failed", err, tracepkg.String("root", clean))
+		return err
+	}
+	if err := removeOwnedBrowserProfiles(ctx, clean, resolve, verifySecrets); err != nil {
 		span.FailMessage("Configuration browser profile cleanup failed", err, tracepkg.String("root", root))
 		return err
 	}
-	if err := PurgeStoredSecretsContext(ctx, clean); err != nil {
+	if err := purgeStoredSecretsContext(ctx, clean); err != nil {
 		span.FailMessage("Configuration secret cleanup failed", err, tracepkg.String("root", root))
 		return fmt.Errorf("purge stored configuration secrets: %w", err)
 	}
-	if err := RemoveConfigRootContext(ctx, clean); err != nil {
+	if err := removeConfigRootContext(ctx, clean); err != nil {
 		span.FailMessage("Local configuration root removal failed", err, tracepkg.String("root", root))
 		return err
 	}
@@ -182,10 +323,20 @@ func PurgeStoredSecrets(root string) error {
 }
 
 func PurgeStoredSecretsContext(ctx context.Context, root string) error {
+	return withDestructiveConfigRootTransaction(root, func() error {
+		return purgeStoredSecretsContext(ctx, root)
+	})
+}
+
+func purgeStoredSecretsContext(ctx context.Context, root string) error {
 	span := tracepkg.Start(ctx, "CONFIG", "config.secrets.purge", "Purging stored configuration secrets", tracepkg.String("root", root))
 	clean, err := validateManagedConfigRoot(root)
 	if err != nil {
 		span.FailMessage("Configuration root validation failed", err, tracepkg.String("root", root))
+		return err
+	}
+	if err := config.ValidateExistingRootState(clean); err != nil {
+		span.FailMessage("Configuration state integrity validation failed", err, tracepkg.String("root", clean))
 		return err
 	}
 	inventory, err := secretinventory.Inventory(clean)
@@ -214,6 +365,24 @@ func RemoveConfigRoot(root string) error {
 }
 
 func RemoveConfigRootContext(ctx context.Context, root string) error {
+	return withDestructiveConfigRootTransaction(root, func() error {
+		return removeConfigRootContext(ctx, root)
+	})
+}
+
+func withDestructiveConfigRootTransaction(root string, run func() error) error {
+	if _, err := validateManagedConfigRoot(root); err != nil {
+		return err
+	}
+	return withConfigRootTransaction(root, func() error {
+		if _, err := validateManagedConfigRoot(root); err != nil {
+			return err
+		}
+		return run()
+	})
+}
+
+func removeConfigRootContext(ctx context.Context, root string) error {
 	span := tracepkg.Start(ctx, "CONFIG", "config.root.remove", "Removing configuration root", tracepkg.String("path", root))
 	clean, err := validateManagedConfigRoot(root)
 	if err != nil {
@@ -321,7 +490,7 @@ var managedConfigDirectories = []string{
 }
 
 var managedConfigFiles = []string{
-	"tui-state.json", ".runtime-control.json", ".llm-providers.lock", "workspace-registry.mutation.lock",
+	"tui-state.json", ".runtime-control.json", ".llm-providers.lock", "workspace-registry.mutation.lock", ".config-setting.lock",
 	"executions.json", "background-deliveries.json", "telegram-topics.json", "telegram-approval-messages.json", "telegram-operation-messages.json",
 }
 

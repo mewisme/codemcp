@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -282,8 +281,4 @@ func (t *stdioTransport) stoppedResult(forced bool) stdioCloseResult {
 	// Nonzero child exits after explicit shutdown are not a failure to
 	// release its OS handle; cmd.Wait has already reaped the process.
 	return result
-}
-
-func (t *stdioTransport) stderrTail() string {
-	return strings.TrimSpace(t.stderr.snapshot())
 }

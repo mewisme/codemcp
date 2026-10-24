@@ -94,36 +94,38 @@ func SetTelegramAuthorizedUser(ctx context.Context, userID int64, authorized boo
 	if userID <= 0 {
 		return config.Config{}, errors.New("telegram authorized user ID must be positive")
 	}
-	previous, err := LoadConfig(ctx)
-	if err != nil {
-		return config.Config{}, err
-	}
-	next := previous
-	ids := append([]int64(nil), previous.Telegram.AllowedUserIDs...)
-	if authorized {
-		if !slices.Contains(ids, userID) {
-			ids = append(ids, userID)
-			slices.Sort(ids)
+	err := withStaticSettingTransaction(func() error {
+		previous, err := LoadConfig(ctx)
+		if err != nil {
+			return err
 		}
-		next.Telegram.Enabled = true
-	} else {
-		ids = slices.DeleteFunc(ids, func(id int64) bool { return id == userID })
-		if len(ids) == 0 {
-			next.Telegram.Enabled = false
+		next := previous
+		ids := append([]int64(nil), previous.Telegram.AllowedUserIDs...)
+		if authorized {
+			if !slices.Contains(ids, userID) {
+				ids = append(ids, userID)
+				slices.Sort(ids)
+			}
+			next.Telegram.Enabled = true
+		} else {
+			ids = slices.DeleteFunc(ids, func(id int64) bool { return id == userID })
+			if len(ids) == 0 {
+				next.Telegram.Enabled = false
+			}
 		}
-	}
-	next.Telegram.AllowedUserIDs = ids
-	if err := config.Validate(next); err != nil {
-		return config.Config{}, err
-	}
-	if options.ReloadRuntime {
-		if _, _, err := saveConfigMutation(ctx, previous, next); err != nil {
-			return config.Config{}, err
+		next.Telegram.AllowedUserIDs = ids
+		if err := config.Validate(next); err != nil {
+			return err
 		}
-		return next, nil
-	}
-	if err := config.Save(next); err != nil {
-		return config.Config{}, err
-	}
-	return next, nil
+		if options.ReloadRuntime {
+			if _, _, err := saveConfigMutation(ctx, previous, next); err != nil {
+				return err
+			}
+		} else if err := config.Save(next); err != nil {
+			return err
+		}
+		result = next
+		return nil
+	})
+	return result, err
 }

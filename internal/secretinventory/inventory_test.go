@@ -103,6 +103,47 @@ func TestRecognizedAccountUsesCanonicalRegistrationBoundaries(t *testing.T) {
 	}
 }
 
+func TestInventoryIncludesUnconfiguredTunnelSlotsAndRejectsOrphanedKeys(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "tunnel.json"), []byte(`{"version":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	accounts := []string{
+		secretstore.AccountName(secretstore.DomainTunnel, "runtime-key"),
+		secretstore.AccountName(secretstore.DomainTunnel, "admin-key"),
+	}
+	inventory, err := Inventory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, account := range accounts {
+		var found bool
+		for _, descriptor := range inventory {
+			if descriptor.Account == account {
+				found = true
+				if descriptor.Present || descriptor.Configured {
+					t.Fatalf("unexpected credential in empty tunnel slot: %#v", descriptor)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("tunnel credential slot omitted: %s", account)
+		}
+		t.Run(account, func(t *testing.T) {
+			orphanRoot := t.TempDir()
+			if err := os.WriteFile(filepath.Join(orphanRoot, "tunnel.json"), []byte(`{"version":1}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := secretstore.New(orphanRoot).Set(account, "secret-value"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Inventory(orphanRoot); err == nil {
+				t.Fatalf("expected fail-closed inventory for orphaned tunnel credential: %s", account)
+			}
+		})
+	}
+}
+
 func mustLLMCredentialAccount(t *testing.T, id string) string {
 	t.Helper()
 	account, err := llm.CredentialAccount(id)

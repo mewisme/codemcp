@@ -108,7 +108,8 @@ func TestRestartUpstreamProxyRejectsCancelledRequestWithoutDisconnect(t *testing
 	if client.closes != 0 || client.connects != 0 {
 		t.Fatal("cancelled request disrupted old upstream")
 	}
-	if err := RestartUpstreamProxy(nil, NewRegistry(), manager, "docs"); err == nil {
+	var missingContext context.Context
+	if err := RestartUpstreamProxy(missingContext, NewRegistry(), manager, "docs"); err == nil {
 		t.Fatal("missing owner context accepted")
 	}
 }

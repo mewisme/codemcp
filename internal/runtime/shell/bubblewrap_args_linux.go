@@ -28,11 +28,11 @@ func prepareBubblewrapArguments(args []string, scratch string) ([]string, *os.Fi
 		}
 		bytes += len(argument) + 1
 		if bytes > maximumArgumentBytes {
-			return nil, nil, errors.New("Bubblewrap argument manifest exceeds byte budget")
+			return nil, nil, errors.New("bubblewrap argument manifest exceeds byte budget")
 		}
 	}
 	if len(args) > maximumArguments {
-		return nil, nil, errors.New("Bubblewrap argument manifest exceeds count budget")
+		return nil, nil, errors.New("bubblewrap argument manifest exceeds count budget")
 	}
 	if len(args) <= inlineArgumentLimit && bytes <= inlineByteLimit {
 		return args, nil, nil
@@ -48,12 +48,12 @@ func prepareBubblewrapArguments(args []string, scratch string) ([]string, *os.Fi
 		}
 	}
 	if separator < 0 || separator+1 >= len(args) || args[separator+1] == "" {
-		return nil, nil, errors.New("Bubblewrap argument manifest needs an external command")
+		return nil, nil, errors.New("bubblewrap argument manifest needs an external command")
 	}
 	options := args[:separator]
 	command := args[separator+1:]
 	if len(command) > inlineArgumentLimit || len(command) > maximumArguments {
-		return nil, nil, errors.New("Bubblewrap command argument count exceeds budget")
+		return nil, nil, errors.New("bubblewrap command argument count exceeds budget")
 	}
 	f, err := os.CreateTemp(scratch, ".bwrap-args-")
 	if err != nil {

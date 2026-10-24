@@ -127,7 +127,7 @@ func RedactUpstreamServer(server upstream.Server) upstream.Server {
 func (service *UpstreamService) mutationExpected(ctx context.Context, operation capability.ID, expected string) (upstream.MutationPrecondition, error) {
 	expected = strings.TrimSpace(expected)
 	if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop && expected == "" {
-		return nil, operationError(operation, ErrorInvalidArgument, errors.New("Desktop upstream mutation requires a fresh Go owner precondition"))
+		return nil, operationError(operation, ErrorInvalidArgument, errors.New("desktop upstream mutation requires a fresh Go owner precondition"))
 	}
 	if expected == "" {
 		return nil, nil
@@ -139,7 +139,7 @@ func (service *UpstreamService) mutationExpected(ctx context.Context, operation 
 			var err error
 			actual, err = desktopUpstreamFingerprint(current)
 			if err != nil {
-				return false, operationError(operation, ErrorUnavailable, errors.New("Desktop upstream precondition unavailable"))
+				return false, operationError(operation, ErrorUnavailable, errors.New("desktop upstream precondition unavailable"))
 			}
 		}
 		return hmac.Equal([]byte(actual), []byte(expected)), nil

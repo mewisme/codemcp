@@ -9,9 +9,16 @@ import (
 )
 
 var (
-	MCPTokenSecretName   = secretstore.AccountName(secretstore.DomainAuth, "mcp-token")
-	AdminTokenSecretName = secretstore.AccountName(secretstore.DomainAuth, "admin-token")
+	MCPTokenSecretName    = secretstore.AccountName(secretstore.DomainAuth, "mcp-token")
+	AdminTokenSecretName  = secretstore.AccountName(secretstore.DomainAuth, "admin-token")
+	ErrStaleTokenMutation = errors.New("authentication token changed since it was read")
 )
+
+type TokenMutation struct {
+	Operation    secretstore.MutationOperation
+	Value        string
+	ExpectedHash string
+}
 
 func SecretEntries() []string {
 	return []string{MCPTokenSecretName}
@@ -31,11 +38,30 @@ func StoreToken(root, kind, token string) error {
 		return err
 	}
 	token = strings.TrimSpace(token)
-	store := secretstore.New(root)
 	if token == "" {
-		return store.Clear(name)
+		return errors.New("authentication token cannot be blank; use an explicit clear mutation")
 	}
-	return store.Put(name, token)
+	return secretstore.New(root).Put(name, token)
+}
+
+func MutateToken(root, kind string, mutation TokenMutation) error {
+	name, err := tokenSecretName(kind)
+	if err != nil {
+		return err
+	}
+	store := secretstore.New(root)
+	current, err := store.Get(name)
+	if err != nil && !errors.Is(err, secretstore.ErrNotFound) {
+		return err
+	}
+	if mutation.ExpectedHash != "" {
+		if err != nil || !VerifyToken(current, mutation.ExpectedHash) {
+			return ErrStaleTokenMutation
+		}
+	} else if err == nil && mutation.Operation != secretstore.MutationKeep {
+		return ErrStaleTokenMutation
+	}
+	return store.ApplyMutations([]secretstore.Mutation{{Name: name, Operation: mutation.Operation, Value: mutation.Value}})
 }
 
 func TokenConfigured(root, kind string) (bool, error) {

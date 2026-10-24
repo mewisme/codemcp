@@ -643,10 +643,6 @@ func (m *Manager) prepareBackgroundCommand(ctx context.Context, workspaceID, com
 	return cwd, plan, nil
 }
 
-func (m *Manager) session(workspaceID, workspaceRoot string) (*session, error) {
-	return m.sessionFor(context.Background(), workspaceID, workspaceRoot)
-}
-
 func (m *Manager) sessionFor(ctx context.Context, workspaceID, workspaceRoot string) (*session, error) {
 	owner := agentKey(ctx)
 	key := workspaceID

@@ -158,7 +158,7 @@ func QueryStatus(ctx context.Context, cfg Config) (Status, error) {
 	if reply.Version != ProtocolVersion || reply.State != StatusNotReady {
 		return Status{}, ErrProtocol
 	}
-	return Status{Version: reply.Version, State: reply.State}, nil
+	return Status(reply), nil
 }
 
 // ServeStatus never offers a secret or worker-grant operation.

@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -164,8 +165,8 @@ func Stage(ctx context.Context, options StageOptions) (result StageResult, retEr
 		return StageResult{}, err
 	}
 	stageRoot, journalPath, lockPath := stagePaths(targetRoot, manifest.SourceSHA256)
-	if sameComparablePath(stageRoot, manifest.Source.Root) || withinPath(manifest.Source.Root, stageRoot) {
-		return StageResult{}, errors.New("migration staging root overlaps released source")
+	if err := validateStageWritePaths(manifest.Source.Root, targetRoot, stageRoot, journalPath, lockPath); err != nil {
+		return StageResult{}, err
 	}
 	lock, err := oslock.Acquire(lockPath, oslock.Exclusive)
 	if err != nil {
@@ -488,6 +489,68 @@ func normalizeStageTarget(value string) (string, error) {
 	return absolute, nil
 }
 
+func validateStageWritePaths(sourceRoot string, paths ...string) error {
+	physicalSource, err := filepath.EvalSymlinks(sourceRoot)
+	if err != nil {
+		return fmt.Errorf("resolve released source: %w", err)
+	}
+	physicalSource = comparablePath(physicalSource)
+	for _, path := range paths {
+		physicalPath, err := resolveStageWritePath(path)
+		if err != nil {
+			return fmt.Errorf("unsafe migration destination %q: %w", path, err)
+		}
+		physicalPath = comparablePath(physicalPath)
+		if withinPath(physicalSource, physicalPath) || withinPath(physicalPath, physicalSource) {
+			return errors.New("migration staging destination overlaps released source")
+		}
+	}
+	return nil
+}
+
+func resolveStageWritePath(path string) (string, error) {
+	ancestor, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	var missing []string
+	for {
+		info, err := os.Lstat(ancestor)
+		if err == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				return "", errors.New("symlink in migration destination")
+			}
+			if len(missing) != 0 && !info.IsDir() {
+				return "", errors.New("migration destination ancestor is not a directory")
+			}
+			physical, err := filepath.EvalSymlinks(ancestor)
+			if err != nil {
+				return "", err
+			}
+			if runtime.GOOS == "windows" {
+				if !strings.EqualFold(filepath.Clean(ancestor), filepath.Clean(physical)) {
+					return "", errors.New("symlink or reparse point in migration destination ancestry")
+				}
+			} else if filepath.Clean(ancestor) != filepath.Clean(physical) {
+				return "", errors.New("symlink in migration destination ancestry")
+			}
+			for index := len(missing) - 1; index >= 0; index-- {
+				physical = filepath.Join(physical, missing[index])
+			}
+			return filepath.Clean(physical), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			return "", errors.New("migration destination has no existing ancestor")
+		}
+		missing = append(missing, filepath.Base(ancestor))
+		ancestor = parent
+	}
+}
+
 func stagePaths(targetRoot, sourceSHA string) (string, string, string) {
 	suffix := sourceSHA
 	if len(suffix) > 12 {
@@ -545,7 +608,11 @@ func stageConfiguration(manifest Manifest, stageRoot string, journal *StageJourn
 		journal.Domains = append(journal.Domains, DomainOutcome{Domain: "integrations", State: integrationState})
 		return nil
 	}
-	if err := config.SaveAt(stageRoot, config.Default()); err != nil {
+	data, err := configformat.Marshal(configformat.JSON, config.Default())
+	if err != nil {
+		return err
+	}
+	if err := statepkg.WriteFileAtomic(filepath.Join(stageRoot, "config.json"), data, 0600); err != nil {
 		return err
 	}
 	journal.Domains = append(journal.Domains, DomainOutcome{Domain: "config", State: "generated-default"})
@@ -554,6 +621,52 @@ func stageConfiguration(manifest Manifest, stageRoot string, journal *StageJourn
 }
 
 func canonicalizeStagedTunnel(stageRoot string, credentials credentials024.Result) error {
+	configPath := filepath.Join(stageRoot, "config.json")
+	configData, err := os.ReadFile(configPath)
+	if err != nil {
+		return err
+	}
+	var stagedConfig map[string]any
+	if err := json.Unmarshal(configData, &stagedConfig); err != nil {
+		return err
+	}
+	if stagedTunnel, ok := stagedConfig["tunnel"].(map[string]any); ok {
+		for _, field := range []string{"admin_key", "admin_enabled", "admin_organization_id", "admin_workspace_id", "admin_tenant_id", "admin_verified", "admin_read_access", "admin_manage_access"} {
+			delete(stagedTunnel, field)
+		}
+		configData, err = json.Marshal(stagedConfig)
+		if err != nil {
+			return err
+		}
+		if err := statepkg.WriteFileAtomic(configPath, configData, 0600); err != nil {
+			return err
+		}
+	}
+	metadata := struct {
+		Version              int  `json:"version"`
+		RuntimeKeyConfigured bool `json:"runtime_key_configured,omitempty"`
+		Admin                *struct {
+			KeyConfigured bool `json:"key_configured"`
+		} `json:"admin,omitempty"`
+	}{Version: 1, RuntimeKeyConfigured: credentials.Tunnel.RuntimeKeyConfigured}
+	if credentials.Tunnel.Admin.KeyConfigured {
+		metadata.Admin = &struct {
+			KeyConfigured bool `json:"key_configured"`
+		}{KeyConfigured: true}
+	}
+	data, err := json.Marshal(metadata)
+	if err != nil {
+		return err
+	}
+	metadataPath := filepath.Join(stageRoot, "tunnel.json")
+	if _, err := os.Lstat(metadataPath); err == nil {
+		return errors.New("staged tunnel metadata already exists; refusing to replace it")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := statepkg.WriteFileAtomic(metadataPath, data, 0600); err != nil {
+		return err
+	}
 	cfg, err := config.LoadAt(stageRoot)
 	if err != nil {
 		return err
@@ -580,9 +693,6 @@ func canonicalizeStagedTunnel(stageRoot string, credentials credentials024.Resul
 	cfg.Tunnel.Admin.WorkspaceID = credentials.Tunnel.Admin.WorkspaceID
 	cfg.Tunnel.Admin.TenantID = credentials.Tunnel.Admin.TenantID
 	tunnel.InvalidateAdminVerification(&cfg.Tunnel)
-	if err := os.Remove(filepath.Join(stageRoot, "config.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
 	return config.SaveAt(stageRoot, cfg)
 }
 

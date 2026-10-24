@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.mewis.me/codemcp/internal/application"
+	"go.mewis.me/codemcp/internal/auth"
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/configformat"
@@ -845,12 +846,12 @@ func TestUniversalConfigReadProjectionAndWriteOnlySecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, forbidden := range []string{"token_hash", "mcp-configured-hash", "admin-configured-hash"} {
+	for _, forbidden := range []string{"token_hash", cfg.HTTP.MCP.Auth.TokenHash, universalConfigMCPToken} {
 		if strings.Contains(output, forbidden) {
 			t.Fatalf("config list leaked %q: %s", forbidden, output)
 		}
 	}
-	for _, want := range []string{"http.mcp.auth.token", "mcp_********legacy"} {
+	for _, want := range []string{"http.mcp.auth.token", tracepkg.MaskSecret(universalConfigMCPToken, true)} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("config list missing %q: %s", want, output)
 		}
@@ -871,9 +872,9 @@ func TestUniversalConfigReadProjectionAndWriteOnlySecrets(t *testing.T) {
 }
 
 func TestConfigListUsesMaskedPreviewForEveryManagedSecret(t *testing.T) {
-	root := isolateUniversalConfigCLI(t)
 	restore := secretstore.UseMemoryForTesting()
 	defer restore()
+	root := isolateUniversalConfigCLI(t)
 
 	mcpToken, _, err := application.RotateAuthToken(t.Context(), "mcp")
 	if err != nil {
@@ -937,7 +938,7 @@ func TestUniversalConfigDiffExcludesSecretMaterial(t *testing.T) {
 	if !strings.Contains(output, "http.mcp.port") {
 		t.Fatalf("config diff missing changed setting: %s", output)
 	}
-	for _, forbidden := range []string{"token_hash", "mcp-configured-hash", "admin-configured-hash"} {
+	for _, forbidden := range []string{"token_hash", cfg.HTTP.MCP.Auth.TokenHash, universalConfigMCPToken} {
 		if strings.Contains(output, forbidden) {
 			t.Fatalf("config diff leaked %q: %s", forbidden, output)
 		}
@@ -1034,6 +1035,8 @@ func assertConfigOperationCompletionContains(t *testing.T, cmd *cobra.Command, s
 	t.Fatalf("completion for %s does not include eligible setting %s", cmd.Name(), spec.Key)
 }
 
+const universalConfigMCPToken = "mcp_universal-config-managed-fixture-token"
+
 func isolateUniversalConfigCLI(t *testing.T) string {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "config")
@@ -1043,8 +1046,11 @@ func isolateUniversalConfigCLI(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = configformat.SetRootPath(previous) })
 	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.TokenHash = "mcp-configured-hash"
+	cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken(universalConfigMCPToken)
 	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.StoreToken(root, "mcp", universalConfigMCPToken); err != nil {
 		t.Fatal(err)
 	}
 	return root
