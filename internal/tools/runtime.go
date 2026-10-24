@@ -408,10 +408,55 @@ func (r *Runtime) ReloadWorkspaces() error {
 	return r.Workspaces.Reload()
 }
 
-func (r *Runtime) SetShellPath(paths []string) {
-	if r != nil && r.Workspaces != nil {
-		r.Workspaces.SetShellPath(paths)
+func (r *Runtime) SetShellPath(paths []string) error {
+	if r == nil || r.Workspaces == nil || r.Shell == nil {
+		return errors.New("shell runtime is unavailable")
 	}
+	if err := r.Shell.SetGlobalShellPath(paths); err != nil {
+		return err
+	}
+	r.Workspaces.SetShellPath(paths)
+	return nil
+}
+
+func (r *Runtime) SetShellEnvironmentPolicy(policy *shellruntime.AgentSandboxEnvironmentPolicy) error {
+	if r == nil || r.Shell == nil {
+		return errors.New("shell runtime is unavailable")
+	}
+	return r.Shell.SetEnvironmentPolicy(policy)
+}
+
+func (r *Runtime) SetShellExecutionMode(mode shellruntime.AgentSandboxMode) error {
+	if r == nil || r.Shell == nil {
+		return errors.New("shell runtime is unavailable")
+	}
+	if r.Processes != nil && r.Shell.AgentExecutionMode() != mode && r.Processes.Diagnostics().Running > 0 {
+		return errors.New("shell execution mode cannot change while background processes are active")
+	}
+	return r.Shell.SetAgentExecutionMode(mode)
+}
+
+func (r *Runtime) SetWorkspaceShellPolicies(policies map[string]shellruntime.ShellWorkspacePolicy) error {
+	if r == nil || r.Shell == nil {
+		return errors.New("shell runtime is unavailable")
+	}
+	return r.Shell.SetWorkspacePolicies(policies)
+}
+
+func (r *Runtime) ApplyShellPolicySnapshot(mode shellruntime.AgentSandboxMode, environment *shellruntime.AgentSandboxEnvironmentPolicy, policies map[string]shellruntime.ShellWorkspacePolicy, globalPath ...[]string) error {
+	if r == nil || r.Shell == nil {
+		return errors.New("shell runtime is unavailable")
+	}
+	if r.Processes != nil && r.Processes.Diagnostics().Running > 0 {
+		return errors.New("cannot replace shell policy while background processes are active")
+	}
+	if err := r.Shell.ApplyShellPolicySnapshot(mode, environment, policies, globalPath...); err != nil {
+		return err
+	}
+	if len(globalPath) > 0 && r.Workspaces != nil {
+		r.Workspaces.SetShellPath(globalPath[0])
+	}
+	return nil
 }
 
 func (r *Runtime) List() []Schema {

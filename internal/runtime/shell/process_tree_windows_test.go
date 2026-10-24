@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -15,14 +17,30 @@ import (
 )
 
 func TestWindowsWorkerJobChild(t *testing.T) {
+	if os.Getenv("CM_NATIVE_JOB_GRANDCHILD") == "1" {
+		if err := os.WriteFile(os.Getenv("CM_NATIVE_JOB_READY"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(30 * time.Second)
+		return
+	}
 	if os.Getenv("CM_NATIVE_JOB_CHILD") == "1" {
-		time.Sleep(10 * time.Second)
+		if os.Getenv("CM_NATIVE_JOB_READY") != "" {
+			child := exec.Command(os.Args[0], "-test.run=^TestWindowsWorkerJobChild$")
+			child.Env = append(os.Environ(), "CM_NATIVE_JOB_GRANDCHILD=1")
+			if err := child.Start(); err != nil {
+				t.Fatal(err)
+			}
+			_ = child.Process.Release()
+		}
+		time.Sleep(30 * time.Second)
 	}
 }
 
 func TestWindowsWorkerJobCloseReapsActiveChild(t *testing.T) {
+	ready := filepath.Join(t.TempDir(), "grandchild-pid")
 	command := exec.Command(os.Args[0], "-test.run=^TestWindowsWorkerJobChild$")
-	command.Env = append(os.Environ(), "CM_NATIVE_JOB_CHILD=1")
+	command.Env = append(os.Environ(), "CM_NATIVE_JOB_CHILD=1", "CM_NATIVE_JOB_READY="+ready)
 	command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
@@ -59,11 +77,41 @@ func TestWindowsWorkerJobCloseReapsActiveChild(t *testing.T) {
 	if err := resumeNativeWorkerProcess(uint32(command.Process.Pid)); err != nil {
 		t.Fatal(err)
 	}
+	var grandchildPID uint64
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(ready)
+		if err == nil {
+			grandchildPID, err = strconv.ParseUint(string(data), 10, 32)
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if grandchildPID == 0 {
+		t.Fatal("native Windows worker never launched its job descendant")
+	}
+	grandchild, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(grandchildPID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(grandchild)
+	if state, err := windows.WaitForSingleObject(grandchild, 0); err != nil || state != uint32(windows.WAIT_TIMEOUT) {
+		t.Fatalf("job descendant exited before job close: state=%d error=%v", state, err)
+	}
 	process := &nativeWorkerProcess{cmd: command, job: job, assigned: true}
 	if err := process.Close(); err != nil {
 		t.Fatalf("active worker job failed to close: %v", err)
 	}
 	job = 0
+	if state, err := windows.WaitForSingleObject(grandchild, 5000); err != nil || state != uint32(windows.WAIT_OBJECT_0) {
+		t.Fatalf("job close left a running grandchild: state=%d error=%v", state, err)
+	}
 	if err := command.Wait(); err == nil {
 		t.Fatal("active worker survived kill-on-close")
 	}

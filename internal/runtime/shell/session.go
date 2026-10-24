@@ -39,10 +39,11 @@ type SessionState struct {
 }
 
 type Status struct {
-	Active         bool     `json:"active"`
-	CWD            string   `json:"cwd"`
-	StartedAt      string   `json:"started_at"`
-	RecentCommands []string `json:"recent_commands"`
+	Active         bool             `json:"active"`
+	CWD            string           `json:"cwd"`
+	StartedAt      string           `json:"started_at"`
+	RecentCommands []string         `json:"recent_commands"`
+	ExecutionMode  AgentSandboxMode `json:"execution_mode"`
 }
 
 type ExecResult struct {
@@ -57,17 +58,23 @@ type ExecResult struct {
 }
 
 type Manager struct {
-	workspaces   *workspace.Manager
-	executions   *ExecutionHub
-	mu           sync.Mutex
-	sessions     map[string]*session
-	closedAgents map[string]struct{}
-	rtk          *rtk.Manager
-	resolver     *ProviderResolver
-	native       NativeAgentLauncher
-	nativeRoots  map[string]*nativeAgentRootClaim
-	foreground   map[string]*agentForegroundWork
-	timeout      time.Duration
+	workspaces        *workspace.Manager
+	executions        *ExecutionHub
+	mu                sync.Mutex
+	sessions          map[string]*session
+	closedAgents      map[string]struct{}
+	rtk               *rtk.Manager
+	resolver          *ProviderResolver
+	environmentPolicy *AgentSandboxEnvironmentPolicy
+	executionMode     AgentSandboxMode
+	workspacePolicies map[string]ShellWorkspacePolicy
+	globalShellPath   []string
+	globalPathSet     bool
+	native            NativeAgentLauncher
+	nativeRoots       map[string]*nativeAgentRootClaim
+	foreground        map[string]*agentForegroundWork
+	background        map[string]*agentBackgroundWork
+	timeout           time.Duration
 }
 
 type nativeAgentRootClaim struct {
@@ -80,8 +87,14 @@ type nativeAgentRootClaim struct {
 }
 
 type agentForegroundWork struct {
-	active int
-	done   chan struct{}
+	workspaceID string
+	active      int
+	done        chan struct{}
+}
+
+type agentBackgroundWork struct {
+	workspaceID string
+	active      int
 }
 
 type session struct {
@@ -247,6 +260,10 @@ func (m *Manager) releaseAgentEnvironment(ctx context.Context, identity AgentIde
 	key := identity.key()
 	m.mu.Lock()
 	claim := m.nativeRoots[key]
+	if work := m.background[key]; work != nil && work.active > 0 {
+		m.mu.Unlock()
+		return fmt.Errorf("%w: managed background process is still active", ErrNativeAgentLauncherUnavailable)
+	}
 	m.mu.Unlock()
 	if claim == nil {
 		return CleanupAgentShellEnvironment(identity)
@@ -300,8 +317,10 @@ func (m *Manager) StatusContext(ctx context.Context, workspaceID string) (Status
 		return Status{}, err
 	}
 	current.mu.Lock()
-	defer current.mu.Unlock()
-	return statusFromState(current.state), nil
+	status := statusFromState(current.state)
+	current.mu.Unlock()
+	status.ExecutionMode = m.workspacePolicySnapshot(workspaceID).Mode
+	return status, nil
 }
 
 func (m *Manager) Reset(workspaceID, path string) (Status, error) {
@@ -333,13 +352,16 @@ func (m *Manager) ResetContext(ctx context.Context, workspaceID, path string) (S
 		return Status{}, err
 	}
 	current.mu.Lock()
-	defer current.mu.Unlock()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	current.state = SessionState{Version: sessionStateVersion, WorkspaceID: workspaceID, CWD: target, StartedAt: now, UpdatedAt: now, RecentCommands: []string{}}
 	if err := m.saveSession(current); err != nil {
+		current.mu.Unlock()
 		return Status{}, err
 	}
-	return statusFromState(current.state), nil
+	status := statusFromState(current.state)
+	current.mu.Unlock()
+	status.ExecutionMode = m.workspacePolicySnapshot(workspaceID).Mode
+	return status, nil
 }
 
 func (m *Manager) Exec(ctx context.Context, workspaceID, command string) (ExecResult, error) {
@@ -352,7 +374,7 @@ func (m *Manager) Exec(ctx context.Context, workspaceID, command string) (ExecRe
 	if err != nil {
 		return ExecResult{}, err
 	}
-	finish, err := m.beginAgentForeground(ctx)
+	finish, err := m.beginAgentForeground(ctx, workspaceID)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -369,7 +391,7 @@ func (m *Manager) Exec(ctx context.Context, workspaceID, command string) (ExecRe
 	}
 	provider := Provider{}
 	if strings.TrimSpace(effective) == "" {
-		provider, err = m.resolveSessionProvider(ctx)
+		provider, err = m.resolveSessionProvider(ctx, workspaceID)
 		if err != nil {
 			return ExecResult{}, err
 		}
@@ -384,7 +406,7 @@ func (m *Manager) Exec(ctx context.Context, workspaceID, command string) (ExecRe
 		return ExecResult{}, err
 	}
 	if strings.TrimSpace(provider.Executable) == "" {
-		provider, err = m.resolveSessionProvider(ctx)
+		provider, err = m.resolveSessionProvider(ctx, workspaceID)
 		if err != nil {
 			return ExecResult{}, err
 		}
@@ -421,14 +443,14 @@ func (m *Manager) Exec(ctx context.Context, workspaceID, command string) (ExecRe
 		stop = func() { stopAfter(); cancel() }
 	}
 	defer stop()
-	result, err := m.runOnce(runCtx, plan.Effective, cwd, item.Path, item.ID, m.timeout, run, provider, mergeExecutablePath(provider.Path, commandSearchPath(plan, m.workspaces.ShellPath())), m.nativeAgentLauncher())
+	result, err := m.runOnce(runCtx, plan.Effective, cwd, item.Path, item.ID, m.timeout, run, provider, mergeExecutablePath(provider.Path, commandSearchPath(plan, nil)), m.nativeAgentLauncher())
 	if saveErr != nil && err == nil {
 		return ExecResult{}, saveErr
 	}
 	return result, err
 }
 
-func (m *Manager) beginAgentForeground(ctx context.Context) (func(), error) {
+func (m *Manager) beginAgentForeground(ctx context.Context, workspaceID string) (func(), error) {
 	identity, agent := AgentIdentityFromContext(ctx)
 	if !agent {
 		return func() {}, nil
@@ -446,8 +468,16 @@ func (m *Manager) beginAgentForeground(ctx context.Context) (func(), error) {
 		m.foreground = make(map[string]*agentForegroundWork)
 	}
 	work := m.foreground[key]
+	if background := m.background[key]; background != nil && background.active > 0 && background.workspaceID != workspaceID {
+		m.mu.Unlock()
+		return nil, errors.New("managed agent has active background work in another workspace")
+	}
+	if work != nil && work.active != 0 && work.workspaceID != workspaceID {
+		m.mu.Unlock()
+		return nil, errors.New("managed agent has active foreground work in another workspace")
+	}
 	if work == nil || work.active == 0 {
-		work = &agentForegroundWork{done: make(chan struct{})}
+		work = &agentForegroundWork{workspaceID: workspaceID, done: make(chan struct{})}
 		m.foreground[key] = work
 	}
 	work.active++
@@ -460,6 +490,48 @@ func (m *Manager) beginAgentForeground(ctx context.Context) (func(), error) {
 			if m.foreground[key] == work {
 				delete(m.foreground, key)
 			}
+		}
+		m.mu.Unlock()
+	}, nil
+}
+
+func (m *Manager) beginAgentBackground(ctx context.Context, workspaceID string) (func(), error) {
+	identity, managed := AgentIdentityFromContext(ctx)
+	if !managed {
+		return func() {}, nil
+	}
+	key := identity.key()
+	if key == "" {
+		return nil, errors.New("invalid managed agent identity")
+	}
+	m.mu.Lock()
+	if _, closed := m.closedAgents[key]; closed {
+		m.mu.Unlock()
+		return nil, ErrAgentResourcesClosed
+	}
+	if m.background == nil {
+		m.background = make(map[string]*agentBackgroundWork)
+	}
+	work := m.background[key]
+	if foreground := m.foreground[key]; foreground != nil && foreground.active > 0 && foreground.workspaceID != workspaceID {
+		m.mu.Unlock()
+		return nil, errors.New("managed agent has active foreground work in another workspace")
+	}
+	if work != nil && work.active > 0 && work.workspaceID != workspaceID {
+		m.mu.Unlock()
+		return nil, errors.New("managed agent has active background work in another workspace")
+	}
+	if work == nil {
+		work = &agentBackgroundWork{workspaceID: workspaceID}
+		m.background[key] = work
+	}
+	work.active++
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		work.active--
+		if work.active == 0 && m.background[key] == work {
+			delete(m.background, key)
 		}
 		m.mu.Unlock()
 	}, nil
@@ -520,7 +592,7 @@ func (m *Manager) PreviewCommand(ctx context.Context, workspaceID, command strin
 		return CommandPreview{}, err
 	}
 	if strings.TrimSpace(effective) == "" {
-		provider, providerErr := m.resolveSessionProvider(ctx)
+		provider, providerErr := m.resolveSessionProvider(ctx, workspaceID)
 		if providerErr != nil {
 			return CommandPreview{}, providerErr
 		}
@@ -788,18 +860,30 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 		return ExecResult{}, errors.Join(err, execution.Finish(ExecutionStatusFailed, nil, false))
 	}
 	cmd.Dir = cwd
-	environment, envErr := shellEnvironmentForExecution(ctx, shellPath)
+	policy := m.workspacePolicySnapshot(workspaceID)
+	if policy.Path == nil {
+		policy.Path = m.workspaces.ShellPath()
+	}
+	environment, envErr := policy.environmentForCommand(ctx, mergeExecutablePath(shellPath, policy.Path))
 	if envErr != nil {
 		return ExecResult{}, errors.Join(envErr, execution.Finish(ExecutionStatusFailed, nil, false))
 	}
 	cmd.Env = environment.values
 	var nativeProcess AgentProcessIsolation
+	hostMode := false
 	if identity, managed := AgentIdentityFromContext(ctx); managed {
+		hostMode = policy.Mode == AgentSandboxModeHost
+		if hostMode {
+			native = nil
+		}
 		var cleanup func()
 		request := AgentProcessRequest{
 			WorkspaceID: workspaceID, WorkspaceRoot: workspaceRoot, CWD: cwd, AgentRoot: environment.agentRoot, Identity: identity,
+			environmentGrant: environment.nativeGrant,
 		}
-		if native != nil {
+		if hostMode {
+			// Explicit operator-selected host execution is not an isolation boundary.
+		} else if native != nil {
 			err = validateNativeAgentRequest(runCtx, request, cmd)
 			if err == nil {
 				err = checkNativeAdmissionPreflight(runCtx, native)
@@ -818,7 +902,10 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 		}
 		if err != nil {
 			if nativeProcess != nil {
-				_ = nativeProcess.Close()
+				if closeErr := nativeProcess.Close(); closeErr != nil {
+					m.markNativeWorkerUnsafe(identity)
+					err = errors.Join(err, closeErr)
+				}
 			}
 			if cleanup != nil {
 				cleanup()
@@ -841,6 +928,12 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 			if identity, managed := AgentIdentityFromContext(ctx); managed {
 				m.markNativeWorkerUnsafe(identity)
 			}
+			return ExecResult{}, errors.Join(err, cleanupErr, execution.Finish(ExecutionStatusFailed, nil, false))
+		}
+	} else if hostMode {
+		var cleanupErr error
+		err, nativeOutputTruncated, cleanupErr = runHostForegroundCommand(cmd)
+		if cleanupErr != nil {
 			return ExecResult{}, errors.Join(err, cleanupErr, execution.Finish(ExecutionStatusFailed, nil, false))
 		}
 	} else {
@@ -872,6 +965,44 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 		return result, finishErr
 	}
 	return result, nil
+}
+
+// Host mode retains process-group cleanup without claiming an OS sandbox.
+// Explicit pipes let us reap the shell leader before its descendants finish
+// writing, then terminate the group before draining the remaining output.
+func runHostForegroundCommand(cmd *exec.Cmd) (error, bool, error) {
+	stdoutWriter, stderrWriter := cmd.Stdout, cmd.Stderr
+	stdoutPipe, stderrPipe, closeWriters, err := openProcessPipes(cmd, false)
+	if err != nil {
+		return err, false, nil
+	}
+	if err := cmd.Start(); err != nil {
+		closeWriters()
+		_ = stdoutPipe.Close()
+		_ = stderrPipe.Close()
+		return err, false, nil
+	}
+	closeWriters()
+	var outputWG sync.WaitGroup
+	outputWG.Add(2)
+	go func() {
+		defer outputWG.Done()
+		_, _ = io.Copy(stdoutWriter, stdoutPipe)
+	}()
+	go func() {
+		defer outputWG.Done()
+		_, _ = io.Copy(stderrWriter, stderrPipe)
+	}()
+	waitErr := cmd.Wait()
+	stopErr := signalCommandTree(cmd, true)
+	if errors.Is(stopErr, os.ErrProcessDone) {
+		stopErr = nil
+	}
+	outputErr := waitIsolatedProcessOutput(&outputWG, stdoutPipe, stderrPipe)
+	if errors.Is(outputErr, ErrNativeOutputReaderStuck) {
+		stopErr = errors.Join(stopErr, outputErr)
+	}
+	return waitErr, outputErr != nil, stopErr
 }
 
 func runNativeForegroundCommand(cmd *exec.Cmd, process AgentProcessIsolation) (error, bool, error) {
@@ -936,14 +1067,18 @@ func providerLanguage(ctx context.Context, provider Provider) string {
 	return provider.Language
 }
 
-func (m *Manager) resolveSessionProvider(ctx context.Context) (Provider, error) {
+func (m *Manager) resolveSessionProvider(ctx context.Context, workspaceID string) (Provider, error) {
 	if _, ok := controlguard.ApprovalFromContext(ctx); ok {
 		return Provider{}, nil
 	}
 	if m == nil || m.resolver == nil {
 		return Provider{}, errors.New("shell provider resolver is unavailable")
 	}
-	return m.resolver.Resolve(m.workspaces.ShellPath())
+	policy := m.workspacePolicySnapshot(workspaceID)
+	if policy.Path == nil {
+		policy.Path = m.workspaces.ShellPath()
+	}
+	return m.resolver.Resolve(policy.Path)
 }
 
 func shellMarkdownLanguage(shell string) string {

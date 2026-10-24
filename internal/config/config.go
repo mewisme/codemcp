@@ -97,7 +97,52 @@ type PermissionsConfig struct {
 }
 
 type ShellConfig struct {
-	Path []string `json:"path"`
+	Path        []string                         `json:"path"`
+	Execution   ShellExecutionConfig             `json:"execution"`
+	Environment ShellEnvironmentConfig           `json:"environment"`
+	Workspaces  map[string]ShellWorkspaceOverlay `json:"workspaces"`
+}
+
+// ShellWorkspaceOverlay is operator-owned configuration stored only in global
+// config.json. It deliberately has no nested workspace overrides.
+type ShellWorkspaceOverlay struct {
+	Path        []string               `json:"path"`
+	Execution   ShellExecutionConfig   `json:"execution"`
+	Environment ShellEnvironmentConfig `json:"environment"`
+}
+
+// ToShellConfig converts one workspace overlay for ApplyShellConfigOverlay.
+// The result owns its slices and maps and cannot carry nested overlays.
+func (value ShellWorkspaceOverlay) ToShellConfig() ShellConfig {
+	return cloneShellConfig(ShellConfig{Path: value.Path, Execution: value.Execution, Environment: value.Environment})
+}
+
+type ShellExecutionMode string
+
+const (
+	ShellExecutionSandbox ShellExecutionMode = "sandbox"
+	ShellExecutionHost    ShellExecutionMode = "host"
+)
+
+type ShellExecutionConfig struct {
+	Mode ShellExecutionMode `json:"mode"`
+}
+
+type ShellEnvironmentInheritance string
+
+const (
+	ShellEnvironmentInheritAll      ShellEnvironmentInheritance = "all"
+	ShellEnvironmentInheritNone     ShellEnvironmentInheritance = "none"
+	ShellEnvironmentInheritSelected ShellEnvironmentInheritance = "selected"
+)
+
+type ShellEnvironmentConfig struct {
+	Inherit     ShellEnvironmentInheritance `json:"inherit"`
+	Names       []string                    `json:"names"`
+	Set         map[string]string           `json:"set"`
+	Unset       []string                    `json:"unset"`
+	PathPrepend []string                    `json:"path_prepend"`
+	PathAppend  []string                    `json:"path_append"`
 }
 
 type NotificationsConfig struct {
@@ -197,7 +242,9 @@ func Default() Config {
 		},
 		Agent:       AgentConfig{DefaultBackend: "chatgpt-web", MaxParallel: 5},
 		Permissions: PermissionsConfig{AllowDirs: []string{}, MCPConfigRead: true, MCPConfigWrite: true},
-		Shell:       ShellConfig{Path: []string{}},
+		Shell: ShellConfig{Path: []string{}, Execution: ShellExecutionConfig{Mode: ShellExecutionSandbox}, Workspaces: map[string]ShellWorkspaceOverlay{},
+			Environment: ShellEnvironmentConfig{Names: []string{}, Set: map[string]string{},
+				Unset: []string{}, PathPrepend: []string{}, PathAppend: []string{}}},
 		Notifications: NotificationsConfig{
 			Approval: ApprovalNotificationConfig{
 				Enabled: true, Pending: true, Resolved: true, Shell: true, Telegram: true,
@@ -367,6 +414,12 @@ func loadAtWithTunnelSecretPolicy(configPath, secretPath string, policy tunnelSe
 	if err := configformat.Unmarshal(configformat.JSON, data, &cfg); err != nil {
 		return cfg, err
 	}
+	if err := ValidateShellConfig(cfg.Shell); err != nil {
+		return cfg, err
+	}
+	// Preserve unset inheritance as the legacy restricted managed-agent policy.
+	// Only an explicit persisted "all" can enable full host inheritance.
+	cfg.Shell.Execution.Mode = cfg.Shell.Effective().Execution.Mode
 	// Old releases persisted an independent Admin HTTP endpoint. Its input is
 	// accepted for upgrade, but never becomes an active setting or output.
 	retiredAdmin, err := containsRetiredHTTPAdmin(data)
@@ -706,6 +759,9 @@ func saveAtWithSecretSaver(configPath, secretPath string, cfg Config, saveSecret
 	if err := ValidateMCPTransports(cfg); err != nil {
 		return err
 	}
+	if err := ValidateShellConfig(cfg.Shell); err != nil {
+		return err
+	}
 	if err := rejectOrphanedConfigSave(configPath, secretPath); err != nil {
 		return err
 	}
@@ -724,6 +780,7 @@ func saveAtWithSecretSaver(configPath, secretPath string, cfg Config, saveSecret
 	}
 	persisted.Permissions.AllowDirs = allowDirs
 	persisted.Shell.Path = shellPath
+	persisted.Shell.Execution.Mode = persisted.Shell.Effective().Execution.Mode
 	persisted.HTTP.Exposure = NormalizeExposure(persisted.HTTP.Exposure)
 	persisted.Tunnel.Admin.Enabled = tunnel.AdminEnabled(cfg.Tunnel)
 	persisted.Tunnel.Admin.EnabledSet = true
@@ -954,6 +1011,9 @@ func validatePersistedConfigState(path string, data []byte) error {
 	if _, err := migrateLegacyExplainConfig(data, &cfg); err != nil {
 		return fmt.Errorf("validate existing explain configuration %q: %w", path, err)
 	}
+	if err := ValidateShellConfig(cfg.Shell); err != nil {
+		return fmt.Errorf("validate existing shell configuration %q: %w", path, err)
+	}
 	return nil
 }
 
@@ -1004,6 +1064,14 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 	merged, ok := configformat.MergeGeneric(base, overlayRoot).(map[string]any)
 	if !ok {
 		return nil, errors.New("configuration must be an object")
+	}
+	if shellOverlay, ok := overlayRoot["shell"].(map[string]any); ok {
+		shell := ensureGenericObject(merged, "shell")
+		shell["execution"] = shellOverlay["execution"]
+		shell["environment"] = shellOverlay["environment"]
+		// Workspaces are an authoritative global map, not a recursive merge.
+		// Dropped IDs must not survive into the next config.json.
+		shell["workspaces"] = shellOverlay["workspaces"]
 	}
 	if existingRoot, ok := base.(map[string]any); ok {
 		existingTunnel, _ := existingRoot["tunnel"].(map[string]any)

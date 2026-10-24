@@ -20,7 +20,7 @@ authenticated vault IPC and reversible credential migration remain unavailable.
 | Foreground command planning and execution | `internal/runtime/shell/session.go`, `provider.go`, `environment.go` | Preserve workspace authorization, effective command review, shell selection, CWD, output limits and control approvals. |
 | Background processes and execution journal | `internal/runtime/shell/process.go`, `execution.go`, `process_tree_windows.go`, `process_tree_unix.go` | Retain one owner for start, status, stream, stop, terminal event and teardown, including cancellation and retry generations. |
 | Existing Linux-only sandbox adapter | `internal/runtime/shell/agent_command_sandbox_linux.go`, `agent_background_sandbox_linux.go`, `agent_command_sandbox_other.go`, `agent_background_sandbox_other.go` | Migration input only. Neither an unconnected `host` policy nor non-Linux `nil` providers constitute native support. Do not remove them until a safe cutover passes acceptance. |
-| Staged native execution contract | `internal/runtime/shell/native_agent_launch.go`, `native_worker_process.go`, OS-specific launch preparation, `session.go` and `process.go` | Requires an explicitly installed launcher, matching managed-agent context, rooted workspace, independent agent state root, distinct kernel principal and an independent readiness check per attempt. A missing or denying native launcher never falls back to same-user native execution. |
+| Staged native execution contract | `internal/runtime/shell/native_agent_launch.go`, `native_worker_process.go`, OS-specific launch preparation, `session.go` and `process.go` | Requires an explicitly installed launcher, matching managed-agent context, rooted workspace, independent agent state root, distinct kernel principal and an independent readiness check per attempt. A missing or denying native launcher never falls back to same-user native execution. A separate, explicitly operator-selected global `shell.execution.mode=host` is an intentional unprotected trust choice, not an isolation fallback: managed commands run with the controller's OS identity and can access any host files or credentials permitted to that identity. This mode is not broker-backed, must never be reported as an OS-isolated worker, and is not enabled by a workspace-controlled file or a missing broker. |
 | JSON configuration and root identity | `internal/config`, `internal/configformat/path.go`, `internal/application/config.go` | One canonical owner for config generations, typed mutations, recovery and runtime reload. |
 | Managed credential facade and inventory | `internal/secretstore`, `internal/secretinventory` | Preserve all supported consumers while moving storage and key operations behind a broker-owned authority. |
 | Domain credential consumers | `internal/auth`, `internal/config/tunnel_secret.go`, `internal/oauth`, `internal/upstream`, `internal/llm`, `internal/telegram`, `internal/integrations/typesafe` | Preserve domain-scoped permission, lifecycle and credential identity; prevent raw secret export through unrelated settings updates. |
@@ -145,6 +145,48 @@ snapshot; on Windows variable names are case-insensitive. Reserved
 control-plane variables cannot be replaced by untrusted settings. Per-agent
 scratch and caches are removed only after owned processes terminate,
 outputs are drained for a bounded period and process handles are reaped.
+An explicit policy-approved environment is captured by the trusted Go
+command builder, and native preflight compares the entire child environment
+against that snapshot before and after private toolchain-cache initialization.
+An extra variable or changed value fails preflight; explicit PATH removal is
+not undone by command-provider search paths. This Go-local snapshot is **not**
+an authenticated broker capability or a substitute for an independently
+verified OS worker principal and broker authorization.
+
+Workspace-specific shell overrides are stored in the trusted operator's
+**global** `config.json` under `shell.workspaces[<canonical workspace ID>]`.
+They are evaluated against the current global Shell.Execution/Environment
+ceiling at config load/reload and converted into independent snapshots for
+foreground and background commands. The global shell PATH is published with
+these policies under one lock; changing it while a managed command owns its
+prior execution snapshot is rejected rather than partially applied. Direct
+runtime PATH changes use the same owner lock and cannot silently discard the
+global search PATH baseline in a workspace override. A workspace override may restrict
+inheritance and choose sandbox under an operator-enabled host mode; it cannot
+promote the default sandbox to host or inherit variables excluded globally.
+Explicit `${HOST_VAR}` references in workspace `environment.set` and PATH
+operations remain separate grants from automatic inheritance: they are
+permitted only where the global operator policy authorizes that host name,
+including when the workspace uses `inherit=none`. The full trusted runtime
+policy is also checked when installed through direct Go setters. Existing
+registry-compatible workspace IDs (including safe legacy IDs) remain valid;
+dormant entries cannot affect a different workspace ID.
+Workspace-local `.cm/config.json`, repository files and agent arguments are
+**not** authoritative sources for these settings. Config inspections redact
+nested environment assignment values, and reconfiguring a workspace with
+active managed agent processes must not silently broaden their authority.
+
+Operator-authorized host execution is configured outside the agent's
+workspace with `cm config set shell.execution.mode host` (or its approved
+global config equivalent). It is not enabled by a workspace file, agent
+prompt or an unavailable native worker. Both MCP `run_command` and
+`start_process` retain workspace access checks, tool approvals and
+process-lifecycle tracking; the effective `shell_status.execution_mode`
+field reports `host` or `sandbox` for the requested workspace.
+Use `cm config set shell.execution.mode sandbox` to return to the
+default isolated policy after outstanding managed processes have finished.
+Host mode is a trusted same-OS-user execution mode and does not protect
+controller-readable files or credentials from commands run in that mode.
 
 The staged `NativeAgentLauncher` permits foreground and background processes
 to use an independently permissioned OS identity rather than Linux mount
@@ -380,6 +422,28 @@ Use an exclusive writer fence and a **backup-first** migration:
    only after the supported platform/credential/process acceptance suite
    passes. Downgrade must fail explicitly rather than open incompatible
    secrets with a fallback plaintext backend.
+
+## Native process lifecycle verification
+
+Run these commands with an isolated `CM_CONFIG_DIR` created by the
+CodeMCP temporary-directory manager. None of the commands should use the
+operator's initialized configuration or credentials.
+
+```sh
+go test ./internal/runtime/shell -count=1
+go test -race ./internal/runtime/shell -count=1
+GOOS=windows GOARCH=amd64 go test -c -o "$CM_CONFIG_DIR/shell-windows.test.exe" ./internal/runtime/shell
+GOOS=darwin GOARCH=amd64 go test -c -o "$CM_CONFIG_DIR/shell-darwin.test" ./internal/runtime/shell
+```
+
+On a **real Windows host**, execute the compiled native test suite and
+exercise a PowerShell/pwsh/Git Bash worker under Job Object ownership,
+including cancellation and a child that survives its shell leader. On a
+**real macOS host**, execute the native Darwin suite and verify POSIX
+process-group cleanup and bounded inherited-pipe drains. Linux/WSL tests
+exercise process-group signaling and host execution but cannot certify
+Windows ACL/Job Object behavior or macOS process lifetime semantics.
+Cross-compilation is a source compatibility check, not behavioral proof.
 
 ## Cutover and verification
 

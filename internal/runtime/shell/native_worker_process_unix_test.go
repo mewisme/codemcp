@@ -144,7 +144,7 @@ func TestUnixAgentPrivateStateCleanupRetainsFailedRootForRetry(t *testing.T) {
 		t.Skip("root can remove protected directories regardless of mode")
 	}
 	t.Setenv(configformat.EnvConfigDir, t.TempDir())
-	identity := AgentIdentity{ID: "agent_1122334455667788", Generation: 1}
+	identity := uniqueShellTestAgentIdentity(t)
 	root, err := ensureAgentEnvironmentRoot(identity)
 	if err != nil {
 		t.Fatal(err)

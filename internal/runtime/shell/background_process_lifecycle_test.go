@@ -244,6 +244,48 @@ func TestFailedBackgroundIsolationCleanupCannotReleaseAgentRootOnRetry(t *testin
 	}
 }
 
+func TestBackgroundIsolationCleanupFailurePreservesLeaderExitCode(t *testing.T) {
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	shell, workspaceID, _ := newShellTestManager(t)
+	manager := NewProcessManager(shell.workspaces, shell)
+	identity := AgentIdentity{ID: "agent_fedcba9876543210", Generation: 1}
+	t.Cleanup(func() { _ = CleanupAgentShellEnvironment(identity) })
+	manager.SetAgentProcessSandbox(testAgentProcessSandboxFunc(func(_ context.Context, _ AgentProcessRequest, cmd *exec.Cmd) (AgentProcessIsolation, error) {
+		return &observedBackgroundIsolation{cmd: cmd, terminationFailure: errors.New("worker cleanup failed")}, nil
+	}))
+	sub := manager.SubscribeTerminal()
+	defer manager.UnsubscribeTerminal(sub)
+	started, err := manager.Start(WithAgentIdentity(context.Background(), identity), workspaceID, "exit 7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	process, err := manager.get(workspaceID, started.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-process.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("process did not complete after cleanup failure")
+	}
+	output, err := manager.Output(workspaceID, started.ID, 80)
+	if err != nil || output.Running || output.ExitCode == nil || *output.ExitCode != 7 {
+		t.Fatalf("leader exit code lost after cleanup failure: output=%#v err=%v", output, err)
+	}
+	select {
+	case event := <-sub.Events:
+		if event.ProcessID != started.ID || event.ExitCode == nil || *event.ExitCode != 7 ||
+			event.Status != ExecutionStatusFailed || event.Reason != BackgroundTerminalFailure {
+			t.Fatalf("unexpected terminal event after cleanup failure: %#v", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing terminal event after cleanup failure")
+	}
+	if err := manager.CleanupAgentResources(context.Background(), identity); err == nil {
+		t.Fatal("cleanup failure incorrectly released agent private state")
+	}
+}
+
 func TestBackgroundCleanupWaitsForIsolationHandleCloseBeforePrivateRootRemoval(t *testing.T) {
 	t.Setenv(configformat.EnvConfigDir, t.TempDir())
 	shell, workspaceID, _ := newShellTestManager(t)

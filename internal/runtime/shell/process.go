@@ -37,11 +37,12 @@ var (
 )
 
 type AgentProcessRequest struct {
-	WorkspaceID   string
-	WorkspaceRoot string
-	CWD           string
-	AgentRoot     string
-	Identity      AgentIdentity
+	WorkspaceID      string
+	WorkspaceRoot    string
+	CWD              string
+	AgentRoot        string
+	Identity         AgentIdentity
+	environmentGrant *nativeEnvironmentGrant
 }
 
 // Prepare must establish an OS-enforced boundary before untrusted execution,
@@ -316,23 +317,37 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		return StartResult{}, err
 	}
 	workspaceID = workspaceItem.ID
+	finishBackground, err := m.shell.beginAgentBackground(ctx, workspaceID)
+	if err != nil {
+		return StartResult{}, err
+	}
+	var finishBackgroundOnce sync.Once
+	endBackground := func() { finishBackgroundOnce.Do(finishBackground) }
+	backgroundRunning := false
+	defer func() {
+		if !backgroundRunning {
+			endBackground()
+		}
+	}()
+	policy := m.shell.workspacePolicySnapshot(workspaceID)
 	owner := agentKey(ctx)
 	identity, isAgent := AgentIdentityFromContext(ctx)
+	hostMode := isAgent && policy.Mode == AgentSandboxModeHost
 	m.mu.RLock()
 	sandbox := m.agentSandbox
 	m.mu.RUnlock()
 	var native NativeAgentLauncher
-	if isAgent {
+	if isAgent && !hostMode {
 		native = m.shell.nativeAgentLauncher()
 	}
-	if isAgent && sandbox == nil && native == nil {
+	if isAgent && !hostMode && sandbox == nil && native == nil {
 		return StartResult{}, ErrAgentProcessIsolationUnavailable
 	}
 	cwd, plan, err := m.shell.prepareBackgroundCommand(ctx, workspaceID, command)
 	if err != nil {
 		return StartResult{}, err
 	}
-	provider, err := m.shell.resolveSessionProvider(ctx)
+	provider, err := m.shell.resolveSessionProvider(ctx, workspaceID)
 	if err != nil {
 		return StartResult{}, err
 	}
@@ -347,7 +362,10 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		return StartResult{}, err
 	}
 	cmd.Dir = cwd
-	environment, err := shellEnvironmentForExecution(ctx, mergeExecutablePath(provider.Path, commandSearchPath(plan, m.workspaces.ShellPath())))
+	if policy.Path == nil {
+		policy.Path = m.workspaces.ShellPath()
+	}
+	environment, err := policy.environmentForCommand(ctx, mergeExecutablePath(provider.Path, commandSearchPath(plan, policy.Path)))
 	if err != nil {
 		return StartResult{}, err
 	}
@@ -396,8 +414,11 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	if isAgent {
 		request := AgentProcessRequest{
 			WorkspaceID: workspaceID, WorkspaceRoot: workspaceItem.Path, CWD: cwd, AgentRoot: environment.agentRoot, Identity: identity,
+			environmentGrant: environment.nativeGrant,
 		}
-		if native != nil {
+		if hostMode {
+			// Host execution is an explicit operator trust choice, not sandbox isolation.
+		} else if native != nil {
 			err = validateNativeAgentRequest(processCtx, request, cmd)
 			if err == nil {
 				err = checkNativeAdmissionPreflight(ctx, native)
@@ -427,7 +448,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 			}
 			return StartResult{}, errors.Join(ErrAgentProcessIsolationUnavailable, err)
 		}
-		if isolation == nil {
+		if isolation == nil && !hostMode {
 			return StartResult{}, ErrAgentProcessIsolationUnavailable
 		}
 	}
@@ -558,28 +579,36 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	close(pending.done)
 	m.mu.Unlock()
 	nativePending = false
+	backgroundRunning = true
 
 	var outputWG sync.WaitGroup
 	outputWG.Add(2)
 	go copyProcessLog(&outputWG, process.stdout, execution, "stdout", stdoutPipe)
 	go copyProcessLog(&outputWG, process.stderr, execution, "stderr", stderrPipe)
 	go func() {
+		defer endBackground()
 		var waitErr, isolationErr error
 		var outputErr error
 		waitErr = cmd.Wait()
 		process.mu.Lock()
 		process.reaped = true
 		process.mu.Unlock()
-		if isolation != nil {
+		if isolation != nil || hostMode {
 			process.lifecycleMu.Lock()
-			isolationErr = isolation.Terminate(true)
+			if isolation != nil {
+				isolationErr = isolation.Terminate(true)
+			} else {
+				isolationErr = signalCommandTree(cmd, true)
+			}
 			if isolationErr == os.ErrProcessDone {
 				isolationErr = nil
 			}
 		}
 		outputErr = waitIsolatedProcessOutput(&outputWG, stdoutPipe, stderrPipe)
-		if isolation != nil {
-			isolationErr = errors.Join(isolationErr, isolation.Close())
+		if isolation != nil || hostMode {
+			if isolation != nil {
+				isolationErr = errors.Join(isolationErr, isolation.Close())
+			}
 			process.lifecycleMu.Unlock()
 			if errors.Is(outputErr, ErrNativeOutputReaderStuck) {
 				isolationErr = errors.Join(isolationErr, outputErr)
@@ -592,10 +621,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		process.outputTruncated = outputErr != nil || process.stdout.wasTruncated() || process.stderr.wasTruncated()
 		process.cleanupFailed = isolationErr != nil
 		var exitErr *exec.ExitError
-		if isolationErr != nil {
-			code := -1
-			process.exitCode = &code
-		} else if errors.As(waitErr, &exitErr) {
+		if errors.As(waitErr, &exitErr) {
 			code := exitErr.ExitCode()
 			process.exitCode = &code
 		} else if waitErr == nil {
@@ -626,6 +652,8 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		if releaseNative != nil {
 			releaseNative()
 		}
+		// CleanupAgentResources uses done as its release barrier.
+		endBackground()
 		close(process.done)
 		m.mu.Lock()
 		m.pruneLocked(time.Now().UTC())

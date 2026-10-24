@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -118,6 +119,14 @@ var fieldSpecs = []FieldSpec{
 	{Key: "permissions.mcp_config_read", Label: "MCP agent config reads", Section: FieldSectionAccess, Description: "allows agent-facing MCP configuration read tools to access the global CodeMCP setting projection", Details: "Enabled by default. This exposes only the bounded non-secret global setting projection; MCP transport authentication and workspace access do not broaden that projection.", Kind: FieldBool, Editable: true},
 	{Key: "permissions.mcp_config_write", Label: "MCP agent config writes", Section: FieldSectionAccess, Description: "allows the guarded agent-facing MCP configuration mutation workflow to target eligible global settings", Details: "Enabled by default. This grants eligibility only; config_set still requires mandatory local approval and cannot write managed secrets.", Kind: FieldBool, Editable: true, Related: []string{"permissions.mcp_config_read"}},
 	{Key: "shell.path", Label: "Executable search paths", Section: FieldSectionShell, Description: "prepends additional executable directories to PATH for managed shell commands", Details: "Paths must be absolute. Configured entries are prepended to the inherited process PATH for foreground and background shell execution.", Kind: FieldList, Editable: true, Input: FieldInputSpec{ItemShape: "absolute-path"}},
+	{Key: "shell.execution.mode", Label: "Shell execution mode", Section: FieldSectionShell, Description: "selects the requested native shell trust path", Details: "Sandbox is the default and requires verified protected worker separation. Host is an explicit operator trust choice; a workspace overlay cannot elevate sandbox to host, and this setting alone never activates an unprovisioned worker.", Kind: FieldEnum, Options: []string{"sandbox", "host"}, Values: []FieldValueSpec{{Value: "sandbox", Description: "Require a configured protected sandbox or independently verified worker."}, {Value: "host", Description: "Run as the trusted CodeMCP host process owner without an OS sandbox boundary."}}, Editable: true},
+	{Key: "shell.environment.inherit", Label: "Shell environment inheritance", Section: FieldSectionShell, Description: "selects default, all, none or an explicit list of host variable names", Details: "Default retains the restricted managed-agent allowlist. All can expose host credentials to command processes. Inherited values are resolved only at execution; they are never saved to config.", Kind: FieldEnum, Options: []string{"default", "all", "none", "selected"}, Values: []FieldValueSpec{{Value: "default", Description: "Use the restricted legacy managed-agent allowlist."}, {Value: "all", Description: "Inherit the full host environment, including any exposed tokens."}, {Value: "none", Description: "Do not automatically inherit host variables."}, {Value: "selected", Description: "Inherit only the explicitly listed host variables."}}, Editable: true},
+	{Key: "shell.workspaces", Label: "Workspace shell policies", Section: FieldSectionShell, Description: "summarizes protected operator-owned workspace shell overrides", Details: "Workspace overrides are stored in the trusted global config and cannot be granted through agent-facing configuration writes. They may include private environment assignments and are intentionally redacted.", Kind: FieldReadOnly, Sensitive: true, Editable: false},
+	{Key: "shell.environment.names", Label: "Inherited environment names", Section: FieldSectionShell, Description: "specifies the inherited host variables when inheritance is selected", Details: "The host variables must have valid names and stay within the operator-approved inheritance ceiling. These names are read at process creation, not stored with their values.", Kind: FieldList, Editable: true, Input: FieldInputSpec{ItemShape: "environment-name"}},
+	{Key: "shell.environment.set", Label: "Shell environment assignments", Section: FieldSectionShell, Description: "configures literal or ${HOST_NAME} environment templates as a JSON object", Details: "Assignments are evaluated against the host only at execution. Their values may contain credentials and are never returned through configuration read surfaces.", Kind: FieldString, Editable: true, Sensitive: true, Input: FieldInputSpec{Shape: "json-object"}},
+	{Key: "shell.environment.unset", Label: "Removed environment names", Section: FieldSectionShell, Description: "removes selected variables from the effective shell environment", Details: "Unsetting a variable takes precedence over inheritance and prevents workspace overrides from reintroducing it through templates.", Kind: FieldList, Editable: true, Input: FieldInputSpec{ItemShape: "environment-name"}},
+	{Key: "shell.environment.path_prepend", Label: "PATH prefix entries", Section: FieldSectionShell, Description: "prepends executable paths after one-time host variable resolution", Details: "Entries use nonrecursive operator-approved host variable resolution; only executable directories within the trusted effective policy are added.", Kind: FieldList, Editable: true},
+	{Key: "shell.environment.path_append", Label: "PATH suffix entries", Section: FieldSectionShell, Description: "appends executable paths after one-time host variable resolution", Details: "Entries are added after the effective inherited PATH without changing workspace sandbox or host execution authority.", Kind: FieldList, Editable: true},
 	{Key: "telemetry.enabled", Label: "Anonymous product telemetry", Section: FieldSectionRuntime, Description: "controls privacy-bounded anonymous product usage telemetry", Details: "Enabled by default. CM_TELEMETRY overrides this persisted preference at runtime. This operator privacy preference is never exposed through agent-facing MCP config tools.", Kind: FieldBool, Editable: true},
 	{Key: "attribution.commit", Label: "Commit attribution", Section: FieldSectionRuntime, Description: "controls CodeMCP co-author attribution on commits created through the Git commit tool", Details: "Enabled by default. Attribution is effective only when the build contains the verified CodeMCP attribution email; source and developer builds leave that identity unavailable by default.", Kind: FieldBool, Editable: true, Related: []string{"attribution.pull_request"}},
 	{Key: "attribution.pull_request", Label: "Pull request attribution", Section: FieldSectionRuntime, Description: "controls CodeMCP attribution on pull requests created through CodeMCP-owned workflows", Details: "Enabled by default. Attribution is effective only when the build contains the verified CodeMCP attribution email. This policy is consumed only by CodeMCP-owned pull request creation.", Kind: FieldBool, Editable: true, Related: []string{"attribution.commit"}},
@@ -371,6 +380,39 @@ func SetValue(cfg *Config, key, raw string) error {
 		cfg.Permissions.MCPConfigWrite = value
 	case "shell.path":
 		cfg.Shell.Path = splitFieldList(raw)
+	case "shell.execution.mode":
+		cfg.Shell.Execution.Mode = ShellExecutionMode(strings.ToLower(strings.TrimSpace(raw)))
+	case "shell.environment.inherit":
+		value := strings.ToLower(strings.TrimSpace(raw))
+		if value == "default" {
+			value = ""
+		}
+		cfg.Shell.Environment.Inherit = ShellEnvironmentInheritance(value)
+		if cfg.Shell.Environment.Inherit != ShellEnvironmentInheritSelected {
+			cfg.Shell.Environment.Names = []string{}
+		}
+	case "shell.environment.names":
+		cfg.Shell.Environment.Names = splitFieldList(raw)
+		if len(cfg.Shell.Environment.Names) != 0 {
+			cfg.Shell.Environment.Inherit = ShellEnvironmentInheritSelected
+		} else if cfg.Shell.Environment.Inherit == ShellEnvironmentInheritSelected {
+			cfg.Shell.Environment.Inherit = ""
+		}
+	case "shell.environment.set":
+		var assignments map[string]string
+		if err := rejectDuplicateJSONKeys(json.NewDecoder(strings.NewReader(raw))); err != nil {
+			return fmt.Errorf("shell.environment.set: invalid JSON assignments: %w", err)
+		}
+		if err := json.Unmarshal([]byte(raw), &assignments); err != nil || assignments == nil {
+			return errors.New("shell.environment.set must be a JSON object of string assignments")
+		}
+		cfg.Shell.Environment.Set = assignments
+	case "shell.environment.unset":
+		cfg.Shell.Environment.Unset = splitFieldList(raw)
+	case "shell.environment.path_prepend":
+		cfg.Shell.Environment.PathPrepend = splitFieldList(raw)
+	case "shell.environment.path_append":
+		cfg.Shell.Environment.PathAppend = splitFieldList(raw)
 	case "telemetry.enabled":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
@@ -693,7 +735,7 @@ func SetValueValidated(cfg *Config, key, raw string) error {
 	if cfg == nil {
 		return errors.New("config is required")
 	}
-	next := *cfg
+	next := cloneConfig(*cfg)
 	if err := SetValue(&next, key, raw); err != nil {
 		return err
 	}
@@ -743,6 +785,31 @@ func RawValue(cfg Config, key string) (string, error) {
 		return strconv.FormatBool(cfg.Permissions.MCPConfigWrite), nil
 	case "shell.path":
 		return strings.Join(cfg.Shell.Path, ","), nil
+	case "shell.workspaces":
+		if len(cfg.Shell.Workspaces) == 0 {
+			return "", nil
+		}
+		return RedactedValue, nil
+	case "shell.execution.mode":
+		return string(cfg.Shell.Effective().Execution.Mode), nil
+	case "shell.environment.inherit":
+		if cfg.Shell.Environment.Inherit == "" {
+			return "default", nil
+		}
+		return string(cfg.Shell.Environment.Inherit), nil
+	case "shell.environment.names":
+		return strings.Join(cfg.Shell.Environment.Names, ","), nil
+	case "shell.environment.set":
+		if len(cfg.Shell.Environment.Set) == 0 {
+			return "", nil
+		}
+		return RedactedValue, nil
+	case "shell.environment.unset":
+		return strings.Join(cfg.Shell.Environment.Unset, ","), nil
+	case "shell.environment.path_prepend":
+		return strings.Join(cfg.Shell.Environment.PathPrepend, ","), nil
+	case "shell.environment.path_append":
+		return strings.Join(cfg.Shell.Environment.PathAppend, ","), nil
 	case "telemetry.enabled":
 		return strconv.FormatBool(cfg.Telemetry.Enabled), nil
 	case "attribution.commit":
@@ -894,6 +961,12 @@ func State(cfg Config, spec FieldSpec) (FieldState, error) {
 	if !spec.Editable || spec.Kind == FieldReadOnly {
 		return FieldStateManaged, nil
 	}
+	if spec.Key == "shell.environment.set" {
+		if len(cfg.Shell.Environment.Set) == 0 {
+			return FieldStateDefault, nil
+		}
+		return FieldStateCustom, nil
+	}
 	current, err := comparableFieldValue(cfg, spec)
 	if err != nil {
 		return "", err
@@ -941,7 +1014,27 @@ func RedactedTree(cfg Config) (map[string]any, error) {
 	setTreeValue(tree, "http.mcp.auth.token_hash", RedactedValue)
 	setTreeValue(tree, "tunnel.api_key", RedactedValue)
 	setTreeValue(tree, "tunnel.admin.key", RedactedValue)
+	if shell, ok := tree["shell"].(map[string]any); ok {
+		redactShellEnvironmentAssignments(shell)
+	}
 	return tree, nil
+}
+
+func redactShellEnvironmentAssignments(value map[string]any) {
+	for key, child := range value {
+		if key == "environment" {
+			if environment, ok := child.(map[string]any); ok {
+				if assignments, ok := environment["set"].(map[string]any); ok {
+					for name := range assignments {
+						assignments[name] = RedactedValue
+					}
+				}
+			}
+		}
+		if nested, ok := child.(map[string]any); ok {
+			redactShellEnvironmentAssignments(nested)
+		}
+	}
 }
 
 func RedactedValueAt(cfg Config, key string) (any, error) {

@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"time"
 
@@ -19,10 +21,11 @@ func (a *App) ReloadConfig(next config.Config) error {
 	if a == nil || a.Config == nil || a.Tools == nil {
 		return errors.New("runtime is unavailable")
 	}
+	next = config.NewRuntimeStore(next).Snapshot()
 	if err := config.Validate(next); err != nil {
 		return err
 	}
-	release, err := a.enterLifecycle(nil)
+	release, err := a.enterLifecycle(context.Background())
 	if err != nil {
 		return err
 	}
@@ -42,6 +45,9 @@ func (a *App) ReloadConfig(next config.Config) error {
 	integrationsChanged := previous.Integrations != next.Integrations
 	permissionsChanged := !slices.Equal(previous.Permissions.AllowDirs, next.Permissions.AllowDirs)
 	shellPathChanged := !slices.Equal(previous.Shell.Path, next.Shell.Path)
+	shellExecutionChanged := previous.Shell.Effective().Execution.Mode != next.Shell.Effective().Execution.Mode
+	shellEnvironmentChanged := !reflect.DeepEqual(previous.Shell.Environment, next.Shell.Environment)
+	shellWorkspacesChanged := !reflect.DeepEqual(previous.Shell.Workspaces, next.Shell.Workspaces)
 	semanticApprovalChanged := previous.Approval.Semantic != next.Approval.Semantic
 	telemetryChanged := previous.Telemetry != next.Telemetry
 	telegramChanged := previous.Telegram.Enabled != next.Telegram.Enabled ||
@@ -59,14 +65,14 @@ func (a *App) ReloadConfig(next config.Config) error {
 	if reloadTestAfterCommit != nil {
 		reloadTestAfterCommit()
 	}
-	if err := a.applyRuntimeConfig(next, typeSafeCandidate, httpChanged, agentChanged, integrationsChanged, permissionsChanged, shellPathChanged, semanticApprovalChanged, telemetryChanged, telegramChanged, tunnelChanged); err != nil {
+	if err := a.applyRuntimeConfig(next, typeSafeCandidate, httpChanged, agentChanged, integrationsChanged, permissionsChanged, shellPathChanged, shellExecutionChanged, shellEnvironmentChanged, shellWorkspacesChanged, semanticApprovalChanged, telemetryChanged, telegramChanged, tunnelChanged); err != nil {
 		_, restoreErr := a.Config.Update(func(config.Config) (config.Config, error) { return previous, nil })
-		return errors.Join(err, restoreErr, a.rollbackRuntimeConfig(previous, httpChanged, agentChanged, integrationsChanged, permissionsChanged, shellPathChanged, semanticApprovalChanged, telemetryChanged, telegramChanged, tunnelChanged))
+		return errors.Join(err, restoreErr, a.rollbackRuntimeConfig(previous, httpChanged, agentChanged, integrationsChanged, permissionsChanged, shellPathChanged, shellExecutionChanged, shellEnvironmentChanged, shellWorkspacesChanged, semanticApprovalChanged, telemetryChanged, telegramChanged, tunnelChanged))
 	}
 	return nil
 }
 
-func (a *App) applyRuntimeConfig(next config.Config, typeSafeCandidate typeSafeRuntimeCandidate, httpChanged, agentChanged, integrationsChanged, permissionsChanged, shellPathChanged, semanticApprovalChanged, telemetryChanged, telegramChanged, tunnelChanged bool) error {
+func (a *App) applyRuntimeConfig(next config.Config, typeSafeCandidate typeSafeRuntimeCandidate, httpChanged, agentChanged, integrationsChanged, permissionsChanged, shellPathChanged, shellExecutionChanged, shellEnvironmentChanged, shellWorkspacesChanged, semanticApprovalChanged, telemetryChanged, telegramChanged, tunnelChanged bool) error {
 	if agentChanged {
 		if err := application.ConfigureManagedAgentRuntime(a.Tools.Agents, next); err != nil {
 			return err
@@ -86,8 +92,14 @@ func (a *App) applyRuntimeConfig(next config.Config, typeSafeCandidate typeSafeR
 	if permissionsChanged {
 		a.Tools.SetGlobalAllowDirs(next.Permissions.AllowDirs)
 	}
-	if shellPathChanged {
-		a.Tools.SetShellPath(next.Shell.Path)
+	if shellWorkspacesChanged || shellPathChanged || shellExecutionChanged || shellEnvironmentChanged {
+		workspacePolicies, err := configuredWorkspaceShellPolicies(next.Shell)
+		if err != nil {
+			return err
+		}
+		if err := a.Tools.ApplyShellPolicySnapshot(shellExecutionMode(next.Shell), configuredShellEnvironmentPolicy(next.Shell), workspacePolicies, next.Shell.Path); err != nil {
+			return err
+		}
 	}
 	if semanticApprovalChanged {
 		a.Tools.SetSemanticApprovalPolicy(semanticApprovalPolicy(next.Approval.Semantic))
@@ -112,7 +124,7 @@ func (a *App) applyRuntimeConfig(next config.Config, typeSafeCandidate typeSafeR
 	return a.commitTypeSafe(typeSafeCandidate)
 }
 
-func (a *App) rollbackRuntimeConfig(previous config.Config, httpChanged, agentChanged, integrationsChanged, permissionsChanged, shellPathChanged, semanticApprovalChanged, telemetryChanged, telegramChanged, tunnelChanged bool) error {
+func (a *App) rollbackRuntimeConfig(previous config.Config, httpChanged, agentChanged, integrationsChanged, permissionsChanged, shellPathChanged, shellExecutionChanged, shellEnvironmentChanged, shellWorkspacesChanged, semanticApprovalChanged, telemetryChanged, telegramChanged, tunnelChanged bool) error {
 	var rollbackErr error
 	if tunnelChanged && a.Tunnel != nil {
 		rollbackErr = errors.Join(rollbackErr, a.Tunnel.Reconcile(previous.Tunnel, cachedTunnelMetadata(previous.Tunnel), a.runtimeRunning()))
@@ -130,8 +142,13 @@ func (a *App) rollbackRuntimeConfig(previous config.Config, httpChanged, agentCh
 	if permissionsChanged {
 		a.Tools.SetGlobalAllowDirs(previous.Permissions.AllowDirs)
 	}
-	if shellPathChanged {
-		a.Tools.SetShellPath(previous.Shell.Path)
+	if shellWorkspacesChanged || shellPathChanged || shellExecutionChanged || shellEnvironmentChanged {
+		workspacePolicies, err := configuredWorkspaceShellPolicies(previous.Shell)
+		if err != nil {
+			rollbackErr = errors.Join(rollbackErr, err)
+		} else {
+			rollbackErr = errors.Join(rollbackErr, a.Tools.ApplyShellPolicySnapshot(shellExecutionMode(previous.Shell), configuredShellEnvironmentPolicy(previous.Shell), workspacePolicies, previous.Shell.Path))
+		}
 	}
 	if semanticApprovalChanged {
 		a.Tools.SetSemanticApprovalPolicy(semanticApprovalPolicy(previous.Approval.Semantic))

@@ -142,6 +142,7 @@ func NewWithLoggerContext(ctx context.Context, cfg config.Config, appLogger *log
 	span := tracepkg.Start(ctx, "APP", "app.construct", "Constructing server runtime application", tracepkg.Bool("mcp_http_enabled", cfg.HTTP.MCP.Enabled), tracepkg.Bool("tunnel_enabled", cfg.Tunnel.Enabled))
 	stream := activity.NewStream()
 	configStore := config.NewRuntimeStore(cfg)
+	cfg = configStore.Snapshot()
 	effectiveTelemetry := config.ResolveTelemetryEnabled(cfg, true)
 	productRecorder, err := producttelemetry.NewRecorder(producttelemetry.RecorderOptions{
 		Enabled:  effectiveTelemetry.Enabled,
@@ -184,7 +185,17 @@ func NewWithLoggerContext(ctx context.Context, cfg config.Config, appLogger *log
 		upstreamCount = len(toolRuntime.Upstream.List())
 	}
 	upstreamSpan.EndMessage("Upstream manager bootstrapped", tracepkg.Int("server_count", upstreamCount))
-	toolRuntime.SetShellPath(cfg.Shell.Path)
+	workspaceShellPolicies, err := configuredWorkspaceShellPolicies(cfg.Shell)
+	if err != nil {
+		toolSpan.FailMessage("Workspace shell policy configuration failed", err)
+		span.FailMessage("Server runtime application construction failed", err)
+		return nil, err
+	}
+	if err := toolRuntime.ApplyShellPolicySnapshot(shellExecutionMode(cfg.Shell), configuredShellEnvironmentPolicy(cfg.Shell), workspaceShellPolicies, cfg.Shell.Path); err != nil {
+		toolSpan.FailMessage("Shell policy snapshot installation failed", err)
+		span.FailMessage("Server runtime application construction failed", err)
+		return nil, err
+	}
 	toolRuntime.SetSemanticApprovalPolicy(semanticApprovalPolicy(cfg.Approval.Semantic))
 	var mcpRuntime *mcp.HTTPRuntime
 	if cfg.HTTP.MCP.Enabled {

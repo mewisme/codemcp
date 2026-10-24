@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"go.mewis.me/codemcp/internal/integrations/fanout"
 	"go.mewis.me/codemcp/internal/integrations/ponytail"
 	"go.mewis.me/codemcp/internal/tunnel"
+	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
 )
 
 func Validate(cfg Config) error {
@@ -41,6 +43,9 @@ func Validate(cfg Config) error {
 		return err
 	}
 	if _, err := NormalizeShellPath(cfg.Shell.Path); err != nil {
+		return err
+	}
+	if err := ValidateShellConfig(cfg.Shell); err != nil {
 		return err
 	}
 	if _, ok := ponytail.NormalizeRuntimeMode(cfg.Integrations.Ponytail.Mode); !ok {
@@ -147,6 +152,318 @@ func Validate(cfg Config) error {
 	}
 	if err := tunnel.ValidateConfig(cfg.Tunnel); err != nil {
 		return err
+	}
+	return nil
+}
+
+var shellEnvironmentNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var shellHostReferencePattern = regexp.MustCompile(`\$\{([^}]*)\}`)
+
+func (value ShellConfig) Effective() ShellConfig {
+	if value.Execution.Mode == "" {
+		value.Execution.Mode = ShellExecutionSandbox
+	}
+	return value
+}
+
+func ValidateShellConfig(value ShellConfig) error {
+	value = value.Effective()
+	switch value.Execution.Mode {
+	case ShellExecutionSandbox, ShellExecutionHost:
+	default:
+		return errors.New("shell.execution.mode must be sandbox or host")
+	}
+	for _, entry := range value.Path {
+		if strings.TrimSpace(entry) == "" || strings.ContainsRune(entry, 0) {
+			return errors.New("shell.path contains an invalid entry")
+		}
+	}
+	if _, err := NormalizeShellPath(value.Path); err != nil {
+		return err
+	}
+	if err := ValidateShellEnvironment(value.Environment); err != nil {
+		return err
+	}
+	base := value
+	base.Workspaces = nil
+	ids := make([]string, 0, len(value.Workspaces))
+	for id := range value.Workspaces {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if workspacestate.ValidateIdentityID(id) != nil {
+			return fmt.Errorf("shell.workspaces contains invalid canonical workspace ID %q", id)
+		}
+		if _, err := ApplyShellConfigOverlay(base, value.Workspaces[id].ToShellConfig()); err != nil {
+			return fmt.Errorf("shell.workspaces[%s]: %w", id, err)
+		}
+	}
+	return nil
+}
+
+// EffectiveShellConfigForWorkspace resolves an operator-owned global overlay.
+// Callers must supply a canonical workspace ID and only trusted global config,
+// never workspace-local settings. Returned policy owns all mutable data.
+func EffectiveShellConfigForWorkspace(global ShellConfig, workspaceID string) (ShellConfig, error) {
+	if workspacestate.ValidateIdentityID(workspaceID) != nil {
+		return ShellConfig{}, fmt.Errorf("invalid canonical shell workspace ID %q", workspaceID)
+	}
+	if err := ValidateShellConfig(global); err != nil {
+		return ShellConfig{}, err
+	}
+	base := global
+	base.Workspaces = nil
+	if overlay, ok := global.Workspaces[workspaceID]; ok {
+		return ApplyShellConfigOverlay(base, overlay.ToShellConfig())
+	}
+	return cloneShellConfig(base), nil
+}
+
+func ApplyShellConfigOverlay(base, overlay ShellConfig) (ShellConfig, error) {
+	if len(overlay.Workspaces) != 0 {
+		return ShellConfig{}, errors.New("shell overlay cannot contain nested workspace policies")
+	}
+	if err := ValidateShellConfig(base); err != nil {
+		return ShellConfig{}, err
+	}
+	base.Workspaces = nil
+	result := cloneConfig(Config{Shell: base}).Shell
+	if result.Execution.Mode == "" {
+		result.Execution.Mode = ShellExecutionSandbox
+	}
+	if overlay.Execution.Mode != "" {
+		if result.Execution.Mode == ShellExecutionSandbox && overlay.Execution.Mode != ShellExecutionSandbox {
+			return ShellConfig{}, errors.New("shell.execution.mode overlay cannot elevate sandbox to host")
+		}
+		result.Execution.Mode = overlay.Execution.Mode
+	}
+	if overlay.Environment.Inherit != "" {
+		if !shellInheritanceWithinCeiling(result.Environment, overlay.Environment) {
+			return ShellConfig{}, errors.New("shell.environment.inherit overlay exceeds global inheritance ceiling")
+		}
+		result.Environment.Inherit = overlay.Environment.Inherit
+	}
+	if overlay.Environment.Names != nil {
+		result.Environment.Names = append([]string{}, overlay.Environment.Names...)
+	} else if result.Environment.Inherit != ShellEnvironmentInheritSelected {
+		result.Environment.Names = nil
+	}
+	if result.Environment.Inherit == ShellEnvironmentInheritSelected {
+		for _, name := range result.Environment.Names {
+			if !shellHostNameWithinCeiling(base.Environment, name) {
+				return ShellConfig{}, errors.New("shell.environment.names overlay exceeds global inheritance ceiling")
+			}
+		}
+	}
+	if overlay.Environment.Set != nil {
+		if result.Environment.Set == nil {
+			result.Environment.Set = make(map[string]string)
+		}
+		for name, value := range overlay.Environment.Set {
+			for original := range result.Environment.Set {
+				if strings.EqualFold(name, original) {
+					return ShellConfig{}, errors.New("shell.environment.set overlay cannot replace a global assignment")
+				}
+			}
+			if !shellReferencesWithinCeiling(base.Environment, value) {
+				return ShellConfig{}, errors.New("shell.environment.set overlay references a host name beyond global inheritance ceiling")
+			}
+			result.Environment.Set[name] = value
+		}
+	}
+	for _, entry := range append(append([]string{}, overlay.Environment.PathPrepend...), overlay.Environment.PathAppend...) {
+		if !shellReferencesWithinCeiling(base.Environment, entry) {
+			return ShellConfig{}, errors.New("shell.environment.path overlay references a host name beyond global inheritance ceiling")
+		}
+	}
+	for _, name := range overlay.Environment.Unset {
+		found := false
+		for _, previous := range result.Environment.Unset {
+			found = found || strings.EqualFold(name, previous)
+		}
+		if !found {
+			result.Environment.Unset = append(result.Environment.Unset, name)
+		}
+	}
+	result.Environment.PathPrepend = append(append([]string{}, overlay.Environment.PathPrepend...), result.Environment.PathPrepend...)
+	result.Environment.PathAppend = append(result.Environment.PathAppend, overlay.Environment.PathAppend...)
+	result.Path = append(append([]string{}, overlay.Path...), result.Path...)
+	if err := ValidateShellConfig(result); err != nil {
+		return ShellConfig{}, err
+	}
+	if _, err := NormalizeShellPath(result.Path); err != nil {
+		return ShellConfig{}, err
+	}
+	return result, nil
+}
+
+func shellReferencesWithinCeiling(base ShellEnvironmentConfig, value string) bool {
+	for _, match := range shellHostReferencePattern.FindAllStringSubmatch(value, -1) {
+		if !shellHostNameWithinCeiling(base, match[1]) {
+			return false
+		}
+	}
+	return true
+}
+
+func shellInheritanceWithinCeiling(base, overlay ShellEnvironmentConfig) bool {
+	if overlay.Inherit == ShellEnvironmentInheritNone {
+		return true
+	}
+	if base.Inherit == ShellEnvironmentInheritAll {
+		return true
+	}
+	if base.Inherit == ShellEnvironmentInheritNone || overlay.Inherit != ShellEnvironmentInheritSelected {
+		return false
+	}
+	for _, name := range overlay.Names {
+		if !shellHostNameWithinCeiling(base, name) {
+			return false
+		}
+	}
+	return true
+}
+
+func shellHostNameWithinCeiling(base ShellEnvironmentConfig, name string) bool {
+	for _, removed := range base.Unset {
+		if strings.EqualFold(removed, name) {
+			return false
+		}
+	}
+	if base.Inherit == ShellEnvironmentInheritAll {
+		return true
+	}
+	if base.Inherit == ShellEnvironmentInheritNone {
+		return false
+	}
+	for _, permitted := range base.Names {
+		if strings.EqualFold(permitted, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func ValidateShellEnvironment(value ShellEnvironmentConfig) error {
+	if value.Inherit == "" {
+		value.Inherit = ShellEnvironmentInheritAll
+	}
+	switch value.Inherit {
+	case ShellEnvironmentInheritAll, ShellEnvironmentInheritNone:
+		if len(value.Names) != 0 {
+			return errors.New("shell.environment.names requires selected inheritance")
+		}
+	case ShellEnvironmentInheritSelected:
+		if len(value.Names) == 0 {
+			return errors.New("shell.environment.names is required for selected inheritance")
+		}
+	default:
+		return errors.New("shell.environment.inherit must be all, none, or selected")
+	}
+	if err := validateShellEnvironmentNames("names", value.Names); err != nil {
+		return err
+	}
+	if err := validateShellEnvironmentNames("unset", value.Unset); err != nil {
+		return err
+	}
+	seen := make(map[string]bool, len(value.Set))
+	for name, raw := range value.Set {
+		if err := validateShellEnvironmentName(name); err != nil {
+			return fmt.Errorf("shell.environment.set: %w", err)
+		}
+		if reservedShellEnvironmentName(name) {
+			return fmt.Errorf("shell.environment.set: reserved environment variable %q", name)
+		}
+		folded := strings.ToUpper(name)
+		if seen[folded] {
+			return fmt.Errorf("shell.environment.set: duplicate environment name %q", name)
+		}
+		seen[folded] = true
+		if err := validateShellEnvironmentTemplate(raw); err != nil {
+			return fmt.Errorf("shell.environment.set[%s]: %w", name, err)
+		}
+	}
+	for _, name := range value.Unset {
+		if reservedShellEnvironmentName(name) {
+			return fmt.Errorf("shell.environment.unset: reserved environment variable %q", name)
+		}
+		if seen[strings.ToUpper(name)] {
+			return fmt.Errorf("shell.environment.set and unset conflict on %q", name)
+		}
+	}
+	for _, entry := range []struct {
+		name   string
+		values []string
+	}{{"path_prepend", value.PathPrepend}, {"path_append", value.PathAppend}} {
+		for _, path := range entry.values {
+			if path == "" || path != strings.TrimSpace(path) {
+				return fmt.Errorf("shell.environment.%s contains an empty or padded path", entry.name)
+			}
+			if err := validateShellEnvironmentTemplate(path); err != nil {
+				return fmt.Errorf("shell.environment.%s: %w", entry.name, err)
+			}
+		}
+	}
+	return nil
+}
+
+func validateShellEnvironmentNames(field string, names []string) error {
+	seen := map[string]bool{}
+	for _, name := range names {
+		if err := validateShellEnvironmentName(name); err != nil {
+			return fmt.Errorf("shell.environment.%s: %w", field, err)
+		}
+		if field == "names" && reservedShellEnvironmentName(name) {
+			return fmt.Errorf("shell.environment.names: reserved environment variable %q", name)
+		}
+		folded := strings.ToUpper(name)
+		if seen[folded] {
+			return fmt.Errorf("shell.environment.%s: duplicate environment name %q", field, name)
+		}
+		seen[folded] = true
+	}
+	return nil
+}
+
+func validateShellEnvironmentName(name string) error {
+	if !shellEnvironmentNamePattern.MatchString(name) {
+		return errors.New("invalid environment variable name")
+	}
+	return nil
+}
+
+func reservedShellEnvironmentName(name string) bool {
+	name = strings.ToUpper(name)
+	if strings.HasPrefix(name, "CM_") || strings.HasPrefix(name, "CODEMCP_") {
+		return true
+	}
+	switch name {
+	case "HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+		"TMPDIR", "TMP", "TEMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+		"GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT", "NPM_CONFIG_USERCONFIG":
+		return true
+	}
+	return false
+}
+
+func validateShellEnvironmentTemplate(raw string) error {
+	if strings.IndexFunc(raw, func(char rune) bool { return char < 0x20 || char == 0x7f }) >= 0 {
+		return errors.New("environment template contains control characters")
+	}
+	for _, match := range shellHostReferencePattern.FindAllStringSubmatch(raw, -1) {
+		if err := validateShellEnvironmentName(match[1]); err != nil {
+			return errors.New("invalid host environment reference")
+		}
+		if reservedShellEnvironmentName(match[1]) {
+			return fmt.Errorf("reserved host variable %q cannot be referenced", match[1])
+		}
+	}
+	if strings.Contains(raw, "${") {
+		remaining := shellHostReferencePattern.ReplaceAllString(raw, "")
+		if strings.Contains(remaining, "${") {
+			return errors.New("invalid host environment reference")
+		}
 	}
 	return nil
 }

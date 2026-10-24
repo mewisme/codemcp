@@ -12,6 +12,7 @@ import (
 	"go.mewis.me/codemcp/internal/projectcontext"
 	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
 	shellruntime "go.mewis.me/codemcp/internal/runtime/shell"
+	"go.mewis.me/codemcp/internal/shellpolicy"
 	"go.mewis.me/codemcp/internal/tools"
 	"go.mewis.me/codemcp/internal/workspace"
 )
@@ -55,7 +56,9 @@ func (s *ToolInventoryService) runtime() (*tools.Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	runtime.SetShellPath(cfg.Shell.Path)
+	if err := shellpolicy.Apply(runtime, cfg.Shell); err != nil {
+		return nil, err
+	}
 	return runtime, nil
 }
 

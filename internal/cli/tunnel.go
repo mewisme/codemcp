@@ -14,6 +14,7 @@ import (
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/logger"
+	"go.mewis.me/codemcp/internal/shellpolicy"
 	"go.mewis.me/codemcp/internal/telemetry"
 	"go.mewis.me/codemcp/internal/tools"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
@@ -360,7 +361,9 @@ func tunnelRunCommand() *cobra.Command {
 		runtime.SetInstructionAuthoringProvider(application.NewAgentInstructionAuthoringProvider(runtime.Workspaces, runtime.InstructionChanges))
 		runtime.SetPlanAuthoringProvider(application.NewAgentPlanAuthoringProvider(runtime.Workspaces, runtime.InstructionChanges))
 		runtime.SetPromptProvider(application.NewAgentPromptProvider(runtime.Workspaces))
-		runtime.SetShellPath(cfg.Shell.Path)
+		if err := shellpolicy.Apply(runtime, cfg.Shell); err != nil {
+			return fmt.Errorf("configure shell policy: %w", err)
+		}
 		telemetry.AttachTools(runtime, nil, log)
 		runtimeCtx, runtimeCancel := context.WithCancel(context.WithoutCancel(cmd.Context()))
 		defer runtimeCancel()

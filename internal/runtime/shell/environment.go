@@ -22,8 +22,9 @@ type environmentValue struct {
 }
 
 type shellExecutionEnvironment struct {
-	values    []string
-	agentRoot string
+	values      []string
+	agentRoot   string
+	nativeGrant *nativeEnvironmentGrant
 }
 
 var ErrAgentEnvironmentUnavailable = errors.New("managed agent shell environment unavailable")
@@ -47,23 +48,61 @@ func shellEnvironment(ctx context.Context, shellPath []string) []string {
 }
 
 func shellEnvironmentForExecution(ctx context.Context, shellPath []string) (shellExecutionEnvironment, error) {
-	parent := parentEnvironment()
+	return buildShellExecutionEnvironment(ctx, shellPath, nil)
+}
+
+func shellEnvironmentForExecutionWithPolicy(ctx context.Context, shellPath []string, policy AgentSandboxEnvironmentPolicy) (shellExecutionEnvironment, error) {
+	snapshot := AgentSandboxEnvironmentPolicy{
+		Inherit:     policy.Inherit,
+		Names:       append([]string(nil), policy.Names...),
+		Unset:       append([]string(nil), policy.Unset...),
+		PathPrepend: append([]string(nil), policy.PathPrepend...),
+		PathAppend:  append([]string(nil), policy.PathAppend...),
+		Set:         make(map[string]string, len(policy.Set)),
+	}
+	for name, value := range policy.Set {
+		snapshot.Set[name] = value
+	}
+	return buildShellExecutionEnvironment(ctx, shellPath, &snapshot)
+}
+
+func buildShellExecutionEnvironment(ctx context.Context, shellPath []string, policy *AgentSandboxEnvironmentPolicy) (shellExecutionEnvironment, error) {
+	if policy != nil {
+		if err := policy.Validate(); err != nil {
+			return shellExecutionEnvironment{}, err
+		}
+	}
+	host := parentEnvironment()
 	values := map[string]environmentValue{}
 	result := shellExecutionEnvironment{}
 	identity, agent := AgentIdentityFromContext(ctx)
+	if policy != nil && policy.Inherit != "" {
+		inheritShellEnvironment(values, host, policy.Effective())
+	} else if agent {
+		for _, name := range agentDefaultInheritedEnvironment {
+			if entry, ok := lookupShellEnvironment(host, name); ok {
+				setShellEnvironment(values, entry.name, entry.value)
+			}
+		}
+	} else {
+		inheritShellEnvironment(values, host, AgentSandboxEnvironmentPolicy{Inherit: AgentEnvironmentInheritAll})
+	}
+	for _, name := range []string{controlplane.ToolContextEnv, controlplane.ControlApprovalEnv, configformat.EnvConfigDir} {
+		deleteShellEnvironment(values, name)
+	}
 	if agent {
+		for name, entry := range values {
+			if protectedAgentEnvironmentName(entry.name) {
+				delete(values, name)
+			}
+		}
 		root, err := ensureAgentEnvironmentRoot(identity)
 		if err != nil {
 			return shellExecutionEnvironment{}, fmt.Errorf("%w: %v", ErrAgentEnvironmentUnavailable, err)
 		}
 		result.agentRoot = root
-		for _, name := range []string{
-			"PATH", "PATHEXT", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TERM", "COLORTERM", "TZ",
-			"SYSTEMROOT", "WINDIR", "COMSPEC", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
-		} {
-			if entry, ok := parent[name]; ok {
-				values[name] = entry
-			}
+		for _, variable := range nativeToolchainVariables(root) {
+			deleteShellEnvironment(values, variable.name)
 		}
 		home := filepath.Join(root, "home")
 		setShellEnvironment(values, "HOME", home)
@@ -88,29 +127,38 @@ func shellEnvironmentForExecution(ctx context.Context, shellPath []string) (shel
 			setShellEnvironment(values, "LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 		}
 	} else {
-		for key, entry := range parent {
-			if !protectedShellEnvironment(key) {
-				values[key] = entry
-			}
-		}
 		setShellEnvironment(values, configformat.EnvConfigDir, configformat.RootPath())
 	}
-	current := []string{}
-	if entry, ok := values["PATH"]; ok {
+	for name, value := range map[string]string{
+		"CI": "true", "PAGER": "cat", "GIT_PAGER": "cat", "NO_COLOR": "1", "npm_config_yes": "true",
+	} {
+		setShellEnvironment(values, name, value)
+	}
+	if policy != nil {
+		applyShellEnvironmentChanges(values, host, *policy)
+	}
+	var current []string
+	if entry, ok := lookupShellEnvironment(values, "PATH"); ok {
 		current = filepath.SplitList(entry.value)
 	}
 	if agent {
 		shellPath = filterAgentExecutablePath(shellPath)
 		current = filterAgentExecutablePath(current)
 	}
-	if len(shellPath) > 0 || agent {
-		setShellEnvironment(values, "PATH", strings.Join(mergeExecutablePath(shellPath, current), string(os.PathListSeparator)))
+	var prepend, appendPaths []string
+	if policy != nil {
+		prepend = expandShellPathEntries(host, policy.PathPrepend)
+		appendPaths = expandShellPathEntries(host, policy.PathAppend)
+		if agent {
+			prepend = filterAgentExecutablePath(prepend)
+			appendPaths = filterAgentExecutablePath(appendPaths)
+		}
 	}
-	setShellEnvironment(values, "CI", "true")
-	setShellEnvironment(values, "PAGER", "cat")
-	setShellEnvironment(values, "GIT_PAGER", "cat")
-	setShellEnvironment(values, "NO_COLOR", "1")
-	setShellEnvironment(values, "npm_config_yes", "true")
+	pathUnset := policy != nil && shellEnvironmentNameUnset(policy.Unset, "PATH")
+	keepAgentPath := agent && !pathUnset
+	if !pathUnset && (len(shellPath) > 0 || len(prepend) > 0 || len(appendPaths) > 0 || keepAgentPath) {
+		setShellEnvironment(values, "PATH", strings.Join(mergeExecutablePath(shellPath, prepend, current, appendPaths), string(os.PathListSeparator)))
+	}
 	setShellEnvironment(values, controlplane.ToolContextEnv, "1")
 	if !agent {
 		if granted, ok := controlguard.ApprovalFromContext(ctx); ok {
@@ -121,13 +169,88 @@ func shellEnvironmentForExecution(ctx context.Context, shellPath []string) (shel
 	for key := range values {
 		keys = append(keys, key)
 	}
-	sort.Strings(keys)
+	sort.Slice(keys, func(i, j int) bool {
+		left, right := strings.ToUpper(keys[i]), strings.ToUpper(keys[j])
+		if left == right {
+			return keys[i] < keys[j]
+		}
+		return left < right
+	})
 	result.values = make([]string, 0, len(keys))
 	for _, key := range keys {
 		entry := values[key]
 		result.values = append(result.values, entry.name+"="+entry.value)
 	}
+	if agent && policy != nil {
+		result.nativeGrant = &nativeEnvironmentGrant{entries: append([]string(nil), result.values...)}
+	}
 	return result, nil
+}
+
+var agentDefaultInheritedEnvironment = []string{
+	"PATH", "PATHEXT", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TERM", "COLORTERM", "TZ",
+	"SYSTEMROOT", "WINDIR", "COMSPEC", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
+}
+
+func inheritShellEnvironment(values, host map[string]environmentValue, policy AgentSandboxEnvironmentPolicy) {
+	switch policy.Inherit {
+	case AgentEnvironmentInheritAll:
+		for _, entry := range host {
+			if !protectedShellEnvironment(entry.name) {
+				setShellEnvironment(values, entry.name, entry.value)
+			}
+		}
+	case AgentEnvironmentInheritSelected:
+		for _, name := range policy.Names {
+			if entry, ok := lookupShellEnvironment(host, name); ok && !protectedShellEnvironment(name) {
+				setShellEnvironment(values, entry.name, entry.value)
+			}
+		}
+	}
+}
+
+func applyShellEnvironmentChanges(values, host map[string]environmentValue, policy AgentSandboxEnvironmentPolicy) {
+	keys := make([]string, 0, len(policy.Set))
+	for name := range policy.Set {
+		keys = append(keys, name)
+	}
+	sort.Strings(keys)
+	for _, name := range keys {
+		setShellEnvironment(values, name, expandHostShellReferences(policy.Set[name], host))
+	}
+	for _, name := range policy.Unset {
+		deleteShellEnvironment(values, name)
+	}
+}
+
+func expandShellPathEntries(host map[string]environmentValue, entries []string) []string {
+	var paths []string
+	for _, entry := range entries {
+		paths = append(paths, filepath.SplitList(expandHostShellReferences(entry, host))...)
+	}
+	return paths
+}
+
+func shellEnvironmentNameUnset(names []string, target string) bool {
+	for _, name := range names {
+		if normalizeShellEnvironmentName(name, runtime.GOOS == "windows") == normalizeShellEnvironmentName(target, runtime.GOOS == "windows") {
+			return true
+		}
+	}
+	return false
+}
+
+func expandHostShellReferences(value string, host map[string]environmentValue) string {
+	return shellHostReferencePattern.ReplaceAllStringFunc(value, func(reference string) string {
+		name := reference[2 : len(reference)-1]
+		if protectedShellEnvironment(name) {
+			return ""
+		}
+		if entry, ok := lookupShellEnvironment(host, name); ok {
+			return entry.value
+		}
+		return ""
+	})
 }
 
 func ensureAgentEnvironmentRoot(identity AgentIdentity) (string, error) {
@@ -357,16 +480,39 @@ func parentEnvironment() map[string]environmentValue {
 		if !ok || name == "" {
 			continue
 		}
-		values[strings.ToUpper(name)] = environmentValue{name: name, value: value}
+		setShellEnvironment(values, name, value)
 	}
 	return values
 }
 
 func setShellEnvironment(values map[string]environmentValue, name, value string) {
-	values[strings.ToUpper(name)] = environmentValue{name: name, value: value}
+	values[normalizeShellEnvironmentName(name, runtime.GOOS == "windows")] = environmentValue{name: name, value: value}
+}
+
+func lookupShellEnvironment(values map[string]environmentValue, name string) (environmentValue, bool) {
+	return lookupShellEnvironmentForPlatform(values, name, runtime.GOOS == "windows")
+}
+
+func lookupShellEnvironmentForPlatform(values map[string]environmentValue, name string, windows bool) (environmentValue, bool) {
+	entry, ok := values[normalizeShellEnvironmentName(name, windows)]
+	return entry, ok
+}
+
+func deleteShellEnvironment(values map[string]environmentValue, name string) {
+	delete(values, normalizeShellEnvironmentName(name, runtime.GOOS == "windows"))
+}
+
+func normalizeShellEnvironmentName(name string, windows bool) string {
+	if windows {
+		return strings.ToUpper(name)
+	}
+	return name
 }
 
 func protectedShellEnvironment(name string) bool {
+	if strings.HasPrefix(strings.ToUpper(name), "CM_") || strings.HasPrefix(strings.ToUpper(name), "CODEMCP_") {
+		return true
+	}
 	switch strings.ToUpper(name) {
 	case strings.ToUpper(controlplane.ToolContextEnv), strings.ToUpper(controlplane.ControlApprovalEnv), strings.ToUpper(configformat.EnvConfigDir):
 		return true

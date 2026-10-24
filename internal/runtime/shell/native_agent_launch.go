@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"go.mewis.me/codemcp/internal/configformat"
@@ -15,6 +16,10 @@ import (
 )
 
 var ErrNativeAgentLauncherUnavailable = errors.New("protected native agent worker launcher is unavailable")
+
+type nativeEnvironmentGrant struct {
+	entries []string
+}
 
 type NativeAgentLauncher interface {
 	// Each method must enforce the OS-level native worker principal boundary.
@@ -105,10 +110,82 @@ func validateNativeAgentRequest(ctx context.Context, request AgentProcessRequest
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || commandErr != nil || commandRelative != "." {
 		return fmt.Errorf("%w: native worker working directory is outside its workspace", ErrNativeAgentLauncherUnavailable)
 	}
-	return validateNativeAgentEnvironment(request.AgentRoot, command.Env)
+	if request.environmentGrant != nil {
+		baseline := request.environmentGrant.entries
+		enriched := &exec.Cmd{Env: slices.Clone(baseline)}
+		appendNativeToolchainEnvironment(request.AgentRoot, enriched)
+		if !slices.Equal(command.Env, baseline) && !slices.Equal(command.Env, enriched.Env) {
+			return fmt.Errorf("%w: native environment differs from the approved execution snapshot", ErrNativeAgentLauncherUnavailable)
+		}
+	}
+	if err := validateNativeAgentEnvironmentWithGrant(request.AgentRoot, command.Env, request.environmentGrant); err != nil {
+		return err
+	}
+	appendNativeToolchainEnvironment(request.AgentRoot, command)
+	return validateNativeAgentEnvironmentWithGrant(request.AgentRoot, command.Env, request.environmentGrant)
+}
+
+type nativeToolchainVariable struct {
+	name string
+	path string
+}
+
+func nativeToolchainVariables(agentRoot string) []nativeToolchainVariable {
+	home := filepath.Join(agentRoot, "home")
+	cache := filepath.Join(home, ".cache")
+	return []nativeToolchainVariable{
+		{"BUN_INSTALL_CACHE_DIR", filepath.Join(cache, "bun")},
+		{"CARGO_HOME", filepath.Join(home, ".cargo")},
+		{"CCACHE_DIR", filepath.Join(cache, "ccache")},
+		{"COREPACK_HOME", filepath.Join(cache, "corepack")},
+		{"DENO_DIR", filepath.Join(cache, "deno")},
+		{"DOTNET_CLI_HOME", home},
+		{"GOCACHE", filepath.Join(cache, "go-build")},
+		{"GOMODCACHE", filepath.Join(home, "go", "pkg", "mod")},
+		{"GOPATH", filepath.Join(home, "go")},
+		{"GRADLE_USER_HOME", filepath.Join(home, ".gradle")},
+		{"NPM_CONFIG_CACHE", filepath.Join(cache, "npm")},
+		{"NPM_CONFIG_PREFIX", filepath.Join(home, ".local")},
+		{"NUGET_PACKAGES", filepath.Join(cache, "nuget", "packages")},
+		{"PIP_CACHE_DIR", filepath.Join(cache, "pip")},
+		{"PNPM_HOME", filepath.Join(home, ".local", "share", "pnpm")},
+		{"PYTHONPYCACHEPREFIX", filepath.Join(cache, "python", "pycache")},
+		{"PYTHONUSERBASE", filepath.Join(home, ".local")},
+		{"RUSTUP_HOME", filepath.Join(home, ".rustup")},
+		{"SCCACHE_DIR", filepath.Join(cache, "sccache")},
+		{"UV_CACHE_DIR", filepath.Join(cache, "uv")},
+		{"YARN_CACHE_FOLDER", filepath.Join(cache, "yarn")},
+	}
+}
+
+func appendNativeToolchainEnvironment(agentRoot string, command *exec.Cmd) {
+	existing := make(map[string]bool, len(command.Env))
+	for index, entry := range command.Env {
+		name, value, _ := strings.Cut(entry, "=")
+		existing[strings.ToUpper(name)] = true
+		if strings.EqualFold(name, "PATH") {
+			home := filepath.Join(agentRoot, "home")
+			privateBins := []string{
+				filepath.Join(home, ".local", "bin"),
+				filepath.Join(home, ".cargo", "bin"),
+				filepath.Join(home, "go", "bin"),
+				filepath.Join(home, ".local", "share", "pnpm"),
+			}
+			command.Env[index] = name + "=" + strings.Join(mergeExecutablePath(privateBins, filepath.SplitList(value)), string(os.PathListSeparator))
+		}
+	}
+	for _, variable := range nativeToolchainVariables(agentRoot) {
+		if !existing[variable.name] {
+			command.Env = append(command.Env, variable.name+"="+variable.path)
+		}
+	}
 }
 
 func validateNativeAgentEnvironment(agentRoot string, entries []string) error {
+	return validateNativeAgentEnvironmentWithGrant(agentRoot, entries, nil)
+}
+
+func validateNativeAgentEnvironmentWithGrant(agentRoot string, entries []string, grant *nativeEnvironmentGrant) error {
 	values := make(map[string]string, len(entries))
 	for _, entry := range entries {
 		name, value, ok := strings.Cut(entry, "=")
@@ -166,6 +243,24 @@ func validateNativeAgentEnvironment(agentRoot string, entries []string) error {
 	if runtime.GOOS == "windows" {
 		for _, name := range []string{"USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH"} {
 			allowed[name] = true
+		}
+	}
+	for _, variable := range nativeToolchainVariables(agentRoot) {
+		allowed[variable.name] = true
+		if value, ok := values[variable.name]; ok && filepath.Clean(value) != variable.path {
+			return fmt.Errorf("%w: native worker %s escapes its private cache", ErrNativeAgentLauncherUnavailable, variable.name)
+		}
+	}
+	if grant != nil {
+		for _, entry := range grant.entries {
+			name, _, ok := strings.Cut(entry, "=")
+			if !ok || name == "" {
+				return fmt.Errorf("%w: invalid native environment approval", ErrNativeAgentLauncherUnavailable)
+			}
+			if protectedAgentEnvironmentName(name) && !allowed[strings.ToUpper(name)] {
+				return fmt.Errorf("%w: native environment approval includes a reserved variable", ErrNativeAgentLauncherUnavailable)
+			}
+			allowed[strings.ToUpper(name)] = true
 		}
 	}
 	for key := range values {

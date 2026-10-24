@@ -13,7 +13,7 @@ import (
 
 func TestNativeAgentCleanupWaitsForForegroundBeforeRemovingPrivateState(t *testing.T) {
 	t.Setenv(configformat.EnvConfigDir, t.TempDir())
-	manager, _, _ := newShellTestManager(t)
+	manager, workspaceID, _ := newShellTestManager(t)
 	processes := NewProcessManager(manager.workspaces, manager)
 	identity := AgentIdentity{ID: "agent_aa44bb55cc66dd77", Generation: 1}
 	ctx := WithAgentIdentity(context.Background(), identity)
@@ -22,7 +22,7 @@ func TestNativeAgentCleanupWaitsForForegroundBeforeRemovingPrivateState(t *testi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = CleanupAgentShellEnvironment(identity) })
-	finish, err := manager.beginAgentForeground(ctx)
+	finish, err := manager.beginAgentForeground(ctx, workspaceID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestNativeAgentCleanupWaitsForForegroundBeforeRemovingPrivateState(t *testi
 	if _, err := os.Stat(root); err != nil {
 		t.Fatalf("private state deleted before foreground stopped: %v", err)
 	}
-	if _, err := manager.beginAgentForeground(ctx); !errors.Is(err, ErrAgentResourcesClosed) {
+	if _, err := manager.beginAgentForeground(ctx, workspaceID); !errors.Is(err, ErrAgentResourcesClosed) {
 		t.Fatalf("closed agent was allowed new foreground work: %v", err)
 	}
 	finish()
@@ -48,14 +48,14 @@ func TestNativeAgentCleanupWaitsForForegroundBeforeRemovingPrivateState(t *testi
 
 func TestNativeForegroundTrackingAllowsIndependentAgentAttempts(t *testing.T) {
 	t.Setenv(configformat.EnvConfigDir, t.TempDir())
-	manager, _, _ := newShellTestManager(t)
+	manager, workspaceID, _ := newShellTestManager(t)
 	first := AgentIdentity{ID: "agent_1234567890abcdef", Generation: 1}
 	second := AgentIdentity{ID: "agent_1234567890abcdef", Generation: 2}
-	finishFirst, err := manager.beginAgentForeground(WithAgentIdentity(context.Background(), first))
+	finishFirst, err := manager.beginAgentForeground(WithAgentIdentity(context.Background(), first), workspaceID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	finishSecond, err := manager.beginAgentForeground(WithAgentIdentity(context.Background(), second))
+	finishSecond, err := manager.beginAgentForeground(WithAgentIdentity(context.Background(), second), workspaceID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestNativeForegroundTrackingAllowsIndependentAgentAttempts(t *testing.T) {
 
 func TestNativeForegroundFenceRetainsWorkerHomeUntilLastCommandFinishes(t *testing.T) {
 	t.Setenv(configformat.EnvConfigDir, t.TempDir())
-	manager, _, _ := newShellTestManager(t)
+	manager, workspaceID, _ := newShellTestManager(t)
 	identity := AgentIdentity{ID: "agent_1234567890abcdec", Generation: 1}
 	ctx := WithAgentIdentity(context.Background(), identity)
 	root, err := ensureAgentEnvironmentRoot(identity)
@@ -85,7 +85,7 @@ func TestNativeForegroundFenceRetainsWorkerHomeUntilLastCommandFinishes(t *testi
 	if err := manager.claimNativeAgentRoot(identity, "workspace-test", root, fixture); err != nil {
 		t.Fatal(err)
 	}
-	finish, err := manager.beginAgentForeground(ctx)
+	finish, err := manager.beginAgentForeground(ctx, workspaceID)
 	if err != nil {
 		t.Fatal(err)
 	}

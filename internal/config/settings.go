@@ -268,6 +268,12 @@ func normalizeSettingSpec(spec FieldSpec) FieldSpec {
 		spec.ScopedExemption = "generic config set is the operator facade for MCP config eligibility"
 	case "shell.path":
 		spec.ScopedCommands = []string{"shell path"}
+	case "shell.workspaces":
+		spec.ApplicationOwner = "shell.policy"
+		spec.ScopedExemption = "operator-owned workspace overrides are edited only in the trusted global config and are not exposed to agent config mutation"
+	case "shell.execution.mode", "shell.environment.inherit", "shell.environment.names", "shell.environment.set", "shell.environment.unset", "shell.environment.path_prepend", "shell.environment.path_append":
+		spec.ApplicationOwner = "shell.policy"
+		spec.ScopedExemption = "generic config set is the operator facade for the pending native execution policy wiring"
 	case "telemetry.enabled":
 		spec.ApplicationOwner = "telemetry"
 		spec.ScopedCommands = []string{"telemetry enable", "telemetry disable"}
