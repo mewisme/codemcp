@@ -143,6 +143,81 @@ describe("Go-owned integrations", () => {
     }
   })
 
+  it("reads all six Caveman defaults using only the bound Go config.get capability", async () => {
+    for (const mode of [
+      "lite",
+      "full",
+      "ultra",
+      "wenyan-lite",
+      "wenyan-full",
+      "wenyan-ultra",
+    ]) {
+      for (const active of ["true", "false"]) {
+        mocked.mockReset()
+        mocked
+          .mockResolvedValueOnce({ Value: active })
+          .mockResolvedValueOnce({ Value: mode })
+        const detail = await readIntegration(binding, "caveman")
+        expect(detail).toMatchObject({
+          enabled: null,
+          configured: null,
+          available: null,
+          installed: null,
+          caveman: { active: active === "true", defaultMode: mode },
+        })
+        expect(detail.ponytail).toBeUndefined()
+        expect(mocked.mock.calls).toEqual([
+          [
+            "config.get",
+            { key: "integrations.caveman.active" },
+            false,
+            "runtime-a",
+            8,
+            "run-8",
+          ],
+          [
+            "config.get",
+            { key: "integrations.caveman.mode" },
+            false,
+            "runtime-a",
+            8,
+            "run-8",
+          ],
+        ])
+      }
+    }
+    mocked.mockReset()
+    await expect(
+      readIntegration({ ...binding, runId: "" }, "caveman")
+    ).rejects.toThrow(/binding/)
+    expect(mocked).not.toHaveBeenCalled()
+  })
+
+  it("rejects malformed and runtime-only Caveman modes as persisted defaults", async () => {
+    for (const [active, mode] of [
+      ["true", "off"],
+      ["true", "wenyan"],
+      ["true", "megacave"],
+      ["true", "review"],
+      ["true", "FULL"],
+      ["true", "invalid"],
+      ["yes", "full"],
+      [null, "lite"],
+      ["false", null],
+    ]) {
+      mocked.mockReset()
+      mocked.mockResolvedValueOnce({ Value: active })
+      mocked.mockResolvedValueOnce({ Value: mode })
+      await expect(readIntegration(binding, "caveman")).rejects.toThrow(
+        /Invalid Go Caveman default configuration/
+      )
+      expect(mocked.mock.calls.map(([operation]) => operation)).toEqual([
+        "config.get",
+        "config.get",
+      ])
+    }
+  })
+
   it("does not convert enabled/configured into ready when canonical Go observation is unknown", () => {
     expect(integrationTargetID("semantic")).toBe("service:approval-explain")
     const stale = integrationSummary("rtk", {

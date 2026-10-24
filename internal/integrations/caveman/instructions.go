@@ -9,6 +9,29 @@ import (
 //go:embed instructions.md
 var baseInstructions string
 
+//go:embed ultracave.md
+var ultracaveInstructions string
+
+//go:embed megacave.md
+var megacaveInstructions string
+
+const compatibilityInstructions = `## Legacy intensity compatibility
+
+The selected legacy intensity refines the corresponding upstream voice. Keep its core technical and safety rules.
+
+| Mode | Intensity |
+|------|-----------|
+| **lite** | Keep articles and complete, clear sentences. Cut filler, not grammar. |
+| **full** | Use compact caveman prose; short fragments when unambiguous. |
+| **ultra** | Apply the ultracave voice: minimal words, exact payload, no invented abbreviations. |
+| **wenyan-lite** | Use accessible semi-classical Chinese; keep meaning clear. |
+| **wenyan-full** | Apply the megacave voice: concise classical Chinese with technical terms verbatim. |
+| **wenyan-ultra** | Apply megacave with maximum safe shortening; retain all important negation, identifiers and facts. |
+
+## Auto-Clarity
+
+Switch to unambiguous full prose for security warnings, destructive actions and steps whose order matters. Restore selected brevity afterward. Never mutate files, memory or configuration merely to change voice.`
+
 var (
 	tableModePattern   = regexp.MustCompile(`^\|\s*\*\*(.+?)\*\*\s*\|`)
 	exampleModePattern = regexp.MustCompile(`^-\s*([^:]+):\s*"`)
@@ -18,8 +41,18 @@ func Instructions(mode Mode) string {
 	if mode == Off {
 		return ""
 	}
-	body := filterInstructionsForMode(baseInstructions, mode)
-	return "CAVEMAN MODE ACTIVE — level: " + string(mode) + "\n\n" + strings.TrimSpace(body)
+
+	body := baseInstructions
+	switch mode {
+	case Ultra:
+		body = ultracaveInstructions
+	case WenyanLite, WenyanFull, WenyanUltra:
+		body = megacaveInstructions
+	}
+
+	body = strings.TrimSpace(filterInstructionsForMode(body, mode))
+	compatibility := strings.TrimSpace(filterInstructionsForMode(compatibilityInstructions, mode))
+	return "CAVEMAN MODE ACTIVE — level: " + string(mode) + "\n\n" + body + "\n\n" + compatibility
 }
 
 func filterInstructionsForMode(body string, mode Mode) string {

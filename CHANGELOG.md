@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Caveman now includes locally embedded v4 `caveman`, `ultracave`, and `megacave` response guidance plus one-shot help, review, and commit instructions, preserving legacy intensity modes. Controller state is isolated by trusted session and workspace; status requests are read-only and diagnostics omit raw prompts and suggested commands. New opt-in `caveman_local_read` produces bounded previews of authorized workspace files with original-file recovery, while `caveman_local_suggest` recommends existing read-only tools without executing commands. No Caveman Cloud, external proxy, telemetry, or upstream executable is used.
+
 - Desktop managed agent tabs now share available width without horizontal scrolling, collapse to icon-only tabs when crowded, and expose an overflow menu when necessary. Tab tooltips show the full agent title and status, while status-colored icons and a top accent distinguish agent state from unread updates; previously read tabs become unread again on subsequent background activity. Overflow menus also remain visible above native WebView surfaces.
 
 - Explicit operator-selected host execution now assigns per-agent private toolchain caches consistently to managed foreground and background processes. Go/Cargo/Rustup/npm/Python/Gradle and other cache variables are pinned to the agent's synthetic HOME even when inherited or explicitly configured host values exist. PATH overrides retain their original absence when the operator removes PATH. This improves toolchain reproducibility but is not a same-user confidentiality boundary.

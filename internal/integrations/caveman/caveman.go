@@ -18,6 +18,9 @@ const (
 	WenyanLite  Mode = "wenyan-lite"
 	WenyanFull  Mode = "wenyan-full"
 	WenyanUltra Mode = "wenyan-ultra"
+
+	maxStates            = 1024
+	fallbackControllerID = "unidentified-controller"
 )
 
 type State struct {
@@ -31,25 +34,27 @@ type Result struct {
 	Active             bool   `json:"active"`
 	ActiveInstructions string `json:"active_instructions,omitempty"`
 	RefreshHint        string `json:"refresh_hint,omitempty"`
+	Notice             string `json:"notice,omitempty"`
+	OneShot            string `json:"one_shot,omitempty"`
+}
+
+type stateKey struct {
+	Controller string
+	Workspace  string
 }
 
 type Manager struct {
 	mu            sync.Mutex
 	defaultActive bool
 	defaultMode   Mode
-	states        map[string]State
+	states        map[stateKey]State
+	stateOrder    []stateKey
 }
 
 var (
-	deactivateCavemanPattern = regexp.MustCompile(`\b(stop|disable|deactivate|quit|exit|kill)\s+(the\s+)?caveman\b`)
-	cavemanOffPattern        = regexp.MustCompile(`\bcaveman(\s+mode)?\s+(off|stop|disabled?)\b`)
-	turnOffCavemanPattern    = regexp.MustCompile(`\bturn\s+off\s+(the\s+)?caveman\b`)
-	normalModeStartPattern   = regexp.MustCompile(`^(please\s+)?(go\s+|back\s+to\s+|switch\s+(back\s+)?to\s+|return\s+to\s+)?normal\s+mode\b`)
-	questionPattern          = regexp.MustCompile(`^(what|whats|what's|how|why|when|where|who|does|do|did|is|are|can|could|would|should|tell me|explain)\b`)
-	activateCavemanPattern   = regexp.MustCompile(`\b(activate|enable|start|turn on|use|switch to|want|give me)\b[^.]{0,40}\bcaveman\b`)
-	talkLikeCavemanPattern   = regexp.MustCompile(`\btalk like\b[^.]{0,40}\bcaveman\b`)
-	cavemanModeOnPattern     = regexp.MustCompile(`\bcaveman\s+mode\s+(on|please|now)\b`)
-	bareCavemanPattern       = regexp.MustCompile(`^caveman(\s+mode)?\s*[.!]*$`)
+	stopPattern  = regexp.MustCompile(`^(please\s+)?((stop|disable|deactivate|quit|exit|kill)\s+(the\s+)?caveman(\s+mode)?|turn\s+off\s+(the\s+)?caveman(\s+mode)?|caveman(\s+mode)?\s+(off|stop|disable|disabled)|(go\s+|back\s+to\s+|switch\s+(back\s+)?to\s+|return\s+to\s+)?normal\s+mode)[.!]*$`)
+	startPattern = regexp.MustCompile(`^(please\s+)?((activate|enable|start|turn\s+on|use|switch\s+to)\s+(the\s+)?caveman(\s+mode)?|talk\s+like\s+(a\s+)?caveman|caveman(\s+mode)?(\s+(on|please|now))?)[.!]*$`)
+	briefPattern = regexp.MustCompile(`^(please\s+)?(be\s+brief|be\s+terse|(use\s+)?(less|fewer)\s+tokens|shorter\s+answers)[.!]*$`)
 )
 
 func NewManager(defaultActive bool, defaultMode ...Mode) *Manager {
@@ -59,7 +64,7 @@ func NewManager(defaultActive bool, defaultMode ...Mode) *Manager {
 			mode = value
 		}
 	}
-	return &Manager{defaultActive: defaultActive, defaultMode: mode, states: map[string]State{}}
+	return &Manager{defaultActive: defaultActive, defaultMode: mode, states: map[stateKey]State{}}
 }
 
 func (m *Manager) SetDefaults(active bool, mode Mode) {
@@ -75,11 +80,17 @@ func (m *Manager) SetDefaults(active bool, mode Mode) {
 	}
 	m.defaultActive = active
 	m.defaultMode = mode
-	m.states = map[string]State{}
+	m.states = map[stateKey]State{}
+	m.stateOrder = nil
 }
 
 func (m *Manager) Turn(workspaceID, prompt, action string) (Result, error) {
-	if strings.TrimSpace(workspaceID) == "" {
+	return m.TurnForController("", workspaceID, prompt, action)
+}
+
+func (m *Manager) TurnForController(controllerID, workspaceID, prompt, action string) (Result, error) {
+	workspaceID = strings.TrimSpace(workspaceID)
+	if workspaceID == "" {
 		return Result{}, errors.New("workspace id is required")
 	}
 	if strings.TrimSpace(prompt) == "" {
@@ -88,20 +99,54 @@ func (m *Manager) Turn(workspaceID, prompt, action string) (Result, error) {
 	if action != "turn" && action != "refresh" && action != "status" {
 		return Result{}, errors.New("action must be turn, refresh, or status")
 	}
+	controllerID = strings.TrimSpace(controllerID)
+	if controllerID == "" {
+		controllerID = fallbackControllerID
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	state, exists := m.states[workspaceID]
+	key := stateKey{Controller: controllerID, Workspace: workspaceID}
+	state, exists := m.states[key]
 	if !exists {
 		state.Mode = Off
 		if m.defaultActive {
 			state.Mode = m.defaultMode
 		}
 	}
+	result := Result{Available: true, Mode: state.Mode, Active: state.Mode != Off}
+	if action == "status" || isStatusCommand(prompt) {
+		if state.InstructionsSent && result.Active {
+			result.RefreshHint = "Use action refresh if earlier Caveman instructions are no longer in context."
+		}
+		return result, nil
+	}
+	if command, ok := OneShotCommand(prompt); ok {
+		result.OneShot = command
+		if instructions := OneShotInstructions(command); instructions != "" {
+			result.Active = true
+			result.ActiveInstructions = "CAVEMAN ONE-SHOT — " + command + "\n\n" + instructions
+		}
+		return result, nil
+	}
+	if isDefaultAssignment(prompt) {
+		result.Notice = "Persistent Caveman defaults must be changed using CodeMCP config settings (integrations.caveman.active and integrations.caveman.mode); session mode was not changed."
+		return result, nil
+	}
 	if requested, ok := RequestedMode(prompt, m.defaultMode); ok {
 		state.Mode = requested
 		state.InstructionsSent = false
+		if requested == Off {
+			result.Notice = "CAVEMAN MODE OFF — earlier Caveman instructions no longer apply to this controller and workspace."
+		}
 	}
-	result := Result{Available: true, Mode: state.Mode, Active: state.Mode != Off}
+	if !exists {
+		if len(m.states) >= maxStates && len(m.stateOrder) > 0 {
+			m.evictForControllerLocked(controllerID)
+		}
+		m.stateOrder = append(m.stateOrder, key)
+	}
+	result.Mode = state.Mode
+	result.Active = state.Mode != Off
 	if result.Active {
 		if action == "refresh" || !state.InstructionsSent {
 			result.ActiveInstructions = Instructions(state.Mode)
@@ -110,8 +155,21 @@ func (m *Manager) Turn(workspaceID, prompt, action string) (Result, error) {
 			result.RefreshHint = "Use action refresh if earlier Caveman instructions are no longer in context."
 		}
 	}
-	m.states[workspaceID] = state
+	m.states[key] = state
 	return result, nil
+}
+
+func (m *Manager) evictForControllerLocked(controllerID string) {
+	index := 0
+	for candidateIndex, candidate := range m.stateOrder {
+		if candidate.Controller == controllerID {
+			index = candidateIndex
+			break
+		}
+	}
+	key := m.stateOrder[index]
+	delete(m.states, key)
+	m.stateOrder = append(m.stateOrder[:index], m.stateOrder[index+1:]...)
 }
 
 func RequestedMode(prompt string, defaultMode Mode) (Mode, bool) {
@@ -125,20 +183,20 @@ func RequestedMode(prompt string, defaultMode Mode) (Mode, bool) {
 	if value == "" {
 		return "", false
 	}
+	if isStatusCommand(value) || isDefaultAssignment(value) {
+		return "", false
+	}
 	if mode, ok := commandMode(value, defaultMode); ok {
 		return mode, true
 	}
-	if strings.HasPrefix(value, "/") {
+	if strings.HasPrefix(value, "/") || strings.HasPrefix(value, "@") || strings.HasPrefix(value, "$") {
 		return "", false
 	}
-	natural := blankQuotedSpans(value)
-	if deactivateCavemanPattern.MatchString(natural) || cavemanOffPattern.MatchString(natural) || turnOffCavemanPattern.MatchString(natural) || normalModeStartPattern.MatchString(natural) || strings.Contains(natural, "normal mode") && strings.Contains(natural, "caveman") {
+	natural := strings.Join(strings.Fields(blankQuotedSpans(value)), " ")
+	if stopPattern.MatchString(natural) {
 		return Off, true
 	}
-	if questionPattern.MatchString(natural) {
-		return "", false
-	}
-	if activateCavemanPattern.MatchString(natural) || talkLikeCavemanPattern.MatchString(natural) || cavemanModeOnPattern.MatchString(natural) || bareCavemanPattern.MatchString(natural) || brevityIntent(natural) {
+	if startPattern.MatchString(natural) || briefPattern.MatchString(natural) {
 		return defaultMode, true
 	}
 	return "", false
@@ -149,22 +207,46 @@ func commandMode(value string, defaultMode Mode) (Mode, bool) {
 	if len(fields) == 0 {
 		return "", false
 	}
-	switch fields[0] {
-	case "/caveman", "@caveman", "$caveman", "/caveman:caveman", "@caveman:caveman", "$caveman:caveman":
-		if len(fields) == 1 {
-			return defaultMode, true
-		}
-		arg := normalizeModeArg(fields[1])
-		switch arg {
-		case "off", "stop", "disable":
-			return Off, true
-		case "wenyan":
+	if !isCavemanCommand(fields[0]) {
+		switch fields[0] {
+		case "/ultracave", "@ultracave", "$ultracave":
+			return Ultra, true
+		case "/megacave", "@megacave", "$megacave":
 			return WenyanFull, true
 		}
-		return NormalizeRuntimeMode(arg)
-	default:
 		return "", false
 	}
+	if len(fields) == 1 {
+		return defaultMode, true
+	}
+	arg := normalizeModeArg(fields[1])
+	switch arg {
+	case "default":
+		return defaultMode, true
+	case "off", "stop", "disable":
+		return Off, true
+	case "wenyan":
+		return WenyanFull, true
+	}
+	return NormalizeRuntimeMode(arg)
+}
+
+func isCavemanCommand(value string) bool {
+	switch value {
+	case "/caveman", "@caveman", "$caveman", "/caveman:caveman", "@caveman:caveman", "$caveman:caveman":
+		return true
+	}
+	return false
+}
+
+func isStatusCommand(prompt string) bool {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(prompt)))
+	return len(fields) >= 2 && isCavemanCommand(fields[0]) && normalizeModeArg(fields[1]) == "status"
+}
+
+func isDefaultAssignment(prompt string) bool {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(prompt)))
+	return len(fields) > 2 && isCavemanCommand(fields[0]) && normalizeModeArg(fields[1]) == "default"
 }
 
 func normalizeModeArg(value string) string {
@@ -208,7 +290,28 @@ func blankQuotedSpans(value string) string {
 	runes := []rune(value)
 	for index := 0; index < len(runes); index++ {
 		quote := runes[index]
-		if quote != '"' && quote != '`' {
+		if quote != '"' && quote != '`' && quote != '\'' {
+			continue
+		}
+		if quote == '\'' && index > 0 && (unicode.IsLetter(runes[index-1]) || unicode.IsDigit(runes[index-1])) {
+			continue
+		}
+		if quote == '`' && index+2 < len(runes) && runes[index+1] == '`' && runes[index+2] == '`' {
+			end := index + 3
+			for end+2 < len(runes) && !(runes[end] == '`' && runes[end+1] == '`' && runes[end+2] == '`') {
+				end++
+			}
+			if end+2 >= len(runes) {
+				for cursor := index; cursor < len(runes); cursor++ {
+					runes[cursor] = ' '
+				}
+				break
+			}
+			end += 2
+			for cursor := index; cursor <= end; cursor++ {
+				runes[cursor] = ' '
+			}
+			index = end
 			continue
 		}
 		end := index + 1
@@ -224,26 +327,4 @@ func blankQuotedSpans(value string) string {
 		index = end
 	}
 	return string(runes)
-}
-
-func brevityIntent(value string) bool {
-	for _, phrase := range []string{"less tokens", "fewer tokens", "be brief", "be terse", "shorter answers"} {
-		index := strings.Index(value, phrase)
-		if index < 0 {
-			continue
-		}
-		rest := strings.TrimSpace(value[index+len(phrase):])
-		if rest == "" {
-			return true
-		}
-		next := strings.Fields(rest)[0]
-		next = strings.Trim(next, ",.;:!?()[]{}")
-		switch next {
-		case "in", "for", "on", "about", "when", "during", "with":
-			continue
-		default:
-			return true
-		}
-	}
-	return false
 }

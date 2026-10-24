@@ -108,6 +108,12 @@ export function DesktopIntegrationsPage({
   const selected = integrationDefinitions.find(
     (entry) => entry.id === selectedId
   )!
+  const configuredDefaults =
+    selectedId === "ponytail"
+      ? detail?.ponytail
+      : selectedId === "caveman"
+        ? detail?.caveman
+        : undefined
   const observed = integrationSummary(
     selectedId,
     fresh ? snapshot.targets[integrationTargetID(selectedId)] : undefined
@@ -130,11 +136,21 @@ export function DesktopIntegrationsPage({
       setNotice("")
       setError("")
       setLoading(
-        Boolean(active && (selected.status || selected.id === "ponytail"))
+        Boolean(
+          active &&
+          (selected.status ||
+            selected.id === "ponytail" ||
+            selected.id === "caveman")
+        )
       )
       setTab("overview")
     })
-    if (active && (selected.status || selected.id === "ponytail")) {
+    if (
+      active &&
+      (selected.status ||
+        selected.id === "ponytail" ||
+        selected.id === "caveman")
+    ) {
       void readIntegration(bound, selected.id)
         .then((result) => {
           if (ref.current === marker) setDetail(result)
@@ -325,15 +341,15 @@ export function DesktopIntegrationsPage({
                       <Badge variant="outline">{selected.owner}</Badge>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2">
-                      {selectedId === "ponytail" ? (
+                      {selectedId === "ponytail" || selectedId === "caveman" ? (
                         <>
                           <Evidence
                             label="Configured default active (Go)"
-                            value={boolEvidence(detail?.ponytail?.active)}
+                            value={boolEvidence(configuredDefaults?.active)}
                           />
                           <Evidence
                             label="Configured default mode (Go)"
-                            value={detail?.ponytail?.defaultMode ?? "Unknown"}
+                            value={configuredDefaults?.defaultMode ?? "Unknown"}
                           />
                           <Evidence
                             label="Go runtime observation"
@@ -390,32 +406,34 @@ export function DesktopIntegrationsPage({
                       )}
                     </div>
                     {loading && <Skeleton className="h-16 w-full" />}
-                    {detail && selectedId !== "ponytail" && (
-                      <>
-                        <Separator />
-                        <p className="text-xs font-medium">
-                          Explicit Go inspection
-                        </p>
-                        {detail.state && (
-                          <Evidence label="State" value={detail.state} />
-                        )}
-                        {detail.source && (
-                          <Evidence label="Source" value={detail.source} />
-                        )}
-                        {detail.version && (
-                          <Evidence label="Version" value={detail.version} />
-                        )}
-                        {detail.model && (
-                          <Evidence label="Model" value={detail.model} />
-                        )}
-                        {detail.timeout !== undefined && (
-                          <Evidence
-                            label="Timeout"
-                            value={String(detail.timeout) + " ms"}
-                          />
-                        )}
-                      </>
-                    )}
+                    {detail &&
+                      selectedId !== "ponytail" &&
+                      selectedId !== "caveman" && (
+                        <>
+                          <Separator />
+                          <p className="text-xs font-medium">
+                            Explicit Go inspection
+                          </p>
+                          {detail.state && (
+                            <Evidence label="State" value={detail.state} />
+                          )}
+                          {detail.source && (
+                            <Evidence label="Source" value={detail.source} />
+                          )}
+                          {detail.version && (
+                            <Evidence label="Version" value={detail.version} />
+                          )}
+                          {detail.model && (
+                            <Evidence label="Model" value={detail.model} />
+                          )}
+                          {detail.timeout !== undefined && (
+                            <Evidence
+                              label="Timeout"
+                              value={String(detail.timeout) + " ms"}
+                            />
+                          )}
+                        </>
+                      )}
                     {selectedId === "codegraph" && (
                       <Alert>
                         <AlertDescription>
@@ -453,6 +471,32 @@ export function DesktopIntegrationsPage({
                           features before adding new code. Ultra: aggressively
                           question speculative scope and favor minimal changes.
                           Off suspends guidance for the controller.
+                        </p>
+                      </>
+                    )}
+                    {selectedId === "caveman" && (
+                      <>
+                        <Alert>
+                          <AlertDescription>
+                            These are persisted Go defaults, not the current
+                            Caveman mode for any controller or workspace. The Go
+                            caveman_turn controller tracks its own runtime mode,
+                            including off. This inspector does not read or
+                            change controller state; Go observation is separate
+                            from the configured default.
+                          </AlertDescription>
+                        </Alert>
+                        <Separator />
+                        <p className="text-sm font-medium">
+                          Caveman v4 response guidance
+                        </p>
+                        <p className="text-sm text-muted-foreground">
+                          Lite removes filler while keeping full sentences; full
+                          permits terse fragments; ultra maximizes compression
+                          without losing technical meaning. Wenyan-lite,
+                          wenyan-full and wenyan-ultra use progressively more
+                          compressed classical Chinese. Code, error text, safety
+                          warnings and the user's language remain intact.
                         </p>
                       </>
                     )}
@@ -542,6 +586,71 @@ export function DesktopIntegrationsPage({
                           including review, leave the controller mode and
                           persisted defaults unchanged. No token or cost
                           measurements are collected here.
+                        </p>
+                      </section>
+                    )}
+                    {selectedId === "caveman" && (
+                      <section
+                        aria-label="Caveman prompt reference"
+                        className="space-y-3 text-sm"
+                      >
+                        <p className="font-medium">
+                          Caveman v4 local reference
+                        </p>
+                        <p className="text-muted-foreground">
+                          Native controller: <code>/caveman</code> restores the
+                          configured default. <code>/caveman lite</code>,{" "}
+                          <code>/caveman full</code>,{" "}
+                          <code>/caveman ultra</code>,{" "}
+                          <code>/caveman wenyan-lite</code>,{" "}
+                          <code>/caveman wenyan-full</code> and{" "}
+                          <code>/caveman wenyan-ultra</code> select runtime
+                          modes. <code>/caveman wenyan</code> aliases
+                          wenyan-full. <code>/caveman off</code>, "stop caveman"
+                          and "normal mode" disable runtime guidance, not
+                          persisted defaults.
+                        </p>
+                        <p className="text-muted-foreground">
+                          CodeMCP provides native Go voice guidance and one-shot
+                          prompt references. The upstream voice names{" "}
+                          <code>caveman</code>, <code>ultracave</code> and{" "}
+                          <code>megacave</code> describe guidance styles, not
+                          additional Desktop actions or binary integrations.
+                        </p>
+                        <p className="text-muted-foreground">
+                          Local one-shot references:{" "}
+                          <code>/caveman-commit</code> (terse Conventional
+                          Commit message, no Git mutation),{" "}
+                          <code>/caveman-review</code> (line-specific review, no
+                          approval), and <code>/caveman-help</code> (reference
+                          card, no mode change).
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          One-shots provide guidance, not executable Desktop
+                          actions. Native <code>caveman_turn</code> supplies
+                          response guidance; it does not run shell commands.
+                        </p>
+                        <p className="text-muted-foreground">
+                          Opt-in <code>caveman_local_read</code> previews an
+                          authorized workspace file locally with ReadLess
+                          log/json/csv/yaml summarization (1 MiB maximum input;
+                          1–64 KiB output). It reports a source SHA-256 hash;
+                          summaries can omit information. Re-read the original
+                          with <code>read_text_file</code> for full content
+                          instead of treating a preview as canonical.
+                        </p>
+                        <p className="text-muted-foreground">
+                          <code>caveman_local_suggest</code>, when registered,
+                          provides advisory local suggestions only; it never
+                          executes a shell command. Neither tool is invoked by
+                          this inspector.
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Upstream Caveman Cloud, Auto routing, telemetry,
+                          proxy/Engine and binary installers are not used. Token
+                          or cost savings are not claimed without measurement.
+                          This inspector does not report tool registration or
+                          live controller status.
                         </p>
                       </section>
                     )}

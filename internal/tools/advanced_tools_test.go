@@ -2,9 +2,11 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -18,6 +20,7 @@ import (
 
 func newAdvancedRuntime(t *testing.T) (*Runtime, string, string) {
 	t.Helper()
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	root := t.TempDir()
 	workspaces := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
 	item, err := workspaces.Register(root)
@@ -40,7 +43,7 @@ func TestAdvancedToolCatalog(t *testing.T) {
 	for _, schema := range runtime.List() {
 		names[schema.Name] = true
 	}
-	for _, name := range []string{"node_repl", "ponytail_turn", "caveman_turn", "fanout_turn"} {
+	for _, name := range []string{"node_repl", "ponytail_turn", "caveman_turn", "caveman_local_read", "fanout_turn"} {
 		if !names[name] {
 			t.Fatalf("missing tool %q", name)
 		}
@@ -304,6 +307,160 @@ func TestCavemanToolReturnsBuiltInInstructions(t *testing.T) {
 	value, ok := result.StructuredContent.(caveman.Result)
 	if !ok || !value.Available || !value.Active || value.Mode != caveman.WenyanFull || !strings.Contains(value.ActiveInstructions, "CAVEMAN MODE ACTIVE") || !strings.Contains(value.ActiveInstructions, "| **wenyan-full** |") || strings.Contains(value.ActiveInstructions, "| **ultra** |") {
 		t.Fatalf("caveman result = %#v", result.StructuredContent)
+	}
+}
+
+func TestCavemanToolIsolatesControllersAndWorkspaces(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	runtime := NewRuntime()
+	first, err := runtime.Workspaces.Register(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := runtime.Workspaces.Register(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctxA := WithMCPSessionID(context.Background(), "caveman-session-a")
+	ctxB := WithMCPSessionID(context.Background(), "caveman-session-b")
+	call := func(ctx context.Context, workspaceID, prompt, action string) caveman.Result {
+		t.Helper()
+		result, callErr := runtime.Call(ctx, "caveman_turn", map[string]any{
+			"workspace_id": workspaceID, "prompt": prompt, "action": action,
+		})
+		if callErr != nil || result.IsError {
+			t.Fatalf("caveman call err=%v result=%#v", callErr, result)
+		}
+		return result.StructuredContent.(caveman.Result)
+	}
+	if value := call(ctxA, first.ID, "/caveman ultra", "turn"); value.Mode != caveman.Ultra || value.ActiveInstructions == "" {
+		t.Fatalf("session A=%#v", value)
+	}
+	if value := call(ctxB, first.ID, "continue", "turn"); value.Mode != caveman.Full || value.ActiveInstructions == "" {
+		t.Fatalf("session B inherited mode=%#v", value)
+	}
+	if value := call(ctxA, second.ID, "continue", "turn"); value.Mode != caveman.Full || value.ActiveInstructions == "" {
+		t.Fatalf("second workspace inherited mode=%#v", value)
+	}
+	if value := call(ctxA, first.ID, "/caveman off", "status"); value.Mode != caveman.Ultra || !value.Active || value.Notice != "" || value.OneShot != "" {
+		t.Fatalf("status changed state=%#v", value)
+	}
+	if value := call(ctxA, first.ID, "continue", "turn"); value.Mode != caveman.Ultra || value.ActiveInstructions != "" {
+		t.Fatalf("status changed sent instructions=%#v", value)
+	}
+	if value := call(ctxA, first.ID, "continue", "refresh"); value.Mode != caveman.Ultra || value.ActiveInstructions == "" {
+		t.Fatalf("refresh did not resend instructions=%#v", value)
+	}
+	if value := call(ctxA, first.ID, "/caveman off", "turn"); value.Mode != caveman.Off || value.Active || value.Notice == "" {
+		t.Fatalf("off=%#v", value)
+	}
+	if value := call(ctxB, first.ID, "continue", "turn"); value.Mode != caveman.Full || !value.Active {
+		t.Fatalf("off leaked to session B=%#v", value)
+	}
+}
+
+func TestCavemanToolTrustedControllerAndUnknownFallback(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	runtime, workspaceID, _ := newAdvancedRuntime(t)
+	call := func(ctx context.Context, prompt string) caveman.Result {
+		t.Helper()
+		result, err := runtime.Call(ctx, "caveman_turn", map[string]any{"workspace_id": workspaceID, "prompt": prompt})
+		if err != nil || result.IsError {
+			t.Fatalf("call err=%v result=%#v", err, result)
+		}
+		return result.StructuredContent.(caveman.Result)
+	}
+	trusted := WithTrustedControllerID(context.Background(), "caveman-trusted-controller")
+	if value := call(trusted, "/caveman wenyan-ultra"); value.Mode != caveman.WenyanUltra {
+		t.Fatalf("trusted controller=%#v", value)
+	}
+	if value := call(context.Background(), "continue"); value.Mode != caveman.Full || value.ActiveInstructions == "" {
+		t.Fatalf("fallback inherited trusted mode=%#v", value)
+	}
+	if value := call(context.Background(), "/caveman off"); value.Active || value.Notice == "" {
+		t.Fatalf("fallback off=%#v", value)
+	}
+	if value := call(trusted, "continue"); value.Mode != caveman.WenyanUltra || !value.Active {
+		t.Fatalf("fallback leaked to trusted mode=%#v", value)
+	}
+}
+
+func TestCavemanToolOneShotDoesNotChangeControllerMode(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	runtime, workspaceID, _ := newAdvancedRuntime(t)
+	ctx := WithMCPSessionID(context.Background(), "caveman-oneshot")
+	call := func(prompt, action string) caveman.Result {
+		t.Helper()
+		result, err := runtime.Call(ctx, "caveman_turn", map[string]any{
+			"workspace_id": workspaceID, "prompt": prompt, "action": action,
+		})
+		if err != nil || result.IsError {
+			t.Fatalf("call err=%v result=%#v", err, result)
+		}
+		return result.StructuredContent.(caveman.Result)
+	}
+	if value := call("/caveman wenyan-lite", "turn"); value.Mode != caveman.WenyanLite || value.ActiveInstructions == "" {
+		t.Fatalf("initial mode=%#v", value)
+	}
+	if value := call("/caveman-help", "status"); value.Mode != caveman.WenyanLite || value.OneShot != "" || value.Notice != "" {
+		t.Fatalf("status executed one-shot=%#v", value)
+	}
+	for _, name := range []string{"review", "commit", "help"} {
+		if value := call("/caveman-"+name, "turn"); value.OneShot != name || value.ActiveInstructions == "" {
+			t.Fatalf("one-shot %s response=%#v", name, value)
+		}
+	}
+	if value := call("continue", "turn"); value.Mode != caveman.WenyanLite || !value.Active || value.OneShot != "" || value.ActiveInstructions != "" {
+		t.Fatalf("one-shot latched=%#v", value)
+	}
+}
+
+func TestCavemanToolRejectsUntrustedIdentityArgumentsAndPreservesSchema(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	runtime, workspaceID, _ := newAdvancedRuntime(t)
+	schema, ok := runtime.Registry.Schema("caveman_turn")
+	if !ok {
+		t.Fatal("missing caveman_turn")
+	}
+	var input struct {
+		Properties           map[string]json.RawMessage `json:"properties"`
+		Required             []string                   `json:"required"`
+		AdditionalProperties bool                       `json:"additionalProperties"`
+	}
+	if err := json.Unmarshal(schema.InputSchema, &input); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(input.Required, []string{"workspace_id", "prompt"}) || input.AdditionalProperties || len(input.Properties) != 3 {
+		t.Fatalf("public caveman input schema changed: %s", schema.InputSchema)
+	}
+	for _, key := range []string{"workspace_id", "prompt", "action"} {
+		if _, ok := input.Properties[key]; !ok {
+			t.Fatalf("missing public argument %s: %s", key, schema.InputSchema)
+		}
+	}
+	var output struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(schema.OutputSchema, &output); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"notice", "one_shot"} {
+		if _, ok := output.Properties[key]; !ok {
+			t.Fatalf("missing %s output: %s", key, schema.OutputSchema)
+		}
+	}
+	ctx := WithMCPSessionID(context.Background(), "caveman-valid-session")
+	for _, key := range []string{"controller_id", "session_id", "controller", "identity", "state_key"} {
+		result, err := runtime.Call(ctx, "caveman_turn", map[string]any{
+			"workspace_id": workspaceID, "prompt": "/caveman off", key: "injected",
+		})
+		if err != nil || !result.IsError || len(result.Content) == 0 || !strings.Contains(result.Content[0].Text, "unsupported caveman controller argument") {
+			t.Fatalf("accepted %s injection: result=%#v err=%v", key, result, err)
+		}
+	}
+	result, err := runtime.Call(ctx, "caveman_turn", map[string]any{"workspace_id": workspaceID, "prompt": "continue"})
+	if err != nil || result.IsError || result.StructuredContent.(caveman.Result).Mode != caveman.Full {
+		t.Fatalf("rejected injections modified state: result=%#v err=%v", result, err)
 	}
 }
 

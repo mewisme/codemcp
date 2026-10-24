@@ -278,7 +278,7 @@ func callRaw(ctx context.Context, source, name string, args map[string]any) map[
 			}
 			if details.Request != nil {
 				var request map[string]any
-				if name == "ponytail_turn" {
+				if name == "ponytail_turn" || name == "caveman_turn" || name == "caveman_local_suggest" {
 					request = make(map[string]any, 4)
 					for _, key := range []string{"jsonrpc", "id", "method"} {
 						if value, exists := details.Request[key]; exists {
@@ -315,7 +315,7 @@ func observableToolArguments(name string, args map[string]any) map[string]any {
 		return observablePlanAuthoringArguments(args)
 	case AgentClaimToolName:
 		return map[string]any{"agent_id": stringArgument(args, "agent_id")}
-	case "ponytail_turn":
+	case "ponytail_turn", "caveman_turn":
 		action := stringArgument(args, "action")
 		if action == "" {
 			action = "turn"
@@ -324,6 +324,11 @@ func observableToolArguments(name string, args map[string]any) map[string]any {
 			"workspace_id": stringArgument(args, "workspace_id"),
 			"action":       action,
 			"prompt_bytes": len([]byte(stringArgument(args, "prompt"))),
+		}
+	case "caveman_local_suggest":
+		return map[string]any{
+			"workspace_id":  stringArgument(args, "workspace_id"),
+			"command_bytes": len([]byte(stringArgument(args, "command"))),
 		}
 	case AgentSpawnToolName:
 		return map[string]any{
@@ -351,7 +356,7 @@ func observableToolArguments(name string, args map[string]any) map[string]any {
 }
 
 func observableToolEnvelope(name string, value, publicArgs map[string]any) map[string]any {
-	if name == "ponytail_turn" {
+	if name == "ponytail_turn" || name == "caveman_turn" || name == "caveman_local_suggest" {
 		return map[string]any{"name": name, "arguments": cloneMap(publicArgs)}
 	}
 	out := cloneMap(value)

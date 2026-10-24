@@ -109,7 +109,7 @@ export const integrationDefinitions: IntegrationDefinition[] = [
     name: "Caveman",
     owner: "Go integration configuration",
     description:
-      "Activation evidence comes from the canonical runtime owner; no install operation.",
+      "Caveman v4 response guidance. Go configuration defaults are separate from each controller's runtime mode.",
     actions: {},
   },
   {
@@ -220,6 +220,11 @@ export type IntegrationDetail = {
   ponytail?: {
     active: boolean
     defaultMode: "lite" | "full" | "ultra"
+  }
+  caveman?: {
+    active: boolean
+    defaultMode:
+      "lite" | "full" | "ultra" | "wenyan-lite" | "wenyan-full" | "wenyan-ultra"
   }
 }
 
@@ -342,6 +347,50 @@ export async function readIntegration(
   binding: IntegrationBinding,
   id: IntegrationId
 ) {
+  if (id === "caveman") {
+    const [activeSetting, modeSetting] = await Promise.all([
+      callIntegration<unknown>(binding, "config.get", {
+        key: "integrations.caveman.active",
+      }),
+      callIntegration<unknown>(binding, "config.get", {
+        key: "integrations.caveman.mode",
+      }),
+    ])
+    const active = asRecord(activeSetting).Value
+    const mode = asRecord(modeSetting).Value
+    if (
+      (active !== "true" && active !== "false") ||
+      typeof mode !== "string" ||
+      ![
+        "lite",
+        "full",
+        "ultra",
+        "wenyan-lite",
+        "wenyan-full",
+        "wenyan-ultra",
+      ].includes(mode)
+    ) {
+      throw new Error("Invalid Go Caveman default configuration")
+    }
+    return {
+      enabled: null,
+      configured: null,
+      available: null,
+      installed: null,
+      supported: null,
+      state: "",
+      source: "",
+      version: "",
+      model: "",
+      extra: [],
+      caveman: {
+        active: active === "true",
+        defaultMode: mode as NonNullable<
+          IntegrationDetail["caveman"]
+        >["defaultMode"],
+      },
+    } satisfies IntegrationDetail
+  }
   if (id === "ponytail") {
     const [activeSetting, modeSetting] = await Promise.all([
       callIntegration<unknown>(binding, "config.get", {
