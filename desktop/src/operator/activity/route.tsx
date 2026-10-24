@@ -36,6 +36,15 @@ export function DesktopActivityRoute(props: DesktopActivityPageProps) {
       search: search.toString() ? `?${search.toString()}` : "",
     })
   }
+  function changeWorkspace(workspaceId: string) {
+    const search = new URLSearchParams(location.search)
+    if (workspaceId) search.set("workspace_id", workspaceId)
+    else search.delete("workspace_id")
+    navigate({
+      pathname: "/activity",
+      search: search.toString() ? `?${search.toString()}` : "",
+    })
+  }
   return (
     <DesktopActivityPage
       {...props}
@@ -43,6 +52,7 @@ export function DesktopActivityRoute(props: DesktopActivityPageProps) {
       onTabChange={(tab) => goToEvent(null, tab)}
       selectedEventKey={selectedKey}
       onSelectEvent={goToEvent}
+      onWorkspaceChange={changeWorkspace}
     />
   )
 }

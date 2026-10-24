@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import {
   MemoryRouter,
@@ -14,6 +14,9 @@ import type { DesktopOperatorState } from "@/native/operator"
 import type { DesktopConnectionSnapshot } from "@/native/runtime"
 import { DesktopTitlebarSlotContext } from "@/shell/titlebar-slots"
 
+import { ActivityEventDetail } from "./event-detail"
+import type { ActivityEvent } from "./model"
+import type { ActivityRecord } from "./records"
 import { DesktopActivityRoute } from "./route"
 
 const journal = [
@@ -464,7 +467,7 @@ describe("Desktop Activity event explorer", () => {
       await within(detail).findByText("Sensitive values redacted")
     ).toBeInTheDocument()
     expect(within(detail).getAllByText('"accepted":').length).toBeGreaterThan(0)
-    expect(readCallDetail).toHaveBeenCalledWith("call_17")
+    expect(readCallDetail).toHaveBeenCalledWith("call_17", "work_a")
     await user.click(
       screen.getByRole("button", { name: "Close event inspector" })
     )
@@ -526,7 +529,7 @@ describe("Desktop Activity event explorer", () => {
     await user.click(row)
     expect(
       await screen.findByText(
-        "Additional canonical diagnostics are unavailable."
+        "Canonical call detail is unavailable from the current runtime."
       )
     ).toBeInTheDocument()
     await user.click(screen.getByRole("tab", { name: "Raw JSON" }))
@@ -578,7 +581,9 @@ describe("Desktop Activity event explorer", () => {
     expect(
       document.querySelector("[data-activity-detail-surface=activity]")
     ).toBeTruthy()
-    await waitFor(() => expect(readCallDetail).toHaveBeenCalledWith("call_17"))
+    await waitFor(() =>
+      expect(readCallDetail).toHaveBeenCalledWith("call_17", "work_a")
+    )
     await user.click(screen.getByRole("tab", { name: "Raw JSON" }))
     await user.click(screen.getByRole("tab", { name: "Raw" }))
     expect(document.querySelector('[data-json-mode="raw"]')).toHaveTextContent(
@@ -679,5 +684,476 @@ describe("Desktop Activity event explorer", () => {
     expect(raw).not.toHaveTextContent("SECRET_NOT_FOR_DESKTOP")
     expect(raw).not.toHaveTextContent("api_key")
     expect(raw).not.toHaveTextContent("hidden_call")
+  })
+})
+
+function toolDetailRecord(
+  workspace_id?: string,
+  phase: "start" | "finish" = "finish"
+): ActivityRecord {
+  const latest: ActivityEvent = {
+    version: 1,
+    sequence: phase === "start" ? 1 : 2,
+    time: "2026-10-18T07:00:00Z",
+    kind: "tool_call",
+    event: phase === "start" ? "tool.started" : "tool.completed",
+    phase,
+    status: phase === "start" ? "running" : "ok",
+    level: "info",
+    message: phase === "start" ? "Tool started" : "Tool finished",
+    call_id: "call_scoped",
+    workspace_id,
+  }
+  return { key: "call:call_scoped", first: latest, latest, steps: [latest] }
+}
+
+function renderToolDetail(
+  readCallDetail: (callId: string, workspaceId: string) => Promise<unknown>,
+  workspaceId?: string
+) {
+  return render(
+    <ActivityEventDetail
+      record={toolDetailRecord(workspaceId)}
+      surface="tools"
+      onClose={() => {}}
+      readCallDetail={readCallDetail}
+    />
+  )
+}
+
+describe("Desktop Activity canonical detail inspector", () => {
+  it("shows start-only request immediately and response only after the finish update", async () => {
+    const user = userEvent.setup()
+    const request = {
+      tool: "project_context",
+      arguments: { workspace_id: "ws_event", option: "VISIBLE_ARGUMENT" },
+      credential: "<redacted>",
+    }
+    let resolveFinish!: (value: unknown) => void
+    const finish = new Promise<unknown>((resolve) => {
+      resolveFinish = resolve
+    })
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce({
+        call_id: "call_scoped",
+        request,
+        phase: "start",
+        status: "running",
+        diagnostic: { redacted: true },
+      })
+      .mockReturnValueOnce(finish)
+    const props = {
+      surface: "tools" as const,
+      onClose: () => {},
+      readCallDetail: read,
+    }
+    const view = render(
+      <ActivityEventDetail
+        {...props}
+        record={toolDetailRecord("ws_event", "start")}
+      />
+    )
+    expect(await screen.findByText('"option":')).toBeInTheDocument()
+    expect(screen.getByText("Sensitive values redacted")).toBeInTheDocument()
+    expect(
+      screen.getByText(/Waiting for response. The tool call is still running/)
+    ).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('"response":')
+
+    await user.click(screen.getByRole("tab", { name: "Raw JSON" }))
+    await user.click(screen.getByRole("tab", { name: "Raw" }))
+    const raw = document.querySelector('[data-json-mode="raw"]') as HTMLElement
+    expect(raw).toHaveTextContent('"arguments":')
+    expect(raw).toHaveTextContent('"VISIBLE_ARGUMENT"')
+    expect(raw).toHaveTextContent('"credential": "<redacted>"')
+    expect(raw).not.toHaveTextContent('"response":')
+    expect(screen.getByText(/Waiting for response/)).toBeInTheDocument()
+
+    view.rerender(
+      <ActivityEventDetail
+        {...props}
+        record={toolDetailRecord("ws_event", "finish")}
+      />
+    )
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+    expect(raw).toHaveTextContent('"VISIBLE_ARGUMENT"')
+    expect(raw).not.toHaveTextContent('"response":')
+    expect(screen.queryByText(/Waiting for response/)).toBeNull()
+
+    resolveFinish({
+      call_id: "call_scoped",
+      request,
+      response: { accepted: true },
+      diagnostic: { redacted: true },
+    })
+    await waitFor(() => expect(raw).toHaveTextContent('"response":'))
+    expect(raw).toHaveTextContent('"accepted": true')
+    await user.click(screen.getByRole("tab", { name: "Overview" }))
+    expect(screen.getByText("Request arguments")).toBeInTheDocument()
+    expect(screen.getByText("Response")).toBeInTheDocument()
+    expect(screen.queryByText(/Waiting for response/)).toBeNull()
+  })
+
+  it("treats missing in-flight payload as pending, not permanently unavailable", async () => {
+    const user = userEvent.setup()
+    const read = vi.fn().mockResolvedValue({ call_id: "call_scoped" })
+    render(
+      <ActivityEventDetail
+        record={toolDetailRecord("ws_event", "start")}
+        surface="tools"
+        onClose={() => {}}
+        readCallDetail={read}
+      />
+    )
+    expect(
+      await screen.findByText("Request arguments have not been recorded yet.")
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Waiting for response/)).toBeInTheDocument()
+    expect(screen.queryByText(/without request arguments/)).toBeNull()
+    await user.click(screen.getByRole("tab", { name: "Raw JSON" }))
+    expect(screen.getByText(/Waiting for response/)).toBeInTheDocument()
+    expect(screen.queryByText("No request / response recorded")).toBeNull()
+    expect(screen.queryByText("Request / response unavailable")).toBeNull()
+  })
+
+  it("polls a standalone Activity start transition until its canonical response arrives", async () => {
+    vi.useFakeTimers()
+    try {
+      const request = { arguments: { option: "REQUEST_FIRST" } }
+      const read = vi
+        .fn()
+        .mockResolvedValueOnce({
+          call_id: "call_scoped",
+          workspace_id: "ws_event",
+          phase: "start",
+          status: "running",
+          request,
+          diagnostic: { redacted: true },
+        })
+        .mockResolvedValueOnce({
+          call_id: "call_scoped",
+          workspace_id: "ws_event",
+          phase: "finish",
+          status: "ok",
+          response: { result: "ARRIVED_LATER" },
+        })
+      render(
+        <ActivityEventDetail
+          record={toolDetailRecord("ws_event", "start")}
+          surface="activity"
+          onClose={() => {}}
+          readCallDetail={read}
+        />
+      )
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(read).toHaveBeenCalledTimes(1)
+      expect(screen.getByText('"option":')).toBeInTheDocument()
+      expect(screen.getByText("Sensitive values redacted")).toBeInTheDocument()
+      expect(screen.getByText(/Waiting for response/)).toBeInTheDocument()
+      expect(document.body).not.toHaveTextContent("ARRIVED_LATER")
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000)
+      })
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(screen.getByText('"option":')).toBeInTheDocument()
+      expect(screen.getByText('"result":')).toBeInTheDocument()
+      expect(document.body).toHaveTextContent("ARRIVED_LATER")
+      expect(screen.queryByText(/Waiting for response/)).toBeNull()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9000)
+      })
+      expect(read).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("retains the Activity request through a transient polling failure and recovers", async () => {
+    vi.useFakeTimers()
+    try {
+      const read = vi
+        .fn()
+        .mockResolvedValueOnce({
+          call_id: "call_scoped",
+          phase: "start",
+          request: { arguments: { keep: "PRESERVED_REQUEST" } },
+        })
+        .mockRejectedValueOnce(new Error("TRANSIENT_PRIVATE_FAILURE"))
+        .mockResolvedValueOnce({
+          call_id: "call_scoped",
+          phase: "finish",
+          status: "failed",
+          error: { message: "SAFE_RUNTIME_ERROR" },
+        })
+      render(
+        <ActivityEventDetail
+          record={toolDetailRecord("ws_event", "start")}
+          surface="activity"
+          onClose={() => {}}
+          readCallDetail={read}
+        />
+      )
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(screen.getByText('"keep":')).toBeInTheDocument()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000)
+      })
+      expect(screen.getByText('"keep":')).toBeInTheDocument()
+      expect(document.body).toHaveTextContent("PRESERVED_REQUEST")
+      expect(screen.getByText(/could not be loaded/)).toBeInTheDocument()
+      expect(document.body).not.toHaveTextContent("TRANSIENT_PRIVATE_FAILURE")
+      expect(screen.getByText(/Waiting for response/)).toBeInTheDocument()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000)
+      })
+      expect(read).toHaveBeenCalledTimes(3)
+      expect(screen.getByText('"keep":')).toBeInTheDocument()
+      expect(screen.getByText('"message":')).toBeInTheDocument()
+      expect(document.body).toHaveTextContent("SAFE_RUNTIME_ERROR")
+      expect(screen.queryByText(/Waiting for response/)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("stops polling an Activity start once canonical finish has no response", async () => {
+    vi.useFakeTimers()
+    try {
+      const read = vi.fn().mockResolvedValue({
+        call_id: "call_scoped",
+        workspace_id: "ws_event",
+        phase: "finish",
+        status: "ok",
+        request: { arguments: { keep: true } },
+      })
+      render(
+        <ActivityEventDetail
+          record={toolDetailRecord("ws_event", "start")}
+          surface="activity"
+          onClose={() => {}}
+          readCallDetail={read}
+        />
+      )
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(screen.getByText('"keep":')).toBeInTheDocument()
+      expect(screen.queryByText(/Waiting for response/)).toBeNull()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9000)
+      })
+      expect(read).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("cancels an Activity poll when the selected run changes", async () => {
+    vi.useFakeTimers()
+    try {
+      const initial = toolDetailRecord("ws_event", "start")
+      const event = { ...initial.latest, run_id: "run_old" }
+      const oldRecord = {
+        ...initial,
+        first: event,
+        latest: event,
+        steps: [event],
+      }
+      const nextEvent = { ...event, run_id: "run_new" }
+      const newRecord = {
+        ...initial,
+        first: nextEvent,
+        latest: nextEvent,
+        steps: [nextEvent],
+      }
+      const read = vi
+        .fn()
+        .mockResolvedValueOnce({
+          phase: "start",
+          call_id: "call_scoped",
+          request: { arguments: { source: "OLD_RUN" } },
+        })
+        .mockResolvedValueOnce({
+          phase: "finish",
+          call_id: "call_scoped",
+          request: { arguments: { source: "NEW_RUN" } },
+        })
+      const props = {
+        surface: "activity" as const,
+        onClose: () => {},
+        readCallDetail: read,
+      }
+      const view = render(<ActivityEventDetail {...props} record={oldRecord} />)
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(document.body).toHaveTextContent("OLD_RUN")
+      view.rerender(<ActivityEventDetail {...props} record={newRecord} />)
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(document.body).toHaveTextContent("NEW_RUN")
+      expect(document.body).not.toHaveTextContent("OLD_RUN")
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9000)
+      })
+      expect(read).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("uses the selected event workspace, never an ambient scope", async () => {
+    const read = vi.fn().mockResolvedValue({ response: { accepted: true } })
+    renderToolDetail(read, "ws_event")
+    await waitFor(() =>
+      expect(read).toHaveBeenCalledWith("call_scoped", "ws_event")
+    )
+    expect(await screen.findByText('"accepted":')).toBeInTheDocument()
+  })
+
+  it.each([
+    ["workspace_id", "ws_foreign"],
+    ["call_id", "call_foreign"],
+  ])(
+    "rejects foreign canonical %s before displaying payloads",
+    async (key, value) => {
+      const user = userEvent.setup()
+      renderToolDetail(
+        vi.fn().mockResolvedValue({
+          [key]: value,
+          request: { arguments: { private: "FOREIGN_WORKSPACE_SECRET" } },
+        }),
+        "ws_event"
+      )
+      expect(
+        await screen.findByText(/invalid canonical call detail response/)
+      ).toBeInTheDocument()
+      expect(document.body).not.toHaveTextContent("FOREIGN_WORKSPACE_SECRET")
+      await user.click(screen.getByRole("tab", { name: "Raw JSON" }))
+      expect(document.body).not.toHaveTextContent("FOREIGN_WORKSPACE_SECRET")
+    }
+  )
+
+  it("blocks unscoped reads but retains public event metadata", async () => {
+    const user = userEvent.setup()
+    const read = vi.fn()
+    renderToolDetail(read)
+    expect(
+      screen.getByText(/This event has no workspace ID/)
+    ).toBeInTheDocument()
+    expect(read).not.toHaveBeenCalled()
+    expect(
+      screen.queryByRole("button", { name: "Retry tool-call detail" })
+    ).toBeNull()
+    await user.click(screen.getByRole("tab", { name: "Raw JSON" }))
+    expect(screen.getByText("Workspace scope required")).toBeInTheDocument()
+    await user.click(screen.getByRole("tab", { name: "Event metadata" }))
+    await user.click(screen.getByRole("tab", { name: "Raw" }))
+    expect(document.querySelector('[data-json-mode="raw"]')).toHaveTextContent(
+      '"call_id": "call_scoped"'
+    )
+  })
+
+  it.each([
+    ["not_found", "The call detail was not found in this workspace"],
+    ["unavailable", "Canonical call detail is unavailable"],
+    ["rejected", "The canonical call detail could not be loaded"],
+  ])(
+    "handles %s without exposing the rejection payload",
+    async (code, expected) => {
+      const rejection = Object.assign(
+        new Error("SECRET_INTERNAL_ERROR_PAYLOAD"),
+        { code }
+      )
+      renderToolDetail(vi.fn().mockRejectedValue(rejection), "ws_event")
+      expect(await screen.findByText(new RegExp(expected))).toBeInTheDocument()
+      expect(document.body).not.toHaveTextContent(
+        "SECRET_INTERNAL_ERROR_PAYLOAD"
+      )
+      expect(
+        screen.getByRole("button", { name: "Retry tool-call detail" })
+      ).toBeInTheDocument()
+    }
+  )
+
+  it.each([null, [], {}, { diagnostic: null }])(
+    "shows invalid response instead of endless loading for %j",
+    async (response) => {
+      renderToolDetail(vi.fn().mockResolvedValue(response), "ws_event")
+      expect(
+        await screen.findByText(/invalid canonical call detail response/)
+      ).toBeInTheDocument()
+      expect(screen.queryByLabelText("Loading tool-call detail")).toBeNull()
+    }
+  )
+
+  it("distinguishes a valid call without diagnostics from a failed fetch", async () => {
+    renderToolDetail(
+      vi.fn().mockResolvedValue({
+        call_id: "call_scoped",
+        diagnostic: { redacted: true, truncated: true },
+      }),
+      "ws_event"
+    )
+    expect(
+      await screen.findByText(
+        /runtime returned this call without request arguments/
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByText("Sensitive values redacted")).toBeInTheDocument()
+    expect(screen.getByText("Response truncated")).toBeInTheDocument()
+    expect(
+      screen.queryByText(/Canonical call detail is unavailable/)
+    ).toBeNull()
+  })
+
+  it("retries after rejection and never displays stale detail from a previous scope", async () => {
+    const user = userEvent.setup()
+    let resolveOld!: (value: unknown) => void
+    const pending = new Promise<unknown>((resolve) => {
+      resolveOld = resolve
+    })
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Connection lost"))
+      .mockResolvedValueOnce({ response: { accepted: true } })
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce({ response: { scope: "new" } })
+    const view = renderToolDetail(read, "ws_event")
+    expect(await screen.findByText(/could not be loaded/)).toBeInTheDocument()
+    await user.click(
+      screen.getByRole("button", { name: "Retry tool-call detail" })
+    )
+    expect(await screen.findByText('"accepted":')).toBeInTheDocument()
+    view.rerender(
+      <ActivityEventDetail
+        record={toolDetailRecord("ws_old")}
+        surface="tools"
+        onClose={() => {}}
+        readCallDetail={read}
+      />
+    )
+    await waitFor(() =>
+      expect(read).toHaveBeenCalledWith("call_scoped", "ws_old")
+    )
+    view.rerender(
+      <ActivityEventDetail
+        record={toolDetailRecord("ws_new")}
+        surface="tools"
+        onClose={() => {}}
+        readCallDetail={read}
+      />
+    )
+    expect(await screen.findByText('"scope":')).toBeInTheDocument()
+    resolveOld({ response: { secret: "LATE_STALE_DETAIL" } })
+    await pending
+    expect(document.body).not.toHaveTextContent("LATE_STALE_DETAIL")
   })
 })

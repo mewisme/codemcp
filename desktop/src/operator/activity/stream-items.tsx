@@ -19,7 +19,7 @@ export function StreamItems({
   surface: Exclude<ActivityTab, "runtime" | "processes">
   selectedKey: string | null
   onSelect: (key: string | null) => void
-  readCallDetail: (callId: string) => Promise<unknown>
+  readCallDetail: (callId: string, workspaceId: string) => Promise<unknown>
 }) {
   const events = (stream?.events ?? []).filter(
     (event) => !workspaceId || event.workspace_id === workspaceId
@@ -28,6 +28,26 @@ export function StreamItems({
   const items: ActivityEvent[] = events.slice(-160).map((event) => {
     const text = (value: unknown) =>
       typeof value === "string" ? value : undefined
+    const phase = text(event.phase)
+    const status = text(event.status) ?? text(event.state)
+    const tool = text(event.tool)
+    const outcome =
+      status === "ok"
+        ? "completed"
+        : status === "error"
+          ? "failed"
+          : status === "cancelled"
+            ? "cancelled"
+            : "finished"
+    const message =
+      text(event.message) ??
+      (text(event.kind) === "tool_call" && tool
+        ? phase === "start"
+          ? `${tool} started`
+          : phase === "finish"
+            ? `${tool} ${outcome}`
+            : "Tool-call lifecycle event"
+        : "Live runtime event")
     return {
       version: 1,
       sequence: typeof event.sequence === "number" ? event.sequence : undefined,
@@ -41,9 +61,9 @@ export function StreamItems({
         text(event.name) ??
         text(event.kind) ??
         "Runtime event",
-      message: text(event.message) ?? "Live runtime event",
-      tool: text(event.tool),
-      status: text(event.status) ?? text(event.state),
+      message,
+      tool,
+      status,
       workspace_id: text(event.workspace_id),
       error: text(event.error),
       component: text(event.agent_id),

@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { MemoryRouter, useLocation } from "react-router-dom"
 import { toast } from "sonner"
 import { describe, expect, it, vi } from "vitest"
 vi.mock("sonner", () => ({
@@ -18,7 +19,21 @@ import type {
 import type { DesktopConnectionSnapshot } from "@/native/runtime"
 
 import { DesktopActivityPage } from "./index"
+import { DesktopActivityRoute } from "./route"
 
+Element.prototype.hasPointerCapture = () => false
+Element.prototype.setPointerCapture = () => {}
+Element.prototype.releasePointerCapture = () => {}
+Element.prototype.scrollIntoView = () => {}
+
+vi.mock("@/workspace-management/client", () => ({
+  createWorkspaceManagementClient: () => ({
+    list: async () => [
+      { id: "ws_alpha", path: "/projects/alpha" },
+      { id: "ws_beta", path: "/projects/beta" },
+    ],
+  }),
+}))
 function connection(target: string, run: string): DesktopConnectionSnapshot {
   return {
     phase: "connected",
@@ -56,6 +71,130 @@ function operator(
 }
 
 describe("Desktop Activity live recovery", () => {
+  it("hides cached runtime events immediately when the requested workspace is no longer registered", async () => {
+    const query = vi.fn().mockResolvedValue({
+      events: [
+        {
+          version: 1,
+          sequence: 1,
+          time: "2026-10-18T07:00:00Z",
+          workspace_id: "ws_alpha",
+          event: "runtime.recorded",
+          kind: "info",
+          level: "info",
+          message: "alpha-only record",
+        },
+      ],
+    })
+    const readOperator = vi
+      .fn()
+      .mockResolvedValue(
+        operator({ synchronized: true, resync_required: false })
+      )
+    const renderPage = (workspaceId: string) => (
+      <DesktopActivityPage
+        targetId="target_a"
+        switchGeneration={1}
+        connection={connection("target_a", "run_a")}
+        workspaceId={workspaceId}
+        query={query}
+        readOperator={readOperator}
+      />
+    )
+    const view = render(renderPage("ws_alpha"))
+    expect(await screen.findByText("alpha-only record")).toBeInTheDocument()
+    view.rerender(renderPage("ws_unregistered"))
+    expect(screen.queryByText("alpha-only record")).not.toBeInTheDocument()
+    expect(query).not.toHaveBeenCalledWith(
+      expect.objectContaining({ workspace: "ws_unregistered" }),
+      expect.anything(),
+      expect.anything(),
+      expect.anything()
+    )
+  })
+
+  it("selects a registered workspace and persists its route scope across tabs and event selection", async () => {
+    const user = userEvent.setup()
+    const query = vi.fn().mockResolvedValue({ events: [] })
+    const readOperator = vi
+      .fn()
+      .mockResolvedValue(
+        operator({ synchronized: true, resync_required: false })
+      )
+    function RoutedActivity() {
+      const location = useLocation()
+      return (
+        <>
+          <output data-testid="activity-location">
+            {location.pathname + location.search}
+          </output>
+          <DesktopActivityRoute
+            targetId="target_a"
+            switchGeneration={1}
+            workspaceId={
+              new URLSearchParams(location.search).get("workspace_id") ??
+              undefined
+            }
+            connection={connection("target_a", "run_a")}
+            query={query}
+            readOperator={readOperator}
+          />
+        </>
+      )
+    }
+    render(
+      <MemoryRouter initialEntries={["/activity"]}>
+        <RoutedActivity />
+      </MemoryRouter>
+    )
+    const selector = await screen.findByRole("combobox", {
+      name: "Activity workspace scope",
+    })
+    await user.click(selector)
+    await user.click(screen.getByRole("option", { name: "/projects/beta" }))
+    await waitFor(() =>
+      expect(screen.getByTestId("activity-location")).toHaveTextContent(
+        "/activity?workspace_id=ws_beta"
+      )
+    )
+    await waitFor(() =>
+      expect(query).toHaveBeenCalledWith(
+        { limit: 100, workspace: "ws_beta" },
+        "target_a",
+        1,
+        "run_a"
+      )
+    )
+    await user.click(screen.getByRole("tab", { name: "Processes" }))
+    expect(screen.getByTestId("activity-location")).toHaveTextContent(
+      "/activity?workspace_id=ws_beta&tab=processes"
+    )
+    expect(
+      screen.getByRole("region", { name: "processes Go records" })
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole("tab", { name: "Executions" }))
+    expect(
+      screen.getByRole("region", { name: "executions Go records" })
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole("tab", { name: "Completions" }))
+    expect(
+      screen.getByRole("region", { name: "completions Go records" })
+    ).toBeInTheDocument()
+    await user.click(
+      screen.getByRole("combobox", { name: "Activity workspace scope" })
+    )
+    await user.click(screen.getByRole("option", { name: "All workspaces" }))
+    expect(screen.getByTestId("activity-location")).toHaveTextContent(
+      "/activity?tab=completions"
+    )
+    expect(
+      screen.getByRole("region", { name: "completions Go records" })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Select a registered workspace to inspect completions/)
+    ).toBeInTheDocument()
+  })
+
   it("passes canonical Go journal filters to logs.query, resets cursor and shows omission", async () => {
     const user = userEvent.setup()
     const query = vi.fn().mockResolvedValue({

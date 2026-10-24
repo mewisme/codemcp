@@ -237,7 +237,7 @@ export function ActivityEventExplorer({
   selectedKey: string | null
   onSelect: (key: string | null) => void
   surface?: ActivitySurface
-  readCallDetail?: (callId: string) => Promise<unknown>
+  readCallDetail?: (callId: string, workspaceId: string) => Promise<unknown>
 }) {
   const [search, setSearch] = useState("")
   const [filter, setFilter] = useState("all")

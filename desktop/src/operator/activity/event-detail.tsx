@@ -1,4 +1,4 @@
-import { ArrowLeft, X } from "lucide-react"
+import { ArrowLeft, RefreshCw, X } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
@@ -49,6 +49,139 @@ const surfaceLabels: Record<ActivitySurface, string> = {
   completions: "Completion record",
 }
 
+type DetailStatus =
+  | "loading"
+  | "ready"
+  | "no_diagnostics"
+  | "missing_scope"
+  | "not_found"
+  | "unavailable"
+  | "rejected"
+  | "invalid_response"
+
+interface DetailReadState {
+  key: string
+  scopeKey: string
+  retry: number
+  status: DetailStatus
+  detail?: CanonicalCallDetail
+  terminal?: boolean
+}
+
+const detailMessages: Record<
+  Exclude<DetailStatus, "loading" | "ready">,
+  string
+> = {
+  missing_scope:
+    "This event has no workspace ID. Select a workspace-scoped event to inspect its call detail.",
+  no_diagnostics:
+    "The runtime returned this call without request arguments, response, or error diagnostics.",
+  not_found:
+    "The call detail was not found in this workspace. It may have left the bounded history.",
+  unavailable: "Canonical call detail is unavailable from the current runtime.",
+  rejected:
+    "The canonical call detail could not be loaded. Check the runtime connection and retry.",
+  invalid_response:
+    "The runtime returned an invalid canonical call detail response.",
+}
+
+function detailFailureStatus(error: unknown): DetailStatus {
+  const value = error as {
+    code?: unknown
+    error?: { code?: unknown }
+    message?: unknown
+  } | null
+  const code =
+    typeof value?.code === "string"
+      ? value.code
+      : typeof value?.error?.code === "string"
+        ? value.error.code
+        : ""
+  const message =
+    typeof error === "string"
+      ? error
+      : error instanceof Error
+        ? error.message
+        : typeof value?.message === "string"
+          ? value.message
+          : ""
+  if (
+    /\b(not[_ -]?found|404)\b/i.test(code) ||
+    /\b(tool call not found|not_found)\b/i.test(message)
+  )
+    return "not_found"
+  if (
+    /\b(unavailable|unsupported|not[_ -]?implemented|501|503)\b/i.test(code) ||
+    /\b(unavailable|unsupported capability|not_implemented)\b/i.test(message)
+  )
+    return "unavailable"
+  return "rejected"
+}
+
+function parseCallDetail(
+  value: unknown,
+  callId: string,
+  workspaceId: string
+): { detail: CanonicalCallDetail; terminal: boolean } | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null
+  const item = value as Record<string, unknown>
+  if (
+    (item.call_id != null && item.call_id !== callId) ||
+    (item.workspace_id != null && item.workspace_id !== workspaceId) ||
+    (item.phase != null && typeof item.phase !== "string") ||
+    (item.status != null && typeof item.status !== "string")
+  )
+    return null
+  const metadata = item.diagnostic
+  if (
+    (metadata !== undefined &&
+      (!metadata || typeof metadata !== "object" || Array.isArray(metadata))) ||
+    (metadata &&
+      typeof metadata === "object" &&
+      ["redacted", "truncated"].some(
+        (key) =>
+          key in metadata &&
+          typeof (metadata as Record<string, unknown>)[key] !== "boolean"
+      ))
+  )
+    return null
+  if (
+    ![
+      "request",
+      "response",
+      "error",
+      "diagnostic",
+      "call_id",
+      "kind",
+      "workspace_id",
+      "phase",
+      "status",
+    ].some((key) => Object.hasOwn(item, key))
+  )
+    return null
+  return {
+    detail: {
+      request: item.request,
+      response: item.response,
+      error: item.error,
+      diagnostic: metadata as CanonicalCallDetail["diagnostic"],
+    },
+    terminal:
+      item.phase === "finish" ||
+      [
+        "ok",
+        "success",
+        "completed",
+        "failed",
+        "error",
+        "cancelled",
+        "timeout",
+      ].includes(String(item.status ?? "")) ||
+      item.response != null ||
+      item.error != null,
+  }
+}
+
 export function ActivityEventDetail({
   record,
   surface,
@@ -58,58 +191,150 @@ export function ActivityEventDetail({
   record?: ActivityRecord
   surface: ActivitySurface
   onClose: () => void
-  readCallDetail?: (callId: string) => Promise<unknown>
+  readCallDetail?: (callId: string, workspaceId: string) => Promise<unknown>
 }) {
   const event = record?.latest
   const [tab, setTab] = useState("overview")
   const [jsonSection, setJsonSection] = useState("payload")
-  const [diagnostic, setDiagnostic] = useState<CanonicalCallDetail>()
-  const [diagnosticError, setDiagnosticError] = useState("")
-  const [diagnosticLoading, setDiagnosticLoading] = useState(false)
+  const [detailState, setDetailState] = useState<DetailReadState>()
+  const [retry, setRetry] = useState(0)
 
   const callId =
     surface === "tools" ||
     (surface === "activity" && event?.kind === "tool_call")
-      ? event?.call_id
+      ? typeof event?.call_id === "string"
+        ? event.call_id.trim()
+        : undefined
       : undefined
-  const canReadPayload = Boolean(callId && readCallDetail)
+  const workspaceId =
+    typeof event?.workspace_id === "string" ? event.workspace_id.trim() : ""
+  const canReadPayload = Boolean(callId)
+  const scopeKey = JSON.stringify([
+    surface,
+    record?.key,
+    event?.run_id,
+    callId,
+    workspaceId,
+  ])
+  const detailKey = JSON.stringify([scopeKey, event?.sequence])
+  const callRunning = Boolean(
+    callId &&
+    event &&
+    (event.phase === "start" ||
+      (event.phase !== "finish" &&
+        ["running", "active"].includes(activityStatus(event))))
+  )
+  const currentState =
+    detailState?.key === detailKey && detailState.retry === retry
+      ? detailState
+      : undefined
+  const detailStatus: DetailStatus | undefined = !callId
+    ? undefined
+    : !workspaceId
+      ? "missing_scope"
+      : !readCallDetail
+        ? "unavailable"
+        : (currentState?.status ?? "loading")
+  const diagnosticLoading = detailStatus === "loading"
+  const storedDetail =
+    detailState?.scopeKey === scopeKey ? detailState.detail : undefined
+  const diagnostic = storedDetail
+  const responsePending = Boolean(
+    callRunning &&
+    workspaceId &&
+    readCallDetail &&
+    !(detailState?.scopeKey === scopeKey && detailState.terminal) &&
+    diagnostic?.response == null &&
+    diagnostic?.error == null
+  )
+  const diagnosticError =
+    detailStatus &&
+    detailStatus !== "loading" &&
+    detailStatus !== "ready" &&
+    !(responsePending && detailStatus === "no_diagnostics")
+      ? detailMessages[detailStatus]
+      : ""
   useEffect(() => {
-    if (!callId || !readCallDetail) return
+    if (!callId || !workspaceId || !readCallDetail) return
     let cancelled = false
-    queueMicrotask(() => {
-      if (cancelled) return
-      setDiagnostic(undefined)
-      setDiagnosticError("")
-      setDiagnosticLoading(true)
-      void readCallDetail(callId)
-        .then((value) => {
-          if (cancelled || !value || typeof value !== "object") return
-          const item = value as Record<string, unknown>
-          const metadata = item.diagnostic
-          setDiagnostic({
-            request: item.request,
-            response: item.response,
-            error: item.error,
-            diagnostic:
-              metadata && typeof metadata === "object"
-                ? (metadata as CanonicalCallDetail["diagnostic"])
-                : undefined,
-          })
-        })
-        .catch(() => {
-          if (!cancelled)
-            setDiagnosticError(
-              "Additional canonical diagnostics are unavailable."
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const load = async () => {
+      setDetailState((previous) => ({
+        key: detailKey,
+        scopeKey,
+        retry,
+        status: "loading",
+        detail: previous?.scopeKey === scopeKey ? previous.detail : undefined,
+        terminal: previous?.scopeKey === scopeKey ? previous.terminal : false,
+      }))
+      let pollAgain = callRunning
+      try {
+        const value = await readCallDetail(callId, workspaceId)
+        if (cancelled) return
+        const parsed = parseCallDetail(value, callId, workspaceId)
+        pollAgain = Boolean(pollAgain && parsed && !parsed.terminal)
+        setDetailState((previous) => {
+          const old =
+            previous?.scopeKey === scopeKey ? previous.detail : undefined
+          const detail = parsed
+            ? {
+                request: parsed.detail.request ?? old?.request,
+                response: parsed.detail.response ?? old?.response,
+                error: parsed.detail.error ?? old?.error,
+                diagnostic: parsed.detail.diagnostic ?? old?.diagnostic,
+              }
+            : old
+          const hasDiagnostics =
+            detail &&
+            [detail.request, detail.response, detail.error].some(
+              (field) => field !== undefined && field !== null
             )
+          return {
+            key: detailKey,
+            scopeKey,
+            retry,
+            status: !parsed
+              ? "invalid_response"
+              : hasDiagnostics
+                ? "ready"
+                : "no_diagnostics",
+            detail,
+            terminal:
+              parsed?.terminal ||
+              (previous?.scopeKey === scopeKey && previous.terminal),
+          }
         })
-        .finally(() => {
-          if (!cancelled) setDiagnosticLoading(false)
-        })
+      } catch (error: unknown) {
+        if (cancelled) return
+        const status = detailFailureStatus(error)
+        pollAgain = pollAgain && status === "rejected"
+        setDetailState((previous) => ({
+          key: detailKey,
+          scopeKey,
+          retry,
+          status,
+          detail: previous?.scopeKey === scopeKey ? previous.detail : undefined,
+          terminal: previous?.scopeKey === scopeKey ? previous.terminal : false,
+        }))
+      }
+      if (pollAgain && !cancelled) timer = setTimeout(() => void load(), 3000)
+    }
+    queueMicrotask(() => {
+      if (!cancelled) void load()
     })
     return () => {
       cancelled = true
+      clearTimeout(timer)
     }
-  }, [callId, event?.sequence, readCallDetail])
+  }, [
+    callId,
+    workspaceId,
+    scopeKey,
+    detailKey,
+    retry,
+    readCallDetail,
+    callRunning,
+  ])
 
   const eventJson = useMemo(
     () => (record ? publicInspectorJson(record, diagnostic) : {}),
@@ -126,9 +351,9 @@ export function ActivityEventDetail({
   )
   const payloadAvailable = Boolean(
     diagnostic &&
-    (diagnostic.request !== undefined ||
-      diagnostic.response !== undefined ||
-      diagnostic.error !== undefined)
+    (diagnostic.request != null ||
+      diagnostic.response != null ||
+      diagnostic.error != null)
   )
   const heading =
     surface === "tools"
@@ -334,30 +559,44 @@ export function ActivityEventDetail({
                   </p>
                 </div>
               ) : null}
-              {callId && readCallDetail ? (
+              {callId ? (
                 <div
                   className="flex min-w-0 flex-col gap-3"
                   data-activity-diagnostics
                 >
                   <Separator />
-                  <h3 className="text-sm font-medium">
-                    Canonical tool-call detail
-                  </h3>
-                  {diagnosticLoading ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-medium">
+                      Canonical tool-call detail
+                    </h3>
+                    {detailStatus !== "loading" &&
+                    detailStatus !== "ready" &&
+                    detailStatus !== "missing_scope" &&
+                    readCallDetail ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        aria-label="Retry tool-call detail"
+                        onClick={() => setRetry((value) => value + 1)}
+                      >
+                        <RefreshCw data-icon="inline-start" />
+                        Retry
+                      </Button>
+                    ) : null}
+                  </div>
+                  {diagnosticLoading && diagnostic?.request == null ? (
                     <Skeleton
                       className="h-16 w-full"
                       aria-label="Loading tool-call detail"
                     />
                   ) : null}
-                  {diagnostic?.diagnostic?.redacted ||
-                  diagnostic?.diagnostic?.truncated ? (
-                    <StatusBadge
-                      tone={diagnostic.diagnostic.redacted ? "info" : "warn"}
-                    >
-                      {diagnostic.diagnostic.redacted
-                        ? "Sensitive values redacted"
-                        : "Response truncated"}
+                  {diagnostic?.diagnostic?.redacted ? (
+                    <StatusBadge tone="info">
+                      Sensitive values redacted
                     </StatusBadge>
+                  ) : null}
+                  {diagnostic?.diagnostic?.truncated ? (
+                    <StatusBadge tone="warn">Response truncated</StatusBadge>
                   ) : null}
                   {(
                     [
@@ -380,8 +619,35 @@ export function ActivityEventDetail({
                         <JsonViewer value={value} />
                       </div>
                     ))}
-                  {diagnosticError ? (
+                  {responsePending ? (
+                    <div
+                      role="status"
+                      data-activity-response-pending
+                      className="rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground"
+                    >
+                      <p className="font-medium text-foreground">Response</p>
+                      <p className="mt-1">
+                        Waiting for response. The tool call is still running.
+                      </p>
+                    </div>
+                  ) : diagnosticLoading && diagnostic?.request != null ? (
+                    <p role="status" className="text-xs text-muted-foreground">
+                      Loading response…
+                    </p>
+                  ) : null}
+                  {responsePending &&
+                  !diagnosticLoading &&
+                  diagnostic?.request == null &&
+                  !diagnosticError ? (
                     <p className="text-xs text-muted-foreground">
+                      Request arguments have not been recorded yet.
+                    </p>
+                  ) : null}
+                  {diagnosticError ? (
+                    <p
+                      data-activity-detail-status={detailStatus}
+                      className="text-xs text-muted-foreground"
+                    >
                       {diagnosticError}
                     </p>
                   ) : null}
@@ -416,6 +682,17 @@ export function ActivityEventDetail({
               </p>
               {canReadPayload &&
               jsonSection === "payload" &&
+              responsePending ? (
+                <p
+                  role="status"
+                  data-activity-response-pending
+                  className="rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground"
+                >
+                  Waiting for response. The tool call is still running.
+                </p>
+              ) : null}
+              {canReadPayload &&
+              jsonSection === "payload" &&
               diagnosticLoading &&
               !payloadAvailable ? (
                 <div
@@ -423,10 +700,18 @@ export function ActivityEventDetail({
                   data-activity-payload-loading
                 >
                   <p className="text-sm text-muted-foreground">
-                    Loading request arguments and response…
+                    Loading request arguments…
                   </p>
                   <Skeleton className="h-32 w-full" />
                 </div>
+              ) : canReadPayload &&
+                jsonSection === "payload" &&
+                responsePending &&
+                !payloadAvailable &&
+                !diagnosticError ? (
+                <p className="text-xs text-muted-foreground">
+                  Request arguments have not been recorded yet.
+                </p>
               ) : canReadPayload &&
                 jsonSection === "payload" &&
                 !payloadAvailable ? (
@@ -435,12 +720,31 @@ export function ActivityEventDetail({
                   className="rounded-lg border p-4"
                 >
                   <p className="text-sm font-medium">
-                    Request / response unavailable
+                    {detailStatus === "no_diagnostics"
+                      ? "No request / response recorded"
+                      : detailStatus === "missing_scope"
+                        ? "Workspace scope required"
+                        : "Request / response unavailable"}
                   </p>
                   <p className="mt-2 text-xs text-muted-foreground">
                     {diagnosticError ||
-                      "The runtime did not provide request arguments or a response for this call."}
+                      "No request arguments, response, or error were recorded for this call."}
                   </p>
+                  {detailStatus &&
+                  detailStatus !== "loading" &&
+                  detailStatus !== "ready" &&
+                  detailStatus !== "missing_scope" &&
+                  readCallDetail ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="mt-3"
+                      onClick={() => setRetry((value) => value + 1)}
+                    >
+                      <RefreshCw data-icon="inline-start" />
+                      Retry tool-call detail
+                    </Button>
+                  ) : null}
                 </div>
               ) : (
                 <JsonViewer value={raw} />

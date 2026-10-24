@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { TooltipProvider } from "@/components/ui/tooltip"
+import type { RuntimeStatusSnapshot } from "@/runtime/status-store"
+import { RuntimeStatusContext } from "@/runtime/status-store-context"
 import { DesktopTitlebarSlotContext } from "@/shell/titlebar-slots"
 
 import {
@@ -46,6 +48,15 @@ const process = {
   cwd: "/repo",
   started_at: "2026-10-17T00:00:00Z",
   running: false,
+}
+const completion = {
+  id: "completion_one",
+  sequence: 1,
+  agent_id: "agent_one",
+  workspace_id: "ws_a",
+  status: "completed",
+  title: "Task complete",
+  created_at: "2026-10-17T00:00:00Z",
 }
 
 describe("Go execution/process/completion Activity panels", () => {
@@ -190,6 +201,181 @@ describe("Go execution/process/completion Activity panels", () => {
     expect(listDomain).not.toHaveBeenCalled()
   })
 
+  it("distinguishes a missing workspace from an invalid runtime identity", () => {
+    const view = render(
+      <ActivityDomainPanel
+        type="processes"
+        binding={{ ...binding, workspaceId: "" }}
+      />
+    )
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Select a registered workspace"
+    )
+    view.rerender(
+      <ActivityDomainPanel
+        type="processes"
+        binding={{ ...binding, connected: false }}
+      />
+    )
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Connect to a valid Go runtime session"
+    )
+    view.rerender(
+      <ActivityDomainPanel
+        type="processes"
+        binding={{ ...binding, generation: -1 }}
+      />
+    )
+    expect(
+      screen.getByRole("button", { name: "Refresh processes" })
+    ).toBeDisabled()
+    expect(listDomain).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["executions", execution, "Inspect execution exec_one"],
+    ["processes", process, "Inspect process proc_one"],
+    ["completions", completion, "Inspect completion completion_one"],
+  ] as const)(
+    "polls mounted %s records and stops after unmount",
+    async (type, item, label) => {
+      vi.useFakeTimers()
+      try {
+        vi.mocked(listDomain)
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([item])
+        const view = render(
+          <ActivityDomainPanel type={type} binding={binding} />
+        )
+        await act(async () => {
+          await Promise.resolve()
+        })
+        expect(listDomain).toHaveBeenCalledTimes(1)
+        expect(screen.getByRole("status")).toHaveTextContent(
+          `No retained ${type}`
+        )
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5000)
+        })
+        expect(listDomain).toHaveBeenCalledTimes(2)
+        expect(screen.getByRole("button", { name: label })).toBeInTheDocument()
+        view.unmount()
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(10000)
+        })
+        expect(listDomain).toHaveBeenCalledTimes(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it("skips overlapping polls and preserves records through a transient error", async () => {
+    vi.useFakeTimers()
+    try {
+      let rejectPoll!: (reason: Error) => void
+      vi.mocked(listDomain)
+        .mockResolvedValueOnce([execution])
+        .mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              rejectPoll = reject
+            })
+        )
+        .mockResolvedValueOnce([{ ...execution, id: "exec_new" }])
+      const view = render(
+        <ActivityDomainPanel type="executions" binding={binding} />
+      )
+      await act(async () => {
+        await Promise.resolve()
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+      })
+      expect(
+        screen.getByRole("region", { name: "executions Go records" })
+      ).toHaveAttribute("aria-busy", "true")
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Refreshing executions"
+      )
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15000)
+      })
+      expect(listDomain).toHaveBeenCalledTimes(2)
+      await act(async () => {
+        rejectPoll(new Error("network unavailable"))
+      })
+      expect(screen.getByRole("alert")).toHaveTextContent("network unavailable")
+      expect(
+        screen.getByRole("button", { name: "Inspect execution exec_one" })
+      ).toBeInTheDocument()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+      })
+      expect(
+        screen.getByRole("button", { name: "Inspect execution exec_new" })
+      ).toBeInTheDocument()
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+      view.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("refreshes when canonical runtime status changes before the next poll", async () => {
+    let snapshot = {
+      phase: "ready",
+      runId: binding.runId,
+      targets: {},
+    } as RuntimeStatusSnapshot
+    const subscribers = new Set<() => void>()
+    const store = {
+      getSnapshot: () => snapshot,
+      subscribe: (listener: () => void) => {
+        subscribers.add(listener)
+        return () => {
+          subscribers.delete(listener)
+        }
+      },
+    }
+    vi.mocked(listDomain)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([execution])
+    render(
+      <RuntimeStatusContext.Provider value={store as never}>
+        <ActivityDomainPanel type="executions" binding={binding} />
+      </RuntimeStatusContext.Provider>
+    )
+    await waitFor(() => expect(listDomain).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      snapshot = {
+        ...snapshot,
+        targets: {
+          execution: {
+            id: "execution",
+            kind: "execution",
+            owner: "go",
+            phase: "ready",
+            health: "healthy",
+            ready: true,
+            enabled: true,
+            configured: true,
+            generation: 4,
+            revision: 2,
+            observed_at: "2026-10-17T00:00:00Z",
+            stale: false,
+          },
+        },
+      } as RuntimeStatusSnapshot
+      subscribers.forEach((notify) => notify())
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(listDomain).toHaveBeenCalledTimes(2))
+    expect(
+      screen.getByRole("button", { name: "Inspect execution exec_one" })
+    ).toBeInTheDocument()
+  })
+
   it.each(["executions", "completions"] as const)(
     "does not reserve empty height above the %s event stream",
     async (type) => {
@@ -331,5 +517,35 @@ describe("Go execution/process/completion Activity panels", () => {
     expect(
       screen.queryByRole("button", { name: "Inspect execution exec_one" })
     ).not.toBeInTheDocument()
+  })
+
+  it("ignores a stale runtime fetch error after switching bindings", async () => {
+    let rejectOld!: (reason: Error) => void
+    vi.mocked(listDomain)
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectOld = reject
+          })
+      )
+      .mockResolvedValueOnce([{ ...execution, id: "exec_current" }])
+    const view = render(
+      <ActivityDomainPanel type="executions" binding={binding} />
+    )
+    await waitFor(() => expect(listDomain).toHaveBeenCalledTimes(1))
+    view.rerender(
+      <ActivityDomainPanel
+        type="executions"
+        binding={{ ...binding, runId: "run_current" }}
+      />
+    )
+    await screen.findByRole("button", {
+      name: "Inspect execution exec_current",
+    })
+    await act(async () => rejectOld(new Error("old runtime disconnected")))
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Inspect execution exec_current" })
+    ).toBeInTheDocument()
   })
 })

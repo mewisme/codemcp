@@ -93,7 +93,10 @@ afterEach(() => {
 describe("React deep link operator authorization boundary", () => {
   it.each([
     ["/agents?workspace_id=ws_allowed&resource_id=agent_one", "agents"],
-    ["/approvals?workspace_id=ws_allowed&resource_id=approval_one", "approvals"],
+    [
+      "/approvals?workspace_id=ws_allowed&resource_id=approval_one",
+      "approvals",
+    ],
     ["/activity?workspace_id=ws_allowed&resource_id=event_one", "activity"],
   ] as const)(
     "forwards deep-link scope on %s only with the matching connected target/run",
@@ -120,11 +123,17 @@ describe("React deep link operator authorization boundary", () => {
     ["mismatched target", { activeTargetId: "target_foreign" }],
     ["absent session", { session: null }],
     ["absent run", { session: { ...binding, runId: "" } }],
-    ["absent generation", { session: { targetId: binding.targetId, runId: binding.runId } }],
+    [
+      "absent generation",
+      { session: { targetId: binding.targetId, runId: binding.runId } },
+    ],
   ])(
     "withholds deep-link focus and workspace when runtime proof is %s",
     async (_reason, options) => {
-      mount("/approvals?workspace_id=ws_private&resource_id=approval_private", options)
+      mount(
+        "/approvals?workspace_id=ws_private&resource_id=approval_private",
+        options
+      )
       await screen.findByText("Approvals route")
       expect(spies.approvals.mock.lastCall?.[0]).toMatchObject({
         workspaceId: undefined,
@@ -133,16 +142,40 @@ describe("React deep link operator authorization boundary", () => {
     }
   )
 
+  it.each([
+    ["disconnected", { phase: "disconnected" }],
+    ["mismatched target", { activeTargetId: "target_foreign" }],
+    ["absent run", { session: { ...binding, runId: "" } }],
+    [
+      "absent generation",
+      { session: { targetId: binding.targetId, runId: binding.runId } },
+    ],
+  ])(
+    "withholds Activity workspace scope when runtime proof is %s",
+    async (_reason, options) => {
+      mount("/activity?workspace_id=ws_private", options)
+      await screen.findByText("Activity route")
+      expect(spies.activity.mock.lastCall?.[0]).toMatchObject({
+        workspaceId: undefined,
+      })
+    }
+  )
+
   it("does not promote a direct advanced URL into permission when developer mode is off", async () => {
     mount("/advanced?workspace_id=ws_private&resource_id=operation_private")
-    await waitFor(() => expect(screen.queryByText("Advanced route")).not.toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.queryByText("Advanced route")).not.toBeInTheDocument()
+    )
     expect(spies.advanced).not.toHaveBeenCalled()
   })
 
   it("opens the explicitly enabled developer page with the live runtime binding, not query-supplied authority", async () => {
-    mount("/advanced?target_id=target_foreign&run_id=run_foreign&generation=100", {
-      developerModeEnabled: true,
-    })
+    mount(
+      "/advanced?target_id=target_foreign&run_id=run_foreign&generation=100",
+      {
+        developerModeEnabled: true,
+      }
+    )
     await screen.findByText("Advanced route")
     expect(spies.advanced.mock.lastCall?.[0]).toMatchObject({
       targetId: "target_active",

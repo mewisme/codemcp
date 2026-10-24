@@ -41,6 +41,8 @@ function stateFor(record: DomainRecord) {
       : "finished"
 }
 
+const POLL_INTERVAL_MS = 5000
+
 export function ActivityDomainPanel({
   type,
   binding,
@@ -50,7 +52,10 @@ export function ActivityDomainPanel({
   binding: DomainBinding
   compactWhenEmpty?: boolean
 }) {
-  const [rows, setRows] = useState<DomainRecord[]>([])
+  const [recordSet, setRecordSet] = useState<{
+    key: string
+    rows: DomainRecord[]
+  } | null>(null)
   const [limit, setLimit] = useState(100)
   const [detail, setDetail] = useState<unknown>(null)
   const [selected, setSelected] = useState("")
@@ -62,7 +67,9 @@ export function ActivityDomainPanel({
   const [working, setWorking] = useState(false)
   const [pendingClear, setPendingClear] = useState<ProcessRecord | null>(null)
   const epoch = useRef(0)
-  const listLease = useRef(0)
+  const inFlight = useRef<{ epoch: number; pending: number | null } | null>(
+    null
+  )
   const bound = useMemo(
     () => ({
       targetId: binding.targetId,
@@ -88,6 +95,7 @@ export function ActivityDomainPanel({
     binding.connected,
     type,
   ])
+  const rows = recordSet?.key === key ? recordSet.rows : []
   const statusSignal = useMemo(
     () =>
       canonical.phase === "ready" && canonical.runId === binding.runId
@@ -112,44 +120,57 @@ export function ActivityDomainPanel({
     binding.workspaceId &&
     binding.targetId &&
     binding.runId &&
-    Number.isSafeInteger(binding.generation)
+    Number.isSafeInteger(binding.generation) &&
+    (binding.generation ?? -1) >= 0
   )
 
   const refresh = useCallback(
-    async (current: number, count: number) => {
-      if (!ready) return
-      const read = ++listLease.current
+    async (current: number, count: number, afterAction = false) => {
+      if (!ready || epoch.current !== current) return
+      if (inFlight.current?.epoch === current) {
+        if (afterAction) inFlight.current.pending = count
+        return
+      }
+      const request = { epoch: current, pending: null as number | null }
+      inFlight.current = request
       setLoading(true)
       try {
         const values = await listDomain(bound, type, count)
-        if (epoch.current !== current || listLease.current !== read) return
-        setRows(values)
+        if (epoch.current !== current || inFlight.current !== request) return
+        setRecordSet({ key, rows: values })
         setError("")
       } catch (cause) {
-        if (epoch.current === current && listLease.current === read) {
-          setRows([])
+        if (epoch.current === current && inFlight.current === request) {
           setError(cause instanceof Error ? cause.message : String(cause))
         }
       } finally {
-        if (epoch.current === current && listLease.current === read)
+        if (inFlight.current === request) {
+          inFlight.current = null
+        }
+        if (epoch.current === current && inFlight.current === null) {
           setLoading(false)
+          if (request.pending !== null) void refresh(current, request.pending)
+        }
       }
     },
-    [ready, bound, type]
+    [ready, bound, type, key]
   )
 
   useEffect(() => {
     const revisionRef = epoch
     const current = ++revisionRef.current
+    inFlight.current = null
     queueMicrotask(() => {
       if (revisionRef.current !== current) return
-      setRows([])
+      setRecordSet(null)
       setSelected("")
       setDetail(null)
       setFeed(null)
       setDoctor(null)
       setPendingClear(null)
       setError("")
+      setLoading(false)
+      setWorking(false)
       setLimit(100)
       setFilter("")
       if (ready) void refresh(current, 100)
@@ -162,8 +183,18 @@ export function ActivityDomainPanel({
   useEffect(() => {
     if (!ready || !statusSignal) return
     const current = epoch.current
-    void refresh(current, limit)
+    queueMicrotask(() => {
+      if (epoch.current === current) void refresh(current, limit)
+    })
   }, [statusSignal, ready, refresh, limit])
+
+  useEffect(() => {
+    if (!ready) return
+    const timer = window.setInterval(() => {
+      void refresh(epoch.current, limit)
+    }, POLL_INTERVAL_MS)
+    return () => window.clearInterval(timer)
+  }, [ready, refresh, limit])
 
   const show = async (id: string) => {
     if (loading || working) return
@@ -233,11 +264,11 @@ export function ActivityDomainPanel({
       if (epoch.current !== current) return
       setDetail(null)
       setSelected("")
-      await refresh(current, limit)
+      await refresh(current, limit, true)
     } catch (cause) {
       if (epoch.current === current) {
         setError(cause instanceof Error ? cause.message : String(cause))
-        await refresh(current, limit)
+        await refresh(current, limit, true)
       }
     } finally {
       if (epoch.current === current) setWorking(false)
@@ -272,6 +303,7 @@ export function ActivityDomainPanel({
         showPanes ? "flex-1" : "shrink-0"
       )}
       aria-label={`${type} Go records`}
+      aria-busy={loading}
     >
       <DesktopPageHeaderActions>
         <DesktopPageActionTooltip label={`Refresh ${type}`}>
@@ -320,12 +352,14 @@ export function ActivityDomainPanel({
       </DesktopPageHeaderActions>
       {!ready && (
         <p role="status" className="text-xs text-muted-foreground">
-          Select a registered workspace and connected runtime to inspect {type}.
+          {!binding.workspaceId
+            ? `Select a registered workspace to inspect ${type}.`
+            : `Connect to a valid Go runtime session to inspect ${type}.`}
         </p>
       )}
       {loading && (
-        <p role="status" className="text-xs">
-          Loading {type}…
+        <p role="status" aria-live="polite" className="text-xs">
+          {rows.length ? "Refreshing" : "Loading"} {type}…
         </p>
       )}
       {error && (
@@ -334,7 +368,7 @@ export function ActivityDomainPanel({
         </p>
       )}
       {ready && !loading && rows.length === 0 && !error && (
-        <p className="text-xs text-muted-foreground">
+        <p role="status" className="text-xs text-muted-foreground">
           No retained {type} for this workspace.
         </p>
       )}
@@ -368,6 +402,11 @@ export function ActivityDomainPanel({
                     ? " · history may contain older entries"
                     : ""}
                 </p>
+                {visible.length === 0 && (
+                  <p role="status" className="text-xs text-muted-foreground">
+                    No {type} match this search.
+                  </p>
+                )}
                 <ScrollArea
                   data-activity-domain-scroll
                   className="min-h-0 min-w-0 flex-1 rounded-md border [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!"

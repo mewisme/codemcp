@@ -97,6 +97,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop Activity now lets operators select an authenticated workspace for process, execution and completion records, reads each tool call's canonical diagnostics in its event workspace, and distinguishes expired or unavailable details from missing scope. The tool-call inspector shows sanitized request arguments as soon as the call starts, displays a separate pending response until completion, and preserves the request while loading its result; domain records refresh while active without stale runtime data overwriting the current view.
+
 - Managed `up` and `restart` now reject a conflicting running service identity before staging a development executable or writing a shared environment snapshot. This avoids corrupting a running service's restart environment when a different lexical config-root alias addresses the same directory, without silently changing existing service IDs.
 
 - Development managed-service restarts now validate Go-run source-root metadata and temporary build paths using rooted filesystem access. Symlink-backed metadata and build directories are rejected before rebuilding, while identical rebuilds retain the existing staged executable instead of replacing a binary potentially in use.

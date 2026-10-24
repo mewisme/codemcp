@@ -1,21 +1,25 @@
 import { RefreshCw } from "lucide-react"
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import type { Workspace } from "@/lib/runtime-domain"
 import type { DesktopOperatorState } from "@/native/operator"
 import {
   invokeDesktopRuntimeOperation,
   readDesktopOperatorState,
 } from "@/native/operator"
 import type { DesktopConnectionSnapshot } from "@/native/runtime"
+import { createWorkspaceManagementClient } from "@/workspace-management/client"
 
 import {
   DesktopPageActionButton,
@@ -49,10 +53,11 @@ export interface DesktopActivityPageProps {
     },
     expectedTargetId?: string,
     expectedGeneration?: number,
-    expectedRunId?: string,
+    expectedRunId?: string
   ) => Promise<unknown>
   readOperator?: () => Promise<DesktopOperatorState>
-  readCallDetail?: (callId: string) => Promise<unknown>
+  readCallDetail?: (callId: string, workspaceId: string) => Promise<unknown>
+  onWorkspaceChange?: (workspaceId: string) => void
   selectedEventKey?: string | null
   onSelectEvent?: (key: string | null) => void
   activeTab?: ActivityTab
@@ -79,6 +84,7 @@ export function DesktopActivityPage({
   query = queryHistory,
   readOperator = readDesktopOperatorState,
   readCallDetail: injectedReadDetail,
+  onWorkspaceChange,
   selectedEventKey,
   onSelectEvent,
   activeTab: controlledTab,
@@ -86,6 +92,13 @@ export function DesktopActivityPage({
 }: DesktopActivityPageProps) {
   const [localSelected, setLocalSelected] = useState<string | null>(null)
   const [localTab, setLocalTab] = useState<ActivityTab>("runtime")
+  const [localWorkspaceId, setLocalWorkspaceId] = useState<string | null>(null)
+  const [workspaceRevision, setWorkspaceRevision] = useState(0)
+  const [workspaceState, setWorkspaceState] = useState<{
+    binding: string
+    workspaces: Workspace[]
+    error: string
+  } | null>(null)
   const [filters, setFilters] = useState<JournalFilters>({
     level: "",
     source: "",
@@ -94,33 +107,109 @@ export function DesktopActivityPage({
   const selectedKey = onSelectEvent ? (selectedEventKey ?? null) : localSelected
   const selectEvent = onSelectEvent ?? setLocalSelected
   const tab = controlledTab ?? localTab
-  const readCallDetail = useCallback(
-    (callId: string) =>
-      injectedReadDetail
-        ? injectedReadDetail(callId)
-        : !workspaceId
-          ? Promise.reject(new Error("Activity workspace is not selected"))
-        : invokeDesktopRuntimeOperation<unknown>(
-            "activity.view",
-            { call_id: callId, workspace_id: workspaceId },
-            false,
-            targetId,
-            switchGeneration,
-            connection.run_id ?? undefined,
-          ),
-    [injectedReadDetail, targetId, switchGeneration, connection.run_id, workspaceId],
+  const active = Boolean(
+    targetId &&
+    connection.phase === "connected" &&
+    connection.control_connected &&
+    connection.target_id === targetId
   )
+  const bound = Boolean(
+    active &&
+    connection.run_id &&
+    Number.isSafeInteger(switchGeneration) &&
+    (switchGeneration ?? -1) >= 0
+  )
+  const binding = JSON.stringify([
+    targetId,
+    switchGeneration,
+    connection.run_id,
+  ])
+  const known = bound && workspaceState?.binding === binding
+  const workspaces = known ? workspaceState.workspaces : []
+  const requestedWorkspaceId = onWorkspaceChange
+    ? (workspaceId ?? "")
+    : (localWorkspaceId ?? workspaceId ?? "")
+  const selectedWorkspaceId = workspaces.some(
+    (workspace) => workspace.id === requestedWorkspaceId
+  )
+    ? requestedWorkspaceId
+    : undefined
+  const scopeReady = !requestedWorkspaceId || Boolean(selectedWorkspaceId)
+  useEffect(() => {
+    if (!bound) return
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) setWorkspaceState(null)
+    })
+    const client = createWorkspaceManagementClient({
+      targetId: targetId ?? "",
+      generation: switchGeneration,
+      runId: connection.run_id ?? "",
+    })
+    void client.list().then(
+      (items) => {
+        if (cancelled) return
+        setWorkspaceState({
+          binding,
+          workspaces: Array.isArray(items)
+            ? items.filter(
+                (item) =>
+                  typeof item.id === "string" &&
+                  item.id.trim() &&
+                  typeof item.path === "string"
+              )
+            : [],
+          error: "",
+        })
+      },
+      (cause) => {
+        if (cancelled) return
+        setWorkspaceState({
+          binding,
+          workspaces: [],
+          error: cause instanceof Error ? cause.message : String(cause),
+        })
+      }
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [
+    bound,
+    binding,
+    targetId,
+    switchGeneration,
+    connection.run_id,
+    workspaceRevision,
+  ])
+  const readCallDetail = useCallback(
+    (callId: string, eventWorkspaceId: string) =>
+      !bound || !eventWorkspaceId
+        ? Promise.reject(
+            new Error("Activity event workspace or runtime is unavailable")
+          )
+        : injectedReadDetail
+          ? injectedReadDetail(callId, eventWorkspaceId)
+          : invokeDesktopRuntimeOperation<unknown>(
+              "activity.view",
+              { call_id: callId, workspace_id: eventWorkspaceId },
+              false,
+              targetId,
+              switchGeneration,
+              connection.run_id ?? undefined
+            ),
+    [injectedReadDetail, bound, targetId, switchGeneration, connection.run_id]
+  )
+  function changeWorkspace(next: string) {
+    selectEvent(null)
+    if (onWorkspaceChange) onWorkspaceChange(next)
+    else setLocalWorkspaceId(next)
+  }
   function changeTab(next: ActivityTab) {
     setLocalSelected(null)
     if (onTabChange) onTabChange(next)
     else setLocalTab(next)
   }
-  const active = Boolean(
-    targetId &&
-    connection.phase === "connected" &&
-    connection.control_connected &&
-    connection.target_id === targetId,
-  )
   const {
     events,
     visibleLimit,
@@ -136,13 +225,15 @@ export function DesktopActivityPage({
   } = useActivityJournal({
     targetId,
     switchGeneration,
-    connection,
-    workspaceId,
+    connection: scopeReady
+      ? connection
+      : { ...connection, control_connected: false },
+    workspaceId: selectedWorkspaceId,
     filters,
     query,
     readOperator,
   })
-  const streams = operator?.streams ?? {}
+  const streams = scopeReady ? (operator?.streams ?? {}) : {}
   const resyncStreams = Object.entries(streamTabs)
     .filter(([, name]) => streams[name]?.resync_required)
     .map(([tab]) => tab)
@@ -165,14 +256,87 @@ export function DesktopActivityPage({
   })
   // Match the TUI Runtime tab: tool.call.* belongs to the grouped Tool Calls
   // stream, not the general runtime journal view.
-  const runtimeEvents = events.filter(
-    (event) => !event.event.trim().toLowerCase().startsWith("tool.call."),
-  )
+  const runtimeEvents = scopeReady
+    ? events.filter(
+        (event) =>
+          (!selectedWorkspaceId ||
+            event.workspace_id === selectedWorkspaceId) &&
+          !event.event.trim().toLowerCase().startsWith("tool.call.")
+      )
+    : []
   return (
     <section
       aria-label="Desktop activity"
       className="@container/activity flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-hidden"
     >
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <label
+          htmlFor="activity-workspace-scope"
+          className="text-sm font-medium"
+        >
+          Workspace scope
+        </label>
+        <Select
+          value={selectedWorkspaceId ?? "all"}
+          onValueChange={(value) =>
+            changeWorkspace(value === "all" ? "" : value)
+          }
+          disabled={!known || Boolean(workspaceState?.error)}
+        >
+          <SelectTrigger
+            id="activity-workspace-scope"
+            aria-label="Activity workspace scope"
+            className="max-w-full min-w-52 sm:w-80"
+          >
+            <SelectValue placeholder="All workspaces" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="all">All workspaces</SelectItem>
+              {workspaces.map((workspace) => (
+                <SelectItem key={workspace.id} value={workspace.id}>
+                  {workspace.path || workspace.id}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        <Button
+          size="icon-sm"
+          variant="outline"
+          aria-label="Refresh workspace list"
+          title="Refresh workspace list"
+          disabled={!bound}
+          onClick={() => setWorkspaceRevision((value) => value + 1)}
+        >
+          <RefreshCw />
+        </Button>
+        {!known && bound && (
+          <span role="status" className="text-xs text-muted-foreground">
+            Loading workspaces…
+          </span>
+        )}
+        {known && workspaceState.error && (
+          <span role="status" className="text-xs text-destructive">
+            Cannot list workspaces: {workspaceState.error}
+          </span>
+        )}
+        {known &&
+          !workspaceState.error &&
+          requestedWorkspaceId &&
+          !selectedWorkspaceId && (
+            <span role="status" className="text-xs text-destructive">
+              Workspace not registered on this runtime. Select a known
+              workspace.
+            </span>
+          )}
+        {!requestedWorkspaceId && (
+          <span className="text-xs text-muted-foreground">
+            Select a registered workspace and connected runtime for scoped
+            records. Global logs and streams remain available.
+          </span>
+        )}
+      </div>
       {tab !== "executions" && tab !== "processes" && tab !== "completions" && (
         <DesktopPageHeaderActions>
           <DesktopPageActionTooltip label="Refresh activity">
@@ -310,14 +474,14 @@ export function DesktopActivityPage({
               targetId,
               switchGeneration,
               connection.run_id,
-              workspaceId,
+              selectedWorkspaceId,
             ])}
             type="processes"
             binding={{
               targetId,
               generation: switchGeneration,
               runId: connection.run_id ?? undefined,
-              workspaceId,
+              workspaceId: selectedWorkspaceId,
               connected: active,
             }}
           />
@@ -340,7 +504,7 @@ export function DesktopActivityPage({
                   targetId,
                   switchGeneration,
                   connection.run_id,
-                  workspaceId,
+                  selectedWorkspaceId,
                 ])}
                 type={name}
                 compactWhenEmpty
@@ -348,7 +512,7 @@ export function DesktopActivityPage({
                   targetId,
                   generation: switchGeneration,
                   runId: connection.run_id ?? undefined,
-                  workspaceId,
+                  workspaceId: selectedWorkspaceId,
                   connected: active,
                 }}
               />
@@ -357,7 +521,7 @@ export function DesktopActivityPage({
               stream={streams[stream]}
               streamName={stream}
               surface={name}
-              workspaceId={workspaceId}
+              workspaceId={selectedWorkspaceId}
               selectedKey={selectedKey}
               onSelect={selectEvent}
               readCallDetail={readCallDetail}
