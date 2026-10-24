@@ -1743,7 +1743,7 @@ describe("Desktop native OpenAI child binding", () => {
     )
   })
 
-  it("keeps overflowing managed agent tabs inside a horizontally scrollable strip", async () => {
+  it("keeps many managed agent tabs in a shrink-to-fit strip without scrolling", async () => {
     const manyAgents = Array.from({ length: 9 }, (_, index) => ({
       ...first,
       id: `agent_${index.toString(16).padStart(16, "0")}`,
@@ -1780,9 +1780,9 @@ describe("Desktop native OpenAI child binding", () => {
 
     await expectAgentCount(9)
     const tablist = screen.getByRole("tablist")
-    const scrollArea = tablist.closest('[data-slot="scroll-area"]')
-    expect(scrollArea).toHaveClass("min-w-0")
-    expect(scrollArea?.parentElement).toHaveClass("min-w-0")
+    expect(tablist.closest('[data-slot="scroll-area"]')).toBeNull()
+    expect(tablist).toHaveClass("overflow-hidden")
+    expect(tablist.closest('[data-slot="managed-agent-tab-strip"]')).toHaveClass("min-w-0")
     expect(screen.getAllByRole("tab")).toHaveLength(9)
 
     await user.click(screen.getByRole("tab", { name: /Audit scope 9/ }))
@@ -1876,10 +1876,8 @@ describe("Desktop native OpenAI child binding", () => {
     )
     const originalTab = await screen.findByRole("tab", { name: /abcdef/ })
     const surface = screen.getByLabelText(`Managed agent ${first.id} surface`)
-    expect(originalTab.querySelector("span[title]")).toHaveAttribute(
-      "title",
-      first.id
-    )
+    expect(originalTab).toHaveAttribute("aria-label", "abcdef")
+    expect(originalTab).not.toHaveAttribute("title")
 
     title = "  Investigate native approval overlay layering  "
     await user.click(
@@ -1889,8 +1887,8 @@ describe("Desktop native OpenAI child binding", () => {
       name: /Investigate native approval overlay layering/,
     })
     expect(namedTab).toBe(originalTab)
-    expect(namedTab.querySelector("span[title]")).toHaveAttribute(
-      "title",
+    expect(namedTab).toHaveAttribute(
+      "aria-label",
       "Investigate native approval overlay layering"
     )
     expect(screen.getByLabelText(`Managed agent ${first.id} surface`)).toBe(

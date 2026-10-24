@@ -63,6 +63,7 @@ type Props = {
   nativeSurfaceReady: (surfaceId: string) => void
   tabMenuOpen: boolean
   setTabMenuOpen: Dispatch<SetStateAction<boolean>>
+  setOverflowMenuOpen: Dispatch<SetStateAction<boolean>>
 }
 
 export function OpenAIWorkspacePanels({
@@ -89,6 +90,7 @@ export function OpenAIWorkspacePanels({
   nativeSurfaceReady,
   tabMenuOpen,
   setTabMenuOpen,
+  setOverflowMenuOpen,
 }: Props) {
   const {
     children,
@@ -229,6 +231,7 @@ export function OpenAIWorkspacePanels({
               {...agents}
               tabMenuOpen={tabMenuOpen}
               setTabMenuOpen={setTabMenuOpen}
+              setOverflowMenuOpen={setOverflowMenuOpen}
               menuPresentationReady={menuPresentationReady}
             />
             {current && (

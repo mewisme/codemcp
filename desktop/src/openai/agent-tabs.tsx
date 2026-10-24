@@ -1,36 +1,36 @@
-import { Bot, EyeOff, X } from "lucide-react"
+import { EyeOff, X } from "lucide-react"
 import type { Dispatch, SetStateAction } from "react"
 
-import { Button } from "@/components/ui/button"
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
-import { ScrollArea } from "@/components/ui/scroll-area"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
-import { isExecutingOpenAIAgent } from "./openai-projection"
+import { ManagedAgentTabStrip } from "./managed-agent-tab-strip"
 import { isClosableAgent, type useOpenAIAgents } from "./use-openai-agents"
 
 type Props = Pick<
   ReturnType<typeof useOpenAIAgents>,
-  "children" | "current" | "setSelected" | "setDismissedTabs" | "setHidden"
+  "children" | "current" | "unreadIds" | "setSelected" | "setDismissedTabs" | "setHidden"
 > & {
   tabMenuOpen: boolean
   setTabMenuOpen: Dispatch<SetStateAction<boolean>>
+  setOverflowMenuOpen: Dispatch<SetStateAction<boolean>>
   menuPresentationReady: boolean
 }
 
 export function OpenAIAgentTabs({
   children,
   current,
+  unreadIds,
   setSelected,
   setDismissedTabs,
   setHidden,
   tabMenuOpen,
   setTabMenuOpen,
+  setOverflowMenuOpen,
   menuPresentationReady,
 }: Props) {
   return (
@@ -39,62 +39,18 @@ export function OpenAIAgentTabs({
       onOpenChange={setTabMenuOpen}
     >
       <ContextMenuTrigger asChild>
-        <div className="min-w-0 shrink-0">
-          <Tabs
-            value={current?.agent.id ?? ""}
-            onValueChange={setSelected}
-            className="max-w-full min-w-0 gap-0"
-          >
-            <ScrollArea
-              className="w-full min-w-0"
-              scrollbarOrientation="horizontal"
-            >
-              <TabsList
-                variant="line"
-                className="w-max min-w-full justify-start"
-              >
-                {children.map(({ agent }) => (
-                  <div key={agent.id} className="flex shrink-0 items-center">
-                    <TabsTrigger
-                      value={agent.id}
-                      className="max-w-48 min-w-0"
-                      onContextMenu={() => setSelected(agent.id)}
-                      onClick={() => setSelected(agent.id)}
-                    >
-                      <Bot data-icon="inline-start" />
-                      <span
-                        className="min-w-0 truncate"
-                        title={agent.title?.trim() || agent.id}
-                      >
-                        {agent.title?.trim() || agent.id.slice(-6)}
-                      </span>
-                      <span
-                        className={
-                          isExecutingOpenAIAgent(agent.state)
-                            ? "text-primary"
-                            : "text-muted-foreground"
-                        }
-                      >
-                        ●
-                      </span>
-                    </TabsTrigger>
-                    {isClosableAgent(agent.state) && (
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        aria-label={`Close agent ${agent.id}`}
-                        onClick={() =>
-                          setDismissedTabs((old) => [...old, agent.id])
-                        }
-                      >
-                        <X />
-                      </Button>
-                    )}
-                  </div>
-                ))}
-              </TabsList>
-            </ScrollArea>
-          </Tabs>
+        <div className="w-full min-w-0 shrink-0">
+          <ManagedAgentTabStrip
+            children={children}
+            current={current}
+            unreadIds={unreadIds}
+            onSelect={setSelected}
+            onContextSelect={setSelected}
+            onClose={(id) =>
+              setDismissedTabs((previous) => [...previous, id])
+            }
+            onMenuOpenChange={setOverflowMenuOpen}
+          />
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
@@ -106,6 +62,15 @@ export function OpenAIAgentTabs({
         >
           <EyeOff /> Hide selected tab
         </ContextMenuItem>
+        {current && isClosableAgent(current.agent.state) && (
+          <ContextMenuItem
+            onSelect={() =>
+              setDismissedTabs((old) => [...old, current.agent.id])
+            }
+          >
+            <X /> Close selected tab
+          </ContextMenuItem>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   )

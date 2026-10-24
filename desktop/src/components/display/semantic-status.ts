@@ -42,6 +42,7 @@ const warning = new Set([
   "degraded",
   "incomplete",
   "needs_action",
+  "partial",
   "retrying",
   "stale",
   "unconfigured",

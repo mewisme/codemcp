@@ -12,6 +12,7 @@ describe("semantic status presentation", () => {
     expect(semanticStatusTone("running")).toBe("active")
     expect(semanticStatusTone("connecting")).toBe("active")
     expect(semanticStatusTone("warning")).toBe("warning")
+    expect(semanticStatusTone("partial")).toBe("warning")
     expect(semanticStatusTone("degraded")).toBe("warning")
     expect(semanticStatusTone("unconfigured")).toBe("warning")
     expect(semanticStatusTone("discovering")).toBe("active")
@@ -31,6 +32,12 @@ describe("semantic status presentation", () => {
 
     rerender(<SemanticStatusBadge status="warning" />)
     expect(screen.getByText("warning")).toHaveClass("bg-amber-500/10")
+
+    rerender(<SemanticStatusBadge status="partial" />)
+    expect(screen.getByText("partial")).toHaveAttribute(
+      "data-status-tone",
+      "warn"
+    )
 
     rerender(<SemanticStatusBadge status="failed" />)
     expect(screen.getByText("failed")).toHaveClass("text-destructive")

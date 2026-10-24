@@ -39,7 +39,14 @@ export function useOpenAIAgents({
   targetId: string
   refresh: () => void
 }) {
-  const [selected, setSelected] = useState("")
+  const [selected, setSelectedState] = useState("")
+  const [unreadIds, setUnreadIds] = useState<string[]>([])
+  const observedUpdatesRef = useRef(new Map<string, string>())
+  const observedIncarnationRef = useRef("")
+  const setSelected = useCallback((agentId: string) => {
+    setSelectedState(agentId)
+    setUnreadIds((previous) => previous.filter((id) => id !== agentId))
+  }, [])
   const [hidden, setHidden] = useState<string[]>([])
   const [retainedTabs, setRetainedTabs] = useState<ChildTab[]>([])
   const [retainedIncarnation, setRetainedIncarnation] = useState("")
@@ -120,6 +127,41 @@ export function useOpenAIAgents({
   )
   const current =
     children.find((child) => child.agent.id === selected) ?? children[0]
+  useEffect(() => {
+    if (
+      !connected ||
+      !data?.run_id ||
+      !data.synchronized ||
+      data.target_id !== targetId
+    ) return
+    const incarnation = `${data.target_id}/${data.connection_generation}/${data.run_id}`
+    const changedRun = observedIncarnationRef.current !== incarnation
+    if (changedRun) {
+      observedIncarnationRef.current = incarnation
+      observedUpdatesRef.current.clear()
+    }
+    const pending = new Set(changedRun ? [] : unreadIds)
+    for (const agent of data.agents) {
+      const signature = JSON.stringify([
+        agent.revision,
+        agent.turn,
+        agent.state,
+        agent.attempt_generation,
+        agent.title,
+      ])
+      const previous = observedUpdatesRef.current.get(agent.id)
+      if (previous !== undefined && previous !== signature && agent.id !== current?.agent.id) {
+        pending.add(agent.id)
+      }
+      observedUpdatesRef.current.set(agent.id, signature)
+    }
+    if (current) pending.delete(current.agent.id)
+    const next = Array.from(pending)
+    if (changedRun || next.length !== unreadIds.length || next.some((id) => !unreadIds.includes(id))) {
+      setUnreadIds(next)
+    }
+  }, [connected, current?.agent.id, data, targetId, unreadIds])
+
   const hiddenRunning = runningChildren.filter(({ agent }) =>
     hidden.includes(agent.id)
   ).length
@@ -160,6 +202,7 @@ export function useOpenAIAgents({
   return {
     selected,
     setSelected,
+    unreadIds,
     hidden,
     setHidden,
     dismissedTabs,

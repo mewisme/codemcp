@@ -77,10 +77,12 @@ function TargetOpenAIWorkspace({
     primaryRevealNonce,
   })
   const [tabMenuOpen, setTabMenuOpen] = useState(false)
+  const [overflowMenuOpen, setOverflowMenuOpen] = useState(false)
   // Native WebView2 children are composited above HTML portals. While a menu
   // overlaps their bounds, suspend the surface instead of rendering the menu
   // behind an opaque child window. Reactivate it when the menu closes.
-  const menuOccluded = detailsOpen || tabMenuOpen || promptScopeMenuOpen
+  const menuOccluded =
+    detailsOpen || tabMenuOpen || overflowMenuOpen || promptScopeMenuOpen
   useLayoutEffect(() => {
     onMenuOpenChange?.(menuOccluded)
     return () => onMenuOpenChange?.(false)
@@ -155,6 +157,7 @@ function TargetOpenAIWorkspace({
         nativeSurfaceReady={onNativeSurfaceReady}
         tabMenuOpen={tabMenuOpen}
         setTabMenuOpen={setTabMenuOpen}
+        setOverflowMenuOpen={setOverflowMenuOpen}
       />
     </section>
   )

@@ -221,6 +221,147 @@ describe("OpenAI agent presentation ownership", () => {
     expect(invokeDesktopRuntimeOperation).not.toHaveBeenCalled()
   })
 
+  it("marks only unseen agent updates and keeps them read across focus changes", async () => {
+    const other = { ...agent, id: "agent_other", revision: 3 }
+    const initial = {
+      ...state(),
+      agents: [agent, other],
+      surfaces: [
+        surface,
+        { ...surface, agent_id: other.id, surface_id: "surface_other" },
+      ],
+    }
+    const view = renderHook(
+      ({ data }) =>
+        useOpenAIAgents({
+          data,
+          targetId: "target_one",
+          connected: true,
+          refresh: vi.fn(),
+        }),
+      { initialProps: { data: initial } }
+    )
+    await waitFor(() => expect(view.result.current.children).toHaveLength(2))
+    expect(view.result.current.unreadIds).toEqual([])
+
+    const updated = {
+      ...initial,
+      agents: [{ ...agent, revision: 2, turn: 2 }, other],
+    }
+    act(() => view.result.current.setSelected(other.id))
+    view.rerender({ data: updated })
+    await waitFor(() =>
+      expect(view.result.current.unreadIds).toContain(agent.id)
+    )
+    view.rerender({ data: { ...updated } })
+    expect(view.result.current.unreadIds).toEqual([agent.id])
+
+    act(() => view.result.current.setSelected(agent.id))
+    expect(view.result.current.unreadIds).toEqual([])
+    view.rerender({ data: { ...updated } })
+    expect(view.result.current.unreadIds).toEqual([])
+
+    view.rerender({
+      data: { ...updated, agents: [{ ...agent, revision: 3 }, other] },
+    })
+    expect(view.result.current.unreadIds).toEqual([])
+    view.unmount()
+  })
+
+  it("marks a previously read tab unread again when its status changes in the background", async () => {
+    const other = { ...agent, id: "agent_other" }
+    const initial = {
+      ...state(),
+      agents: [agent, other],
+      surfaces: [
+        surface,
+        { ...surface, agent_id: other.id, surface_id: "surface_other" },
+      ],
+    }
+    const view = renderHook(
+      ({ data }) =>
+        useOpenAIAgents({
+          data,
+          targetId: "target_one",
+          connected: true,
+          refresh: vi.fn(),
+        }),
+      { initialProps: { data: initial } }
+    )
+    await waitFor(() => expect(view.result.current.children).toHaveLength(2))
+    expect(view.result.current.current?.agent.id).toBe(agent.id)
+    expect(view.result.current.unreadIds).toEqual([])
+
+    act(() => view.result.current.setSelected(agent.id))
+    act(() => view.result.current.setSelected(other.id))
+    expect(view.result.current.current?.agent.id).toBe(other.id)
+    view.rerender({ data: { ...initial } })
+    expect(view.result.current.unreadIds).toEqual([])
+
+    // A state-only transition must count even if revision and turn do not change.
+    const completed = {
+      ...initial,
+      agents: [{ ...agent, state: "completed" }, other],
+    }
+    view.rerender({ data: completed })
+    await waitFor(() =>
+      expect(view.result.current.unreadIds).toEqual([agent.id])
+    )
+
+    act(() => view.result.current.setSelected(agent.id))
+    expect(view.result.current.unreadIds).toEqual([])
+    view.rerender({ data: { ...completed } })
+    expect(view.result.current.unreadIds).toEqual([])
+
+    // Reading A does not permanently suppress notifications for later changes.
+    act(() => view.result.current.setSelected(other.id))
+    expect(view.result.current.unreadIds).toEqual([])
+    const partial = {
+      ...initial,
+      agents: [{ ...agent, state: "partial" }, other],
+    }
+    view.rerender({ data: partial })
+    await waitFor(() =>
+      expect(view.result.current.unreadIds).toEqual([agent.id])
+    )
+
+    act(() => view.result.current.setSelected(agent.id))
+    expect(view.result.current.unreadIds).toEqual([])
+    view.rerender({
+      data: {
+        ...initial,
+        agents: [{ ...agent, state: "failed" }, other],
+      },
+    })
+    expect(view.result.current.unreadIds).toEqual([])
+    view.unmount()
+  })
+
+  it("clears unread when a runtime generation replaces the previous run", async () => {
+    const other = { ...agent, id: "agent_other", revision: 2 }
+    const initial = { ...state(), agents: [agent, other] }
+    const view = renderHook(
+      ({ data }) =>
+        useOpenAIAgents({
+          data,
+          targetId: "target_one",
+          connected: true,
+          refresh: vi.fn(),
+        }),
+      { initialProps: { data: initial } }
+    )
+    await waitFor(() => expect(view.result.current.children).toHaveLength(1))
+    view.rerender({
+      data: { ...initial, agents: [agent, { ...other, state: "failed" }] },
+    })
+    await waitFor(() =>
+      expect(view.result.current.unreadIds).toContain(other.id)
+    )
+    view.rerender({ data: state("replacement_run", 2) })
+    await waitFor(() => expect(view.result.current.unreadIds).toEqual([]))
+    view.unmount()
+  })
+
   it("keeps resumable idle Inspect but excludes idle agents from Close all finished", async () => {
     const current = state()
     const view = renderHook(
