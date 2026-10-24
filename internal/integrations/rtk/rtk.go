@@ -266,13 +266,49 @@ func (m *Manager) Rewrite(ctx context.Context, command string) (RewriteResult, e
 		return result, nil
 	}
 	name := executableName(resolution.Path)
-	if effective == "" || !strings.HasPrefix(strings.ToLower(effective), strings.ToLower(name)+" ") {
-		return result, fmt.Errorf("rtk rewrite is not routed through %s: %q", name, effective)
+	if !routedThroughRTK(requested, effective, name) {
+		return result, fmt.Errorf("rtk rewrite is not routed through %s", name)
 	}
 	result.Effective = effective
 	result.Executable = resolution.Path
 	result.Rewritten = true
 	return result, nil
+}
+
+func routedThroughRTK(requested, effective, name string) bool {
+	lower := strings.ToLower(effective)
+	needle := strings.ToLower(name) + " "
+	if strings.HasPrefix(lower, needle) {
+		return true
+	}
+	index := strings.Index(lower, " "+needle)
+	if index <= 0 || !strings.HasPrefix(requested, effective[:index]+" ") {
+		return false
+	}
+	fields := strings.Fields(effective[:index])
+	if len(fields) > 0 && fields[0] == "env" {
+		fields = fields[1:]
+	}
+	if len(fields) == 0 {
+		return false
+	}
+	for _, field := range fields {
+		key, value, ok := strings.Cut(field, "=")
+		if !ok || !validRTKEnvName(key) || strings.ContainsAny(value, ";&|<>`\n\r") {
+			return false
+		}
+	}
+	return true
+}
+
+func validRTKEnvName(name string) bool {
+	for i, r := range name {
+		if r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || i > 0 && r >= '0' && r <= '9' {
+			continue
+		}
+		return false
+	}
+	return name != ""
 }
 
 func (m *Manager) Probe(ctx context.Context) (ProbeResult, error) {

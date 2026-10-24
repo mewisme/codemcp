@@ -299,6 +299,50 @@ func TestRewriteDeclineLeavesCommandUnchanged(t *testing.T) {
 	}
 }
 
+func TestRewriteRetainsEnvironmentAssignments(t *testing.T) {
+	path := testExecutable(t, "rtk")
+	for _, scenario := range []struct {
+		requested string
+		effective string
+	}{
+		{requested: "env CM_CONFIG_DIR=/tmp/config GOCACHE=/tmp/cache go test ./internal/configformat", effective: "env CM_CONFIG_DIR=/tmp/config GOCACHE=/tmp/cache rtk go test ./internal/configformat"},
+		{requested: "GOCACHE=/tmp/cache go test ./internal/configformat", effective: "GOCACHE=/tmp/cache rtk go test ./internal/configformat"},
+	} {
+		t.Run(scenario.requested, func(t *testing.T) {
+			manager := New(Options{Enabled: true, ConfiguredPath: path})
+			manager.run = func(_ context.Context, got string, args ...string) (runResult, error) {
+				if got != path || len(args) != 2 || args[0] != "rewrite" || args[1] != scenario.requested {
+					t.Fatalf("run path=%q args=%v", got, args)
+				}
+				return runResult{Stdout: scenario.effective + "\n"}, nil
+			}
+			result, err := manager.Rewrite(context.Background(), scenario.requested)
+			if err != nil || !result.Rewritten || result.Effective != scenario.effective || result.Executable != path {
+				t.Fatalf("rewrite=%#v err=%v", result, err)
+			}
+		})
+	}
+}
+
+func TestRewriteRejectsModifiedEnvironmentPreamble(t *testing.T) {
+	path := testExecutable(t, "rtk")
+	manager := New(Options{Enabled: true, ConfiguredPath: path})
+	const secret = "do-not-print-this-secret"
+	for _, effective := range []string{
+		"env KEY=wrong rtk go test ./internal/configformat",
+		"env KEY=value; rtk go test ./internal/configformat",
+		"env KEY=value rtkx go test ./internal/configformat",
+		"env KEY=value; " + secret + " rtk go test ./internal/configformat",
+	} {
+		manager.run = func(context.Context, string, ...string) (runResult, error) {
+			return runResult{Stdout: effective}, nil
+		}
+		if _, err := manager.Rewrite(context.Background(), "env KEY=value go test ./internal/configformat"); err == nil || !strings.Contains(err.Error(), "not routed through rtk") || strings.Contains(err.Error(), secret) {
+			t.Fatalf("unsafe rewrite accepted or leaked content: %v", err)
+		}
+	}
+}
+
 func TestRewriteFailureFailsClosed(t *testing.T) {
 	path := testExecutable(t, "rtk")
 	manager := New(Options{Enabled: true, ConfiguredPath: path})
