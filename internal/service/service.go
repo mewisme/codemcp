@@ -182,11 +182,25 @@ func stageGoRunBinary(configRoot, binary, name, sourceRoot string) (string, bool
 	if name != filepath.Base(name) || name == "." || name == ".." {
 		return "", false, fmt.Errorf("invalid staged development binary name: %q", name)
 	}
+	if strings.TrimSpace(configRoot) == "" {
+		return "", false, errors.New("service config root is required")
+	}
+	configRoot = filepath.Clean(configRoot)
+	acceptedRoot, err := os.Lstat(configRoot)
+	if err != nil {
+		return "", false, err
+	}
+	if acceptedRoot.Mode()&os.ModeType != os.ModeDir {
+		return "", false, fmt.Errorf("staged development config root is not a real directory: %s", configRoot)
+	}
 	root, err := os.OpenRoot(configRoot)
 	if err != nil {
 		return "", false, err
 	}
 	defer root.Close()
+	if err := validateGoRunStageRoot(configRoot, root, acceptedRoot); err != nil {
+		return "", false, err
+	}
 	relative := filepath.Join("runtime", "bin", "go-run", hash[:16], name)
 	destination := filepath.Join(configRoot, relative)
 	exists, err := validateGoRunStagePath(root, relative)
@@ -207,6 +221,9 @@ func stageGoRunBinary(configRoot, binary, name, sourceRoot string) (string, bool
 				return "", false, err
 			}
 		}
+		if err := validateGoRunStageRoot(configRoot, root, acceptedRoot); err != nil {
+			return "", false, err
+		}
 		return filepath.Clean(destination), true, nil
 	}
 	if err := root.MkdirAll(filepath.Dir(relative), 0700); err != nil {
@@ -226,7 +243,25 @@ func stageGoRunBinary(configRoot, binary, name, sourceRoot string) (string, bool
 			return "", false, err
 		}
 	}
+	if err := validateGoRunStageRoot(configRoot, root, acceptedRoot); err != nil {
+		return "", false, err
+	}
 	return filepath.Clean(destination), false, nil
+}
+
+func validateGoRunStageRoot(configRoot string, root *os.Root, accepted os.FileInfo) error {
+	opened, err := root.Stat(".")
+	if err != nil {
+		return err
+	}
+	current, err := os.Lstat(configRoot)
+	if err != nil {
+		return err
+	}
+	if current.Mode()&os.ModeType != os.ModeDir || !os.SameFile(accepted, opened) || !os.SameFile(opened, current) {
+		return fmt.Errorf("staged development config root changed or is not a real directory: %s", configRoot)
+	}
+	return nil
 }
 
 func validateGoRunStagePath(root *os.Root, relative string) (bool, error) {

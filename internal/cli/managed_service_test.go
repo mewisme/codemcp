@@ -93,12 +93,12 @@ func (m *fakeServiceManager) Start(spec managed.Spec) error {
 	m.control = created
 	return nil
 }
-func (m *fakeServiceManager) Stop(managed.Spec) error {
-	m.running, m.stops = false, m.stops+1
+func (m *fakeServiceManager) Stop(spec managed.Spec) error {
+	m.running, m.stops, m.spec = false, m.stops+1, spec
 	return nil
 }
-func (m *fakeServiceManager) Uninstall(managed.Spec) error {
-	m.installed, m.matches, m.removes = false, false, m.removes+1
+func (m *fakeServiceManager) Uninstall(spec managed.Spec) error {
+	m.installed, m.matches, m.removes, m.spec = false, false, m.removes+1, spec
 	return nil
 }
 func (m *fakeServiceManager) Status(managed.Spec) (managed.Status, error) {
@@ -828,6 +828,72 @@ func TestManagedSystemSpecStagesTransientGoRunBinaryBeforeElevation(t *testing.T
 	}
 	if _, err := os.Stat(spec.Binary); err != nil {
 		t.Fatalf("staged binary is not accessible to invoking user: %v", err)
+	}
+}
+
+func TestManagedDownWithDeletedConfigRootDoesNotStageGoRunBinary(t *testing.T) {
+	defer configformat.SetRootPath("")
+	configRoot := filepath.Join(t.TempDir(), "deleted-config")
+	if err := os.Mkdir(configRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(configRoot); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(configformat.EnvConfigDir, configRoot)
+	if err := configformat.SetRootPath(configRoot); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "go-build123", "b001", "exe", "cm")
+	if err := os.MkdirAll(filepath.Dir(source), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(source, []byte("development-binary"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	root := newRootCommand()
+	cmd, _, err := root.Find([]string{"down"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.SetContext(context.Background())
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	spec, backend, err := managedServiceForDownCommand(cmd, managed.ScopeUser)
+	if err != nil {
+		t.Fatalf("down resolver failed with deleted config root: %v", err)
+	}
+	if backend == nil {
+		t.Fatal("down resolver did not select a backend")
+	}
+	if spec.ID != managed.ID(configRoot, managed.ScopeUser) || spec.ConfigRoot != configRoot || spec.Scope != managed.ScopeUser || spec.Account.Username == "" {
+		t.Fatalf("down resolver lost service identity: %#v", spec)
+	}
+	transientSpec, _, err := managedServiceForCommandWithBinaryMode(cmd, managed.ScopeUser, source, false)
+	if err != nil {
+		t.Fatalf("down resolver attempted to stage transient binary: %v", err)
+	}
+	if transientSpec.ID != spec.ID || transientSpec.Account != spec.Account || transientSpec.Binary != source {
+		t.Fatalf("transient down spec differs from installed identity: %#v vs %#v", transientSpec, spec)
+	}
+	manager := &fakeServiceManager{installed: true}
+	if err := runManagedDown(cmd, transientSpec, manager); err != nil {
+		t.Fatalf("down failed with deleted config root: %v", err)
+	}
+	if manager.stops != 1 || manager.removes != 1 || manager.installed || manager.starts != 0 || manager.installs != 0 || manager.spec != transientSpec {
+		t.Fatalf("down did not stop and uninstall the installed service: %#v", manager)
+	}
+	if !strings.Contains(output.String(), "Managed service removed") {
+		t.Fatalf("down result missing removal confirmation: %q", output.String())
+	}
+	if _, err := os.Stat(configRoot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("down recreated deleted config root: %v", err)
+	}
+	if _, _, err := managedServiceForCommandWithBinary(cmd, managed.ScopeUser, source); err == nil {
+		t.Fatal("up resolver unexpectedly staged transient binary into a deleted config root")
+	}
+	if _, err := os.Stat(configRoot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("up staging failure recreated deleted config root: %v", err)
 	}
 }
 

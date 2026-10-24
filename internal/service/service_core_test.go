@@ -326,6 +326,90 @@ func TestStageGoRunBinaryRejectsLinkedAncestorsBeforeWriting(t *testing.T) {
 	}
 }
 
+func TestStageGoRunBinaryRejectsLinkedConfigRootBeforeWriting(t *testing.T) {
+	for _, suffix := range []string{"", string(filepath.Separator), string(filepath.Separator) + "."} {
+		t.Run(fmt.Sprintf("suffix-%q", suffix), func(t *testing.T) {
+			outside := t.TempDir()
+			sentinel := filepath.Join(outside, "sentinel")
+			if err := os.WriteFile(sentinel, []byte("outside-untouched"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			root := filepath.Join(t.TempDir(), "config")
+			if err := os.Symlink(outside, root); err != nil {
+				t.Skipf("directory symlinks unavailable: %v", err)
+			}
+			t.Setenv("CM_CONFIG_DIR", root)
+			source := filepath.Join(t.TempDir(), "cm")
+			if err := os.WriteFile(source, []byte("linked-config-build"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if destination, _, err := stageGoRunBinary(root+suffix, source, "cm", ""); err == nil || destination != "" {
+				t.Fatalf("stage accepted linked config root: destination=%q err=%v", destination, err)
+			}
+			assertOutsideStageFixtureUntouched(t, outside, sentinel)
+			if info, err := os.Lstat(root); err != nil || info.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("config root link changed: info=%v err=%v", info, err)
+			}
+		})
+	}
+}
+
+func TestValidateGoRunStageRootRejectsReplacedIdentity(t *testing.T) {
+	for _, beforeOpen := range []bool{true, false} {
+		t.Run(fmt.Sprintf("swap-before-open-%t", beforeOpen), func(t *testing.T) {
+			parent := t.TempDir()
+			rootPath := filepath.Join(parent, "config")
+			if err := os.Mkdir(rootPath, 0700); err != nil {
+				t.Fatal(err)
+			}
+			accepted, err := os.Lstat(rootPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var root *os.Root
+			if !beforeOpen {
+				root, err = os.OpenRoot(rootPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer root.Close()
+			}
+			if err := os.Rename(rootPath, filepath.Join(parent, "moved-config")); err != nil {
+				t.Skipf("directory rename unavailable: %v", err)
+			}
+			outside := t.TempDir()
+			sentinel := filepath.Join(outside, "sentinel")
+			if err := os.WriteFile(sentinel, []byte("outside-untouched"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, rootPath); err != nil {
+				t.Skipf("directory symlinks unavailable: %v", err)
+			}
+			if beforeOpen {
+				root, err = os.OpenRoot(rootPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer root.Close()
+			}
+			if err := validateGoRunStageRoot(rootPath, root, accepted); err == nil {
+				t.Fatal("replaced config root symlink passed identity check")
+			}
+			assertOutsideStageFixtureUntouched(t, outside, sentinel)
+			if err := os.Remove(rootPath); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(rootPath, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := validateGoRunStageRoot(rootPath, root, accepted); err == nil {
+				t.Fatal("replacement directory passed root identity check")
+			}
+			assertOutsideStageFixtureUntouched(t, outside, sentinel)
+		})
+	}
+}
+
 func TestStageGoRunBinaryRejectsLinkedOrNonRegularTargets(t *testing.T) {
 	for _, targetType := range []string{"symlink", "directory"} {
 		t.Run(targetType, func(t *testing.T) {

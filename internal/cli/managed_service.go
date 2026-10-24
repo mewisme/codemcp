@@ -81,7 +81,7 @@ func runDown(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	spec, manager, err := managedServiceForCommand(cmd, scope)
+	spec, manager, err := managedServiceForDownCommand(cmd, scope)
 	if err != nil {
 		return err
 	}
@@ -191,7 +191,15 @@ func managedServiceForCommand(cmd *cobra.Command, scope managed.Scope) (managed.
 	return managedServiceForCommandWithBinary(cmd, scope, os.Args[0])
 }
 
+func managedServiceForDownCommand(cmd *cobra.Command, scope managed.Scope) (managed.Spec, managed.Manager, error) {
+	return managedServiceForCommandWithBinaryMode(cmd, scope, os.Args[0], false)
+}
+
 func managedServiceForCommandWithBinary(cmd *cobra.Command, scope managed.Scope, binarySource string) (managed.Spec, managed.Manager, error) {
+	return managedServiceForCommandWithBinaryMode(cmd, scope, binarySource, true)
+}
+
+func managedServiceForCommandWithBinaryMode(cmd *cobra.Command, scope managed.Scope, binarySource string, prepareBinary bool) (managed.Spec, managed.Manager, error) {
 	ctx := cmd.Context()
 	account, err := managed.InvokingAccountContext(ctx, scope)
 	if err != nil {
@@ -200,9 +208,12 @@ func managedServiceForCommandWithBinary(cmd *cobra.Command, scope managed.Scope,
 	if err := resolveManagedConfigRoot(cmd, scope, account); err != nil {
 		return managed.Spec{}, nil, err
 	}
-	binary, err := managed.PrepareManagedBinaryContext(ctx, config.RootPath(), binarySource)
-	if err != nil {
-		return managed.Spec{}, nil, err
+	binary := binarySource
+	if prepareBinary {
+		binary, err = managed.PrepareManagedBinaryContext(ctx, config.RootPath(), binarySource)
+		if err != nil {
+			return managed.Spec{}, nil, err
+		}
 	}
 	spec, err := managed.NewSpecContext(ctx, config.RootPath(), binary, scope, account)
 	if err != nil {

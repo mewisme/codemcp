@@ -216,6 +216,9 @@ func windowsTaskAllowedAddition(parent string, child *windowsTaskNode) bool {
 			return true
 		}
 	}
+	if parent == "LogonTrigger" {
+		return child.name.Local == "Delay" && len(child.children) == 0 && child.text == "PT0M"
+	}
 	if parent != "Settings" {
 		return false
 	}
@@ -247,6 +250,7 @@ func windowsTaskAllowedAddition(parent string, child *windowsTaskNode) bool {
 		"RunOnlyIfIdle":                   "false",
 		"WakeToRun":                       "false",
 		"Priority":                        "7",
+		"DeleteExpiredTaskAfter":          "PT0S",
 		"Volatile":                        "false",
 		"DisallowStartOnRemoteAppSession": "false",
 		"UseUnifiedSchedulingEngine":      "false",

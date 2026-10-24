@@ -32,6 +32,7 @@ func TestWindowsTaskDefinitionAcceptsFormattedExports(t *testing.T) {
 	exported = strings.Replace(exported, `<RegistrationInfo>`, `<RegistrationInfo>
     <Date>2026-10-24T12:00:00</Date><Author>PC\Mew</Author><URI>\cm-user-test</URI>`, 1)
 	exported = strings.Replace(exported, `<Settings>`, `<Settings>
+    <DeleteExpiredTaskAfter>PT0S</DeleteExpiredTaskAfter>
     <AllowHardTerminate>true</AllowHardTerminate>
     <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
     <AllowStartOnDemand>true</AllowStartOnDemand>
@@ -39,6 +40,7 @@ func TestWindowsTaskDefinitionAcceptsFormattedExports(t *testing.T) {
     <WakeToRun>false</WakeToRun>
     <Priority>7</Priority>
     <IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>`, 1)
+	exported = strings.Replace(exported, `<LogonTrigger>`, `<LogonTrigger><Delay>PT0M</Delay>`, 1)
 	exported = strings.Replace(exported, `<UserId>PC\Mew</UserId>`, `<UserId>`+windowsTaskFixtureSID+`</UserId>`, 2)
 	exported = strings.Replace(exported, `<Hidden>true</Hidden><Enabled>true</Enabled>`, `<Enabled>true</Enabled>
     <!-- scheduler formatting -->
@@ -61,6 +63,49 @@ func TestWindowsTaskDefinitionAcceptsFormattedExports(t *testing.T) {
 	withoutDefaults = strings.Replace(withoutDefaults, `<Enabled>true</Enabled><UserId>`, `<UserId>`, 1)
 	if !windowsTaskDefinitionMatches(withoutDefaults, windowsTaskFixture, "") {
 		t.Fatal("omitted XML-schema default Enabled=true must match")
+	}
+}
+
+func TestWindowsTaskDefinitionSchedulerDefaultsFailClosed(t *testing.T) {
+	exported := strings.Replace(windowsTaskFixture, `<Settings>`, `<Settings><DeleteExpiredTaskAfter>PT0S</DeleteExpiredTaskAfter>`, 1)
+	exported = strings.Replace(exported, `<LogonTrigger>`, `<LogonTrigger><Delay>PT0M</Delay>`, 1)
+	if !windowsTaskDefinitionMatches(exported, windowsTaskFixture, windowsTaskFixtureSID) {
+		t.Fatal("valid scheduler defaults must match")
+	}
+
+	cases := []struct {
+		name string
+		from string
+		to   string
+	}{
+		{"nondefault delete expiry", `<DeleteExpiredTaskAfter>PT0S</DeleteExpiredTaskAfter>`, `<DeleteExpiredTaskAfter>PT1S</DeleteExpiredTaskAfter>`},
+		{"nondefault logon delay", `<Delay>PT0M</Delay>`, `<Delay>PT1M</Delay>`},
+		{"duplicate delete expiry", `<DeleteExpiredTaskAfter>PT0S</DeleteExpiredTaskAfter>`, `<DeleteExpiredTaskAfter>PT0S</DeleteExpiredTaskAfter><DeleteExpiredTaskAfter>PT0S</DeleteExpiredTaskAfter>`},
+		{"duplicate logon delay", `<Delay>PT0M</Delay>`, `<Delay>PT0M</Delay><Delay>PT0M</Delay>`},
+		{"delete expiry under logon trigger", `<LogonTrigger>`, `<LogonTrigger><DeleteExpiredTaskAfter>PT0S</DeleteExpiredTaskAfter>`},
+		{"logon delay under settings", `<Settings>`, `<Settings><Delay>PT0M</Delay>`},
+		{"delete expiry attributes", `<DeleteExpiredTaskAfter>PT0S</DeleteExpiredTaskAfter>`, `<DeleteExpiredTaskAfter unexpected="true">PT0S</DeleteExpiredTaskAfter>`},
+		{"logon delay attributes", `<Delay>PT0M</Delay>`, `<Delay unexpected="true">PT0M</Delay>`},
+		{"delete expiry nested element", `<DeleteExpiredTaskAfter>PT0S</DeleteExpiredTaskAfter>`, `<DeleteExpiredTaskAfter><Value>PT0S</Value></DeleteExpiredTaskAfter>`},
+		{"logon delay nested element", `<Delay>PT0M</Delay>`, `<Delay><Value>PT0M</Value></Delay>`},
+		{"delete expiry namespace", `<DeleteExpiredTaskAfter>PT0S</DeleteExpiredTaskAfter>`, `<DeleteExpiredTaskAfter xmlns="urn:unexpected">PT0S</DeleteExpiredTaskAfter>`},
+		{"logon delay namespace", `<Delay>PT0M</Delay>`, `<Delay xmlns="urn:unexpected">PT0M</Delay>`},
+		{"empty delete expiry", `<DeleteExpiredTaskAfter>PT0S</DeleteExpiredTaskAfter>`, `<DeleteExpiredTaskAfter/>`},
+		{"empty logon delay", `<Delay>PT0M</Delay>`, `<Delay/>`},
+		{"principal sid", `<Principal id="Author"><UserId>PC\Mew</UserId>`, `<Principal id="Author"><UserId>S-1-5-18</UserId>`},
+		{"run level", `<RunLevel>LeastPrivilege</RunLevel>`, `<RunLevel>HighestAvailable</RunLevel>`},
+		{"working directory", `<WorkingDirectory>C:\Users\Mew</WorkingDirectory>`, `<WorkingDirectory>C:\Windows\System32</WorkingDirectory>`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !strings.Contains(exported, tc.from) {
+				t.Fatalf("fixture does not contain %q", tc.from)
+			}
+			tampered := strings.Replace(exported, tc.from, tc.to, 1)
+			if windowsTaskDefinitionMatches(tampered, windowsTaskFixture, windowsTaskFixtureSID) {
+				t.Fatalf("accepted %s", tc.name)
+			}
+		})
 	}
 }
 
