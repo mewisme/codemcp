@@ -430,7 +430,7 @@ func TestProjectContextPlanExecutionBindsDeterministicNextPhase(t *testing.T) {
 	if !ok {
 		t.Fatal("project_context schema missing")
 	}
-	for _, marker := range []string{"plan_execution=true", "current next phase", "trusted runtime identity", "workspace", "worktree", "trusted agent correlation"} {
+	for _, marker := range []string{"plan_execution=true", "continue_next_phase=true", "preserves an existing closed binding", "current next phase", "trusted runtime identity", "workspace", "worktree", "trusted agent correlation"} {
 		if !strings.Contains(schema.Description, marker) {
 			t.Fatalf("project_context description missing %q: %q", marker, schema.Description)
 		}
@@ -442,6 +442,10 @@ func TestProjectContextPlanExecutionBindsDeterministicNextPhase(t *testing.T) {
 	properties, _ := input["properties"].(map[string]any)
 	if _, ok := properties["plan_execution"]; !ok {
 		t.Fatalf("project_context schema missing plan_execution: %#v", input)
+	}
+	continuation, ok := properties["continue_next_phase"].(map[string]any)
+	if !ok || continuation["type"] != "boolean" || continuation["default"] != false {
+		t.Fatalf("project_context schema missing default-false continue_next_phase: %#v", input)
 	}
 	if _, ok := properties["plan_view"]; !ok {
 		t.Fatalf("project_context schema missing plan_view: %#v", input)
@@ -938,7 +942,7 @@ func TestPlanExecutionBindingLossAcrossRuntimeRestartDoesNotMutatePersistedProgr
 		"workspace_id": item.ID, "plan_name": "restart-plan", "plan_execution": true,
 		"include_git": false, "include_memory": false, "include_skills": false,
 	})
-	assertToolErrorContains(t, rebound, err, "uncertain after restart")
+	assertToolErrorContains(t, rebound, err, "durable execution lease")
 	staleMutation, mutationErr := restarted.Call(newCtx, tools.CreatePlanToolName, map[string]any{
 		"workspace_id": item.ID, "name": "restart-plan", "mode": "update",
 		"plan_content": planBody, "implementation_order": orderBody,

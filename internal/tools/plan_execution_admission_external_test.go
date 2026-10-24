@@ -97,7 +97,7 @@ func TestWorktreeAdmissionReadmissionUsesAuthenticatedCanonicalClosure(t *testin
 		t.Fatalf("close initial phase %v %#v", err, closedResult)
 	}
 	closed := closedResult.StructuredContent.(application.PlanAuthoringResult)
-	query := map[string]any{"workspace_id": workspaceID, "plan_name": "durable-continuation", "plan_execution": true, "include_git": false, "include_memory": false, "include_skills": false}
+	query := map[string]any{"workspace_id": workspaceID, "plan_name": "durable-continuation", "plan_execution": true, "continue_next_phase": true, "include_git": false, "include_memory": false, "include_skills": false}
 	continued, err := runtime.Call(ctx, "project_context", query)
 	if err != nil || continued.IsError {
 		t.Fatalf("trusted continuation denied: %v %#v", err, continued)
@@ -107,6 +107,7 @@ func TestWorktreeAdmissionReadmissionUsesAuthenticatedCanonicalClosure(t *testin
 		summary.PlanExecution.BaselineContentID != closed.ContentID || len(summary.PhaseClosureReceipt) != 71 {
 		t.Fatalf("canonical receipt missing: %#v", summary)
 	}
+	delete(query, "continue_next_phase")
 	replayed, err := runtime.Call(ctx, "project_context", query)
 	if err != nil || replayed.IsError || replayed.StructuredContent.(tools.ProjectContextResult).Summary.PhaseClosureReceipt != "" {
 		t.Fatalf("closure receipt was replayed: %v %#v", err, replayed)

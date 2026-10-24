@@ -197,7 +197,7 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 		return JSONResult(value), nil
 	})
 
-	register(CapabilityDomainContext, "project_context", "Project Context", "Build the complete workspace instruction context with environment, Git, selected memory, rules, skills, bounded worktree-scoped plan summaries, and ready-to-use instructions. Active plans are returned by default; set plan_view=done for completed plans or plan_view=archive for permanently abandoned read-only plans. Plan discovery is scoped to the resolved Git worktree: explicit path wins, otherwise the persisted shell cwd is used when available. V2 compact summaries include bounded overview, task and acceptance counts, and next_action; exact plan_name selects a separately bounded phase/task tree. Optional plan_task_id with plan_name returns only the requested task\u0027s bounded semantic Markdown details. Truncation and invalid-plan diagnostics are explicit; incomplete scans never infer an active plan. plan_execution=true is valid only for active plans and binds the selected current next phase to trusted runtime identity, workspace, and worktree until terminal completion handling. MCP session identity is preferred; trusted agent correlation is used when the transport does not expose a session ID. V2 until_timeout rebind after a closed phase requires a fresh internal scheduler admission; without one, and for V1 or phase_by_phase, same-session phase switching is denied.", workspaceOnlySchema(projectContextSchemaFields()), `{"type":"object","properties":{"root":{"type":"string"},"workspace_id":{"type":"string"},"instruction_context":{"type":"object","additionalProperties":true},"summary":{"type":"object","additionalProperties":true}},"required":["root","workspace_id","instruction_context","summary"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
+	register(CapabilityDomainContext, "project_context", "Project Context", "Build the complete workspace instruction context with environment, Git, selected memory, rules, skills, bounded worktree-scoped plan summaries, and ready-to-use instructions. Active plans are returned by default; set plan_view=done for completed plans or plan_view=archive for permanently abandoned read-only plans. Plan discovery is scoped to the resolved Git worktree: explicit path wins, otherwise the persisted shell cwd is used when available. V2 compact summaries include bounded overview, task and acceptance counts, and next_action; exact plan_name selects a separately bounded phase/task tree. Optional plan_task_id with plan_name returns only the requested task\u0027s bounded semantic Markdown details. Truncation and invalid-plan diagnostics are explicit; incomplete scans never infer an active plan. plan_execution=true is valid only for active plans and binds the selected current next phase to trusted runtime identity, workspace, and worktree until terminal completion handling. A refresh with plan_execution=true preserves an existing closed binding by default, so agent_complete can verify the closed phase. Only continue_next_phase=true with plan_execution=true explicitly requests next-phase readmission after a closed V2 until_timeout phase, subject to canonical scheduler, closure verification and receipt checks; V1 and phase_by_phase never rebind within the same session. MCP session identity is preferred; trusted agent correlation is used when the transport does not expose a session ID.", workspaceOnlySchema(projectContextSchemaFields()), `{"type":"object","properties":{"root":{"type":"string"},"workspace_id":{"type":"string"},"instruction_context":{"type":"object","additionalProperties":true},"summary":{"type":"object","additionalProperties":true}},"required":["root","workspace_id","instruction_context","summary"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
 		defaults := projectcontext.DefaultOptions()
 		item, err := workspaceFromArgs(workspaces, args)
 		if err != nil {
@@ -235,6 +235,13 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 		planExecution, err := optionalBool(args, "plan_execution", false)
 		if err != nil {
 			return Result{}, err
+		}
+		continueNextPhase, err := optionalBool(args, "continue_next_phase", false)
+		if err != nil {
+			return Result{}, err
+		}
+		if continueNextPhase && !planExecution {
+			return Result{}, errors.New("continue_next_phase requires plan_execution=true")
 		}
 		if planExecution && planView != projectcontext.PlanViewActive {
 			return Result{}, errors.New("plan_execution requires plan_view=active")
@@ -293,9 +300,23 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 			if sessionKey == "" {
 				return Result{}, errors.New("plan_execution requires trusted runtime identity")
 			}
+			previous, exists := planExecutions.LookupWorktree(sessionKey, item.ID, value.Summary.Plans.WorktreeID)
+			if continueNextPhase && (!exists || !previous.Closed) {
+				return Result{}, errors.New("continue_next_phase requires an existing closed phase binding")
+			}
+			if exists && previous.Closed && !continueNextPhase {
+				if err := planExecutions.AssertWorktreeLease(sessionKey, item.ID, value.Summary.Plans.WorktreeID); err != nil {
+					return Result{}, err
+				}
+				value.Summary.PlanExecution = &previous
+				return JSONResult(value), nil
+			}
 			target, err := planExecutionTarget(value.Summary.Plans)
 			if err != nil {
 				return Result{}, err
+			}
+			if continueNextPhase && (previous.SchemaVersion != plandoc.V2SchemaVersion || target.ExecutionMode != plandoc.ExecutionUntilTimeout) {
+				return Result{}, fmt.Errorf("%w: continue_next_phase requires a closed V2 until_timeout binding", plandoc.ErrExecutionBindingConflict)
 			}
 			requested := plandoc.ExecutionBinding{
 				WorkspaceID: item.ID, WorktreeID: value.Summary.Plans.WorktreeID,
@@ -308,7 +329,6 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 				requested.SchedulingFingerprint = target.Scheduling.Fingerprint()
 			}
 			var binding plandoc.ExecutionBinding
-			previous, exists := planExecutions.LookupWorktree(sessionKey, item.ID, requested.WorktreeID)
 			if !exists || previous.Closed {
 				leases := []projectcontext.PlanQueueLease{}
 				for _, owner := range planExecutions.WorktreeBindings(item.ID, requested.WorktreeID) {
@@ -674,7 +694,7 @@ func workspaceOnlySchema(extra string) string {
 
 func projectContextSchemaFields() string {
 	defaults := projectcontext.DefaultOptions()
-	return fmt.Sprintf(`"path":{"type":"string"},"memory_query":{"type":"string"},"plan_name":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"plan_task_id":{"type":"string","minLength":1,"maxLength":40,"description":"Request bounded semantic Markdown details for exactly this V2 task; requires plan_name."},"plan_view":{"type":"string","enum":["active","done","archive"],"default":"active"},"plan_execution":{"type":"boolean","default":false},"max_memory_entries":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_memory_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_instruction_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_section_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_lines_per_section":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"include_git":{"type":"boolean","default":%t},"include_memory":{"type":"boolean","default":%t},"include_skills":{"type":"boolean","default":%t},`,
+	return fmt.Sprintf(`"path":{"type":"string"},"memory_query":{"type":"string"},"plan_name":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"plan_task_id":{"type":"string","minLength":1,"maxLength":40,"description":"Request bounded semantic Markdown details for exactly this V2 task; requires plan_name."},"plan_view":{"type":"string","enum":["active","done","archive"],"default":"active"},"plan_execution":{"type":"boolean","default":false},"continue_next_phase":{"type":"boolean","default":false,"description":"Requires plan_execution=true and an existing closed V2 until_timeout binding; explicitly request next-phase scheduler readmission instead of retaining the closed phase."},"max_memory_entries":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_memory_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_instruction_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_section_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_lines_per_section":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"include_git":{"type":"boolean","default":%t},"include_memory":{"type":"boolean","default":%t},"include_skills":{"type":"boolean","default":%t},`,
 		projectcontext.MinMemoryEntries, projectcontext.MaxMemoryEntries, defaults.MaxMemoryEntries,
 		projectcontext.MinMemoryBytes, projectcontext.MaxMemoryBytes, defaults.MaxMemoryBytes,
 		projectcontext.MinInstructionBytes, projectcontext.MaxInstructionBytes, defaults.MaxInstructionBytes,

@@ -86,7 +86,7 @@ func TestV2SameSessionReadmissionRequiresSchedulerAndContinuousPolicy(t *testing
 			}
 			closed := closedResult.StructuredContent.(application.PlanAuthoringResult)
 			rebindArgs := map[string]any{
-				"workspace_id": workspaceID, "plan_name": "continuous-work", "plan_execution": true,
+				"workspace_id": workspaceID, "plan_name": "continuous-work", "plan_execution": true, "continue_next_phase": true,
 				"include_git": false, "include_memory": false, "include_skills": false,
 			}
 			runtime.PlanReadmission = func(plandoc.ExecutionBinding, plandoc.ExecutionBinding) error {
@@ -164,7 +164,7 @@ func TestV2ReadmissionRejectedWhenSchedulerDeclines(t *testing.T) {
 		return errors.New("scheduler selected another ready plan")
 	}
 	denied, err := runtime.Call(ctx, "project_context", map[string]any{
-		"workspace_id": workspaceID, "plan_name": "priority-handoff", "plan_execution": true,
+		"workspace_id": workspaceID, "plan_name": "priority-handoff", "plan_execution": true, "continue_next_phase": true,
 		"include_git": false, "include_memory": false, "include_skills": false,
 	})
 	assertToolErrorContains(t, denied, err, "scheduler admission declined")
@@ -269,4 +269,149 @@ func TestV2TerminalArchivedPhaseCanFinishAgentLifecycle(t *testing.T) {
 	if err != nil || complete.IsError {
 		t.Fatalf("completed agent must verify done archive: %v %#v", err, complete)
 	}
+}
+
+func TestV2AgentCompletionUsesCurrentBoundPhaseNotNextCanonicalAction(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		refresh bool
+		readmit bool
+	}{
+		{name: "closed_phase_before_readmission"},
+		{name: "execution_refresh_keeps_closed_phase", refresh: true},
+		{name: "pending_phase_after_readmission", readmit: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime, workspaceID, _ := newPlanAuthoringRuntime(t)
+			tree := v2ToolTree()
+			tree.Execution.Mode = plandoc.ExecutionUntilTimeout
+			tree.Phases[0].ID = "2A"
+			tree.Phases[0].Title = "Verified handoff"
+			tree.Phases[0].Tasks[0].ID = "2A.1"
+			tree.Phases[0].Acceptance = []plandoc.TreeAcceptance{{ID: "A2", Title: "Handoff accepted", Status: plandoc.TaskPending}}
+			tree.Phases[1].ID = "3B"
+			tree.Phases[1].Title = "Pending continuation"
+			tree.Phases[1].Tasks[0].ID = "3B.1"
+			createdResult, err := runtime.Call(context.Background(), tools.CreatePlanToolName,
+				v2ToolArgs(t, workspaceID, "create", "bound-phase-continuation", "", tree))
+			if err != nil || createdResult.IsError {
+				t.Fatalf("create: %v %#v", err, createdResult)
+			}
+			created := createdResult.StructuredContent.(application.PlanAuthoringResult)
+			ctx := planCompletionContext("phase-boundary-"+tc.name, "phase-boundary-"+tc.name)
+			bindCheckpointSession(t, runtime, ctx, workspaceID, "bound-phase-continuation")
+			tree.Phases[0].Tasks[0].Status = plandoc.TaskCompleted
+			tree.Phases[0].Acceptance[0].Status = plandoc.TaskCompleted
+			closedResult, err := runtime.Call(ctx, tools.CreatePlanToolName,
+				v2ToolArgs(t, workspaceID, "update", "bound-phase-continuation", created.ContentID, tree))
+			if err != nil || closedResult.IsError {
+				t.Fatalf("persist phase closure: %v %#v", err, closedResult)
+			}
+			closed := closedResult.StructuredContent.(application.PlanAuthoringResult)
+			if closed.CompletedPhaseCount != 1 || closed.NextAction == nil || closed.NextAction.PhaseID != "3B" {
+				t.Fatalf("expected pending next phase after gate closure: %#v", closed)
+			}
+			previous, ok := runtime.PlanExecutions.LookupWorktree(tools.RuntimeStateKey(ctx), workspaceID, plandoc.MainWorktreeID)
+			if !ok || !previous.Closed || previous.Phase.ID != "2A" || previous.BaselineContentID != closed.ContentID {
+				t.Fatalf("previous binding should remain durably closed: %#v %v", previous, ok)
+			}
+			contextArgs := map[string]any{
+				"workspace_id": workspaceID, "plan_name": "bound-phase-continuation",
+				"include_git": false, "include_memory": false, "include_skills": false,
+			}
+			admissions := 0
+			if tc.refresh {
+				runtime.PlanReadmission = func(plandoc.ExecutionBinding, plandoc.ExecutionBinding) error {
+					admissions++
+					return errors.New("context refresh must not reach scheduler")
+				}
+			}
+			if tc.readmit {
+				runtime.PlanReadmission = func(previous, next plandoc.ExecutionBinding) error {
+					admissions++
+					if !previous.Closed || previous.Phase.ID != "2A" || next.Phase.ID != "3B" {
+						t.Fatalf("unexpected scheduler readmission: %#v %#v", previous, next)
+					}
+					return nil
+				}
+				contextArgs["continue_next_phase"] = true
+			}
+			contextArgs["plan_execution"] = tc.refresh || tc.readmit
+			contextResult, err := runtime.Call(ctx, "project_context", contextArgs)
+			if err != nil || contextResult.IsError {
+				t.Fatalf("load phase context: %v %#v", err, contextResult)
+			}
+			current, ok := runtime.PlanExecutions.LookupWorktree(tools.RuntimeStateKey(ctx), workspaceID, plandoc.MainWorktreeID)
+			if !ok {
+				t.Fatal("phase binding disappeared")
+			}
+			if tc.readmit {
+				if admissions != 1 {
+					t.Fatalf("scheduler readmission calls = %d", admissions)
+				}
+				if current.Closed || current.Phase.ID != "3B" {
+					t.Fatalf("scheduler must bind the pending next phase: %#v", current)
+				}
+			} else {
+				if current != previous || admissions != 0 {
+					t.Fatalf("context refresh changed closed binding or invoked scheduler: %#v, admissions=%d", current, admissions)
+				}
+				if tc.refresh {
+					summary := contextResult.StructuredContent.(tools.ProjectContextResult).Summary
+					if summary.PlanExecution == nil || *summary.PlanExecution != previous || summary.PhaseClosureReceipt != "" {
+						t.Fatalf("execution refresh must return closed phase without receipt: %#v", summary)
+					}
+				}
+			}
+			completed, err := runtime.Call(ctx, tools.AgentCompleteToolName, map[string]any{
+				"workspace_id": workspaceID, "status": "completed", "title": "Verified bound work",
+			})
+			if !tc.readmit {
+				if err != nil || completed.IsError {
+					t.Fatalf("closed bound phase should complete despite pending next action: %v %#v", err, completed)
+				}
+				return
+			}
+			assertToolErrorContains(t, completed, err, "phase 3B")
+			if stillBound, ok := runtime.PlanExecutions.LookupWorktree(tools.RuntimeStateKey(ctx), workspaceID, plandoc.MainWorktreeID); !ok || stillBound != current {
+				t.Fatalf("denied terminal status released or altered active phase: %#v %v", stillBound, ok)
+			}
+			tree.Phases[1].Tasks[0].Status = plandoc.TaskCompleted
+			finishedResult, err := runtime.Call(ctx, tools.CreatePlanToolName,
+				v2ToolArgs(t, workspaceID, "update", "bound-phase-continuation", closed.ContentID, tree))
+			if err != nil || finishedResult.IsError {
+				t.Fatalf("close newly bound phase: %v %#v", err, finishedResult)
+			}
+			completed, err = runtime.Call(ctx, tools.AgentCompleteToolName, map[string]any{
+				"workspace_id": workspaceID, "status": "completed", "title": "Verified current phase",
+			})
+			if err != nil || completed.IsError {
+				t.Fatalf("current bound phase persisted but completion denied: %v %#v", err, completed)
+			}
+		})
+	}
+}
+
+func TestV2ContinuationRequiresExecutionAndClosedBinding(t *testing.T) {
+	runtime, workspaceID, _ := newPlanAuthoringRuntime(t)
+	tree := v2ToolTree()
+	tree.Execution.Mode = plandoc.ExecutionUntilTimeout
+	created, err := runtime.Call(context.Background(), tools.CreatePlanToolName,
+		v2ToolArgs(t, workspaceID, "create", "explicit-continuation", "", tree))
+	if err != nil || created.IsError {
+		t.Fatalf("create: %v %#v", err, created)
+	}
+	ctx := tools.WithMCPSessionID(context.Background(), "explicit-continuation-session")
+	args := map[string]any{
+		"workspace_id": workspaceID, "plan_name": "explicit-continuation", "continue_next_phase": true,
+		"include_git": false, "include_memory": false, "include_skills": false,
+	}
+	withoutExecution, err := runtime.Call(ctx, "project_context", args)
+	assertToolErrorContains(t, withoutExecution, err, "requires plan_execution=true")
+	args["plan_execution"] = true
+	withoutBinding, err := runtime.Call(ctx, "project_context", args)
+	assertToolErrorContains(t, withoutBinding, err, "requires an existing closed phase binding")
+	bindCheckpointSession(t, runtime, ctx, workspaceID, "explicit-continuation")
+	whileActive, err := runtime.Call(ctx, "project_context", args)
+	assertToolErrorContains(t, whileActive, err, "requires an existing closed phase binding")
 }

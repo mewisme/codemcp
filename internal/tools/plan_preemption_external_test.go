@@ -83,7 +83,7 @@ func TestPriorityPreemptionHandoffRequiresCompletedPhaseAndRevalidatesResume(t *
 	}
 	closed := closedResult.StructuredContent.(application.PlanAuthoringResult)
 	rebind, err := runtime.Call(regular, "project_context", map[string]any{
-		"workspace_id": workspaceID, "plan_name": "regular-work", "plan_execution": true, "include_git": false, "include_memory": false, "include_skills": false,
+		"workspace_id": workspaceID, "plan_name": "regular-work", "plan_execution": true, "continue_next_phase": true, "include_git": false, "include_memory": false, "include_skills": false,
 	})
 	assertToolErrorContains(t, rebind, err, "priority handoff")
 	bindings := runtime.PlanExecutions.WorktreeBindings(workspaceID, plandoc.MainWorktreeID)
