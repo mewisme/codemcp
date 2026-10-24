@@ -551,6 +551,120 @@ func TestUniversalConfigHumanListDimsAcceptsValues(t *testing.T) {
 	}
 }
 
+func TestUniversalConfigHumanListDistinguishesDefaultAndCustomValues(t *testing.T) {
+	isolateUniversalConfigCLI(t)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.HTTP.MCP.Port = 42517
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	service := application.NewSettingService()
+	colorCaps := presentation.Capabilities{Width: 180, Unicode: true, Color: true, Interactive: true}
+	var colored bytes.Buffer
+	coloredCmd := &cobra.Command{}
+	coloredCmd.SetOut(presentation.WrapWriter(&colored, colorCaps))
+	if err := printSettingSelection(coloredCmd, service, "http.mcp", true, configOutputOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	theme := presentation.NewTheme(colorCaps)
+	for _, want := range []string{
+		theme.Render(presentation.RoleMuted, "true"),
+		theme.Render(presentation.RoleAccent, "42517"),
+	} {
+		if !strings.Contains(colored.String(), want) {
+			t.Fatalf("config value state style missing %q: %q", want, colored.String())
+		}
+	}
+
+	var noColor bytes.Buffer
+	noColorCmd := &cobra.Command{}
+	noColorCmd.SetOut(presentation.WrapWriter(&noColor, presentation.Capabilities{Width: 180, Unicode: true, Interactive: true}))
+	if err := printSettingSelection(noColorCmd, service, "http.mcp", true, configOutputOptions{noAccepts: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(noColor.String(), "true") || !strings.Contains(noColor.String(), "42517") || strings.Contains(noColor.String(), "\x1b[") {
+		t.Fatalf("no-color config value states are not readable: %q", noColor.String())
+	}
+
+	var plain bytes.Buffer
+	plainCmd := &cobra.Command{}
+	plainCmd.SetOut(&plain)
+	if err := printSettingSelection(plainCmd, service, "http.mcp", true, configOutputOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plain.String(), "http.mcp.port = 42517") || strings.Contains(plain.String(), "(default)") || strings.Contains(plain.String(), "(custom)") {
+		t.Fatalf("default labels changed the plain projection: %q", plain.String())
+	}
+	var jsonOutput bytes.Buffer
+	jsonCmd := &cobra.Command{}
+	jsonCmd.SetOut(&jsonOutput)
+	if err := printSettingSelection(jsonCmd, service, "http.mcp", true, configOutputOptions{json: true}); err != nil {
+		t.Fatal(err)
+	}
+	var entries map[string]struct {
+		Value     any   `json:"value"`
+		IsDefault *bool `json:"is_default"`
+	}
+	if err := json.Unmarshal(jsonOutput.Bytes(), &entries); err != nil {
+		t.Fatal(err)
+	}
+	if port := entries["http.mcp.port"]; port.Value != "42517" || port.IsDefault == nil || *port.IsDefault {
+		t.Fatalf("custom JSON entry = %#v", port)
+	}
+	if enabled := entries["http.mcp.enabled"]; enabled.IsDefault == nil || !*enabled.IsDefault {
+		t.Fatalf("default JSON entry = %#v", enabled)
+	}
+}
+
+func TestUniversalConfigHumanListStylesSecretConfigurationWithoutExposure(t *testing.T) {
+	isolateUniversalConfigCLI(t)
+	service := application.NewSettingService()
+	caps := presentation.Capabilities{Width: 180, Unicode: true, Color: true, Interactive: true}
+	render := func(key string) string {
+		t.Helper()
+		var output bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(presentation.WrapWriter(&output, caps))
+		if err := printSettingSelection(cmd, service, key, true, configOutputOptions{noAccepts: true}); err != nil {
+			t.Fatal(err)
+		}
+		return output.String()
+	}
+	theme := presentation.NewTheme(caps)
+	configured := render("http.mcp.auth.token")
+	if !strings.Contains(configured, theme.Render(presentation.RoleAccent, tracepkg.MaskSecret(universalConfigMCPToken, true))) {
+		t.Fatal("configured secret preview is not accented")
+	}
+	if strings.Contains(configured, universalConfigMCPToken) {
+		t.Fatal("human config list exposed the secret")
+	}
+	if !strings.Contains(render("tunnel.api_key"), theme.Render(presentation.RoleMuted, "not configured")) {
+		t.Fatal("unconfigured secret is not dimmed")
+	}
+
+	var jsonOutput bytes.Buffer
+	jsonCmd := &cobra.Command{}
+	jsonCmd.SetOut(&jsonOutput)
+	if err := printSettingSelection(jsonCmd, service, "http.mcp.auth.token", true, configOutputOptions{json: true}); err != nil {
+		t.Fatal(err)
+	}
+	var entries map[string]struct {
+		Value     string `json:"value"`
+		IsDefault *bool  `json:"is_default"`
+	}
+	if err := json.Unmarshal(jsonOutput.Bytes(), &entries); err != nil {
+		t.Fatal(err)
+	}
+	secret := entries["http.mcp.auth.token"]
+	if secret.IsDefault == nil || *secret.IsDefault || secret.Value != tracepkg.MaskSecret(universalConfigMCPToken, true) || strings.Contains(jsonOutput.String(), universalConfigMCPToken) {
+		t.Fatalf("secret JSON projection invalid: %#v", secret)
+	}
+}
+
 func configListLineContaining(output, value string) string {
 	for _, line := range strings.Split(output, "\n") {
 		if strings.Contains(line, value) {

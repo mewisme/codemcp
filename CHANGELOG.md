@@ -83,6 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Interactive `cm config list` and `cm config ls` now dim default values and unconfigured secrets, and accent custom values and configured masked secrets without trailing status labels. JSON list entries include `value` and `is_default` when the default state is known; redirected plain output and secret redaction remain unchanged.
+
 - Desktop Runtime Configuration now shows the bounded Go-owned settings snapshot in a scrollable inspector, with redacted secrets and stale-run responses discarded. Capability parity CI certifies the authenticated configuration source and snapshot reads while rejecting test declarations with non-callable callbacks.
 
 - ChatGPT Web managed-agent turns now retain the ChatGPT-selected default model instead of automatically opening the model list and choosing its first entry. The first-turn paid control flow changes only the available effort slider, while explicit model requests continue to use their separate verified selection path.

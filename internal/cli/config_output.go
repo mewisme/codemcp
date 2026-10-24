@@ -199,7 +199,23 @@ func printSettingSelection(cmd *cobra.Command, service *application.SettingServi
 		resultByKey[result.Spec.Key] = result
 	}
 	if options.json {
-		return writeResultJSON(cmd, values)
+		states := make(map[string]any, len(values))
+		for _, result := range results {
+			entry := map[string]any{"value": settingOutputValue(result)}
+			if result.Spec.Secret && result.Configured != nil {
+				entry["is_default"] = !*result.Configured
+			} else if !result.Spec.Secret && result.Spec.Selector == nil {
+				baseline, err := service.Why(cmd.Context(), result.Spec.Key)
+				if err != nil {
+					return err
+				}
+				if baseline.HasBaseline {
+					entry["is_default"] = result.Value == baseline.Baseline
+				}
+			}
+			states[result.Spec.Key] = entry
+		}
+		return writeResultJSON(cmd, states)
 	}
 
 	keys := make([]string, 0, len(values))
@@ -209,6 +225,7 @@ func printSettingSelection(cmd *cobra.Command, service *application.SettingServi
 	sort.Strings(keys)
 	if commandResultModeFor(cmd) == resultModeHuman {
 		presenter := commandPresenter(cmd)
+		theme := presentation.NewTheme(commandTerminalCapabilities(cmd))
 		headers := []string{"Key", "Value"}
 		if !options.noAccepts {
 			headers = append(headers, "Accepts")
@@ -224,7 +241,28 @@ func printSettingSelection(cmd *cobra.Command, service *application.SettingServi
 			if !found {
 				scope = settingKey
 			}
-			row := presentation.Row{settingKey, settingDisplayValue(values[settingKey])}
+			result := resultByKey[settingKey]
+			value := settingDisplayValue(values[settingKey])
+			if result.Spec.Secret {
+				if result.Configured != nil && *result.Configured {
+					value = theme.Render(presentation.RoleAccent, value)
+				} else {
+					value = theme.Render(presentation.RoleMuted, value)
+				}
+			} else if result.Spec.Selector == nil {
+				baseline, err := service.Why(cmd.Context(), settingKey)
+				if err != nil {
+					return err
+				}
+				if baseline.HasBaseline {
+					if result.Value == baseline.Baseline {
+						value = theme.Render(presentation.RoleMuted, value)
+					} else {
+						value = theme.Render(presentation.RoleAccent, value)
+					}
+				}
+			}
+			row := presentation.Row{settingKey, value}
 			if !options.noAccepts {
 				row = append(row, config.AcceptedValueHint(resultByKey[settingKey].Spec))
 			}
