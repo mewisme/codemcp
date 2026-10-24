@@ -178,15 +178,16 @@ func TestPrepareManagedBinaryStagesTransientGoBuildBinaryByContent(t *testing.T)
 	}
 }
 
-func TestPrepareManagedBinaryPrunesOldGoRunStages(t *testing.T) {
+func TestPrepareManagedBinaryRetainsReferencedGoRunStages(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
 	source := filepath.Join(t.TempDir(), "go-build123", "b001", "exe", "cm")
 	if err := os.MkdirAll(filepath.Dir(source), 0755); err != nil {
 		t.Fatal(err)
 	}
 
-	staged := make([]string, 0, goRunStagedBinaryRetention+2)
-	for index := 0; index < goRunStagedBinaryRetention+2; index++ {
+	staged := make([]string, 0, 6)
+	for index := 0; index < 6; index++ {
 		if err := os.WriteFile(source, []byte(fmt.Sprintf("build-%d", index)), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -195,33 +196,25 @@ func TestPrepareManagedBinaryPrunesOldGoRunStages(t *testing.T) {
 			t.Fatal(err)
 		}
 		staged = append(staged, prepared)
-		time.Sleep(time.Millisecond)
 	}
-
-	stageRoot := filepath.Join(root, "runtime", "bin", "go-run")
-	entries, err := os.ReadDir(stageRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stageDirs := 0
-	for _, entry := range entries {
-		if entry.IsDir() && goRunStageDirectoryName(entry.Name()) {
-			stageDirs++
+	for index, path := range staged {
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != fmt.Sprintf("build-%d", index) {
+			t.Fatalf("previous binary %d changed or removed: data=%q err=%v", index, data, err)
 		}
 	}
-	if stageDirs != goRunStagedBinaryRetention {
-		t.Fatalf("staged directories=%d want=%d", stageDirs, goRunStagedBinaryRetention)
+	if err := os.WriteFile(source, []byte("build-0"), 0755); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(staged[len(staged)-1]); err != nil {
-		t.Fatalf("latest staged binary removed: %v", err)
-	}
-	if _, err := os.Stat(staged[0]); !os.IsNotExist(err) {
-		t.Fatalf("oldest staged binary still exists: err=%v", err)
+	reused, err := PrepareManagedBinary(root, source)
+	if err != nil || reused != staged[0] {
+		t.Fatalf("active previous binary was not reusable: path=%q err=%v", reused, err)
 	}
 }
 
-func TestPruneGoRunStagedBinariesPreservesNonStageEntries(t *testing.T) {
+func TestStageGoRunBinaryPreservesNonStageEntries(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
 	stageRoot := filepath.Join(root, "runtime", "bin", "go-run")
 	if err := os.MkdirAll(filepath.Join(stageRoot, ".build"), 0700); err != nil {
 		t.Fatal(err)
@@ -243,7 +236,13 @@ func TestPruneGoRunStagedBinariesPreservesNonStageEntries(t *testing.T) {
 		}
 	}
 
-	pruneGoRunStagedBinaries(root, filepath.Join(stageRoot, "0123456789abcdef", "cm"))
+	source := filepath.Join(t.TempDir(), "cm")
+	if err := os.WriteFile(source, []byte("new-build"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := stageGoRunBinary(root, source, "cm", ""); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, path := range []string{
 		filepath.Join(stageRoot, ".build"),
@@ -253,6 +252,208 @@ func TestPruneGoRunStagedBinariesPreservesNonStageEntries(t *testing.T) {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("non-stage entry removed %q: %v", path, err)
 		}
+	}
+}
+
+func TestStageGoRunBinaryRejectsModifiedPersistentBinary(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	source := filepath.Join(t.TempDir(), "go-build123", "exe", "cm")
+	if err := os.MkdirAll(filepath.Dir(source), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(source, []byte("original-build"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := PrepareManagedBinary(root, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, []byte("unexpected-content"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PrepareManagedBinary(root, source); err == nil || !strings.Contains(err.Error(), "content does not match") {
+		t.Fatalf("modified staged binary was accepted: %v", err)
+	}
+	data, err := os.ReadFile(staged)
+	if err != nil || string(data) != "unexpected-content" {
+		t.Fatalf("modified staged binary unexpectedly overwritten: %q err=%v", data, err)
+	}
+}
+
+func TestStageGoRunBinaryRejectsLinkedAncestorsBeforeWriting(t *testing.T) {
+	for _, relative := range []string{
+		"runtime",
+		filepath.Join("runtime", "bin"),
+		filepath.Join("runtime", "bin", "go-run"),
+		filepath.Join("runtime", "bin", "go-run", "hash"),
+	} {
+		t.Run(filepath.ToSlash(relative), func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("CM_CONFIG_DIR", root)
+			outside := t.TempDir()
+			sentinel := filepath.Join(outside, "sentinel")
+			if err := os.WriteFile(sentinel, []byte("outside-untouched"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			source := filepath.Join(t.TempDir(), "cm")
+			if err := os.WriteFile(source, []byte("linked-ancestor-build"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			hash, err := fileSHA256(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			linkPath := relative
+			if filepath.Base(relative) == "hash" {
+				linkPath = filepath.Join("runtime", "bin", "go-run", hash[:16])
+			}
+			linkPath = filepath.Join(root, linkPath)
+			if err := os.MkdirAll(filepath.Dir(linkPath), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, linkPath); err != nil {
+				t.Skipf("directory symlinks unavailable: %v", err)
+			}
+			if _, _, err := stageGoRunBinary(root, source, "cm", ""); err == nil {
+				t.Fatal("stage accepted a linked ancestor")
+			}
+			assertOutsideStageFixtureUntouched(t, outside, sentinel)
+			if info, err := os.Lstat(linkPath); err != nil || info.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("linked directory changed: info=%v err=%v", info, err)
+			}
+		})
+	}
+}
+
+func TestStageGoRunBinaryRejectsLinkedOrNonRegularTargets(t *testing.T) {
+	for _, targetType := range []string{"symlink", "directory"} {
+		t.Run(targetType, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("CM_CONFIG_DIR", root)
+			outside := t.TempDir()
+			sentinel := filepath.Join(outside, "sentinel")
+			if err := os.WriteFile(sentinel, []byte("outside-untouched"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			source := filepath.Join(t.TempDir(), "cm")
+			if err := os.WriteFile(source, []byte("non-regular-target-build"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			hash, err := fileSHA256(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(root, "runtime", "bin", "go-run", hash[:16], "cm")
+			if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if targetType == "symlink" {
+				if err := os.Symlink(sentinel, target); err != nil {
+					t.Skipf("file symlinks unavailable: %v", err)
+				}
+			} else if err := os.Mkdir(target, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := stageGoRunBinary(root, source, "cm", ""); err == nil {
+				t.Fatal("stage accepted a non-regular binary target")
+			}
+			assertOutsideStageFixtureUntouched(t, outside, sentinel)
+		})
+	}
+}
+
+func TestStageGoRunBinaryRejectsLinkedSourceMetadataBeforeWriting(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	outside := t.TempDir()
+	sentinel := filepath.Join(outside, "sentinel")
+	if err := os.WriteFile(sentinel, []byte("outside-untouched"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	metadata := filepath.Join(root, "runtime", "bin", "go-run", "source-root")
+	if err := os.MkdirAll(filepath.Dir(metadata), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sentinel, metadata); err != nil {
+		t.Skipf("file symlinks unavailable: %v", err)
+	}
+	source := filepath.Join(t.TempDir(), "cm")
+	if err := os.WriteFile(source, []byte("metadata-guard-build"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := stageGoRunBinary(root, source, "cm", "source-root-present"); err == nil {
+		t.Fatal("stage accepted linked source metadata")
+	}
+	hash, err := fileSHA256(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "runtime", "bin", "go-run", hash[:16])); !os.IsNotExist(err) {
+		t.Fatalf("created a hash directory before rejecting linked metadata: %v", err)
+	}
+	assertOutsideStageFixtureUntouched(t, outside, sentinel)
+}
+
+func TestStageGoRunBinaryAllowsSymlinkBeforeConfigRoot(t *testing.T) {
+	actualParent := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "linked-parent")
+	if err := os.Symlink(actualParent, alias); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	root := filepath.Join(alias, "config")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CM_CONFIG_DIR", root)
+	source := filepath.Join(t.TempDir(), "cm")
+	if err := os.WriteFile(source, []byte("allowed-ancestor-build"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := stageGoRunBinary(root, source, "cm", ""); err != nil {
+		t.Fatalf("ancestor symlink above config root was rejected: %v", err)
+	}
+}
+
+func assertOutsideStageFixtureUntouched(t *testing.T, outside, sentinel string) {
+	t.Helper()
+	data, err := os.ReadFile(sentinel)
+	if err != nil || string(data) != "outside-untouched" {
+		t.Fatalf("outside sentinel changed: data=%q err=%v", data, err)
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "sentinel" {
+		t.Fatalf("staging created files outside root: entries=%v err=%v", entries, err)
+	}
+}
+
+func TestManagedServiceIDRetainsLexicalConfigRootIdentity(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "config")
+	alias := filepath.Join(parent, "config-alias")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(parent, "cm")
+	if err := os.WriteFile(binary, []byte("installed"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := NewSpec(root, binary, ScopeUser, Account{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canonical.ID != ID(root, ScopeUser) || ID(filepath.Join(root, "."), ScopeUser) != canonical.ID {
+		t.Fatalf("lexically equivalent root rekeyed service: %#v", canonical)
+	}
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	aliased, err := NewSpec(alias, binary, ScopeUser, Account{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canonical.ID != ID(root, ScopeUser) || aliased.ID != ID(alias, ScopeUser) || canonical.ID == aliased.ID {
+		t.Fatalf("service identity unexpectedly rekeyed across root aliases: canonical=%q alias=%q", canonical.ID, aliased.ID)
 	}
 }
 

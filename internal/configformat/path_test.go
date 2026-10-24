@@ -3,13 +3,23 @@ package configformat
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
 func TestDefaultRootPathUsesHomeCM(t *testing.T) {
-	home, err := os.UserHomeDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv(EnvConfigDir, "")
+	defer SetRootPath("")
+	resolvedHome, err := os.UserHomeDir()
 	if err != nil {
 		t.Skipf("home unavailable: %v", err)
+	}
+	if resolvedHome != home {
+		t.Fatalf("home = %q, want disposable %q", resolvedHome, home)
 	}
 	if got, want := DefaultRootPath(), filepath.Join(home, ".cm"); got != want {
 		t.Fatalf("default root = %q, want %q", got, want)
@@ -138,6 +148,9 @@ func TestMarkRootKeepsValidMarkerUnchanged(t *testing.T) {
 
 func TestSetRootPathRejectsCurrentWorkingDirectoryAndHome(t *testing.T) {
 	defer SetRootPath("")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	cwd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -145,10 +158,47 @@ func TestSetRootPathRejectsCurrentWorkingDirectoryAndHome(t *testing.T) {
 	if err := SetRootPath(cwd); err == nil {
 		t.Fatal("current working directory was accepted as config root")
 	}
-	home, err := os.UserHomeDir()
-	if err == nil {
-		if err := SetRootPath(home); err == nil {
-			t.Fatal("user home directory was accepted as config root")
+	if err := SetRootPath(home); err == nil {
+		t.Fatal("user home directory was accepted as config root")
+	}
+	if runtime.GOOS == "windows" {
+		if err := SetRootPath(strings.ToUpper(home)); err == nil {
+			t.Fatal("case-varied user home directory was accepted as config root")
 		}
+	}
+	if err := SetRootPath(filepath.Dir(cwd)); err == nil {
+		t.Fatal("current working directory ancestor was accepted as config root")
+	}
+	if err := SetRootPath(filepath.VolumeName(cwd) + string(filepath.Separator)); err == nil {
+		t.Fatal("filesystem root was accepted as config root")
+	}
+}
+
+func TestDefaultRootPathDoesNotFallBackToRelativeDirectory(t *testing.T) {
+	defer SetRootPath("")
+	t.Setenv(EnvConfigDir, "")
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	t.Setenv("HOMEDRIVE", "")
+	t.Setenv("HOMEPATH", "")
+	if _, err := os.UserHomeDir(); err == nil {
+		t.Skip("platform supplies a home despite cleared home environment")
+	}
+	if root := DefaultRootPath(); root != "" {
+		t.Fatalf("default root without home = %q, want empty", root)
+	}
+	if root := RootPath(); root != "" {
+		t.Fatalf("root without home = %q, want empty", root)
+	}
+}
+
+func TestSamePathUsesPlatformCaseRules(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mixed-case")
+	upper := strings.ToUpper(path)
+	if !samePath(path, path) {
+		t.Fatal("identical paths were not equal")
+	}
+	if got, want := samePath(path, upper), runtime.GOOS == "windows"; got != want {
+		t.Fatalf("path comparison is case-insensitive = %t, want %t", got, want)
 	}
 }

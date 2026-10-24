@@ -22,17 +22,30 @@ func addConfigDirFlag(cmd *cobra.Command) {
 }
 
 func configureConfigDir(cmd *cobra.Command) error {
-	value, err := cmd.Root().PersistentFlags().GetString("config-dir")
+	flags := cmd.Root().PersistentFlags()
+	value, err := flags.GetString("config-dir")
 	if err != nil {
 		return err
 	}
+	if flags.Changed("config-dir") && strings.TrimSpace(value) == "" {
+		return fmt.Errorf("--config-dir must not be empty")
+	}
 	if strings.TrimSpace(value) == "" {
 		value = os.Getenv(configformat.EnvConfigDir)
+	}
+	if strings.TrimSpace(value) == "" {
+		value = configformat.DefaultRootPath()
+		if value == "" {
+			return fmt.Errorf("resolve config directory: absolute user home directory unavailable")
+		}
 	}
 	return configformat.SetRootPath(value)
 }
 
 func prepareCommand(cmd *cobra.Command, args []string) error {
+	if err := configureConfigDir(cmd); err != nil {
+		return err
+	}
 	if err := validateLoggingFlags(cmd, args); err != nil {
 		return err
 	}
@@ -44,9 +57,6 @@ func prepareCommand(cmd *cobra.Command, args []string) error {
 		if err := verifyControlApproval(cmd.Context(), cmd.CommandPath(), processCommandArgs()); err != nil {
 			return err
 		}
-	}
-	if err := configureConfigDir(cmd); err != nil {
-		return err
 	}
 	commandLogger(cmd).Diagnostic(logger.Info, "CLI", "cli.command.configured", "Command environment configured", logger.WithDebug("config", config.RootPath()))
 	return nil

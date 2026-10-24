@@ -15,6 +15,9 @@ func TestCaptureEnvironmentKeepsExecutionPathWithoutSecrets(t *testing.T) {
 	systemBin := filepath.FromSlash("/usr/bin")
 	t.Setenv("PATH", strings.Join([]string{nodeBin, systemBin}, string(os.PathListSeparator)))
 	t.Setenv("OPENAI_API_KEY", "secret")
+	for _, key := range []string{"GOCACHE", "GOMODCACHE", "GOPATH", "GOPROXY", "GOFLAGS"} {
+		t.Setenv(key, "untrusted-go-value")
+	}
 	t.Setenv("LANG", "en_US.UTF-8")
 	snapshot := CaptureEnvironment(Account{Username: "mew", HomeDir: accountHome}, []string{goBin, nodeBin})
 	path := snapshot.Values["PATH"]
@@ -28,6 +31,11 @@ func TestCaptureEnvironmentKeepsExecutionPathWithoutSecrets(t *testing.T) {
 	}
 	if _, exists := snapshot.Values["OPENAI_API_KEY"]; exists {
 		t.Fatal("managed environment captured arbitrary secret")
+	}
+	for _, key := range []string{"GOCACHE", "GOMODCACHE", "GOPATH", "GOPROXY", "GOFLAGS"} {
+		if _, exists := snapshot.Values[key]; exists {
+			t.Fatalf("unapproved Go setting %s leaked into managed environment", key)
+		}
 	}
 	if snapshot.Values["LANG"] != "en_US.UTF-8" {
 		t.Fatalf("LANG = %q", snapshot.Values["LANG"])

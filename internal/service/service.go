@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	tracepkg "go.mewis.me/codemcp/internal/trace"
@@ -19,9 +19,8 @@ import (
 type Scope string
 
 const (
-	ScopeUser                  Scope = "user"
-	ScopeSystem                Scope = "system"
-	goRunStagedBinaryRetention       = 3
+	ScopeUser   Scope = "user"
+	ScopeSystem Scope = "system"
 )
 
 type Account struct {
@@ -180,83 +179,115 @@ func stageGoRunBinary(configRoot, binary, name, sourceRoot string) (string, bool
 	if name == "" {
 		name = filepath.Base(binary)
 	}
-	destination := filepath.Join(configRoot, "runtime", "bin", "go-run", hash[:16], name)
-	if info, statErr := os.Stat(destination); statErr == nil && !info.IsDir() {
-		if sourceRoot != "" {
-			if err := saveGoRunSourceRoot(configRoot, sourceRoot); err != nil {
-				return "", false, err
-			}
-		}
-		pruneGoRunStagedBinaries(configRoot, destination)
-		return filepath.Clean(destination), true, nil
-	} else if statErr != nil && !os.IsNotExist(statErr) {
-		return "", false, statErr
+	if name != filepath.Base(name) || name == "." || name == ".." {
+		return "", false, fmt.Errorf("invalid staged development binary name: %q", name)
 	}
-	if err := copyExecutableAtomic(binary, destination); err != nil {
+	root, err := os.OpenRoot(configRoot)
+	if err != nil {
+		return "", false, err
+	}
+	defer root.Close()
+	relative := filepath.Join("runtime", "bin", "go-run", hash[:16], name)
+	destination := filepath.Join(configRoot, relative)
+	exists, err := validateGoRunStagePath(root, relative)
+	if err != nil {
 		return "", false, err
 	}
 	if sourceRoot != "" {
-		if err := saveGoRunSourceRoot(configRoot, sourceRoot); err != nil {
+		if _, err := validateGoRunStagePath(root, filepath.Join("runtime", "bin", "go-run", "source-root")); err != nil {
 			return "", false, err
 		}
 	}
-	pruneGoRunStagedBinaries(configRoot, destination)
+	if exists {
+		if err := verifyStagedGoRunBinary(root, relative, hash); err != nil {
+			return "", false, err
+		}
+		if sourceRoot != "" {
+			if err := saveStagedGoRunSourceRoot(root, sourceRoot); err != nil {
+				return "", false, err
+			}
+		}
+		return filepath.Clean(destination), true, nil
+	}
+	if err := root.MkdirAll(filepath.Dir(relative), 0700); err != nil {
+		return "", false, err
+	}
+	if _, err := validateGoRunStagePath(root, relative); err != nil {
+		return "", false, err
+	}
+	if err := copyExecutableAtomic(root, binary, relative); err != nil {
+		return "", false, err
+	}
+	if err := verifyStagedGoRunBinary(root, relative, hash); err != nil {
+		return "", false, err
+	}
+	if sourceRoot != "" {
+		if err := saveStagedGoRunSourceRoot(root, sourceRoot); err != nil {
+			return "", false, err
+		}
+	}
 	return filepath.Clean(destination), false, nil
 }
 
-type goRunStageEntry struct {
-	path    string
-	modTime int64
-}
-
-func pruneGoRunStagedBinaries(configRoot, protectedBinary string) {
-	root := filepath.Join(configRoot, "runtime", "bin", "go-run")
-	entries, err := os.ReadDir(root)
+func validateGoRunStagePath(root *os.Root, relative string) (bool, error) {
+	parent := filepath.Dir(relative)
+	paths := []string{}
+	for parent != "." {
+		paths = append(paths, parent)
+		parent = filepath.Dir(parent)
+	}
+	for index := len(paths) - 1; index >= 0; index-- {
+		info, err := root.Lstat(paths[index])
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if info.Mode()&os.ModeType != os.ModeDir {
+			return false, fmt.Errorf("staged development directory is not a real directory: %s", paths[index])
+		}
+	}
+	info, err := root.Lstat(relative)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
-		return
+		return false, err
 	}
-	protectedDir := filepath.Clean(filepath.Dir(protectedBinary))
-	staged := make([]goRunStageEntry, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() || !goRunStageDirectoryName(entry.Name()) {
-			continue
-		}
-		path := filepath.Clean(filepath.Join(root, entry.Name()))
-		if path == protectedDir {
-			continue
-		}
-		info, infoErr := entry.Info()
-		if infoErr != nil {
-			continue
-		}
-		staged = append(staged, goRunStageEntry{path: path, modTime: info.ModTime().UnixNano()})
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("staged development target is not a regular file: %s", relative)
 	}
-	sort.Slice(staged, func(i, j int) bool {
-		if staged[i].modTime == staged[j].modTime {
-			return staged[i].path > staged[j].path
-		}
-		return staged[i].modTime > staged[j].modTime
-	})
-	keepOthers := goRunStagedBinaryRetention - 1
-	if keepOthers < 0 {
-		keepOthers = 0
-	}
-	for index := keepOthers; index < len(staged); index++ {
-		_ = os.RemoveAll(staged[index].path)
-	}
+	return true, nil
 }
 
-func goRunStageDirectoryName(name string) bool {
-	if len(name) != 16 {
-		return false
+func verifyStagedGoRunBinary(root *os.Root, path, expectedHash string) error {
+	info, err := root.Lstat(path)
+	if err != nil {
+		return err
 	}
-	for _, value := range name {
-		if value >= '0' && value <= '9' || value >= 'a' && value <= 'f' {
-			continue
-		}
-		return false
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("staged development binary is not a regular file: %s", path)
 	}
-	return true
+	file, err := root.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return fmt.Errorf("staged development binary is not a regular file: %s", path)
+	}
+	digest := sha256.New()
+	if _, err := io.Copy(digest, file); err != nil {
+		return err
+	}
+	actualHash := hex.EncodeToString(digest.Sum(nil))
+	if actualHash != expectedHash {
+		return fmt.Errorf("staged development binary content does not match its hashed path: %s", path)
+	}
+	return nil
 }
 
 func transientGoBuildBinary(path string) bool {
@@ -281,7 +312,7 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func copyExecutableAtomic(source, destination string) error {
+func copyExecutableAtomic(root *os.Root, source, destination string) error {
 	info, err := os.Stat(source)
 	if err != nil {
 		return err
@@ -289,15 +320,11 @@ func copyExecutableAtomic(source, destination string) error {
 	if info.IsDir() {
 		return fmt.Errorf("managed service binary is a directory: %s", source)
 	}
-	if err := os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
-		return err
-	}
-	temp, err := os.CreateTemp(filepath.Dir(destination), ".cm-bin-*")
+	temp, tempPath, err := createStagedTemporaryFile(root, filepath.Dir(destination), ".cm-bin-", 0600)
 	if err != nil {
 		return err
 	}
-	tempPath := temp.Name()
-	defer os.Remove(tempPath)
+	defer root.Remove(tempPath)
 	sourceFile, err := os.Open(source)
 	if err != nil {
 		_ = temp.Close()
@@ -328,13 +355,54 @@ func copyExecutableAtomic(source, destination string) error {
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tempPath, destination); err != nil {
-		if _, statErr := os.Stat(destination); statErr == nil {
+	if err := root.Rename(tempPath, destination); err != nil {
+		if _, statErr := root.Lstat(destination); statErr == nil {
 			return nil
 		}
 		return err
 	}
 	return nil
+}
+
+func createStagedTemporaryFile(root *os.Root, directory, prefix string, mode os.FileMode) (*os.File, string, error) {
+	for attempt := 0; attempt < 10; attempt++ {
+		var nonce [16]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return nil, "", err
+		}
+		path := filepath.Join(directory, prefix+hex.EncodeToString(nonce[:]))
+		file, err := root.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		return file, path, err
+	}
+	return nil, "", errors.New("cannot create unique staged development temporary file")
+}
+
+func saveStagedGoRunSourceRoot(root *os.Root, sourceRoot string) error {
+	sourceRoot = filepath.Clean(strings.TrimSpace(sourceRoot))
+	if !validCodeMCPSourceRoot(sourceRoot) {
+		return fmt.Errorf("invalid CodeMCP development source root %q", sourceRoot)
+	}
+	path := filepath.Join("runtime", "bin", "go-run", "source-root")
+	temp, tempPath, err := createStagedTemporaryFile(root, filepath.Dir(path), ".cm-source-", 0600)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(tempPath)
+	if _, err := io.WriteString(temp, sourceRoot+"\n"); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	return root.Rename(tempPath, path)
 }
 
 func Args(spec Spec) []string {

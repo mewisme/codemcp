@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	appcore "go.mewis.me/codemcp/internal/app"
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/config"
@@ -38,6 +40,198 @@ func TestConfigDirEnvironmentSelectsRoot(t *testing.T) {
 	t.Setenv(configformat.EnvConfigDir, envRoot)
 	if got := configformat.RootPath(); got != envRoot {
 		t.Fatalf("root path = %q, want %q", got, envRoot)
+	}
+}
+
+func TestCLIConfigRootPrecedenceAndDispatchStability(t *testing.T) {
+	for _, scenario := range []struct {
+		name string
+		env  bool
+		flag bool
+	}{
+		{name: "home default"},
+		{name: "environment", env: true},
+		{name: "flag over environment", env: true, flag: true},
+		{name: "flag without environment", flag: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			defer configformat.SetRootPath("")
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			t.Setenv(configformat.EnvConfigDir, "")
+			expected := filepath.Join(home, ".cm")
+			if scenario.env {
+				expected = filepath.Join(t.TempDir(), "env")
+				t.Setenv(configformat.EnvConfigDir, expected)
+			}
+			argv := []string{"root-probe"}
+			if scenario.flag {
+				expected = filepath.Join(t.TempDir(), "flag")
+				argv = append([]string{"--config-dir", expected}, argv...)
+			}
+			cmd := newRootCommand()
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.AddCommand(&cobra.Command{
+				Use: "root-probe",
+				RunE: func(_ *cobra.Command, _ []string) error {
+					if got := config.RootPath(); got != expected || !filepath.IsAbs(got) {
+						t.Fatalf("dispatched root = %q, want absolute %q", got, expected)
+					}
+					t.Setenv(configformat.EnvConfigDir, filepath.Join(t.TempDir(), "changed-env"))
+					t.Setenv("HOME", t.TempDir())
+					t.Setenv("USERPROFILE", t.TempDir())
+					if got := config.RootPath(); got != expected {
+						t.Fatalf("root switched after dispatch: %q, want %q", got, expected)
+					}
+					return nil
+				},
+			})
+			cmd.SetArgs(argv)
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if got := config.RootPath(); got != expected {
+				t.Fatalf("post-dispatch root = %q, want %q", got, expected)
+			}
+		})
+	}
+}
+
+func TestCLIRejectsExplicitBlankConfigDirBeforeDispatch(t *testing.T) {
+	for _, flagArgs := range []struct {
+		name string
+		args []string
+	}{
+		{name: "equals empty", args: []string{"--config-dir="}},
+		{name: "equals whitespace", args: []string{"--config-dir=  "}},
+		{name: "separate whitespace", args: []string{"--config-dir", " \t "}},
+	} {
+		for _, envConfigured := range []bool{false, true} {
+			for _, commandArgs := range [][]string{{"config", "path"}, {"uninit"}} {
+				name := flagArgs.name + "/" + strings.Join(commandArgs, " ")
+				if envConfigured {
+					name += "/env"
+				} else {
+					name += "/default"
+				}
+				t.Run(name, func(t *testing.T) {
+					defer configformat.SetRootPath("")
+					home := t.TempDir()
+					envRoot := filepath.Join(t.TempDir(), "env")
+					pinnedRoot := filepath.Join(t.TempDir(), "pinned")
+					t.Setenv("HOME", home)
+					t.Setenv("USERPROFILE", home)
+					t.Setenv(configformat.EnvConfigDir, "")
+					if envConfigured {
+						t.Setenv(configformat.EnvConfigDir, envRoot)
+					}
+					roots := []string{filepath.Join(home, ".cm"), envRoot, pinnedRoot}
+					for _, root := range roots {
+						if err := os.MkdirAll(root, 0700); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(filepath.Join(root, "sentinel"), []byte("keep"), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if err := configformat.SetRootPath(pinnedRoot); err != nil {
+						t.Fatal(err)
+					}
+					cmd := newRootCommand()
+					cmd.SetOut(&bytes.Buffer{})
+					cmd.SetErr(&bytes.Buffer{})
+					command, _, err := cmd.Find(commandArgs)
+					if err != nil {
+						t.Fatal(err)
+					}
+					dispatched := false
+					command.RunE = func(*cobra.Command, []string) error {
+						dispatched = true
+						return nil
+					}
+					cmd.SetArgs(append(append([]string{}, flagArgs.args...), commandArgs...))
+					if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--config-dir must not be empty") {
+						t.Fatalf("explicit blank flag must fail before dispatch, got %v", err)
+					}
+					if dispatched {
+						t.Fatal("command dispatched with blank --config-dir")
+					}
+					if got := config.RootPath(); got != pinnedRoot {
+						t.Fatalf("failed flag changed pinned root to %q, want %q", got, pinnedRoot)
+					}
+					for _, root := range roots {
+						entries, err := os.ReadDir(root)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if len(entries) != 1 || entries[0].Name() != "sentinel" {
+							t.Fatalf("config root %q modified: %v", root, entries)
+						}
+						data, err := os.ReadFile(filepath.Join(root, "sentinel"))
+						if err != nil || string(data) != "keep" {
+							t.Fatalf("config root %q sentinel modified: %q, %v", root, data, err)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestCLIConfigRootMissingHomeFailsClosed(t *testing.T) {
+	defer configformat.SetRootPath("")
+	t.Setenv(configformat.EnvConfigDir, "")
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	t.Setenv("HOMEDRIVE", "")
+	t.Setenv("HOMEPATH", "")
+	if _, err := os.UserHomeDir(); err == nil {
+		t.Skip("platform supplies a home despite cleared home environment")
+	}
+	if err := configformat.SetRootPath(""); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newRootCommand()
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"config", "path"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "absolute user home directory unavailable") {
+		t.Fatalf("missing home must prevent dispatch, got %v", err)
+	}
+	if got := config.RootPath(); got != "" {
+		t.Fatalf("missing home selected root %q", got)
+	}
+	explicit := filepath.Join(t.TempDir(), "explicit")
+	t.Setenv(configformat.EnvConfigDir, explicit)
+	cmd = newRootCommand()
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"config", "path"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("explicit root without home: %v", err)
+	}
+	if got := config.RootPath(); got != explicit {
+		t.Fatalf("explicit root without home = %q, want %q", got, explicit)
+	}
+}
+
+func TestCLIConfigRootRejectsRelativeHome(t *testing.T) {
+	defer configformat.SetRootPath("")
+	t.Setenv(configformat.EnvConfigDir, "")
+	t.Setenv("HOME", "relative-home")
+	t.Setenv("USERPROFILE", "relative-home")
+	home, err := os.UserHomeDir()
+	if err != nil || filepath.IsAbs(home) {
+		t.Skip("platform does not expose a relative home path")
+	}
+	cmd := newRootCommand()
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"config", "path"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "absolute user home directory unavailable") {
+		t.Fatalf("relative home must prevent dispatch, got %v", err)
 	}
 }
 

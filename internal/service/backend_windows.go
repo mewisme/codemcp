@@ -24,10 +24,6 @@ func NewManagerWithObserver(observer tracepkg.Observer) Manager {
 func (windowsManager) Backend() string { return "task-scheduler" }
 
 func (m windowsManager) DefinitionMatches(spec Spec) (bool, error) {
-	command, err := windowsTaskCommand()
-	if err != nil {
-		return false, err
-	}
 	launcher, err := os.ReadFile(windowsLauncherPath(spec))
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -42,7 +38,11 @@ func (m windowsManager) DefinitionMatches(spec Spec) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	return strings.Contains(output, "<Command>"+xmlText(command)+"</Command>") && strings.Contains(output, "<Arguments>"+xmlText(windowsTaskArguments(spec))+"</Arguments>") && strings.Contains(output, "<Hidden>true</Hidden>"), nil
+	expected, err := WindowsTaskXML(spec)
+	if err != nil {
+		return false, err
+	}
+	return windowsTaskDefinitionMatches(output, expected, spec.Account.UID), nil
 }
 
 func (m windowsManager) Install(spec Spec) error {

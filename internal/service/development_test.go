@@ -50,11 +50,25 @@ func TestPrepareManagedRestartBinaryRebuildsStagedGoRunFromPersistedSource(t *te
 	t.Setenv("PWD", sourceRoot)
 
 	configRoot := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", configRoot)
+	protectedFiles := map[string]string{
+		"config.json":        `{"existing":true}`,
+		"credentials.sqlite": "persistent-secret-placeholder",
+	}
+	for name, contents := range protectedFiles {
+		if err := os.WriteFile(filepath.Join(configRoot, name), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	source := filepath.Join(t.TempDir(), "go-build456", "b001", "exe", "cm")
 	if err := os.MkdirAll(filepath.Dir(source), 0755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(source, []byte("initial-dev-binary"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	initialSpec, err := NewSpec(configRoot, source, ScopeUser, Account{})
+	if err != nil {
 		t.Fatal(err)
 	}
 	staged, err := PrepareManagedBinary(configRoot, source)
@@ -74,12 +88,29 @@ func TestPrepareManagedRestartBinaryRebuildsStagedGoRunFromPersistedSource(t *te
 	if prepared == staged {
 		t.Fatalf("rebuilt development binary reused old path %q", prepared)
 	}
+	oldData, err := os.ReadFile(staged)
+	if err != nil || string(oldData) != "initial-dev-binary" {
+		t.Fatalf("active previous binary changed: data=%q err=%v", oldData, err)
+	}
 	data, err := os.ReadFile(prepared)
 	if err != nil || string(data) != "second-dev-binary" {
 		t.Fatalf("prepared data=%q err=%v", string(data), err)
 	}
 	if len(*calls) != 2 {
 		t.Fatalf("build calls=%v", *calls)
+	}
+	restartedSpec, err := NewSpec(configRoot, prepared, ScopeUser, Account{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restartedSpec.ID != initialSpec.ID || restartedSpec.ConfigRoot != initialSpec.ConfigRoot {
+		t.Fatalf("restart rekeyed service: initial=%#v restarted=%#v", initialSpec, restartedSpec)
+	}
+	for name, expected := range protectedFiles {
+		data, err := os.ReadFile(filepath.Join(configRoot, name))
+		if err != nil || string(data) != expected {
+			t.Fatalf("protected %s changed: data=%q err=%v", name, data, err)
+		}
 	}
 }
 
@@ -131,37 +162,43 @@ func TestStagedGoRunRestartRequiresKnownSourceRoot(t *testing.T) {
 	}
 }
 
-func TestPruneDevelopmentGoCacheOnlyTouchesOwnedBoundedCache(t *testing.T) {
-	configRoot := t.TempDir()
-	cacheRoot := filepath.Join(configRoot, "runtime", "cache", "go-build")
-	if err := os.MkdirAll(cacheRoot, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cacheRoot, "entry"), []byte(strings.Repeat("x", 1025)), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GOCACHE", cacheRoot)
-	if err := pruneDevelopmentGoCache(configRoot, 1024); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(cacheRoot); !os.IsNotExist(err) {
-		t.Fatalf("owned oversized Go cache still exists: %v", err)
-	}
-
-	external := filepath.Join(t.TempDir(), "go-build")
-	if err := os.MkdirAll(external, 0700); err != nil {
-		t.Fatal(err)
-	}
-	marker := filepath.Join(external, "entry")
-	if err := os.WriteFile(marker, []byte(strings.Repeat("x", 1025)), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GOCACHE", external)
-	if err := pruneDevelopmentGoCache(configRoot, 1024); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatalf("external Go cache changed: %v", err)
+func TestPrepareManagedRestartBinaryPreservesGoCache(t *testing.T) {
+	for _, cacheKind := range []string{"owned", "external"} {
+		t.Run(cacheKind, func(t *testing.T) {
+			sourceRoot := writeDevelopmentSourceFixture(t)
+			t.Chdir(sourceRoot)
+			t.Setenv("PWD", sourceRoot)
+			configRoot := t.TempDir()
+			t.Setenv("CM_CONFIG_DIR", configRoot)
+			cacheRoot := filepath.Join(configRoot, "runtime", "cache", "go-build")
+			if cacheKind == "external" {
+				cacheRoot = filepath.Join(t.TempDir(), "go-build")
+			}
+			if err := os.MkdirAll(cacheRoot, 0700); err != nil {
+				t.Fatal(err)
+			}
+			marker := filepath.Join(cacheRoot, "active-build-entry")
+			original := []byte(strings.Repeat("x", 1025))
+			if err := os.WriteFile(marker, original, 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GOCACHE", cacheRoot)
+			source := filepath.Join(t.TempDir(), "go-build789", "b001", "exe", "cm")
+			if err := os.MkdirAll(filepath.Dir(source), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(source, []byte("before-restart"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			installDevelopmentBuildFakes(t, []byte("after-restart"))
+			if _, err := PrepareManagedRestartBinaryContext(t.Context(), configRoot, source); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(marker)
+			if err != nil || string(data) != string(original) {
+				t.Fatalf("live %s Go cache was altered: data=%q err=%v", cacheKind, data, err)
+			}
+		})
 	}
 }
 

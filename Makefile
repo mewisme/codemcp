@@ -10,10 +10,12 @@ LOCAL_TELEMETRY_ENDPOINT ?=
 LOCAL_ATTRIBUTION_EMAIL ?=
 LOCAL_LDFLAGS = $(strip $(if $(strip $(LOCAL_TELEMETRY_ENDPOINT)),-X go.mewis.me/codemcp/internal/telemetry/product.Endpoint=$(LOCAL_TELEMETRY_ENDPOINT),) $(if $(strip $(LOCAL_ATTRIBUTION_EMAIL)),-X go.mewis.me/codemcp/internal/attribution.VerifiedEmail=$(LOCAL_ATTRIBUTION_EMAIL),))
 CM_CONFIG_ROOT ?= $(if $(strip $(CM_CONFIG_DIR)),$(CM_CONFIG_DIR),$(HOME)/.cm)
-CM_GOCACHE ?= $(CM_CONFIG_ROOT)/runtime/cache/go-build
+CM_GOCACHE ?= $(if $(filter --config-dir --config-dir=%,$(CM_POSITIONAL_GOALS) $(ARGS)),,$(CM_CONFIG_ROOT)/runtime/cache/go-build)
+CM_ABSOLUTE_PATH = $(if $(filter /%,$(1)),$(1),$(CURDIR)/$(1))
+CM_GO_ENV = $(if $(strip $(GOCACHE)),,$(if $(strip $(CM_GOCACHE)),GOCACHE="$(call CM_ABSOLUTE_PATH,$(CM_GOCACHE))"))
 RACE_PACKAGES = ./internal/app ./internal/checkpoint ./internal/runtime/... ./internal/service ./internal/state ./internal/telegram/... ./internal/tools ./internal/workspace/...
 
-CM = GOCACHE="$(CM_GOCACHE)" $(GO) run -ldflags "$(LOCAL_LDFLAGS)" .
+CM = $(CM_GO_ENV) $(GO) run -ldflags "$(LOCAL_LDFLAGS)" .
 FRONTEND_BUILD = $(PNPM) --dir desktop build:embedded
 
 CM_COMMANDS = install upgrade init uninit down logs request llm tui config auth tools execution process workspace skills prompt upstream mcp tunnel http permissions shell notification telemetry telegram integration status health network activity doctor agent completion version service
@@ -51,6 +53,7 @@ help:
 		'  security-gosec Check the canonical gosec baseline' \
 		'  security-baseline Regenerate the gosec baseline intentionally' \
 		'  run            Build frontend, then run CodeMCP; pass ARGS="..."' \
+		'  Windows        powershell -File scripts/dev/run.ps1 [cm args]' \
 		'  up|restart     Build frontend, then manage the runtime' \
 		'  serve          Build frontend, then serve CodeMCP in foreground' \
 		'  <cm-command>   Run any other public cm command' \
@@ -86,7 +89,7 @@ test-installer:
 
 build: frontend-build
 	mkdir -p dist
-	$(GO) build -trimpath -ldflags "$(LOCAL_LDFLAGS)" -o dist/cm .
+	$(CM_GO_ENV) $(GO) build -trimpath -ldflags "$(LOCAL_LDFLAGS)" -o dist/cm .
 
 generate:
 	$(GO) generate ./internal/productadapter

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 )
@@ -38,15 +39,15 @@ func RootPath() string {
 		if absolute, err := filepath.Abs(configured); err == nil {
 			return filepath.Clean(absolute)
 		}
-		return filepath.Clean(configured)
+		return ""
 	}
 	return DefaultRootPath()
 }
 
 func DefaultRootPath() string {
 	home, err := os.UserHomeDir()
-	if err != nil {
-		return "cm"
+	if err != nil || !filepath.IsAbs(home) {
+		return ""
 	}
 	return filepath.Join(home, ".cm")
 }
@@ -91,7 +92,14 @@ func containsPath(root, target string) bool {
 func samePath(left, right string) bool {
 	leftAbs, leftErr := filepath.Abs(left)
 	rightAbs, rightErr := filepath.Abs(right)
-	return leftErr == nil && rightErr == nil && filepath.Clean(leftAbs) == filepath.Clean(rightAbs)
+	if leftErr != nil || rightErr != nil {
+		return false
+	}
+	leftAbs, rightAbs = filepath.Clean(leftAbs), filepath.Clean(rightAbs)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(leftAbs, rightAbs)
+	}
+	return leftAbs == rightAbs
 }
 
 func MarkRoot(root string) error {
