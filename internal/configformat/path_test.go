@@ -174,6 +174,80 @@ func TestSetRootPathRejectsCurrentWorkingDirectoryAndHome(t *testing.T) {
 	}
 }
 
+func TestSetRootPathRejectsPhysicalAliasesWithoutChangingPinnedRoot(t *testing.T) {
+	defer SetRootPath("")
+	base := t.TempDir()
+	home := filepath.Join(base, "home")
+	if err := os.Mkdir(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	pinned := filepath.Join(base, "selected")
+	if err := SetRootPath(pinned); err != nil {
+		t.Fatal(err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct{ name, target string }{
+		{name: "home", target: home},
+		{name: "cwd", target: filepath.Dir(cwd)},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			alias := filepath.Join(base, item.name+"-alias")
+			if err := os.Symlink(item.target, alias); err != nil {
+				t.Skipf("directory symlink unavailable: %v", err)
+			}
+			if err := SetRootPath(alias); err == nil {
+				t.Fatalf("accepted alias to protected directory: %s", alias)
+			}
+			if got := RootPath(); got != pinned {
+				t.Fatalf("rejected alias changed selected root to %q", got)
+			}
+		})
+	}
+}
+
+func TestSetRootPathRejectsDanglingAlias(t *testing.T) {
+	defer SetRootPath("")
+	base := t.TempDir()
+	root := filepath.Join(base, "good-root")
+	if err := SetRootPath(root); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "broken")
+	if err := os.Symlink(filepath.Join(base, "missing"), alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := SetRootPath(filepath.Join(alias, "config")); err == nil {
+		t.Fatal("accepted dangling config directory ancestor")
+	}
+	if got := RootPath(); got != root {
+		t.Fatalf("rejected alias changed root to %q", got)
+	}
+}
+
+func TestSetRootPathPreservesSafeAliasIdentity(t *testing.T) {
+	defer SetRootPath("")
+	base := t.TempDir()
+	actual := filepath.Join(base, "actual")
+	if err := os.Mkdir(actual, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(actual, alias); err != nil {
+		t.Skipf("directory symlink unavailable: %v", err)
+	}
+	if err := SetRootPath(alias); err != nil {
+		t.Fatal(err)
+	}
+	if got := RootPath(); got != alias {
+		t.Fatalf("service-compatible root identity changed from %q to %q", alias, got)
+	}
+}
+
 func TestDefaultRootPathDoesNotFallBackToRelativeDirectory(t *testing.T) {
 	defer SetRootPath("")
 	t.Setenv(EnvConfigDir, "")

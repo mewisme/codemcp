@@ -75,10 +75,59 @@ func SetRootPath(path string) error {
 	if cwd, err := os.Getwd(); err == nil && containsPath(clean, cwd) {
 		return fmt.Errorf("config directory cannot contain the current working directory: %s", clean)
 	}
+	physical, err := resolvePhysicalRoot(clean)
+	if err != nil {
+		return fmt.Errorf("resolve config directory ancestry: %w", err)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		physicalHome, err := resolvePhysicalRoot(home)
+		if err != nil {
+			return fmt.Errorf("resolve user home directory ancestry: %w", err)
+		}
+		if samePath(physical, physicalHome) {
+			return fmt.Errorf("config directory cannot be the user home directory: %s", clean)
+		}
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		physicalCWD, err := resolvePhysicalRoot(cwd)
+		if err != nil {
+			return fmt.Errorf("resolve current working directory ancestry: %w", err)
+		}
+		if containsPath(physical, physicalCWD) {
+			return fmt.Errorf("config directory cannot contain the current working directory: %s", clean)
+		}
+	}
 	rootOverride.Lock()
 	rootOverride.path = clean
 	rootOverride.Unlock()
 	return nil
+}
+
+func resolvePhysicalRoot(path string) (string, error) {
+	missing := []string{}
+	for {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			for i := len(missing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, missing[i])
+			}
+			return filepath.Clean(resolved), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if _, statErr := os.Lstat(path); statErr == nil {
+			return "", fmt.Errorf("unresolvable config directory ancestor %s: %w", path, err)
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return "", statErr
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return "", err
+		}
+		missing = append(missing, filepath.Base(path))
+		path = parent
+	}
 }
 
 func containsPath(root, target string) bool {
