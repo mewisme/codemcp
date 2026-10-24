@@ -41,7 +41,11 @@ func windowsOwnershipFixture(t *testing.T) (Spec, Spec, *windowsOwnershipFixture
 	}
 	account := Account{Username: `TEST\Owner`, UID: windowsTaskFixtureSID, HomeDir: home}
 	requested := Spec{ID: ID(requestedRoot, ScopeUser), Scope: ScopeUser, ConfigRoot: requestedRoot, Account: account}
-	installed := Spec{ID: ID(installedRoot, ScopeUser), Scope: ScopeUser, ConfigRoot: installedRoot, Account: account}
+	installed := Spec{ID: ID(installedRoot, ScopeUser), Scope: ScopeUser, ConfigRoot: installedRoot,
+		Binary: filepath.Join(home, "Program Files", "cm.exe"), EnvironmentHash: "sha256-fixture", Account: account}
+	if err := os.WriteFile(windowsLauncherPath(installed), windowsLauncherBytes(installed), 0600); err != nil {
+		t.Fatal(err)
+	}
 	xml, err := WindowsTaskXML(installed)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +100,7 @@ func TestWindowsInstalledOwnershipRejectsOverwrittenID(t *testing.T) {
 	}
 	fixture.ids = []string{requested.ID}
 	fixture.xml = map[string]string{requested.ID: xml}
-	if err := checkInstalledWindowsConfigRootOwnership(requested, fixture); err == nil || !strings.Contains(err.Error(), "inconsistent") {
+	if err := checkInstalledWindowsConfigRootOwnership(requested, fixture); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("existing ID with different installed root accepted: %v", err)
 	}
 }
@@ -188,5 +192,188 @@ func TestWindowsInstalledOwnershipValidatesAuthorizedUser(t *testing.T) {
 	requested.Account.UID = ""
 	if err := checkInstalledConfigRootOwnership(requested); err == nil {
 		t.Fatal("missing account SID unexpectedly accepted")
+	}
+}
+
+func TestWindowsInstalledOwnershipRejectsUnverifiedLauncher(t *testing.T) {
+	tests := []struct {
+		name       string
+		prepare    func(*testing.T, Spec)
+		diagnostic string
+	}{
+		{
+			name: "modified command root",
+			prepare: func(t *testing.T, installed Spec) {
+				modified := installed
+				modified.ConfigRoot = filepath.Join(filepath.Dir(installed.ConfigRoot), "other-root")
+				if err := os.WriteFile(windowsLauncherPath(installed), windowsLauncherBytes(modified), 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			diagnostic: "launcher command",
+		},
+		{
+			name: "modified command scope",
+			prepare: func(t *testing.T, installed Spec) {
+				modified := installed
+				modified.Scope = ScopeSystem
+				if err := os.WriteFile(windowsLauncherPath(installed), windowsLauncherBytes(modified), 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			diagnostic: "launcher command",
+		},
+		{
+			name: "modified working directory",
+			prepare: func(t *testing.T, installed Spec) {
+				modified := installed
+				modified.Account.HomeDir = filepath.Join(installed.Account.HomeDir, "other-user")
+				if err := os.WriteFile(windowsLauncherPath(installed), windowsLauncherBytes(modified), 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			diagnostic: "launcher script differs",
+		},
+		{
+			name: "missing VBS",
+			prepare: func(t *testing.T, installed Spec) {
+				if err := os.Remove(windowsLauncherPath(installed)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			diagnostic: "stat launcher",
+		},
+		{
+			name: "symlink VBS",
+			prepare: func(t *testing.T, installed Spec) {
+				target := filepath.Join(installed.ConfigRoot, "real-launcher.vbs")
+				if err := os.Rename(windowsLauncherPath(installed), target); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, windowsLauncherPath(installed)); err != nil {
+					t.Skipf("Windows symlink creation unavailable: %v", err)
+				}
+			},
+			diagnostic: "not a regular file",
+		},
+		{
+			name: "directory VBS",
+			prepare: func(t *testing.T, installed Spec) {
+				if err := os.Remove(windowsLauncherPath(installed)); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(windowsLauncherPath(installed), 0700); err != nil {
+					t.Fatal(err)
+				}
+			},
+			diagnostic: "not a regular file",
+		},
+		{
+			name: "oversized VBS",
+			prepare: func(t *testing.T, installed Spec) {
+				if err := os.WriteFile(windowsLauncherPath(installed), make([]byte, windowsInstalledLauncherMaxBytes+1), 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			diagnostic: "64 KiB",
+		},
+		{
+			name: "missing UTF-16 BOM",
+			prepare: func(t *testing.T, installed Spec) {
+				data := windowsLauncherBytes(installed)
+				data[0], data[1] = 0, 0
+				if err := os.WriteFile(windowsLauncherPath(installed), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			diagnostic: "UTF-16",
+		},
+		{
+			name: "odd UTF-16 bytes",
+			prepare: func(t *testing.T, installed Spec) {
+				data := windowsLauncherBytes(installed)
+				if err := os.WriteFile(windowsLauncherPath(installed), data[:len(data)-1], 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			diagnostic: "UTF-16",
+		},
+		{
+			name: "unpaired UTF-16 surrogate",
+			prepare: func(t *testing.T, installed Spec) {
+				if err := os.WriteFile(windowsLauncherPath(installed), []byte{0xff, 0xfe, 0x00, 0xd8}, 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			diagnostic: "malformed UTF-16",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requested, installed, fixture := windowsOwnershipFixture(t)
+			tt.prepare(t, installed)
+			err := checkInstalledWindowsConfigRootOwnership(requested, fixture)
+			if err == nil || !strings.Contains(err.Error(), tt.diagnostic) {
+				t.Fatalf("unverified launcher accepted or wrong diagnostic: %v (expected %s)", err, tt.diagnostic)
+			}
+		})
+	}
+}
+
+func TestWindowsInstalledOwnershipHistoricalStoppedAlias(t *testing.T) {
+	requested, installed, fixture := windowsOwnershipFixture(t)
+	originalPath := windowsLauncherPath(installed)
+	installed.ID = strings.Replace(installed.ID, "cm-user-", "chatgpt-mcp-user-", 1)
+	if err := os.Remove(originalPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(windowsLauncherPath(installed), windowsLauncherBytes(installed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	xml, err := WindowsTaskXML(installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	xml = strings.Replace(xml, "CodeMCP managed runtime", "ChatGPT MCP managed runtime", 1)
+	xml = strings.Replace(xml, "<Hidden>true</Hidden>\n    <Enabled>true</Enabled>", "<Hidden>true</Hidden>\n    <Enabled>false</Enabled>", 1)
+	fixture.ids = []string{installed.ID}
+	fixture.xml = map[string]string{installed.ID: xml}
+
+	if err := checkInstalledWindowsConfigRootOwnership(requested, fixture); err != nil {
+		t.Fatalf("unrelated root blocked by historical service: %v", err)
+	}
+	requested.ConfigRoot = installed.ConfigRoot
+	requested.ID = ID(requested.ConfigRoot, ScopeUser)
+	if err := checkInstalledWindowsConfigRootOwnership(requested, fixture); err == nil || !strings.Contains(err.Error(), "already owned") {
+		t.Fatalf("historical service accepted on same root: %v", err)
+	}
+
+	alias := filepath.Join(filepath.Dir(installed.ConfigRoot), "historical-alias")
+	if err := os.Symlink(installed.ConfigRoot, alias); err != nil {
+		t.Logf("historical alias symlink unavailable: %v", err)
+	} else {
+		requested.ConfigRoot = alias
+		requested.ID = ID(alias, ScopeUser)
+		if err := checkInstalledWindowsConfigRootOwnership(requested, fixture); err == nil || !strings.Contains(err.Error(), "already owned") {
+			t.Fatalf("historical service accepted on aliased root: %v", err)
+		}
+	}
+}
+
+func TestWindowsInstalledOwnershipIgnoresOtherAccountWithoutReadingLauncher(t *testing.T) {
+	requested, installed, fixture := windowsOwnershipFixture(t)
+	other := installed
+	other.Account.Username = `OTHER\\User`
+	other.Account.UID = "S-1-5-21-99-99-99-1002"
+	xml, err := WindowsTaskXML(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.xml[installed.ID] = xml
+	if err := os.Remove(windowsLauncherPath(installed)); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkInstalledWindowsConfigRootOwnership(requested, fixture); err != nil {
+		t.Fatalf("unrelated account launcher should not be inspected: %v", err)
 	}
 }
