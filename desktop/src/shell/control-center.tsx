@@ -1,3 +1,4 @@
+import { isTauri } from "@tauri-apps/api/core"
 import {
   type CSSProperties,
   useCallback,
@@ -51,6 +52,7 @@ import {
 } from "./layout-state"
 import { DesktopSidebar } from "./navigation"
 import { activeDesktopNavigationPath } from "./navigation-model"
+import { desktopOverlayReady } from "./overlay-readiness"
 import { DesktopShellRoutes } from "./routes"
 import { type SettingsSection, settingsSections } from "./settings-model"
 import { DesktopSettingsPage } from "./settings-page"
@@ -211,11 +213,13 @@ function DesktopControlCenterShell({
     path: string
     ready: boolean
   } | null>(null)
-  const overlayReady =
-    activePath !== "/openai" ||
-    (webviewObscured &&
-      parkingReceipt?.path === activePath &&
-      parkingReceipt.ready)
+  const nativeSurfaceActive = activePath === "/openai" && !webviewObscured
+  const overlayReady = desktopOverlayReady(
+    isTauri(),
+    activePath,
+    nativeSurfaceActive,
+    parkingReceipt
+  )
   useLayoutEffect(() => {
     // Native children sit above all React routes. The shell route is the
     // authority even when a former presenter has a pending show/reconcile.
@@ -229,11 +233,9 @@ function DesktopControlCenterShell({
     })
     const syncRoute = (attempt: number) => {
       if (cancelled) return
-      void setDesktopSurfaceRouteActive(
-        activePath === "/openai" && !webviewObscured
-      )
+      void setDesktopSurfaceRouteActive(nativeSurfaceActive)
         .then(() => {
-          if (!cancelled && activePath === "/openai" && webviewObscured)
+          if (!cancelled && !nativeSurfaceActive)
             setParkingReceipt({ path: activePath, ready: true })
         })
         .catch((error: unknown) => {
@@ -243,7 +245,7 @@ function DesktopControlCenterShell({
           // native child beneath a trusted Desktop overlay.
           if (attempt < 2) {
             retryTimer = window.setTimeout(() => syncRoute(attempt + 1), 150)
-          } else if (activePath === "/openai" && webviewObscured) {
+          } else if (!nativeSurfaceActive) {
             toast.error("Unable to move ChatGPT behind the Desktop dialog.", {
               description: String(error),
             })
@@ -255,7 +257,7 @@ function DesktopControlCenterShell({
       cancelled = true
       window.clearTimeout(retryTimer)
     }
-  }, [activePath, webviewObscured])
+  }, [activePath, nativeSurfaceActive])
   const go = useCallback(
     (path: DesktopRoutePath, search = "") => {
       setCommandOpen(false)
