@@ -59,6 +59,15 @@ func TestProvisioningPreviewRequiresReadOnlyOperatorReview(t *testing.T) {
 		!strings.Contains(out.String(), "review_actions") {
 		t.Fatalf("missing review manifest: %q err=%v", out.String(), err)
 	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(out.Bytes(), &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"protected_credentials_ready", "native_worker_ready", "privileged_changes_applied"} {
+		if string(fields[name]) != "false" {
+			t.Fatalf("preview must not assert protected readiness or host mutations: %s=%s", name, fields[name])
+		}
+	}
 	for _, tc := range []struct {
 		name string
 		edit func(*provision.LinuxProvisioningPlan)
@@ -96,6 +105,10 @@ func TestProvisioningPreviewFlagsAreIsolated(t *testing.T) {
 		{"--provision-platform", "wsl"},
 		{"--broker-account", "broker"},
 		{"--broker-gid", "1001"},
+		{"--broker-service-executable", "/usr/local/libexec/codemcp/credentialbroker"},
+		{"--broker-service-sha256", strings.Repeat("a", 64)},
+		{"--preview-provisioning", "--broker-service-executable", "/usr/local/libexec/codemcp/credentialbroker"},
+		{"--preview-provisioning", "--broker-service-sha256", strings.Repeat("a", 64)},
 	} {
 		if err := run(context.Background(), args); err == nil {
 			t.Fatalf("mixed or unrequested provisioning preview flags accepted: %v", args)

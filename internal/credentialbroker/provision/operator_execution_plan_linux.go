@@ -20,6 +20,8 @@ type linuxProvisionProbe struct {
 	groupByID   func(string) (*user.Group, error)
 	groupIDs    func(*user.User) ([]string, error)
 	lstat       func(string) (os.FileInfo, error)
+	readFile    func(string, int64) ([]byte, error)
+	readDir     func(string) ([]os.DirEntry, error)
 }
 
 func buildLinuxOperatorProvisioningPlan(req OperatorPreviewRequest) (LinuxProvisioningPlan, error) {
@@ -28,6 +30,8 @@ func buildLinuxOperatorProvisioningPlan(req OperatorPreviewRequest) (LinuxProvis
 		groupByName: user.LookupGroup, groupByID: user.LookupGroupId,
 		groupIDs: func(u *user.User) ([]string, error) { return u.GroupIds() },
 		lstat:    os.Lstat,
+		readFile: linuxReadProtectedFile,
+		readDir:  os.ReadDir,
 	})
 }
 
@@ -97,12 +101,11 @@ func buildLinuxPlanWithProbe(req OperatorPreviewRequest, probe linuxProvisionPro
 			})
 		}
 	}
-	unitPresent, err := inspectLinuxUnit(probe.lstat)
+	unit, err := inspectLinuxBrokerUnitSources(req, probe)
 	if err != nil {
 		return LinuxProvisioningPlan{}, err
 	}
-	plan.Unit.Present = unitPresent
-	plan.Unit.MetadataVerified = unitPresent
+	plan.Unit = unit
 	unitStep := StepReviewUnit
 	if req.Operation == Uninstall {
 		unitStep = StepReviewShutdown

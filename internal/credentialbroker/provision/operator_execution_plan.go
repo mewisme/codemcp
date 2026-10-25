@@ -20,9 +20,24 @@ type LinuxProvisioningStep struct {
 }
 
 type LinuxServiceUnit struct {
-	Path             string `json:"path"`
-	Present          bool   `json:"present"`
-	MetadataVerified bool   `json:"metadata_verified"`
+	Path                 string            `json:"path"`
+	Present              bool              `json:"present"`
+	MetadataVerified     bool              `json:"metadata_verified"`
+	ContentVerified      bool              `json:"content_verified"`
+	BinaryVerified       bool              `json:"binary_verified"`
+	PolicyOriginVerified bool              `json:"policy_origin_verified"`
+	PolicyPath           string            `json:"policy_path"`
+	EffectiveVerified    bool              `json:"effective_verified"`
+	VerificationBlocker  string            `json:"verification_blocker"`
+	RequiredDirectives   map[string]string `json:"required_directives"`
+	ExpectedBinarySHA256 string            `json:"expected_binary_sha256,omitempty"`
+}
+
+// LinuxBrokerServicePolicy is an expected executable identity supplied by a
+// trusted operator. Caller-supplied policy alone never attests its own origin.
+type LinuxBrokerServicePolicy struct {
+	ExecStart string `json:"exec_start"`
+	SHA256    string `json:"sha256"`
 }
 
 // LinuxProvisioningPlan is an operator-reviewed specification, not an executable
@@ -38,8 +53,7 @@ type LinuxProvisioningPlan struct {
 }
 
 // BuildLinuxOperatorProvisioningPlan inspects the OS without mutating it. The
-// resulting steps cannot be executed until trusted unit contents, binary
-// identity, authorization, and privileged execution are implemented separately.
+// resulting steps cannot be executed; static review is not systemd runtime attestation.
 func BuildLinuxOperatorProvisioningPlan(req OperatorPreviewRequest) (LinuxProvisioningPlan, error) {
 	if _, err := PreviewOperatorProvisioning(req); err != nil {
 		return LinuxProvisioningPlan{}, err

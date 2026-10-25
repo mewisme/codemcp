@@ -6,6 +6,10 @@ import "context"
 
 type DurableOperationNonceStore struct{}
 
+func (*DurableOperationNonceStore) validateForBroker(int) error {
+	return ErrOperationDenied
+}
+
 func NewDurableOperationNonceStore(string, int) (*DurableOperationNonceStore, error) {
 	return nil, ErrOperationDenied
 }

@@ -42,6 +42,8 @@ func run(ctx context.Context, args []string) error {
 	brokerAccount := flags.String("broker-account", "", "dedicated broker account for provisioning preview")
 	controllerAccount := flags.String("controller-account", "", "dedicated controller account for provisioning preview")
 	workerAccount := flags.String("worker-account", "", "dedicated worker account for provisioning preview")
+	brokerServiceExecutable := flags.String("broker-service-executable", "", "operator-expected absolute broker service executable for read-only provenance inspection")
+	brokerServiceSHA256 := flags.String("broker-service-sha256", "", "operator-expected lowercase SHA-256 digest for broker service executable inspection")
 	brokerGID := flags.Int("broker-gid", -1, "broker primary GID for provisioning preview")
 	controllerGID := flags.Int("controller-gid", -1, "controller primary GID for provisioning preview")
 	workerGID := flags.Int("worker-gid", -1, "worker primary GID for provisioning preview")
@@ -80,11 +82,15 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("provisioning review flags require --inspect-provisioning or --preview-provisioning")
 	}
 	if !*previewProvisioning && (*provisionPlatform != "" || *brokerAccount != "" || *controllerAccount != "" || *workerAccount != "" ||
+		*brokerServiceExecutable != "" || *brokerServiceSHA256 != "" ||
 		*brokerGID != -1 || *controllerGID != -1 || *workerGID != -1 || *runtimeBroker != "" ||
 		*runtimeController != "" || *runtimeWorker != "" || len(operatorConfigRoots) != 0) {
 		return errors.New("provisioning preview flags require --preview-provisioning")
 	}
 	if *previewProvisioning {
+		if (*brokerServiceExecutable == "") != (*brokerServiceSHA256 == "") {
+			return errors.New("broker service executable and digest must be supplied together for static inspection")
+		}
 		if *socket != "" || socketGID != -1 || pipeName != "" || brokerSID != "" || controllerSID != "" {
 			return errors.New("broker transport flags cannot be combined with provisioning preview")
 		}
@@ -100,6 +106,9 @@ func run(ctx context.Context, args []string) error {
 			Storage: provision.Config{StorageRoot: *storageRoot, KeyPath: *keyFile, DatabasePath: *databaseFile,
 				BrokerUID: *brokerUID, ControllerUID: *controllerUID, WorkerUID: *workerUID},
 			OperatorConfigRoots: operatorConfigRoots,
+			BrokerService: provision.LinuxBrokerServicePolicy{
+				ExecStart: *brokerServiceExecutable, SHA256: *brokerServiceSHA256,
+			},
 		}, provision.PreviewOperatorProvisioning, provision.BuildLinuxOperatorProvisioningPlan)
 	}
 	if *inspectProvisioning {

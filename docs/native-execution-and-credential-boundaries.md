@@ -176,7 +176,21 @@ Select `--provision-platform=wsl` for an actual WSL host; mismatched hosts are
 rejected. This returns JSON describing expected ownership, planned human review actions,
 observed OS-account/directory/service-unit metadata, and credential retention.
 The `os_review` steps are non-executable (`execution_supported=false`); this
-preview never mutates resources or grants native access.
+preview never mutates resources or grants native access. Top-level
+`protected_credentials_ready`, `native_worker_ready`, and
+`privileged_changes_applied` stay `false`; operator review is not a grant.
+The existing private broker runtime directory (`0700`) is not itself a
+controller-reachable Unix socket directory. A separate broker-owned setgid
+socket directory with an explicitly provisioned, restricted socket-access
+GID and group-traverse rights is still required before authenticated live IPC
+can be deployed. This distinction is not yet provisioned by the preview.
+For static executable provenance review, the CLI also accepts paired
+`--broker-service-executable` and `--broker-service-sha256`. Verification needs
+an independently root-owned `/etc/codemcp/credential-broker.policy` matching
+the declared values, root-controlled binary/parent paths, the installed unit's
+required restricted directives, and no unreviewed systemd drop-ins or competing
+sources. `os_review.unit.effective_verified` stays false because inspecting unit
+files cannot attest the running systemd manager's effective service state.
 
 The broker library offers an optional Linux-only `scope.inspect` transport,
 separate from the status-only command entrypoint. It requires a real broker UID,
@@ -193,6 +207,16 @@ Missing or corrupted records and changed OS evidence fail closed across
 restarts. The journal is not itself a privileged OS worker issuer: real
 independent worker identity, scoped grants and kernel access probes remain
 mandatory before native execution can be enabled.
+An optional Linux helper-side `LinuxPrivilegedAuthority` now requires root
+identity plus effective `CAP_CHOWN`, `CAP_FOWNER`, `CAP_SETUID`, and `CAP_SETGID`.
+It pins worker-root device/inode descriptors across provision/release, rejects
+foreign ownership, special files and mount crossings, and probes worker
+read/write/traversal through a separate process after the kernel switches to
+the worker UID/GID with empty supplementary groups. This library is not
+reachable from the unprivileged broker today: an independently authorized
+privileged helper service and authenticated operation transport are still
+required. Privileged positive-path integration and broker-key access denial
+have not been certified on real separately provisioned principals.
 
 **Residual scope.** This design protects CodeMCP-managed secrets from the
 less-privileged native worker when OS permissions are configured and

@@ -40,6 +40,9 @@ func ServeScopedOperations(ctx context.Context, cfg Config, authority OperationA
 		!validOperationToken(authority.Scope.Name, 128) {
 		return ErrOperationDenied
 	}
+	if err := store.validateForBroker(cfg.BrokerUID); err != nil {
+		return err
+	}
 	policy := &scopedBrokerPolicy{
 		authority: OperationAuthority{
 			Identity:             authority.Identity,

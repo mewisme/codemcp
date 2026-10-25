@@ -44,6 +44,7 @@ type OperatorPreviewRequest struct {
 	Runtime                OperatorRuntimePaths
 	Storage                Config
 	OperatorConfigRoots    []string
+	BrokerService          LinuxBrokerServicePolicy
 }
 
 type OperatorActionKind string

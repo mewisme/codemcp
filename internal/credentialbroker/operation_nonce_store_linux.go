@@ -20,6 +20,20 @@ type DurableOperationNonceStore struct {
 	brokerUID int
 }
 
+func (s *DurableOperationNonceStore) validateForBroker(brokerUID int) error {
+	if s == nil || s.brokerUID != brokerUID {
+		return ErrOperationDenied
+	}
+	fd, err := s.openDirectory()
+	if err != nil {
+		return err
+	}
+	if err := syscall.Close(fd); err != nil {
+		return errors.Join(ErrOperationDenied, err)
+	}
+	return nil
+}
+
 func NewDurableOperationNonceStore(directory string, brokerUID int) (*DurableOperationNonceStore, error) {
 	s := &DurableOperationNonceStore{directory: directory, brokerUID: brokerUID}
 	fd, err := s.openDirectory()
@@ -73,7 +87,21 @@ func (s *DurableOperationNonceStore) openDirectory() (int, error) {
 			}
 		}
 	}
+	var filesystem syscall.Statfs_t
+	if err := syscall.Fstatfs(fd, &filesystem); err != nil || !trustedNonceFilesystem(int64(filesystem.Type)) {
+		syscall.Close(fd)
+		return -1, ErrOperationDenied
+	}
 	return fd, nil
+}
+
+func trustedNonceFilesystem(kind int64) bool {
+	switch uint32(kind) {
+	case 0x01021997, 0x65735546, 0x6969, 0xff534d42, 0x517b, 0x5346544e:
+		return false
+	default:
+		return true
+	}
 }
 
 func (s *DurableOperationNonceStore) ConsumeOperationNonce(ctx context.Context, identity OperationIdentity, nonce [16]byte) error {

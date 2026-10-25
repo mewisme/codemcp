@@ -11,6 +11,19 @@ import (
 	"testing"
 )
 
+func TestDurableNonceStoreRejectsSharedFilesystemTypes(t *testing.T) {
+	for _, kind := range []int64{0x01021997, 0x65735546, 0x6969, 0xff534d42, 0x517b, 0x5346544e} {
+		if trustedNonceFilesystem(kind) || trustedNonceFilesystem(int64(int32(uint32(kind)))) {
+			t.Fatalf("shared filesystem %#x accepted for durable replay markers", kind)
+		}
+	}
+	for _, kind := range []int64{0xef53, 0x58465342, 0x9123683e} {
+		if !trustedNonceFilesystem(kind) {
+			t.Fatalf("local filesystem %#x incorrectly denied", kind)
+		}
+	}
+}
+
 func testNonceDirectory(t *testing.T) string {
 	t.Helper()
 	base, err := filepath.Abs("../../.cm")

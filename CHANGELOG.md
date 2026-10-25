@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Linux/WSL broker provisioning previews now inspect the root-owned service unit, declared hardening directives, possible systemd overrides and the operator-pinned executable digest without treating file metadata as effective systemd attestation. The CLI accepts optional `--broker-service-executable` and `--broker-service-sha256` together and explicitly reports protected credentials, worker readiness and privileged changes as false. Service installation remains an operator-reviewed, non-executable proposal.
+
+- The staged Linux native-worker privileged helper now uses kernel-checked, descriptor-pinned private-root provisioning and cleanup, and separate worker-UID/GID access probes to verify protected-path denial; an independently authenticated privileged helper deployment remains required before it can issue real worker grants. Unsupported and unprivileged execution remains denied.
+
+- Broker scoped Unix IPC now verifies its broker-owned replay-marker directory before accepting requests. Linux also rejects known unsafe shared filesystems for durable nonce markers. An opt-in isolated-namespace process fixture covers peer UID checks, replay across restart, and socket endpoint replacement without advertising native worker readiness.
+
 - The standalone `credentialbroker` CLI now exposes `--preview-provisioning` for a read-only, JSON operator review of proposed Linux/WSL broker, controller and worker accounts, runtime directories and protected key/SQLite retention across install, repair and uninstall. Account identities, storage paths and preserved operator configuration roots must be specified explicitly. It does not install services, change permissions, issue worker grants or report native execution as ready.
 
 - Linux broker IPC now supports a separately configured, kernel-peer-verified `scope.inspect` request with strict bounded framing, HMAC-bound operation scope, durable single-use nonces and response nonce verification. The response remains `NOT_READY` and cannot read credentials or authorize native workers. Unsupported platforms remain fail-closed.

@@ -13,7 +13,10 @@ var errProvisioningPreviewUntrusted = errors.New("broker provisioning preview re
 
 type provisioningPreview struct {
 	provision.OperatorPreview
-	OSReview provision.LinuxProvisioningPlan `json:"os_review"`
+	OSReview                  provision.LinuxProvisioningPlan `json:"os_review"`
+	ProtectedCredentialsReady bool                            `json:"protected_credentials_ready"`
+	NativeWorkerReady         bool                            `json:"native_worker_ready"`
+	PrivilegedChangesApplied  bool                            `json:"privileged_changes_applied"`
 }
 
 func emitProvisioningPreview(ctx context.Context, out io.Writer, req provision.OperatorPreviewRequest,
