@@ -78,9 +78,17 @@ func TestAgentReasoningToolsClaimAndOwnerAuthorization(t *testing.T) {
 			t.Fatalf("unauthorized read=%+v error=%v", denied, err)
 		}
 	}
-	denied, err := runtime.Call(parent, AgentReasoningToolName, map[string]any{"content": "not-claimed"})
-	if err != nil || !denied.IsError {
-		t.Fatalf("unclaimed append=%+v error=%v", denied, err)
+	primary, err := runtime.Call(parent, AgentReasoningToolName, map[string]any{"content": "owner's intermediate response"})
+	if err != nil || primary.IsError {
+		t.Fatalf("primary append=%+v error=%v", primary, err)
+	}
+	ownRead, err := runtime.Call(parent, AgentReasoningReadToolName, map[string]any{})
+	if err != nil || ownRead.IsError {
+		t.Fatalf("primary read=%+v error=%v", ownRead, err)
+	}
+	ownPage, ok := ownRead.StructuredContent.(SessionReasoningPage)
+	if !ok || len(ownPage.Entries) != 1 || ownPage.Entries[0].Content != "owner's intermediate response" {
+		t.Fatalf("primary reasoning=%+v", ownRead.StructuredContent)
 	}
 	oversized, err := runtime.Call(child, AgentReasoningToolName, map[string]any{"content": strings.Repeat("z", managedagent.MaxReasoningContentBytes+1)})
 	if err != nil || !oversized.IsError {

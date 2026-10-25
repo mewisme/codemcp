@@ -278,7 +278,7 @@ func callRaw(ctx context.Context, source, name string, args map[string]any) map[
 			}
 			if details.Request != nil {
 				var request map[string]any
-				if name == "ponytail_turn" || name == "caveman_turn" || name == "caveman_local_suggest" {
+				if name == "ponytail_turn" || name == "caveman_turn" || name == "caveman_local_suggest" || name == AgentReasoningToolName {
 					request = make(map[string]any, 4)
 					for _, key := range []string{"jsonrpc", "id", "method"} {
 						if value, exists := details.Request[key]; exists {
@@ -301,6 +301,9 @@ func callRaw(ctx context.Context, source, name string, args map[string]any) map[
 
 func observableToolArguments(name string, args map[string]any) map[string]any {
 	switch name {
+	case AgentReasoningToolName:
+		content, _ := args["content"].(string)
+		return map[string]any{"content_bytes": len(content), "content_redacted": true}
 	case mcpconfigwire.SetToolName:
 		summary := mcpconfigwire.SummarizeArguments(args)
 		return map[string]any{
@@ -356,7 +359,7 @@ func observableToolArguments(name string, args map[string]any) map[string]any {
 }
 
 func observableToolEnvelope(name string, value, publicArgs map[string]any) map[string]any {
-	if name == "ponytail_turn" || name == "caveman_turn" || name == "caveman_local_suggest" {
+	if name == "ponytail_turn" || name == "caveman_turn" || name == "caveman_local_suggest" || name == AgentReasoningToolName {
 		return map[string]any{"name": name, "arguments": cloneMap(publicArgs)}
 	}
 	out := cloneMap(value)

@@ -989,6 +989,30 @@ func TestManagedChildBootstrapDoesNotMandateWritingBlock(t *testing.T) {
 	}
 }
 
+func TestManagedChildBootstrapRequiresUsefulReasoningProgressWithoutPrivateThoughts(t *testing.T) {
+	bootstrap := buildAgentBootstrap(managedagent.BackendSpawnRequest{
+		AgentID: "agent_0123456789abcdef", WorkspaceID: "ws_test",
+		AttemptGeneration: 1,
+	}, "fixture-claim-token")
+	for _, required := range []string{
+		"agent_claim", "project_context", "agent_reasoning(content)",
+		"meaningful milestones", "user-facing intermediate responses",
+		"NOT private chain-of-thought", "never include credentials",
+		"one JSON argument", `{"content":"a concrete progress update"}`,
+		"agent_complete(result_markdown)",
+	} {
+		if !strings.Contains(bootstrap, required) {
+			t.Fatalf("managed child bootstrap is missing %q", required)
+		}
+	}
+	if strings.Index(bootstrap, "agent_claim") > strings.Index(bootstrap, "agent_reasoning(content)") {
+		t.Fatal("reasoning instructions must follow the claim requirement")
+	}
+	if strings.Index(bootstrap, "agent_reasoning(content)") > strings.Index(bootstrap, "agent_complete(result_markdown)") {
+		t.Fatal("reasoning progress must precede the terminal result instruction")
+	}
+}
+
 func TestAgentBackendReadinessFailsClosed(t *testing.T) {
 	manager := newBackendTestManager(t, 5)
 	backend, err := NewAgentBackend(AgentBackendOptions{

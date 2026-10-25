@@ -25,6 +25,15 @@ export function DesktopActivityRoute(props: DesktopActivityPageProps) {
       selectedKey = null
     }
   }
+  const toolKey = /^call:runtime\.tool_calls:(.+)$/.exec(selectedKey ?? "")
+  const linkedToolCall =
+    toolKey && toolKey[1].length <= 128
+      ? {
+          callId: toolKey[1],
+          tool: (params.get("tool") ?? "").slice(0, 128),
+          workspaceId: (params.get("workspace_id") ?? "").slice(0, 128),
+        }
+      : undefined
   function goToEvent(key: string | null, tab = activeTab) {
     const search = new URLSearchParams(location.search)
     if (tab === "runtime") search.delete("tab")
@@ -51,6 +60,7 @@ export function DesktopActivityRoute(props: DesktopActivityPageProps) {
       activeTab={activeTab}
       onTabChange={(tab) => goToEvent(null, tab)}
       selectedEventKey={selectedKey}
+      linkedToolCall={linkedToolCall}
       onSelectEvent={goToEvent}
       onWorkspaceChange={changeWorkspace}
     />

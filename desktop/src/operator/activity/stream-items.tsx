@@ -12,6 +12,7 @@ export function StreamItems({
   selectedKey,
   onSelect,
   readCallDetail,
+  linkedToolCall,
 }: {
   stream?: DesktopOperatorStream
   workspaceId?: string
@@ -20,6 +21,7 @@ export function StreamItems({
   selectedKey: string | null
   onSelect: (key: string | null) => void
   readCallDetail: (callId: string, workspaceId: string) => Promise<unknown>
+  linkedToolCall?: { callId: string; tool: string; workspaceId: string }
 }) {
   const events = (stream?.events ?? []).filter(
     (event) => !workspaceId || event.workspace_id === workspaceId
@@ -79,6 +81,27 @@ export function StreamItems({
         typeof event.duration_ms === "number" ? event.duration_ms : undefined,
     }
   })
+  // Deep links may outlive the bounded stream. Keep the direct canonical
+  // Activity detail read reachable without inventing a request or response.
+  if (
+    surface === "tools" &&
+    linkedToolCall &&
+    selectedKey === `call:${streamName}:${linkedToolCall.callId}` &&
+    !items.some((event) => event.call_id === linkedToolCall.callId)
+  ) {
+    items.push({
+      version: 1,
+      run_id: streamName,
+      time: "",
+      level: "info",
+      kind: "tool_call",
+      event: "tool.call.reference",
+      message: "Call reference · stream history may have expired.",
+      tool: linkedToolCall.tool,
+      call_id: linkedToolCall.callId,
+      workspace_id: linkedToolCall.workspaceId,
+    })
+  }
   return (
     <ActivityEventExplorer
       events={items}

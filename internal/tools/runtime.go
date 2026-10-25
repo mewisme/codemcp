@@ -49,6 +49,7 @@ type Runtime struct {
 	CallObserver                   CallObserver
 	SessionAccess                  *SessionWorkspaceAccessManager
 	Agents                         *managedagent.Manager
+	SessionReasoning               *SessionReasoningStore
 	Approvals                      *approval.Manager
 	Completions                    *agentcompletion.Service
 	CompletionHooks                *agentcompletion.CompletionHookBus
@@ -173,7 +174,7 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 		completionHooks.Stop()
 		return nil, errors.Join(fmt.Errorf("initialize managed agent runtime: %w", err), executions.Close())
 	}
-	runtime := &Runtime{Registry: registry, Workspaces: workspaces, Checkpoints: checkpoints, Upstream: upstreams, SessionAccess: NewSessionWorkspaceAccessManager(), Agents: agents, Approvals: approval.NewManager(identity.ID), Completions: completions, CompletionHooks: completionHooks, Executions: executions, Shell: shell, Processes: processes, BackgroundDeliveries: backgroundDeliveries, LoopGuard: NewToolLoopGuard(), InstructionChanges: instructioncontext.NewChangeStream(), PlanExecutions: plandoc.NewExecutionManager(), PlanWorktrees: plandoc.NewWorktreeManager(), TempDirectories: NewTempDirectoryManager(workspaces), Semantic: semantic.NewManager(semantic.ManagerOptions{}), ponytailManager: ponytail.NewManager(integrationConfig.Ponytail.Active, ponytail.Mode(integrationConfig.Ponytail.Mode)), cavemanManager: caveman.NewManager(integrationConfig.Caveman.Active, caveman.Mode(integrationConfig.Caveman.Mode)), fanoutManager: fanout.NewManager(integrationConfig.Fanout.Active, fanout.Mode(integrationConfig.Fanout.Mode))}
+	runtime := &Runtime{Registry: registry, Workspaces: workspaces, Checkpoints: checkpoints, Upstream: upstreams, SessionAccess: NewSessionWorkspaceAccessManager(), Agents: agents, SessionReasoning: NewSessionReasoningStore(), Approvals: approval.NewManager(identity.ID), Completions: completions, CompletionHooks: completionHooks, Executions: executions, Shell: shell, Processes: processes, BackgroundDeliveries: backgroundDeliveries, LoopGuard: NewToolLoopGuard(), InstructionChanges: instructioncontext.NewChangeStream(), PlanExecutions: plandoc.NewExecutionManager(), PlanWorktrees: plandoc.NewWorktreeManager(), TempDirectories: NewTempDirectoryManager(workspaces), Semantic: semantic.NewManager(semantic.ManagerOptions{}), ponytailManager: ponytail.NewManager(integrationConfig.Ponytail.Active, ponytail.Mode(integrationConfig.Ponytail.Mode)), cavemanManager: caveman.NewManager(integrationConfig.Caveman.Active, caveman.Mode(integrationConfig.Caveman.Mode)), fanoutManager: fanout.NewManager(integrationConfig.Fanout.Active, fanout.Mode(integrationConfig.Fanout.Mode))}
 	runtime.PlanLeaseRecoveryAuthorization = runtime.authorizeApprovedLeaseRecovery
 	runtime.managedResourceReaper = newManagedResourceReaper(func(snapshot managedagent.Snapshot) {
 		runtime.cleanupManagedAttempt(shellruntime.AgentIdentity{ID: string(snapshot.ID), Generation: snapshot.AttemptGeneration})
@@ -631,6 +632,23 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 		raw["session"] = map[string]any{"hash": sessionHash, "access": sessionAccess, "workspace_count": sessionWorkspaceCount}
 	}
 	r.observeCall(CallObservation{CallID: callID, Phase: "start", Source: source, Tool: name, WorkspaceID: workspaceID, Raw: raw, SessionHash: sessionHash, SessionAccess: sessionAccess, SessionWorkspaceCount: sessionWorkspaceCount, ReceivedByInstanceID: receivedBy})
+	// One metadata-only entry per admitted call shares the private reasoning
+	// sequence. Activity remains the authority for call request/response detail.
+	if preflightErr == nil && forcedResult == nil && stateIdentity != "" &&
+		name != AgentReasoningToolName && name != AgentReasoningReadToolName &&
+		name != AgentClaimToolName && r.Agents != nil {
+		if binding, known := r.Agents.SessionBinding(stateIdentity); known {
+			if binding.Active {
+				callWorkspace := workspaceID
+				if callWorkspace == "" {
+					callWorkspace = binding.WorkspaceID
+				}
+				r.Agents.ObserveClaimedToolCall(stateIdentity, name, callID, callWorkspace)
+			}
+		} else if r.SessionReasoning != nil {
+			r.SessionReasoning.appendToolCall(RuntimeStateKey(ctx), name, callID, workspaceID)
+		}
+	}
 
 	result, err := Result{}, preflightErr
 	var admissionWaitMS int64
@@ -822,8 +840,9 @@ func (r *Runtime) nextCallID() string {
 }
 
 func observedResult(name string, result Result) any {
-	if name == "screenshot" {
-		// Screen pixels must never enter the activity journal or tool-call logs.
+	if name == "screenshot" || name == AgentReasoningToolName || name == AgentReasoningReadToolName {
+		// Screen pixels and session-private intermediate responses must never
+		// enter the shared activity journal or generic tool-call logs.
 		return map[string]any{"result_type": result.ResultType, "is_error": result.IsError, "content_blocks": len(result.Content)}
 	}
 	if name != "run_command" {

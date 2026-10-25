@@ -504,7 +504,11 @@ func buildAgentBootstrap(request managedagent.BackendSpawnRequest, token string)
 			"After a successful claim, load fresh canonical workspace context by calling project_context for workspace %s with memory enabled before substantial work. "+
 			"Merge that fresh workspace/project/user context with only the self-contained delegated task below; no parent transcript has been copied into this chat. "+
 			"If delegated context conflicts with freshly loaded canonical workspace context, the fresh canonical context wins.\n\n"+
-			"Work only on the delegated task. You may send substantive intermediate response text with agent_reasoning(content), separate from agent_complete; do not include secrets or private chain-of-thought. "+
+			"Work only on the delegated task. For nontrivial or multi-step work, use agent_reasoning(content) after a successful claim and loading project context to report the next concrete action, then again when meaningful milestones, findings, blockers, or decisions occur. "+
+			"Call the CodeMCP MCP tool named agent_reasoning with one JSON argument {\"content\":\"a concrete progress update\"}; do not supply agent_id or an attempt token, because the trusted claim binds the response. Content must be nonempty UTF-8 and at most 8192 bytes. "+
+			"These are substantive user-facing intermediate responses, not merely generic status summaries and NOT private chain-of-thought. Explain relevant evidence, decisions, tradeoffs, and what was verified or remains when useful; never include credentials, secrets, private scratchpad, or sensitive raw tool arguments. "+
+			"Do not call agent_reasoning with boilerplate, fabricated progress, or the final answer; avoid redundant updates and never let progress reporting replace doing the work. "+
+			"Use agent_reasoning before agent_complete, since agent_complete must remain your final CodeMCP tool call. "+
 			"When the task reaches a terminal outcome, send the COMPLETE intended final response as verbatim Markdown in agent_complete(result_markdown), with no arbitrary length limit. "+
 			"Keep agent_complete(summary) short as metadata; result_markdown becomes the canonical result, ahead of Copy and DOM fallback. "+
 			"Call agent_complete as the final CodeMCP tool call before your final response; the final ChatGPT message can briefly confirm completion. "+

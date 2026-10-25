@@ -59,6 +59,7 @@ export interface DesktopActivityPageProps {
   readCallDetail?: (callId: string, workspaceId: string) => Promise<unknown>
   onWorkspaceChange?: (workspaceId: string) => void
   selectedEventKey?: string | null
+  linkedToolCall?: { callId: string; tool: string; workspaceId: string }
   onSelectEvent?: (key: string | null) => void
   activeTab?: ActivityTab
   onTabChange?: (tab: ActivityTab) => void
@@ -86,6 +87,7 @@ export function DesktopActivityPage({
   readCallDetail: injectedReadDetail,
   onWorkspaceChange,
   selectedEventKey,
+  linkedToolCall,
   onSelectEvent,
   activeTab: controlledTab,
   onTabChange,
@@ -520,6 +522,7 @@ export function DesktopActivityPage({
             <StreamItems
               stream={streams[stream]}
               streamName={stream}
+              linkedToolCall={name === "tools" ? linkedToolCall : undefined}
               surface={name}
               workspaceId={selectedWorkspaceId}
               selectedKey={selectedKey}

@@ -16,6 +16,9 @@ export interface OperatorReasoningEntry {
   sequence: number
   source: string
   content: string
+  tool?: string
+  call_id?: string
+  workspace_id?: string
   time: string
 }
 
@@ -34,30 +37,67 @@ export async function readOperatorAgentReasoning(
   binding?: OperatorBinding,
   timeoutMS = 1000
 ): Promise<OperatorReasoningPage> {
-  if (!/^agent_[0-9a-f]{16}$/.test(agentId) || !Number.isSafeInteger(afterSequence) || afterSequence < 0 ||
-      !Number.isSafeInteger(timeoutMS) || timeoutMS < 0 || timeoutMS > 10000) {
+  if (
+    !/^agent_[0-9a-f]{16}$/.test(agentId) ||
+    !Number.isSafeInteger(afterSequence) ||
+    afterSequence < 0 ||
+    !Number.isSafeInteger(timeoutMS) ||
+    timeoutMS < 0 ||
+    timeoutMS > 10000
+  ) {
     throw new Error("Invalid managed-agent reasoning request")
   }
-  const response = object(await invokeDesktopRuntimeOperation<unknown>(
-    "managed-agent.reasoning",
-    { agent_id: agentId, after_sequence: afterSequence, timeout_ms: timeoutMS },
-    false, targetId, binding?.generation, binding?.runId
-  ))
+  const response = object(
+    await invokeDesktopRuntimeOperation<unknown>(
+      "managed-agent.reasoning",
+      {
+        agent_id: agentId,
+        after_sequence: afterSequence,
+        timeout_ms: timeoutMS,
+      },
+      false,
+      targetId,
+      binding?.generation,
+      binding?.runId
+    )
+  )
   const sequence = response.latest_sequence
   const entries = response.entries
-  if (!Number.isSafeInteger(sequence) || (sequence as number) < 0 ||
-      typeof response.history_complete !== "boolean" || typeof response.terminal !== "boolean" ||
-      !Array.isArray(entries) || entries.length > 64 ||
-      !entries.every((value) => {
-        if (!value || typeof value !== "object" || Array.isArray(value)) return false
-        const item = value as Record<string, unknown>
-        return item.agent_id === agentId &&
-          typeof item.source === "string" && typeof item.content === "string" &&
-          new TextEncoder().encode(item.content).length <= 8192 &&
-          typeof item.time === "string" &&
-          Number.isSafeInteger(item.sequence) && (item.sequence as number) > afterSequence &&
-          Number.isSafeInteger(item.turn) && Number.isSafeInteger(item.attempt_generation)
-      })) {
+  if (
+    !Number.isSafeInteger(sequence) ||
+    (sequence as number) < 0 ||
+    typeof response.history_complete !== "boolean" ||
+    typeof response.terminal !== "boolean" ||
+    !Array.isArray(entries) ||
+    entries.length > 64 ||
+    !entries.every((value) => {
+      if (!value || typeof value !== "object" || Array.isArray(value))
+        return false
+      const item = value as Record<string, unknown>
+      const toolCall = item.source === "tool_call"
+      return (
+        item.agent_id === agentId &&
+        typeof item.source === "string" &&
+        typeof item.content === "string" &&
+        (!toolCall ||
+          (typeof item.tool === "string" &&
+            item.tool.length > 0 &&
+            item.tool.length <= 128 &&
+            typeof item.call_id === "string" &&
+            item.call_id.length > 0 &&
+            item.call_id.length <= 128)) &&
+        (toolCall || (item.tool === undefined && item.call_id === undefined)) &&
+        (item.workspace_id === undefined ||
+          typeof item.workspace_id === "string") &&
+        new TextEncoder().encode(item.content).length <= 8192 &&
+        typeof item.time === "string" &&
+        Number.isSafeInteger(item.sequence) &&
+        (item.sequence as number) > afterSequence &&
+        Number.isSafeInteger(item.turn) &&
+        Number.isSafeInteger(item.attempt_generation)
+      )
+    })
+  ) {
     throw new Error("Invalid canonical reasoning response")
   }
   return response as unknown as OperatorReasoningPage

@@ -13,8 +13,9 @@ const (
 	MaxReasoningContentBytes = 8192
 	MaxReasoningEntries      = 64
 
-	ReasoningSourceBackend = "chatgpt-web"
-	ReasoningSourceClaimed = "agent_reasoning"
+	ReasoningSourceBackend  = "chatgpt-web"
+	ReasoningSourceClaimed  = "agent_reasoning"
+	ReasoningSourceToolCall = "tool_call"
 )
 
 // ReasoningEntry is private to the owning controller; it must not enter
@@ -22,11 +23,35 @@ const (
 type ReasoningEntry struct {
 	Source            string    `json:"source"`
 	Content           string    `json:"content"`
+	Tool              string    `json:"tool,omitempty"`
+	CallID            string    `json:"call_id,omitempty"`
+	WorkspaceID       string    `json:"workspace_id,omitempty"`
 	AgentID           ID        `json:"agent_id"`
 	AttemptGeneration uint64    `json:"attempt_generation"`
 	Turn              uint64    `json:"turn"`
 	Sequence          uint64    `json:"sequence"`
 	Time              time.Time `json:"time"`
+}
+
+// ObserveClaimedToolCall adds an invocation reference, not call payloads, to
+// the same private timeline as managed reasoning. Identity is server-bound.
+func (manager *Manager) ObserveClaimedToolCall(identity, tool, callID, workspaceID string) bool {
+	if manager == nil || identity == "" || tool == "" || callID == "" || len(tool) > 128 || len(callID) > 128 {
+		return false
+	}
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	if manager.closed {
+		return false
+	}
+	item, err := manager.claimedEntryLocked(identity)
+	if err != nil {
+		return false
+	}
+	value := manager.appendReasoningLocked(item, ReasoningSourceToolCall, "")
+	value.Tool, value.CallID, value.WorkspaceID = tool, callID, workspaceID
+	item.reasoning[len(item.reasoning)-1] = value
+	return true
 }
 
 // ReasoningPage is a private, owner-authorized projection. It is deliberately
