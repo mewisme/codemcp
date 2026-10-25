@@ -260,6 +260,35 @@ function setup(
 }
 
 describe("Desktop Activity event explorer", () => {
+  it("opens canonical call detail from a deep link after the stream record is evicted", async () => {
+    const { readCallDetail } = setup(
+      "/activity/events/call%3Aruntime.tool_calls%3Acall_archived?tab=tools&tool=run_command&workspace_id=work_a"
+    )
+    await waitFor(() =>
+      expect(readCallDetail).toHaveBeenCalledWith("call_archived", "work_a")
+    )
+    expect(screen.getByRole("tab", { name: "Tool calls" })).toHaveAttribute(
+      "data-state",
+      "active"
+    )
+  })
+
+  it("opens an existing tool call by its canonical Activity record key", async () => {
+    const { readCallDetail } = setup(
+      "/activity/events/call%3Aruntime.tool_calls%3Acall_17?tab=tools&tool=project_context&workspace_id=work_a"
+    )
+    await waitFor(() =>
+      expect(readCallDetail).toHaveBeenCalledWith("call_17", "work_a")
+    )
+    expect(screen.getByRole("tab", { name: "Tool calls" })).toHaveAttribute(
+      "data-state",
+      "active"
+    )
+    expect(screen.getByTestId("route")).toHaveTextContent(
+      "call%3Aruntime.tool_calls%3Acall_17"
+    )
+  })
+
   it.each(["titlebar", "header"] as const)(
     "keeps a single active tab action group in the %s shell slot",
     async (layout) => {
@@ -723,6 +752,105 @@ function renderToolDetail(
 }
 
 describe("Desktop Activity canonical detail inspector", () => {
+  it("renders failed tool diagnostics from the canonical error.result envelope", async () => {
+    const read = vi.fn().mockResolvedValue({
+      call_id: "call_scoped",
+      status: "error",
+      phase: "finish",
+      request: { arguments: { operation: "inspect" } },
+      error: {
+        classification: "error",
+        message: "untrusted private details",
+        result: {
+          isError: true,
+          content: [{ type: "text", text: "sensitive internal command" }],
+          structuredContent: {
+            error: {
+              code: "protected_state_access",
+              reason_code: "protected_state_path_token",
+              guard: "workspace.shell.protected_state",
+              message: "Access to protected state denied.",
+              approvable: false,
+              retryable: false,
+              recovery: {
+                action: "use_supported_tool",
+                suggestion: "Use a dedicated CodeMCP tool.",
+              },
+              private_key: "hidden-extra",
+            },
+          },
+        },
+      },
+    })
+    renderToolDetail(read, "ws_event")
+    const panel = await screen.findByRole("region", {
+      name: "Tool guard diagnostics",
+    })
+    expect(panel).toHaveTextContent("protected_state_path_token")
+    expect(panel).toHaveTextContent("Use a dedicated CodeMCP tool.")
+    expect(screen.getByText("Request arguments")).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent("hidden-extra")
+    expect(document.body).not.toHaveTextContent("sensitive internal command")
+    expect(document.body).not.toHaveTextContent("untrusted private details")
+  })
+
+  it("renders allowlisted guard diagnostics after request without exposing extra fields", async () => {
+    const read = vi.fn().mockResolvedValue({
+      call_id: "call_scoped",
+      request: { arguments: { operation: "inspect" } },
+      response: {
+        isError: true,
+        content: [{ type: "text", text: "Denied" }],
+        structuredContent: {
+          error: {
+            code: "CONTROL_PLANE_DENIED",
+            reason_code: "MCP_SHELL_GUARD",
+            guard: "control-plane",
+            message: "Protected operation",
+            approvable: false,
+            retryable: true,
+            recovery: {
+              action: "use operator API",
+              suggestion: "Request scoped access",
+              secret: "hidden-extra",
+            },
+            private_key: "hidden-extra",
+          },
+        },
+      },
+    })
+    renderToolDetail(read, "ws_event")
+    const panel = await screen.findByRole("region", {
+      name: "Tool guard diagnostics",
+    })
+    expect(panel).toHaveTextContent("CONTROL_PLANE_DENIED")
+    expect(panel).toHaveTextContent("MCP_SHELL_GUARD")
+    expect(panel).toHaveTextContent("control-plane")
+    expect(panel).toHaveTextContent("Protected operation")
+    expect(panel).toHaveTextContent("use operator API")
+    expect(panel).toHaveTextContent("Request scoped access")
+    expect(panel).toHaveTextContent("RetryableYes")
+    expect(panel).not.toHaveTextContent("hidden-extra")
+    expect(document.body).not.toHaveTextContent("hidden-extra")
+    expect(screen.getByText("Request arguments")).toBeInTheDocument()
+  })
+
+  it("does not mistake unstructured failed results for safe guard diagnostics", async () => {
+    renderToolDetail(
+      vi.fn().mockResolvedValue({
+        response: {
+          isError: true,
+          content: [{ type: "text", text: "failure" }],
+        },
+      }),
+      "ws_event"
+    )
+    await screen.findByText("Response")
+    expect(
+      screen.queryByRole("region", { name: "Tool guard diagnostics" })
+    ).toBeNull()
+  })
+
   it("shows start-only request immediately and response only after the finish update", async () => {
     const user = userEvent.setup()
     const request = {

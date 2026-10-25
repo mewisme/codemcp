@@ -115,6 +115,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- MCP shell, workspace, plan execution and native-broker denials now provide stable guard and reason codes with safe recovery guidance. The Desktop Activity inspector shows these diagnostics for failed tool calls, while private control-plane paths and execution details stay out of guard results and activity records; HTTP and stdio MCP clients receive the same structured denial information.
+
 - Protected native-worker broker admission now rejects nil or canceled readiness probes without spawning workers, classifies nonready transport, version and missing-grant errors, and omits untrusted broker status/error text from diagnostics. No readiness-only response grants protected worker execution.
 
 - Protected worker resource-service operations reject missing contexts before grant or OS authority calls. Broker scoped credential operations also recheck canceled contexts after authorizer callbacks and storage verification to prevent authorization or vault work after a request was withdrawn.

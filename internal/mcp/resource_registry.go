@@ -447,7 +447,7 @@ func (e *FeatureExecutor) ReadResource(ctx context.Context, rawURI string) (Reso
 		}
 		resolution, accessErr := e.Tools.ResolveWorkspaceAccess(ctx, parsed.WorkspaceID)
 		if accessErr != nil {
-			return ResourceReadResult{}, NewErrorData(ErrInvalidParams, "Resource access denied", map[string]any{"uri": parsed.URI})
+			return ResourceReadResult{}, WorkspaceScopeDeniedError("Resource access denied", parsed.URI)
 		}
 		parsed.WorkspaceID = resolution.WorkspaceID
 		canonical, uriErr := WorkspaceResourceURI(parsed.WorkspaceID, parsed.Path)

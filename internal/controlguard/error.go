@@ -27,6 +27,7 @@ type Invocation struct {
 
 type Error struct {
 	Code       Code        `json:"code"`
+	ReasonCode string      `json:"reason_code,omitempty"`
 	Message    string      `json:"message"`
 	Approvable bool        `json:"approvable"`
 	Invocation *Invocation `json:"invocation,omitempty"`
@@ -34,6 +35,12 @@ type Error struct {
 
 func New(code Code, message string, approvable bool, invocation *Invocation) *Error {
 	return &Error{Code: code, Message: strings.TrimSpace(message), Approvable: approvable, Invocation: cloneInvocation(invocation)}
+}
+
+func NewReason(code Code, reasonCode, message string, approvable bool, invocation *Invocation) *Error {
+	err := New(code, message, approvable, invocation)
+	err.ReasonCode = strings.TrimSpace(reasonCode)
+	return err
 }
 
 func (e *Error) Error() string {

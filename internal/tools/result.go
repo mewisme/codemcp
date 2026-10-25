@@ -103,6 +103,9 @@ func JSONResult(value any) Result {
 }
 
 func ErrorResult(err error) Result {
+	if diagnostic, ok := diagnosticErrorResult(err); ok {
+		return diagnostic
+	}
 	message := "tool execution failed"
 	if err != nil {
 		message = err.Error()

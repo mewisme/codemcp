@@ -55,6 +55,85 @@ export interface CanonicalCallDetail {
   diagnostic?: { redacted?: boolean; truncated?: boolean }
 }
 
+export interface SafeGuardError {
+  code: string
+  reason_code?: string
+  guard?: string
+  message?: string
+  approvable?: boolean
+  retryable?: boolean
+  recovery?: { action?: string; suggestion?: string }
+}
+
+export function safeGuardError(response: unknown): SafeGuardError | null {
+  if (!response || typeof response !== "object" || Array.isArray(response))
+    return null
+  const result = response as Record<string, unknown>
+  if (result.isError !== true) return null
+  const structured = result.structuredContent
+  if (
+    !structured ||
+    typeof structured !== "object" ||
+    Array.isArray(structured)
+  )
+    return null
+  const error = (structured as Record<string, unknown>).error
+  if (!error || typeof error !== "object" || Array.isArray(error)) return null
+  const value = error as Record<string, unknown>
+  if (typeof value.code !== "string" || !value.code.trim()) return null
+  const optionalText = (key: string) =>
+    typeof value[key] === "string"
+      ? (value[key] as string).slice(0, 1024)
+      : undefined
+  const recovery = value.recovery
+  const safeRecovery =
+    recovery && typeof recovery === "object" && !Array.isArray(recovery)
+      ? (recovery as Record<string, unknown>)
+      : null
+  return {
+    code: value.code.slice(0, 128),
+    reason_code: optionalText("reason_code"),
+    guard: optionalText("guard"),
+    message: optionalText("message"),
+    approvable:
+      typeof value.approvable === "boolean" ? value.approvable : undefined,
+    retryable:
+      typeof value.retryable === "boolean" ? value.retryable : undefined,
+    recovery: safeRecovery
+      ? {
+          action:
+            typeof safeRecovery.action === "string"
+              ? safeRecovery.action.slice(0, 1024)
+              : undefined,
+          suggestion:
+            typeof safeRecovery.suggestion === "string"
+              ? safeRecovery.suggestion.slice(0, 1024)
+              : undefined,
+        }
+      : undefined,
+  }
+}
+
+export function publicToolResponse(response: unknown): unknown {
+  const error = safeGuardError(response)
+  return error ? { isError: true, structuredContent: { error } } : response
+}
+
+export function toolErrorResult(error: unknown): unknown {
+  if (!error || typeof error !== "object" || Array.isArray(error))
+    return undefined
+  return (error as Record<string, unknown>).result
+}
+
+export function publicToolErrorDetail(error: unknown): unknown {
+  const guard = safeGuardError(toolErrorResult(error))
+  if (!guard) return error
+  return {
+    classification: "error",
+    result: { isError: true, structuredContent: { error: guard } },
+  }
+}
+
 /** Match the TUI request projection while preserving the enclosing request. */
 export function toolCallArguments(request: unknown): unknown {
   if (request === null || typeof request !== "object" || Array.isArray(request))
@@ -87,8 +166,12 @@ export function publicToolCallPayload(
           arguments: toolCallArguments(detail.request),
         }
       : {}),
-    ...(detail.response !== undefined ? { response: detail.response } : {}),
-    ...(detail.error !== undefined ? { error: detail.error } : {}),
+    ...(detail.response !== undefined
+      ? { response: publicToolResponse(detail.response) }
+      : {}),
+    ...(detail.error !== undefined
+      ? { error: publicToolErrorDetail(detail.error) }
+      : {}),
     ...(detail.request !== undefined ? { request: detail.request } : {}),
     ...(detail.diagnostic ? { diagnostic: detail.diagnostic } : {}),
   }
@@ -110,9 +193,11 @@ export function publicInspectorJson(
               ? { request: detail.request }
               : {}),
             ...(detail.response !== undefined
-              ? { response: detail.response }
+              ? { response: publicToolResponse(detail.response) }
               : {}),
-            ...(detail.error !== undefined ? { error: detail.error } : {}),
+            ...(detail.error !== undefined
+              ? { error: publicToolErrorDetail(detail.error) }
+              : {}),
             ...(detail.diagnostic ? { diagnostic: detail.diagnostic } : {}),
           },
         }

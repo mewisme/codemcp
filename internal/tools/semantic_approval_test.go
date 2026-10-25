@@ -73,7 +73,7 @@ func TestSemanticApprovalRiskMappingsPreserveOrTightenNativeAllow(t *testing.T) 
 					t.Fatalf("review result=%#v stat=%v", result, statErr)
 				}
 			case tc.wantDeny:
-				if !result.IsError || result.StructuredContent != nil || statErr == nil || !strings.Contains(result.Content[0].Text, "semantic risk critical") {
+				if !result.IsError || result.StructuredContent == nil || statErr == nil || !strings.Contains(result.Content[0].Text, "semantic risk critical") {
 					t.Fatalf("deny result=%#v stat=%v", result, statErr)
 				}
 			}
@@ -179,7 +179,7 @@ func TestSemanticApprovalFailureModeDenyNeverCreatesReviewOrSideEffect(t *testin
 	result, err := runtime.Call(semanticApprovalContext("fail-deny"), "run_command", map[string]any{
 		"workspace_id": workspaceID, "command": "touch " + filepath.Base(target),
 	})
-	if err != nil || !result.IsError || result.StructuredContent != nil {
+	if err != nil || !result.IsError || result.StructuredContent == nil {
 		t.Fatalf("deny failure result=%#v err=%v", result, err)
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
@@ -201,7 +201,7 @@ func TestSemanticApprovalWithoutReviewCorrelationBlocksMutation(t *testing.T) {
 	result, err := runtime.Call(context.Background(), "run_command", map[string]any{
 		"workspace_id": workspaceID, "command": "touch " + filepath.Base(target),
 	})
-	if err != nil || !result.IsError || result.StructuredContent != nil {
+	if err != nil || !result.IsError || result.StructuredContent == nil {
 		t.Fatalf("uncorrelated result=%#v err=%v", result, err)
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {

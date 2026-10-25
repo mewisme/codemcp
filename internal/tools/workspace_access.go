@@ -2,10 +2,16 @@ package tools
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 )
+
+type workspaceAccessFailure struct {
+	reasonCode string
+	message    string
+}
+
+func (failure *workspaceAccessFailure) Error() string { return failure.message }
 
 type WorkspaceAccessResolution struct {
 	WorkspaceID           string
@@ -20,10 +26,10 @@ func (r *Runtime) ResolveWorkspaceAccess(ctx context.Context, requested string) 
 		requested = bound
 	}
 	if requested == "" {
-		return WorkspaceAccessResolution{}, errors.New("workspace_id is required")
+		return WorkspaceAccessResolution{}, &workspaceAccessFailure{reasonCode: "workspace_required", message: "workspace_id is required"}
 	}
 	if r == nil || r.Workspaces == nil {
-		return WorkspaceAccessResolution{}, errors.New("workspace manager is unavailable")
+		return WorkspaceAccessResolution{}, &workspaceAccessFailure{reasonCode: "workspace_manager_unavailable", message: "workspace manager is unavailable"}
 	}
 
 	canonical, err := r.Workspaces.CanonicalID(requested)
@@ -36,7 +42,7 @@ func (r *Runtime) ResolveWorkspaceAccess(ctx context.Context, requested string) 
 			return WorkspaceAccessResolution{}, boundErr
 		}
 		if canonical != boundCanonical {
-			return WorkspaceAccessResolution{}, fmt.Errorf("tool call is bound to workspace %s and cannot access workspace %s", boundCanonical, canonical)
+			return WorkspaceAccessResolution{}, &workspaceAccessFailure{reasonCode: "workspace_bound_mismatch", message: fmt.Sprintf("tool call is bound to workspace %s and cannot access workspace %s", boundCanonical, canonical)}
 		}
 	}
 
@@ -51,10 +57,10 @@ func (r *Runtime) ResolveWorkspaceAccess(ctx context.Context, requested string) 
 				return WorkspaceAccessResolution{}, bindErr
 			}
 			if !binding.Active {
-				return WorkspaceAccessResolution{}, fmt.Errorf("managed child session for agent %s is no longer active", binding.AgentID)
+				return WorkspaceAccessResolution{}, &workspaceAccessFailure{reasonCode: "managed_session_inactive", message: fmt.Sprintf("managed child session for agent %s is no longer active", binding.AgentID)}
 			}
 			if canonical != boundCanonical {
-				return WorkspaceAccessResolution{}, fmt.Errorf("managed child session for agent %s is bound to workspace %s and cannot access workspace %s", binding.AgentID, boundCanonical, canonical)
+				return WorkspaceAccessResolution{}, &workspaceAccessFailure{reasonCode: "managed_workspace_mismatch", message: fmt.Sprintf("managed child session for agent %s is bound to workspace %s and cannot access workspace %s", binding.AgentID, boundCanonical, canonical)}
 			}
 			resolution.WorkspaceID = boundCanonical
 			resolution.SessionAccess = SessionWorkspaceAccessClaimed

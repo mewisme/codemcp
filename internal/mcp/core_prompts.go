@@ -114,7 +114,7 @@ func authorizedPromptWorkspace(ctx context.Context, runtime *tools.Runtime, boun
 	}
 	resolution, err := runtime.ResolveWorkspaceAccess(ctx, requested)
 	if err != nil {
-		return "", NewError(ErrInvalidParams, "prompt workspace access denied")
+		return "", WorkspaceScopeDeniedError("prompt workspace access denied", "")
 	}
 	return resolution.WorkspaceID, nil
 }

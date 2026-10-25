@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -769,6 +770,45 @@ func TestShellPolicyBlocksProtectedControlPlaneReads(t *testing.T) {
 	cache := filepath.Join(workspaceRoot, ".cm", "tmp", "go-build-cache")
 	if err := manager.ValidateShellCommand(item.ID, workspaceRoot, "GOCACHE="+cache+" go test ./internal/configformat"); err != nil {
 		t.Fatalf("workspace-local Go cache was rejected: %v", err)
+	}
+}
+
+func TestProtectedShellDenialDiagnostics(t *testing.T) {
+	home := t.TempDir()
+	protected := filepath.Join(home, ".cm")
+	workspaceRoot := filepath.Join(home, "project")
+	for _, path := range []string{protected, workspaceRoot} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manager := NewManager(filepath.Join(protected, "workspaces.json"))
+	manager.protectedRoot = canonicalRoot(protected)
+	item, err := manager.Register(workspaceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := []struct{ command, reason string }{
+		{"cat " + filepath.Join(protected, "config.json"), "protected_state_text_reference"},
+		{`cat ../.cm/config.json`, "protected_state_path_token"},
+		{`bash -c 'cat ../.cm/config.json'`, "protected_nested_shell"},
+		{`cat 'unterminated`, "protected_shell_parse"},
+	}
+	for _, check := range checks {
+		err := manager.ValidateShellCommand(item.ID, workspaceRoot, check.command)
+		guard, ok := controlguard.As(err)
+		if !ok || guard.Code != controlguard.CodeProtectedState || guard.ReasonCode != check.reason || guard.Approvable || guard.Invocation != nil {
+			t.Errorf("command %q: guard=%+v err=%v, want reason %s", check.command, guard, err, check.reason)
+			continue
+		}
+		if strings.Contains(err.Error(), protected) || !strings.Contains(err.Error(), "CodeMCP tools") {
+			t.Errorf("diagnostic exposed protected location or omitted recovery: %v", err)
+		}
+	}
+	depthErr := manager.validateProtectedShellAccess(workspaceRoot, "echo safe", maxNestedShellDepth)
+	var depthDenied *protectedShellDenial
+	if !errors.As(depthErr, &depthDenied) || depthDenied.reason != "protected_shell_depth" {
+		t.Fatalf("depth guard reason: %v", depthErr)
 	}
 }
 

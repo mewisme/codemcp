@@ -633,7 +633,7 @@ func TestRuntimeInlineApprovalRejectsFakeChallengeAndSessionMismatch(t *testing.
 func TestRuntimeDoesNotChallengeNonApprovableGuard(t *testing.T) {
 	runtime, workspaceID := newApprovalRuntime(t)
 	result, err := runtime.Call(approvalContext("session-a"), "hard_guarded_action", map[string]any{"workspace_id": workspaceID, "command": "read protected state"})
-	if err != nil || !result.IsError || result.StructuredContent != nil || !strings.Contains(result.Content[0].Text, "protected state access denied") {
+	if err != nil || !result.IsError || result.StructuredContent == nil || !strings.Contains(result.Content[0].Text, "MCP shell cannot access CodeMCP private control-plane state") {
 		t.Fatalf("hard guard = %#v err=%v", result, err)
 	}
 	if requests := runtime.Approvals.List(approval.Filter{}); len(requests) != 0 {

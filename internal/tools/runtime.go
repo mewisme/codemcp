@@ -735,6 +735,9 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 			if len(result.Content) > 0 {
 				message = result.Content[0].Text
 			}
+			if diagnostic, ok := result.StructuredContent.(errorDiagnosticResponse); ok {
+				message = diagnostic.Error.Message
+			}
 		}
 		observedMessage := observableToolMessage(name, status, message)
 		if r.Agents != nil && name == AgentClaimToolName && !result.IsError {
@@ -760,6 +763,10 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 		if r.toolCallCancelRequested(callID) {
 			message = "Tool call cancelled by operator"
 		}
+	}
+	if diagnostic, ok := describeToolError(err); ok {
+		message = diagnostic.Message
+		finishRaw["error_diagnostic"] = diagnostic
 	}
 	finishRaw["status"] = status
 	finishRaw["error"] = message
@@ -857,6 +864,15 @@ func observedResult(name string, result Result) any {
 		// Screen pixels and session-private intermediate responses must never
 		// enter the shared activity journal or generic tool-call logs.
 		return map[string]any{"result_type": result.ResultType, "is_error": result.IsError, "content_blocks": len(result.Content)}
+	}
+	if result.IsError {
+		if diagnostic, ok := result.StructuredContent.(errorDiagnosticResponse); ok {
+			return map[string]any{
+				"isError":           true,
+				"resultType":        result.ResultType,
+				"structuredContent": diagnostic,
+			}
+		}
 	}
 	if name != "run_command" {
 		return result

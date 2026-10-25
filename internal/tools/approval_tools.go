@@ -63,7 +63,7 @@ func approvalRequiredResult(challenge approval.Challenge) Result {
 		Code: "approval_required", ChallengeID: challenge.ID, WorkspaceID: challenge.WorkspaceID, TargetTool: challenge.TargetTool, Arguments: arguments,
 		GuardCode: string(challenge.GuardCode), Reason: reason, Command: command, ExpiresAt: challenge.ExpiresAt, Instruction: instruction,
 	}
-	text := "This action requires local approval. " + instruction
+	text := "This action requires local approval (guard: " + string(challenge.GuardCode) + "). " + instruction
 	return Result{Content: []Content{{Type: "text", Text: text}}, StructuredContent: response, IsError: true, ResultType: "complete"}
 }
 

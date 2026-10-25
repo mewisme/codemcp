@@ -46,3 +46,20 @@ func ProtocolError(err error) *Error {
 func ResourceNotFoundError(uri string) *Error {
 	return NewErrorData(ErrInvalidParams, "Resource not found", map[string]any{"uri": strings.TrimSpace(uri)})
 }
+
+func WorkspaceScopeDeniedError(message, uri string) *Error {
+	data := map[string]any{
+		"code":        "workspace_scope_denied",
+		"reason_code": "workspace_access_denied",
+		"approvable":  false,
+		"retryable":   false,
+		"recovery": map[string]string{
+			"action":     "use_authorized_workspace",
+			"suggestion": "Use a workspace already authorized for this session; call workspace_list and project_context before retrying.",
+		},
+	}
+	if uri = strings.TrimSpace(uri); uri != "" {
+		data["uri"] = uri
+	}
+	return NewErrorData(ErrInvalidParams, message, data)
+}

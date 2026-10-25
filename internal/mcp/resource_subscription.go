@@ -42,7 +42,7 @@ func (e *FeatureExecutor) AuthorizeResourceSubscription(ctx context.Context, raw
 		}
 		resolution, accessErr := e.Tools.ResolveWorkspaceAccess(ctx, parsed.WorkspaceID)
 		if accessErr != nil {
-			return ParsedResourceURI{}, NewErrorData(ErrInvalidParams, "Resource access denied", map[string]any{"uri": parsed.URI})
+			return ParsedResourceURI{}, WorkspaceScopeDeniedError("Resource access denied", parsed.URI)
 		}
 		parsed.WorkspaceID = resolution.WorkspaceID
 		canonical, uriErr := WorkspaceResourceURI(parsed.WorkspaceID, parsed.Path)

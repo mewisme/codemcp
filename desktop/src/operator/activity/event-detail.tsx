@@ -35,7 +35,11 @@ import {
   publicActivityEvent,
   publicInspectorJson,
   publicToolCallPayload,
+  publicToolErrorDetail,
+  publicToolResponse,
+  safeGuardError,
   toolCallArguments,
+  toolErrorResult,
 } from "./public-json"
 import { type ActivityRecord, activityStatus } from "./records"
 
@@ -277,6 +281,9 @@ export function ActivityEventDetail({
     cancellation?.state !== "pending" &&
     cancellation?.state !== "accepted"
   )
+  const guardError =
+    safeGuardError(diagnostic?.response) ??
+    safeGuardError(toolErrorResult(diagnostic?.error))
   const responsePending = Boolean(
     callRunning &&
     workspaceId &&
@@ -696,6 +703,73 @@ export function ActivityEventDetail({
                   {diagnostic?.diagnostic?.truncated ? (
                     <StatusBadge tone="warn">Response truncated</StatusBadge>
                   ) : null}
+                  {guardError ? (
+                    <section
+                      aria-label="Tool guard diagnostics"
+                      data-activity-guard-error
+                      className="min-w-0 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs"
+                    >
+                      <h4 className="mb-2 text-sm font-medium text-destructive">
+                        Tool guard denied the operation
+                      </h4>
+                      <dl className="grid gap-2 break-words">
+                        <div>
+                          <dt className="text-muted-foreground">Code</dt>
+                          <dd className="font-mono">{guardError.code}</dd>
+                        </div>
+                        {guardError.reason_code ? (
+                          <div>
+                            <dt className="text-muted-foreground">Reason</dt>
+                            <dd className="font-mono">
+                              {guardError.reason_code}
+                            </dd>
+                          </div>
+                        ) : null}
+                        {guardError.guard ? (
+                          <div>
+                            <dt className="text-muted-foreground">Guard</dt>
+                            <dd>{guardError.guard}</dd>
+                          </div>
+                        ) : null}
+                        {guardError.message ? (
+                          <div>
+                            <dt className="text-muted-foreground">Message</dt>
+                            <dd>{guardError.message}</dd>
+                          </div>
+                        ) : null}
+                        {guardError.recovery?.action ? (
+                          <div>
+                            <dt className="text-muted-foreground">
+                              Recovery action
+                            </dt>
+                            <dd>{guardError.recovery.action}</dd>
+                          </div>
+                        ) : null}
+                        {guardError.recovery?.suggestion ? (
+                          <div>
+                            <dt className="text-muted-foreground">
+                              Suggestion
+                            </dt>
+                            <dd>{guardError.recovery.suggestion}</dd>
+                          </div>
+                        ) : null}
+                        {guardError.approvable !== undefined ? (
+                          <div>
+                            <dt className="text-muted-foreground">
+                              Approval available
+                            </dt>
+                            <dd>{guardError.approvable ? "Yes" : "No"}</dd>
+                          </div>
+                        ) : null}
+                        {guardError.retryable !== undefined ? (
+                          <div>
+                            <dt className="text-muted-foreground">Retryable</dt>
+                            <dd>{guardError.retryable ? "Yes" : "No"}</dd>
+                          </div>
+                        ) : null}
+                      </dl>
+                    </section>
+                  ) : null}
                   {(
                     [
                       [
@@ -704,8 +778,11 @@ export function ActivityEventDetail({
                           ? toolCallArguments(diagnostic.request)
                           : undefined,
                       ],
-                      ["Response", diagnostic?.response],
-                      ["Error detail", diagnostic?.error],
+                      ["Response", publicToolResponse(diagnostic?.response)],
+                      [
+                        "Error detail",
+                        publicToolErrorDetail(diagnostic?.error),
+                      ],
                     ] as const
                   )
                     .filter(

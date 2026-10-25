@@ -47,13 +47,13 @@ func (m *Manager) ValidateShellCommandContext(ctx context.Context, id, baseDirec
 		return err
 	}
 	if toolContextMutation.MatchString(command) {
-		return controlguard.New(controlguard.CodeContextTamper, "MCP tool execution context cannot be cleared from shell commands", false, nil)
+		return controlguard.NewReason(controlguard.CodeContextTamper, "context_mutation", "MCP tool execution context cannot be cleared from shell commands", false, nil)
 	}
 	classification := ClassifyCodeMCPInvocation(cwd, command, configformat.RootPath())
 	if classification.Recognized {
 		switch {
 		case classification.HardDenied:
-			return controlguard.New(controlguard.CodeControlPlaneMutation, "control-plane command denied from MCP shell: this CodeMCP operation cannot run through shell tools", false, nil)
+			return controlguard.NewReason(controlguard.CodeControlPlaneMutation, "control_plane_command", "control-plane command denied from MCP shell: this CodeMCP operation cannot run through shell tools", false, nil)
 		case classification.ApprovalRequired:
 			invocation, approvable := DirectControlPlaneInvocationAt(cwd, command, configformat.RootPath())
 			if approvable && invocation != nil {
@@ -61,14 +61,18 @@ func (m *Manager) ValidateShellCommandContext(ctx context.Context, id, baseDirec
 					return nil
 				}
 			}
-			return controlguard.New(controlguard.CodeControlPlaneMutation, "control-plane mutation requires local approval", approvable, invocation)
+			return controlguard.NewReason(controlguard.CodeControlPlaneMutation, "authorization_required", "control-plane mutation requires local approval", approvable, invocation)
 		}
 	}
 	if err := m.validateProtectedShellAccess(cwd, command, 0); err != nil {
-		return controlguard.New(controlguard.CodeProtectedState, err.Error(), false, nil)
+		var denied *protectedShellDenial
+		if errors.As(err, &denied) {
+			return controlguard.NewReason(controlguard.CodeProtectedState, denied.reason, denied.Error(), false, nil)
+		}
+		return controlguard.NewReason(controlguard.CodeProtectedState, "protected_shell_parse", "control-plane state access denied: shell syntax could not be safely inspected; use workspace file tools for project files or dedicated CodeMCP tools for managed state", false, nil)
 	}
 	if reason, denied := unboundedRemoteSessionReason(command); denied {
-		return controlguard.New(controlguard.CodeExternalMutation, "unbounded remote session denied from MCP shell: "+reason, false, nil)
+		return controlguard.NewReason(controlguard.CodeExternalMutation, "unbounded_remote_session", "unbounded remote session denied from MCP shell: "+reason, false, nil)
 	}
 	if !m.IsMutationCommand(command) {
 		return nil
@@ -81,7 +85,7 @@ func (m *Manager) ValidateShellCommandContext(ctx context.Context, id, baseDirec
 			return nil
 		}
 		invocation := &controlguard.Invocation{Command: strings.TrimSpace(command)}
-		return controlguard.New(code, category+" shell mutation requires local approval: "+reason, true, invocation)
+		return controlguard.NewReason(code, "authorization_required", category+" shell mutation requires local approval: "+reason, true, invocation)
 	}
 	return nil
 }
@@ -215,34 +219,57 @@ func MatchSimilarCommand(pattern, command string) bool {
 	return err == nil && compiled.Match(argv)
 }
 
+type protectedShellDenial struct {
+	reason  string
+	message string
+}
+
+func (e *protectedShellDenial) Error() string { return e.message }
+
+func protectedShellError(reason, explanation string) error {
+	return &protectedShellDenial{reason: reason, message: "control-plane state access denied from MCP shell: " + explanation + "; use dedicated CodeMCP tools for managed state, or workspace file tools for project files"}
+}
+
 func (m *Manager) validateProtectedShellAccess(cwd, command string, depth int) error {
 	if m.protectedRoot == "" {
 		return nil
 	}
 	if depth >= maxNestedShellDepth {
-		return errors.New("control-plane state access denied: nested shell depth exceeded")
+		return protectedShellError("protected_shell_depth", "nested shell inspection depth exceeded")
 	}
 	segments, err := splitShellSegments(command)
 	if err != nil {
-		return fmt.Errorf("control-plane state access denied: %w", err)
+		return protectedShellError("protected_shell_parse", "shell syntax cannot be safely inspected")
 	}
 	for _, segment := range segments {
-		if m.referencesProtectedText(cwd, segment) {
-			return errors.New("control-plane state access denied from MCP shell")
-		}
 		tokens, err := shellWords(segment)
-		if err != nil || len(tokens) == 0 {
+		if err != nil {
+			return protectedShellError("protected_shell_parse", "shell arguments cannot be safely inspected")
+		}
+		if len(tokens) == 0 {
 			continue
 		}
 		name, args := commandName(tokens)
 		if inner, ok := nestedShellCommand(name, args); ok {
 			if err := m.validateProtectedShellAccess(cwd, inner, depth+1); err != nil {
+				var denied *protectedShellDenial
+				if errors.As(err, &denied) && denied.reason != "protected_shell_depth" && denied.reason != "protected_shell_parse" {
+					return protectedShellError("protected_nested_shell", "nested shell command references managed control-plane state")
+				}
 				return err
 			}
 		}
+		if m.referencesProtectedText(cwd, segment) {
+			expanded := normalizeShellPathText(expandShellPathVariables(segment))
+			root := strings.TrimRight(normalizeShellPathText(m.protectedRoot), "/")
+			if root != "" && strings.Contains(expanded, root+"/") {
+				return protectedShellError("protected_state_text_reference", "command text references managed control-plane state")
+			}
+			return protectedShellError("protected_state_path_token", "shell argument resolves to managed control-plane state")
+		}
 		for _, token := range tokens {
 			if m.protectedShellToken(cwd, token) {
-				return errors.New("control-plane state access denied from MCP shell")
+				return protectedShellError("protected_state_path_token", "shell argument resolves to managed control-plane state")
 			}
 		}
 	}
