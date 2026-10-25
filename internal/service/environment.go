@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"go.mewis.me/codemcp/internal/configformat"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 )
 
@@ -154,16 +155,30 @@ func openManagedEnvironmentRoot(configRoot string, create bool) (_ *managedEnvir
 		return nil, errors.New("managed environment config root is required")
 	}
 	configRoot = filepath.Clean(configRoot)
-	accepted, err := os.Stat(configRoot)
+	root, selected, err := configformat.OpenSelectedRoot(configRoot)
 	if err != nil {
+		return nil, fmt.Errorf("verify selected managed environment root: %w", err)
+	}
+	var accepted os.FileInfo
+	if selected {
+		accepted, err = root.Stat(".")
+	} else {
+		accepted, err = os.Stat(configRoot)
+		if err == nil && accepted.IsDir() {
+			root, err = os.OpenRoot(configRoot)
+		}
+	}
+	if err != nil {
+		if root != nil {
+			_ = root.Close()
+		}
 		return nil, err
 	}
 	if !accepted.IsDir() {
+		if root != nil {
+			_ = root.Close()
+		}
 		return nil, errors.New("managed environment config root is not a directory")
-	}
-	root, err := os.OpenRoot(configRoot)
-	if err != nil {
-		return nil, err
 	}
 	result := &managedEnvironmentRoot{path: configRoot, accepted: accepted, root: root}
 	defer func() {

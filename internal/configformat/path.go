@@ -296,6 +296,19 @@ func EnsureRootDirectory(root string) error {
 	return os.MkdirAll(root, 0700)
 }
 
+// OpenSelectedRoot opens the already verified root when path is the explicitly
+// selected config directory. The caller owns the returned root handle.
+// A non-selected path is left to the caller's existing path handling.
+func OpenSelectedRoot(path string) (*os.Root, bool, error) {
+	rootOverride.RLock()
+	defer rootOverride.RUnlock()
+	if rootOverride.path == "" || filepath.Clean(path) != rootOverride.path {
+		return nil, false, nil
+	}
+	root, err := openSelectedRootLocked(false)
+	return root, true, err
+}
+
 func MarkRoot(root string) error {
 	rootOverride.Lock()
 	if rootOverride.path != "" && filepath.Clean(root) == rootOverride.path {

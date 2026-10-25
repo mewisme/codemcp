@@ -97,6 +97,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Managed environment snapshot reads and writes now reuse the explicitly selected, pinned configuration-root handle on their initial open instead of trusting a path that may have been rebound before snapshot access. Substituted directory and symlink aliases fail closed without touching the old snapshot or an outside destination. Linux service ownership checks also accept canonical quoted `ExecStart` paths and harmless `systemctl show` metadata separator spacing while continuing to reject ambiguous or changed loaded arguments.
+
 - Selected config roots now retain an open handle to the verified physical ancestor when marking or removing the root marker, so later symlink or directory replacement cannot silently redirect those operations. Installed-service ownership checks also compare the loaded systemd unit and launchd argument list against the verified on-disk definition, failing closed on unverifiable overrides or stale loaded commands.
 
 - Windows managed-service ownership inspection now validates the installed Task Scheduler launcher script and its effective runtime command, not only the task XML and launcher pathname. Invalid or changed launchers are rejected before service operations; historical managed task names remain identifiable without silently changing service IDs.

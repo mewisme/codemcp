@@ -49,6 +49,61 @@ func fakeLinuxShowProperties(spec Spec, fragment string) string {
 	}, "\n") + "\n"
 }
 
+func TestParseInstalledLinuxUnitQuotedPaths(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	for _, scope := range []Scope{ScopeUser, ScopeSystem} {
+		for _, historical := range []bool{false, true} {
+			name := string(scope)
+			if historical {
+				name += "/historical"
+			}
+			t.Run(name, func(t *testing.T) {
+				base := t.TempDir()
+				rootPath := filepath.Join(base, `configuration\backslash "quoted"`)
+				id := ID(rootPath, scope)
+				if historical {
+					id = strings.Replace(id, "cm-", "chatgpt-mcp-", 1)
+				}
+				spec := Spec{ID: id, Scope: scope, ConfigRoot: rootPath, Binary: filepath.Join(base, `binary\path "quoted"`), EnvironmentHash: `escaped\hash"value`, Account: Account{Username: "fixture-user", GID: "123"}}
+				unit := LinuxUnit(spec)
+				if historical {
+					unit = strings.Replace(unit, "Description=CodeMCP managed runtime", "Description=ChatGPT MCP managed runtime", 1)
+				}
+				dir := t.TempDir()
+				filename := id + ".service"
+				if err := os.WriteFile(filepath.Join(dir, filename), []byte(unit), 0600); err != nil {
+					t.Fatal(err)
+				}
+				root, err := os.OpenRoot(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer root.Close()
+				parsed, err := parseInstalledLinuxUnit(root, filename, scope)
+				if err != nil {
+					t.Fatalf("generated unit with escapes rejected: %v", err)
+				}
+				if parsed.ID != spec.ID || parsed.Binary != spec.Binary || parsed.ConfigRoot != spec.ConfigRoot || parsed.EnvironmentHash != spec.EnvironmentHash {
+					t.Fatalf("escaped unit parsed incorrectly: %+v", parsed)
+				}
+				if scope == ScopeSystem && !reflect.DeepEqual(parsed.Account, spec.Account) {
+					t.Fatalf("system account changed: %+v", parsed.Account)
+				}
+				invalid := strings.Replace(unit, `\\`, `\x5c`, 1)
+				if invalid == unit {
+					t.Fatal("fixture did not include a backslash escape")
+				}
+				if err := os.WriteFile(filepath.Join(dir, filename), []byte(invalid), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := parseInstalledLinuxUnit(root, filename, scope); err == nil {
+					t.Fatal("noncanonical unit escape was accepted")
+				}
+			})
+		}
+	}
+}
+
 func TestInstalledLinuxRootOwnershipRejectsStoppedAliasWithoutRekeying(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	base := t.TempDir()
@@ -166,6 +221,9 @@ func TestInstalledLinuxRootOwnershipChecksLoadedSystemdDefinition(t *testing.T) 
 				{"inactive", good + "ActiveState=inactive\n", nil, true},
 				{"active", good + "ActiveState=active\n", nil, true},
 				{"reordered extra metadata", strings.Replace(good, "ignore_errors=no ; start_time=[n/a]", "start_time=[n/a] ; ignore_errors=false", 1), nil, true},
+				{"adjacent metadata separator", strings.Replace(good, " ; start_time=[n/a]", ";start_time=[n/a]", 1), nil, true},
+				{"adjacent argv separator", strings.Replace(good, " ; ignore_errors=no", ";ignore_errors=no", 1), nil, true},
+				{"spaced metadata separator", strings.Replace(good, " ; start_time=[n/a]", "  ;  start_time=[n/a]", 1), nil, true},
 				{"crlf", strings.ReplaceAll(good, "\n", "\r\n"), nil, true},
 				{"manager offline", "", errors.New("no user bus"), false},
 				{"not loaded", strings.Replace(good, "LoadState=loaded", "LoadState=not-found", 1), nil, false},
@@ -175,11 +233,14 @@ func TestInstalledLinuxRootOwnershipChecksLoadedSystemdDefinition(t *testing.T) 
 				{"wrong fragment", strings.Replace(good, "FragmentPath="+unit, "FragmentPath=/run/systemd/system/"+spec.ID+".service", 1), nil, false},
 				{"wrong unit", strings.Replace(good, "Id="+spec.ID, "Id=other", 1), nil, false},
 				{"changed exec", strings.Replace(good, "argv[]="+spec.Binary, "argv[]=/tmp/other", 1), nil, false},
+				{"changed argv after semicolon", strings.Replace(good, " ; ignore_errors=no", " --unexpected;ignore_errors=no", 1), nil, false},
 				{"changed executable", strings.Replace(good, "path="+spec.Binary, "path=/tmp/other", 1), nil, false},
 				{"ignored errors", strings.Replace(good, "ignore_errors=no", "ignore_errors=yes", 1), nil, false},
 				{"privileged exec flags", strings.Replace(good, "ignore_errors=no", "ignore_errors=no ; flags=full-privileges", 1), nil, false},
 				{"nonprivileged flags metadata", strings.Replace(good, "ignore_errors=no", "ignore_errors=no ; flags=none", 1), nil, true},
 				{"two execs", strings.Replace(good, "status=0/0 }", "status=0/0 } { path=/tmp/other }", 1), nil, false},
+				{"extra argv whitespace", strings.Replace(good, " ; ignore_errors=no", "   ; ignore_errors=no", 1), nil, false},
+				{"oversized response", good + strings.Repeat("x", 64*1024), nil, false},
 				{"duplicate property", good + "LoadState=loaded\n", nil, false},
 				{"omitted identity", strings.Replace(good, "Id="+spec.ID+".service\n", "", 1), nil, false},
 				{"omitted reload", strings.Replace(good, "NeedDaemonReload=no\n", "", 1), nil, false},
@@ -208,6 +269,41 @@ func TestInstalledLinuxRootOwnershipChecksLoadedSystemdDefinition(t *testing.T) 
 				})
 			}
 		})
+	}
+}
+
+func TestInstalledLinuxRootOwnershipRejectsAmbiguousSystemdArguments(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	for _, scope := range []Scope{ScopeUser, ScopeSystem} {
+		for _, tc := range []struct {
+			name   string
+			binary string
+			root   string
+			hash   string
+		}{
+			{name: "binary with spaces", binary: "cm executable", root: "config"},
+			{name: "root with spaces", binary: "cm", root: "config root"},
+			{name: "binary with escaped characters", binary: `cm\name`, root: "config"},
+			{name: "root with escaped characters", binary: "cm", root: `config\name`},
+			{name: "hash with semicolon", binary: "cm", root: "config", hash: "abc;def"},
+		} {
+			t.Run(string(scope)+"/"+tc.name, func(t *testing.T) {
+				base := t.TempDir()
+				config := filepath.Join(base, tc.root)
+				if err := os.Mkdir(config, 0700); err != nil {
+					t.Fatal(err)
+				}
+				spec := Spec{ID: ID(config, scope), Scope: scope, ConfigRoot: config, Binary: filepath.Join(base, tc.binary), EnvironmentHash: tc.hash, Account: Account{Username: "fixture-user"}}
+				dir := t.TempDir()
+				if err := os.WriteFile(filepath.Join(dir, spec.ID+".service"), []byte(LinuxUnit(spec)), 0600); err != nil {
+					t.Fatal(err)
+				}
+				dirs := map[Scope]string{scope: dir}
+				if err := checkInstalledLinuxRootOwnershipWithShow(spec, dirs, fakeLinuxUnitShow(dirs)); err == nil || !strings.Contains(err.Error(), "loaded unit") {
+					t.Fatalf("lossy systemctl argv serialization accepted: %v", err)
+				}
+			})
+		}
 	}
 }
 

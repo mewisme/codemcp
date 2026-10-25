@@ -124,6 +124,106 @@ func TestCLIConfigRootPrecedenceAndDispatchStability(t *testing.T) {
 	}
 }
 
+func TestCLIDeveloperDispatchMatchesManagedServiceLauncherRoot(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []struct {
+		name string
+		env  bool
+		flag bool
+	}{
+		{name: "default home"},
+		{name: "environment", env: true},
+		{name: "flag overrides environment", env: true, flag: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			defer configformat.SetRootPath("")
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			t.Setenv(configformat.EnvConfigDir, "")
+			expected := filepath.Join(home, ".cm")
+			if scenario.env {
+				expected = filepath.Join(t.TempDir(), "environment")
+				t.Setenv(configformat.EnvConfigDir, expected)
+			}
+			args := []string{"dev-probe"}
+			if scenario.flag {
+				expected = filepath.Join(t.TempDir(), "explicit")
+				args = append([]string{"--config-dir", expected}, args...)
+			}
+
+			developer := newRootCommand()
+			developer.SetOut(&bytes.Buffer{})
+			developer.SetErr(&bytes.Buffer{})
+			developer.AddCommand(&cobra.Command{Use: "dev-probe", RunE: func(*cobra.Command, []string) error {
+				if got := config.RootPath(); got != expected {
+					t.Fatalf("developer dispatch root = %q, want %q", got, expected)
+				}
+				return nil
+			}})
+			developer.SetArgs(args)
+			if err := developer.Execute(); err != nil {
+				t.Fatal(err)
+			}
+
+			spec, err := managed.NewSpec(config.RootPath(), binary, managed.ScopeUser, managed.Account{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			launcherArgs := managed.Args(spec)
+			if len(launcherArgs) < 4 || launcherArgs[0] != "--config-dir" || launcherArgs[1] != expected {
+				t.Fatalf("managed service launcher did not pin developer root: %v", launcherArgs)
+			}
+
+			changedHome := t.TempDir()
+			t.Setenv("HOME", changedHome)
+			t.Setenv("USERPROFILE", changedHome)
+			t.Setenv(configformat.EnvConfigDir, filepath.Join(t.TempDir(), "changed-config"))
+			if err := configformat.SetRootPath(""); err != nil {
+				t.Fatal(err)
+			}
+			serviceCommand := newRootCommand()
+			serviceCommand.SetOut(&bytes.Buffer{})
+			serviceCommand.SetErr(&bytes.Buffer{})
+			serviceRun, _, err := serviceCommand.Find([]string{"_service", "run"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			serviceRun.RunE = func(cmd *cobra.Command, _ []string) error {
+				if got := config.RootPath(); got != expected {
+					t.Fatalf("managed dispatch root = %q, want %q", got, expected)
+				}
+				serviceID, err := cmd.Flags().GetString("service-id")
+				if err != nil || serviceID != spec.ID {
+					t.Fatalf("managed service ID = %q, want %q: %v", serviceID, spec.ID, err)
+				}
+				snapshot := managed.EnvironmentSnapshot{Values: map[string]string{
+					"HOME":                    t.TempDir(),
+					"USERPROFILE":             t.TempDir(),
+					configformat.EnvConfigDir: filepath.Join(t.TempDir(), "snapshot-config"),
+				}}
+				if err := managed.ApplyEnvironment(snapshot); err != nil {
+					return err
+				}
+				if got := config.RootPath(); got != expected {
+					t.Fatalf("snapshot changed managed root = %q, want %q", got, expected)
+				}
+				return nil
+			}
+			serviceCommand.SetArgs(launcherArgs)
+			if err := serviceCommand.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if got := config.RootPath(); got != expected {
+				t.Fatalf("post-launch root = %q, want %q", got, expected)
+			}
+		})
+	}
+}
+
 func TestCLIRejectsExplicitBlankConfigDirBeforeDispatch(t *testing.T) {
 	for _, flagArgs := range []struct {
 		name string
@@ -202,6 +302,47 @@ func TestCLIRejectsExplicitBlankConfigDirBeforeDispatch(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestCLIRejectsUnsafeConfigDirWithoutEnvironmentFallback(t *testing.T) {
+	for _, invalidRoot := range []struct {
+		name string
+		path func(string) string
+	}{
+		{name: "home directory", path: func(home string) string { return home }},
+		{name: "filesystem root", path: func(home string) string { return filepath.VolumeName(home) + string(filepath.Separator) }},
+	} {
+		t.Run(invalidRoot.name, func(t *testing.T) {
+			defer configformat.SetRootPath("")
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			envRoot := filepath.Join(t.TempDir(), "environment")
+			t.Setenv(configformat.EnvConfigDir, envRoot)
+			pinned := filepath.Join(t.TempDir(), "pinned")
+			if err := configformat.SetRootPath(pinned); err != nil {
+				t.Fatal(err)
+			}
+			cmd := newRootCommand()
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			dispatched := false
+			cmd.AddCommand(&cobra.Command{Use: "dev-probe", RunE: func(*cobra.Command, []string) error {
+				dispatched = true
+				return nil
+			}})
+			cmd.SetArgs([]string{"--config-dir", invalidRoot.path(home), "dev-probe"})
+			if err := cmd.Execute(); err == nil {
+				t.Fatal("unsafe --config-dir was accepted")
+			}
+			if dispatched {
+				t.Fatal("unsafe --config-dir reached command dispatch")
+			}
+			if got := config.RootPath(); got != pinned {
+				t.Fatalf("unsafe --config-dir switched root to %q, want %q", got, pinned)
+			}
+		})
 	}
 }
 

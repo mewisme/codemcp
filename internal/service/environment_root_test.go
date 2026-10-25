@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"go.mewis.me/codemcp/internal/configformat"
 )
 
 func testManagedEnvironmentSnapshot() EnvironmentSnapshot {
@@ -36,6 +38,86 @@ func TestManagedEnvironmentStableRootAlias(t *testing.T) {
 	}
 	if EnvironmentPath(alias) != filepath.Join(alias, "runtime", "environment.json") {
 		t.Fatal("managed environment changed the lexical config root")
+	}
+}
+
+func TestManagedEnvironmentRejectsSelectedAliasSwapBeforeFirstOpen(t *testing.T) {
+	defer configformat.SetRootPath("")
+	base := t.TempDir()
+	physical := filepath.Join(base, "physical")
+	outside := filepath.Join(base, "outside")
+	for _, dir := range []string{physical, outside} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(base, "selected")
+	if err := os.Symlink(physical, alias); err != nil {
+		t.Skipf("directory symlink unavailable: %v", err)
+	}
+	t.Setenv("CM_CONFIG_DIR", alias)
+	if err := configformat.SetRootPath(alias); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := testManagedEnvironmentSnapshot()
+	originalHash, err := SaveEnvironment(alias, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, alias); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SaveEnvironment(alias, snapshot); err == nil {
+		t.Fatal("accepted a config-root alias replaced before initial snapshot opening")
+	}
+	if _, err := LoadEnvironment(alias, originalHash); err == nil {
+		t.Fatal("loaded managed environment through a substituted selected alias")
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "runtime")); !os.IsNotExist(err) {
+		t.Fatalf("created snapshot runtime at substituted root: %v", err)
+	}
+	if loaded, err := LoadEnvironment(physical, originalHash); err != nil || loaded.Values["PATH"] != snapshot.Values["PATH"] {
+		t.Fatalf("changed pinned original snapshot: %#v, %v", loaded, err)
+	}
+}
+
+func TestManagedEnvironmentRejectsSelectedRealRootReplacementBeforeFirstOpen(t *testing.T) {
+	defer configformat.SetRootPath("")
+	base := t.TempDir()
+	root := filepath.Join(base, "selected")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CM_CONFIG_DIR", root)
+	if err := configformat.SetRootPath(root); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := testManagedEnvironmentSnapshot()
+	originalHash, err := SaveEnvironment(root, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := filepath.Join(base, "original")
+	if err := os.Rename(root, previous); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SaveEnvironment(root, snapshot); err == nil {
+		t.Fatal("accepted a replaced physical config root before initial snapshot opening")
+	}
+	if _, err := LoadEnvironment(root, originalHash); err == nil {
+		t.Fatal("loaded managed environment through a replaced physical root")
+	}
+	if _, err := os.Lstat(filepath.Join(root, "runtime")); !os.IsNotExist(err) {
+		t.Fatalf("wrote managed runtime to substituted physical root: %v", err)
+	}
+	if loaded, err := LoadEnvironment(previous, originalHash); err != nil || loaded.Values["PATH"] != snapshot.Values["PATH"] {
+		t.Fatalf("original snapshot was changed: %#v, %v", loaded, err)
 	}
 }
 

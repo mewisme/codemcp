@@ -11,12 +11,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
 
 var installedLinuxUnitName = regexp.MustCompile(`^(cm|chatgpt-mcp)-(user|system)-[a-f0-9]{12}\.service$`)
-var installedLinuxExec = regexp.MustCompile(`(?m)^ExecStart="([^"\n]+)" "--config-dir" "([^"\n]+)" "_service" "run" "--service-id" "([^"\n]+)" "--service-scope" "(user|system)" "--service-environment-hash" "([^"\n]*)"$`)
+var installedLinuxExec = regexp.MustCompile(`(?m)^ExecStart="((?:\\.|[^"\\\n])*)" "--config-dir" "((?:\\.|[^"\\\n])*)" "_service" "run" "--service-id" "((?:\\.|[^"\\\n])*)" "--service-scope" "(user|system)" "--service-environment-hash" "((?:\\.|[^"\\\n])*)"$`)
 
 type installedLinuxShow func(context.Context, ...string) (string, error)
 
@@ -165,14 +166,16 @@ func matchesLoadedLinuxExec(value string, spec Spec) bool {
 		strings.Count(value, "{") != 1 || strings.Count(value, "}") != 1 {
 		return false
 	}
-	parts := strings.Split(strings.TrimSpace(value[1:len(value)-1]), " ; ")
+	parts := strings.Split(strings.TrimSpace(value[1:len(value)-1]), ";")
 	fields := make(map[string]string)
 	for _, part := range parts {
 		key, field, ok := strings.Cut(strings.TrimLeft(part, " \t"), "=")
 		if !ok || key == "" {
 			return false
 		}
-		if key != "argv[]" {
+		if key == "argv[]" {
+			field = strings.TrimSuffix(field, " ")
+		} else {
 			field = strings.TrimSpace(field)
 		}
 		if _, duplicate := fields[key]; duplicate {
@@ -268,7 +271,17 @@ func parseInstalledLinuxUnit(root *os.Root, name string, scope Scope) (Spec, err
 		return Spec{}, invalid
 	}
 	match := installedLinuxExec.FindStringSubmatch(string(data))
-	if len(match) != 6 || match[4] != string(scope) || name != match[3]+".service" || !filepath.IsAbs(match[1]) || !filepath.IsAbs(match[2]) || filepath.Clean(match[2]) != match[2] {
+	if len(match) != 6 {
+		return Spec{}, invalid
+	}
+	decoded := make([]string, 5)
+	for i := range decoded {
+		decoded[i], err = strconv.Unquote(`"` + match[i+1] + `"`)
+		if err != nil {
+			return Spec{}, invalid
+		}
+	}
+	if decoded[3] != string(scope) || name != decoded[2]+".service" || !filepath.IsAbs(decoded[0]) || !filepath.IsAbs(decoded[1]) || filepath.Clean(decoded[1]) != decoded[1] {
 		return Spec{}, invalid
 	}
 	account := Account{}
@@ -285,7 +298,7 @@ func parseInstalledLinuxUnit(root *os.Root, name string, scope Scope) (Spec, err
 			return Spec{}, invalid
 		}
 	}
-	parsed := Spec{ID: match[3], Scope: scope, ConfigRoot: match[2], Binary: match[1], EnvironmentHash: match[5], Account: account}
+	parsed := Spec{ID: decoded[2], Scope: scope, ConfigRoot: decoded[1], Binary: decoded[0], EnvironmentHash: decoded[4], Account: account}
 	content := string(data)
 	if strings.HasPrefix(parsed.ID, "chatgpt-mcp-") {
 		content = strings.Replace(content, "\nDescription=ChatGPT MCP managed runtime\n", "\nDescription=CodeMCP managed runtime\n", 1)
