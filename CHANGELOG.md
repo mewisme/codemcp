@@ -101,6 +101,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Desktop Activity and Logs tables now reserve semantic status badges for the Status column and show a dedicated Message column. Tool-call messages prioritize safe action-specific summaries over repeated method/call IDs and generic transport completion text; detailed request/response diagnostics remain isolated in the authenticated inspector.
 
+- CodeMCP Desktop operational record views now use compact sortable DataTables with keyboard-accessible selection, resizable and configurable columns, and selectable row density. Runtime logs, activity, tool calls, executions, processes, completions, managed agents, approval requests and grants, catalogs, component inventory, model discovery, upstream tool discovery, and prompts retain their existing scoped inspectors and protected actions while replacing tall stacked record cards.
+
 - Interactive `cm config list` and `cm config ls` now dim default values and unconfigured secrets, and accent custom values and configured masked secrets without trailing status labels. JSON list entries include `value` and `is_default` when the default state is known; redirected plain output and secret redaction remain unchanged.
 
 - Desktop Runtime Configuration now shows the bounded Go-owned settings snapshot in a scrollable inspector, with redacted secrets and stale-run responses discarded. Capability parity CI certifies the authenticated configuration source and snapshot reads while rejecting test declarations with non-callable callbacks.
@@ -114,6 +116,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Plan authoring guidance now recommends canonical V2 YAML task/acceptance trees for new plans while retaining legacy V1 request compatibility. Built-in skills and workspace instructions distinguish V1 checklists from V2 semantic Markdown, describe the default single-phase execution policy, and require verified canonical closure, a source commit when needed, and fresh scheduler authorization for V2 continuous phase readmission. The HTTP and stdio MCP plan authoring, checkpoint, scheduling and migration contracts have added compatibility coverage; desktop and CLI operation boundaries remain unchanged.
 
 ### Fixed
+
+- Completing a primary MCP session no longer permanently closes its shell or interrupts its running background processes. Managed-agent cleanup remains restricted to terminal attempt generations, and already-closed shell identities provide safe recovery guidance.
 
 - MCP shell, workspace, plan execution and native-broker denials now provide stable guard and reason codes with safe recovery guidance. The Desktop Activity inspector shows these diagnostics for failed tool calls, while private control-plane paths and execution details stay out of guard results and activity records; HTTP and stdio MCP clients receive the same structured denial information.
 

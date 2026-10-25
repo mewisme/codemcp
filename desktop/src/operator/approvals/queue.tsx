@@ -1,6 +1,10 @@
 import { RefreshCw, Search, ShieldCheck } from "lucide-react"
 import { useEffect, useState } from "react"
 
+import {
+  OperatorDataTable,
+  type OperatorTableColumn,
+} from "@/components/display/operator-data-table"
 import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -16,14 +20,6 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from "@/components/ui/input-group"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemGroup,
-  ItemTitle,
-} from "@/components/ui/item"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -78,6 +74,90 @@ export function ApprovalQueue({
     .slice(0, 500)
   const visible = filtered.slice(0, visibleLimit)
   const scoped = requests
+  const columns: Array<OperatorTableColumn<ApprovalRequest>> = [
+    {
+      id: "request",
+      header: "Request",
+      cell: (request) => (
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="truncate font-medium">{request.title}</span>
+          {request.id !== request.title ? (
+            <span className="truncate text-xs text-muted-foreground">
+              {request.id}
+            </span>
+          ) : null}
+        </div>
+      ),
+      sortValue: (request) => request.title,
+    },
+    {
+      id: "status",
+      header: "Status",
+      cell: (request) => <SemanticStatusBadge status={request.status} />,
+      sortValue: (request) => request.status,
+    },
+    {
+      id: "tool",
+      header: "Tool",
+      cell: (request) => (
+        <span className="break-all">{request.target_tool}</span>
+      ),
+      sortValue: (request) => request.target_tool,
+    },
+    {
+      id: "workspace",
+      header: "Workspace",
+      cell: (request) => (
+        <span className="break-all text-muted-foreground">
+          {request.workspace_id}
+        </span>
+      ),
+      sortValue: (request) => request.workspace_id,
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      cell: (request) => (
+        <div
+          className="flex flex-wrap items-center justify-end gap-1"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!canReview}
+            onClick={() => onReview(request)}
+          >
+            Review
+          </Button>
+          {request.status === "pending" &&
+          !approvalPendingLive(request, now) ? (
+            <span className="text-xs text-destructive">
+              Deadline passed · Awaiting Go status
+            </span>
+          ) : null}
+          {approvalPendingLive(request, now) && canModify ? (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onDecision(request, "approve")}
+              >
+                Approve
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={() => onDecision(request, "deny")}
+              >
+                Deny
+              </Button>
+            </>
+          ) : null}
+        </div>
+      ),
+    },
+  ]
 
   return (
     <section
@@ -179,62 +259,18 @@ export function ApprovalQueue({
               ) : null}
             </Empty>
           ) : null}
-          <ItemGroup className="gap-1">
-            {visible.map((request) => (
-              <Item
-                key={request.id}
-                data-desktop-surface="glass"
-                variant="outline"
-                size="sm"
-                className="min-w-0 gap-2 py-2"
-              >
-                <ItemContent className="min-w-0">
-                  <ItemTitle className="flex flex-wrap items-center gap-2">
-                    <span className="truncate">{request.title}</span>
-                    <SemanticStatusBadge status={request.status} />
-                  </ItemTitle>
-                  <ItemDescription className="text-xs break-all">
-                    {request.target_tool} · {request.workspace_id} ·{" "}
-                    {request.id}
-                  </ItemDescription>
-                </ItemContent>
-                <ItemActions className="shrink-0 flex-wrap justify-end">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!canReview}
-                    onClick={() => onReview(request)}
-                  >
-                    Review
-                  </Button>
-                  {request.status === "pending" &&
-                    !approvalPendingLive(request, now) && (
-                      <span className="text-xs text-destructive">
-                        Deadline passed · Awaiting Go status
-                      </span>
-                    )}
-                  {approvalPendingLive(request, now) && canModify ? (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => onDecision(request, "approve")}
-                      >
-                        Approve
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        onClick={() => onDecision(request, "deny")}
-                      >
-                        Deny
-                      </Button>
-                    </>
-                  ) : null}
-                </ItemActions>
-              </Item>
-            ))}
-          </ItemGroup>
+          <div data-desktop-surface="glass" className="min-w-0">
+            <OperatorDataTable
+              rows={visible}
+              columns={columns}
+              getRowId={(request) => request.id}
+              selectedId={detail?.id}
+              onRowClick={canReview ? onReview : undefined}
+              ariaLabel="Approval requests"
+              emptyMessage="No approval requests."
+              dense
+            />
+          </div>
           {filtered.length > visibleLimit ? (
             <Button
               size="sm"

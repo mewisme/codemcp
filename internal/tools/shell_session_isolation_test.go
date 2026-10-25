@@ -11,7 +11,7 @@ import (
 	shellruntime "go.mewis.me/codemcp/internal/runtime/shell"
 )
 
-func TestTrustedAgentSessionsKeepShellAndProcessOwnershipUntilCompletion(t *testing.T) {
+func TestTrustedPrimarySessionsRetainShellAndProcessOwnershipAcrossCompletion(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}
@@ -22,6 +22,11 @@ func TestTrustedAgentSessionsKeepShellAndProcessOwnershipUntilCompletion(t *test
 	}
 	t.Cleanup(func() {
 		if err := cleanupBootstrapRuntime(server); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(func() {
+		if err := server.Processes.Shutdown(context.Background()); err != nil {
 			t.Error(err)
 		}
 	})
@@ -69,35 +74,24 @@ func TestTrustedAgentSessionsKeepShellAndProcessOwnershipUntilCompletion(t *test
 	call(completionCtx, AgentCompleteToolName, map[string]any{
 		"workspace_id": workspace.ID, "status": "completed", "title": "Primary agent completed",
 	})
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		result, err := server.Call(a, "shell_status", map[string]any{"workspace_id": workspace.ID})
-		if err != nil || result.IsError {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("completed session retained its shell")
-		}
-		time.Sleep(10 * time.Millisecond)
+	time.Sleep(80 * time.Millisecond)
+	retained := call(a, "shell_status", map[string]any{"workspace_id": workspace.ID})
+	if got := retained.StructuredContent.(shellruntime.Status).CWD; got != otherDir {
+		t.Fatalf("completion reset the primary session CWD: got %q want %q", got, otherDir)
 	}
-	result, err := server.Call(a, "process_output", map[string]any{
-		"workspace_id": workspace.ID, "id": process.ID,
-	})
-	if err == nil && !result.IsError {
-		t.Fatal("completed primary agent retained access to its process")
+	output := call(a, "process_output", map[string]any{"workspace_id": workspace.ID, "id": process.ID})
+	if !output.StructuredContent.(shellruntime.OutputResult).Running {
+		t.Fatal("completion stopped the primary session process")
 	}
-	for {
-		items, err := server.Processes.Status(workspace.ID, process.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(items) == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("completed primary agent still owns running process: %#v", items)
-		}
-		time.Sleep(10 * time.Millisecond)
+	visible := call(a, "process_status", map[string]any{"workspace_id": workspace.ID})
+	items := visible.StructuredContent.(ProcessStatusResult).Processes
+	if len(items) != 1 || items[0].ID != process.ID || !items[0].Running {
+		t.Fatalf("completion dropped primary process ownership: %#v", items)
 	}
+	hidden = call(b, "process_status", map[string]any{"workspace_id": workspace.ID})
+	if len(hidden.StructuredContent.(ProcessStatusResult).Processes) != 0 {
+		t.Fatal("another primary session gained access after completion")
+	}
+	call(a, "stop_process", map[string]any{"workspace_id": workspace.ID, "id": process.ID, "force": true})
 	call(b, "shell_status", map[string]any{"workspace_id": workspace.ID})
 }

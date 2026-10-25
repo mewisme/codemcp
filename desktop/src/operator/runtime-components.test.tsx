@@ -102,23 +102,23 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
     const list = document.querySelector("[data-component-list-scroll]")
     expect(list).toHaveClass("h-full", "min-h-0", "flex-1")
     expect(
-      list?.querySelector("[data-slot='scroll-area-viewport']")
+      list?.querySelector("[data-operator-data-table] .overflow-auto")
     ).toBeInTheDocument()
     expect(
-      screen.getAllByRole("button", { name: /^Inspect component / })
+      screen.getAllByRole("row").filter((row) => row.hasAttribute("data-operator-row-id"))
     ).toHaveLength(100)
     await user.click(
       screen.getByRole("button", { name: /Show more components/ })
     )
     expect(
-      screen.getAllByRole("button", { name: /^Inspect component / })
+      screen.getAllByRole("row").filter((row) => row.hasAttribute("data-operator-row-id"))
     ).toHaveLength(135)
   })
 
   it("uses an inline detail within one list ScrollArea in compact mode", async () => {
     const user = userEvent.setup()
     mount(initial, true)
-    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    await user.click(screen.getByRole("row", { name: /telegram/ }))
     expect(
       document.querySelector(
         "[data-component-list-scroll] [data-component-detail]"
@@ -142,10 +142,10 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       document.querySelector("[data-component-inspector-scroll]")
     ).not.toBeInTheDocument()
 
-    const row = screen.getByRole("button", { name: "Inspect telegram" })
+    const row = screen.getByRole("row", { name: /telegram/ })
     await user.click(row)
-    expect(row).toHaveAttribute("aria-expanded", "true")
-    expect(row).toHaveAttribute("aria-controls", "runtime-component-inspector")
+    expect(row).toHaveAttribute("aria-selected", "true")
+    expect(row).toHaveAttribute("tabindex", "0")
     const inspector = document.querySelector(
       "[data-component-inspector-scroll]"
     )
@@ -156,7 +156,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       screen.getByRole("button", { name: "Back to component list" })
     )
     expect(row).toHaveFocus()
-    expect(row).toHaveAttribute("aria-expanded", "false")
+    expect(row).toHaveAttribute("aria-selected", "false")
     expect(
       document.querySelector("[data-component-inspector-scroll]")
     ).not.toBeInTheDocument()
@@ -165,7 +165,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
   it("renders inspect-only detail when the Go owner has not granted action permission", async () => {
     const user = userEvent.setup()
     mount()
-    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    await user.click(screen.getByRole("row", { name: /telegram/ }))
     expect(screen.getAllByText("telegram.Runtime")).toHaveLength(2)
     expect(screen.getByText("restart: unavailable")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Restart" })).toBeDisabled()
@@ -193,7 +193,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       })
       .mockResolvedValueOnce({ ok: true, name: "telegram", pid: 77 })
     const view = mount({ ...initial, targets: { [allowed.id]: allowed } })
-    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    await user.click(screen.getByRole("row", { name: /telegram/ }))
     await user.click(screen.getByRole("button", { name: "Restart" }))
     expect(screen.getByRole("alertdialog")).toHaveTextContent(
       "Restart telegram?"
@@ -269,7 +269,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
         step: "verifying",
       })
     const view = mount({ ...initial, targets: { [allowed.id]: allowed } })
-    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    await user.click(screen.getByRole("row", { name: /telegram/ }))
     await user.click(screen.getByRole("button", { name: "Restart" }))
     await user.click(
       within(screen.getByRole("alertdialog")).getByRole("button", {
@@ -344,7 +344,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
         step: "verifying",
       })
     const view = mount({ ...initial, targets: { [allowed.id]: allowed } })
-    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    await user.click(screen.getByRole("row", { name: /telegram/ }))
     await user.click(screen.getByRole("button", { name: "Restart" }))
     await user.click(
       within(screen.getByRole("alertdialog")).getByRole("button", {
@@ -392,7 +392,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       errors: [],
     })
     mount({ ...initial, targets: { [allowed.id]: allowed } })
-    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    await user.click(screen.getByRole("row", { name: /telegram/ }))
     await user.click(screen.getByRole("button", { name: "Restart" }))
     await user.click(
       within(screen.getByRole("alertdialog")).getByRole("button", {
@@ -415,9 +415,9 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       actions: [{ action: "restart", supported: true, allowed: true }],
     }
     const view = mount({ ...initial, targets: { [allowed.id]: allowed } })
-    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    await user.click(screen.getByRole("row", { name: /telegram/ }))
     expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled()
-    const selectedRow = screen.getByRole("button", { name: "Inspect telegram" })
+    const selectedRow = screen.getByRole("row", { name: /telegram/ })
     const inspector = document.querySelector(
       "[data-component-inspector-scroll]"
     )
@@ -431,7 +431,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       screen.getByText(/Displaying last observed Go status/)
     ).toBeInTheDocument()
     expect(screen.getByText(/current readiness unverified/)).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Inspect telegram" })).toBe(
+    expect(screen.getByRole("row", { name: /telegram/ })).toBe(
       selectedRow
     )
     expect(document.querySelector("[data-component-inspector-scroll]")).toBe(
@@ -445,7 +445,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       phase: "loading",
       targets: {},
     })
-    expect(screen.getByRole("button", { name: "Inspect telegram" })).toBe(
+    expect(screen.getByRole("row", { name: /telegram/ })).toBe(
       selectedRow
     )
     view.update({
@@ -460,7 +460,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
   it("does not show a cached component inventory after an actual run switch", async () => {
     const user = userEvent.setup()
     const view = mount()
-    await user.click(screen.getByRole("button", { name: "Inspect telegram" }))
+    await user.click(screen.getByRole("row", { name: /telegram/ }))
     view.update({
       ...initial,
       phase: "loading",

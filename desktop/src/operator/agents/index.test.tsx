@@ -152,7 +152,7 @@ describe("DesktopAgentsPage", () => {
 
     expect(
       container.querySelectorAll('[data-desktop-surface="glass"]')
-    ).toHaveLength(3)
+    ).toHaveLength(2)
     expect(
       screen.queryByRole("button", { name: "Details" })
     ).not.toBeInTheDocument()
@@ -168,7 +168,7 @@ describe("DesktopAgentsPage", () => {
       "hidden",
       "@min-[56rem]/panes:flex"
     )
-    expect(container.querySelector("[data-agent-list-scroll]")).toHaveClass(
+    expect(container.querySelector("[data-operator-data-table]")).toHaveClass(
       "flex-1",
       "min-h-0"
     )
@@ -416,19 +416,21 @@ describe("DesktopAgentsPage", () => {
     const first = screen.getByRole("button", {
       name: "Inspect agent agent_one",
     })
-    expect(first).toHaveTextContent("gpt-6")
-    expect(first).toHaveTextContent("ws_one")
-    expect(first).toHaveTextContent("Turn 1")
-    expect(first).toHaveTextContent("Parent: agent_parent")
-    expect(first).toHaveClass("focus-visible:ring-2")
+    const firstRow = first.closest("tr")!
+    expect(firstRow).toHaveTextContent("gpt-6")
+    expect(firstRow).toHaveTextContent("ws_one")
+    expect(firstRow).toHaveTextContent("Turn 1")
+    expect(firstRow).toHaveTextContent("Parent: agent_parent")
+    expect(firstRow).toHaveAttribute("tabindex", "0")
     const failed = screen.getByRole("button", {
       name: "Inspect agent agent_failed",
     })
-    expect(failed).toHaveTextContent("Timed out")
-    expect(failed.querySelector('[data-slot="badge"]')).toHaveTextContent(
+    const failedRow = failed.closest("tr")!
+    expect(failedRow).toHaveTextContent("Timed out")
+    expect(failedRow.querySelector('[data-slot="badge"]')).toHaveTextContent(
       "failed"
     )
-    expect(failed.querySelector('[data-slot="badge"]')).toHaveAttribute(
+    expect(failedRow.querySelector('[data-slot="badge"]')).toHaveAttribute(
       "data-status-tone",
       "error"
     )

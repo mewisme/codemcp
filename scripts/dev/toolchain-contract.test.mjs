@@ -30,7 +30,7 @@ test("run, restart and build use Go's OS cache without changing the selected con
     const output = dryRun([target])
     assert.doesNotMatch(output, /GOCACHE=/, `${target}: ${output}`)
     assert.ok(output.includes(command), `${target}: ${output}`)
-    assert.ok(output.includes("pnpm --dir desktop build:embedded"), target)
+    assert.doesNotMatch(output, /pnpm --dir desktop build:embedded/, target)
   }
 })
 
@@ -39,8 +39,18 @@ test("isolated tests do not redirect Go cache into the operator config root", ()
     const output = dryRun([target])
     assert.ok(output.includes('CM_CONFIG_DIR="$tmp" go test'), output)
     assert.doesNotMatch(output, /GOCACHE=/)
-    assert.ok(output.includes("pnpm --dir desktop build:embedded"), target)
+    assert.doesNotMatch(output, /pnpm --dir desktop build:embedded/, target)
   }
+})
+
+test("EMBED=1 opts into frontend builds for Go targets", () => {
+  for (const target of ["run", "up", "restart", "serve", "build", "check", "test", "test-race"]) {
+    const output = dryRun([target, "EMBED=1"])
+    assert.ok(output.includes("pnpm --dir desktop build:embedded"), `${target}: ${output}`)
+  }
+  assert.ok(dryRun(["frontend-build"]).includes("pnpm --dir desktop build:embedded"))
+  assert.match(dryRun(["install-local", "EMBED=1"]), /install-local\.mjs --embed/)
+  assert.doesNotMatch(dryRun(["install-local"]), /install-local\.mjs --embed/)
 })
 
 test("CM_CONFIG_DIR does not redirect Go cache into the selected config root", () => {
@@ -110,6 +120,7 @@ test("native PowerShell developer launcher forwards arguments without WSL or con
   assert.match(script, /\$env:CM_GOCACHE/)
   assert.doesNotMatch(script, /runtime[\\/]cache[\\/]go-build/)
   assert.match(script, /& pnpm --dir desktop build:embedded/)
+  assert.match(script, /if \(\$env:EMBED -in/)
   assert.match(script, /& go run \. @forwardedArgs/)
   assert.match(script, /\$LASTEXITCODE/)
   assert.match(script, /Remove-Item Env:GOCACHE/)
@@ -143,7 +154,7 @@ test("PowerShell mocks preserve forwarded config roots and host toolchains", { s
     GOTOOLCHAIN: "local",
   })
   assert.equal(explicitRoot.status, 0, explicitRoot.stderr)
-  assert.ok(explicitRoot.stdout.includes("PNPM:--dir|desktop|build:embedded"), explicitRoot.stdout)
+  assert.doesNotMatch(explicitRoot.stdout, /PNPM:/)
   assert.ok(explicitRoot.stdout.includes("GO:run|.|--config-dir=/cli/root|restart;CACHE=;MOD=/host/modules;TOOL=local"), explicitRoot.stdout)
 
   const splitRoot = mockedPowerShell('--config-dir "/cli root" restart', { CM_CONFIG_DIR: "/env/root" })
@@ -158,7 +169,7 @@ test("PowerShell mocks preserve forwarded config roots and host toolchains", { s
   assert.equal(hostCache.status, 0, hostCache.stderr)
   assert.ok(hostCache.stdout.includes(";CACHE=/host/cache;"), hostCache.stdout)
 
-  const failedFrontend = mockedPowerShell("restart", {}, 17)
+  const failedFrontend = mockedPowerShell("restart", { EMBED: "1" }, 17)
   assert.equal(failedFrontend.status, 17, failedFrontend.stderr)
   assert.doesNotMatch(failedFrontend.stdout, /GO:/)
 })

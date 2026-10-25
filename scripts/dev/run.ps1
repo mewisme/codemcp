@@ -14,8 +14,10 @@ if ([string]::IsNullOrWhiteSpace($env:GOCACHE) -and -not [string]::IsNullOrWhite
 
 Push-Location $repoRoot
 try {
-    & pnpm --dir desktop build:embedded
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($env:EMBED -in @("1", "true", "yes")) {
+        & pnpm --dir desktop build:embedded
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
 
     & go run . @forwardedArgs
     exit $LASTEXITCODE

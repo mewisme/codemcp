@@ -2,6 +2,10 @@ import { RadioTower, RefreshCw, Stethoscope, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { JsonViewer } from "@/components/display/json-viewer"
+import {
+  OperatorDataTable,
+  type OperatorTableColumn,
+} from "@/components/display/operator-data-table"
 import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -280,6 +284,43 @@ export function ActivityDomainPanel({
     )
   )
   const activeRow = rows.find((row) => row.id === selected)
+  const columns: OperatorTableColumn<DomainRecord>[] = [
+    {
+      id: "name",
+      header: type === "processes" ? "Command" : "Record",
+      cell: (row) => (
+        <button
+          type="button"
+          aria-label={`Inspect ${type === "processes" ? "process" : type.slice(0, -1)} ${row.id}`}
+          onClick={() => void show(row.id)}
+          className="block max-w-md truncate text-left font-medium hover:underline focus-visible:outline-ring"
+          title={labelFor(row)}
+        >
+          {labelFor(row)}
+        </button>
+      ),
+      sortValue: labelFor,
+    },
+    {
+      id: "id",
+      header: "ID",
+      cell: (row) => (
+        <span
+          className="block max-w-sm truncate font-mono text-xs text-muted-foreground"
+          title={row.id}
+        >
+          {row.id}
+        </span>
+      ),
+      sortValue: (row) => row.id,
+    },
+    {
+      id: "status",
+      header: "Status",
+      cell: (row) => <SemanticStatusBadge status={stateFor(row)} />,
+      sortValue: stateFor,
+    },
+  ]
   const output =
     detail &&
     type === "executions" &&
@@ -411,27 +452,16 @@ export function ActivityDomainPanel({
                   data-activity-domain-scroll
                   className="min-h-0 min-w-0 flex-1 rounded-md border [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!"
                 >
-                  <div className="flex min-w-0 flex-col p-1">
-                    {visible.map((row) => (
-                      <button
-                        type="button"
-                        key={row.id}
-                        aria-label={`Inspect ${type === "processes" ? "process" : type.slice(0, -1)} ${row.id}`}
-                        onClick={() => void show(row.id)}
-                        className="flex min-w-0 items-center justify-between gap-3 rounded p-2 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <span className="flex min-w-0 flex-col gap-0.5">
-                          <span className="truncate text-xs font-medium">
-                            {labelFor(row)}
-                          </span>
-                          <span className="font-mono text-[11px] break-all text-muted-foreground">
-                            {row.id}
-                          </span>
-                        </span>
-                        <SemanticStatusBadge status={stateFor(row)} />
-                      </button>
-                    ))}
-                  </div>
+                  <OperatorDataTable
+                    rows={visible}
+                    columns={columns}
+                    getRowId={(row) => row.id}
+                    selectedId={selected || undefined}
+                    onRowClick={(row) => void show(row.id)}
+                    ariaLabel={`${type} Go records table`}
+                    emptyMessage={`No ${type} match this search.`}
+                    dense
+                  />
                 </ScrollArea>
                 {type !== "processes" &&
                   rows.length >= limit &&

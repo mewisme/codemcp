@@ -2,6 +2,7 @@ import { AlignLeft, ArrowLeft, Play, Search } from "lucide-react"
 
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { JsonViewer } from "@/components/display/json-viewer"
+import { OperatorDataTable, type OperatorTableColumn } from "@/components/display/operator-data-table"
 import { StatusBadge } from "@/components/display/status-badge"
 import {
   AlertDialog,
@@ -48,6 +49,34 @@ import { cn } from "@/lib/utils"
 
 import { type DesktopCatalogScope, SCOPES } from "./catalog-model"
 import type { useCatalogBrowser } from "./catalog-state"
+
+type CatalogOperation = ReturnType<typeof useCatalogBrowser>["visible"][number]
+
+const operationColumns: OperatorTableColumn<CatalogOperation>[] = [
+  {
+    id: "operation",
+    header: "Operation",
+    cell: (operation) => (
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="truncate font-medium">{String(operation.presentation.title ?? operation.id)}</span>
+        <span className="truncate font-mono text-muted-foreground">{operation.id}</span>
+      </div>
+    ),
+    sortValue: (operation) => String(operation.presentation.title ?? operation.id),
+  },
+  {
+    id: "category",
+    header: "Category",
+    cell: (operation) => <Badge variant="outline">{String(operation.presentation.category ?? operation.kind)}</Badge>,
+    sortValue: (operation) => String(operation.presentation.category ?? operation.kind),
+  },
+  {
+    id: "readiness",
+    header: "Readiness",
+    cell: (operation) => <StatusBadge tone={operation.readiness.ready ? "success" : "error"}>{operation.readiness.ready ? "Available" : "Unavailable"}</StatusBadge>,
+    sortValue: (operation) => Number(operation.readiness.ready),
+  },
+]
 
 function errorText(value: unknown) {
   return value instanceof Error ? value.message : String(value)
@@ -178,70 +207,21 @@ export function CatalogBrowsePanel({
                   <span className="text-sm font-medium">Operation catalog</span>
                   <Badge variant="secondary">{visible.length} operations</Badge>
                 </div>
-                <ScrollArea
-                  className="min-h-0 min-w-0 flex-1 rounded-lg border [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!"
-                  aria-label="Operation list"
-                >
-                  <div className="flex min-w-0 flex-col gap-1 p-2">
-                    {!visible.length && !loading && (
-                      <Empty className="py-6">
-                        <EmptyHeader>
-                          <EmptyTitle>No matching operations</EmptyTitle>
-                          <EmptyDescription>
-                            Try another scope or search term.
-                          </EmptyDescription>
-                        </EmptyHeader>
-                      </Empty>
-                    )}
-                    {visible.slice(0, rowLimit).map((operation) => (
-                      <Button
-                        key={operation.id}
-                        variant="ghost"
-                        className={`h-auto min-w-0 justify-start px-3 py-2 text-left whitespace-normal ${selected?.id === operation.id ? "desktop-selected-surface" : ""}`}
-                        onClick={() => pick(operation)}
-                        aria-pressed={selected?.id === operation.id}
-                      >
-                        <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                          <div className="flex min-w-0 flex-col gap-0.5">
-                            <span className="text-xs font-medium break-all">
-                              {String(
-                                operation.presentation.title ?? operation.id
-                              )}
-                            </span>
-                            <span className="font-mono text-xs break-all text-muted-foreground">
-                              {operation.id}
-                            </span>
-                          </div>
-                          <div className="flex shrink-0 flex-col items-end gap-1">
-                            <Badge variant="outline">
-                              {String(
-                                operation.presentation.category ??
-                                  operation.kind
-                              )}
-                            </Badge>
-                            {!operation.readiness.ready && (
-                              <StatusBadge tone="error">
-                                Unavailable
-                              </StatusBadge>
-                            )}
-                          </div>
-                        </div>
-                      </Button>
-                    ))}
-                    {visible.length > rowLimit && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          setRowLimit((limit) => Math.min(limit + 100, 1024))
-                        }
-                      >
-                        Show more operations ({visible.length - rowLimit}{" "}
-                        remaining)
-                      </Button>
-                    )}
-                  </div>
-                </ScrollArea>
+                <OperatorDataTable
+                  rows={visible.slice(0, rowLimit)}
+                  columns={operationColumns}
+                  getRowId={(operation) => operation.id}
+                  selectedId={selected?.id}
+                  onRowClick={pick}
+                  ariaLabel="Operation catalog"
+                  emptyMessage={loading ? "Loading runtime catalog…" : "No matching operations. Try another scope or search term."}
+                  dense
+                />
+                {visible.length > rowLimit && (
+                  <Button size="sm" variant="outline" onClick={() => setRowLimit((limit) => Math.min(limit + 100, 1024))}>
+                    Show more operations ({visible.length - rowLimit} remaining)
+                  </Button>
+                )}
               </div>
               {selected ? (
                 <div

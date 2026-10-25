@@ -9,24 +9,24 @@ process.noDeprecation = true
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const args = process.argv.slice(2)
-const options = { installDeps: true, skipFrontend: false }
+const options = { installDeps: true, embed: false }
 
 for (const arg of args) {
   if (arg === "--no-deps") options.installDeps = false
-  else if (arg === "--skip-frontend") options.skipFrontend = true
+  else if (arg === "--embed") options.embed = true
+  else if (arg === "--skip-frontend") options.embed = false
   else if (arg === "--help" || arg === "-h") {
-    console.log(`Usage: make install-local ARGS="[--no-deps] [--skip-frontend]"
+    console.log(`Usage: make install-local ARGS="[--embed] [--no-deps]"
 
 Cross-platform local build/install for Linux, Windows, and macOS.
 
 Default flow:
-  1. pnpm --dir desktop install --frozen-lockfile
-  2. pnpm --dir desktop build:embedded
-  3. go build -o <GOBIN>/cm .
+  go build -o <GOBIN>/cm . (use existing embedded assets)
 
 Options:
-  --no-deps       Skip pnpm install.
-  --skip-frontend Use existing internal/telegram/mini-app-dist assets and skip pnpm install/build.
+  --embed         Install frontend dependencies and rebuild embedded assets first.
+  --no-deps       Skip pnpm install when using --embed.
+  --skip-frontend Legacy alias for the default Go-only build.
   -h, --help      Show this help.`)
     process.exit(0)
   } else fail(`unknown argument: ${arg}`)
@@ -39,7 +39,7 @@ await requireFile("go.mod")
 console.log(`[INFO] repository: ${root}`)
 console.log(`[INFO] platform: ${process.platform}/${process.arch}`)
 
-if (options.skipFrontend) {
+if (!options.embed) {
   await requireFile("internal/telegram/mini-app-dist/mini-app.html")
 } else {
   await requireFile("desktop/package.json")

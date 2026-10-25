@@ -20,6 +20,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
+import { OperatorDataTable } from "@/components/display/operator-data-table"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -716,52 +717,68 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
                     </span>
                     <span>Provider: {selectedId}</span>
                   </div>
-                  <ScrollArea className="h-0 min-h-0 min-w-0 flex-1">
-                    <div className="flex flex-col gap-1">
-                      {modelCatalog?.models.map((model) => (
-                        <div
-                          key={model.id}
-                          className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border px-3 py-2"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium break-all">
-                              {model.name || model.id}
-                            </p>
-                            <p className="text-xs break-all text-muted-foreground">
-                              {model.id}
-                              {model.context_length
-                                ? ` · context ${model.context_length}`
-                                : ""}
-                            </p>
-                            {modelCatalog.model_access?.[model.id] && (
-                              <span className="text-xs text-muted-foreground">
-                                Access:{" "}
-                                {modelCatalog.model_access[model.id].state}
-                              </span>
-                            )}
-                          </div>
-                          {selected?.model === model.id ? (
+                  <OperatorDataTable
+                    rows={modelCatalog?.models ?? []}
+                    getRowId={(model) => model.id}
+                    ariaLabel="Provider models"
+                    emptyMessage={
+                      modelLoading
+                        ? "Loading models…"
+                        : "No models returned. Check provider discovery, credentials or connection."
+                    }
+                    columns={[
+                      {
+                        id: "name",
+                        header: "Model",
+                        width: "35%",
+                        sortValue: (model) => model.name || model.id,
+                        cell: (model) => (
+                          <span className="font-medium" title={model.name || model.id}>
+                            {model.name || model.id}
+                          </span>
+                        ),
+                      },
+                      {
+                        id: "id",
+                        header: "ID",
+                        width: "30%",
+                        sortValue: (model) => model.id,
+                        cell: (model) => (
+                          <span className="font-mono text-muted-foreground" title={model.id}>
+                            {model.id}
+                          </span>
+                        ),
+                      },
+                      {
+                        id: "context",
+                        header: "Context",
+                        sortValue: (model) => model.context_length,
+                        cell: (model) => model.context_length?.toLocaleString() ?? "—",
+                      },
+                      {
+                        id: "access",
+                        header: "Access",
+                        cell: (model) => modelCatalog?.model_access?.[model.id]?.state ?? "Not checked",
+                      },
+                      {
+                        id: "action",
+                        header: "Action",
+                        cell: (model) =>
+                          selected?.model === model.id ? (
                             <Badge>Selected</Badge>
                           ) : (
                             <Button
                               variant="outline"
-                              size="sm"
+                              size="xs"
                               disabled={busy}
                               onClick={() => selectModel(model.id)}
                             >
                               Use model
                             </Button>
-                          )}
-                        </div>
-                      ))}
-                      {!modelLoading && !modelCatalog?.models.length && (
-                        <p className="p-5 text-xs text-muted-foreground">
-                          No models returned. Check provider discovery,
-                          credentials or connection.
-                        </p>
-                      )}
-                    </div>
-                  </ScrollArea>
+                          ),
+                      },
+                    ]}
+                  />
                   <div className="flex shrink-0 items-center justify-between border-t pt-2">
                     <Button
                       size="sm"

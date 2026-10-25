@@ -61,11 +61,11 @@ describe("Desktop catalog session boundaries", () => {
       />
     )
     expect(
-      await screen.findByRole("button", { name: /tools.read_one/ })
+      await screen.findByRole("row", { name: /tools.read_one/ })
     ).toBeInTheDocument()
-    const list = screen.getByLabelText("Operation list")
-    expect(list).toHaveAttribute("data-slot", "scroll-area")
-    fireEvent.click(screen.getByRole("button", { name: /tools.read_one/ }))
+    const list = screen.getByRole("table", { name: "Operation catalog" })
+    expect(list.closest("[data-operator-data-table]")?.querySelector(".overflow-auto")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("row", { name: /tools.read_one/ }))
     const inspector = screen.getByLabelText("Operation inspector")
     expect(inspector.querySelector('[data-slot="scroll-area"]')).not.toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "Back to operations" }))
@@ -93,7 +93,7 @@ describe("Desktop catalog session boundaries", () => {
       />
     )
     fireEvent.click(
-      await screen.findByRole("button", { name: /tools.read_one/ })
+      await screen.findByRole("row", { name: /tools.read_one/ })
     )
     fireEvent.click(screen.getByRole("button", { name: "Read" }))
     await waitFor(() =>
@@ -116,10 +116,10 @@ describe("Desktop catalog session boundaries", () => {
       />
     )
     expect(
-      screen.queryByRole("button", { name: /tools.read_one/ })
+      screen.queryByRole("row", { name: /tools.read_one/ })
     ).not.toBeInTheDocument()
     expect(
-      await screen.findByRole("button", { name: /tools.read_two/ })
+      await screen.findByRole("row", { name: /tools.read_two/ })
     ).toBeInTheDocument()
     await act(async () => {
       resolveOld({ secret: "stale-response" })
@@ -145,7 +145,7 @@ describe("Desktop catalog session boundaries", () => {
       />
     )
     fireEvent.click(
-      await screen.findByRole("button", { name: /tools.write_one/ })
+      await screen.findByRole("row", { name: /tools.write_one/ })
     )
     fireEvent.click(screen.getByRole("button", { name: "Review and run" }))
     expect(invokeDesktopRuntimeOperation).not.toHaveBeenCalled()

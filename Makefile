@@ -15,6 +15,8 @@ RACE_PACKAGES = ./internal/app ./internal/checkpoint ./internal/runtime/... ./in
 
 CM = $(CM_GO_ENV) $(GO) run -ldflags "$(LOCAL_LDFLAGS)" .
 FRONTEND_BUILD = $(PNPM) --dir desktop build:embedded
+EMBED ?= 0
+CM_OPTIONAL_FRONTEND = $(if $(filter 1 true yes,$(EMBED)),$(FRONTEND_BUILD),@:)
 
 CM_COMMANDS = install upgrade init uninit down logs request llm tui config auth tools execution process workspace skills prompt upstream mcp tunnel http permissions shell notification telemetry telegram integration status health network activity doctor agent completion version service
 CM_FRONTEND_COMMANDS = up restart serve
@@ -50,10 +52,11 @@ help:
 		'  release-smoke  Run built-binary smoke; override BINARY=path' \
 		'  security-gosec Check the canonical gosec baseline' \
 		'  security-baseline Regenerate the gosec baseline intentionally' \
-		'  run            Build frontend, then run CodeMCP; pass ARGS="..."' \
+		'  run            Run CodeMCP using Go; pass ARGS="..."' \
 		'  Windows        powershell -File scripts/dev/run.ps1 [cm args]' \
-		'  up|restart     Build frontend, then manage the runtime' \
-		'  serve          Build frontend, then serve CodeMCP in foreground' \
+		'  up|restart     Manage the runtime using Go' \
+		'  serve          Serve CodeMCP in foreground using Go' \
+		'  EMBED=1        Build embedded frontend first (run/up/restart/serve/build/check/test/test-race)' \
 		'  <cm-command>   Run any other public cm command' \
 		'                  positional subcommands/args are forwarded directly' \
 		'                  use ARGS="..." for flags or complex shell quoting' \
@@ -69,15 +72,18 @@ bootstrap:
 frontend-build:
 	$(FRONTEND_BUILD)
 
-check: frontend-build
+check:
+	$(CM_OPTIONAL_FRONTEND)
 	./scripts/dev/check.sh
 
-test: frontend-build
+test:
+	$(CM_OPTIONAL_FRONTEND)
 	@tmp=$$(mktemp -d) || exit 1; status=0; \
 	CM_CONFIG_DIR="$$tmp" $(GO) test -count=1 ./... || status=$$?; \
 	rm -rf "$$tmp"; exit $$status
 
-test-race: frontend-build
+test-race:
+	$(CM_OPTIONAL_FRONTEND)
 	@tmp=$$(mktemp -d) || exit 1; status=0; \
 	CM_CONFIG_DIR="$$tmp" $(GO) test -count=1 -race $(RACE_PACKAGES) || status=$$?; \
 	rm -rf "$$tmp"; exit $$status
@@ -85,7 +91,8 @@ test-race: frontend-build
 test-installer:
 	sh scripts/installer/test-unix.sh
 
-build: frontend-build
+build:
+	$(CM_OPTIONAL_FRONTEND)
 	mkdir -p dist
 	$(CM_GO_ENV) $(GO) build -trimpath -ldflags "$(LOCAL_LDFLAGS)" -o dist/cm .
 
@@ -103,7 +110,7 @@ check-generated: check-cli-catalog
 	$(GO) run ./cmd/desktopcoverage -check
 
 install-local:
-	$(NODE) scripts/dev/install-local.mjs $(ARGS)
+	$(NODE) scripts/dev/install-local.mjs $(if $(filter 1 true yes,$(EMBED)),--embed) $(ARGS)
 
 release-smoke:
 	$(NODE) scripts/release/smoke.mjs $(BINARY)
@@ -123,10 +130,10 @@ frontend-dev:
 endif
 
 run:
-	$(if $(filter $@,$(CM_PRIMARY_GOAL)),$(FRONTEND_BUILD) && $(CM) $(CM_EFFECTIVE_ARGS),@:)
+	$(if $(filter $@,$(CM_PRIMARY_GOAL)),$(CM_OPTIONAL_FRONTEND) && $(CM) $(CM_EFFECTIVE_ARGS),@:)
 
 $(CM_FRONTEND_COMMANDS):
-	$(if $(filter $@,$(CM_PRIMARY_GOAL)),$(FRONTEND_BUILD) && $(CM) $@ $(CM_EFFECTIVE_ARGS),@:)
+	$(if $(filter $@,$(CM_PRIMARY_GOAL)),$(CM_OPTIONAL_FRONTEND) && $(CM) $@ $(CM_EFFECTIVE_ARGS),@:)
 
 $(CM_COMMANDS):
 	$(if $(filter $@,$(CM_PRIMARY_GOAL)),$(CM) $@ $(CM_EFFECTIVE_ARGS),@:)

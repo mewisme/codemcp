@@ -3,6 +3,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { StatusBadge } from "@/components/display/status-badge"
+import { OperatorDataTable, type OperatorTableColumn } from "@/components/display/operator-data-table"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -80,13 +81,34 @@ export function RuntimeComponentsExplorer({
   const [lifecycle, setLifecycle] = useState<Lifecycle | null>(null)
   const [busy, setBusy] = useState(false)
   const epoch = useRef(0)
-  const rowButtons = useRef(new Map<string, HTMLButtonElement>())
+  const tableContainer = useRef<HTMLDivElement>(null)
   const sessionKey = `${snapshot.targetId}/${snapshot.switchGeneration}/${snapshot.runId}`
   const currentSession = useRef(sessionKey)
   const rows = useMemo(
     () => (display ? runtimeComponents(display, query, filter) : []),
     [display, query, filter]
   )
+  type ComponentRow = (typeof rows)[number]
+  const columns: OperatorTableColumn<ComponentRow>[] = [
+    {
+      id: "component",
+      header: "Component",
+      cell: (item) => <span className="font-medium">{componentTitle(item)}</span>,
+      sortValue: componentTitle,
+    },
+    {
+      id: "owner",
+      header: "Owner",
+      cell: (item) => <span className="text-muted-foreground">{item.owner}</span>,
+      sortValue: (item) => item.owner,
+    },
+    {
+      id: "status",
+      header: "Status",
+      cell: (item) => <StatusBadge tone={stale ? "neutral" : statusTone(componentState(item))}>{stale ? "Stale" : componentStateLabel(componentState(item))}</StatusBadge>,
+      sortValue: (item) => stale ? "Stale" : componentStateLabel(componentState(item)),
+    },
+  ]
   const inventory = display ? runtimeComponents(display) : []
   const readyCount = display ? verifiedReadyCount(display) : 0
   const visibleSelected = rows.some((item) => item.id === selected)
@@ -94,7 +116,11 @@ export function RuntimeComponentsExplorer({
   const backToList = () => {
     const previous = selected
     setSelected("")
-    queueMicrotask(() => rowButtons.current.get(previous)?.focus())
+    queueMicrotask(() => {
+      const matchingRow = Array.from(tableContainer.current?.querySelectorAll<HTMLElement>("[data-operator-row-id]") ?? [])
+        .find((row) => row.dataset.operatorRowId === previous)
+      matchingRow?.focus()
+    })
   }
   const bound =
     snapshot.phase === "ready" && client instanceof DesktopRuntimeClient
@@ -403,67 +429,23 @@ export function RuntimeComponentsExplorer({
           className="flex h-0 min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden md:flex-row"
           data-component-panes
         >
-          <ScrollArea
-            className={`h-full min-h-0 w-full min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full! ${!compact && detail ? "hidden md:block" : ""}`}
-            data-component-list-scroll
-          >
-            <div className="flex w-full min-w-0 flex-col gap-1">
-              {rows.slice(0, limit).map((item) => (
-                <div
-                  key={item.id}
-                  className="min-w-0 rounded-lg border"
-                  data-component-id={item.id}
-                >
-                  <button
-                    type="button"
-                    aria-label={`Inspect ${componentTitle(item)}`}
-                    aria-expanded={selected === item.id}
-                    aria-controls={
-                      selected === item.id
-                        ? "runtime-component-inspector"
-                        : undefined
-                    }
-                    ref={(element) => {
-                      if (element) rowButtons.current.set(item.id, element)
-                      else rowButtons.current.delete(item.id)
-                    }}
-                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring"
-                    onClick={() =>
-                      setSelected(selected === item.id ? "" : item.id)
-                    }
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate text-xs font-medium">
-                        {componentTitle(item)}
-                      </span>
-                      <span className="block truncate text-[11px] text-muted-foreground">
-                        {item.owner}
-                      </span>
-                    </span>
-                    <StatusBadge
-                      tone={
-                        stale ? "neutral" : statusTone(componentState(item))
-                      }
-                    >
-                      {stale
-                        ? "Stale"
-                        : componentStateLabel(componentState(item))}
-                    </StatusBadge>
-                  </button>
-                  {compact && selected === item.id && detailPanel}
-                </div>
-              ))}
-              {rows.length > limit && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setLimit((count) => count + 100)}
-                >
-                  Show more components ({rows.length - limit} remaining)
-                </Button>
-              )}
-            </div>
-          </ScrollArea>
+          <div ref={tableContainer} className={`flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2 ${!compact && detail ? "hidden md:flex" : ""}`} data-component-list-scroll>
+            <OperatorDataTable
+              rows={rows.slice(0, limit)}
+              columns={columns}
+              getRowId={(item) => item.id}
+              selectedId={selected}
+              onRowClick={(item) => setSelected(selected === item.id ? "" : item.id)}
+              ariaLabel="Runtime components"
+              dense={compact}
+            />
+            {rows.length > limit && (
+              <Button size="sm" variant="outline" onClick={() => setLimit((count) => count + 100)}>
+                Show more components ({rows.length - limit} remaining)
+              </Button>
+            )}
+            {compact && detailPanel}
+          </div>
           {!compact && detail && (
             <ScrollArea
               className="h-full min-h-0 w-full min-w-0 flex-1 rounded-lg border md:w-[45%]"

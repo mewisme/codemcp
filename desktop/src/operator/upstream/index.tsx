@@ -11,6 +11,7 @@ import {
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
+import { OperatorDataTable } from "@/components/display/operator-data-table"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -904,24 +905,35 @@ export function DesktopUpstreamPage({ binding }: { binding: UpstreamBinding }) {
                           catalog.
                         </p>
                       )}
-                      {tools?.tools.map((tool) => (
-                        <div
-                          key={tool.name}
-                          className="min-w-0 rounded-lg border p-3"
-                        >
-                          <p className="text-sm font-medium break-words">
-                            {tool.title || tool.name}
-                          </p>
-                          <p className="text-xs break-words text-muted-foreground">
-                            {tool.name}
-                          </p>
-                          {tool.description && (
-                            <p className="mt-1 text-xs break-words text-muted-foreground">
-                              {tool.description}
-                            </p>
-                          )}
-                        </div>
-                      ))}
+                      {tools && tools.tools.length > 0 && (
+                        <OperatorDataTable
+                          rows={tools.tools}
+                          getRowId={(tool) => tool.name}
+                          ariaLabel="Discovered upstream tools"
+                          columns={[
+                            {
+                              id: "title",
+                              header: "Tool",
+                              width: "30%",
+                              sortValue: (tool) => tool.title || tool.name,
+                              cell: (tool) => <span className="font-medium">{tool.title || tool.name}</span>,
+                            },
+                            {
+                              id: "name",
+                              header: "Name",
+                              width: "30%",
+                              sortValue: (tool) => tool.name,
+                              cell: (tool) => <span className="font-mono text-muted-foreground" title={tool.name}>{tool.name}</span>,
+                            },
+                            {
+                              id: "description",
+                              header: "Description",
+                              width: "40%",
+                              cell: (tool) => <span title={tool.description}>{tool.description || "—"}</span>,
+                            },
+                          ]}
+                        />
+                      )}
                       {tools && tools.tools.length === 0 && (
                         <p className="text-sm text-muted-foreground">
                           Go returned no tools for this server.
