@@ -3,12 +3,17 @@ package shell
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"go.mewis.me/codemcp/internal/credentialbroker"
 )
 
 var ErrProtectedBrokerNotReady = errors.New("protected credential broker is not ready for native worker execution")
+
+var (
+	ErrBrokerStatusUnavailable      = errors.New("protected broker status unavailable")
+	ErrBrokerProtocolIncompatible   = errors.New("protected broker protocol incompatible")
+	ErrBrokerWorkerGrantUnavailable = errors.New("protected broker worker grant unavailable")
+)
 
 type NativeBrokerGate struct {
 	config credentialbroker.Config
@@ -27,20 +32,23 @@ func NewBrokerBackedNativeAgentLauncher(config credentialbroker.Config, principa
 }
 
 func (gate *NativeBrokerGate) Check(ctx context.Context) error {
-	if gate == nil || gate.probe == nil {
-		return errors.Join(ErrProtectedBrokerNotReady, errors.New("broker readiness probe is unavailable"))
+	if gate == nil || gate.probe == nil || ctx == nil {
+		return errors.Join(ErrProtectedBrokerNotReady, ErrBrokerStatusUnavailable)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	status, err := gate.probe(ctx, gate.config)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return errors.Join(ErrProtectedBrokerNotReady, ErrBrokerStatusUnavailable, ctxErr)
+	}
 	if err != nil {
-		return errors.Join(ErrProtectedBrokerNotReady, err)
+		return errors.Join(ErrProtectedBrokerNotReady, ErrBrokerStatusUnavailable)
 	}
 	if status.Version != credentialbroker.ProtocolVersion {
-		return fmt.Errorf("%w: incompatible broker protocol version %d", ErrProtectedBrokerNotReady, status.Version)
+		return errors.Join(ErrProtectedBrokerNotReady, ErrBrokerProtocolIncompatible)
 	}
-	return fmt.Errorf("%w: broker state %q is not an authorized worker grant", ErrProtectedBrokerNotReady, status.State)
+	return errors.Join(ErrProtectedBrokerNotReady, ErrBrokerWorkerGrantUnavailable)
 }
 
 func (gate *NativeBrokerGate) AuthorizeNativeWorker(ctx context.Context, _ AgentProcessRequest, principal NativeWorkerPrincipal) error {

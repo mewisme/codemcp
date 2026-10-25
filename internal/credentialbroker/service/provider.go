@@ -106,6 +106,9 @@ func (p *ProvisionedProvider) verifyLocked(ctx context.Context) error {
 	if err != nil || !afterDB.Mode().IsRegular() {
 		return ErrUnavailable
 	}
+	if ctx.Err() != nil {
+		return ErrUnavailable
+	}
 	if subtle.ConstantTimeCompare(beforeKeyIdentity[:], afterKeyIdentity[:]) != 1 || !os.SameFile(beforeDB, afterDB) {
 		p.invalidated = true
 		return ErrIncompatible
@@ -170,10 +173,19 @@ func (s *scopedOperations) perform(ctx context.Context, operation Operation, fn 
 	if err := s.provider.authorizer.AuthorizeScoped(ctx, operation, s.scope); err != nil {
 		return ErrUnauthorized
 	}
+	if ctx.Err() != nil {
+		return ErrUnauthorized
+	}
 	s.provider.mu.Lock()
 	defer s.provider.mu.Unlock()
+	if ctx.Err() != nil {
+		return ErrUnauthorized
+	}
 	if err := s.provider.verifyLocked(ctx); err != nil {
 		return err
+	}
+	if ctx.Err() != nil {
+		return ErrUnavailable
 	}
 	if s.provider.v == nil {
 		return ErrUnavailable

@@ -34,6 +34,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	status := flags.Bool("status", false, "query broker status as the trusted controller instead of serving")
 	diagnose := flags.Bool("diagnose", false, "report nonsecret broker transport and protected-worker readiness for headless diagnostics")
+	inspectProvisioning := flags.Bool("inspect-provisioning", false, "read-only check of existing broker provisioning prerequisites (does not install, repair, or uninstall)")
+	provisionOperation := flags.String("provision-operation", "", "proposed install, repair or uninstall intention for read-only inspection")
+	inspectionAcknowledged := flags.Bool("inspection-acknowledged", false, "acknowledge read-only inspection; not operator authorization")
 	verifyStorage := flags.Bool("verify-storage", false, "inspect separately provisioned broker-owned storage without modifying it")
 	storageRoot := flags.String("storage-root", "", "absolute broker-owned vault storage root")
 	keyFile := flags.String("key-file", "", "absolute path to externally provisioned broker key")
@@ -51,8 +54,26 @@ func run(ctx context.Context, args []string) error {
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
 	}
-	if (*status && *verifyStorage) || (*diagnose && (*status || *verifyStorage)) {
-		return errors.New("broker status, diagnostics and protected storage verification are separate operations")
+	if (*status && (*verifyStorage || *inspectProvisioning)) ||
+		(*diagnose && (*status || *verifyStorage || *inspectProvisioning)) ||
+		(*verifyStorage && *inspectProvisioning) {
+		return errors.New("broker status, diagnostics, protected storage verification and provisioning inspection are separate operations")
+	}
+	if !*inspectProvisioning && (*provisionOperation != "" || *inspectionAcknowledged) {
+		return errors.New("provisioning inspection flags require --inspect-provisioning")
+	}
+	if *inspectProvisioning {
+		if *socket != "" || socketGID != -1 || pipeName != "" || brokerSID != "" || controllerSID != "" {
+			return errors.New("broker transport flags cannot be combined with provisioning inspection")
+		}
+		if *provisionOperation == "" {
+			return errors.New("provisioning inspection requires an explicit operation")
+		}
+		return emitProvisioningInspection(ctx, os.Stdout, provision.ReadinessRequest{
+			Operation: provision.Operation(*provisionOperation), InspectionAcknowledged: *inspectionAcknowledged,
+			Storage: provision.Config{StorageRoot: *storageRoot, KeyPath: *keyFile, DatabasePath: *databaseFile,
+				BrokerUID: *brokerUID, ControllerUID: *controllerUID, WorkerUID: *workerUID},
+		}, provision.VerifyReadiness)
 	}
 	if *verifyStorage {
 		if *socket != "" || socketGID != -1 || pipeName != "" || brokerSID != "" || controllerSID != "" {

@@ -124,6 +124,72 @@ func TestBrokerEndpointRequiresProtectedSocketPermissions(t *testing.T) {
 	}
 }
 
+func TestListenerPermissionChangeDoesNotFollowReplacedPath(t *testing.T) {
+	socketPath := shortTestSocketPath(t)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener.SetUnlinkOnClose(false)
+	defer listener.Close()
+	original := socketPath + ".original"
+	if err := os.Rename(socketPath, original); err != nil {
+		t.Fatal(err)
+	}
+	target := socketPath + ".target"
+	if err := os.WriteFile(target, []byte("unchanged"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, socketPath); err != nil {
+		t.Fatal(err)
+	}
+	created, err := os.Lstat(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := chmodOwnedSocket(socketPath, created); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("replacement socket path was accepted: %v", err)
+	}
+	info, err := os.Stat(target)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("replacement symlink target permissions changed: %v / %v", info, err)
+	}
+	info, err = os.Lstat(original)
+	if err != nil || info.Mode().Perm() != created.Mode().Perm() {
+		t.Fatalf("rejected socket path changed original inode permissions: before=%v after=%v err=%v", created, info, err)
+	}
+}
+
+func TestChmodOwnedSocketAppliesModeToBoundPath(t *testing.T) {
+	socketPath := shortTestSocketPath(t)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	created, err := os.Lstat(socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := chmodOwnedSocket(socketPath, created); err != nil {
+		t.Fatalf("broker-owned socket mode rejected: %v", err)
+	}
+	changed, err := os.Lstat(socketPath)
+	if err != nil || !os.SameFile(created, changed) || changed.Mode().Perm() != brokerSocketMode {
+		t.Fatalf("socket bound path mode not updated: info=%v err=%v", changed, err)
+	}
+}
+
+func shortTestSocketPath(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "cm-broker-sock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, "broker.sock")
+}
+
 func TestBrokerRefusesActiveAndStaleSocketWithoutDeleting(t *testing.T) {
 	cfg := brokerSocketFixture(t)
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: cfg.SocketPath, Net: "unix"})

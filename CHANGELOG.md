@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Protected broker hardening now includes an operator-review-only Linux/WSL provisioning manifest describing distinct broker/controller/worker principals, private runtime directories and key/SQLite/WAL/SHM retention across install, repair and uninstall. A separate, currently unconnected IPC envelope foundation validates strict versioned operation/scope/identity JSON and HMAC; Linux can persist broker-owned one-use nonce markers atomically across restarts, while unsupported platforms fail closed. This does not expose secrets or grant protected native worker execution.
+
+- Broker provisioning now exposes Linux-only, read-only principal and storage prerequisite inspection for explicit install/repair/uninstall intentions, including headless `credentialbroker --inspect-provisioning --provision-operation=<operation> --inspection-acknowledged` diagnostics. It validates independent existing non-root broker/controller/worker identities and their primary groups, but never provisions accounts, changes ACLs, mutates vault/key/database files, or claims native worker readiness. The operation acknowledgement is not a security authorization, and unsupported operating systems fail closed.
+
 - The standalone `credentialbroker` now supports a nonsecret, machine-readable `--diagnose` probe for headless operators. It distinguishes authenticated status-only transport from unavailable, unsupported, protocol-rejected or identity-unverified endpoints, always reports protected credentials/native worker execution as not ready, and never includes private endpoint errors or key material in JSON. Diagnostic checks do not install identities or modify broker state.
 
 - Protected Unix worker-service preflight now requires real, distinct non-root broker/controller accounts with matching primary groups and restricted supplementary groups; Linux additionally rejects retained process capabilities and unsafe shared staging parents. macOS identity checks remain diagnostic-only, with protected resource provisioning disabled until independently verified OS isolation is available.
@@ -100,6 +104,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Plan authoring guidance now recommends canonical V2 YAML task/acceptance trees for new plans while retaining legacy V1 request compatibility. Built-in skills and workspace instructions distinguish V1 checklists from V2 semantic Markdown, describe the default single-phase execution policy, and require verified canonical closure, a source commit when needed, and fresh scheduler authorization for V2 continuous phase readmission. The HTTP and stdio MCP plan authoring, checkpoint, scheduling and migration contracts have added compatibility coverage; desktop and CLI operation boundaries remain unchanged.
 
 ### Fixed
+
+- Protected native-worker broker admission now rejects nil or canceled readiness probes without spawning workers, classifies nonready transport, version and missing-grant errors, and omits untrusted broker status/error text from diagnostics. No readiness-only response grants protected worker execution.
+
+- Protected worker resource-service operations reject missing contexts before grant or OS authority calls. Broker scoped credential operations also recheck canceled contexts after authorizer callbacks and storage verification to prevent authorization or vault work after a request was withdrawn.
 
 - Developer `make run`, `make build`, `make restart`, and the native PowerShell launcher no longer place the Go build cache inside the protected CodeMCP configuration root by default. Go now selects its normal OS cache, while explicit host `GOCACHE` and `CM_GOCACHE` overrides remain supported. MCP shell access to protected configuration, broker and credential state remains blocked.
 

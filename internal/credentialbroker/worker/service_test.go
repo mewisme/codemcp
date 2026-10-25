@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -152,4 +153,45 @@ func TestNilWorkerServiceCannotAuthorizeResources(t *testing.T) {
 	if err := svc.ReleaseWorkerResources(t.Context(), req); !errors.Is(err, ErrUnprovisioned) {
 		t.Fatalf("nil service accepted cleanup: %v", err)
 	}
+}
+
+func TestWorkerServiceRejectsNilContextBeforeGrantOrAuthority(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	cfg, req := syntheticWorkerConfig()
+	svc := &Service{config: cfg, grants: panicWorkerGrant{}, authority: panicWorkerAuthority{}, leases: make(map[string]leaseState)}
+	var absentContext context.Context
+	for _, tc := range []struct {
+		name string
+		call func() error
+	}{
+		{"provision", func() error { return svc.ProvisionWorkerResources(absentContext, req) }},
+		{"verify", func() error { return svc.VerifyWorkerResources(absentContext, req) }},
+		{"release", func() error { return svc.ReleaseWorkerResources(absentContext, req) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.call(); !errors.Is(err, ErrGrant) {
+				t.Fatalf("nil context should deny without calling authority: %v", err)
+			}
+		})
+	}
+}
+
+type panicWorkerGrant struct{}
+
+func (panicWorkerGrant) AuthorizeWorkerGrant(_ context.Context, _ GrantScope) error {
+	panic("grant called for nil context")
+}
+
+type panicWorkerAuthority struct{}
+
+func (panicWorkerAuthority) ProvisionRoot(_ context.Context, _ RootLease) error {
+	panic("provision called for nil context")
+}
+
+func (panicWorkerAuthority) InspectWorkerAccess(_ context.Context, _ RootLease, _ []string) (AccessReport, error) {
+	panic("inspect called for nil context")
+}
+
+func (panicWorkerAuthority) ReleaseRoot(_ context.Context, _ RootLease) error {
+	panic("release called for nil context")
 }

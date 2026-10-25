@@ -142,6 +142,9 @@ func (s *Service) authorize(ctx context.Context, req Request, operation Operatio
 	if s == nil || s.authority == nil || s.grants == nil {
 		return ErrUnprovisioned
 	}
+	if ctx == nil {
+		return ErrGrant
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

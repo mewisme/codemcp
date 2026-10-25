@@ -193,7 +193,7 @@ func ServeStatus(ctx context.Context, cfg Config) (runErr error) {
 			runErr = errors.Join(runErr, err)
 		}
 	}()
-	if err := os.Chmod(cfg.SocketPath, brokerSocketMode); err != nil {
+	if err := chmodOwnedSocket(cfg.SocketPath, created); err != nil {
 		return err
 	}
 	if err := verifySocketDirectory(cfg); err != nil {
@@ -226,6 +226,27 @@ func ServeStatus(ctx context.Context, cfg Config) (runErr error) {
 			_ = conn.Close()
 		}
 	}
+}
+
+// chmodOwnedSocket is limited to the broker-owned, non-group-writable socket
+// directory verified by ServeStatus. A listener fd refers to a sockfs inode on
+// Linux, so fchmod(listener fd) would NOT chmod the bound pathname.
+func chmodOwnedSocket(path string, created os.FileInfo) error {
+	before, err := os.Lstat(path)
+	if err != nil || created == nil || !os.SameFile(created, before) ||
+		before.Mode()&os.ModeSocket == 0 || before.Mode()&os.ModeSymlink != 0 {
+		return ErrIdentity
+	}
+	if err := os.Chmod(path, brokerSocketMode); err != nil {
+		return err
+	}
+	after, err := os.Lstat(path)
+	if err != nil || !os.SameFile(created, after) ||
+		after.Mode()&os.ModeSocket == 0 || after.Mode()&os.ModeSymlink != 0 ||
+		after.Mode().Perm() != brokerSocketMode {
+		return ErrIdentity
+	}
+	return nil
 }
 
 func removeOwnedSocket(path string, created os.FileInfo) error {

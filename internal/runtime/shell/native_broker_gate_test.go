@@ -91,13 +91,13 @@ func TestNativeBrokerGateFailsClosedOnVersionTransportAndCleanup(t *testing.T) {
 	gate := &NativeBrokerGate{probe: func(context.Context, credentialbroker.Config) (credentialbroker.Status, error) {
 		return credentialbroker.Status{}, probeError
 	}}
-	if err := gate.Check(context.Background()); !errors.Is(err, ErrProtectedBrokerNotReady) || !errors.Is(err, probeError) {
-		t.Fatalf("lost broker transport failure: %v", err)
+	if err := gate.Check(context.Background()); !errors.Is(err, ErrProtectedBrokerNotReady) || !errors.Is(err, ErrBrokerStatusUnavailable) || strings.Contains(err.Error(), probeError.Error()) {
+		t.Fatalf("broker transport error must be classified and redacted: %v", err)
 	}
 	gate.probe = func(context.Context, credentialbroker.Config) (credentialbroker.Status, error) {
 		return credentialbroker.Status{Version: credentialbroker.ProtocolVersion + 1, State: "READY"}, nil
 	}
-	if err := gate.Check(context.Background()); !errors.Is(err, ErrProtectedBrokerNotReady) || !strings.Contains(err.Error(), "version") {
+	if err := gate.Check(context.Background()); !errors.Is(err, ErrProtectedBrokerNotReady) || !errors.Is(err, ErrBrokerProtocolIncompatible) {
 		t.Fatalf("incompatible broker protocol did not fail closed: %v", err)
 	}
 	if err := gate.ReleaseNativeWorkerResources(context.Background(), AgentIdentity{}, "", NativeWorkerPrincipal{}); !errors.Is(err, ErrProtectedBrokerNotReady) {
@@ -110,5 +110,31 @@ func TestNativeBrokerGateFailsClosedOnVersionTransportAndCleanup(t *testing.T) {
 	cancel()
 	if err := gate.Check(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("broker readiness ignored cancellation: %v", err)
+	}
+}
+
+func TestNativeBrokerGateRejectsNilContextAndInFlightCancellation(t *testing.T) {
+	called := false
+	gate := &NativeBrokerGate{probe: func(ctx context.Context, _ credentialbroker.Config) (credentialbroker.Status, error) {
+		called = true
+		return credentialbroker.Status{Version: credentialbroker.ProtocolVersion, State: "READY"}, nil
+	}}
+	var absentContext context.Context
+	if err := gate.Check(absentContext); !errors.Is(err, ErrProtectedBrokerNotReady) || !errors.Is(err, ErrBrokerStatusUnavailable) || called {
+		t.Fatalf("nil context was not denied before probe: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	gate.probe = func(context.Context, credentialbroker.Config) (credentialbroker.Status, error) {
+		cancel()
+		return credentialbroker.Status{Version: credentialbroker.ProtocolVersion, State: "READY"}, nil
+	}
+	if err := gate.Check(ctx); !errors.Is(err, ErrProtectedBrokerNotReady) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled probe accepted forged READY: %v", err)
+	}
+	gate.probe = func(context.Context, credentialbroker.Config) (credentialbroker.Status, error) {
+		return credentialbroker.Status{Version: credentialbroker.ProtocolVersion, State: "READY-with-private-secret"}, nil
+	}
+	if err := gate.Check(context.Background()); !errors.Is(err, ErrBrokerWorkerGrantUnavailable) || strings.Contains(err.Error(), "private-secret") {
+		t.Fatalf("untrusted state leaked or granted readiness: %v", err)
 	}
 }

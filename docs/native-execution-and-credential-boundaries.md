@@ -140,6 +140,30 @@ authorization to launch protected workers. A developer may still run
 non-secret commands according to ordinary shell policy, without claiming that
 those processes are protected native workers.
 
+The `internal/credentialbroker/provision.VerifyReadiness` preflight inspects
+already-provisioned Linux identities and broker-owned storage for an explicit
+install/repair/uninstall intention. Its `InspectionAcknowledged` field opts in
+to a **read-only inspection**; it is not an authenticated operator approval,
+install operation, or privilege capability. `PrerequisitesVerified` confirms
+only the existing account and storage prerequisites; `NativeWorkerReady` remains
+false. The caller still needs independently authenticated administrative
+authorization and a real privileged installer before making any OS changes.
+Unsupported platforms return an error rather than impersonating the operator.
+`provision.PreviewOperatorProvisioning` additionally produces a deterministic
+read-only operator review manifest for Linux/WSL: expected distinct service
+accounts, private directories and data-retention guarantees for install,
+repair and uninstall. It refuses path aliases, overlapping operator roots and
+incompatible principal identities. The manifest is a proposal, not observed
+OS ownership evidence and not a privileged installer; Windows/macOS plans
+remain unsupported until independent OS service/ACL proofs exist.
+The headless CLI exposes the same read-only inspection as
+`credentialbroker --inspect-provisioning --provision-operation=install
+--inspection-acknowledged` with explicit broker/controller/worker identity and
+storage path flags. Its JSON output distinguishes verified prerequisites from
+protected native-worker readiness (always false). Missing acknowledgement,
+unsupported identities and unsafe storage fail with sanitized blocker reasons;
+the command never installs, repairs, uninstalls, or deletes anything.
+
 **Residual scope.** This design protects CodeMCP-managed secrets from the
 less-privileged native worker when OS permissions are configured and
 verified. It does not prevent the trusted operator, administrator/root,
@@ -366,6 +390,20 @@ controller with `--status`. All replies remain `NOT_READY` until a real
 broker-owned encrypted vault, authenticated request authorization, worker
 provisioning, access verification, and recovery are implemented. This bootstrap
 cannot supply credentials or authorize secret migration.
+The standalone scoped-operation envelope parser and HMAC verifier are not
+wired into this status transport. They require trusted broker/controller
+identities and exact scope and operation grants, plus a broker-owned **durable,
+atomic nonce consumer** for one-use verification across restarts. An
+in-process replay map or caller-supplied identity string is not sufficient.
+The Linux `DurableOperationNonceStore` implementation requires a separately
+provisioned private broker-owned directory and matching process UID; it uses
+descriptor-rooted no-follow traversal and atomic, fsynced marker creation to
+reject concurrent and post-restart reuse. It neither provisions this directory
+nor authenticates a controller peer. Windows/macOS nonce custody remains
+unavailable until platform-specific independent service support is verified.
+Until authenticated OS peer authorization, durable replay prevention, and
+privileged worker access proofs are integrated, no operation envelope may
+authorize native workers or protected credential use.
 The native shell provides `NativeBrokerGate` and
 `NewBrokerBackedNativeAgentLauncher` for an explicitly configured
 authenticated readiness probe. These entrypoints reject transport errors,
@@ -373,6 +411,10 @@ unsupported broker/worker principal separation and all status-only replies,
 including a forged `READY` string without a scoped worker grant. A failed
 preflight occurs **before** reserving a broker-owned worker HOME, so a
 missing or unready broker cannot strand an operator-owned temporary root.
+Native broker admission also rejects missing or canceled contexts, classifies
+transport, protocol-version and missing-grant failures without embedding
+untrusted endpoint/status strings in launch errors, and never upgrades a
+status-only response into authorization.
 They remain fail-closed scaffolding rather than permission to run an
 untrusted native worker. Broker-side stale Unix sockets may be reclaimed
 only when the disconnected socket is still owned by the broker; active
