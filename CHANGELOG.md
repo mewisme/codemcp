@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Protected worker grant authorization now has a separately provisioned HMAC-backed `GrantAuthority` implementation. It verifies an exact operation, workspace, attempt, worker UID/GID and private-root scope, a bounded issuance lifetime, and an atomic broker-owned durable one-time nonce before authorizing each service request. Missing, altered, expired or replayed grants fail closed. This adds no privileged helper transport or native-worker READY transition; real OS principal/service certification remains required.
+
 - A Linux-only, opt-in rootless user-namespace conformance fixture now checks kernel read/write/traverse isolation across synthetic broker vault/key, replay markers, worker files and operator configuration using distinct namespace UIDs/GIDs. It explicitly rejects host-root/initial UID mappings, and skips by default; compiling or skipping it never claims real privileged service acceptance.
 
 - Linux/WSL broker provisioning review can now inspect an explicitly configured separate Unix socket directory and access group. Optional `--provision-socket-path`, `--provision-socket-group`, and `--provision-socket-gid` flags describe an independent group-traversable broker-owned `02710` directory and `0660` endpoint, verify expected controller membership and worker exclusion, and include the socket directory in systemd `ReadWritePaths` review. The resulting static metadata is not effective systemd or live OS authorization proof and does not install resources or report READY.

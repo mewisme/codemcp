@@ -230,6 +230,16 @@ Missing or corrupted records and changed OS evidence fail closed across
 restarts. The journal is not itself a privileged OS worker issuer: real
 independent worker identity, scoped grants and kernel access probes remain
 mandatory before native execution can be enabled.
+An optional `HMACGrantAuthority` now validates a per-operation, per-workspace,
+per-attempt signature over broker/controller UID, native worker UID/GID and
+root/workspace paths, with a short issuance window and mandatory durable
+single-use broker-owned nonce store. Supplying a signed grant through a
+caller-controlled context is not authority unless its complete authenticated
+scope matches and its replay marker can be atomically consumed; altered,
+expired, missing and duplicate grants are refused. This validates broker-side
+grant intent but does not verify a Unix peer, provision OS accounts, or create
+the independently authenticated privileged-helper transport. Worker readiness
+remains disabled.
 An optional Linux helper-side `LinuxPrivilegedAuthority` now requires root
 identity plus effective `CAP_CHOWN`, `CAP_FOWNER`, `CAP_SETUID`, and `CAP_SETGID`.
 It pins worker-root device/inode descriptors across provision/release, rejects
