@@ -26,10 +26,11 @@ const working=scenario==='generating',noActions=scenario==='no-completion-action
 const composer='<form><div contenteditable="true" role="textbox"></div><button type="submit">Send</button>'+
   (working?'<button aria-label="Stop" type="button"></button>':'')+'</form>';
 const message='<div data-content-search-unit-key="fallback-turn-0:0:user"><div data-user-message-bubble="true">Test prompt</div></div>';
+const thinking=scenario==='reasoning'?'<div data-testid="cot-v5-thinking"><p>Visible reasoning from current turn</p><div data-testid="tool-result">Secret tool response</div></div>':'';
 const answer=noAssistant?'':'<div data-content-search-unit-key="fallback-turn-0:2:assistant"><h4 data-conversation-role="assistant">ChatGPT said:</h4>'+
   '<div data-markdown-text-style="assistant-message">Final answer</div></div>';
 const actions=working||noAssistant||noActions?'':'<div><button aria-label="Copy">Copy</button><button aria-label="Rate response">Rate</button></div>';
-const html=composer+'<main><div data-turn-key="first-turn"><div data-talvt-turn-state="'+(working?'in_progress':'complete')+'">'+message+answer+actions+'</div></div></main>';
+const html=composer+'<main><div data-turn-key="first-turn"><div data-talvt-turn-state="'+(working?'in_progress':'complete')+'">'+message+thinking+answer+actions+'</div></div></main>';
 const dom=new JSDOM(html,{url:'https://chatgpt.com/c/temporary',runScripts:'outside-only'});
 const w=dom.window;
 w.HTMLElement.prototype.getBoundingClientRect=()=>({width:120,height:30});
@@ -41,11 +42,13 @@ catch(e){process.stderr.write(String(e));process.exitCode=1;}finally{w.close();}
 		generating     bool
 		completed      bool
 		answer         string
+		reasoning      string
 	}{
-		{"generating", 1, true, false, "Final answer"},
-		{"completed", 1, false, true, "Final answer"},
-		{"no-completion-action", 1, false, false, "Final answer"},
-		{"no-assistant", 0, false, false, ""},
+		{"generating", 1, true, false, "Final answer", ""},
+		{"completed", 1, false, true, "Final answer", ""},
+		{"no-completion-action", 1, false, false, "Final answer", ""},
+		{"no-assistant", 0, false, false, "", ""},
+		{"reasoning", 1, false, true, "Final answer", "Visible reasoning from current turn"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			output, err := exec.Command(node, "-e", runner, jsdom, tc.name, domSnapshotExpression()).CombinedOutput()
@@ -62,6 +65,9 @@ catch(e){process.stderr.write(String(e));process.exitCode=1;}finally{w.close();}
 			}
 			if tc.assistantCount == 1 && result.LatestAssistantTurnKey != "first-turn" {
 				t.Fatalf("assistant completion key not resolved from enclosing turn: %+v", result)
+			}
+			if result.LatestAssistantReasoningText != tc.reasoning {
+				t.Fatalf("unexpected current-turn reasoning: %q", result.LatestAssistantReasoningText)
 			}
 		})
 	}

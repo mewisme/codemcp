@@ -690,6 +690,92 @@
       "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
     },
     {
+      "operation": "agent.reasoning",
+      "resource_kind": "agent",
+      "canonical_owner": "managed-agent",
+      "kind": "mutation",
+      "audience": "agent",
+      "authorization": "agent",
+      "risk": "state",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "agent.reasoning",
+        "read_only": false,
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [
+        "agent_reasoning"
+      ],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "protocol-only",
+        "reason": "operation belongs to the agent or protocol projection rather than an operator/reviewer product workflow",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "protocol-audience",
+        "safe_alternative": "MCP tool agent_reasoning"
+      },
+      "state": "exempt",
+      "mode": "internal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
+    },
+    {
+      "operation": "agent.reasoning.read",
+      "resource_kind": "agent",
+      "canonical_owner": "unresolved-internal-agent-protocol-owner",
+      "kind": "query",
+      "audience": "agent",
+      "authorization": "agent",
+      "risk": "none",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "agent.reasoning.read",
+        "read_only": true,
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [
+        "agent_reasoning_read"
+      ],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "protocol-only",
+        "reason": "operation belongs to the agent or protocol projection rather than an operator/reviewer product workflow",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "protocol-audience",
+        "safe_alternative": "MCP tool agent_reasoning_read"
+      },
+      "state": "exempt",
+      "mode": "internal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
+    },
+    {
       "operation": "agent.send",
       "resource_kind": "agent",
       "canonical_owner": "managed-agent",
@@ -5771,6 +5857,45 @@
       ],
       "source_evidence": "desktop/src/operator/agents/index.tsx; desktop/src/operator/agents/actions.ts; desktop/src/operator/client.ts; internal/application/managed_agent.go; internal/runtime/desktoptransport/operations.go",
       "reason": "Real authenticated Desktop Go socket, offline managed-agent owner lifecycle and first-class source/run-fenced React UI verify state and cancellation without external provider inference."
+    },
+    {
+      "operation": "managed-agent.reasoning",
+      "resource_kind": "managed-agent",
+      "canonical_owner": "managed-agent",
+      "kind": "query",
+      "audience": "operator",
+      "authorization": "operator",
+      "risk": "none",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "managed-agent.reasoning",
+        "read_only": true,
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false
+      },
+      "cli_binding": {
+        "canonical_path": "agent reasoning"
+      },
+      "mcp_tools": [],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "planned"
+      },
+      "state": "gap",
+      "mode": "normal",
+      "route": "/agents",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
     },
     {
       "operation": "managed-agent.send",

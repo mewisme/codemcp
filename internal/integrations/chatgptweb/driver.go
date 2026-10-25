@@ -7,7 +7,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	managedagent "go.mewis.me/codemcp/internal/agent"
 	"go.mewis.me/codemcp/internal/integrations/browser"
 )
 
@@ -58,17 +60,78 @@ type Driver struct {
 	pollInterval           time.Duration
 	closeTimeout           time.Duration
 
-	opMu             sync.Mutex
-	mu               sync.Mutex
-	started          bool
-	closed           bool
-	turnCancel       context.CancelFunc
-	request          TurnRequest
-	state            TurnState
-	effortIntent     EffortIntent
-	optionalControls optionalControlDiagnostic
-	livenessObserver func(TurnLiveness)
-	titleObserver    func(string)
+	opMu              sync.Mutex
+	mu                sync.Mutex
+	started           bool
+	closed            bool
+	turnCancel        context.CancelFunc
+	request           TurnRequest
+	state             TurnState
+	effortIntent      EffortIntent
+	optionalControls  optionalControlDiagnostic
+	livenessObserver  func(TurnLiveness)
+	titleObserver     func(string)
+	reasoningObserver func(string)
+}
+
+type reasoningTracker struct {
+	baseline domSnapshot
+	path     string
+	lastKey  string
+	lastText string
+	fenced   bool
+	emit     func(string)
+}
+
+func (tracker *reasoningTracker) observe(snapshot domSnapshot) {
+	if tracker == nil || tracker.emit == nil || tracker.fenced {
+		return
+	}
+	if snapshot.Origin != "https://chatgpt.com" || snapshot.Path == "" {
+		tracker.fenced = true
+		return
+	}
+	if snapshot.Path != tracker.path {
+		if tracker.path != "/" || !strings.HasPrefix(snapshot.Path, "/c/") {
+			tracker.fenced = true
+			return
+		}
+		tracker.path = snapshot.Path
+	}
+	if snapshot.UserTurns <= tracker.baseline.UserTurns || snapshot.AssistantTurns <= tracker.baseline.AssistantTurns || snapshot.ToolActive {
+		return
+	}
+	key := snapshot.LatestAssistantReasoningTurnKey
+	if key == "" || key != snapshot.LatestAssistantTurnKey {
+		return
+	}
+	text := normalizePrompt(snapshot.LatestAssistantReasoningText)
+	if text == "" || text == normalizePrompt(snapshot.LatestAssistantText) || key == tracker.lastKey && text == tracker.lastText {
+		return
+	}
+	if tracker.lastKey != "" && key != tracker.lastKey {
+		tracker.fenced = true
+		return
+	}
+	newText := text
+	if strings.HasPrefix(text, tracker.lastText) {
+		newText = strings.TrimSpace(strings.TrimPrefix(text, tracker.lastText))
+	}
+	tracker.lastKey, tracker.lastText = key, text
+	for newText != "" {
+		end := min(len(newText), managedagent.MaxReasoningContentBytes)
+		for end > 0 && !utf8.ValidString(newText[:end]) {
+			end--
+		}
+		if end == 0 {
+			return
+		}
+		chunk := strings.TrimSpace(newText[:end])
+		if chunk != "" {
+			tracker.emit(chunk)
+		}
+		newText = strings.TrimSpace(newText[end:])
+	}
 }
 
 // Title observations are made only after the initial prompt was accepted.
@@ -131,6 +194,16 @@ func (driver *Driver) SetLivenessObserver(observer func(TurnLiveness)) {
 	driver.mu.Unlock()
 }
 
+// SetReasoningObserver receives only visible, untrusted ChatGPT thinking UI text.
+func (driver *Driver) SetReasoningObserver(observer func(string)) {
+	if driver == nil {
+		return
+	}
+	driver.mu.Lock()
+	driver.reasoningObserver = observer
+	driver.mu.Unlock()
+}
+
 func (driver *Driver) observeLiveness(current, previous domSnapshot) {
 	driver.mu.Lock()
 	observer := driver.livenessObserver
@@ -143,6 +216,7 @@ func (driver *Driver) observeLiveness(current, previous domSnapshot) {
 		Busy: busy,
 		Progressed: busy && (current.AssistantTurns > previous.AssistantTurns ||
 			current.LatestAssistantText != previous.LatestAssistantText ||
+			current.LatestAssistantReasoningText != previous.LatestAssistantReasoningText ||
 			current.ToolActive != previous.ToolActive),
 	})
 }
@@ -342,6 +416,10 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 		driver.mu.Unlock()
 		titles = &titleTracker{initial: strings.TrimSpace(baseline.Title), stableFor: driver.titleStableFor, emit: observer}
 	}
+	driver.mu.Lock()
+	reasoningObserver := driver.reasoningObserver
+	driver.mu.Unlock()
+	reasoning := &reasoningTracker{baseline: baseline, path: baseline.Path, emit: reasoningObserver}
 
 	driver.setState(TurnPreparing)
 	if err := driver.prepareControlsAndComposer(turnCtx, request, initial); err != nil {
@@ -379,10 +457,10 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 		return TurnResult{}, driverError(ErrorSubmissionAmbiguous, "submit", "Send activation was not proven; the prompt will not be resent", nil)
 	}
 
-	if err := driver.waitSubmissionAccepted(turnCtx, baseline, titles); err != nil {
+	if err := driver.waitSubmissionAccepted(turnCtx, baseline, titles, reasoning); err != nil {
 		return TurnResult{}, err
 	}
-	result, err := driver.waitFinal(turnCtx, baseline, titles)
+	result, err := driver.waitFinal(turnCtx, baseline, titles, reasoning)
 	if err != nil {
 		return TurnResult{}, err
 	}
@@ -485,7 +563,7 @@ func (driver *Driver) attachAndVerifyPrompt(ctx context.Context, prompt, connect
 	return nil
 }
 
-func (driver *Driver) waitSubmissionAccepted(ctx context.Context, baseline domSnapshot, titles *titleTracker) error {
+func (driver *Driver) waitSubmissionAccepted(ctx context.Context, baseline domSnapshot, titles *titleTracker, reasoning *reasoningTracker) error {
 	deadline := time.NewTimer(driver.submitTimeout)
 	defer deadline.Stop()
 	ticker := time.NewTicker(driver.pollInterval)
@@ -505,6 +583,7 @@ func (driver *Driver) waitSubmissionAccepted(ctx context.Context, baseline domSn
 			}
 			driver.observeLiveness(snapshot, baseline)
 			if snapshot.UserTurns > baseline.UserTurns || snapshot.AssistantTurns > baseline.AssistantTurns || snapshot.Generating {
+				reasoning.observe(snapshot)
 				titles.observe(snapshot, time.Now())
 				driver.setState(TurnGenerating)
 				return nil
@@ -513,7 +592,7 @@ func (driver *Driver) waitSubmissionAccepted(ctx context.Context, baseline domSn
 	}
 }
 
-func (driver *Driver) waitFinal(ctx context.Context, baseline domSnapshot, titles *titleTracker) (TurnResult, error) {
+func (driver *Driver) waitFinal(ctx context.Context, baseline domSnapshot, titles *titleTracker, reasoning *reasoningTracker) (TurnResult, error) {
 	ticker := time.NewTicker(driver.pollInterval)
 	defer ticker.Stop()
 	stableText := ""
@@ -541,6 +620,7 @@ func (driver *Driver) waitFinal(ctx context.Context, baseline domSnapshot, title
 			if snapshot.AssistantTurns < baseline.AssistantTurns {
 				return TurnResult{}, uiContractError("turn", "assistant turn count moved backwards")
 			}
+			reasoning.observe(snapshot)
 			if snapshot.ToolActive {
 				toolObserved = true
 				driver.setState(TurnTool)

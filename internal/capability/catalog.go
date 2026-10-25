@@ -37,6 +37,7 @@ const (
 	ManagedAgentSpawn          ID = "managed-agent.spawn"
 	ManagedAgentList           ID = "managed-agent.list"
 	ManagedAgentGet            ID = "managed-agent.get"
+	ManagedAgentReasoning      ID = "managed-agent.reasoning"
 	ManagedAgentWait           ID = "managed-agent.wait"
 	ManagedAgentSend           ID = "managed-agent.send"
 	ManagedAgentCancel         ID = "managed-agent.cancel"
@@ -220,6 +221,7 @@ func buildSpecs() []Spec {
 		operatorMutation(ManagedAgentSpawn, "agent spawn", RiskState, false, "prompt run"),
 		operatorQuery(ManagedAgentList, "agent list", "agent ls"),
 		operatorQuery(ManagedAgentGet, "agent get"),
+		operatorQuery(ManagedAgentReasoning, "agent reasoning"),
 		operatorQuery(ManagedAgentWait, "agent wait"),
 		operatorMutation(ManagedAgentSend, "agent send", RiskState, false),
 		operatorMutation(ManagedAgentCancel, "agent cancel", RiskState, false),

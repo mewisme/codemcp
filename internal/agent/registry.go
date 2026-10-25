@@ -34,13 +34,16 @@ type entry struct {
 	originalSpawn     SpawnInput
 	checkpoint        string
 	continuationFacts []string
+	reasoning         []ReasoningEntry
+	reasoningSequence uint64
+	reasoningNotify   chan struct{}
 	recoveryActive    bool
 	recoveryCancel    context.CancelFunc
 	onChange          func(*entry)
 }
 
 func newEntry(record Record, backend Backend, onChange func(*entry)) *entry {
-	return &entry{record: record, backend: backend, notify: make(chan struct{}), onChange: onChange, claimSessions: make(map[[sha256.Size]byte]struct{})}
+	return &entry{record: record, backend: backend, notify: make(chan struct{}), reasoningNotify: make(chan struct{}), onChange: onChange, claimSessions: make(map[[sha256.Size]byte]struct{})}
 }
 
 func (item *entry) changedLocked(now time.Time) {

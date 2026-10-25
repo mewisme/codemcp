@@ -346,6 +346,11 @@ func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request mana
 			backend.manager.ObserveBackendTitle(request.AgentID, request.AttemptGeneration, title)
 		})
 	}
+	if observable, ok := driver.(interface{ SetReasoningObserver(func(string)) }); ok {
+		observable.SetReasoningObserver(func(text string) {
+			backend.manager.ObserveBackendReasoning(request.AgentID, request.AttemptGeneration, text)
+		})
+	}
 	handle.mu.Lock()
 	if handle.closed {
 		handle.mu.Unlock()
@@ -499,7 +504,8 @@ func buildAgentBootstrap(request managedagent.BackendSpawnRequest, token string)
 			"After a successful claim, load fresh canonical workspace context by calling project_context for workspace %s with memory enabled before substantial work. "+
 			"Merge that fresh workspace/project/user context with only the self-contained delegated task below; no parent transcript has been copied into this chat. "+
 			"If delegated context conflicts with freshly loaded canonical workspace context, the fresh canonical context wins.\n\n"+
-			"Work only on the delegated task. When the task reaches a terminal outcome, send the COMPLETE intended final response as verbatim Markdown in agent_complete(result_markdown), with no arbitrary length limit. "+
+			"Work only on the delegated task. You may send substantive intermediate response text with agent_reasoning(content), separate from agent_complete; do not include secrets or private chain-of-thought. "+
+			"When the task reaches a terminal outcome, send the COMPLETE intended final response as verbatim Markdown in agent_complete(result_markdown), with no arbitrary length limit. "+
 			"Keep agent_complete(summary) short as metadata; result_markdown becomes the canonical result, ahead of Copy and DOM fallback. "+
 			"Call agent_complete as the final CodeMCP tool call before your final response; the final ChatGPT message can briefly confirm completion. "+
 			"Use completed, partial, blocked, or cancelled accurately. If agent_complete is rejected, address the rejection and do not claim terminal completion.",

@@ -218,6 +218,7 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 	RegisterManagedAgentTools(registry, runtime)
 	RegisterAgentClaimTool(registry, runtime)
 	RegisterAgentCheckpointTool(registry, runtime)
+	RegisterAgentReasoningTools(registry, runtime)
 	RegisterAgentCompletionToolWithHandoff(registry, runtime.Completions, runtime.PlanExecutions, runtime.Agents, runtime.TempDirectories,
 		func(ctx context.Context, binding plandoc.ExecutionBinding) error {
 			provider, ok := runtime.planAuthoringProvider().(interface {

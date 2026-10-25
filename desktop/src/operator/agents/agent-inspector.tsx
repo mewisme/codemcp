@@ -8,6 +8,7 @@ import {
 } from "react"
 
 import { AgentResultInspect } from "@/components/display/agent-result-inspect"
+import { AgentReasoningInspect } from "./agent-reasoning-inspect"
 import { DetailSummary } from "@/components/display/detail-row"
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { JsonViewer } from "@/components/display/json-viewer"
@@ -168,6 +169,7 @@ export function AgentInspector({
         >
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="result">Result</TabsTrigger>
+          <TabsTrigger value="reasoning">Reasoning</TabsTrigger>
           <TabsTrigger value="raw">Raw JSON</TabsTrigger>
         </DetailTabsList>
         <ScrollArea className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!">
@@ -363,6 +365,15 @@ export function AgentInspector({
               onRetry={onRetry}
               scrollable={false}
               className="overflow-visible p-4"
+            />
+          </TabsContent>
+          <TabsContent value="reasoning" className="m-0 min-w-0">
+            <AgentReasoningInspect
+              agentId={selected.id}
+              targetId={targetId}
+              generation={generation}
+              runId={runId}
+              active={active}
             />
           </TabsContent>
           <TabsContent value="raw" className="m-0 min-w-0 p-4">

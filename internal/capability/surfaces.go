@@ -35,6 +35,7 @@ var remoteHostLocalOperationIDs = idSet(
 	ManagedAgentSpawn,
 	ManagedAgentList,
 	ManagedAgentGet,
+	ManagedAgentReasoning,
 	ManagedAgentWait,
 	ManagedAgentSend,
 	ManagedAgentCancel,

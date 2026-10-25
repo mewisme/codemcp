@@ -82,6 +82,7 @@ func TestDesktopManagedAgentAuthenticatedOfflineLifecycle(t *testing.T) {
 	}
 	ops := []capability.ID{
 		capability.ManagedAgentList, capability.ManagedAgentGet, capability.ManagedAgentSpawn,
+		capability.ManagedAgentReasoning,
 		capability.ManagedAgentSend, capability.ManagedAgentWait, capability.ManagedAgentCancel,
 	}
 	for _, op := range ops {
@@ -160,6 +161,18 @@ func TestDesktopManagedAgentAuthenticatedOfflineLifecycle(t *testing.T) {
 	var current managedagent.Snapshot
 	if err := json.Unmarshal(get.Payload, &current); err != nil || current.ID != spawned.ID {
 		t.Fatalf("get result=%+v err=%v", current, err)
+	}
+	reasoning := invoke(capability.ManagedAgentReasoning, map[string]any{"agent_id": spawned.ID, "after_sequence": 0}, false)
+	if reasoning.Error != nil {
+		t.Fatalf("reasoning read: %+v", reasoning.Error)
+	}
+	var reasoningPage managedagent.ReasoningPage
+	if err := json.Unmarshal(reasoning.Payload, &reasoningPage); err != nil || reasoningPage.LatestSequence != 0 || !reasoningPage.HistoryComplete || len(reasoningPage.Entries) != 0 {
+		t.Fatalf("reasoning page=%+v err=%v", reasoningPage, err)
+	}
+	invalidReasoning := invoke(capability.ManagedAgentReasoning, map[string]any{"agent_id": spawned.ID, "timeout_ms": 10001}, false)
+	if invalidReasoning.Error == nil {
+		t.Fatal("unbounded reasoning read was accepted")
 	}
 	backend.phases[spawned.ID] = managedagent.BackendPhaseIdle
 	wait := invoke(capability.ManagedAgentWait, map[string]any{"agent_id": spawned.ID, "after_revision": current.Revision, "timeout_ms": 1000}, false)

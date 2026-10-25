@@ -42,6 +42,12 @@ type ManagedAgentWaitInput struct {
 	TimeoutMS     int    `json:"timeout_ms,omitempty"`
 }
 
+type ManagedAgentReasoningInput struct {
+	AgentID       string `json:"agent_id"`
+	AfterSequence uint64 `json:"after_sequence,omitempty"`
+	TimeoutMS     int    `json:"timeout_ms,omitempty"`
+}
+
 type ManagedAgentSendInput struct {
 	AgentID string `json:"agent_id"`
 	Message string `json:"message"`
@@ -150,6 +156,22 @@ func (service *ManagedAgentService) Wait(ctx context.Context, input ManagedAgent
 	return service.Manager.Wait(ctx, managedagent.OperatorController(), id, input.AfterRevision, time.Duration(input.TimeoutMS)*time.Millisecond)
 }
 
+// Reasoning is an explicit, privileged read. It must not be included in the
+// broad managed-agent status/list/detail stream or completion history.
+func (service *ManagedAgentService) Reasoning(ctx context.Context, input ManagedAgentReasoningInput) (managedagent.ReasoningPage, error) {
+	id, err := managedAgentID(input.AgentID)
+	if err != nil {
+		return managedagent.ReasoningPage{}, err
+	}
+	if input.TimeoutMS < 0 || input.TimeoutMS > int(managedagent.MaxWaitDuration/time.Millisecond) {
+		return managedagent.ReasoningPage{}, fmt.Errorf("timeout_ms must be between 0 and %d", managedagent.MaxWaitDuration/time.Millisecond)
+	}
+	if service == nil || service.Manager == nil {
+		return managedagent.ReasoningPage{}, errors.New("managed agent runtime is unavailable")
+	}
+	return service.Manager.ReasoningRead(ctx, managedagent.OperatorController(), id, input.AfterSequence, time.Duration(input.TimeoutMS)*time.Millisecond)
+}
+
 func (service *ManagedAgentService) Send(ctx context.Context, input ManagedAgentSendInput) (managedagent.Snapshot, error) {
 	id, err := managedAgentID(input.AgentID)
 	if err != nil {
@@ -183,6 +205,9 @@ func BindManagedAgentOperations(dispatcher *Dispatcher, service *ManagedAgentSer
 		{capability.ManagedAgentSpawn, typedOperation(capability.ManagedAgentSpawn, func(ctx context.Context, input ManagedAgentSpawnInput) (any, error) { return service.Spawn(ctx, input) })},
 		{capability.ManagedAgentList, typedOperation(capability.ManagedAgentList, func(ctx context.Context, input ManagedAgentListInput) (any, error) { return service.List(ctx, input) })},
 		{capability.ManagedAgentGet, typedOperation(capability.ManagedAgentGet, func(ctx context.Context, input ManagedAgentIDInput) (any, error) { return service.Get(ctx, input) })},
+		{capability.ManagedAgentReasoning, typedOperation(capability.ManagedAgentReasoning, func(ctx context.Context, input ManagedAgentReasoningInput) (any, error) {
+			return service.Reasoning(ctx, input)
+		})},
 		{capability.ManagedAgentWait, typedOperation(capability.ManagedAgentWait, func(ctx context.Context, input ManagedAgentWaitInput) (any, error) { return service.Wait(ctx, input) })},
 		{capability.ManagedAgentSend, typedOperation(capability.ManagedAgentSend, func(ctx context.Context, input ManagedAgentSendInput) (any, error) { return service.Send(ctx, input) })},
 		{capability.ManagedAgentCancel, typedOperation(capability.ManagedAgentCancel, func(ctx context.Context, input ManagedAgentIDInput) (any, error) { return service.Cancel(ctx, input) })},

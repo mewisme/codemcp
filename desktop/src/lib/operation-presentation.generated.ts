@@ -711,6 +711,15 @@ export const canonicalPresentationContract = {
       "confirmation": "none",
       "input": "none"
     },
+    "managed-agent.reasoning": {
+      "operation": "managed-agent.reasoning",
+      "title": "Reasoning Agent",
+      "subject": "Agent",
+      "category": "read",
+      "danger": "none",
+      "confirmation": "none",
+      "input": "resource"
+    },
     "managed-agent.send": {
       "operation": "managed-agent.send",
       "title": "Send Agent",

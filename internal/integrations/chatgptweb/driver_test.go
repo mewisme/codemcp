@@ -713,6 +713,69 @@ func TestDriverStartUsesFreshTemporaryChatAndStableFinal(t *testing.T) {
 	}
 }
 
+func TestDriverStreamsChangedVisibleReasoningWithoutFinalizingIt(t *testing.T) {
+	tab := newDriverFakeTab()
+	fresh := readySurface()
+	working := fresh
+	working.UserTurns, working.AssistantTurns, working.Generating = 1, 1, true
+	working.LatestAssistantTurnKey = "new-turn"
+	working.LatestAssistantReasoningTurnKey = "new-turn"
+	working.LatestAssistantReasoningText = "First thought"
+	updated := working
+	updated.LatestAssistantReasoningText = "First thought\nSecond thought"
+	tool := updated
+	tool.ToolActive = true
+	tool.LatestAssistantReasoningText = "Tool request secret"
+	final := updated
+	final.Generating = false
+	final.LatestAssistantText = "Final answer"
+	final.CompletionActionVisible = true
+	tab.setSurfaces(fresh, fresh, working, updated, tool, final)
+	driver := testDriver(t, tab)
+	var observed []string
+	driver.SetReasoningObserver(func(text string) { observed = append(observed, text) })
+	result, err := driver.Start(context.Background(), TurnRequest{Prompt: "public task", WorkspaceID: "ws_test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.State != TurnFinal || result.Text != "Final answer" {
+		t.Fatalf("reasoning changed final result: %+v", result)
+	}
+	if len(observed) != 2 || observed[0] != "First thought" || observed[1] != "Second thought" {
+		t.Fatalf("reasoning progression was not deduplicated or tool data escaped: %#v", observed)
+	}
+}
+
+func TestReasoningTrackerFencesPreviousTurnsAndNavigation(t *testing.T) {
+	baseline := readySurface()
+	baseline.UserTurns, baseline.AssistantTurns = 1, 1
+	var observed []string
+	tracker := &reasoningTracker{baseline: baseline, path: baseline.Path, emit: func(text string) { observed = append(observed, text) }}
+	now := baseline
+	now.LatestAssistantTurnKey, now.LatestAssistantReasoningTurnKey = "next", "next"
+	now.LatestAssistantReasoningText = "Private old turn"
+	tracker.observe(now)
+	now.UserTurns, now.AssistantTurns = 2, 2
+	now.LatestAssistantReasoningTurnKey = "stale-key"
+	tracker.observe(now)
+	now.LatestAssistantReasoningTurnKey = "next"
+	now.LatestAssistantReasoningText = "  Current visible text  "
+	tracker.observe(now)
+	tracker.observe(now)
+	now.Path = "/c/current"
+	tracker.observe(now)
+	now.LatestAssistantReasoningText = "After SPA transition"
+	tracker.observe(now)
+	now.Path = "/c/unrelated"
+	tracker.observe(now)
+	now.Path = "/c/current"
+	now.LatestAssistantReasoningText = "Must not revive"
+	tracker.observe(now)
+	if len(observed) != 2 || observed[0] != "Current visible text" || observed[1] != "After SPA transition" {
+		t.Fatalf("tracker failed turn/path fencing or deduplication: %#v", observed)
+	}
+}
+
 func TestDriverWaitsForDesktopAboutBlankBeforeAttachingPrompt(t *testing.T) {
 	tab := newDriverFakeTab()
 	blank := domSnapshot{Origin: "null", Path: "blank"}

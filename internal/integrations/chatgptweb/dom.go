@@ -12,24 +12,26 @@ import (
 )
 
 type domSnapshot struct {
-	Origin                  string `json:"origin"`
-	Title                   string `json:"title"`
-	Path                    string `json:"path"`
-	TemporaryChat           bool   `json:"temporary_chat"`
-	ComposerCount           int    `json:"composer_count"`
-	ComposerText            string `json:"composer_text"`
-	UserTurns               int    `json:"user_turns"`
-	AssistantTurns          int    `json:"assistant_turns"`
-	LatestAssistantText     string `json:"latest_assistant_text"`
-	LatestAssistantTurnKey  string `json:"latest_assistant_turn_key"`
-	CompletionActionVisible bool   `json:"completion_action_visible"`
-	Generating              bool   `json:"generating"`
-	ToolActive              bool   `json:"tool_active"`
-	RateLimited             bool   `json:"rate_limited"`
-	SessionExpired          bool   `json:"session_expired"`
-	UpstreamError           bool   `json:"upstream_error"`
-	SendVisible             bool   `json:"send_visible"`
-	SendEnabled             bool   `json:"send_enabled"`
+	Origin                          string `json:"origin"`
+	Title                           string `json:"title"`
+	Path                            string `json:"path"`
+	TemporaryChat                   bool   `json:"temporary_chat"`
+	ComposerCount                   int    `json:"composer_count"`
+	ComposerText                    string `json:"composer_text"`
+	UserTurns                       int    `json:"user_turns"`
+	AssistantTurns                  int    `json:"assistant_turns"`
+	LatestAssistantText             string `json:"latest_assistant_text"`
+	LatestAssistantTurnKey          string `json:"latest_assistant_turn_key"`
+	LatestAssistantReasoningText    string `json:"latest_assistant_reasoning_text"`
+	LatestAssistantReasoningTurnKey string `json:"latest_assistant_reasoning_turn_key"`
+	CompletionActionVisible         bool   `json:"completion_action_visible"`
+	Generating                      bool   `json:"generating"`
+	ToolActive                      bool   `json:"tool_active"`
+	RateLimited                     bool   `json:"rate_limited"`
+	SessionExpired                  bool   `json:"session_expired"`
+	UpstreamError                   bool   `json:"upstream_error"`
+	SendVisible                     bool   `json:"send_visible"`
+	SendEnabled                     bool   `json:"send_enabled"`
 }
 
 type controlResult struct {
@@ -120,6 +122,26 @@ const firstStatus=statusContainers[0];
 const activityContainers=latest?[...latest.querySelectorAll('[data-chatgpt-agent-turn-start]')].map(marker=>marker.parentElement).filter(Boolean):[];
 const answerRoots=answerCandidates.filter(candidate=>!candidate.closest('[data-streaming-response-status]')&&!candidate.closest('[data-testid^="cot-v5"]')&&!(firstStatus&&(candidate.compareDocumentPosition(firstStatus)&Node.DOCUMENT_POSITION_FOLLOWING))&&!(!candidate.closest('[data-content-search-unit-key]')&&activityContainers.some(container=>container.contains(candidate))));
 const answerText=answerRoots.map(root=>(root.innerText||root.textContent||'').trim()).filter(Boolean).join('\n\n').trim();
+const thinkingScope=latest?.matches('[data-content-search-unit-key$=":assistant"]')?latest.closest('[data-turn-key]'):latest;
+const thinkingRoots=thinkingScope?[...thinkingScope.querySelectorAll('[data-testid^="cot-v5"]')].filter(visible).filter(el=>!el.parentElement?.closest('[data-testid^="cot-v5"]')&&!el.closest('[data-content-search-unit-key$=":user"],[data-turn="user"],[data-message-author-role="user"],[data-tool-call-id],[data-mcp-tool],[data-testid*="tool"]')):[];
+const excludedThinking='button,[role="button"],input,textarea,[contenteditable],script,style,pre,code,[data-tool-call-id],[data-mcp-tool],[data-chatgpt-agent-turn-start],[data-testid*="tool"],[data-testid*="connector"],[data-testid*="prompt"],[data-testid*="user"],details:not([open])';
+const thinkingText=root=>{
+  let text='';
+  const walk=node=>{
+    if(node.nodeType===Node.TEXT_NODE){text+=node.nodeValue||'';return;}
+    if(node.nodeType!==Node.ELEMENT_NODE||!visible(node)||node.matches(excludedThinking))return;
+    const block=/^(DIV|P|LI|SECTION|ARTICLE|BR|H1|H2|H3|H4|H5|H6)$/.test(node.tagName);
+    if(block&&text&&!text.endsWith('\n'))text+='\n';
+    for(const child of node.childNodes)walk(child);
+    if(block&&text&&!text.endsWith('\n'))text+='\n';
+  };
+  walk(root);
+  return text.replace(/\n[ \t]*/g,'\n').trim();
+};
+// Some UI versions expose only a streaming thinking status, not a cot-v5 tree.
+// Keep it separate from final-answer roots and ignore any tool-owned status.
+const statusThinkingRoots=thinkingRoots.length?[]:statusContainers.filter(el=>!el.closest('[data-tool-call-id],[data-mcp-tool],[data-testid*="tool"],[data-chatgpt-agent-turn-start]'));
+const reasoningText=(thinkingRoots.length?thinkingRoots:statusThinkingRoots).map(thinkingText).filter(Boolean).join('\n\n').slice(0,16000).trim();
 // Completion evidence must be a recognizable final-message action owned by
 // the newest assistant turn. Arbitrary in-turn buttons (e.g. tool progress,
 // retries, or source controls) cannot prove that generation has finished.
@@ -138,7 +160,7 @@ const stop=form?[...form.querySelectorAll(%s)].filter(visible):[];
 const send=form?[...form.querySelectorAll(%s)].filter(visible):[];
 const tool=latest?[...latest.querySelectorAll('[data-testid*="tool"], [data-tool-call-id], [data-mcp-tool], [data-state="running"], [data-testid*="connector"]')].some(visible):false;
 const alerts=[...document.querySelectorAll('[role="alert"],[role="dialog"]')].filter(visible).map(el=>(el.textContent||'').replace(/\s+/g,' ').trim());
-return {origin:location.origin,title:document.title,path:location.pathname,temporary_chat:location.origin==='https://chatgpt.com'&&location.pathname==='/'&&new URL(location.href).searchParams.get('temporary-chat')==='true',composer_count:composers.length,composer_text:(composer?.textContent||'').trim(),user_turns:users.length,assistant_turns:assistants.length,latest_assistant_text:answerText,latest_assistant_turn_key:uniqueKey?turnKey:'',completion_action_visible:completion,generating:stop.length===1,tool_active:tool,rate_limited:alerts.some(t=>/too many requests|making requests too quickly/i.test(t)),session_expired:alerts.some(t=>/session has expired/i.test(t)),upstream_error:Boolean(document.querySelector('[data-testid="regenerate-thread-error-button"]'))||alerts.some(t=>/something went wrong[\s\S]*help\.openai\.com/i.test(t)),send_visible:send.length===1,send_enabled:send.length===1&&!send[0].disabled&&send[0].getAttribute('aria-disabled')!=='true'};})()`,
+return {origin:location.origin,title:document.title,path:location.pathname,temporary_chat:location.origin==='https://chatgpt.com'&&location.pathname==='/'&&new URL(location.href).searchParams.get('temporary-chat')==='true',composer_count:composers.length,composer_text:(composer?.textContent||'').trim(),user_turns:users.length,assistant_turns:assistants.length,latest_assistant_text:answerText,latest_assistant_turn_key:uniqueKey?turnKey:'',latest_assistant_reasoning_text:uniqueKey?reasoningText:'',latest_assistant_reasoning_turn_key:uniqueKey&&reasoningText?turnKey:'',completion_action_visible:completion,generating:stop.length===1,tool_active:tool,rate_limited:alerts.some(t=>/too many requests|making requests too quickly/i.test(t)),session_expired:alerts.some(t=>/session has expired/i.test(t)),upstream_error:Boolean(document.querySelector('[data-testid="regenerate-thread-error-button"]'))||alerts.some(t=>/something went wrong[\s\S]*help\.openai\.com/i.test(t)),send_visible:send.length===1,send_enabled:send.length===1&&!send[0].disabled&&send[0].getAttribute('aria-disabled')!=='true'};})()`,
 		visiblePrelude(), jsString(ComposerSelector), jsString(ModernUserUnitSelector), jsString(ModernAssistantUnitSelector), jsString(UserTurnSelector), jsString(AssistantTurnSelector), jsString(CompletionActionSelector), jsString(StopButtonSelector), jsString(SendButtonSelector))
 }
 

@@ -170,6 +170,70 @@ type livenessBackendTestDriver struct {
 	observerMu sync.Mutex
 }
 
+type reasoningBackendTestDriver struct {
+	backendTestDriver
+	observerMu sync.Mutex
+	observer   func(string)
+}
+
+func (driver *reasoningBackendTestDriver) SetReasoningObserver(observer func(string)) {
+	driver.observerMu.Lock()
+	driver.observer = observer
+	driver.observerMu.Unlock()
+}
+
+func (driver *reasoningBackendTestDriver) emit(text string) {
+	driver.observerMu.Lock()
+	observer := driver.observer
+	driver.observerMu.Unlock()
+	if observer != nil {
+		observer(text)
+	}
+}
+
+func TestChatGPTWebBackendForwardsReasoningToCorrectAttempt(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	manager := newBackendTestManager(t, 1)
+	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+	runtime := newBackendTestRuntime()
+	started := make(chan struct{}, 1)
+	gate := make(chan struct{})
+	defer close(gate)
+	var driver *reasoningBackendTestDriver
+	registerBackendTestAdapter(t, manager, runtime, 1, func(browser.BrowserTab) (AgentTurnDriver, error) {
+		driver = &reasoningBackendTestDriver{backendTestDriver: backendTestDriver{
+			startCalled: started, startGate: gate, startResult: TurnResult{State: TurnFinal},
+		}}
+		return driver, nil
+	})
+	owner, err := managedagent.NewMCPController("reasoning-backend-owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawned, err := manager.Spawn(t.Context(), owner, managedagent.ManagedSpawnRequest{
+		Input: managedagent.SpawnInput{WorkspaceID: "ws_test", Prompt: "task", Backend: AgentBackendID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reasoning-capable driver never started")
+	}
+	driver.emit("Visible thought one")
+	driver.emit("Visible thought two")
+	history, err := manager.ReasoningHistory(t.Context(), owner, spawned.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 2 || history[0].Source != managedagent.ReasoningSourceBackend ||
+		history[0].Content != "Visible thought one" || history[1].Content != "Visible thought two" ||
+		history[0].AgentID != spawned.ID || history[0].AttemptGeneration != 1 {
+		t.Fatalf("backend reasoning forwarding: %#v", history)
+	}
+}
+
 func (driver *livenessBackendTestDriver) SetLivenessObserver(observer func(TurnLiveness)) {
 	driver.observerMu.Lock()
 	driver.observer = observer

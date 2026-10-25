@@ -263,6 +263,8 @@ func inputShape(spec capability.Spec, secretPolicy SecretPolicy) InputShape {
 	switch spec.ID {
 	case capability.ConfigSet, capability.ConfigPatch:
 		return InputSetting
+	case capability.ManagedAgentReasoning:
+		return InputResource
 	}
 	if spec.Kind == capability.KindQuery || spec.Kind == capability.KindStream {
 		if strings.HasSuffix(string(spec.ID), ".get") || strings.HasSuffix(string(spec.ID), ".show") || strings.HasSuffix(string(spec.ID), ".view") {

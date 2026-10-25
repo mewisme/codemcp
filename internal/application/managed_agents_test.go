@@ -44,3 +44,13 @@ func TestManagedAgentServiceBoundsWaitBeforeManagerAccess(t *testing.T) {
 		t.Fatalf("unbounded application wait error=%v", err)
 	}
 }
+
+func TestManagedAgentServiceBoundsReasoningReadBeforeManagerAccess(t *testing.T) {
+	service := NewManagedAgentService(nil, nil)
+	_, err := service.Reasoning(context.Background(), ManagedAgentReasoningInput{
+		AgentID: "agent_0123456789abcdef", TimeoutMS: int(managedagent.MaxWaitDuration/time.Millisecond) + 1,
+	})
+	if err == nil || !strings.Contains(err.Error(), "timeout_ms must be between 0 and 10000") {
+		t.Fatalf("unbounded reasoning read error=%v", err)
+	}
+}

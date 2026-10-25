@@ -4,6 +4,8 @@ const (
 	AgentComplete                   ID = "agent.complete"
 	AgentClaim                      ID = "agent.claim"
 	AgentCheckpoint                 ID = "agent.checkpoint"
+	AgentReasoning                  ID = "agent.reasoning"
+	AgentReasoningRead              ID = "agent.reasoning.read"
 	AgentSpawn                      ID = "agent.spawn"
 	AgentList                       ID = "agent.list"
 	AgentWait                       ID = "agent.wait"
@@ -102,6 +104,8 @@ var mcpToolBindings = map[ID][]string{
 	AgentComplete:                   {"agent_complete"},
 	AgentClaim:                      {"agent_claim"},
 	AgentCheckpoint:                 {"agent_checkpoint"},
+	AgentReasoning:                  {"agent_reasoning"},
+	AgentReasoningRead:              {"agent_reasoning_read"},
 	AgentSpawn:                      {"agent_spawn"},
 	AgentList:                       {"agent_list"},
 	AgentWait:                       {"agent_wait"},
@@ -208,6 +212,8 @@ func agentOnlySpecs() []Spec {
 		agentMutationSpec(AgentComplete, RiskState, false),
 		agentMutationSpec(AgentClaim, RiskSensitive, false),
 		agentMutationSpec(AgentCheckpoint, RiskState, false),
+		agentMutationSpec(AgentReasoning, RiskState, false),
+		agentQuerySpec(AgentReasoningRead, false),
 		agentMutationSpec(AgentSpawn, RiskState, false),
 		agentQuerySpec(AgentList, false),
 		agentQuerySpec(AgentWait, false),
