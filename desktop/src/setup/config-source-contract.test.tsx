@@ -73,11 +73,13 @@ describe("Desktop configuration source and snapshot reachability", () => {
       />
     )
     expect(screen.getByText("Managed MCP credential")).toBeInTheDocument()
-    expect(screen.getByText("Configured")).toBeInTheDocument()
-    expect(screen.getByLabelText("Replace credential")).toHaveAttribute(
-      "type",
-      "password"
-    )
+    expect(screen.getAllByText("Configured").length).toBeGreaterThan(0)
+    expect(
+      screen.queryByLabelText("Replace credential")
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Save" })
+    ).not.toBeInTheDocument()
   })
 
   it("does not claim first-class UI support for source path or snapshot operations", () => {

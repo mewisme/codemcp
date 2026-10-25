@@ -1,6 +1,6 @@
 import { setupStep } from "../model"
 import { SetupStepCard } from "../step-card"
-import { ConfigReviewStep, type WizardSetup } from "./config-review"
+import type { WizardSetup } from "./config-review"
 import { MissingInventory } from "./missing-inventory"
 
 export function RuntimeReviewStep({ setup }: { setup: WizardSetup }) {
@@ -17,10 +17,9 @@ export function RuntimeReviewStep({ setup }: { setup: WizardSetup }) {
         <MissingInventory />
       )}
       <p className="text-sm text-muted-foreground">
-        Runtime installation and configuration changes are applied only after
-        you review the setup and select Apply setup.
+        Required runtime installation is staged until Apply. Advanced runtime
+        configuration is available on request under Optional Capabilities.
       </p>
-      <ConfigReviewStep step="runtime" setup={setup} />
     </div>
   )
 }

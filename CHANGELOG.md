@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Developer Makefile and PowerShell workflows now run Go without rebuilding embedded frontend assets by default. Set `EMBED=1` to rebuild them for runtime, build, test, and local-install commands.
 
+- Desktop setup now uses four essential stages, moves optional integrations and advanced configuration behind opt-in controls, and supports reopening the wizard from Runtime Configuration or Command Palette without resetting completed onboarding. Configuration edits remain scoped to authorized operations, and unreadable onboarding state can be retried safely.
+
+- Runtime Configuration now keeps the safe Go configuration snapshot collapsed by default and bounds its expanded scroll area, preventing large settings inventories from overlapping runtime readiness panels.
+
 ### Added
 
 - Linux/WSL broker provisioning previews now inspect the root-owned service unit, declared hardening directives, possible systemd overrides and the operator-pinned executable digest without treating file metadata as effective systemd attestation. The CLI accepts optional `--broker-service-executable` and `--broker-service-sha256` together and explicitly reports protected credentials, worker readiness and privileged changes as false. Service installation remains an operator-reviewed, non-executable proposal.

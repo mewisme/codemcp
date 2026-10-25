@@ -1,12 +1,11 @@
-import { Check, ChevronLeft, ChevronRight, RotateCcw, Save } from "lucide-react"
-import { useId, useRef, useState } from "react"
+import { ChevronLeft, ChevronRight, RotateCcw, Save } from "lucide-react"
+import { useId, useState } from "react"
 import { toast } from "sonner"
 
 import { StatusBadge } from "@/components/display/status-badge"
 import { CanonicalSettingInput } from "@/components/settings/canonical-setting-input"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { ButtonGroup } from "@/components/ui/button-group"
 import {
   Card,
   CardContent,
@@ -15,7 +14,6 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
 import {
   Item,
   ItemContent,
@@ -213,36 +211,21 @@ function ConfigSettingEditor({
 }) {
   const { Spec: spec } = item
   const inputId = useId()
-  const secretInput = useRef<HTMLInputElement>(null)
-  const [secretEntered, setSecretEntered] = useState(false)
-  const [value, setValue] = useState(
-    spec.Secret ? "" : (pending?.value ?? item.Value)
-  )
+  const [value, setValue] = useState(pending?.value ?? item.Value)
 
   const dynamic = Boolean(spec.Selector)
   const derived = Boolean(spec.Derived || spec.ValueRole === "derived")
-  const writable = spec.Writable && !dynamic && !derived
-  const dirty = spec.Secret
-    ? deferred
-      ? value.trim() !== ""
-      : secretEntered
-    : value !== item.Value
+  const writable =
+    Boolean(spec.Writable) &&
+    spec.Key === "integrations.codegraph.enabled" &&
+    spec.Kind === "bool" &&
+    !spec.Secret &&
+    !dynamic &&
+    !derived
 
-  async function save(action: "set" | "unset" | "rotate" | "verify" = "set") {
-    if (busy || disabled) return
-    const submitted =
-      spec.Secret && !deferred ? (secretInput.current?.value ?? "") : value
-    let ok: boolean
-    try {
-      ok = await onSave(item, submitted, action)
-    } finally {
-      if (spec.Secret && !deferred) {
-        if (secretInput.current) secretInput.current.value = ""
-        setSecretEntered(false)
-      }
-    }
-    if (ok) {
-      if (spec.Secret) setValue("")
+  async function save() {
+    if (busy || disabled || !writable || value === item.Value) return
+    if (await onSave(item, value, "set")) {
       toast.success(
         deferred ? "Configuration change staged" : "Configuration updated"
       )
@@ -293,92 +276,40 @@ function ConfigSettingEditor({
             . It is included in wizard coverage now; concrete instances are
             edited from their resource workflow after the resource exists.
           </p>
-        ) : derived || !spec.Writable ? (
-          <ReadOnlyValue item={item} />
+        ) : !writable ? (
+          <div className="space-y-2">
+            <ReadOnlyValue item={item} />
+            <p className="text-xs text-muted-foreground">
+              Configure this setting through its dedicated runtime workflow or
+              CLI. Generic Desktop edits are restricted.
+            </p>
+          </div>
         ) : (
           <Field>
-            <FieldLabel htmlFor={inputId}>
-              {spec.Secret
-                ? item.Configured
-                  ? "Replace credential"
-                  : "Credential"
-                : "Value"}
-            </FieldLabel>
-            {spec.Secret && !deferred ? (
-              <Input
-                id={inputId}
-                type="password"
-                autoComplete="off"
-                defaultValue=""
-                ref={secretInput}
-                disabled={disabled}
-                placeholder="Enter replacement secret"
-                onInput={(event) =>
-                  setSecretEntered(event.currentTarget.value.trim().length > 0)
-                }
-              />
-            ) : (
-              <CanonicalSettingInput
-                spec={spec}
-                id={inputId}
-                value={value}
-                onChange={setValue}
-                disabled={disabled}
-              />
-            )}
+            <FieldLabel htmlFor={inputId}>Value</FieldLabel>
+            <CanonicalSettingInput
+              spec={spec}
+              id={inputId}
+              value={value}
+              onChange={setValue}
+              disabled={disabled}
+            />
             {spec.Guidance ? (
               <FieldDescription>{spec.Guidance}</FieldDescription>
             ) : null}
           </Field>
         )}
 
-        {!dynamic && !derived ? (
-          <div className="flex flex-wrap justify-end gap-2">
-            <ButtonGroup>
-              {spec.Clearable ? (
-                <Button
-                  disabled={busy || disabled || !writable}
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void save("unset")}
-                >
-                  <RotateCcw />
-                  Clear
-                </Button>
-              ) : null}
-              {spec.Verifiable ? (
-                <Button
-                  disabled={busy || disabled}
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void save("verify")}
-                >
-                  <Check />
-                  Verify
-                </Button>
-              ) : null}
-              {writable ? (
-                <Button
-                  disabled={busy || disabled || !dirty}
-                  size="sm"
-                  onClick={() => void save("set")}
-                >
-                  <Save />
-                  {busy ? "Saving..." : deferred ? "Stage change" : "Save"}
-                </Button>
-              ) : null}
-              {spec.Rotatable ? (
-                <Button
-                  disabled={busy || disabled || !writable}
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void save("rotate")}
-                >
-                  <RotateCcw /> Rotate
-                </Button>
-              ) : null}
-            </ButtonGroup>
-          </div>
+        {writable ? (
+          <Button
+            className="self-end"
+            disabled={busy || disabled || value === item.Value}
+            size="sm"
+            onClick={() => void save()}
+          >
+            <Save />
+            {busy ? "Saving..." : deferred ? "Stage change" : "Save"}
+          </Button>
         ) : null}
       </ItemContent>
     </Item>

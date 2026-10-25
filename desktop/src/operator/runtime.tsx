@@ -1,5 +1,6 @@
 import {
   ArrowUpCircle,
+  ChevronDown,
   CircleAlert,
   CircleCheck,
   Hammer,
@@ -16,6 +17,11 @@ import { JsonViewer } from "@/components/display/json-viewer"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardHeader } from "@/components/ui/card"
 import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -25,6 +31,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { cn } from "@/lib/utils"
 import type {
   DesktopConnectionSnapshot,
   RuntimeTargetView,
@@ -71,6 +78,7 @@ function RuntimeConfigInspector({
   const [source, setSource] = useState<RuntimeConfigSource | null>(null)
   const [settings, setSettings] = useState<RuntimeConfigSetting[]>([])
   const [error, setError] = useState("")
+  const [expanded, setExpanded] = useState(false)
   useEffect(() => {
     let active = true
     void inspectRuntimeConfiguration({
@@ -92,44 +100,76 @@ function RuntimeConfigInspector({
     }
   }, [session.targetId, session.generation, session.runId])
   return (
-    <div
-      className="mb-3 rounded-md border p-3 text-xs"
+    <section
+      className="mb-3 min-w-0 rounded-lg border bg-card/60 p-3 text-xs"
       aria-label="Runtime configuration inspector"
     >
-      <p className="font-medium">Go configuration source</p>
-      {error ? (
-        <p role="status">{error}</p>
-      ) : source ? (
-        <>
-          <p>
-            {source.file} · {source.format} ·{" "}
-            {source.exists ? "Present" : "Missing"} · {settings.length} safely
-            projected settings
-          </p>
-          <ScrollArea
-            className="mt-2 max-h-56"
-            aria-label="Safe Go configuration snapshot"
-          >
-            <dl className="grid min-w-0 gap-2">
-              {settings.map((setting) => (
-                <div
-                  key={setting.key}
-                  className="grid min-w-0 gap-1 border-b pb-2 last:border-0"
-                >
-                  <dt className="font-medium break-words">{setting.label}</dt>
-                  <dd className="break-all text-muted-foreground">
-                    {setting.value ||
-                      (setting.configured ? "Empty" : "Not configured")}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </ScrollArea>
-        </>
-      ) : (
-        <p role="status">Inspecting safe configuration metadata…</p>
-      )}
-    </div>
+      <Collapsible open={expanded} onOpenChange={setExpanded}>
+        <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">Go configuration source</p>
+            {error ? (
+              <p role="status" className="mt-1 text-muted-foreground">
+                {error}
+              </p>
+            ) : source ? (
+              <p className="mt-1 break-words text-muted-foreground">
+                {source.file} · {source.format} ·{" "}
+                {source.exists ? "Present" : "Missing"} · {settings.length}{" "}
+                safely projected settings
+              </p>
+            ) : (
+              <p role="status" className="mt-1 text-muted-foreground">
+                Inspecting safe configuration metadata…
+              </p>
+            )}
+          </div>
+          {source && settings.length > 0 ? (
+            <CollapsibleTrigger asChild>
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={
+                  expanded ? "Hide safe settings" : "Show safe settings"
+                }
+              >
+                {expanded ? "Hide snapshot" : "View snapshot"}
+                <ChevronDown
+                  data-icon="inline-end"
+                  className={cn(
+                    "transition-transform",
+                    expanded && "rotate-180"
+                  )}
+                />
+              </Button>
+            </CollapsibleTrigger>
+          ) : null}
+        </div>
+        {source && settings.length > 0 ? (
+          <CollapsibleContent className="min-w-0">
+            <ScrollArea
+              className="mt-3 h-56 min-h-0 w-full min-w-0 overflow-hidden rounded-md border"
+              aria-label="Safe Go configuration snapshot"
+            >
+              <dl className="grid min-w-0 gap-2 p-3">
+                {settings.map((setting) => (
+                  <div
+                    key={setting.key}
+                    className="grid min-w-0 gap-1 border-b pb-2 last:border-0"
+                  >
+                    <dt className="font-medium break-words">{setting.label}</dt>
+                    <dd className="break-all text-muted-foreground">
+                      {setting.value ||
+                        (setting.configured ? "Empty" : "Not configured")}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </ScrollArea>
+          </CollapsibleContent>
+        ) : null}
+      </Collapsible>
+    </section>
   )
 }
 
@@ -144,6 +184,7 @@ export function DesktopRuntimeOperatorPage({
   generation,
   runId,
   onRefresh,
+  onOpenSetupWizard,
 }: {
   setupClient?: DesktopSetupClient
   session?: DesktopRuntimeBinding | null
@@ -155,14 +196,15 @@ export function DesktopRuntimeOperatorPage({
   generation?: number
   runId?: string
   onRefresh: () => Promise<unknown> | void
+  onOpenSetupWizard?: () => void
 }) {
   const { enabled: developerModeEnabled } = useDesktopDeveloperMode()
   const [activeSection, setActiveSection] = useState(() => {
     const requested = initialSection
     return requested === "developer" && developerModeEnabled
       ? "developer"
-      : requested === "diagnostics"
-        ? "diagnostics"
+      : requested === "diagnostics" || requested === "configuration"
+        ? requested
         : "components"
   })
   useEffect(() => {
@@ -170,8 +212,8 @@ export function DesktopRuntimeOperatorPage({
     const requested =
       initialSection === "developer" && developerModeEnabled
         ? "developer"
-        : initialSection === "diagnostics"
-          ? "diagnostics"
+        : initialSection === "diagnostics" || initialSection === "configuration"
+          ? initialSection
           : "components"
     queueMicrotask(() => setActiveSection(requested))
   }, [initialSection, developerModeEnabled])
@@ -477,6 +519,15 @@ export function DesktopRuntimeOperatorPage({
       <TabsContent value="configuration" className="m-0 min-h-0 flex-1">
         <ScrollArea className="h-full">
           <div className="p-3">
+            <div className="mb-3 flex justify-end">
+              <Button
+                variant="outline"
+                onClick={onOpenSetupWizard}
+                disabled={!onOpenSetupWizard}
+              >
+                Run Setup Wizard
+              </Button>
+            </div>
             {session && (
               <RuntimeConfigInspector
                 key={`${session.targetId}:${session.generation}:${session.runId}`}

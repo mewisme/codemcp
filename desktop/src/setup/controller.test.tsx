@@ -138,6 +138,30 @@ function fixture() {
 }
 
 describe("Desktop Setup session lifecycle", () => {
+  it("keeps review target changes local until explicitly applied", async () => {
+    const f = fixture()
+    const save = vi.spyOn(f.client, "saveOnboarding")
+    const { result, unmount } = renderHook(() =>
+      useDesktopSetupController(f.client, true)
+    )
+    await waitFor(() =>
+      expect(result.current.inventory?.target_id).toBe(targetId)
+    )
+    await act(async () => {
+      await result.current.navigateTo("welcome")
+      await result.current.selectTarget(secondTargetId)
+    })
+    expect(result.current.onboarding).toMatchObject({
+      completed: true,
+      completion_version: 1,
+      selected_target_id: secondTargetId,
+    })
+    expect(result.current.inventory?.target_id).toBe(secondTargetId)
+    expect(save).not.toHaveBeenCalled()
+    expect(f.activateTarget).not.toHaveBeenCalled()
+    unmount()
+  })
+
   it("ignores a stale inventory response after the selected target changes", async () => {
     const f = fixture()
     let resolveOld!: (value: SetupInventory) => void
@@ -263,6 +287,9 @@ describe("Desktop Setup session lifecycle", () => {
     await waitFor(() =>
       expect(result.current.inventory?.target_id).toBe(targetId)
     )
+    await act(async () => {
+      await result.current.loadSettings(targetId, true)
+    })
     await act(async () => {
       await result.current.saveSetting(setting, "50125")
     })

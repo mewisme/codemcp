@@ -110,6 +110,16 @@ describe("Desktop Command Center", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it("reopens the Setup Wizard from the command palette", () => {
+    const { onNavigate, onOpenChange } = mountCommandCenter()
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: ">run setup wizard" },
+    })
+    fireEvent.click(screen.getByRole("option", { name: /Run Setup Wizard/ }))
+    expect(onNavigate).toHaveBeenCalledWith("/runtime/setup")
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
   it("searches discovered runtimes and activates the selected target", () => {
     const { onSelectRuntimeTarget } = mountCommandCenter()
     fireEvent.change(screen.getByRole("combobox"), {

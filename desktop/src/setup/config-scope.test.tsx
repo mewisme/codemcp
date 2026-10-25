@@ -47,6 +47,22 @@ const secret: SettingResult = {
   Configured: true,
   RuntimeReloaded: false,
 }
+const codeGraph: SettingResult = {
+  Spec: {
+    Key: "integrations.codegraph.enabled",
+    Label: "CodeGraph enabled",
+    Section: "integrations",
+    Kind: "bool",
+    Description: "Enable CodeGraph",
+    Editable: true,
+    Sensitive: false,
+    Writable: true,
+    Secret: false,
+    Clearable: false,
+  },
+  Value: "true",
+  RuntimeReloaded: false,
+}
 
 describe("Setup canonical configuration states", () => {
   beforeEach(() => vi.clearAllMocks())
@@ -100,54 +116,55 @@ describe("Setup canonical configuration states", () => {
     expect(screen.getByText(/no user-facing config keys/)).toBeInTheDocument()
   })
 
-  it("disables every mutation when session data is stale, then enables canonical edits", async () => {
+  it("only allows the Desktop-authorized CodeGraph mutation when the session is current", async () => {
     const save = vi.fn().mockResolvedValue(true)
     const user = userEvent.setup()
     const base = {
-      step: "runtime" as const,
-      settings: [port, secret],
+      step: "integrations" as const,
+      settings: [codeGraph],
       loading: false,
       error: "",
       busyKey: "",
       onSave: save,
     }
     const view = render(<ConfigScopeStep {...base} editable={false} />)
-    const actions = screen
-      .getAllByRole("button")
-      .filter((button) =>
-        /Clear|Save|Verify|Rotate/.test(button.textContent ?? "")
-      )
-    expect(actions.length).toBeGreaterThanOrEqual(3)
-    expect(actions.every((button) => button.hasAttribute("disabled"))).toBe(
-      true
-    )
-    expect(screen.getByLabelText("Value")).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled()
 
     view.rerender(<ConfigScopeStep {...base} editable />)
-    await user.clear(screen.getByLabelText("Value"))
-    await user.type(screen.getByLabelText("Value"), "40130")
+    await user.click(screen.getByRole("switch"))
     await user.click(screen.getByRole("button", { name: "Save" }))
-    expect(save).toHaveBeenCalledWith(port, "40130", "set")
+    expect(save).toHaveBeenCalledWith(codeGraph, "false", "set")
     expect(toast.success).toHaveBeenCalledWith("Configuration updated")
   })
 
-  it("keeps managed credentials masked and disables concurrent Rotate and Verify", () => {
+  it("keeps generic runtime configuration and credentials read-only", () => {
     const base = {
       step: "runtime" as const,
-      settings: [secret],
+      settings: [port, secret],
       loading: false,
       error: "",
-      busyKey: secret.Spec.Key,
+      busyKey: "",
       onSave: vi.fn(),
     }
-    render(<ConfigScopeStep {...base} />)
+    const view = render(<ConfigScopeStep {...base} />)
+    expect(screen.getByText("MCP HTTP port")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Save" })
+    ).not.toBeInTheDocument()
+    view.rerender(<ConfigScopeStep {...base} settings={[secret]} />)
     expect(screen.getByText("Managed credential")).toBeInTheDocument()
-    expect(screen.getByLabelText("Replace credential")).toHaveAttribute(
-      "type",
-      "password"
-    )
-    expect(screen.getByRole("button", { name: "Rotate" })).toBeDisabled()
-    expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled()
-    expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled()
+    expect(
+      screen.queryByLabelText("Replace credential")
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Save" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Rotate" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Clear" })
+    ).not.toBeInTheDocument()
+    expect(screen.getAllByText("Configured").length).toBeGreaterThan(0)
   })
 })

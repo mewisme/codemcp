@@ -1,5 +1,5 @@
 import { lazy, type ReactNode, Suspense } from "react"
-import { Navigate, Route, Routes, useLocation } from "react-router-dom"
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import type { RuntimeClient } from "@/lib/runtime-client"
@@ -37,6 +37,9 @@ const DesktopRuntimeOperatorPage = lazy(() =>
   import("../operator/runtime").then((module) => ({
     default: module.DesktopRuntimeOperatorPage,
   }))
+)
+const DesktopSetupWizard = lazy(() =>
+  import("../setup/wizard").then((module) => ({ default: module.DesktopSetupWizard }))
 )
 const DesktopOperationBrowser = lazy(() =>
   import("../operator/catalog").then((module) => ({
@@ -108,6 +111,8 @@ export function DesktopShellRoutes({
   onSelectRuntimeTarget,
 }: DesktopShellRoutesProps) {
   const location = useLocation()
+  const navigate = useNavigate()
+  const closeSetup = () => navigate("/runtime?section=configuration", { replace: true })
   const deepLinkParams = new URLSearchParams(location.search)
   const deepLinkWorkspace = deepLinkParams.get("workspace_id") ?? undefined
   const deepLinkResource = deepLinkParams.get("resource_id") ?? undefined
@@ -241,6 +246,10 @@ export function DesktopShellRoutes({
           }
         />
         <Route
+          path="/runtime/setup"
+          element={<DesktopSetupWizard client={setupClient} mode="review" onClose={closeSetup} onComplete={closeSetup} />}
+        />
+        <Route
           path="/runtime/*"
           element={
             <DesktopRuntimeOperatorPage
@@ -252,6 +261,7 @@ export function DesktopShellRoutes({
                 location.pathname.match(/^\/runtime\/([^/]+)/)?.[1]
               }
               onSelectRuntimeTarget={onSelectRuntimeTarget}
+              onOpenSetupWizard={() => navigate("/runtime/setup")}
               target={runtime.activeTarget}
               phase={runtime.phase}
               onRefresh={runtime.refresh}

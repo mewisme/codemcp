@@ -104,6 +104,7 @@ export function useDesktopSetupController(
   const { moveTo, navigateTo, skip } = useSetupNavigation({
     onboarding,
     persist,
+    setOnboarding,
     targets,
     setError,
   })
@@ -133,12 +134,9 @@ export function useDesktopSetupController(
       setProgress([])
       setQueuedSteps([])
       try {
-        await persist({
-          ...onboarding,
-          selected_target_id: targetId,
-          completed: false,
-          completion_version: 0,
-        })
+        const next = { ...onboarding, selected_target_id: targetId }
+        if (onboarding.completed) setOnboarding(next)
+        else await persist(next)
         await inspect(targetId)
       } catch (value) {
         setError(errorText(value))
@@ -157,6 +155,7 @@ export function useDesktopSetupController(
       invalidateTargetSnapshots,
       setProgress,
       setQueuedSteps,
+      setOnboarding,
     ]
   )
 

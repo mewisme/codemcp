@@ -1,7 +1,6 @@
-import { Check, ChevronLeft, ChevronRight, Minus } from "lucide-react"
-import { type CSSProperties, useId } from "react"
+import { Check, ChevronLeft, ChevronRight } from "lucide-react"
+import { type CSSProperties, useEffect, useId, useState } from "react"
 
-import { StatusBadge } from "@/components/display/status-badge"
 import {
   Stepper,
   StepperIndicator,
@@ -32,11 +31,12 @@ import type { DesktopSetupClient } from "./client"
 import { useDesktopSetupController } from "./controller"
 import {
   canReviewRuntimeSetup,
-  isConfigReviewStep,
   onboardingSteps,
+  requiredSetupProgress,
   stepIndex,
 } from "./model"
 import { WizardStepContent } from "./steps/content"
+import { FinishStep } from "./steps/finish"
 import type { OnboardingStepId } from "./types"
 import { useSetupErrorToast } from "./use-setup-error-toast"
 
@@ -47,54 +47,90 @@ const setupSidebarStyle = {
 
 export function DesktopSetupWizard({
   client,
+  mode,
+  onClose,
   onComplete,
 }: {
   client: DesktopSetupClient
-  onComplete: () => void
+  mode?: "first-run" | "review"
+  onClose?: () => void
+  onComplete?: () => void
 }) {
   const setup = useDesktopSetupController(client, true)
   const stepperId = useId()
-  useSetupErrorToast("desktop-setup-wizard-error", setup.error)
-  const current = setup.onboarding.last_step
-  const currentIndex = Math.max(0, stepIndex(current))
-  const currentMeta = onboardingSteps[currentIndex] ?? onboardingSteps[0]
-  const target = setup.targets.find(
-    (item) => item.target_id === setup.onboarding.selected_target_id
+  const [entryMode, setEntryMode] = useState<"first-run" | "review" | null>(
+    null
   )
+  const [applied, setApplied] = useState(false)
+  const [reviewStep, setReviewStep] = useState<OnboardingStepId>("welcome")
+  useSetupErrorToast("desktop-setup-wizard-error", setup.error)
 
-  async function go(next: OnboardingStepId) {
-    await setup.moveTo(current, next)
-  }
+  useEffect(() => {
+    if (setup.loading || entryMode !== null) return
+    let active = true
+    queueMicrotask(() => {
+      if (active)
+        setEntryMode(
+          mode ?? (setup.onboarding.completed ? "review" : "first-run")
+        )
+    })
+    return () => {
+      active = false
+    }
+  }, [setup.loading, setup.onboarding.completed, entryMode, mode])
 
-  async function complete() {
-    await setup.complete()
-  }
-
-  if (setup.loading)
+  if (setup.loading || entryMode === null)
     return (
       <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
         Inspecting local setup...
       </div>
     )
 
-  const previous =
-    currentIndex > 0 ? onboardingSteps[currentIndex - 1]?.id : undefined
-  const next =
-    currentIndex < onboardingSteps.length - 1
-      ? onboardingSteps[currentIndex + 1]?.id
-      : undefined
-  const nextDisabled =
-    !canReviewRuntimeSetup(target) ||
-    (isConfigReviewStep(current) && !setup.configCatalogReady) ||
-    (current === "preferences" && !setup.configCatalogReady)
-  const percent = setup.onboarding.completed
-    ? 100
-    : Math.round(
-        (setup.onboarding.completed_ui_steps.filter((step) => step !== "finish")
-          .length /
-          (onboardingSteps.length - 1)) *
-          100
-      )
+  const reviewMode = entryMode === "review"
+  const currentIndex = stepIndex(
+    reviewMode ? reviewStep : setup.onboarding.last_step
+  )
+  const current = onboardingSteps[currentIndex]
+  const target = setup.targets.find(
+    (item) => item.target_id === setup.onboarding.selected_target_id
+  )
+  const canProceed = canReviewRuntimeSetup(target)
+  const next = onboardingSteps[currentIndex + 1]?.id
+  const previous = onboardingSteps[currentIndex - 1]?.id
+  const pending = Object.keys(setup.pendingSettings).length > 0
+  const canApply =
+    canProceed &&
+    setup.inventory?.target_id === target?.target_id &&
+    Boolean(
+      setup.inventory?.steps.some((step) => step.importance === "required")
+    ) &&
+    (!pending || setup.configCatalogReady)
+
+  async function go(nextStep: OnboardingStepId) {
+    if (reviewMode) {
+      setReviewStep(nextStep)
+      return
+    }
+    await setup.moveTo(current.id, nextStep)
+  }
+
+  async function goBack(previousStep: OnboardingStepId) {
+    if (reviewMode) {
+      setReviewStep(previousStep)
+      return
+    }
+    await setup.navigateTo(previousStep)
+  }
+
+  async function apply() {
+    if (await setup.complete()) setApplied(true)
+  }
+
+  const percent = reviewMode
+    ? requiredSetupProgress(setup.inventory)
+    : applied
+      ? 100
+      : currentIndex * 25
 
   return (
     <SidebarProvider
@@ -102,133 +138,168 @@ export function DesktopSetupWizard({
       style={setupSidebarStyle}
       className="desktop-shell-sidebar h-full min-h-0 overflow-hidden bg-background"
     >
-      <Sidebar
-        collapsible="offcanvas"
-        className="border-r border-sidebar-border"
-        aria-label="Setup steps"
-      >
-        <SidebarHeader className="border-b border-sidebar-border px-4 pt-6 pb-5">
-          <div className="flex items-center gap-3">
-            <DesktopAppIcon className="size-10 rounded-xl border border-sidebar-border bg-sidebar-accent object-contain p-1" />
-            <div className="min-w-0">
-              <div className="text-sm font-semibold tracking-tight">
-                CodeMCP
-              </div>
-              <div className="text-[11px] font-medium tracking-wider text-sidebar-foreground/60 uppercase">
-                Getting started
+      {!reviewMode ? (
+        <Sidebar
+          collapsible="offcanvas"
+          className="border-r border-sidebar-border"
+          aria-label="Setup steps"
+        >
+          <SidebarHeader className="border-b border-sidebar-border px-4 pt-6 pb-5">
+            <div className="flex items-center gap-3">
+              <DesktopAppIcon className="size-10 rounded-xl border border-sidebar-border bg-sidebar-accent object-contain p-1" />
+              <div className="min-w-0">
+                <div className="text-sm font-semibold tracking-tight">
+                  CodeMCP
+                </div>
+                <div className="text-[11px] font-medium tracking-wider text-sidebar-foreground/60 uppercase">
+                  {reviewMode ? "Review setup" : "Getting started"}
+                </div>
               </div>
             </div>
-          </div>
-        </SidebarHeader>
-        <SidebarContent className="gap-3 px-3 pt-4">
-          <SidebarGroup className="gap-2 p-0">
-            <div className="flex flex-col gap-2 px-2 pb-2">
-              <div className="flex items-center justify-between text-[11px] font-medium text-sidebar-foreground/70">
-                <span>Setup progress</span>
-                <span>{percent}%</span>
+          </SidebarHeader>
+          <SidebarContent className="gap-3 px-3 pt-4">
+            <SidebarGroup className="gap-2 p-0">
+              <div className="flex flex-col gap-2 px-2 pb-2">
+                <div className="flex items-center justify-between text-[11px] font-medium text-sidebar-foreground/70">
+                  <span>{reviewMode ? "Setup status" : "Setup progress"}</span>
+                  <span>{percent}%</span>
+                </div>
+                <Progress value={percent} className="h-1.5" />
               </div>
-              <Progress value={percent} className="h-1.5" />
-            </div>
-            <SidebarGroupContent>
-              <Stepper
-                orientation="vertical"
-                value={currentIndex + 1}
-                onValueChange={(value) => {
-                  const step = onboardingSteps[value - 1]
-                  if (
-                    !step ||
-                    setup.busy ||
-                    (value - 1 > currentIndex &&
-                      !setup.onboarding.completed_ui_steps.includes(step.id))
-                  )
-                    return
-                  void setup.navigateTo(step.id)
-                }}
-                aria-label="Setup steps"
-              >
-                <StepperNav className="w-full gap-0.5">
-                  {onboardingSteps.map((step, index) => {
-                    const completed =
-                      setup.onboarding.completed_ui_steps.includes(step.id) ||
-                      index < currentIndex
-                    const canOpen = completed || index <= currentIndex
-                    const skipped = presentationStepSkipped(
-                      setup.onboarding.skipped_optional_ids,
-                      step.id
-                    )
-                    return (
-                      <StepperItem
-                        key={step.id}
-                        step={index + 1}
-                        disabled={!canOpen || Boolean(setup.busy)}
-                        data-setup-wizard-step={step.id}
-                        data-skipped={skipped || undefined}
-                        className="relative w-full min-w-0 flex-none! items-stretch! justify-start!"
-                      >
-                        <StepperTrigger
-                          id={`${stepperId}-tab-${index + 1}`}
-                          aria-controls={`${stepperId}-panel`}
-                          className="h-9 w-full min-w-0 justify-start gap-2 rounded-md px-2.5 text-left text-sm hover:bg-sidebar-accent data-[state=active]:bg-sidebar-accent data-[state=active]:font-semibold"
+              <SidebarGroupContent>
+                <Stepper
+                  orientation="vertical"
+                  value={currentIndex + 1}
+                  onValueChange={(value) => {
+                    const step = onboardingSteps[value - 1]
+                    if (!step || setup.busy || applied) return
+                    if (!reviewMode && value - 1 > currentIndex) return
+                    void goBack(step.id)
+                  }}
+                  aria-label="Setup steps"
+                >
+                  <StepperNav className="w-full gap-0.5">
+                    {onboardingSteps.map((step, index) => {
+                      const completed =
+                        setup.onboarding.completed ||
+                        setup.onboarding.completed_ui_steps.some(
+                          (id) => stepIndex(id) >= index
+                        ) ||
+                        index < currentIndex
+                      const canOpen = reviewMode || index <= currentIndex
+                      return (
+                        <StepperItem
+                          key={step.id}
+                          step={index + 1}
+                          disabled={!canOpen || Boolean(setup.busy) || applied}
+                          data-setup-wizard-step={step.id}
+                          className="relative w-full min-w-0 flex-none! items-stretch! justify-start!"
                         >
-                          <StepperIndicator
-                            className={cn(
-                              "size-5 rounded-md border border-sidebar-border bg-sidebar-accent text-[10px] text-sidebar-foreground data-[state=completed]:bg-primary data-[state=completed]:text-primary-foreground",
-                              skipped &&
-                                "border-border! bg-muted! text-muted-foreground!"
-                            )}
+                          <StepperTrigger
+                            id={`${stepperId}-tab-${index + 1}`}
+                            aria-controls={`${stepperId}-panel`}
+                            className="h-9 w-full min-w-0 justify-start gap-2 rounded-md px-2.5 text-left text-sm hover:bg-sidebar-accent data-[state=active]:bg-sidebar-accent data-[state=active]:font-semibold"
                           >
-                            {skipped ? (
-                              <Minus className="size-3.5" />
-                            ) : completed ? (
-                              <Check className="size-3.5" />
-                            ) : (
-                              String(index + 1).padStart(2, "0")
-                            )}
-                          </StepperIndicator>
-                          <span className="flex-1 truncate">{step.title}</span>
-                          {skipped ? (
-                            <StatusBadge
-                              tone="neutral"
-                              className="ml-auto text-[10px]"
+                            <StepperIndicator
+                              className={cn(
+                                "size-5 rounded-md border border-sidebar-border bg-sidebar-accent text-[10px] text-sidebar-foreground data-[state=completed]:bg-primary data-[state=completed]:text-primary-foreground"
+                              )}
                             >
-                              Skipped
-                            </StatusBadge>
-                          ) : null}
-                        </StepperTrigger>
-                        {index < onboardingSteps.length - 1 && (
-                          <StepperSeparator
-                            className={cn(
-                              "pointer-events-none absolute top-[30px] -bottom-[10px] left-5 h-auto! w-px! bg-border",
-                              completed && !skipped && "bg-primary/40"
-                            )}
-                          />
-                        )}
-                      </StepperItem>
-                    )
-                  })}
-                </StepperNav>
-              </Stepper>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        </SidebarContent>
-      </Sidebar>
+                              {completed && index !== currentIndex ? (
+                                <Check className="size-3.5" />
+                              ) : (
+                                String(index + 1).padStart(2, "0")
+                              )}
+                            </StepperIndicator>
+                            <span className="flex-1 truncate">
+                              {step.title}
+                            </span>
+                          </StepperTrigger>
+                          {index < onboardingSteps.length - 1 && (
+                            <StepperSeparator
+                              className={cn(
+                                "pointer-events-none absolute top-[30px] -bottom-[10px] left-5 h-auto! w-px! bg-border",
+                                completed && "bg-primary/40"
+                              )}
+                            />
+                          )}
+                        </StepperItem>
+                      )
+                    })}
+                  </StepperNav>
+                </Stepper>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          </SidebarContent>
+        </Sidebar>
+      ) : null}
 
       <SidebarInset className="min-w-0 overflow-hidden">
         <header className="flex h-[4.25rem] shrink-0 items-center gap-3 border-b bg-background px-4 sm:px-6">
-          <SidebarTrigger />
-          <Separator orientation="vertical" className="h-7" />
+          {!reviewMode ? (
+            <>
+              <SidebarTrigger />
+              <Separator orientation="vertical" className="h-7" />
+            </>
+          ) : null}
           <div className="min-w-0 flex-1">
             <div className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
-              FIRST-RUN SETUP
+              {reviewMode ? "REVIEW EXISTING SETUP" : "FIRST-RUN SETUP"}
             </div>
             <div className="truncate text-sm font-semibold tracking-tight">
-              {currentMeta.title}
+              {current.title}
             </div>
           </div>
+          {onClose ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onClose}
+              disabled={Boolean(setup.busy)}
+            >
+              Close
+            </Button>
+          ) : null}
+          {reviewMode ? (
+            <Badge variant="outline">Required readiness {percent}%</Badge>
+          ) : null}
           <Badge variant="secondary">
             Step {currentIndex + 1} of {onboardingSteps.length}
           </Badge>
         </header>
+
+        {reviewMode ? (
+          <Stepper
+            orientation="horizontal"
+            value={currentIndex + 1}
+            onValueChange={(value) => {
+              const step = onboardingSteps[value - 1]
+              if (step && !setup.busy && !applied) setReviewStep(step.id)
+            }}
+            aria-label="Setup steps"
+          >
+            <StepperNav className="grid w-full grid-cols-2 gap-2 border-b px-4 py-3 md:grid-cols-4">
+              {onboardingSteps.map((step, index) => (
+                <StepperItem
+                  key={step.id}
+                  step={index + 1}
+                  disabled={Boolean(setup.busy) || applied}
+                >
+                  <StepperTrigger
+                    id={`${stepperId}-tab-${index + 1}`}
+                    aria-controls={`${stepperId}-panel`}
+                    className="flex min-w-0 justify-start gap-2 rounded-md px-2 py-1.5 text-left"
+                  >
+                    <StepperIndicator className="size-5 rounded-md text-[10px]">
+                      {index + 1}
+                    </StepperIndicator>
+                    <span className="truncate text-xs">{step.title}</span>
+                  </StepperTrigger>
+                </StepperItem>
+              ))}
+            </StepperNav>
+          </Stepper>
+        ) : null}
 
         <ScrollArea className="min-h-0 flex-1 bg-muted/25">
           <div
@@ -239,58 +310,58 @@ export function DesktopSetupWizard({
           >
             <div className="flex flex-col gap-1">
               <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
-                CONFIGURATION · {currentIndex + 1}/{onboardingSteps.length}
+                SETUP · {currentIndex + 1}/{onboardingSteps.length}
               </span>
               <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
-                {currentMeta.title}
+                {current.title}
               </h1>
               <p className="max-w-2xl text-sm text-muted-foreground">
-                {currentMeta.description}
+                {current.description}
               </p>
             </div>
 
-            <WizardStepContent
-              current={current}
-              setup={setup}
-              target={target}
-            />
+            {applied ? (
+              <FinishStep
+                targetName={target?.name ?? "Selected runtime"}
+                ready
+                requiredSteps={
+                  setup.inventory?.steps.filter(
+                    (step) => step.importance === "required"
+                  ) ?? []
+                }
+              />
+            ) : (
+              <WizardStepContent
+                current={current.id}
+                setup={setup}
+                target={target}
+              />
+            )}
 
             <Separator />
-
             <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-between gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur-sm sm:-mx-6 sm:px-6">
-              {previous && current !== "finish" ? (
+              {previous && !applied ? (
                 <Button
                   disabled={Boolean(setup.busy)}
                   variant="outline"
-                  onClick={() => previous && void setup.navigateTo(previous)}
+                  onClick={() => void goBack(previous)}
                 >
-                  <ChevronLeft />
-                  Back
+                  <ChevronLeft /> Back
                 </Button>
               ) : (
                 <span />
               )}
               <div className="flex flex-wrap justify-end gap-2">
-                {isSkippablePresentationStep(current) && next ? (
+                {applied ? (
                   <Button
-                    disabled={Boolean(setup.busy)}
-                    variant="ghost"
-                    onClick={() => void setup.skip(current, current, next)}
+                    onClick={reviewMode ? (onClose ?? onComplete) : onComplete}
                   >
-                    Skip for now
+                    {reviewMode ? "Close setup" : "Enter Desktop"}
                   </Button>
-                ) : null}
-                {current === "finish" ? (
+                ) : current.id === "preferences" ? (
                   <Button
-                    disabled={!setup.onboarding.completed}
-                    onClick={onComplete}
-                  >
-                    Enter Desktop
-                  </Button>
-                ) : current === "preferences" ? (
-                  <Button
-                    disabled={nextDisabled || Boolean(setup.busy)}
-                    onClick={() => void complete()}
+                    disabled={!canApply || Boolean(setup.busy)}
+                    onClick={() => void apply()}
                   >
                     {setup.busy === "finish"
                       ? "Applying setup..."
@@ -299,11 +370,14 @@ export function DesktopSetupWizard({
                   </Button>
                 ) : (
                   <Button
-                    disabled={!next || nextDisabled || Boolean(setup.busy)}
+                    disabled={
+                      !next ||
+                      (!reviewMode && !canProceed) ||
+                      Boolean(setup.busy)
+                    }
                     onClick={() => next && void go(next)}
                   >
-                    Continue
-                    <ChevronRight />
+                    Continue <ChevronRight />
                   </Button>
                 )}
               </div>
@@ -313,12 +387,4 @@ export function DesktopSetupWizard({
       </SidebarInset>
     </SidebarProvider>
   )
-}
-
-function isSkippablePresentationStep(step: OnboardingStepId) {
-  return step === "chatgpt" || step === "clients" || step === "preferences"
-}
-
-function presentationStepSkipped(skipped: string[], step: OnboardingStepId) {
-  return isSkippablePresentationStep(step) && skipped.includes(step)
 }

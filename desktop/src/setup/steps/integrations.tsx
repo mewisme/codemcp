@@ -4,10 +4,18 @@ import { isPresentationSkipped } from "../model"
 import { SetupStepCard } from "../step-card"
 import { ConfigReviewStep, type WizardSetup } from "./config-review"
 
-export function IntegrationsReviewStep({ setup }: { setup: WizardSetup }) {
+export function IntegrationsReviewStep({
+  setup,
+  showConfig = true,
+}: {
+  setup: WizardSetup
+  showConfig?: boolean
+}) {
   return (
     <div className="space-y-4">
-      <ConfigReviewStep step="integrations" setup={setup} />
+      {showConfig ? (
+        <ConfigReviewStep step="integrations" setup={setup} />
+      ) : null}
       {setup.inventory?.steps
         .filter((step) => step.importance !== "required")
         .map((step) => (

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
+import { Button } from "@/components/ui/button"
 import { Toaster } from "@/components/ui/sonner"
 
 import { DesktopMotionProvider } from "./motion/state"
@@ -47,24 +48,28 @@ function DesktopAppContent({
 }) {
   const [ready, setReady] = useState<boolean | null>(null)
   const [error, setError] = useState("")
+  const [readAttempt, setReadAttempt] = useState(0)
 
   useEffect(() => {
     let active = true
     void client
       .readOnboarding()
       .then((state) => {
-        if (active) setReady(state.completed && state.completion_version === 1)
+        if (active) {
+          setError("")
+          setReady(state.completed && state.completion_version === 1)
+        }
       })
       .catch((value) => {
         if (active) {
           setError(value instanceof Error ? value.message : String(value))
-          setReady(false)
+          setReady(null)
         }
       })
     return () => {
       active = false
     }
-  }, [client])
+  }, [client, readAttempt])
 
   useEffect(() => {
     if (error) toast.error(error, { id: "desktop-onboarding-error" })
@@ -78,10 +83,27 @@ function DesktopAppContent({
     return (
       <>
         <DesktopTitlebar />
-        <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-muted-foreground">
-          Loading Desktop setup...
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-sm text-muted-foreground">
+          {error ? (
+            <>
+              <p>Unable to read saved Desktop setup: {error}</p>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setError("")
+                  setReadAttempt((attempt) => attempt + 1)
+                }}
+              >
+                Retry setup state
+              </Button>
+            </>
+          ) : (
+            "Loading Desktop setup..."
+          )}
         </div>
-        <DesktopStatusBar label="Initializing" />
+        <DesktopStatusBar
+          label={error ? "Setup unavailable" : "Initializing"}
+        />
       </>
     )
 

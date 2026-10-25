@@ -16,58 +16,24 @@ export const onboardingSteps: Array<{
 }> = [
   {
     id: "welcome",
-    title: "Welcome",
-    description: "Choose where CodeMCP should run.",
-  },
-  {
-    id: "system",
-    title: "System",
-    description: "Review platform and installation readiness.",
+    title: "Environment",
+    description: "Choose a runtime target and inspect its platform readiness.",
   },
   {
     id: "runtime",
-    title: "Runtime",
-    description: "Provision CodeMCP and review runtime configuration.",
-  },
-  {
-    id: "access",
-    title: "Access",
-    description: "Review authentication, authorization, and approval settings.",
-  },
-  {
-    id: "shell",
-    title: "Shell",
-    description: "Review local shell and execution settings.",
-  },
-  {
-    id: "chatgpt",
-    title: "ChatGPT",
-    description: "Review the OpenAI workspace setup path.",
-  },
-  {
-    id: "clients",
-    title: "Clients",
-    description: "Review client connection options.",
+    title: "Core Runtime",
+    description: "Review required Go runtime installation and health.",
   },
   {
     id: "integrations",
-    title: "Integrations",
-    description: "Review integration settings and optional integration setup.",
-  },
-  {
-    id: "tunnel",
-    title: "Tunnel",
-    description: "Review secure tunnel and managed tunnel settings.",
+    title: "Optional Capabilities",
+    description:
+      "Choose optional integrations or open advanced settings only when needed.",
   },
   {
     id: "preferences",
-    title: "Preferences",
-    description: "Choose local Desktop preferences.",
-  },
-  {
-    id: "finish",
-    title: "Finish",
-    description: "Verify required health before entering Desktop.",
+    title: "Review & Apply",
+    description: "Preview staged changes and explicitly apply and verify them.",
   },
 ]
 
@@ -181,7 +147,23 @@ export function chooseInitialTarget(
 }
 
 export function stepIndex(step: OnboardingStepId) {
-  return onboardingSteps.findIndex((item) => item.id === step)
+  switch (step) {
+    case "welcome":
+    case "system":
+      return 0
+    case "runtime":
+    case "access":
+    case "shell":
+      return 1
+    case "chatgpt":
+    case "clients":
+    case "integrations":
+    case "tunnel":
+      return 2
+    case "preferences":
+    case "finish":
+      return 3
+  }
 }
 
 export function isPresentationSkipped(

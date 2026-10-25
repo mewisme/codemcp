@@ -96,11 +96,13 @@ export function useSetupInventory({
                 snapshot.active_target_id
               )
         let nextState = saved
-        if (targetId !== saved.selected_target_id) {
+        if (targetId !== saved.selected_target_id && !saved.completed) {
           nextState = await client.saveOnboarding({
             ...saved,
             selected_target_id: targetId || undefined,
           })
+        } else if (targetId !== saved.selected_target_id) {
+          nextState = { ...saved, selected_target_id: targetId || undefined }
         }
         if (!active || epoch !== targetsEpoch.current) return
         setOnboarding(nextState)

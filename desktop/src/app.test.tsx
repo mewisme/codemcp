@@ -159,6 +159,28 @@ describe("DesktopApp setup gate", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("does not replace an unreadable saved setup with first-run state", async () => {
+    const client = setupClient(true)
+    const originalRead = client.readOnboarding
+    let reads = 0
+    client.readOnboarding = async () => {
+      if (++reads === 1) throw new Error("launcher state unavailable")
+      return originalRead()
+    }
+
+    const user = userEvent.setup()
+    renderDesktop(client)
+    expect(
+      await screen.findByText(/Unable to read saved Desktop setup/)
+    ).toHaveTextContent("launcher state unavailable")
+    expect(screen.queryByLabelText("Setup steps")).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Retry setup state" }))
+    expect(
+      await screen.findByLabelText("CodeMCP Desktop navigation")
+    ).toBeInTheDocument()
+  })
+
   it("opens Runtime Configuration with the canonical inventory after completion", async () => {
     const client = setupClient(true)
     const user = userEvent.setup()
@@ -197,6 +219,28 @@ describe("DesktopApp setup gate", () => {
     expect(await screen.findByText("Runtime target")).toBeInTheDocument()
     expect(screen.getByText("CodeMCP runtime")).toBeInTheDocument()
     expect(screen.getByText("Cloudflare Quick Tunnel")).toBeInTheDocument()
+  })
+
+  it("reopens setup from Runtime and closes without rewriting completed onboarding", async () => {
+    const client = setupClient(true)
+    const persist = vi.spyOn(client, "saveOnboarding")
+    const user = userEvent.setup()
+    renderDesktop(client)
+
+    await screen.findByLabelText("CodeMCP Desktop navigation")
+    await user.click(screen.getByRole("button", { name: "Runtime" }))
+    await user.click(await screen.findByRole("tab", { name: "Configuration" }))
+    await user.click(screen.getByRole("button", { name: "Run Setup Wizard" }))
+
+    expect(
+      (await screen.findAllByLabelText("Setup steps")).length
+    ).toBeGreaterThan(0)
+    await user.click(screen.getByRole("button", { name: "Close" }))
+    expect(
+      await screen.findByRole("tab", { name: "Configuration" })
+    ).toHaveAttribute("data-state", "active")
+    expect(persist).not.toHaveBeenCalled()
+    expect((await client.readOnboarding()).completed).toBe(true)
   })
 
   it("keeps one session-bound Setup client while navigating between Desktop pages", async () => {
@@ -240,7 +284,7 @@ describe("DesktopApp setup gate", () => {
     expect(bindings.at(-1)).toEqual(active)
   })
 
-  it("loads and edits canonical Runtime configuration through the active native session binding", async () => {
+  it("loads generic Runtime configuration as read-only through the bound native session", async () => {
     const client = setupClient(true)
     let items = configSettingsFixture()
     const calls: Array<{
@@ -289,12 +333,15 @@ describe("DesktopApp setup gate", () => {
     await user.click(screen.getByRole("button", { name: "Runtime" }))
     await user.click(await screen.findByRole("tab", { name: "Configuration" }))
     await screen.findByText("MCP HTTP port")
-    await user.clear(screen.getByRole("textbox", { name: "Value" }))
-    await user.type(screen.getByRole("textbox", { name: "Value" }), "40130")
-    await user.click(screen.getByRole("button", { name: "Save" }))
-    await screen.findByDisplayValue("40130")
+    expect(
+      screen.queryByRole("textbox", { name: "Value" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Save" })
+    ).not.toBeInTheDocument()
 
-    expect(calls.some((call) => call.operation === "config.set")).toBe(true)
+    expect(calls.some((call) => call.operation === "config.list")).toBe(true)
+    expect(calls.some((call) => call.operation === "config.set")).toBe(false)
     expect(
       calls.every(
         (call) =>

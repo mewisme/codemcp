@@ -29,11 +29,13 @@ export function useSetupPersistence(client: DesktopSetupClient) {
 export function useSetupNavigation({
   onboarding,
   persist,
+  setOnboarding,
   targets,
   setError,
 }: {
   onboarding: LauncherOnboardingState
   persist: (next: LauncherOnboardingState) => Promise<LauncherOnboardingState>
+  setOnboarding: (next: LauncherOnboardingState) => void
   targets: RuntimeTargetView[]
   setError: Dispatch<SetStateAction<string>>
 }) {
@@ -56,16 +58,18 @@ export function useSetupNavigation({
         ? onboarding.completed_ui_steps
         : [...onboarding.completed_ui_steps, current]
       try {
-        await persist({
+        const nextState = {
           ...onboarding,
           completed_ui_steps: completed,
           last_step: next,
-        })
+        }
+        if (onboarding.completed) setOnboarding(nextState)
+        else await persist(nextState)
       } catch (value) {
         setError(errorText(value))
       }
     },
-    [onboarding, persist, targets, setError]
+    [onboarding, persist, setOnboarding, targets, setError]
   )
 
   const navigateTo = useCallback(
@@ -84,15 +88,17 @@ export function useSetupNavigation({
         return
       }
       try {
-        await persist({
+        const nextState = {
           ...onboarding,
           last_step: next,
-        })
+        }
+        if (onboarding.completed) setOnboarding(nextState)
+        else await persist(nextState)
       } catch (value) {
         setError(errorText(value))
       }
     },
-    [onboarding, persist, targets, setError]
+    [onboarding, persist, setOnboarding, targets, setError]
   )
 
   const skip = useCallback(
@@ -118,17 +124,19 @@ export function useSetupNavigation({
           ? [...onboarding.completed_ui_steps, current]
           : onboarding.completed_ui_steps
       try {
-        await persist({
+        const nextState = {
           ...onboarding,
           skipped_optional_ids: skipped,
           completed_ui_steps: completed,
           last_step: next ?? onboarding.last_step,
-        })
+        }
+        if (onboarding.completed) setOnboarding(nextState)
+        else await persist(nextState)
       } catch (value) {
         setError(errorText(value))
       }
     },
-    [onboarding, persist, targets, setError]
+    [onboarding, persist, setOnboarding, targets, setError]
   )
 
   return { moveTo, navigateTo, skip }

@@ -32,6 +32,26 @@ const target: RuntimeTargetView = {
 }
 
 describe("Runtime management card", () => {
+  it("opens the setup wizard from Configuration without requiring a connected runtime", async () => {
+    const user = userEvent.setup()
+    const onOpenSetupWizard = vi.fn()
+    render(
+      <DesktopRuntimeOperatorPage
+        target={null}
+        phase="disconnected"
+        initialSection="configuration"
+        onRefresh={() => {}}
+        onOpenSetupWizard={onOpenSetupWizard}
+      />
+    )
+    expect(screen.getByRole("tab", { name: "Configuration" })).toHaveAttribute(
+      "data-state",
+      "active"
+    )
+    await user.click(screen.getByRole("button", { name: "Run Setup Wizard" }))
+    expect(onOpenSetupWizard).toHaveBeenCalledOnce()
+  })
+
   it("offers a dedicated diagnostics and tools pane without reading Go while offline", async () => {
     const user = userEvent.setup()
     render(
@@ -238,6 +258,14 @@ describe("Runtime management card", () => {
               secret: false,
               configured: true,
             },
+            ...Array.from({ length: 85 }, (_, index) => ({
+              key: `runtime.fixture.${index}`,
+              label: `Additional runtime setting ${index + 1}`,
+              kind: "string",
+              value: `value-${index}`,
+              secret: false,
+              configured: true,
+            })),
           ]
         }
         throw new Error("Unexpected operation")
@@ -259,13 +287,29 @@ describe("Runtime management card", () => {
       await user.click(screen.getByRole("tab", { name: "Configuration" }))
       expect(
         await screen.findByText(
-          /config.json · json · Present · 2 safely projected settings/
+          /config.json · json · Present · 87 safely projected settings/
         )
       ).toBeInTheDocument()
+      expect(screen.queryByText("MCP access token")).not.toBeInTheDocument()
+      expect(
+        screen.queryByLabelText("Safe Go configuration snapshot")
+      ).not.toBeInTheDocument()
+      await user.click(
+        screen.getByRole("button", { name: "Show safe settings" })
+      )
+      const snapshot = screen.getByLabelText("Safe Go configuration snapshot")
+      expect(snapshot).toHaveClass("h-56", "overflow-hidden")
       expect(screen.getByText("MCP access token")).toBeInTheDocument()
       expect(screen.getByText("<redacted>")).toBeInTheDocument()
       expect(screen.getByText("CodeGraph enabled")).toBeInTheDocument()
       expect(screen.getByText("true")).toBeInTheDocument()
+      expect(
+        screen.getByText("Additional runtime setting 85")
+      ).toBeInTheDocument()
+      await user.click(
+        screen.getByRole("button", { name: "Hide safe settings" })
+      )
+      expect(screen.queryByText("MCP access token")).not.toBeInTheDocument()
       expect(document.body.textContent).not.toContain("/private/root")
       expect(invoke).toHaveBeenCalledWith(expect.any(Object), "config.path")
       expect(invoke).toHaveBeenCalledWith(

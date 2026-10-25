@@ -2,12 +2,7 @@ import type { Dispatch, SetStateAction } from "react"
 import { useCallback } from "react"
 
 import type { DesktopSetupClient } from "../client"
-import {
-  canReviewRuntimeSetup,
-  requiredConfigReviewSteps,
-  requiredSetupReady,
-  unsupportedConfigSections,
-} from "../model"
+import { canReviewRuntimeSetup, requiredSetupReady } from "../model"
 import type { LauncherOnboardingState } from "../types"
 import { errorText } from "./errors"
 import type { useSetupInventory } from "./inventory"
@@ -54,7 +49,8 @@ export function useSetupApply({
 
   const complete = useCallback(async () => {
     const targetId = onboarding.selected_target_id
-    if (!targetId || !inventory) return false
+    if (!targetId || !inventory || inventory.target_id !== targetId)
+      return false
     if (
       !canReviewRuntimeSetup(
         targets.find((target) => target.target_id === targetId)
@@ -71,19 +67,14 @@ export function useSetupApply({
       let attached = targets.some(
         (target) => target.target_id === targetId && target.active
       )
-      const unreviewed = requiredConfigReviewSteps.filter(
-        (step) => !onboarding.completed_ui_steps.includes(step)
-      )
-      if (unreviewed.length) {
-        setError(
-          "Review every canonical config scope before applying: " +
-            unreviewed.join(", ")
-        )
-        return false
-      }
       if (deferred) {
-        if (!configCatalogReady) {
-          setError("Canonical configuration catalog is not available.")
+        if (
+          Object.keys(pendingSettings).length &&
+          (!configCatalogReady || settingsTargetId !== targetId)
+        ) {
+          setError(
+            "Reload advanced configuration for this target before applying staged changes."
+          )
           return false
         }
         // All side effects belong to this one explicit apply action.
@@ -91,6 +82,13 @@ export function useSetupApply({
           (item) => item.importance === "required" && !item.ready
         )) {
           const result = await client.execute(targetId, step.id)
+          if (
+            result.target_id !== targetId ||
+            result.execution.step.id !== step.id
+          )
+            throw new Error(
+              "Required setup response does not match the selected target and step"
+            )
           setProgress(result.execution.progress ?? [])
           if (!result.execution.succeeded) {
             setError(
@@ -101,7 +99,10 @@ export function useSetupApply({
             return false
           }
         }
-        setInventory(await client.inspect(targetId))
+        const refreshed = await client.inspect(targetId)
+        if (refreshed.target_id !== targetId)
+          throw new Error("Setup inventory changed runtime target")
+        setInventory(refreshed)
         let settingsClient = client
         if (Object.keys(pendingSettings).length > 0) {
           // Setup inspection can run before the Go runtime is attached. Only
@@ -114,27 +115,29 @@ export function useSetupApply({
             "target" in session
               ? session.target.target_id
               : session.active_target_id
-          if (client.withRuntimeSession) {
-            if (
-              activeId !== targetId ||
-              session.connection.target_id !== targetId ||
-              (session.connection.phase !== "connected" &&
-                session.connection.phase !== "degraded") ||
-              !session.connection.run_id
-            ) {
-              throw new Error(
-                "Selected runtime session is not ready for configuration"
-              )
-            }
-            settingsClient = client.withRuntimeSession({
-              targetId,
-              generation: session.switch_generation,
-              runId: session.connection.run_id,
-            })
-          }
+          if (
+            !client.withRuntimeSession ||
+            activeId !== targetId ||
+            session.connection.target_id !== targetId ||
+            (session.connection.phase !== "connected" &&
+              session.connection.phase !== "degraded") ||
+            !session.connection.run_id
+          )
+            throw new Error(
+              "Selected runtime session is not ready for protected configuration"
+            )
+          settingsClient = client.withRuntimeSession({
+            targetId,
+            generation: session.switch_generation,
+            runId: session.connection.run_id,
+          })
           attached = true
         }
         for (const pending of Object.values(pendingSettings)) {
+          if (!settings.some((item) => item.Spec.Key === pending.item.Spec.Key))
+            throw new Error(
+              "Staged setting is absent from the selected runtime catalog"
+            )
           await settingsClient.setSetting(
             pending.item.Spec.Key,
             pending.value,
@@ -158,7 +161,22 @@ export function useSetupApply({
         for (const stepId of queuedSteps.filter(
           (id) => !onboarding.skipped_optional_ids.includes(id)
         )) {
+          if (
+            !inventory.steps.some(
+              (step) => step.id === stepId && step.importance !== "required"
+            )
+          )
+            throw new Error(
+              "Optional setup action is not present in the inspected target"
+            )
           const result = await client.execute(targetId, stepId)
+          if (
+            result.target_id !== targetId ||
+            result.execution.step.id !== stepId
+          )
+            throw new Error(
+              "Optional setup response does not match the selected target and step"
+            )
           if (!result.execution.succeeded) {
             setError(
               result.execution.step.diagnostics[0]?.message ||
@@ -169,11 +187,23 @@ export function useSetupApply({
           setQueuedSteps((previous) => previous.filter((id) => id !== stepId))
         }
       }
-      const required = inventory.steps.filter(
+      const verifiedInventory = await client.inspect(targetId)
+      if (verifiedInventory.target_id !== targetId)
+        throw new Error("Verification inventory changed runtime target")
+      const required = verifiedInventory.steps.filter(
         (step) => step.importance === "required"
       )
+      if (!required.length)
+        throw new Error("Required Go setup inventory is unavailable")
       for (const step of required) {
         const verification = await client.verify(targetId, step.id)
+        if (
+          verification.target_id !== targetId ||
+          verification.verification.step.id !== step.id
+        )
+          throw new Error(
+            "Go verification response does not match the selected target and step"
+          )
         if (!verification.verification.verified) {
           const latest = await client.inspect(targetId)
           setInventory(latest)
@@ -182,25 +212,17 @@ export function useSetupApply({
         }
       }
       const latest = await client.inspect(targetId)
+      if (latest.target_id !== targetId)
+        throw new Error("Final Go inventory changed runtime target")
       setInventory(latest)
       if (!requiredSetupReady(latest)) {
         setError("Required setup is not healthy yet")
         return false
       }
-      let latestSettings = settings
       if (!deferred && settingsTargetId !== targetId) {
         if (!(await loadSettings(targetId))) return false
-        latestSettings = await client.settings()
-        setSettings(latestSettings)
+        setSettings(await client.settings())
         setSettingsTargetId(targetId)
-      }
-      const unsupported = unsupportedConfigSections(latestSettings)
-      if (unsupported.length) {
-        setError(
-          "Desktop setup update required for config scopes: " +
-            unsupported.join(", ")
-        )
-        return false
       }
       if (!attached) {
         if (!deferred) {
@@ -208,7 +230,12 @@ export function useSetupApply({
             throw new Error("Selected runtime is not active")
           }
         } else {
-          await client.activateTarget(targetId)
+          const activation = await client.activateTarget(targetId)
+          if (
+            activation.target.target_id !== targetId ||
+            activation.connection.target_id !== targetId
+          )
+            throw new Error("Runtime activation switched to a different target")
         }
       }
       const completedUiSteps = Array.from(

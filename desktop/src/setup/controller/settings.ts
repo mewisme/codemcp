@@ -179,9 +179,8 @@ export function useSetupSettings({
     const targetId = onboarding.selected_target_id
     const core = setupStep(inventory, "core.runtime")
     const needsCatalog =
-      deferred ||
-      onboarding.completed ||
-      isConfigReviewStep(onboarding.last_step)
+      !deferred &&
+      (onboarding.completed || isConfigReviewStep(onboarding.last_step))
     if (
       !targetId ||
       inventory?.target_id !== targetId ||
@@ -213,6 +212,15 @@ export function useSetupSettings({
     sessionTargetId,
   ])
 
+  const unsupportedSections = unsupportedConfigSections(settings)
+  const configCatalogReady =
+    Boolean(onboarding.selected_target_id) &&
+    settings.length > 0 &&
+    settingsTargetId === onboarding.selected_target_id &&
+    !settingsLoading &&
+    !settingsError &&
+    unsupportedSections.length === 0
+
   const saveSetting = useCallback(
     async (
       item: SettingResult,
@@ -222,7 +230,13 @@ export function useSetupSettings({
       const targetId = onboarding.selected_target_id
       if (!targetId) return false
       if (deferred) {
-        if (busy || settingBusy) return false
+        if (
+          busy ||
+          settingBusy ||
+          !configCatalogReady ||
+          !settings.some((candidate) => candidate.Spec.Key === item.Spec.Key)
+        )
+          return false
         setPendingSettings((previous) => ({
           ...previous,
           [item.Spec.Key]: { item, value, action },
@@ -276,26 +290,19 @@ export function useSetupSettings({
     [
       busy,
       client,
+      configCatalogReady,
       deferred,
       onboarding.selected_target_id,
       sessionTargetId,
       sessionRunId,
       sessionGeneration,
+      settings,
       settingBusy,
       settingsError,
       settingsLoading,
       settingsTargetId,
     ]
   )
-
-  const unsupportedSections = unsupportedConfigSections(settings)
-  const configCatalogReady =
-    Boolean(onboarding.selected_target_id) &&
-    settings.length > 0 &&
-    settingsTargetId === onboarding.selected_target_id &&
-    !settingsLoading &&
-    !settingsError &&
-    unsupportedSections.length === 0
 
   const resetForTarget = useCallback(() => {
     settingsEpoch.current++

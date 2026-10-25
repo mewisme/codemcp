@@ -90,6 +90,15 @@ export function createDesktopCommands({
       },
     })),
     {
+      id: "action:run-setup-wizard",
+      label: "Run Setup Wizard",
+      description: "Review Desktop setup without resetting onboarding.",
+      category: "actions",
+      icon: SlidersHorizontal,
+      keywords: ["setup", "wizard", "onboarding", "configuration", "reopen"],
+      run: () => onNavigate("/runtime/setup" as DesktopRoutePath),
+    },
+    {
       id: "action:refresh-runtime",
       label: "Refresh runtime",
       description:
