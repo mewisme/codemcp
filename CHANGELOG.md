@@ -99,6 +99,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Desktop Activity tables now distinguish event Type from execution Status. Runtime, Activity and Tool Calls use selectable infinite-scroll or page-based browsing (25/50/100 rows), with cursor-backed older history fetched on demand rather than fixed 80/160/500-entry UI caps. Historical tool-call summaries come from a narrowly filtered, sanitized journal query; realtime streams and rotated journal files retain their bounded safety limits.
+
 - Desktop Activity and Logs tables now reserve semantic status badges for the Status column and show a dedicated Message column. Tool-call messages prioritize safe action-specific summaries over repeated method/call IDs and generic transport completion text; detailed request/response diagnostics remain isolated in the authenticated inspector.
 
 - CodeMCP Desktop operational record views now use compact sortable DataTables with keyboard-accessible selection, resizable and configurable columns, and selectable row density. Runtime logs, activity, tool calls, executions, processes, completions, managed agents, approval requests and grants, catalogs, component inventory, model discovery, upstream tool discovery, and prompts retain their existing scoped inspectors and protected actions while replacing tall stacked record cards.

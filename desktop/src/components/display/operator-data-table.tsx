@@ -1,11 +1,14 @@
+"use no memo"
+
+import { useVirtualizer } from "@tanstack/react-virtual"
 import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, Rows3 } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
 import type {
   KeyboardEvent,
   MouseEvent,
   PointerEvent as ReactPointerEvent,
   ReactNode,
 } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -15,6 +18,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   Table,
   TableBody,
@@ -34,6 +38,20 @@ export interface OperatorTableColumn<T> {
   width?: string
 }
 
+export interface OperatorTablePagination {
+  mode: "infinite" | "pages"
+  onModeChange: (mode: "infinite" | "pages") => void
+  pageSize: number
+  onPageSizeChange: (size: number) => void
+  page: number
+  onPageChange: (page: number) => void
+  totalLoaded: number
+  hasMore: boolean
+  loading: boolean
+  onLoadMore: () => void
+  historyNotice?: string
+}
+
 interface OperatorDataTableProps<T> {
   rows: T[]
   columns: OperatorTableColumn<T>[]
@@ -43,6 +61,7 @@ interface OperatorDataTableProps<T> {
   onRowClick?: (row: T) => void
   emptyMessage?: string
   dense?: boolean
+  pagination?: OperatorTablePagination
 }
 
 function valueComparison(
@@ -67,12 +86,17 @@ export function OperatorDataTable<T>({
   onRowClick,
   emptyMessage = "No matching records.",
   dense = false,
+  pagination,
 }: OperatorDataTableProps<T>) {
   const [sort, setSort] = useState<{ id: string; direction: "asc" | "desc" } | null>(null)
   const [hidden, setHidden] = useState<string[]>([])
   const [compact, setCompact] = useState(dense)
   const [widths, setWidths] = useState<Record<string, number>>({})
   const resizeCleanup = useRef<() => void>(() => {})
+  const scrollElement = useRef<HTMLDivElement | null>(null)
+  const requestedAtCount = useRef<number | null>(null)
+  const observedLoading = useRef(false)
+  const pendingPage = useRef<number | null>(null)
   useEffect(() => () => resizeCleanup.current(), [])
   const visibleColumns = columns.filter((column) => !hidden.includes(column.id))
   const shownRows = useMemo(() => {
@@ -84,6 +108,79 @@ export function OperatorDataTable<T>({
       return sort.direction === "asc" ? result : -result
     })
   }, [rows, columns, sort])
+  const pageSize = pagination?.pageSize && pagination.pageSize > 0 ? pagination.pageSize : 25
+  const currentPage = Math.max(1, pagination?.page ?? 1)
+  const pageCount = Math.max(1, Math.ceil(shownRows.length / pageSize))
+  const renderedRows = pagination?.mode === "pages"
+    ? shownRows.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+    : shownRows
+  // React Compiler is opted out above; TanStack Virtual returns non-memoizable functions.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const rowVirtualizer = useVirtualizer({
+    count: renderedRows.length,
+    getScrollElement: () =>
+      scrollElement.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ??
+      scrollElement.current,
+    estimateSize: () => compact ? 32 : 44,
+    overscan: 12,
+    enabled: pagination?.mode === "infinite" && renderedRows.length > 300,
+  })
+  const virtualRows = rowVirtualizer.getVirtualItems()
+  const virtualized = pagination?.mode === "infinite" &&
+    renderedRows.length > 300 && virtualRows.length > 0
+  const displayedRows = virtualized
+    ? virtualRows.map((row) => renderedRows[row.index])
+    : renderedRows
+  const topGap = virtualized ? virtualRows[0].start : 0
+  const bottomGap = virtualized
+    ? Math.max(0, rowVirtualizer.getTotalSize() - virtualRows[virtualRows.length - 1].end)
+    : 0
+
+  useEffect(() => {
+    if (!pagination) return
+    if (pagination.loading) observedLoading.current = true
+    else if (observedLoading.current) {
+      observedLoading.current = false
+      requestedAtCount.current = null
+    }
+    if (requestedAtCount.current !== null && pagination.totalLoaded > requestedAtCount.current) {
+      requestedAtCount.current = null
+    }
+    if (pendingPage.current !== null && shownRows.length >= (pendingPage.current - 1) * pageSize + 1) {
+      pagination.onPageChange(pendingPage.current)
+      pendingPage.current = null
+    }
+  }, [pagination, shownRows.length, pageSize])
+
+  const loadMore = useCallback(() => {
+    if (!pagination || pagination.loading || !pagination.hasMore || requestedAtCount.current === pagination.totalLoaded) return
+    requestedAtCount.current = pagination.totalLoaded
+    pagination.onLoadMore()
+  }, [pagination])
+
+  useEffect(() => {
+    const outer = scrollElement.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    if (!outer) return
+    const onScroll = () => {
+      if (pagination?.mode !== "infinite") return
+      if (outer.scrollHeight <= 0 || outer.clientHeight <= 0) return
+      if (outer.scrollHeight - outer.scrollTop - outer.clientHeight <= 160) loadMore()
+    }
+    outer.addEventListener("scroll", onScroll, { passive: true })
+    return () => outer.removeEventListener("scroll", onScroll)
+  }, [loadMore, pagination?.mode])
+
+  function nextPage() {
+    if (!pagination) return
+    const next = currentPage + 1
+    if ((next - 1) * pageSize < shownRows.length) {
+      pendingPage.current = null
+      pagination.onPageChange(next)
+    } else if (pagination.hasMore) {
+      pendingPage.current = next
+      loadMore()
+    }
+  }
 
   function updateSort(id: string) {
     setSort((current) =>
@@ -146,7 +243,7 @@ export function OperatorDataTable<T>({
     <div data-operator-data-table className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5">
         <span className="text-xs text-muted-foreground tabular-nums">
-          {shownRows.length} loaded {shownRows.length === 1 ? "record" : "records"}
+          {pagination?.totalLoaded ?? shownRows.length} loaded {(pagination?.totalLoaded ?? shownRows.length) === 1 ? "record" : "records"}
         </span>
         <div className="flex items-center gap-1">
           <Button
@@ -186,7 +283,17 @@ export function OperatorDataTable<T>({
           </DropdownMenu>
         </div>
       </div>
-      <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+      <div
+        className="min-h-0 min-w-0 flex-1 overflow-auto"
+        data-operator-table-scroll
+        ref={scrollElement}
+        onScroll={(event) => {
+          if (pagination?.mode !== "infinite") return
+          const element = event.currentTarget
+          if (element.scrollHeight <= 0 || element.clientHeight <= 0) return
+          if (element.scrollHeight - element.scrollTop - element.clientHeight <= 160) loadMore()
+        }}
+      >
         <Table aria-label={ariaLabel} className="min-w-max table-fixed text-xs">
           <TableHeader className="sticky top-0 z-10 bg-muted/60 backdrop-blur-sm">
             <TableRow className="hover:bg-transparent">
@@ -246,14 +353,19 @@ export function OperatorDataTable<T>({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {shownRows.length === 0 ? (
+            {topGap > 0 && (
+              <TableRow aria-hidden="true" className="hover:bg-transparent">
+                <TableCell colSpan={visibleColumns.length} style={{ height: topGap, padding: 0, border: 0 }} />
+              </TableRow>
+            )}
+            {renderedRows.length === 0 ? (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={visibleColumns.length} className="h-36 text-center text-sm text-muted-foreground">
                   {emptyMessage}
                 </TableCell>
               </TableRow>
             ) : (
-              shownRows.map((row) => {
+              displayedRows.map((row) => {
                 const rowId = getRowId(row)
                 return (
                   <TableRow
@@ -286,9 +398,47 @@ export function OperatorDataTable<T>({
                 )
               })
             )}
+            {bottomGap > 0 && (
+              <TableRow aria-hidden="true" className="hover:bg-transparent">
+                <TableCell colSpan={visibleColumns.length} style={{ height: bottomGap, padding: 0, border: 0 }} />
+              </TableRow>
+            )}
           </TableBody>
         </Table>
       </div>
+      {pagination && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2">
+            <Select value={pagination.mode} onValueChange={(value) => {
+              pendingPage.current = null
+              requestedAtCount.current = null
+              pagination.onModeChange(value as "infinite" | "pages")
+            }}>
+              <SelectTrigger size="sm" aria-label="Pagination mode" className="w-36"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="infinite">Infinite scroll</SelectItem>
+                <SelectItem value="pages">Pages</SelectItem>
+              </SelectContent>
+            </Select>
+            {pagination.historyNotice && <span role="status">{pagination.historyNotice}</span>}
+          </div>
+          {pagination.mode === "pages" ? (
+            <div className="flex items-center gap-2">
+              <Select value={String(pageSize)} onValueChange={(value) => pagination.onPageSizeChange(Number(value))}>
+                <SelectTrigger size="sm" aria-label="Rows per page" className="w-20"><SelectValue /></SelectTrigger>
+                <SelectContent>{[25, 50, 100].map((size) => <SelectItem key={size} value={String(size)}>{size}</SelectItem>)}</SelectContent>
+              </Select>
+              <span className="tabular-nums">Page {currentPage} of {pageCount}{pagination.hasMore ? "+" : ""}</span>
+              <Button size="sm" variant="outline" disabled={currentPage <= 1} onClick={() => { pendingPage.current = null; pagination.onPageChange(currentPage - 1) }}>Previous</Button>
+              <Button size="sm" variant="outline" disabled={pagination.loading || (currentPage >= pageCount && !pagination.hasMore)} onClick={nextPage}>Next</Button>
+            </div>
+          ) : (
+            <Button size="sm" variant="outline" onClick={loadMore} disabled={!pagination.hasMore || pagination.loading}>
+              {pagination.loading ? "Loading…" : pagination.hasMore ? "Load older" : "All loaded"}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

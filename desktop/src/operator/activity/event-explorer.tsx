@@ -88,10 +88,10 @@ function StateBadge({ value }: { value: string }) {
 
 export function ActivityEventExplorer({
   events,
-  visibleLimit,
   loading,
   canLoadMore,
   onLoadMore,
+  historyNotice,
   selectedKey,
   onSelect,
   surface = "runtime",
@@ -104,6 +104,7 @@ export function ActivityEventExplorer({
   loading: boolean
   canLoadMore: boolean
   onLoadMore: () => void
+  historyNotice?: string
   selectedKey: string | null
   onSelect: (key: string | null) => void
   surface?: ActivitySurface
@@ -113,6 +114,9 @@ export function ActivityEventExplorer({
 }) {
   const [search, setSearch] = useState("")
   const [filter, setFilter] = useState("all")
+  const [paginationMode, setPaginationMode] = useState<"infinite" | "pages">("infinite")
+  const [pageSize, setPageSize] = useState(50)
+  const [page, setPage] = useState(1)
   // General activity is a transition feed; Tool Calls are invocation records.
   const records = useMemo(
     () =>
@@ -157,13 +161,23 @@ export function ActivityEventExplorer({
       },
     },
     {
-      id: "status",
-      header: surface === "runtime" ? "Level" : "Status",
+      id: surface === "activity" ? "type" : "status",
+      header: surface === "runtime" ? "Level" : surface === "activity" ? "Type" : "Status",
       cell: (record) => (
         <StateBadge value={filterValue(record.latest, surface)} />
       ),
       sortValue: (record) => filterValue(record.latest, surface),
     },
+    ...(surface === "activity"
+      ? [{
+          id: "status",
+          header: "Status",
+          cell: (record: ActivityRecord) => (
+            <StateBadge value={activityStatus(record.latest)} />
+          ),
+          sortValue: (record: ActivityRecord) => activityStatus(record.latest),
+        }]
+      : []),
     {
       id: "time",
       header: "Time",
@@ -213,8 +227,7 @@ export function ActivityEventExplorer({
           )
         )
       })
-      .slice(0, visibleLimit)
-  }, [records, search, filter, visibleLimit, surface])
+  }, [records, search, filter, surface])
   const selected = selectedKey
     ? records.find((record) => record.key === selectedKey)
     : undefined
@@ -257,10 +270,16 @@ export function ActivityEventExplorer({
                 placeholder="Search events…"
                 className="pl-9"
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => {
+                  setSearch(event.target.value)
+                  setPage(1)
+                }}
               />
             </div>
-            <Select value={filter} onValueChange={setFilter}>
+            <Select value={filter} onValueChange={(value) => {
+              setFilter(value)
+              setPage(1)
+            }}>
               <SelectTrigger
                 aria-label={`Filter event ${definition.filterTitle}`}
                 className="w-32"
@@ -304,6 +323,25 @@ export function ActivityEventExplorer({
                 emptyMessage={
                   records.length ? "No matching events" : "No recorded events"
                 }
+                pagination={{
+                  mode: paginationMode,
+                  onModeChange: (mode) => {
+                    setPaginationMode(mode)
+                    setPage(1)
+                  },
+                  pageSize,
+                  onPageSizeChange: (size) => {
+                    setPageSize(size)
+                    setPage(1)
+                  },
+                  page,
+                  onPageChange: setPage,
+                  totalLoaded: visible.length,
+                  hasMore: canLoadMore,
+                  loading,
+                  onLoadMore,
+                  historyNotice,
+                }}
                 dense
               />
               {visible.length === 0 &&
@@ -315,6 +353,7 @@ export function ActivityEventExplorer({
                     onClick={() => {
                       setSearch("")
                       setFilter("all")
+                      setPage(1)
                     }}
                   >
                     <FilterX data-icon="inline-start" /> Clear filters
@@ -323,23 +362,6 @@ export function ActivityEventExplorer({
             </ScrollArea>
           )}
         </CardContent>
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t px-4 py-3">
-          <span className="text-xs text-muted-foreground">
-            {visible.length} shown
-          </span>
-          {canLoadMore ? (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={loading}
-              onClick={onLoadMore}
-            >
-              Show older events
-            </Button>
-          ) : (
-            <span className="text-xs text-muted-foreground">Latest first</span>
-          )}
-        </div>
       </Card>
       {selectedKey ? (
         <ActivityEventDetail

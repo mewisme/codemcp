@@ -125,7 +125,11 @@ func queryDesktopLogs(ctx context.Context, journal *runtimeevent.Journal, curren
 		before = &runtimeevent.Cursor{RunID: cursorState.RunID, Sequence: cursorState.Sequence}
 	}
 
-	page, err := journal.QueryBefore(query, logger.VisibilityDefault, before, request.Limit)
+	visibility := logger.VisibilityDefault
+	if request.Event == "tool.call.*" && query.EventGlob == "tool.call.*" {
+		visibility = logger.VisibilityVerbose
+	}
+	page, err := journal.QueryBefore(query, visibility, before, request.Limit)
 	if err != nil {
 		if errors.Is(err, runtimeevent.ErrCursorExpired) {
 			return LogsQueryResult{}, &application.OperationError{
@@ -134,13 +138,24 @@ func queryDesktopLogs(ctx context.Context, journal *runtimeevent.Journal, curren
 		}
 		return LogsQueryResult{}, &application.OperationError{Code: application.ErrorUnavailable, Retryable: true, Err: err}
 	}
+	events := page.Events
+	if visibility == logger.VisibilityVerbose {
+		filtered := make([]runtimeevent.Event, 0, len(events))
+		for _, event := range events {
+			switch event.Name {
+			case "tool.call.started", "tool.call.completed", "tool.call.failed", "tool.call.cancelled":
+				filtered = append(filtered, event)
+			}
+		}
+		events = filtered
+	}
 	result := LogsQueryResult{
-		Events:  runtimeevent.PublicEvents(page.Events),
+		Events:  runtimeevent.PublicEvents(events),
 		HasMore: page.HasMore,
 	}
 	var anchor *runtimeevent.Event
-	if len(result.Events) > 0 {
-		value := result.Events[0]
+	if len(page.Events) > 0 {
+		value := page.Events[0]
 		anchor = &value
 	}
 	return finalizeLogsQueryResult(result, filterHash, query, anchor), nil

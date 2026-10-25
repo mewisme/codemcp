@@ -476,8 +476,9 @@ export function DesktopActivityPage({
             events={runtimeEvents}
             visibleLimit={visibleLimit}
             loading={loading}
-            canLoadMore={more || runtimeEvents.length > visibleLimit}
+            canLoadMore={more}
             onLoadMore={() => void loadMore()}
+            historyNotice={historyGap || undefined}
             selectedKey={selectedKey}
             onSelect={selectEvent}
             surface="runtime"
@@ -546,6 +547,12 @@ export function DesktopActivityPage({
               readCallDetail={readCallDetail}
               cancelCall={cancelCall}
               runtimeBindingKey={binding}
+              historyBinding={{
+                connected: bound,
+                targetId,
+                generation: switchGeneration,
+                runId: connection.run_id ?? undefined,
+              }}
             />
           </TabsContent>
         ))}

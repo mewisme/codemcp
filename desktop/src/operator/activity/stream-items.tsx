@@ -3,6 +3,10 @@ import type { DesktopOperatorStream } from "@/native/operator"
 import { ActivityEventExplorer } from "./event-explorer"
 import type { ActivityTab } from "./index"
 import type { ActivityEvent } from "./model"
+import {
+  type StreamHistoryBinding,
+  useStreamHistory,
+} from "./stream-history"
 
 export function StreamItems({
   stream,
@@ -15,6 +19,7 @@ export function StreamItems({
   cancelCall,
   runtimeBindingKey,
   linkedToolCall,
+  historyBinding,
 }: {
   stream?: DesktopOperatorStream
   workspaceId?: string
@@ -26,12 +31,18 @@ export function StreamItems({
   cancelCall?: (callId: string, workspaceId: string) => Promise<unknown>
   runtimeBindingKey?: string
   linkedToolCall?: { callId: string; tool: string; workspaceId: string }
+  historyBinding?: StreamHistoryBinding
 }) {
+  const history = useStreamHistory(
+    streamName,
+    workspaceId,
+    surface === "activity" || surface === "tools" ? historyBinding : undefined
+  )
   const events = (stream?.events ?? []).filter(
     (event) => !workspaceId || event.workspace_id === workspaceId
   )
   // Only allow presentation-safe canonical fields from native payloads.
-  const items: ActivityEvent[] = events.slice(-160).map((event) => {
+  const liveItems: ActivityEvent[] = events.map((event) => {
     const text = (value: unknown) =>
       typeof value === "string" ? value : undefined
     const status = text(event.status) ?? text(event.state)
@@ -67,6 +78,19 @@ export function StreamItems({
         typeof event.duration_ms === "number" ? event.duration_ms : undefined,
     }
   })
+  const liveKeys = new Set(
+    liveItems
+      .filter((event) => event.call_id)
+      .map((event) => `${event.call_id}:${event.phase ?? event.status}`)
+  )
+  const items: ActivityEvent[] = [
+    ...history.events.filter(
+      (event) =>
+        !event.call_id ||
+        !liveKeys.has(`${event.call_id}:${event.phase ?? event.status}`)
+    ),
+    ...liveItems,
+  ]
   // Deep links may outlive the bounded stream. Keep the direct canonical
   // Activity detail read reachable without inventing a request or response.
   if (
@@ -91,10 +115,16 @@ export function StreamItems({
   return (
     <ActivityEventExplorer
       events={items}
-      visibleLimit={160}
-      loading={false}
-      canLoadMore={false}
-      onLoadMore={() => {}}
+      visibleLimit={items.length}
+      loading={history.loading}
+      canLoadMore={history.hasMore}
+      onLoadMore={history.loadMore}
+      historyNotice={
+        history.error ||
+        (stream?.resync_required
+          ? "The live event stream was truncated; older retained history may be incomplete."
+          : undefined)
+      }
       selectedKey={selectedKey}
       onSelect={onSelect}
       surface={surface}

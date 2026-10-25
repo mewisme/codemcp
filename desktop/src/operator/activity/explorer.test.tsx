@@ -597,6 +597,8 @@ describe("Desktop Activity event explorer", () => {
     })
     expect(explorer).toHaveAttribute("data-activity-surface", "activity")
     expect(explorer).toHaveTextContent("3 entries")
+    expect(within(explorer).getByRole("button", { name: "Sort by Type" })).toBeInTheDocument()
+    expect(within(explorer).getByRole("button", { name: "Sort by Status" })).toBeInTheDocument()
     expect(
       within(explorer).getAllByRole("button", { name: "Open event tool_call" })
     ).toHaveLength(2)

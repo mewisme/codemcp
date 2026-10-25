@@ -13,7 +13,6 @@ import {
 } from "./model"
 
 const LIMIT = 100
-const MAX_EVENTS = 500
 const POLL_INTERVAL_MS = 1250
 
 export type JournalFilters = {
@@ -53,18 +52,17 @@ export function queryHistory(
   )
 }
 
-function mergeEvents(recent: ActivityEvent[], previous: ActivityEvent[]) {
+export function mergeEvents(recent: ActivityEvent[], previous: ActivityEvent[]) {
   const seen = new Set<string>()
   return [...recent, ...previous]
-    .filter((item, index) => {
+    .filter((item) => {
       const key = item.sequence
         ? `${item.run_id ?? ""}:${item.sequence}`
-        : `fallback:${item.time}:${item.event}:${index}`
+        : `fallback:${item.time}:${item.event}:${JSON.stringify(item)}`
       if (seen.has(key)) return false
       seen.add(key)
       return true
     })
-    .slice(0, MAX_EVENTS)
 }
 
 function formatError(value: unknown) {
@@ -100,6 +98,7 @@ export function useActivityJournal({
   const [historyGap, setHistoryGap] = useState("")
   const [revision, setRevision] = useState(0)
   const generation = useRef(0)
+  const pageRequest = useRef<string | undefined>(undefined)
   const lastStreamRef = useRef({
     sequence: 0,
     gapCount: 0,
@@ -134,8 +133,10 @@ export function useActivityJournal({
         setEvents((previous) =>
           keepHistory ? mergeEvents(next.events, previous) : next.events
         )
-        setCursor(next.next_cursor)
-        setMore(Boolean(next.has_more && next.next_cursor))
+        if (!keepHistory) {
+          setCursor(next.next_cursor)
+          setMore(Boolean(next.has_more && next.next_cursor))
+        }
         setOmitted(next.oversized_omitted ?? 0)
         if (!keepHistory) setHistoryGap("")
         setError(undefined)
@@ -160,6 +161,7 @@ export function useActivityJournal({
 
   useEffect(() => {
     const current = ++generation.current
+    pageRequest.current = undefined
     const epochRef = generation
     lastStreamRef.current = {
       sequence: 0,
@@ -255,23 +257,17 @@ export function useActivityJournal({
   ])
 
   async function loadMore() {
-    if (
-      events.filter(
-        (event) => !event.event.trim().toLowerCase().startsWith("tool.call.")
-      ).length > visibleLimit
-    ) {
-      setVisibleLimit((value) => Math.min(value + LIMIT, MAX_EVENTS))
-      return
-    }
-    if (!active || !more || !cursor || loading) return
+    if (!active || !more || !cursor || pageRequest.current) return
     const current = generation.current
+    const requestedCursor = cursor
+    pageRequest.current = requestedCursor
     setLoading(true)
     try {
       const next = parseActivityHistory(
         await query(
           {
             limit: LIMIT,
-            cursor,
+            cursor: requestedCursor,
             ...(workspaceId ? { workspace: workspaceId } : {}),
             ...filterInput(filters),
           },
@@ -280,14 +276,14 @@ export function useActivityJournal({
           connection.run_id ?? undefined
         )
       )
-      if (generation.current !== current) return
+      if (generation.current !== current || pageRequest.current !== requestedCursor) return
       setEvents((previous) => mergeEvents(previous, next.events))
-      setVisibleLimit((value) => Math.min(value + LIMIT, MAX_EVENTS))
+      setVisibleLimit((value) => value + LIMIT)
       setCursor(next.next_cursor)
       setMore(Boolean(next.has_more && next.next_cursor))
       setOmitted((value) => value + (next.oversized_omitted ?? 0))
     } catch (reason) {
-      if (generation.current === current) {
+      if (generation.current === current && pageRequest.current === requestedCursor) {
         const message = formatError(reason)
         if (/cursor|expired|stale|conflict/i.test(message)) {
           setCursor(undefined)
@@ -299,6 +295,7 @@ export function useActivityJournal({
         setError(message)
       }
     } finally {
+      if (pageRequest.current === requestedCursor) pageRequest.current = undefined
       if (generation.current === current) setLoading(false)
     }
   }
