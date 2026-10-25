@@ -286,15 +286,21 @@ func TestConfigJSONOutputAndRedaction(t *testing.T) {
 }
 
 func TestConfigJSONResultStaysCleanUnderVerboseAndDebug(t *testing.T) {
-	for _, flag := range []string{"--verbose", "--debug"} {
-		t.Run(flag, func(t *testing.T) {
-			defer configformat.SetRootPath("")
+	for _, flag := range []string{"", "--verbose", "--debug"} {
+		name := flag
+		if name == "" {
+			name = "default"
+		}
+		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
+			t.Setenv(configformat.EnvConfigDir, root)
+			defer configformat.SetRootPath("")
 			if err := configformat.SetRootPath(root); err != nil {
 				t.Fatal(err)
 			}
 			cfg := config.Default()
 			cfg.HTTP.MCP.Auth.TokenHash = "mcp-secret"
+			cfg.HTTP.MCP.Port = 42517
 			if err := config.Save(cfg); err != nil {
 				t.Fatal(err)
 			}
@@ -303,18 +309,41 @@ func TestConfigJSONResultStaysCleanUnderVerboseAndDebug(t *testing.T) {
 			cmd := newRootCommand()
 			cmd.SetOut(&stdout)
 			cmd.SetErr(&stderr)
-			cmd.SetArgs([]string{"--config-dir", root, flag, "config", "list", "--json"})
+			args := []string{"--config-dir", root}
+			if flag != "" {
+				args = append(args, flag)
+			}
+			cmd.SetArgs(append(args, "config", "ls", "--json"))
 			if err := cmd.Execute(); err != nil {
 				t.Fatal(err)
 			}
-			var result map[string]any
+			var result map[string]struct {
+				Value     any   `json:"value"`
+				IsDefault *bool `json:"is_default"`
+			}
 			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
 				t.Fatalf("%s stdout is not pure JSON: %q err=%v", flag, stdout.String(), err)
 			}
-			if strings.Contains(stdout.String(), "mcp-secret") || strings.Contains(stdout.String(), "token_hash") || !strings.Contains(stdout.String(), `"http.mcp.auth.token": "mcp_********legacy"`) {
-				t.Fatalf("%s JSON safe setting projection=%q", flag, stdout.String())
+			for key, want := range map[string]struct {
+				value     string
+				isDefault bool
+			}{
+				"http.mcp.enabled":    {value: "true", isDefault: true},
+				"http.mcp.port":       {value: "42517", isDefault: false},
+				"http.mcp.auth.token": {value: "mcp_********legacy", isDefault: false},
+				"tunnel.api_key":      {value: "not configured", isDefault: true},
+			} {
+				entry, ok := result[key]
+				if !ok || entry.Value != want.value || entry.IsDefault == nil || *entry.IsDefault != want.isDefault {
+					t.Fatalf("%s metadata for %s = %#v, want value=%q is_default=%t", name, key, entry, want.value, want.isDefault)
+				}
 			}
-			if stderr.Len() == 0 {
+			for _, output := range []string{stdout.String(), stderr.String()} {
+				if strings.Contains(output, "mcp-secret") || strings.Contains(output, "token_hash") {
+					t.Fatalf("%s output exposed secret material", name)
+				}
+			}
+			if flag != "" && stderr.Len() == 0 {
 				t.Fatalf("%s expected diagnostics on stderr", flag)
 			}
 		})
