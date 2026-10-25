@@ -167,6 +167,32 @@ storage path flags. Its JSON output distinguishes verified prerequisites from
 protected native-worker readiness (always false). Missing acknowledgement,
 unsupported identities and unsafe storage fail with sanitized blocker reasons;
 the command never installs, repairs, uninstalls, or deletes anything.
+For an operator-facing, read-only proposed provisioning manifest, use
+`credentialbroker --preview-provisioning --provision-operation=install
+--provision-platform=linux --inspection-acknowledged` and provide all three
+`--*-account`, `--*-uid`, `--*-gid`, `--runtime-*`, `--storage-root`,
+`--key-file`, `--database-file` and repeated `--operator-config-root` flags.
+Select `--provision-platform=wsl` for an actual WSL host; mismatched hosts are
+rejected. This returns JSON describing expected ownership, planned human review actions,
+observed OS-account/directory/service-unit metadata, and credential retention.
+The `os_review` steps are non-executable (`execution_supported=false`); this
+preview never mutates resources or grants native access.
+
+The broker library offers an optional Linux-only `scope.inspect` transport,
+separate from the status-only command entrypoint. It requires a real broker UID,
+kernel-verified controller peer UID, independently configured HMAC authority
+and a broker-owned durable one-use nonce store. It acknowledges a valid scoped
+request with `NOT_READY`, never credentials or native-worker authorization.
+The CLI does not activate this transport; a protected OS-managed broker and
+trusted operation dispatcher are still prerequisites.
+
+Linux worker-service resource handoffs now require a separately provisioned
+broker-owned private lease directory. The durable journal binds each attempt,
+workspace, worker identity and resource inode to pending/ready/released states.
+Missing or corrupted records and changed OS evidence fail closed across
+restarts. The journal is not itself a privileged OS worker issuer: real
+independent worker identity, scoped grants and kernel access probes remain
+mandatory before native execution can be enabled.
 
 **Residual scope.** This design protects CodeMCP-managed secrets from the
 less-privileged native worker when OS permissions are configured and

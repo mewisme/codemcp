@@ -113,6 +113,7 @@ func planOperatorProvisioning(req OperatorPreviewRequest) (OperatorPreview, erro
 	gids := make(map[int]bool, len(principals))
 	for _, principal := range principals {
 		if !validServiceAccount(principal.Account) || principal.UID <= 0 || principal.GID <= 0 ||
+			uint64(principal.UID) >= uint64(^uint32(0)) || uint64(principal.GID) >= uint64(^uint32(0)) ||
 			principal.SID != "" || names[principal.Account] || uids[principal.UID] || gids[principal.GID] {
 			return OperatorPreview{}, ErrIdentity
 		}

@@ -35,8 +35,24 @@ func run(ctx context.Context, args []string) error {
 	status := flags.Bool("status", false, "query broker status as the trusted controller instead of serving")
 	diagnose := flags.Bool("diagnose", false, "report nonsecret broker transport and protected-worker readiness for headless diagnostics")
 	inspectProvisioning := flags.Bool("inspect-provisioning", false, "read-only check of existing broker provisioning prerequisites (does not install, repair, or uninstall)")
+	previewProvisioning := flags.Bool("preview-provisioning", false, "JSON operator review manifest for proposed provisioning; never performs OS changes")
 	provisionOperation := flags.String("provision-operation", "", "proposed install, repair or uninstall intention for read-only inspection")
+	provisionPlatform := flags.String("provision-platform", "", "target Linux or WSL platform for provisioning preview")
 	inspectionAcknowledged := flags.Bool("inspection-acknowledged", false, "acknowledge read-only inspection; not operator authorization")
+	brokerAccount := flags.String("broker-account", "", "dedicated broker account for provisioning preview")
+	controllerAccount := flags.String("controller-account", "", "dedicated controller account for provisioning preview")
+	workerAccount := flags.String("worker-account", "", "dedicated worker account for provisioning preview")
+	brokerGID := flags.Int("broker-gid", -1, "broker primary GID for provisioning preview")
+	controllerGID := flags.Int("controller-gid", -1, "controller primary GID for provisioning preview")
+	workerGID := flags.Int("worker-gid", -1, "worker primary GID for provisioning preview")
+	runtimeBroker := flags.String("runtime-broker", "", "broker runtime directory for provisioning preview")
+	runtimeController := flags.String("runtime-controller", "", "controller runtime directory for provisioning preview")
+	runtimeWorker := flags.String("runtime-worker", "", "worker runtime directory for provisioning preview")
+	var operatorConfigRoots []string
+	flags.Func("operator-config-root", "operator configuration root to preserve, repeatable for provisioning preview", func(value string) error {
+		operatorConfigRoots = append(operatorConfigRoots, value)
+		return nil
+	})
 	verifyStorage := flags.Bool("verify-storage", false, "inspect separately provisioned broker-owned storage without modifying it")
 	storageRoot := flags.String("storage-root", "", "absolute broker-owned vault storage root")
 	keyFile := flags.String("key-file", "", "absolute path to externally provisioned broker key")
@@ -54,13 +70,37 @@ func run(ctx context.Context, args []string) error {
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
 	}
-	if (*status && (*verifyStorage || *inspectProvisioning)) ||
-		(*diagnose && (*status || *verifyStorage || *inspectProvisioning)) ||
-		(*verifyStorage && *inspectProvisioning) {
-		return errors.New("broker status, diagnostics, protected storage verification and provisioning inspection are separate operations")
+	if (*status && (*verifyStorage || *inspectProvisioning || *previewProvisioning)) ||
+		(*diagnose && (*status || *verifyStorage || *inspectProvisioning || *previewProvisioning)) ||
+		(*verifyStorage && (*inspectProvisioning || *previewProvisioning)) ||
+		(*inspectProvisioning && *previewProvisioning) {
+		return errors.New("broker status, diagnostics, protected storage verification and provisioning reviews are separate operations")
 	}
-	if !*inspectProvisioning && (*provisionOperation != "" || *inspectionAcknowledged) {
-		return errors.New("provisioning inspection flags require --inspect-provisioning")
+	if !*inspectProvisioning && !*previewProvisioning && (*provisionOperation != "" || *inspectionAcknowledged) {
+		return errors.New("provisioning review flags require --inspect-provisioning or --preview-provisioning")
+	}
+	if !*previewProvisioning && (*provisionPlatform != "" || *brokerAccount != "" || *controllerAccount != "" || *workerAccount != "" ||
+		*brokerGID != -1 || *controllerGID != -1 || *workerGID != -1 || *runtimeBroker != "" ||
+		*runtimeController != "" || *runtimeWorker != "" || len(operatorConfigRoots) != 0) {
+		return errors.New("provisioning preview flags require --preview-provisioning")
+	}
+	if *previewProvisioning {
+		if *socket != "" || socketGID != -1 || pipeName != "" || brokerSID != "" || controllerSID != "" {
+			return errors.New("broker transport flags cannot be combined with provisioning preview")
+		}
+		return emitProvisioningPreview(ctx, os.Stdout, provision.OperatorPreviewRequest{
+			Operation: provision.Operation(*provisionOperation), Platform: provision.OperatorPlatform(*provisionPlatform),
+			InspectionAcknowledged: *inspectionAcknowledged,
+			Principals: provision.OperatorPrincipals{
+				Broker:     provision.ExpectedPrincipal{Account: *brokerAccount, UID: *brokerUID, GID: *brokerGID},
+				Controller: provision.ExpectedPrincipal{Account: *controllerAccount, UID: *controllerUID, GID: *controllerGID},
+				Worker:     provision.ExpectedPrincipal{Account: *workerAccount, UID: *workerUID, GID: *workerGID},
+			},
+			Runtime: provision.OperatorRuntimePaths{Broker: *runtimeBroker, Controller: *runtimeController, Worker: *runtimeWorker},
+			Storage: provision.Config{StorageRoot: *storageRoot, KeyPath: *keyFile, DatabasePath: *databaseFile,
+				BrokerUID: *brokerUID, ControllerUID: *controllerUID, WorkerUID: *workerUID},
+			OperatorConfigRoots: operatorConfigRoots,
+		}, provision.PreviewOperatorProvisioning, provision.BuildLinuxOperatorProvisioningPlan)
 	}
 	if *inspectProvisioning {
 		if *socket != "" || socketGID != -1 || pipeName != "" || brokerSID != "" || controllerSID != "" {

@@ -98,6 +98,15 @@ func TestOperatorPreviewRejectsUntrustedPrincipals(t *testing.T) {
 	}{
 		{"root_uid", func(r *OperatorPreviewRequest) { r.Principals.Broker.UID = 0; r.Storage.BrokerUID = 0 }},
 		{"root_gid", func(r *OperatorPreviewRequest) { r.Principals.Broker.GID = 0 }},
+		{"uid_out_of_linux_range", func(r *OperatorPreviewRequest) {
+			uid := uint64(^uint32(0))
+			r.Principals.Broker.UID = int(uid)
+			r.Storage.BrokerUID = r.Principals.Broker.UID
+		}},
+		{"gid_out_of_linux_range", func(r *OperatorPreviewRequest) {
+			gid := uint64(^uint32(0))
+			r.Principals.Broker.GID = int(gid)
+		}},
 		{"shared_uid", func(r *OperatorPreviewRequest) {
 			r.Principals.Worker.UID = r.Principals.Controller.UID
 			r.Storage.WorkerUID = r.Storage.ControllerUID

@@ -162,7 +162,11 @@ func QueryStatus(ctx context.Context, cfg Config) (Status, error) {
 }
 
 // ServeStatus never offers a secret or worker-grant operation.
-func ServeStatus(ctx context.Context, cfg Config) (runErr error) {
+func ServeStatus(ctx context.Context, cfg Config) error {
+	return serveBroker(ctx, cfg, nil)
+}
+
+func serveBroker(ctx context.Context, cfg Config, policy *scopedBrokerPolicy) (runErr error) {
 	if err := validateConfig(cfg, true); err != nil {
 		return err
 	}
@@ -220,7 +224,7 @@ func ServeStatus(ctx context.Context, cfg Config) (runErr error) {
 			go func() {
 				defer workers.Done()
 				defer func() { <-slots }()
-				serveConn(ctx, conn, cfg.ControllerUID)
+				serveConnScoped(ctx, conn, cfg.ControllerUID, policy)
 			}()
 		default:
 			_ = conn.Close()
@@ -264,6 +268,10 @@ func removeOwnedSocket(path string, created os.FileInfo) error {
 }
 
 func serveConn(ctx context.Context, conn *net.UnixConn, controllerUID int) {
+	serveConnScoped(ctx, conn, controllerUID, nil)
+}
+
+func serveConnScoped(ctx context.Context, conn *net.UnixConn, controllerUID int, policy *scopedBrokerPolicy) {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
@@ -273,14 +281,26 @@ func serveConn(ctx context.Context, conn *net.UnixConn, controllerUID int) {
 	if err := checkPeer(conn, controllerUID); err != nil {
 		return
 	}
-	var req request
-	if err := readFrame(conn, &req); err != nil {
-		return
-	}
-	if req.Version != ProtocolVersion || req.Operation != "status" {
+	req, envelope, err := readBrokerRequest(conn)
+	if err != nil {
 		return
 	}
 	if err := checkPeer(conn, controllerUID); err != nil {
+		return
+	}
+	if envelope != nil {
+		if policy == nil || envelope.Operation != OperationInspectScope ||
+			policy.authority.Identity.Controller != unixIdentity(controllerUID) ||
+			VerifySingleUseOperationEnvelope(ctx, *envelope, policy.authority, policy.store) != nil {
+			return
+		}
+		_ = writeFrame(conn, scopeInspectionResponse{
+			Version: ProtocolVersion, State: StatusNotReady,
+			Operation: OperationInspectScope, Nonce: envelope.Nonce,
+		})
+		return
+	}
+	if req.Version != ProtocolVersion || req.Operation != "status" {
 		return
 	}
 	_ = writeFrame(conn, response{Version: ProtocolVersion, State: StatusNotReady})

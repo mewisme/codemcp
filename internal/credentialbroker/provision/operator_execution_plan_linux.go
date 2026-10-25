@@ -1,0 +1,215 @@
+//go:build linux
+
+package provision
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/user"
+	"strconv"
+	"syscall"
+)
+
+const linuxBrokerServiceUnit = "/etc/systemd/system/codemcp-credential-broker.service"
+
+type linuxProvisionProbe struct {
+	userByName  func(string) (*user.User, error)
+	userByID    func(string) (*user.User, error)
+	groupByName func(string) (*user.Group, error)
+	groupByID   func(string) (*user.Group, error)
+	groupIDs    func(*user.User) ([]string, error)
+	lstat       func(string) (os.FileInfo, error)
+}
+
+func buildLinuxOperatorProvisioningPlan(req OperatorPreviewRequest) (LinuxProvisioningPlan, error) {
+	return buildLinuxPlanWithProbe(req, linuxProvisionProbe{
+		userByName: user.Lookup, userByID: user.LookupId,
+		groupByName: user.LookupGroup, groupByID: user.LookupGroupId,
+		groupIDs: func(u *user.User) ([]string, error) { return u.GroupIds() },
+		lstat:    os.Lstat,
+	})
+}
+
+func buildLinuxPlanWithProbe(req OperatorPreviewRequest, probe linuxProvisionProbe) (LinuxProvisioningPlan, error) {
+	if probe.userByName == nil || probe.userByID == nil || probe.groupByName == nil ||
+		probe.groupByID == nil || probe.groupIDs == nil || probe.lstat == nil {
+		return LinuxProvisioningPlan{}, ErrIdentity
+	}
+	if pathsOverlap(linuxBrokerServiceUnit, req.Storage.StorageRoot) {
+		return LinuxProvisioningPlan{}, ErrUnsafePath
+	}
+	for _, root := range req.OperatorConfigRoots {
+		if pathsOverlap(root, linuxBrokerServiceUnit) {
+			return LinuxProvisioningPlan{}, ErrUnsafePath
+		}
+	}
+
+	plan := LinuxProvisioningPlan{
+		Operation: req.Operation, Platform: req.Platform, ReadOnly: true,
+		OperatorApprovalRequired: true, ExecutionSupported: false,
+		Unit:  LinuxServiceUnit{Path: linuxBrokerServiceUnit},
+		Steps: make([]LinuxProvisioningStep, 0, 13),
+	}
+	principals := []ExpectedPrincipal{req.Principals.Broker, req.Principals.Controller, req.Principals.Worker}
+	ownedGroups := map[int]bool{}
+	for _, principal := range principals {
+		ownedGroups[principal.GID] = true
+	}
+	for _, principal := range principals {
+		present, groups, err := inspectLinuxPrincipal(principal, probe)
+		if err != nil {
+			return LinuxProvisioningPlan{}, err
+		}
+		for _, gid := range groups {
+			if gid == 0 || (ownedGroups[gid] && gid != principal.GID) {
+				return LinuxProvisioningPlan{}, ErrIdentity
+			}
+		}
+		kind := StepCreatePrincipal
+		if present {
+			kind = StepVerifyPrincipal
+		}
+		if req.Operation != Uninstall {
+			plan.Steps = append(plan.Steps, LinuxProvisioningStep{
+				Kind: kind, Target: principal.Account, Principal: principal,
+			})
+		}
+	}
+	if req.Operation != Uninstall {
+		dirs := []OperatorDirectory{
+			{Path: req.Runtime.Broker, Owner: req.Principals.Broker, Mode: "0700"},
+			{Path: req.Runtime.Controller, Owner: req.Principals.Controller, Mode: "0700"},
+			{Path: req.Runtime.Worker, Owner: req.Principals.Worker, Mode: "0700"},
+			{Path: req.Storage.StorageRoot, Owner: req.Principals.Broker, Mode: "0700"},
+		}
+		for _, dir := range dirs {
+			present, err := inspectLinuxDirectory(dir, probe.lstat)
+			if err != nil {
+				return LinuxProvisioningPlan{}, err
+			}
+			kind := StepCreateDirectory
+			if present {
+				kind = StepVerifyDirectory
+			}
+			plan.Steps = append(plan.Steps, LinuxProvisioningStep{
+				Kind: kind, Target: dir.Path, Principal: dir.Owner, Mode: dir.Mode,
+			})
+		}
+	}
+	unitPresent, err := inspectLinuxUnit(probe.lstat)
+	if err != nil {
+		return LinuxProvisioningPlan{}, err
+	}
+	plan.Unit.Present = unitPresent
+	plan.Unit.MetadataVerified = unitPresent
+	unitStep := StepReviewUnit
+	if req.Operation == Uninstall {
+		unitStep = StepReviewShutdown
+	}
+	plan.Steps = append(plan.Steps, LinuxProvisioningStep{Kind: unitStep, Target: linuxBrokerServiceUnit, Mode: "0644"})
+	for _, path := range []string{req.Storage.KeyPath, req.Storage.DatabasePath, req.Storage.DatabasePath + "-wal", req.Storage.DatabasePath + "-shm"} {
+		plan.Steps = append(plan.Steps, LinuxProvisioningStep{Kind: StepPreserveArtifact, Target: path})
+	}
+	return plan, nil
+}
+
+func inspectLinuxPrincipal(expected ExpectedPrincipal, probe linuxProvisionProbe) (bool, []int, error) {
+	account, accountErr := probe.userByName(expected.Account)
+	uidRecord, uidErr := probe.userByID(strconv.Itoa(expected.UID))
+	group, groupErr := probe.groupByName(expected.Account)
+	gidRecord, gidErr := probe.groupByID(strconv.Itoa(expected.GID))
+	for _, err := range []error{accountErr, uidErr, groupErr, gidErr} {
+		if err != nil && !linuxLookupAbsent(err) {
+			return false, nil, errors.Join(ErrIdentity, err)
+		}
+	}
+	if accountErr == nil && uidErr == nil && groupErr == nil && gidErr == nil {
+		if account == nil || uidRecord == nil || group == nil || gidRecord == nil ||
+			account.Username != expected.Account || uidRecord.Username != expected.Account ||
+			account.Uid != strconv.Itoa(expected.UID) || uidRecord.Uid != account.Uid ||
+			account.Gid != strconv.Itoa(expected.GID) ||
+			group.Name != expected.Account || gidRecord.Name != expected.Account ||
+			group.Gid != account.Gid || gidRecord.Gid != account.Gid {
+			return false, nil, ErrIdentity
+		}
+		groupIDs, err := probe.groupIDs(account)
+		if err != nil {
+			return false, nil, errors.Join(ErrIdentity, err)
+		}
+		ids := make([]int, 0, len(groupIDs))
+		for _, groupID := range groupIDs {
+			gid, err := strconv.Atoi(groupID)
+			if err != nil || gid <= 0 {
+				return false, nil, ErrIdentity
+			}
+			ids = append(ids, gid)
+		}
+		return true, ids, nil
+	}
+	if linuxLookupAbsent(accountErr) && linuxLookupAbsent(uidErr) &&
+		linuxLookupAbsent(groupErr) && linuxLookupAbsent(gidErr) {
+		return false, nil, nil
+	}
+	return false, nil, ErrIdentity
+}
+
+func linuxLookupAbsent(err error) bool {
+	if err == nil {
+		return false
+	}
+	var missingUser user.UnknownUserError
+	var missingUID user.UnknownUserIdError
+	var missingGroup user.UnknownGroupError
+	var missingGID user.UnknownGroupIdError
+	return errors.Is(err, os.ErrNotExist) || errors.As(err, &missingUser) ||
+		errors.As(err, &missingUID) || errors.As(err, &missingGroup) || errors.As(err, &missingGID)
+}
+
+func inspectLinuxDirectory(dir OperatorDirectory, lstat func(string) (os.FileInfo, error)) (bool, error) {
+	info, err := lstat(dir.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Join(ErrUnsafePath, err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || st.Uid != uint32(dir.Owner.UID) ||
+		st.Gid != uint32(dir.Owner.GID) || info.Mode().Perm() != 0700 ||
+		info.Mode()&os.ModeSetuid != 0 || info.Mode()&os.ModeSetgid != 0 || info.Mode()&os.ModeSticky != 0 {
+		return false, fmt.Errorf("%w: private directory %q has unexpected owner or mode", ErrUnsafePath, dir.Path)
+	}
+	return true, nil
+}
+
+func inspectLinuxUnit(lstat func(string) (os.FileInfo, error)) (bool, error) {
+	for _, parent := range []string{"/etc", "/etc/systemd", "/etc/systemd/system"} {
+		info, err := lstat(parent)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, errors.Join(ErrUnsafePath, err)
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || !info.IsDir() || st.Uid != 0 || st.Gid != 0 ||
+			info.Mode().Perm()&0022 != 0 {
+			return false, fmt.Errorf("%w: systemd unit parent %q is not root-controlled", ErrUnsafePath, parent)
+		}
+	}
+	info, err := lstat(linuxBrokerServiceUnit)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Join(ErrUnsafePath, err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.Mode().IsRegular() || st.Uid != 0 || st.Gid != 0 ||
+		st.Nlink != 1 || info.Mode().Perm() != 0644 ||
+		info.Mode()&os.ModeSetuid != 0 || info.Mode()&os.ModeSetgid != 0 || info.Mode()&os.ModeSticky != 0 {
+		return false, fmt.Errorf("%w: systemd unit %q has unexpected owner or mode", ErrUnsafePath, linuxBrokerServiceUnit)
+	}
+	return true, nil
+}

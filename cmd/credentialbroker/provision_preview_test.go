@@ -1,0 +1,129 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"go.mewis.me/codemcp/internal/credentialbroker/provision"
+)
+
+func TestProvisioningPreviewRequiresReadOnlyOperatorReview(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	req := provision.OperatorPreviewRequest{
+		Operation: provision.Install, Platform: provision.PlatformLinux,
+		Principals: provision.OperatorPrincipals{Broker: provision.ExpectedPrincipal{Account: "cm_broker", UID: 5001, GID: 5001}},
+	}
+	valid := provision.OperatorPreview{
+		Operation: req.Operation, Platform: req.Platform, ReadOnly: true, OperatorReviewRequired: true,
+		Principals: req.Principals, Actions: []provision.OperatorAction{{Kind: provision.ActionReviewService, Target: "credential_broker", Review: "operator_review"}},
+	}
+	validOS := provision.LinuxProvisioningPlan{
+		Operation: req.Operation, Platform: req.Platform, ReadOnly: true, OperatorApprovalRequired: true,
+		Steps: []provision.LinuxProvisioningStep{{Kind: provision.StepReviewUnit, Target: "/etc/systemd/system/codemcp-credential-broker.service"}},
+	}
+	build := func(provision.OperatorPreviewRequest) (provision.LinuxProvisioningPlan, error) { return validOS, nil }
+	for _, tc := range []struct {
+		name string
+		edit func(*provision.OperatorPreview)
+	}{
+		{"writable", func(v *provision.OperatorPreview) { v.ReadOnly = false }},
+		{"unreviewed", func(v *provision.OperatorPreview) { v.OperatorReviewRequired = false }},
+		{"other_operation", func(v *provision.OperatorPreview) { v.Operation = provision.Uninstall }},
+		{"other_platform", func(v *provision.OperatorPreview) { v.Platform = provision.PlatformWSL }},
+		{"other_principals", func(v *provision.OperatorPreview) { v.Principals.Broker.UID = 5002 }},
+		{"no_actions", func(v *provision.OperatorPreview) { v.Actions = nil }},
+		{"automatic_action", func(v *provision.OperatorPreview) { v.Actions[0].Automatic = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := valid
+			result.Actions = append([]provision.OperatorAction(nil), valid.Actions...)
+			tc.edit(&result)
+			var out bytes.Buffer
+			err := emitProvisioningPreview(context.Background(), &out, req, func(provision.OperatorPreviewRequest) (provision.OperatorPreview, error) { return result, nil }, build)
+			if !errors.Is(err, errProvisioningPreviewUntrusted) || out.Len() != 0 {
+				t.Fatalf("unsafe preview accepted: err=%v output=%q", err, out.String())
+			}
+		})
+	}
+	var out bytes.Buffer
+	if err := emitProvisioningPreview(context.Background(), &out, req, func(provision.OperatorPreviewRequest) (provision.OperatorPreview, error) { return valid, nil }, build); err != nil {
+		t.Fatal(err)
+	}
+	var decoded provisioningPreview
+	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil || !decoded.ReadOnly || !decoded.OperatorReviewRequired ||
+		!decoded.OSReview.ReadOnly || !decoded.OSReview.OperatorApprovalRequired || decoded.OSReview.ExecutionSupported ||
+		!strings.Contains(out.String(), "review_actions") {
+		t.Fatalf("missing review manifest: %q err=%v", out.String(), err)
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*provision.LinuxProvisioningPlan)
+	}{
+		{"os_writable", func(v *provision.LinuxProvisioningPlan) { v.ReadOnly = false }},
+		{"no_os_approval", func(v *provision.LinuxProvisioningPlan) { v.OperatorApprovalRequired = false }},
+		{"executable", func(v *provision.LinuxProvisioningPlan) { v.ExecutionSupported = true }},
+		{"os_wrong_platform", func(v *provision.LinuxProvisioningPlan) { v.Platform = provision.PlatformWindows }},
+		{"os_no_steps", func(v *provision.LinuxProvisioningPlan) { v.Steps = nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			osPlan := validOS
+			tc.edit(&osPlan)
+			var output bytes.Buffer
+			err := emitProvisioningPreview(context.Background(), &output, req,
+				func(provision.OperatorPreviewRequest) (provision.OperatorPreview, error) { return valid, nil },
+				func(provision.OperatorPreviewRequest) (provision.LinuxProvisioningPlan, error) { return osPlan, nil })
+			if !errors.Is(err, errProvisioningPreviewUntrusted) || output.Len() != 0 {
+				t.Fatalf("unsafe OS review accepted: err=%v output=%q", err, output.String())
+			}
+		})
+	}
+}
+
+func TestProvisioningPreviewFlagsAreIsolated(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	for _, args := range [][]string{
+		{"--preview-provisioning", "--status"},
+		{"--preview-provisioning", "--inspect-provisioning"},
+		{"--preview-provisioning", "--verify-storage"},
+		{"--preview-provisioning", "--diagnose"},
+		{"--preview-provisioning", "--socket", "/run/codemcp/test.sock"},
+		{"--runtime-worker", "/run/codemcp/worker"},
+		{"--operator-config-root", "/home/example/.cm"},
+		{"--provision-platform", "wsl"},
+		{"--broker-account", "broker"},
+		{"--broker-gid", "1001"},
+	} {
+		if err := run(context.Background(), args); err == nil {
+			t.Fatalf("mixed or unrequested provisioning preview flags accepted: %v", args)
+		}
+	}
+}
+
+func TestProvisioningPreviewFailsClosedBeforeOutput(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	req := provision.OperatorPreviewRequest{Operation: provision.Install, Platform: provision.PlatformLinux}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	called := false
+	var output bytes.Buffer
+	if err := emitProvisioningPreview(ctx, &output, req, func(provision.OperatorPreviewRequest) (provision.OperatorPreview, error) {
+		called = true
+		return provision.OperatorPreview{}, nil
+	}, func(provision.OperatorPreviewRequest) (provision.LinuxProvisioningPlan, error) {
+		called = true
+		return provision.LinuxProvisioningPlan{}, nil
+	}); !errors.Is(err, context.Canceled) || called || output.Len() != 0 {
+		t.Fatalf("canceled preview accepted: err=%v called=%t output=%q", err, called, output.String())
+	}
+	if err := emitProvisioningPreview(context.Background(), &output, req, func(provision.OperatorPreviewRequest) (provision.OperatorPreview, error) {
+		return provision.OperatorPreview{}, provision.ErrUnsafePath
+	}, func(provision.OperatorPreviewRequest) (provision.LinuxProvisioningPlan, error) {
+		return provision.LinuxProvisioningPlan{}, nil
+	}); !errors.Is(err, provision.ErrUnsafePath) || output.Len() != 0 {
+		t.Fatalf("failed preview emitted a manifest: err=%v output=%q", err, output.String())
+	}
+}

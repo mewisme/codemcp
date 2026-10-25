@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The standalone `credentialbroker` CLI now exposes `--preview-provisioning` for a read-only, JSON operator review of proposed Linux/WSL broker, controller and worker accounts, runtime directories and protected key/SQLite retention across install, repair and uninstall. Account identities, storage paths and preserved operator configuration roots must be specified explicitly. It does not install services, change permissions, issue worker grants or report native execution as ready.
+
+- Linux broker IPC now supports a separately configured, kernel-peer-verified `scope.inspect` request with strict bounded framing, HMAC-bound operation scope, durable single-use nonces and response nonce verification. The response remains `NOT_READY` and cannot read credentials or authorize native workers. Unsupported platforms remain fail-closed.
+
+- Protected worker services now require a broker-owned durable resource lease journal on Linux, with cross-process locking and inode-bound pending, ready and released records. Recovery, retries and cleanup refuse missing, corrupt or mismatched lease evidence rather than losing ownership across process restarts. Other operating systems cannot activate this journal without independently verified OS storage authority.
+
+- Linux/WSL operator provisioning review now supplies read-only OS-account, private-directory and systemd unit metadata checks with explicit account/group mismatch and credential-retention steps. The generated plan requires independent operator approval and cannot execute privileged installation, repair or uninstall.
+
 - MCP Git tools now support bounded, validated options for staging previews, signed-off and empty commits, filtered diff/log/status, branch starting points, force-with-lease or dry-run pushes, pull strategies, and stash restore/untracked selection. Git command failures retain exit status and output in structured diagnostics; Git pulls now enforce repository-root mutation checks. Managed Git continues to suppress repository hooks rather than executing project scripts without an explicit host authorization boundary.
 
 - Desktop Activity Detail now offers a confirmed, operator-only Cancel action for live tool calls. The Go runtime scopes cancellation to one active call and workspace, requests process-context termination without cancelling sibling calls or the agent, and exposes live eligibility so stale or completed activity cannot be cancelled. Cancellation requests are distinct from confirmed terminal execution results.

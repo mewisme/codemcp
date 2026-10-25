@@ -3,11 +3,17 @@
 package credentialbroker
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -316,5 +322,180 @@ func TestBrokerHandlerUnblocksWhenServerStops(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("broker handler remained blocked after shutdown")
+	}
+}
+
+type testScopedNonceStore struct {
+	mu   sync.Mutex
+	used map[[16]byte]bool
+}
+
+func (s *testScopedNonceStore) ConsumeOperationNonce(_ context.Context, _ OperationIdentity, nonce [16]byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.used[nonce] {
+		return ErrOperationDenied
+	}
+	s.used[nonce] = true
+	return nil
+}
+
+func testScopedAuthority() OperationAuthority {
+	return OperationAuthority{
+		Identity:             OperationIdentity{Controller: unixIdentity(os.Getuid()), Broker: unixIdentity(os.Getuid() + 1)},
+		Scope:                OperationScope{Domain: "api", Account: "account", Name: "key"},
+		Key:                  []byte(strings.Repeat("k", 32)),
+		AuthorizedOperations: map[string]bool{OperationInspectScope: true},
+	}
+}
+
+func signedScopedEnvelope(auth OperationAuthority, nonce string) OperationEnvelope {
+	e := OperationEnvelope{
+		Version: OperationEnvelopeVersion, Operation: OperationInspectScope,
+		Identity: auth.Identity, Scope: auth.Scope, Nonce: nonce,
+	}
+	e.MAC = hex.EncodeToString(operationMAC(e, auth.Key))
+	return e
+}
+
+func TestScopeInspectionEnvelopeIsSignedAndUnique(t *testing.T) {
+	authority := testScopedAuthority()
+	first, err := NewScopeInspectionEnvelope(authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewScopeInspectionEnvelope(authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Nonce == second.Nonce || first.Operation != OperationInspectScope || first.MAC == second.MAC {
+		t.Fatalf("inspection envelopes do not have unique nonce binding: %#v, %#v", first, second)
+	}
+	if err := VerifyOperationEnvelope(first, authority); err != nil {
+		t.Fatalf("signed inspection envelope rejected: %v", err)
+	}
+	authority.Key = []byte("weak")
+	if _, err := NewScopeInspectionEnvelope(authority); !errors.Is(err, ErrOperationDenied) {
+		t.Fatalf("weak signing key accepted: %v", err)
+	}
+}
+
+func TestScopedBrokerAuthenticatesKernelPeerEnvelopeScopeAndReplay(t *testing.T) {
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: shortTestSocketPath(t), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	trusted := testScopedAuthority()
+	store := &testScopedNonceStore{used: make(map[[16]byte]bool)}
+	policy := &scopedBrokerPolicy{authority: trusted, store: store}
+	send := func(t *testing.T, frame []byte, peerUID int) (scopeInspectionResponse, error) {
+		t.Helper()
+		client, err := net.Dial("unix", listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		server, err := listener.AcceptUnix()
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { serveConnScoped(context.Background(), server, peerUID, policy); close(done) }()
+		defer func() { <-done }()
+		if err := client.SetDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Write(frame); err != nil {
+			t.Fatal(err)
+		}
+		var reply scopeInspectionResponse
+		err = readFrame(client, &reply)
+		return reply, err
+	}
+	frame := func(t *testing.T, value any) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := writeFrame(&buf, value); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	first := signedScopedEnvelope(trusted, strings.Repeat("a", 32))
+	reply, err := send(t, frame(t, first), os.Getuid())
+	if err != nil || reply.Version != ProtocolVersion || reply.State != StatusNotReady ||
+		reply.Operation != OperationInspectScope || reply.Nonce != first.Nonce {
+		t.Fatalf("valid inspection not acknowledged without a grant: %#v, %v", reply, err)
+	}
+	if _, err := send(t, frame(t, first), os.Getuid()); err == nil {
+		t.Fatal("replayed scoped request was acknowledged")
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*OperationEnvelope)
+	}{
+		{"wrong-controller", func(e *OperationEnvelope) { e.Identity.Controller = "uid:99999" }},
+		{"wrong-broker", func(e *OperationEnvelope) { e.Identity.Broker = "uid:99999" }},
+		{"wrong-scope", func(e *OperationEnvelope) { e.Scope.Name = "other" }},
+		{"unknown-operation", func(e *OperationEnvelope) { e.Operation = "scope.delete" }},
+		{"tampered-mac", func(e *OperationEnvelope) { e.MAC = strings.Repeat("0", 64) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := signedScopedEnvelope(trusted, strings.Repeat("b", 32))
+			tc.mutate(&e)
+			if tc.name != "tampered-mac" {
+				e.MAC = hex.EncodeToString(operationMAC(e, trusted.Key))
+			}
+			if _, err := send(t, frame(t, e), os.Getuid()); err == nil {
+				t.Fatal("invalid scoped operation was acknowledged")
+			}
+		})
+	}
+	second := signedScopedEnvelope(trusted, strings.Repeat("c", 32))
+	if _, err := send(t, frame(t, second), os.Getuid()+1); err == nil {
+		t.Fatal("wrong kernel UID was accepted")
+	}
+	if _, err := send(t, frame(t, second), os.Getuid()); err != nil {
+		t.Fatalf("rejected peer must not consume nonce: %v", err)
+	}
+	malformed := strings.Replace(string(frame(t, signedScopedEnvelope(trusted, strings.Repeat("d", 32)))[4:]),
+		`"name":"key"`, `"name":"key","name":"other"`, 1)
+	var encoded bytes.Buffer
+	var header [4]byte
+	binary.BigEndian.PutUint32(header[:], uint32(len(malformed)))
+	encoded.Write(header[:])
+	encoded.WriteString(malformed)
+	if _, err := send(t, encoded.Bytes(), os.Getuid()); err == nil {
+		t.Fatal("duplicate nested scope field was accepted")
+	}
+	var oversized [4]byte
+	binary.BigEndian.PutUint32(oversized[:], MaxFrameBytes+1)
+	if _, err := send(t, oversized[:], os.Getuid()); err == nil {
+		t.Fatal("oversized frame was accepted")
+	}
+}
+
+func TestScopedBrokerRejectsMissingOrUnboundAuthority(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		if err := ServeScopedOperations(context.Background(), Config{}, OperationAuthority{}, nil); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("unsupported nonce storage enabled scoped broker: %v", err)
+		}
+		return
+	}
+	cfg := brokerSocketFixture(t)
+	authority := testScopedAuthority()
+	if err := ServeScopedOperations(context.Background(), cfg, authority, nil); !errors.Is(err, ErrOperationDenied) {
+		t.Fatalf("missing durable nonce store was accepted: %v", err)
+	}
+	if err := ServeScopedOperations(context.Background(), cfg, authority, &DurableOperationNonceStore{}); !errors.Is(err, ErrOperationDenied) {
+		t.Fatalf("envelope identity not bound to configured kernel principal: %v", err)
+	}
+	authority.Identity = OperationIdentity{Controller: unixIdentity(cfg.ControllerUID), Broker: unixIdentity(cfg.BrokerUID)}
+	authority.AuthorizedOperations["credential.export"] = true
+	if err := ServeScopedOperations(context.Background(), cfg, authority, &DurableOperationNonceStore{}); !errors.Is(err, ErrOperationDenied) {
+		t.Fatalf("extra privileged operation accepted in transport policy: %v", err)
+	}
+	if _, err := InspectScope(context.Background(), cfg, signedScopedEnvelope(authority, strings.Repeat("a", 32))); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("untrusted controller identity was accepted: %v", err)
 	}
 }

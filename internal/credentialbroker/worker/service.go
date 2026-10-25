@@ -28,12 +28,14 @@ const (
 )
 
 // Config is supplied by the authenticated protected service, never by a worker process.
+// LeaseDir must already exist as a private broker-owned directory, separate from worker roots.
 type Config struct {
 	BrokerUID           uint32
 	BrokerGID           uint32
 	ControllerUID       uint32
 	ControllerGID       uint32
 	StagingParent       string
+	LeaseDir            string
 	OperatorConfigRoots []string
 }
 
@@ -77,6 +79,7 @@ type RootLease struct {
 // OSAuthority must be an independently provisioned privileged helper/service.
 // Its access report must come from kernel checks executed as the specified
 // worker UID/GID with no inherited supplementary groups, not mode-bit guesses.
+// Destructive operations must pin and recheck RootLease.File at the OS boundary.
 // A permissive in-process callback cannot establish this security boundary.
 type OSAuthority interface {
 	ProvisionRoot(context.Context, RootLease) error
@@ -110,17 +113,12 @@ type AccessReport struct {
 	OperatorRoots       []DeniedPathEvidence
 }
 
-type leaseState struct {
-	root  RootLease
-	ready bool
-}
-
 type Service struct {
 	config    Config
 	grants    GrantAuthority
 	authority OSAuthority
 	mu        sync.Mutex
-	leases    map[string]leaseState
+	store     leaseStore
 }
 
 func NewService(cfg Config, grants GrantAuthority, authority OSAuthority) (*Service, error) {
@@ -135,7 +133,11 @@ func NewService(cfg Config, grants GrantAuthority, authority OSAuthority) (*Serv
 	}
 	copyConfig := cfg
 	copyConfig.OperatorConfigRoots = append([]string(nil), cfg.OperatorConfigRoots...)
-	return &Service{config: copyConfig, grants: grants, authority: authority, leases: make(map[string]leaseState)}, nil
+	store, err := newLeaseStore(copyConfig)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{config: copyConfig, grants: grants, authority: authority, store: store}, nil
 }
 
 func (s *Service) authorize(ctx context.Context, req Request, operation Operation) error {
@@ -171,24 +173,31 @@ func (s *Service) ProvisionWorkerResources(ctx context.Context, req Request) err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, exists := s.leases[req.Root]; exists {
-		return ErrLease
-	}
-	if err := verifyStagingBoundary(s.config); err != nil {
-		return err
-	}
-	file, err := inspectRoot(req.Root, s.config, s.config.ControllerUID, s.config.ControllerGID)
-	if err != nil {
-		return err
-	}
-	lease := RootLease{Request: req, File: file}
-	// Record even a partially completed handoff: cleanup requires an explicit
-	// release grant, never an operator-side recursive delete.
-	s.leases[req.Root] = leaseState{root: lease}
-	if err := s.authority.ProvisionRoot(ctx, lease); err != nil {
-		return err
-	}
-	return s.verifyLocked(ctx, lease)
+	return s.withLeases(func(ledger *leaseJournal, save func() error) error {
+		if err := verifyStagingBoundary(s.config); err != nil {
+			return err
+		}
+		file, err := inspectRoot(req.Root, s.config, s.config.ControllerUID, s.config.ControllerGID)
+		if err != nil {
+			return err
+		}
+		lease := RootLease{Request: req, File: file}
+		if err := ledger.reserve(lease); err != nil {
+			return err
+		}
+		// Persist the pending handoff before invoking the independent authority.
+		if err := save(); err != nil {
+			return err
+		}
+		if err := s.authority.ProvisionRoot(ctx, lease); err != nil {
+			return err
+		}
+		if err := s.verifyLocked(ctx, lease); err != nil {
+			return err
+		}
+		ledger.ready(req.Root)
+		return save()
+	})
 }
 
 func (s *Service) VerifyWorkerResources(ctx context.Context, req Request) error {
@@ -197,11 +206,17 @@ func (s *Service) VerifyWorkerResources(ctx context.Context, req Request) error 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	state, exists := s.leases[req.Root]
-	if !exists || state.root.Request != req {
-		return ErrLease
-	}
-	return s.verifyLocked(ctx, state.root)
+	return s.withLeases(func(ledger *leaseJournal, save func() error) error {
+		lease, err := ledger.active(req)
+		if err != nil {
+			return err
+		}
+		if err := s.verifyLocked(ctx, lease); err != nil {
+			return err
+		}
+		ledger.ready(req.Root)
+		return save()
+	})
 }
 
 func (s *Service) verifyLocked(ctx context.Context, lease RootLease) error {
@@ -229,9 +244,6 @@ func (s *Service) verifyLocked(ctx context.Context, lease RootLease) error {
 	if err != nil || actual != lease.File {
 		return errors.Join(ErrAccess, err)
 	}
-	state := s.leases[lease.Request.Root]
-	state.ready = true
-	s.leases[lease.Request.Root] = state
 	return nil
 }
 
@@ -241,28 +253,40 @@ func (s *Service) ReleaseWorkerResources(ctx context.Context, req Request) error
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	state, exists := s.leases[req.Root]
-	if !exists || state.root.Request != req {
-		return ErrLease
+	return s.withLeases(func(ledger *leaseJournal, save func() error) error {
+		lease, err := ledger.active(req)
+		if err != nil {
+			return err
+		}
+		if err := verifyStagingBoundary(s.config); err != nil {
+			return err
+		}
+		file, err := inspectRootForRelease(req.Root, s.config, req)
+		if err != nil {
+			return err
+		}
+		if err := matchLeaseFile(lease, file); err != nil {
+			return err
+		}
+		if err := s.authority.ReleaseRoot(ctx, lease); err != nil {
+			return err
+		}
+		if err := requireRootAbsent(req.Root, s.config); err != nil {
+			return err
+		}
+		ledger.released(req.Root)
+		if err := save(); err != nil {
+			return err
+		}
+		return ctx.Err()
+	})
+}
+
+func (s *Service) withLeases(fn func(*leaseJournal, func() error) error) error {
+	if s.store == nil {
+		return ErrUnprovisioned
 	}
-	if err := verifyStagingBoundary(s.config); err != nil {
-		return err
-	}
-	file, err := inspectRootForRelease(req.Root, s.config, req)
-	if err != nil {
-		return err
-	}
-	if file != state.root.File {
-		return ErrUnsafePath
-	}
-	if err := s.authority.ReleaseRoot(ctx, state.root); err != nil {
-		return err
-	}
-	if err := requireRootAbsent(req.Root, s.config); err != nil {
-		return err
-	}
-	delete(s.leases, req.Root)
-	return ctx.Err()
+	return s.store.withLocked(fn)
 }
 
 func validateConfigPaths(cfg Config) error {
@@ -270,10 +294,15 @@ func validateConfigPaths(cfg Config) error {
 		len(cfg.OperatorConfigRoots) == 0 {
 		return ErrUnsafePath
 	}
+	if cfg.LeaseDir != "" && (!canonicalPath(cfg.LeaseDir) || cfg.LeaseDir == string(filepath.Separator) ||
+		pathsOverlap(cfg.LeaseDir, cfg.StagingParent)) {
+		return ErrUnsafePath
+	}
 	seen := make(map[string]bool, len(cfg.OperatorConfigRoots))
 	for _, forbidden := range cfg.OperatorConfigRoots {
 		if !canonicalPath(forbidden) || forbidden == string(filepath.Separator) ||
-			seen[forbidden] || pathsOverlap(forbidden, cfg.StagingParent) {
+			seen[forbidden] || pathsOverlap(forbidden, cfg.StagingParent) ||
+			(cfg.LeaseDir != "" && pathsOverlap(forbidden, cfg.LeaseDir)) {
 			return ErrUnsafePath
 		}
 		seen[forbidden] = true
@@ -287,7 +316,8 @@ func validateRequest(cfg Config, req Request) error {
 		!canonicalPath(req.Root) || !canonicalPath(req.WorkspaceRoot) ||
 		req.Root == string(filepath.Separator) || req.WorkspaceRoot == string(filepath.Separator) ||
 		filepath.Dir(req.Root) != cfg.StagingParent || pathsOverlap(req.Root, req.WorkspaceRoot) ||
-		pathsOverlap(cfg.StagingParent, req.WorkspaceRoot) {
+		pathsOverlap(cfg.StagingParent, req.WorkspaceRoot) ||
+		(cfg.LeaseDir != "" && pathsOverlap(cfg.LeaseDir, req.WorkspaceRoot)) {
 		return ErrUnsafePath
 	}
 	for _, forbidden := range cfg.OperatorConfigRoots {

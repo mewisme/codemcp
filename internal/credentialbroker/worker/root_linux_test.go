@@ -34,6 +34,26 @@ func TestLinuxStagingRootIsPinnedToPrivateDirectoryInode(t *testing.T) {
 	if err != nil || initial.Inode == 0 {
 		t.Fatalf("private synthetic root inspection failed: %v", err)
 	}
+	previous := filepath.Join(parent, "previous-agent")
+	if err := os.Rename(root, previous); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := inspectRoot(root, cfg, uid, gid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := matchLeaseFile(RootLease{File: initial}, replaced); !errors.Is(err, ErrUnsafePath) {
+		t.Fatalf("replacement root inode accepted as pinned lease: %v", err)
+	}
+	if err := os.Remove(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(previous, root); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(root, 0750); err != nil {
 		t.Fatal(err)
 	}

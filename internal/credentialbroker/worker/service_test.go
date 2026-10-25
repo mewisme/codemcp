@@ -158,7 +158,7 @@ func TestNilWorkerServiceCannotAuthorizeResources(t *testing.T) {
 func TestWorkerServiceRejectsNilContextBeforeGrantOrAuthority(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg, req := syntheticWorkerConfig()
-	svc := &Service{config: cfg, grants: panicWorkerGrant{}, authority: panicWorkerAuthority{}, leases: make(map[string]leaseState)}
+	svc := &Service{config: cfg, grants: panicWorkerGrant{}, authority: panicWorkerAuthority{}}
 	var absentContext context.Context
 	for _, tc := range []struct {
 		name string

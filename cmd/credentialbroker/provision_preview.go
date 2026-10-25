@@ -1,0 +1,57 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+
+	"go.mewis.me/codemcp/internal/credentialbroker/provision"
+)
+
+var errProvisioningPreviewUntrusted = errors.New("broker provisioning preview requires a read-only operator-reviewed manifest")
+
+type provisioningPreview struct {
+	provision.OperatorPreview
+	OSReview provision.LinuxProvisioningPlan `json:"os_review"`
+}
+
+func emitProvisioningPreview(ctx context.Context, out io.Writer, req provision.OperatorPreviewRequest,
+	preview func(provision.OperatorPreviewRequest) (provision.OperatorPreview, error),
+	build func(provision.OperatorPreviewRequest) (provision.LinuxProvisioningPlan, error),
+) error {
+	if ctx == nil || out == nil || preview == nil || build == nil {
+		return errProvisioningPreviewUntrusted
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	result, err := preview(req)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !result.ReadOnly || !result.OperatorReviewRequired || result.Operation != req.Operation || result.Platform != req.Platform ||
+		result.Principals != req.Principals || len(result.Actions) == 0 {
+		return errProvisioningPreviewUntrusted
+	}
+	for _, action := range result.Actions {
+		if action.Automatic {
+			return errProvisioningPreviewUntrusted
+		}
+	}
+	osReview, err := build(req)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !osReview.ReadOnly || !osReview.OperatorApprovalRequired || osReview.ExecutionSupported ||
+		osReview.Operation != req.Operation || osReview.Platform != req.Platform || len(osReview.Steps) == 0 {
+		return errProvisioningPreviewUntrusted
+	}
+	return json.NewEncoder(out).Encode(provisioningPreview{OperatorPreview: result, OSReview: osReview})
+}

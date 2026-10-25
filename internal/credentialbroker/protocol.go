@@ -11,10 +11,11 @@ import (
 )
 
 const (
-	ProtocolVersion = 1
-	MaxFrameBytes   = 4096
-	IOTimeout       = 3 * time.Second
-	StatusNotReady  = "NOT_READY"
+	ProtocolVersion       = 1
+	MaxFrameBytes         = 4096
+	IOTimeout             = 3 * time.Second
+	StatusNotReady        = "NOT_READY"
+	OperationInspectScope = "scope.inspect"
 )
 
 var (
@@ -48,17 +49,32 @@ type response struct {
 	State   string `json:"state"`
 }
 
-func readFrame(conn io.Reader, dst any) error {
+type scopeInspectionResponse struct {
+	Version   int    `json:"version"`
+	State     string `json:"state"`
+	Operation string `json:"operation"`
+	Nonce     string `json:"nonce"`
+}
+
+func readFramePayload(conn io.Reader) ([]byte, error) {
 	var header [4]byte
 	if _, err := io.ReadFull(conn, header[:]); err != nil {
-		return err
+		return nil, err
 	}
 	n := binary.BigEndian.Uint32(header[:])
 	if n == 0 || n > MaxFrameBytes {
-		return ErrProtocol
+		return nil, ErrProtocol
 	}
 	buf := make([]byte, int(n))
 	if _, err := io.ReadFull(conn, buf); err != nil {
+		return nil, err
+	}
+	return buf, nil
+}
+
+func readFrame(conn io.Reader, dst any) error {
+	buf, err := readFramePayload(conn)
+	if err != nil {
 		return err
 	}
 	if err := validateFrameObject(buf, dst); err != nil {
@@ -72,6 +88,25 @@ func readFrame(conn io.Reader, dst any) error {
 	return nil
 }
 
+func readBrokerRequest(conn io.Reader) (request, *OperationEnvelope, error) {
+	buf, err := readFramePayload(conn)
+	if err != nil {
+		return request{}, nil, err
+	}
+	if validateFrameObject(buf, &request{}) == nil {
+		var req request
+		if json.Unmarshal(buf, &req) != nil {
+			return request{}, nil, ErrProtocol
+		}
+		return req, nil, nil
+	}
+	envelope, err := DecodeOperationEnvelope(buf)
+	if err != nil {
+		return request{}, nil, ErrProtocol
+	}
+	return request{}, &envelope, nil
+}
+
 func validateFrameObject(buf []byte, dst any) error {
 	var allowed map[string]bool
 	switch dst.(type) {
@@ -79,6 +114,8 @@ func validateFrameObject(buf []byte, dst any) error {
 		allowed = map[string]bool{"version": true, "operation": true}
 	case *response:
 		allowed = map[string]bool{"version": true, "state": true}
+	case *scopeInspectionResponse:
+		allowed = map[string]bool{"version": true, "state": true, "operation": true, "nonce": true}
 	default:
 		return ErrProtocol
 	}
