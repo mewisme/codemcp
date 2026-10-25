@@ -14,9 +14,10 @@ type HelperProbeRequest struct {
 }
 
 type HelperProbeResponse struct {
-	Version  int
-	Verified bool
-	Nonce    string
+	Version       int
+	Verified      bool
+	Nonce         string
+	RequestDigest string
 }
 
 type LinuxHelperServer struct{}

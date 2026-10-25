@@ -24,10 +24,20 @@ func run(ctx context.Context, args []string) error {
 	policy := flags.String("policy", "", "root-owned immutable private helper policy file")
 	inspect := flags.Bool("inspect", false, "validate operator-installed helper configuration without activating any authority")
 	serve := flags.Bool("serve", false, "start the independently provisioned read-only worker verification helper")
+	diagnose := flags.Bool("diagnose", false, "read-only nonsecret helper prerequisites and failure reasons without administrator privileges")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || *inspect == *serve || *policy == "" {
+	if flags.NArg() != 0 {
+		return errors.New("worker helper accepts no positional arguments")
+	}
+	if *diagnose {
+		if *inspect || *serve || *policy != "" {
+			return errors.New("worker helper diagnostics cannot use private policy or service arguments")
+		}
+		return diagnoseHelper(ctx, os.Stdout)
+	}
+	if *inspect == *serve || *policy == "" {
 		return errors.New("worker helper requires --policy and exactly one of --inspect or --serve")
 	}
 	return runHelper(ctx, *policy, *serve)

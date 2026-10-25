@@ -175,7 +175,7 @@ func VerifyViaLinuxHelper(ctx context.Context, path string, brokerGID uint32, re
 	if ctx == nil || ctx.Err() != nil {
 		return ErrGrant
 	}
-	if req.Version != helperWireVersion || req.Grant.Version != signedWorkerGrantVersion || req.Grant.Scope.Operation != OperationVerify || req.Grant.Nonce == "" {
+	if req.Version != helperWireVersion || req.Grant.Version != signedWorkerGrantVersion || req.Grant.Scope.Operation != OperationVerify || req.Grant.Nonce == "" || req.Grant.Scope.BrokerUID == 0 || req.Grant.Scope.ControllerUID == 0 || req.Grant.Scope.BrokerUID == req.Grant.Scope.ControllerUID || !knownUnixPrincipal(req.Grant.Scope.BrokerUID, brokerGID) {
 		return ErrGrant
 	}
 	before, err := helperSocketIdentity(path, brokerGID, true)
@@ -250,7 +250,7 @@ func VerifyViaLinuxHelper(ctx context.Context, path string, brokerGID uint32, re
 	if err = decodeHelperResponse(response, &result); err != nil {
 		return err
 	}
-	if result.Version != helperWireVersion || !result.Verified || result.Nonce != req.Grant.Nonce || ctx.Err() != nil {
+	if !validHelperResponse(result, req, body) || ctx.Err() != nil {
 		return ErrGrant
 	}
 	final, e := helperSocketIdentity(path, brokerGID, true)
@@ -258,6 +258,10 @@ func VerifyViaLinuxHelper(ctx context.Context, path string, brokerGID uint32, re
 		return ErrIdentity
 	}
 	return nil
+}
+
+func validHelperResponse(result HelperProbeResponse, req HelperProbeRequest, body []byte) bool {
+	return result.Version == helperWireVersion && result.Verified && result.Nonce == req.Grant.Nonce && result.RequestDigest == helperRequestDigest(body)
 }
 
 func decodeHelperResponse(body []byte, result *HelperProbeResponse) error {

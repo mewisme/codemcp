@@ -59,6 +59,10 @@ func TestProvisioningPreviewRequiresReadOnlyOperatorReview(t *testing.T) {
 		!strings.Contains(out.String(), "review_actions") {
 		t.Fatalf("missing review manifest: %q err=%v", out.String(), err)
 	}
+	digest, err := provision.LinuxProvisioningDigest(validOS)
+	if err != nil || decoded.OSReviewSHA256 != digest {
+		t.Fatalf("operator preview digest mismatch: result=%q expected=%q err=%v", decoded.OSReviewSHA256, digest, err)
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(out.Bytes(), &fields); err != nil {
 		t.Fatal(err)

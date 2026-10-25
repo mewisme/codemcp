@@ -59,7 +59,12 @@ func TestUnreadyBrokerDoesNotClaimNativeWorkerOwnedRoot(t *testing.T) {
 		probeCalls++
 		return credentialbroker.Status{Version: credentialbroker.ProtocolVersion, State: credentialbroker.StatusNotReady}, nil
 	}}
-	if err := manager.SetNativeAgentLauncher(&osNativeWorkerLauncher{readiness: gate}); err != nil {
+	workerUID, workerGID := uint32(os.Geteuid()+1), uint32(os.Getegid()+1)
+	if workerUID == 0 || workerGID == 0 {
+		t.Skip("no non-root worker principal available")
+	}
+	gate.config = credentialbroker.Config{ControllerUID: int(workerUID) + 1, BrokerUID: int(workerUID) + 2}
+	if err := manager.SetNativeAgentLauncher(&osNativeWorkerLauncher{principal: NativeWorkerPrincipal{UserID: workerUID, GroupID: workerGID}, readiness: gate}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := manager.Exec(ctx, workspaceID, "echo forbidden"); !errors.Is(err, ErrProtectedBrokerNotReady) {
@@ -136,5 +141,35 @@ func TestNativeBrokerGateRejectsNilContextAndInFlightCancellation(t *testing.T) 
 	}
 	if err := gate.Check(context.Background()); !errors.Is(err, ErrBrokerWorkerGrantUnavailable) || strings.Contains(err.Error(), "private-secret") {
 		t.Fatalf("untrusted state leaked or granted readiness: %v", err)
+	}
+}
+
+func TestNativeAdmissionRejectsMissingBrokerAndReplayedReady(t *testing.T) {
+	for _, probe := range []func(context.Context, credentialbroker.Config) (credentialbroker.Status, error){
+		func(context.Context, credentialbroker.Config) (credentialbroker.Status, error) {
+			return credentialbroker.Status{}, os.ErrNotExist
+		},
+		func(context.Context, credentialbroker.Config) (credentialbroker.Status, error) {
+			return credentialbroker.Status{Version: credentialbroker.ProtocolVersion, State: "READY"}, nil
+		},
+	} {
+		gate := &NativeBrokerGate{probe: probe}
+		if err := gate.Check(context.Background()); !errors.Is(err, ErrProtectedBrokerNotReady) {
+			t.Fatalf("unavailable or replayed broker readiness admitted worker: %v", err)
+		}
+		if err := gate.ProvisionNativeWorkerRoot(context.Background(), AgentProcessRequest{}, NativeWorkerPrincipal{}); !errors.Is(err, ErrProtectedBrokerNotReady) {
+			t.Fatalf("unavailable helper was treated as worker-root provisioner: %v", err)
+		}
+	}
+}
+
+func TestNativeAdmissionPreflightRejectsSameUIDAndNilContext(t *testing.T) {
+	launcher := &osNativeWorkerLauncher{principal: NativeWorkerPrincipal{UserID: uint32(os.Geteuid()), GroupID: uint32(os.Getegid())}, readiness: &NativeBrokerGate{}}
+	var missingContext context.Context
+	if err := launcher.CheckNativeAdmission(missingContext); !errors.Is(err, ErrNativeAgentLauncherUnavailable) {
+		t.Fatalf("nil context permitted native readiness: %v", err)
+	}
+	if err := launcher.CheckNativeAdmission(context.Background()); !errors.Is(err, ErrNativeAgentLauncherUnavailable) {
+		t.Fatalf("same-UID worker admitted to native readiness: %v", err)
 	}
 }

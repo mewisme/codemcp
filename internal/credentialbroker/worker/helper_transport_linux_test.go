@@ -46,6 +46,23 @@ func TestHelperResponseRejectsAmbiguousFrames(t *testing.T) {
 	}
 }
 
+func TestHelperResponseBindsEntireRequest(t *testing.T) {
+	first := []byte(`{"version":1,"grant":{"nonce":"same"},"lease":{"file":{"Inode":1}}}`)
+	second := []byte(`{"version":1,"grant":{"nonce":"same"},"lease":{"file":{"Inode":2}}}`)
+	if helperRequestDigest(first) == helperRequestDigest(second) {
+		t.Fatal("different lease accepted under one response digest")
+	}
+	response := HelperProbeResponse{Version: helperWireVersion, Verified: true, Nonce: "same", RequestDigest: helperRequestDigest(first)}
+	req := HelperProbeRequest{Grant: SignedWorkerGrant{Nonce: "same"}}
+	if !validHelperResponse(response, req, first) || validHelperResponse(response, req, second) {
+		t.Fatal("forged response could authorize a different lease")
+	}
+	response.RequestDigest = ""
+	if validHelperResponse(response, req, first) {
+		t.Fatal("legacy response without request binding accepted")
+	}
+}
+
 func TestHelperTransportContextAndSpoofedPeer(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	ctx, cancel := context.WithCancel(context.Background())

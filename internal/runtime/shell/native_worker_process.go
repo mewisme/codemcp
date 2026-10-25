@@ -43,11 +43,25 @@ func (launcher *osNativeWorkerLauncher) CheckNativeAdmission(ctx context.Context
 	if launcher == nil || launcher.readiness == nil {
 		return ErrNativeAgentLauncherUnavailable
 	}
+	if ctx == nil {
+		return errors.Join(ErrNativeAgentLauncherUnavailable, errors.New("native admission requires a context"))
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := validateOSNativeWorkerPrincipal(launcher.principal); err != nil {
+		return errors.Join(ErrNativeAgentLauncherUnavailable, err)
+	}
+	if gate, ok := launcher.readiness.(*NativeBrokerGate); ok {
+		if err := validateBrokerWorkerSeparation(gate.config, launcher.principal); err != nil {
+			return errors.Join(ErrProtectedBrokerNotReady, err)
+		}
+	}
 	if readiness, ok := launcher.readiness.(interface{ Check(context.Context) error }); ok {
-		return readiness.Check(ctx)
+		if err := readiness.Check(ctx); err != nil {
+			return err
+		}
+		return ctx.Err()
 	}
 	return errors.Join(ErrNativeAgentLauncherUnavailable, errors.New("protected worker broker has no authoritative readiness preflight"))
 }

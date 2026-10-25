@@ -14,6 +14,7 @@ var errProvisioningPreviewUntrusted = errors.New("broker provisioning preview re
 type provisioningPreview struct {
 	provision.OperatorPreview
 	OSReview                  provision.LinuxProvisioningPlan `json:"os_review"`
+	OSReviewSHA256            string                          `json:"os_review_sha256"`
 	ProtectedCredentialsReady bool                            `json:"protected_credentials_ready"`
 	NativeWorkerReady         bool                            `json:"native_worker_ready"`
 	PrivilegedChangesApplied  bool                            `json:"privileged_changes_applied"`
@@ -69,5 +70,11 @@ func emitProvisioningPreview(ctx context.Context, out io.Writer, req provision.O
 	} else if osReview.WorkerHelper != nil {
 		return errProvisioningPreviewUntrusted
 	}
-	return json.NewEncoder(out).Encode(provisioningPreview{OperatorPreview: result, OSReview: osReview})
+	// A review digest fences accidental plan drift, but is not a grant or a
+	// substitute for a privileged operator identity and signed authorization.
+	digest, err := provision.LinuxProvisioningDigest(osReview)
+	if err != nil {
+		return errProvisioningPreviewUntrusted
+	}
+	return json.NewEncoder(out).Encode(provisioningPreview{OperatorPreview: result, OSReview: osReview, OSReviewSHA256: digest})
 }

@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Protected broker Phase 4 now includes source-level cross-platform OS principal preflight and an explicitly approval-bound Linux/WSL provisioning orchestration prototype. The Linux adapter uses root-anchored `openat2` file descriptors, ownership markers and atomic unit staging, with separately injected approval and systemd hooks; ambiguous resources and account mutation without a trusted authority fail closed. No privileged host installation has been executed, and no platform currently advertises a native-worker READY grant.
+
+- `workerhelper --diagnose` provides read-only, non-secret Linux helper policy/socket-parent/replay metadata without administrator privileges, without reading keys or asserting native-worker readiness. The provisioning preview includes a SHA-256 digest of the reviewed OS plan to detect drift; it is not an authorization credential.
+
 - Read-only Linux/WSL broker provisioning review now cross-checks bounded systemd manager properties and its live `MainPID` UID/GID/group evidence; missing or inconsistent effective state remains a diagnostic blocker instead of using static unit-file checks as runtime proof. This has no privileged install side effects or native READY implication.
 
 - A staged Linux root-helper Unix connection handler now accepts only bounded `worker.verify` requests authenticated by the broker process UID, exact HMAC worker scope and private root inode. The new root-owned socket listener and verifying client pin endpoint and parent inode, independently check kernel peer credentials, and reject unknown or duplicate JSON, invalid replies and mutating requests. The independent root-owned replay journal cannot reuse broker-only nonce storage. `cmd/workerhelper` now supports explicit root-owned immutable private policy inspection and read-only service startup with exact four-capability/no-extra-group/NoNewPrivs runtime checks; no service is installed or activated automatically and native worker READY remains denied.

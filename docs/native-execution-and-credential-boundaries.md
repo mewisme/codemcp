@@ -254,7 +254,7 @@ root helper capabilities, strict versioned bounded JSON, exact signed grant
 scope, lease inode and independent kernel worker-access evidence. It refuses
 mutating provision/release requests. The helper uses a **separate root-owned**
 private `0700` durable nonce store with root-only filesystem checks; reusing
-the broker UID-owned replay directory is explicitly rejected. The response carries the consumed grant nonce. A Linux client now verifies the
+the broker UID-owned replay directory is explicitly rejected. The Linux wire protocol v2 binds a domain-separated SHA-256 digest of the complete request to the verified response, alongside the signed grant nonce. A Linux client now verifies the
 privileged root peer via `SO_PEERCRED`, strict response nonce, timeouts, and the
 pre/post socket and parent inode identity. The helper listener requires an
 operator-provisioned root-owned `0710` directory in the broker's primary GID,
@@ -280,8 +280,31 @@ The helper source policy file and runtime PID/permissions must be independently
 verified before even the limited effective helper-service claim can be made.
 Actual operator installation, independently authorized grant issuance, true
 cross-UID live acceptance and positive rootless deployment proof remain absent.
+The `workerhelper --diagnose` mode is non-administrative and reads only
+nonsecret metadata of the pinned private policy file, root-owned socket
+directory and replay directory. It cannot enumerate protected endpoints,
+inspect signing keys, or claim native readiness. The provisioning preview now
+includes `os_review_sha256` to detect plan changes between operator reviews;
+the digest is neither a signed receipt nor a privileged action authorization.
+The Linux/WSL operator intent evaluator validates the proposal digest and
+produces a deterministic dry-run, but still refuses real install, repair or
+uninstall without an independently root-authorized lifecycle executor.
 This is a transport foundation, not an activated native execution path; worker
 readiness remains disabled.
+Cross-platform read-only principal preflight is staged in
+`internal/credentialbroker/platform`: Linux checks existing broker/worker
+identity metadata; Windows checks SCM service owner and conservative service/
+named-pipe ACL allowlists without admitting worker SID; macOS checks launchd
+service metadata and running process UID. These inspections never grant
+worker readiness or install OS services. On Linux/WSL, a typed
+`internal/credentialbroker/osprovision` operation proposal and consumable
+operator approval receipt are a starting point for safe install/repair/uninstall.
+Its experimental Linux filesystem adapter supports only allowlisted
+root-anchored no-follow directory and unit operations with ownership markers,
+atomic unit staging and systemd reload hooks. Creation or deletion of OS
+principals and real root-authorized account/group/service management are not
+connected; arbitrary existing files and protected credentials are preserved.
+An operator acknowledgement or review SHA-256 alone cannot authorize OS writes.
 An optional Linux helper-side `LinuxPrivilegedAuthority` now requires root
 identity plus effective `CAP_CHOWN`, `CAP_FOWNER`, `CAP_SETUID`, and `CAP_SETGID`.
 It pins worker-root device/inode descriptors across provision/release, rejects

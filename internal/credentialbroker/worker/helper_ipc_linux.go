@@ -5,9 +5,11 @@ package worker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -16,7 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const helperWireVersion = 1
+const helperWireVersion = 2
 const helperMaxFrame = 32 * 1024
 const helperDeadline = 5 * time.Second
 
@@ -27,9 +29,15 @@ type HelperProbeRequest struct {
 }
 
 type HelperProbeResponse struct {
-	Version  int    `json:"version"`
-	Verified bool   `json:"verified"`
-	Nonce    string `json:"nonce"`
+	Version       int    `json:"version"`
+	Verified      bool   `json:"verified"`
+	Nonce         string `json:"nonce"`
+	RequestDigest string `json:"request_digest"`
+}
+
+func helperRequestDigest(body []byte) string {
+	sum := sha256.Sum256(append([]byte("codemcp/helper-probe/v2\x00"), body...))
+	return fmt.Sprintf("%x", sum[:])
 }
 
 type LinuxHelperServer struct {
@@ -153,7 +161,10 @@ func (s *LinuxHelperServer) ServeConnection(ctx context.Context, conn *net.UnixC
 	if err != nil || file != req.Lease.File {
 		return ErrLease
 	}
-	response, _ := json.Marshal(HelperProbeResponse{Version: helperWireVersion, Verified: true, Nonce: req.Grant.Nonce})
+	if ctx.Err() != nil {
+		return ErrGrant
+	}
+	response, _ := json.Marshal(HelperProbeResponse{Version: helperWireVersion, Verified: true, Nonce: req.Grant.Nonce, RequestDigest: helperRequestDigest(body)})
 	binary.BigEndian.PutUint32(length[:], uint32(len(response)))
 	if _, err = io.Copy(conn, bytes.NewReader(length[:])); err != nil {
 		return err
