@@ -9,8 +9,6 @@ BINARY ?= dist/cm
 LOCAL_TELEMETRY_ENDPOINT ?=
 LOCAL_ATTRIBUTION_EMAIL ?=
 LOCAL_LDFLAGS = $(strip $(if $(strip $(LOCAL_TELEMETRY_ENDPOINT)),-X go.mewis.me/codemcp/internal/telemetry/product.Endpoint=$(LOCAL_TELEMETRY_ENDPOINT),) $(if $(strip $(LOCAL_ATTRIBUTION_EMAIL)),-X go.mewis.me/codemcp/internal/attribution.VerifiedEmail=$(LOCAL_ATTRIBUTION_EMAIL),))
-CM_CONFIG_ROOT ?= $(if $(strip $(CM_CONFIG_DIR)),$(CM_CONFIG_DIR),$(HOME)/.cm)
-CM_GOCACHE ?= $(if $(filter --config-dir --config-dir=%,$(CM_POSITIONAL_GOALS) $(ARGS)),,$(CM_CONFIG_ROOT)/runtime/cache/go-build)
 CM_ABSOLUTE_PATH = $(if $(filter /%,$(1)),$(1),$(CURDIR)/$(1))
 CM_GO_ENV = $(if $(strip $(GOCACHE)),,$(if $(strip $(CM_GOCACHE)),GOCACHE="$(call CM_ABSOLUTE_PATH,$(CM_GOCACHE))"))
 RACE_PACKAGES = ./internal/app ./internal/checkpoint ./internal/runtime/... ./internal/service ./internal/state ./internal/telegram/... ./internal/tools ./internal/workspace/...

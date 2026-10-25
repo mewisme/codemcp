@@ -7,7 +7,6 @@ import test from "node:test"
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const home = "/__codemcp_make_contract_home__"
-const defaultCache = `${home}/.cm/runtime/cache/go-build`
 
 function testEnv(overrides = {}) {
   const env = { ...process.env, HOME: home }
@@ -22,14 +21,15 @@ function dryRun(args, overrides = {}, cwd = root) {
   return execFileSync("make", makeArgs, { cwd, env, encoding: "utf8" })
 }
 
-test("run, restart and build use the selected developer cache", () => {
+test("run, restart and build use Go's OS cache without changing the selected config root", () => {
   for (const [target, command] of [
     ["run", "go run"],
     ["restart", "go run"],
     ["build", "go build"],
   ]) {
     const output = dryRun([target])
-    assert.ok(output.includes(`GOCACHE="${defaultCache}" ${command}`), `${target}: ${output}`)
+    assert.doesNotMatch(output, /GOCACHE=/, `${target}: ${output}`)
+    assert.ok(output.includes(command), `${target}: ${output}`)
     assert.ok(output.includes("pnpm --dir desktop build:embedded"), target)
   }
 })
@@ -43,18 +43,18 @@ test("isolated tests do not redirect Go cache into the operator config root", ()
   }
 })
 
-test("CM_CONFIG_DIR selects default cache when no CLI root overrides it", () => {
+test("CM_CONFIG_DIR does not redirect Go cache into the selected config root", () => {
   const output = dryRun(["run"], { CM_CONFIG_DIR: "/explicit/config" })
-  assert.ok(output.includes('GOCACHE="/explicit/config/runtime/cache/go-build" go run'), output)
+  assert.doesNotMatch(output, /GOCACHE=/)
+  assert.ok(output.includes("go run"), output)
 })
 
 test("Makefile resolves relative and spaced Go cache paths from its execution directory", () => {
   const caller = resolve(root, "scripts/dev")
   for (const [target, overrides, expected] of [
-    ["run", { CM_CONFIG_DIR: "relative config/state" }, resolve(root, "relative config/state/runtime/cache/go-build")],
     ["build", { CM_GOCACHE: "relative cache/build" }, resolve(root, "relative cache/build")],
     ["restart", { CM_CONFIG_DIR: "ignored", CM_GOCACHE: "relative cache/build" }, resolve(root, "relative cache/build")],
-    ["run", { CM_CONFIG_DIR: resolve(root, "absolute config/state") }, resolve(root, "absolute config/state/runtime/cache/go-build")],
+    ["run", { CM_CONFIG_DIR: resolve(root, "absolute config/state"), CM_GOCACHE: "/explicit/cache" }, "/explicit/cache"],
   ]) {
     const output = dryRun([target], overrides, caller)
     assert.ok(output.includes(`GOCACHE="${expected}" go `), `${target}: ${output}`)
@@ -106,9 +106,9 @@ test("explicit cache and Go toolchain environment remain authoritative", () => {
 test("native PowerShell developer launcher forwards arguments without WSL or config writes", () => {
   const script = readFileSync(resolve(root, "scripts/dev/run.ps1"), "utf8")
   assert.match(script, /\$forwardedArgs = @\(\$args\)/)
-  assert.match(script, /\$arg -eq "--config-dir"/)
   assert.match(script, /\$env:GOCACHE/)
-  assert.match(script, /\$env:CM_CONFIG_DIR/)
+  assert.match(script, /\$env:CM_GOCACHE/)
+  assert.doesNotMatch(script, /runtime[\\/]cache[\\/]go-build/)
   assert.match(script, /& pnpm --dir desktop build:embedded/)
   assert.match(script, /& go run \. @forwardedArgs/)
   assert.match(script, /\$LASTEXITCODE/)
@@ -152,7 +152,7 @@ test("PowerShell mocks preserve forwarded config roots and host toolchains", { s
 
   const defaultRoot = mockedPowerShell("restart", { CM_CONFIG_DIR: "/env/root" })
   assert.equal(defaultRoot.status, 0, defaultRoot.stderr)
-  assert.match(defaultRoot.stdout, /GO:run\|\.\|restart;CACHE=.*runtime[\\/]cache[\\/]go-build/)
+  assert.ok(defaultRoot.stdout.includes("GO:run|.|restart;CACHE=;"), defaultRoot.stdout)
 
   const hostCache = mockedPowerShell("restart", { GOCACHE: "/host/cache" })
   assert.equal(hostCache.status, 0, hostCache.stderr)
@@ -166,9 +166,9 @@ test("PowerShell mocks preserve forwarded config roots and host toolchains", { s
 test("PowerShell resolves relative and spaced cache paths against the Go run directory", { skip: !powershell }, () => {
   const caller = resolve(root, "scripts/dev")
   for (const [args, overrides, expectedCache] of [
-    ["restart", { CM_CONFIG_DIR: "relative config/state" }, resolve(root, "relative config/state/runtime/cache/go-build")],
     ["restart", { CM_GOCACHE: "relative cache/build" }, resolve(root, "relative cache/build")],
     ['--config-dir "cli root" restart', { CM_CONFIG_DIR: "ignored", CM_GOCACHE: "relative cache/build" }, resolve(root, "relative cache/build")],
+    ["restart", { CM_CONFIG_DIR: "relative config/state", CM_GOCACHE: "/explicit/cache" }, "/explicit/cache"],
   ]) {
     const output = mockedPowerShell(args, overrides, 0, caller)
     assert.equal(output.status, 0, output.stderr)

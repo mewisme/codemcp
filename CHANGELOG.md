@@ -97,6 +97,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Developer `make run`, `make build`, `make restart`, and the native PowerShell launcher no longer place the Go build cache inside the protected CodeMCP configuration root by default. Go now selects its normal OS cache, while explicit host `GOCACHE` and `CM_GOCACHE` overrides remain supported. MCP shell access to protected configuration, broker and credential state remains blocked.
+
+- Developer `go run` managed-service rebuilds now write their transient Go output in a private temporary directory outside the managed configuration root, then stage the verified executable through rooted file operations. This prevents an externally launched Go compiler from following a replaced configuration directory into an unintended build output and cleans temporary files after success or failure.
+
 - Managed environment snapshot reads and writes now reuse the explicitly selected, pinned configuration-root handle on their initial open instead of trusting a path that may have been rebound before snapshot access. Substituted directory and symlink aliases fail closed without touching the old snapshot or an outside destination. Linux service ownership checks also accept canonical quoted `ExecStart` paths and harmless `systemctl show` metadata separator spacing while continuing to reject ambiguous or changed loaded arguments.
 
 - Selected config roots now retain an open handle to the verified physical ancestor when marking or removing the root marker, so later symlink or directory replacement cannot silently redirect those operations. Installed-service ownership checks also compare the loaded systemd unit and launchd argument list against the verified on-disk definition, failing closed on unverifiable overrides or stale loaded commands.

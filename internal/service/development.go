@@ -224,12 +224,12 @@ func validCodeMCPSourceRoot(root string) bool {
 
 func buildGoRunDevelopmentBinary(ctx context.Context, configRoot, currentBinary, sourceRoot string) (string, error) {
 	span := tracepkg.Start(ctx, "SERVICE", "service.development.build", "Preparing development runtime build", tracepkg.String("source_root", sourceRoot))
-	tempPath, err := createGoRunBuildOutputPath(configRoot)
+	tempPath, cleanup, err := createGoRunBuildOutputPath(configRoot)
 	if err != nil {
 		span.FailMessage("Development build directory preparation failed", err)
 		return "", err
 	}
-	defer os.Remove(tempPath)
+	defer cleanup()
 	if err := buildDevelopmentFrontend(ctx, sourceRoot); err != nil {
 		span.FailMessage("Development frontend build failed", err)
 		return "", err
@@ -260,37 +260,38 @@ func buildGoRunDevelopmentBinary(ctx context.Context, configRoot, currentBinary,
 	return prepared, nil
 }
 
-func createGoRunBuildOutputPath(configRoot string) (string, error) {
+func createGoRunBuildOutputPath(configRoot string) (string, func(), error) {
 	stagingRoot, accepted, err := openGoRunStagingRoot(configRoot)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer stagingRoot.Close()
 	buildDir := filepath.Join("runtime", "bin", "go-run", ".build")
 	if _, err := validateGoRunStagePath(stagingRoot, filepath.Join(buildDir, "cm-build")); err != nil {
-		return "", err
-	}
-	if err := stagingRoot.MkdirAll(buildDir, 0700); err != nil {
-		return "", err
-	}
-	if _, err := validateGoRunStagePath(stagingRoot, filepath.Join(buildDir, "cm-build")); err != nil {
-		return "", err
-	}
-	temp, relative, err := createStagedTemporaryFile(stagingRoot, buildDir, "cm-", 0600)
-	if err != nil {
-		return "", err
-	}
-	if err := temp.Close(); err != nil {
-		_ = stagingRoot.Remove(relative)
-		return "", err
-	}
-	if err := stagingRoot.Remove(relative); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := validateGoRunStageRoot(filepath.Clean(configRoot), stagingRoot, accepted); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return filepath.Join(configRoot, relative), nil
+	tempDir, err := os.MkdirTemp("", "cm-go-run-build-")
+	if err != nil {
+		return "", nil, err
+	}
+	configPhysical, configErr := filepath.EvalSymlinks(configRoot)
+	tempPhysical, tempErr := filepath.EvalSymlinks(tempDir)
+	if configErr != nil || tempErr != nil {
+		_ = os.RemoveAll(tempDir)
+		return "", nil, fmt.Errorf("verify independent build directory: config=%v temporary=%v", configErr, tempErr)
+	}
+	if relative, err := filepath.Rel(configPhysical, tempPhysical); err == nil && (relative == "." || relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))) {
+		_ = os.RemoveAll(tempDir)
+		return "", nil, errors.New("development build directory must be outside the managed config root")
+	}
+	name := "cm-build"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(tempDir, name), func() { _ = os.RemoveAll(tempDir) }, nil
 }
 
 func buildDevelopmentFrontend(ctx context.Context, sourceRoot string) error {

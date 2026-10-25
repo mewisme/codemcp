@@ -46,10 +46,11 @@ Agent-side usage remains unchanged:
 GOPROXY=off go test ./internal/runtime/shell -count=1
 ```
 
-If `GOCACHE=/home/mew/.cm/runtime/cache/go-build` is used for a trusted
-**host** build, it is still only a compiled-object cache. Agents do not
-receive that host path or host configuration secrets. If dependencies are
-missing, Go fails offline rather than downloading from the network.
+Trusted **host** builds use Go's operating-system cache by default, separate
+from protected `~/.cm` control-plane state. Explicit `GOCACHE` overrides must
+not point into that state when invoked through MCP shell tools. Agents do not
+receive host configuration secrets. If dependencies are missing, Go fails
+offline rather than downloading from the network.
 
 ## Limitations and verification
 

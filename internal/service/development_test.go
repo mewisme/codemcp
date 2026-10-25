@@ -244,6 +244,40 @@ func TestPrepareManagedRestartBinaryRejectsLinkedBuildDirectories(t *testing.T) 
 	}
 }
 
+func TestGoRunBuildOutputIsSeparateFromConfigAndRemoved(t *testing.T) {
+	configRoot := t.TempDir()
+	output, cleanup, err := createGoRunBuildOutputPath(configRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	buildDir := filepath.Dir(output)
+	if relative, err := filepath.Rel(configRoot, buildDir); err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		t.Fatalf("build output inside managed config root: %s", output)
+	}
+	if err := os.WriteFile(output, []byte("build-output"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+	if _, err := os.Stat(buildDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temporary build directory was not removed: %v", err)
+	}
+}
+
+func TestGoRunBuildOutputRejectsTempInsideConfig(t *testing.T) {
+	configRoot := t.TempDir()
+	t.Setenv("TMPDIR", configRoot)
+	t.Setenv("TMP", configRoot)
+	t.Setenv("TEMP", configRoot)
+	output, cleanup, err := createGoRunBuildOutputPath(configRoot)
+	if cleanup != nil {
+		cleanup()
+	}
+	if err == nil || output != "" {
+		t.Fatalf("managed config root accepted as build temp: output=%q err=%v", output, err)
+	}
+}
+
 func TestGoRunSourceMetadataRejectsSymlinks(t *testing.T) {
 	sourceRoot := writeDevelopmentSourceFixture(t)
 	configRoot := t.TempDir()

@@ -119,13 +119,13 @@ belong to the protected service identity. A managed-agent synthetic
 must **never** rewrite the developer's actual root or become the durable
 credential identity.
 
-`Makefile` presently runs Go with `GOCACHE` under the config root for
-source commands, but `build` and some other targets use different cache
-paths, and the inline assignment assumes a POSIX shell. The new native
-developer workflow must align cache selection for build/run/restart and
-support native Windows shells without depending on POSIX assignment syntax.
-It must preserve host-installed Go, Rust, Python, Java, Node and other
-toolchains without requiring Bubblewrap mounts.
+`make run`, `make build`, `make restart` and the native PowerShell launcher
+use Go's operating-system cache outside the protected configuration root by
+default. An existing `GOCACHE` or explicit `CM_GOCACHE` override remains
+authoritative; overrides under protected control-plane state are rejected
+from MCP shell tools. Test runs use a separate disposable `CM_CONFIG_DIR`.
+The developer workflow preserves host-installed Go, Rust, Python, Java, Node
+and other toolchains without requiring Bubblewrap mounts.
 
 `internal/service/service.go` already stages temporary `go run` binaries
 by executable content, and `internal/service/development.go` can rebuild

@@ -750,6 +750,7 @@ func TestShellPolicyBlocksProtectedControlPlaneReads(t *testing.T) {
 	}
 	for _, command := range []string{
 		"cat " + filepath.Join(controlPlane, ".runtime-control.json"),
+		"GOCACHE=" + filepath.Join(controlPlane, "runtime", "cache", "go-build") + " go test ./internal/configformat",
 		"cat ../.cm/config.json",
 		`cat "$HOME/.cm/config.json"`,
 		"Get-Content -Path " + filepath.Join(controlPlane, "config.json"),
@@ -764,6 +765,10 @@ func TestShellPolicyBlocksProtectedControlPlaneReads(t *testing.T) {
 	}
 	if err := manager.ValidateShellCommand(item.ID, workspaceRoot, "cat README.md"); err != nil {
 		t.Fatalf("normal workspace read rejected: %v", err)
+	}
+	cache := filepath.Join(workspaceRoot, ".cm", "tmp", "go-build-cache")
+	if err := manager.ValidateShellCommand(item.ID, workspaceRoot, "GOCACHE="+cache+" go test ./internal/configformat"); err != nil {
+		t.Fatalf("workspace-local Go cache was rejected: %v", err)
 	}
 }
 
