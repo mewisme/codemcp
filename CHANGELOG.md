@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Linux scoped-broker signing key reads now walk protected parent directories using pinned no-follow file descriptors rather than resolving the full path after a separate metadata check. Final file identity is revalidated through its pinned parent; symlinked ancestors, hardlinked keys, unsafe directory modes and swapped endpoints remain denied.
+
 - Developer Makefile and PowerShell workflows now run Go without rebuilding embedded frontend assets by default. Set `EMBED=1` to rebuild them for runtime, build, test, and local-install commands.
 
 - Desktop setup now uses four essential stages, moves optional integrations and advanced configuration behind opt-in controls, and supports reopening the wizard from Runtime Configuration or Command Palette without resetting completed onboarding. Configuration edits remain scoped to authorized operations, and unreadable onboarding state can be retried safely.
@@ -16,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Runtime Configuration now keeps the safe Go configuration snapshot collapsed by default and bounds its expanded scroll area, preventing large settings inventories from overlapping runtime readiness panels.
 
 ### Added
+
+- Read-only Linux/WSL broker provisioning review now cross-checks bounded systemd manager properties and its live `MainPID` UID/GID/group evidence; missing or inconsistent effective state remains a diagnostic blocker instead of using static unit-file checks as runtime proof. This has no privileged install side effects or native READY implication.
+
+- A staged Linux root-helper Unix connection handler now accepts only bounded `worker.verify` requests authenticated by the broker process UID, exact HMAC worker scope and private root inode. A separate root-owned durable nonce store prevents reuse of the broker-only replay journal; unknown or duplicate JSON fields, invalid peers and mutation requests fail closed. The helper has no deployed socket lifecycle/client or root-enabled acceptance yet; native worker grant remains disabled.
 
 - Protected worker grant authorization now has a separately provisioned HMAC-backed `GrantAuthority` implementation. It verifies an exact operation, workspace, attempt, worker UID/GID and private-root scope, a bounded issuance lifetime, and an atomic broker-owned durable one-time nonce before authorizing each service request. Missing, altered, expired or replayed grants fail closed. This adds no privileged helper transport or native-worker READY transition; real OS principal/service certification remains required.
 

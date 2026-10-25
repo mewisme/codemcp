@@ -1,0 +1,243 @@
+//go:build linux
+
+package provision
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type limitedSystemdWriter struct{ bytes.Buffer }
+
+func (w *limitedSystemdWriter) Write(p []byte) (int, error) {
+	if w.Len()+len(p) > linuxSystemdOutputLimit {
+		return 0, fmt.Errorf("systemd output too large")
+	}
+	return w.Buffer.Write(p)
+}
+
+const linuxSystemdOutputLimit = 16384
+
+var linuxSystemdProperties = []string{
+	"Id", "LoadState", "ActiveState", "SubState", "UnitFileState", "FragmentPath",
+	"DropInPaths", "User", "Group", "SupplementaryGroups", "DynamicUser",
+	"ExecStart", "NoNewPrivileges", "PrivateTmp", "ReadWritePaths",
+	"MainPID",
+}
+
+func linuxProcessStatus(pid int) ([]byte, error) {
+	if pid <= 1 {
+		return nil, fmt.Errorf("invalid systemd main pid")
+	}
+	path := "/proc/" + strconv.Itoa(pid) + "/status"
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var output limitedSystemdWriter
+	_, err = io.Copy(&output, io.LimitReader(f, linuxSystemdOutputLimit+1))
+	if err != nil {
+		return nil, err
+	}
+	return output.Bytes(), nil
+}
+
+func linuxSystemdShow() ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	args := []string{"--system", "show", "--no-pager", "--no-legend"}
+	for _, property := range linuxSystemdProperties {
+		args = append(args, "--property="+property)
+	}
+	args = append(args, "codemcp-credential-broker.service")
+	cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", args...)
+	var output limitedSystemdWriter
+	cmd.Stdout = &output
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return output.Bytes(), nil
+}
+
+func parseLinuxSystemdShow(data []byte) (map[string]string, string) {
+	if len(data) == 0 || len(data) > linuxSystemdOutputLimit || strings.ContainsAny(string(data), "\x00\r") {
+		return nil, "systemd_show_invalid_output"
+	}
+	allowed := map[string]bool{}
+	for _, k := range linuxSystemdProperties {
+		allowed[k] = true
+	}
+	properties := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || !allowed[key] {
+			return nil, "systemd_show_unknown_property"
+		}
+		if _, duplicate := properties[key]; duplicate {
+			return nil, "systemd_show_duplicate_property"
+		}
+		properties[key] = value
+	}
+	for _, key := range linuxSystemdProperties {
+		if _, ok := properties[key]; !ok {
+			return nil, "systemd_show_missing_" + key
+		}
+	}
+	return properties, ""
+}
+
+func attestLinuxEffectiveUnit(req OperatorPreviewRequest, probe linuxProvisionProbe, unit LinuxServiceUnit, brokerPresent bool, brokerGroups []int) LinuxServiceUnit {
+	if probe.systemdShow == nil {
+		return unit
+	}
+	raw, err := probe.systemdShow()
+	if err != nil {
+		unit.VerificationBlocker = "systemd_manager_probe_failed"
+		return unit
+	}
+	p, blocker := parseLinuxSystemdShow(raw)
+	if blocker != "" {
+		unit.VerificationBlocker = blocker
+		return unit
+	}
+	exact := map[string]string{
+		"Id":        "codemcp-credential-broker.service",
+		"LoadState": "loaded", "ActiveState": "active", "SubState": "running",
+		"UnitFileState": "enabled", "FragmentPath": linuxBrokerServiceUnit,
+		"DropInPaths": "", "User": req.Principals.Broker.Account,
+		"Group": req.Principals.Broker.Account, "SupplementaryGroups": "",
+		"DynamicUser": "no", "NoNewPrivileges": "yes", "PrivateTmp": "yes",
+	}
+	for key, expected := range exact {
+		if p[key] != expected {
+			unit.VerificationBlocker = "systemd_effective_" + key + "_mismatch"
+			return unit
+		}
+	}
+	execStart := p["ExecStart"]
+	base := "{ path=" + req.BrokerService.ExecStart + " ; argv[]=" + req.BrokerService.ExecStart + " ; ignore_errors=no ; "
+	serialized := execStart == base+"}" || regexp.MustCompile("^"+regexp.QuoteMeta(base)+
+		`start_time=[^;]* ; stop_time=[^;]* ; pid=[0-9]+ ; code=[a-z0-9]+ ; status=[0-9]+(?:/[A-Za-z0-9_-]+)? ;? }$`).MatchString(execStart)
+	if execStart != req.BrokerService.ExecStart && !serialized {
+		unit.VerificationBlocker = "systemd_effective_ExecStart_mismatch"
+		return unit
+	}
+	required := strings.Fields(linuxUnitRequirements(req)["ReadWritePaths"])
+	actual := strings.Fields(p["ReadWritePaths"])
+	if len(actual) != len(required) {
+		unit.VerificationBlocker = "systemd_effective_ReadWritePaths_mismatch"
+		return unit
+	}
+	seen := map[string]bool{}
+	for _, path := range required {
+		seen[path] = true
+	}
+	for _, path := range actual {
+		if !seen[path] {
+			unit.VerificationBlocker = "systemd_effective_ReadWritePaths_mismatch"
+			return unit
+		}
+		delete(seen, path)
+	}
+	if len(seen) != 0 {
+		unit.VerificationBlocker = "systemd_effective_ReadWritePaths_mismatch"
+		return unit
+	}
+	if !brokerPresent || len(brokerGroups) == 0 {
+		unit.VerificationBlocker = "broker_group_exclusion_unverified"
+		return unit
+	}
+	for _, gid := range brokerGroups {
+		if gid == 0 || gid == req.Principals.Controller.GID || gid == req.Principals.Worker.GID ||
+			(req.SocketAccess != nil && gid == req.SocketAccess.GID) {
+			unit.VerificationBlocker = "broker_group_exclusion_unverified"
+			return unit
+		}
+	}
+	if probe.processStatus == nil {
+		unit.VerificationBlocker = "running_process_group_exclusion_unverified"
+		return unit
+	}
+	pid, err := strconv.Atoi(p["MainPID"])
+	if err != nil || pid <= 1 {
+		unit.VerificationBlocker = "systemd_main_pid_unverified"
+		return unit
+	}
+	status, err := probe.processStatus(pid)
+	if err != nil || len(status) == 0 || len(status) > linuxSystemdOutputLimit {
+		unit.VerificationBlocker = "running_process_status_unavailable"
+		return unit
+	}
+	uid, gid, groups, ok := parseLinuxProcessCredentials(status)
+	if !ok || uid != req.Principals.Broker.UID || gid != req.Principals.Broker.GID {
+		unit.VerificationBlocker = "running_process_credentials_mismatch"
+		return unit
+	}
+	for _, group := range groups {
+		if group == 0 || group == req.Principals.Controller.GID || group == req.Principals.Worker.GID ||
+			(req.SocketAccess != nil && group == req.SocketAccess.GID) {
+			unit.VerificationBlocker = "running_process_group_exclusion_unverified"
+			return unit
+		}
+	}
+	unit.EffectiveVerified = true
+	unit.VerificationBlocker = ""
+	return unit
+}
+
+func parseLinuxProcessCredentials(raw []byte) (int, int, []int, bool) {
+	values := map[string]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if ok && (key == "Uid" || key == "Gid" || key == "Groups") {
+			if _, exists := values[key]; exists {
+				return 0, 0, nil, false
+			}
+			values[key] = strings.TrimSpace(value)
+		}
+	}
+	ids := make([]int, 2)
+	for i, key := range []string{"Uid", "Gid"} {
+		parts := strings.Fields(values[key])
+		if len(parts) != 4 {
+			return 0, 0, nil, false
+		}
+		for _, part := range parts {
+			n, err := strconv.Atoi(part)
+			if err != nil || n <= 0 {
+				return 0, 0, nil, false
+			}
+			if part == parts[0] {
+				ids[i] = n
+			}
+			if n != ids[i] {
+				return 0, 0, nil, false
+			}
+		}
+	}
+	if _, exists := values["Groups"]; !exists {
+		return 0, 0, nil, false
+	}
+	groups := []int{}
+	for _, part := range strings.Fields(values["Groups"]) {
+		n, err := strconv.Atoi(part)
+		if err != nil || n <= 0 {
+			return 0, 0, nil, false
+		}
+		groups = append(groups, n)
+	}
+	return ids[0], ids[1], groups, true
+}

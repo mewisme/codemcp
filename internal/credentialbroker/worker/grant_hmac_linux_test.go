@@ -126,10 +126,11 @@ func TestSignedWorkerGrantRejectsForgeryExpiryAndNil(t *testing.T) {
 	if err := absent.AuthorizeWorkerGrant(context.Background(), scope); !errors.Is(err, ErrGrant) {
 		t.Fatalf("nil grant authority accepted: %v", err)
 	}
-	if _, err := NewHMACGrantAuthority([]byte("short"), scope.BrokerUID, scope.ControllerUID, a.nonces); !errors.Is(err, ErrGrant) {
+	store := a.nonces.(*credentialbroker.DurableOperationNonceStore)
+	if _, err := NewHMACGrantAuthority([]byte("short"), scope.BrokerUID, scope.ControllerUID, store); !errors.Is(err, ErrGrant) {
 		t.Fatalf("short signing key accepted: %v", err)
 	}
-	if _, err := NewHMACGrantAuthority(key, scope.BrokerUID, scope.BrokerUID, a.nonces); !errors.Is(err, ErrGrant) {
+	if _, err := NewHMACGrantAuthority(key, scope.BrokerUID, scope.BrokerUID, store); !errors.Is(err, ErrGrant) {
 		t.Fatalf("shared broker/controller principal accepted: %v", err)
 	}
 	if _, err := NewHMACGrantAuthority(key, scope.BrokerUID, scope.ControllerUID, nil); !errors.Is(err, ErrGrant) {

@@ -40,7 +40,7 @@ type HMACGrantAuthority struct {
 	key           [32]byte
 	brokerUID     uint32
 	controllerUID uint32
-	nonces        *credentialbroker.DurableOperationNonceStore
+	nonces        credentialbroker.OperationNonceConsumer
 	now           func() time.Time
 }
 
@@ -48,9 +48,13 @@ func NewHMACGrantAuthority(key []byte, brokerUID, controllerUID uint32, nonces *
 	if len(key) != 32 || brokerUID == 0 || controllerUID == 0 || brokerUID == controllerUID || nonces == nil {
 		return nil, ErrGrant
 	}
+	return newHMACGrantAuthority(key, brokerUID, controllerUID, nonces), nil
+}
+
+func newHMACGrantAuthority(key []byte, brokerUID, controllerUID uint32, nonces credentialbroker.OperationNonceConsumer) *HMACGrantAuthority {
 	a := &HMACGrantAuthority{brokerUID: brokerUID, controllerUID: controllerUID, nonces: nonces, now: time.Now}
 	copy(a.key[:], key)
-	return a, nil
+	return a
 }
 
 // NewSignedWorkerGrant is only for the trusted controller that holds the

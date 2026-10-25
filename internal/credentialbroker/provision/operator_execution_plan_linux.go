@@ -15,24 +15,28 @@ import (
 const linuxBrokerServiceUnit = "/etc/systemd/system/codemcp-credential-broker.service"
 
 type linuxProvisionProbe struct {
-	userByName  func(string) (*user.User, error)
-	userByID    func(string) (*user.User, error)
-	groupByName func(string) (*user.Group, error)
-	groupByID   func(string) (*user.Group, error)
-	groupIDs    func(*user.User) ([]string, error)
-	lstat       func(string) (os.FileInfo, error)
-	readFile    func(string, int64) ([]byte, error)
-	readDir     func(string) ([]os.DirEntry, error)
+	userByName    func(string) (*user.User, error)
+	userByID      func(string) (*user.User, error)
+	groupByName   func(string) (*user.Group, error)
+	groupByID     func(string) (*user.Group, error)
+	groupIDs      func(*user.User) ([]string, error)
+	lstat         func(string) (os.FileInfo, error)
+	readFile      func(string, int64) ([]byte, error)
+	readDir       func(string) ([]os.DirEntry, error)
+	systemdShow   func() ([]byte, error)
+	processStatus func(int) ([]byte, error)
 }
 
 func buildLinuxOperatorProvisioningPlan(req OperatorPreviewRequest) (LinuxProvisioningPlan, error) {
 	return buildLinuxPlanWithProbe(req, linuxProvisionProbe{
 		userByName: user.Lookup, userByID: user.LookupId,
 		groupByName: user.LookupGroup, groupByID: user.LookupGroupId,
-		groupIDs: func(u *user.User) ([]string, error) { return u.GroupIds() },
-		lstat:    os.Lstat,
-		readFile: linuxReadProtectedFile,
-		readDir:  os.ReadDir,
+		groupIDs:      func(u *user.User) ([]string, error) { return u.GroupIds() },
+		lstat:         os.Lstat,
+		readFile:      linuxReadProtectedFile,
+		readDir:       os.ReadDir,
+		systemdShow:   linuxSystemdShow,
+		processStatus: linuxProcessStatus,
 	})
 }
 
@@ -137,6 +141,9 @@ func buildLinuxPlanWithProbe(req OperatorPreviewRequest, probe linuxProvisionPro
 		return LinuxProvisioningPlan{}, err
 	}
 	plan.Unit = unit
+	if unit.BinaryVerified && unit.ContentVerified && unit.PolicyOriginVerified {
+		plan.Unit = attestLinuxEffectiveUnit(req, probe, unit, principalPresent[0], principalGroups[0])
+	}
 	unitStep := StepReviewUnit
 	if req.Operation == Uninstall {
 		unitStep = StepReviewShutdown

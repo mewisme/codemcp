@@ -38,6 +38,13 @@ func TestScopedBrokerProcessHelper(t *testing.T) {
 	if err := json.NewDecoder(os.Stdin).Decode(&message); err != nil {
 		t.Fatal(err)
 	}
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: cannot inspect process groups: %v", err)
+	}
+	if err := validateRootlessSupplementaryGroups(groups); err != nil {
+		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: %v", err)
+	}
 	switch role {
 	case "broker":
 		store, err := NewDurableOperationNonceStore(message.StoreDir, message.Config.BrokerUID)

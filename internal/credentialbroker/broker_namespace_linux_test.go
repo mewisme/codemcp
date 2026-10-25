@@ -70,10 +70,8 @@ func requireRootlessBrokerNamespace(t *testing.T, principals ...uint64) {
 	if err != nil {
 		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: cannot inspect supplementary groups: %v", err)
 	}
-	for _, group := range groups {
-		if group != 0 {
-			t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: supplementary group %d would survive UID switches", group)
-		}
+	if err := validateRootlessSupplementaryGroups(groups); err != nil {
+		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: %v", err)
 	}
 	for _, kind := range []string{"uid", "gid"} {
 		path := "/proc/self/" + kind + "_map"
@@ -86,6 +84,32 @@ func requireRootlessBrokerNamespace(t *testing.T, principals ...uint64) {
 		}
 	}
 	t.Logf("ROOTLESS_E2E namespace gate=verified local_UIDs=%v outside_UID_GIDs=distinct_nonroot", principals)
+}
+
+func validateRootlessSupplementaryGroups(groups []int) error {
+	if len(groups) != 0 {
+		return fmt.Errorf("supplementary groups %v could bypass isolated principal permissions", groups)
+	}
+	return nil
+}
+
+func TestRootlessSupplementaryGroupGate(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		groups []int
+		allow  bool
+	}{
+		{"none", nil, true},
+		{"root", []int{0}, false},
+		{"socket-group", []int{3}, false},
+		{"multiple", []int{0, 3}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if (validateRootlessSupplementaryGroups(tc.groups) == nil) != tc.allow {
+				t.Fatalf("unexpected supplementary group gate for %v", tc.groups)
+			}
+		})
+	}
 }
 
 func TestRootlessNamespaceMappingGate(t *testing.T) {
@@ -189,6 +213,13 @@ func TestRootlessAccessProcessHelper(t *testing.T) {
 	if os.Getuid() != message.UID || os.Geteuid() != message.UID ||
 		os.Getgid() != message.GID || os.Getegid() != message.GID {
 		t.Fatalf("kernel process principal differs from requested UID/GID %d/%d", message.UID, message.GID)
+	}
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: cannot inspect child groups: %v", err)
+	}
+	if err := validateRootlessSupplementaryGroups(groups); err != nil {
+		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: child %v", err)
 	}
 	if len(message.Probes) == 0 {
 		t.Fatal("ROOTLESS_E2E NOT_VERIFIED: no kernel access probes were supplied")

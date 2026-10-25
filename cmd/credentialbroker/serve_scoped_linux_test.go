@@ -100,6 +100,51 @@ func TestScopedKeyRejectsWrongLengthAndUnsafePaths(t *testing.T) {
 	}
 }
 
+func TestScopedKeyRejectsSymlinkedAncestorAndHardlinks(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	root, keyPath := scopedKeyFixture(t)
+	ancestor := filepath.Join(root, "owned")
+	if err := os.Mkdir(ancestor, 0700); err != nil {
+		t.Fatal(err)
+	}
+	inner := filepath.Join(ancestor, "nested")
+	if err := os.Mkdir(inner, 0700); err != nil {
+		t.Fatal(err)
+	}
+	privateKey := filepath.Join(inner, "key")
+	if err := os.Rename(keyPath, privateKey); err != nil {
+		t.Fatal(err)
+	}
+	key, err := readProtectedScopeKey(privateKey, os.Getuid())
+	if err != nil || len(key) != 32 {
+		t.Fatalf("nested private key rejected: err=%v", err)
+	}
+	clear(key)
+	linkDir := filepath.Join(root, "link-parent")
+	if err := os.Symlink(inner, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readProtectedScopeKey(filepath.Join(linkDir, "key"), os.Getuid()); !errors.Is(err, errScopedServiceUntrusted) {
+		t.Fatalf("symlink ancestor unexpectedly trusted: %v", err)
+	}
+	additionalLink := filepath.Join(inner, "hardlink")
+	if err := os.Link(privateKey, additionalLink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readProtectedScopeKey(privateKey, os.Getuid()); !errors.Is(err, errScopedServiceUntrusted) {
+		t.Fatalf("multiply linked key unexpectedly trusted: %v", err)
+	}
+	if err := os.Remove(additionalLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ancestor, 0770); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readProtectedScopeKey(privateKey, os.Getuid()); !errors.Is(err, errScopedServiceUntrusted) {
+		t.Fatalf("group-writable ancestor unexpectedly trusted: %v", err)
+	}
+}
+
 func TestScopedInspectionFlagsFailClosed(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	for _, args := range [][]string{

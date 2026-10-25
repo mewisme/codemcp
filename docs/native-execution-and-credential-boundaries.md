@@ -194,8 +194,14 @@ For static executable provenance review, the CLI also accepts paired
 an independently root-owned `/etc/codemcp/credential-broker.policy` matching
 the declared values, root-controlled binary/parent paths, the installed unit's
 required restricted directives, and no unreviewed systemd drop-ins or competing
-sources. `os_review.unit.effective_verified` stays false because inspecting unit
-files cannot attest the running systemd manager's effective service state.
+sources. An optional bounded `systemctl --system show` probe now also checks
+the system manager's effective service properties and cross-checks its
+`MainPID` against `/proc/<pid>/status` UID/GID/supplementary groups. Only an
+unambiguous, currently running and independently attested instance may set
+`os_review.unit.effective_verified=true`; missing/malformed manager data, an
+unexpected group, unverified process identity or conflicting overrides keep it
+false with a diagnostic. Passing that review is **not** native READY or
+permission to install or mutate the service.
 
 The broker library offers an optional Linux-only `scope.inspect` transport,
 separate from the status-only command entrypoint. It requires a real broker UID,
@@ -208,7 +214,11 @@ The Linux CLI offers an explicit `--serve-scoped-inspection` mode with
 It must run under the broker's non-root UID with no extra supplementary groups
 or retained effective/permitted/inheritable capabilities. The key file must be
 broker-owned, exactly 32 bytes, mode `0400`, on a trusted local filesystem under
-a broker-owned private `0700` directory; the key is read only from a protected
+a broker-owned private `0700` directory. The Linux key reader pins each
+non-symlink path ancestor and the final regular-file inode with directory
+file descriptors, then rechecks the opened/linked identity and file metadata
+before accepting the key, rejecting hardlinks, permissive ancestors and
+unsupported shared filesystems; the key is read only from a protected
 file, never from a command-line value or environment variable. The controller
 must receive any corresponding signing authority through a separate protected
 operator-approved channel, not by relaxing the broker file's permissions.
@@ -237,9 +247,19 @@ single-use broker-owned nonce store. Supplying a signed grant through a
 caller-controlled context is not authority unless its complete authenticated
 scope matches and its replay marker can be atomically consumed; altered,
 expired, missing and duplicate grants are refused. This validates broker-side
-grant intent but does not verify a Unix peer, provision OS accounts, or create
-the independently authenticated privileged-helper transport. Worker readiness
-remains disabled.
+grant intent but does not by itself verify a Unix peer or provision OS accounts.
+A Linux-only privileged-helper Unix connection handler is staged for read-only
+`worker.verify`: it checks `SO_PEERCRED` against the preprovisioned broker UID,
+root helper capabilities, strict versioned bounded JSON, exact signed grant
+scope, lease inode and independent kernel worker-access evidence. It refuses
+mutating provision/release requests. The helper uses a **separate root-owned**
+private `0700` durable nonce store with root-only filesystem checks; reusing
+the broker UID-owned replay directory is explicitly rejected. The response
+carries the consumed grant nonce, but a production client, root-owned socket
+lifecycle, externally trusted operation issuance and positive rootless
+cross-UID deployment proof are still missing. None of this establishes a
+working privilege-grant path or native readiness. Worker readiness remains
+disabled.
 An optional Linux helper-side `LinuxPrivilegedAuthority` now requires root
 identity plus effective `CAP_CHOWN`, `CAP_FOWNER`, `CAP_SETUID`, and `CAP_SETGID`.
 It pins worker-root device/inode descriptors across provision/release, rejects
