@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"path"
 	"strings"
 
 	agentcompletion "go.mewis.me/codemcp/internal/history/completion"
@@ -29,6 +31,132 @@ type CallObservation struct {
 }
 
 type CallObserver func(CallObservation)
+
+// SemanticCallMessage is deliberately independent of untrusted request and result text.
+func SemanticCallMessage(observation CallObservation) string {
+	activity := map[string]string{
+		"read_text_file": "Reading file", "read_files": "Reading files",
+		"read_file_base64": "Reading binary file", "grep": "Searching file contents",
+		"glob": "Finding matching files", "list_directory": "Listing directory",
+		"directory_tree": "Inspecting directory tree", "workspace_list": "Listing workspaces",
+		"workspace_status": "Inspecting workspace", "project_context": "Loading project context",
+		"git_status": "Checking Git status", "git_diff": "Inspecting Git changes",
+		"git_log": "Reading Git history", "git_add": "Staging Git changes",
+		"git_commit": "Creating Git commit", "apply_patch": "Applying file patch",
+		"edit_file": "Editing file", "multi_edit": "Editing file",
+		"write_file": "Writing file", "run_command": "Running shell command",
+		"start_process": "Starting background process", "stop_process": "Stopping process",
+		"agent_wait": "Waiting for agent", "agent_reasoning": "Recording agent reasoning",
+		"agent_complete": "Recording agent completion", "agent_spawn": "Starting managed agent",
+		"agent_cancel": "Cancelling managed agent", "agent_send": "Messaging managed agent",
+		"workspace_container_list": "Listing workspace containers",
+		"config_list":              "Listing configuration", "config_get": "Reading configuration",
+		"agent_list": "Listing managed agents", "agent_status": "Inspecting agent status",
+	}[observation.Tool]
+	if activity == "" {
+		switch {
+		case observation.Phase == "start":
+			return "Tool call started"
+		case observation.Status == "error":
+			return "Tool call failed"
+		case observation.Status == "cancelled":
+			return "Tool call cancelled"
+		default:
+			return "Tool call completed"
+		}
+	}
+	countLabel := ""
+	if observation.Tool == "read_files" || observation.Tool == "git_add" {
+		if args, ok := observation.Raw["arguments"].(map[string]any); ok {
+			key := "paths"
+			if observation.Tool == "git_add" {
+				key = "files"
+			}
+			if items, ok := args[key].([]any); ok && len(items) > 0 && len(items) <= 10000 {
+				countLabel = fmt.Sprintf(" (%d requested)", len(items))
+			}
+		}
+	}
+	activity += countLabel
+	if target := safeCallTarget(observation); target != "" {
+		activity += " " + target
+	}
+	switch {
+	case observation.Phase == "start":
+		return activity
+	case observation.Status == "cancelled":
+		return activity + " cancelled"
+	case observation.Status == "error":
+		return activity + " failed"
+	case observation.Status == "ok":
+		completed := map[string]string{
+			"read_text_file": "Read file", "read_files": "Read requested files",
+			"read_file_base64": "Read binary file", "grep": "Searched file contents",
+			"glob": "Found matching files", "list_directory": "Listed directory",
+			"directory_tree": "Inspected directory tree", "workspace_list": "Listed workspaces",
+			"workspace_status": "Inspected workspace", "project_context": "Loaded project context",
+			"git_status": "Checked Git status", "git_diff": "Inspected Git changes",
+			"git_log": "Read Git history", "git_add": "Staged Git changes",
+			"git_commit": "Created Git commit", "apply_patch": "Applied file patch",
+			"edit_file": "Edited file", "multi_edit": "Edited file", "write_file": "Wrote file",
+			"run_command": "Shell command finished", "start_process": "Started background process",
+			"stop_process": "Stopped process", "agent_wait": "Received agent update",
+			"agent_reasoning": "Recorded agent reasoning", "agent_complete": "Recorded agent completion",
+			"agent_spawn": "Started managed agent", "agent_cancel": "Cancelled managed agent",
+			"agent_send":               "Sent message to managed agent",
+			"workspace_container_list": "Listed workspace containers",
+			"config_list":              "Listed configuration", "config_get": "Read configuration",
+			"agent_list": "Listed managed agents", "agent_status": "Inspected agent status",
+		}[observation.Tool]
+		if completed != "" {
+			completed += countLabel
+			if target := safeCallTarget(observation); target != "" {
+				return completed + " " + target
+			}
+			return completed
+		}
+		return activity + " completed"
+	default:
+		return activity + " finished"
+	}
+}
+
+func safeCallTarget(observation CallObservation) string {
+	switch observation.Tool {
+	case "read_text_file", "read_file_base64", "edit_file", "write_file",
+		"list_directory", "directory_tree", "grep", "glob":
+	default:
+		return ""
+	}
+	args, ok := observation.Raw["arguments"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	raw, ok := args["path"].(string)
+	if !ok || len(raw) == 0 || len(raw) > 512 {
+		return ""
+	}
+	name := path.Base(strings.ReplaceAll(raw, "\\", "/"))
+	if len(name) == 0 || len(name) > 80 || name == "." || name == ".." {
+		return ""
+	}
+	lower := strings.ToLower(name)
+	for _, marker := range []string{
+		"password", "passwd", "secret", "token", "credential", "private",
+		"api_key", "apikey", "authorization", "cookie", "bearer", ".env", "vault",
+	} {
+		if strings.Contains(lower, marker) {
+			return ""
+		}
+	}
+	for _, ch := range name {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+			(ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.') {
+			return ""
+		}
+	}
+	return name
+}
 
 type callSourceKey struct{}
 type callDetailsKey struct{}

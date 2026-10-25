@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react"
 
+import {
+  OperatorDataTable,
+  type OperatorTableColumn,
+} from "@/components/display/operator-data-table"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 
@@ -10,6 +14,39 @@ import {
   readRuntimeLogPath,
   readRuntimeLogs,
 } from "./logs-read-client"
+
+const logColumns: OperatorTableColumn<LogsReadEvent>[] = [
+  {
+    id: "time",
+    header: "Time",
+    cell: (event) => (
+      <span className="whitespace-nowrap text-muted-foreground">
+        {event.time}
+      </span>
+    ),
+    sortValue: (event) => event.time,
+  },
+  {
+    id: "level",
+    header: "Level",
+    cell: (event) => event.level,
+    sortValue: (event) => event.level,
+  },
+  {
+    id: "component",
+    header: "Component",
+    cell: (event) => event.component ?? "runtime",
+    sortValue: (event) => event.component ?? "runtime",
+  },
+  {
+    id: "message",
+    header: "Message",
+    cell: (event) => (
+      <span className="block max-w-lg break-words">{event.message}</span>
+    ),
+    sortValue: (event) => event.message,
+  },
+]
 
 export function RuntimeLogsInspector({
   binding,
@@ -35,7 +72,7 @@ export function RuntimeLogsInspector({
     binding.targetId &&
     binding.runId &&
     Number.isSafeInteger(binding.generation) &&
-    (binding.generation ?? -1) >= 0,
+    (binding.generation ?? -1) >= 0
   )
 
   useEffect(() => {
@@ -69,13 +106,13 @@ export function RuntimeLogsInspector({
       if (revision !== lease.current) return
       setInfo(path)
       setEvents((current) =>
-        older ? [...current, ...page.events].slice(0, 500) : page.events,
+        older ? [...current, ...page.events].slice(0, 500) : page.events
       )
       setCursor(page.has_more ? (page.next_cursor ?? "") : "")
       setOmitted((count) =>
         older
           ? count + (page.oversized_omitted ?? 0)
-          : (page.oversized_omitted ?? 0),
+          : (page.oversized_omitted ?? 0)
       )
       setError("")
     } catch (cause) {
@@ -115,7 +152,7 @@ export function RuntimeLogsInspector({
       )}
       {info && (
         <div
-          className="min-w-0 break-all text-xs text-muted-foreground"
+          className="min-w-0 text-xs break-all text-muted-foreground"
           data-log-path
         >
           {info.path} · {info.files} files · {info.bytes} bytes
@@ -132,20 +169,14 @@ export function RuntimeLogsInspector({
         </p>
       )}
       {events.length > 0 && (
-        <ScrollArea data-log-read-scroll className="min-h-0 max-h-64">
-          <div className="flex flex-col gap-1 text-xs">
-            {events.map((event) => (
-              <div
-                key={event.run_id + ":" + event.sequence}
-                className="min-w-0 break-words border-b py-1"
-              >
-                <span className="text-muted-foreground">
-                  {event.time} · {event.level} · {event.component ?? "runtime"}
-                </span>{" "}
-                {event.message}
-              </div>
-            ))}
-          </div>
+        <ScrollArea data-log-read-scroll className="max-h-64 min-h-0">
+          <OperatorDataTable
+            rows={events}
+            columns={logColumns}
+            getRowId={(event) => event.run_id + ":" + event.sequence}
+            ariaLabel="Go runtime journal entries"
+            dense
+          />
         </ScrollArea>
       )}
       {cursor && (

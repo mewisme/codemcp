@@ -360,7 +360,7 @@ describe("Desktop Activity event explorer", () => {
     ).not.toBeInTheDocument()
     expect(
       screen.getByRole("button", { name: "Open event agent.created" })
-    ).toBe(document.querySelectorAll("[data-activity-event-scroll] button")[0])
+    ).toBe(document.querySelectorAll("[data-activity-row-kind]")[0])
     const scroll = document.querySelector("[data-activity-event-scroll]")
     expect(scroll).toHaveAttribute("data-slot", "scroll-area")
     expect(document.querySelector("[data-activity-event-list]")).toHaveClass(
@@ -491,7 +491,7 @@ describe("Desktop Activity event explorer", () => {
     const row = await screen.findByRole("button", {
       name: "Open event execution.completed",
     })
-    expect(row).toHaveTextContent("ok")
+    expect(row.closest("tr")).toHaveTextContent("ok")
     expect(
       document.querySelector("[data-activity-event-list]")
     ).toHaveTextContent("1 entries")
@@ -572,7 +572,7 @@ describe("Desktop Activity event explorer", () => {
       within(explorer).getAllByRole("button", { name: "Open event tool_call" })
     ).toHaveLength(2)
     expect(explorer).toHaveTextContent("session")
-    expect(explorer).toHaveTextContent("tools/call")
+    expect(explorer).toHaveTextContent("project_context")
     await user.click(
       within(explorer).getAllByRole("button", {
         name: "Open event tool_call",
@@ -601,7 +601,8 @@ describe("Desktop Activity event explorer", () => {
     ) as HTMLElement
     expect(toolExplorer).toHaveAttribute("data-activity-surface", "tools")
     expect(toolExplorer).toHaveTextContent("1 entries")
-    expect(toolExplorer).toHaveTextContent("call_17")
+    expect(toolExplorer).toHaveTextContent("project_context")
+    expect(toolExplorer).not.toHaveTextContent("call_17")
     await user.click(screen.getByRole("tab", { name: "Runtime" }))
     expect(
       await screen.findByRole("button", { name: "Open event agent.created" })

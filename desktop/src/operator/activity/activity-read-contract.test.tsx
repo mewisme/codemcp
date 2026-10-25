@@ -303,8 +303,8 @@ describe("Desktop Activity authenticated typed reads", () => {
         readCallDetail={vi.fn()}
       />
     )
-    expect(screen.getByText(/project_context started/)).toBeInTheDocument()
-    expect(screen.getByText(/project_context failed/)).toBeInTheDocument()
+    expect(screen.getByText("Loading project context")).toBeInTheDocument()
+    expect(screen.getByText("Could not load project context")).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent("PRIVATE_STREAM_ARGUMENTS")
     expect(document.body).not.toHaveTextContent("PRIVATE_STREAM_RESPONSE")
   })

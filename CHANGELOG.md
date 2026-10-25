@@ -91,6 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Desktop Activity and Logs tables now reserve semantic status badges for the Status column and show a dedicated Message column. Tool-call messages prioritize safe action-specific summaries over repeated method/call IDs and generic transport completion text; detailed request/response diagnostics remain isolated in the authenticated inspector.
+
 - Interactive `cm config list` and `cm config ls` now dim default values and unconfigured secrets, and accent custom values and configured masked secrets without trailing status labels. JSON list entries include `value` and `is_default` when the default state is known; redirected plain output and secret redaction remain unchanged.
 
 - Desktop Runtime Configuration now shows the bounded Go-owned settings snapshot in a scrollable inspector, with redacted secrets and stale-run responses discarded. Capability parity CI certifies the authenticated configuration source and snapshot reads while rejecting test declarations with non-callable callbacks.

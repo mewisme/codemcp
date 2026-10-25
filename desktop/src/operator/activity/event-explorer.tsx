@@ -2,11 +2,7 @@ import { cn } from "cn"
 import {
   Activity,
   CheckCheck,
-  ChevronRight,
-  Clock3,
-  FileText,
   FilterX,
-  LoaderCircle,
   ScrollText,
   Search,
   SquareTerminal,
@@ -14,6 +10,10 @@ import {
 } from "lucide-react"
 import { useMemo, useState } from "react"
 
+import {
+  OperatorDataTable,
+  type OperatorTableColumn,
+} from "@/components/display/operator-data-table"
 import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -24,20 +24,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
-import {
-  Item,
-  ItemContent,
-  ItemDescription,
-  ItemGroup,
-  ItemTitle,
-} from "@/components/ui/item"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Select,
@@ -51,6 +38,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { formatUserTime } from "@/lib/user-time"
 
 import { ActivityEventDetail, type ActivitySurface } from "./event-detail"
+import { activityMessage } from "./message"
 import type { ActivityEvent } from "./model"
 import { type ActivityRecord, activityRecords, activityStatus } from "./records"
 
@@ -98,126 +86,6 @@ function StateBadge({ value }: { value: string }) {
   return <SemanticStatusBadge status={value || "unknown"} />
 }
 
-function EntryRow({
-  record,
-  surface,
-  selected,
-  onSelect,
-}: {
-  record: ActivityRecord
-  surface: ActivitySurface
-  selected: boolean
-  onSelect: () => void
-}) {
-  const event = record.latest
-  const status = activityStatus(event)
-  const { Icon } = sections[surface]
-  const label =
-    surface === "tools"
-      ? event.tool || record.first.tool || "Unnamed tool"
-      : surface === "executions"
-        ? event.execution_id || "Execution"
-        : surface === "completions"
-          ? event.completion_id || "Completion"
-          : surface === "activity"
-            ? event.event || event.kind
-            : event.event || event.component || event.kind
-
-  return (
-    <Item
-      asChild
-      size="sm"
-      variant="default"
-      className={cn(
-        "w-full max-w-full min-w-0 overflow-hidden rounded-md p-0 hover:bg-muted/60",
-        selected && "desktop-selected-surface"
-      )}
-    >
-      <button
-        type="button"
-        data-activity-row-kind={surface}
-        aria-label={`Open event ${event.event || event.kind}`}
-        aria-current={selected ? "true" : undefined}
-        onClick={onSelect}
-        className="flex w-full max-w-full min-w-0 items-center gap-3 px-3 py-3 text-left"
-      >
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
-          {surface === "tools" && status === "running" ? (
-            <LoaderCircle className="size-4 animate-spin text-muted-foreground" />
-          ) : surface === "runtime" && /error/i.test(event.level) ? (
-            <FileText className="size-4 text-destructive" />
-          ) : (
-            <Icon className="size-4 text-muted-foreground" />
-          )}
-        </div>
-        <ItemContent className="min-w-0 overflow-hidden">
-          {surface === "activity" ? (
-            <>
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <Badge variant="outline">{event.kind}</Badge>
-                {event.phase ? (
-                  <Badge variant="secondary">{event.phase}</Badge>
-                ) : null}
-                <span className="min-w-0 truncate text-xs text-muted-foreground">
-                  {formatUserTime(event.time, {
-                    variant: "dateTimeWithSeconds",
-                  })}
-                </span>
-              </div>
-              <ItemTitle className="w-full min-w-0">
-                <span className="min-w-0 flex-1 truncate">{label}</span>
-              </ItemTitle>
-              <ItemDescription className="block w-full min-w-0 truncate">
-                {[event.method, event.tool, event.source, event.message]
-                  .filter(Boolean)
-                  .join(" · ") || "Activity transition"}
-              </ItemDescription>
-            </>
-          ) : (
-            <>
-              <ItemTitle className="w-full min-w-0">
-                <span className="min-w-0 flex-1 truncate">{label}</span>
-                {surface === "tools" ? <StateBadge value={status} /> : null}
-              </ItemTitle>
-              <ItemDescription className="block w-full min-w-0 truncate">
-                {surface === "tools"
-                  ? [event.call_id, event.source, event.method]
-                      .filter(Boolean)
-                      .join(" · ") || "Tool invocation"
-                  : surface === "executions"
-                    ? event.event || "Command execution"
-                    : surface === "completions"
-                      ? event.event || "Agent completion"
-                      : event.message || "No message"}
-              </ItemDescription>
-              <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <Clock3 className="size-3 shrink-0" />
-                <span className="truncate">
-                  {formatUserTime(event.time, {
-                    variant: "dateTimeWithSeconds",
-                  })}
-                </span>
-                {surface !== "tools" ? (
-                  <StateBadge value={filterValue(event, surface)} />
-                ) : null}
-                {surface === "tools" && event.duration_ms != null ? (
-                  <span className="font-mono tabular-nums">
-                    {event.duration_ms} ms
-                  </span>
-                ) : null}
-                {surface === "runtime" && event.component ? (
-                  <span className="truncate font-mono">{event.component}</span>
-                ) : null}
-              </div>
-            </>
-          )}
-        </ItemContent>
-        <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-      </button>
-    </Item>
-  )
-}
-
 export function ActivityEventExplorer({
   events,
   visibleLimit,
@@ -248,6 +116,63 @@ export function ActivityEventExplorer({
     [events, surface]
   )
   const definition = sections[surface]
+  const columns: OperatorTableColumn<ActivityRecord>[] = [
+    {
+      id: "name",
+      header: "Record",
+      cell: (record) => (
+        <button
+          type="button"
+          data-activity-row-kind={surface}
+          aria-label={`Open event ${record.latest.event || record.latest.kind}`}
+          onClick={() => onSelect(record.key)}
+          className="text-left font-medium hover:underline focus-visible:outline-ring"
+        >
+          {record.latest.tool ||
+            record.latest.event ||
+            record.latest.message ||
+            record.latest.kind}
+        </button>
+      ),
+      sortValue: (record) =>
+        record.latest.tool || record.latest.event || record.latest.kind,
+    },
+    {
+      id: "message",
+      header: "Message",
+      cell: (record) => {
+        const message = activityMessage(record.latest)
+        return (
+          <span
+            className="block max-w-lg truncate text-muted-foreground"
+            title={message}
+          >
+            {message}
+          </span>
+        )
+      },
+    },
+    {
+      id: "status",
+      header: surface === "runtime" ? "Level" : "Status",
+      cell: (record) => (
+        <StateBadge value={filterValue(record.latest, surface)} />
+      ),
+      sortValue: (record) => filterValue(record.latest, surface),
+    },
+    {
+      id: "time",
+      header: "Time",
+      cell: (record) => (
+        <span className="text-xs whitespace-nowrap text-muted-foreground">
+          {formatUserTime(record.latest.time, {
+            variant: "dateTimeWithSeconds",
+          })}
+        </span>
+      ),
+      sortValue: (record) => record.latest.time,
+    },
+  ]
   const filters = useMemo(
     () =>
       [
@@ -261,27 +186,30 @@ export function ActivityEventExplorer({
   )
   const visible = useMemo(() => {
     const query = search.trim().toLowerCase()
-    return records.slice(0, visibleLimit).filter((record) => {
-      if (filter !== "all" && filterValue(record.latest, surface) !== filter)
-        return false
-      return (
-        !query ||
-        record.steps.some((event) =>
-          [
-            event.event,
-            event.kind,
-            event.message,
-            event.tool,
-            event.call_id,
-            event.execution_id,
-            event.completion_id,
-            event.source,
-            event.method,
-            event.workspace_id,
-          ].some((field) => field?.toLowerCase().includes(query))
+    return records
+      .filter((record) => {
+        if (filter !== "all" && filterValue(record.latest, surface) !== filter)
+          return false
+        return (
+          !query ||
+          record.steps.some((event) =>
+            [
+              event.event,
+              event.kind,
+              event.message,
+              activityMessage(event),
+              event.tool,
+              event.call_id,
+              event.execution_id,
+              event.completion_id,
+              event.source,
+              event.method,
+              event.workspace_id,
+            ].some((field) => field?.toLowerCase().includes(query))
+          )
         )
-      )
-    })
+      })
+      .slice(0, visibleLimit)
   }, [records, search, filter, visibleLimit, surface])
   const selected = selectedKey
     ? records.find((record) => record.key === selectedKey)
@@ -362,47 +290,32 @@ export function ActivityEventExplorer({
               data-activity-event-scroll
               className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!"
             >
-              {visible.length ? (
-                <ItemGroup className="w-full max-w-full min-w-0 gap-1 p-2">
-                  {visible.map((record) => (
-                    <EntryRow
-                      key={record.key}
-                      record={record}
-                      surface={surface}
-                      selected={selectedKey === record.key}
-                      onSelect={() => onSelect(record.key)}
-                    />
-                  ))}
-                </ItemGroup>
-              ) : (
-                <Empty className="min-h-52">
-                  <EmptyHeader>
-                    <EmptyTitle>
-                      {records.length
-                        ? "No matching events"
-                        : "No recorded events"}
-                    </EmptyTitle>
-                    <EmptyDescription>
-                      {records.length
-                        ? "Try a different search or filter."
-                        : `New ${definition.title.toLowerCase()} will appear here.`}
-                    </EmptyDescription>
-                  </EmptyHeader>
-                  {records.length && (search || filter !== "all") ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setSearch("")
-                        setFilter("all")
-                      }}
-                    >
-                      <FilterX data-icon="inline-start" />
-                      Clear filters
-                    </Button>
-                  ) : null}
-                </Empty>
-              )}
+              <OperatorDataTable
+                rows={visible}
+                columns={columns}
+                getRowId={(record) => record.key}
+                selectedId={selectedKey ?? undefined}
+                onRowClick={(record) => onSelect(record.key)}
+                ariaLabel={`${definition.title} records`}
+                emptyMessage={
+                  records.length ? "No matching events" : "No recorded events"
+                }
+                dense
+              />
+              {visible.length === 0 &&
+                records.length > 0 &&
+                (search || filter !== "all") && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSearch("")
+                      setFilter("all")
+                    }}
+                  >
+                    <FilterX data-icon="inline-start" /> Clear filters
+                  </Button>
+                )}
             </ScrollArea>
           )}
         </CardContent>
