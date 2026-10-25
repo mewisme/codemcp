@@ -99,6 +99,47 @@ If protected operation cannot meet its identity/IPC requirements, it fails
 closed with actionable diagnostics. Unrelated nonsecret developer commands
 may continue where their own authorization allows them.
 
+### Operator-approved broker and worker provisioning lifecycle
+
+The native broker must never provision its own privileged OS identity from
+`go run .`, an agent tool call, a developer restart or an unauthenticated
+network request. A trusted local installer runs a separate, explicit
+install/repair/uninstall operation after showing the affected OS accounts,
+paths and permission changes. The execution boundary is the host's normal
+administrative authorization; a CodeMCP configuration flag, process token
+string or same-user daemon does not grant administrative rights.
+
+Before **install**, require real, independent broker, controller and worker
+principals and an existing approved staging/storage layout. On Linux/WSL,
+validate dedicated non-root UIDs, primary and supplementary groups, private
+vault key/database ownership, group-scoped socket access and distinct worker
+UID/GID; do not infer WSL Windows-side isolation from Linux UID checks. On
+Windows, require independently provisioned broker and worker SIDs, explicit
+service-account logon rights, verified pipe DACLs and protected storage ACLs.
+On macOS, require a separately provisioned launchd service/helper identity,
+authenticated Unix peer credentials and independently protected key custody.
+Unsupported host account/ACL checks must report `unsupported` rather than
+silently falling back to the operator's identity.
+
+**Repair** must inspect the existing owner, account identities, service
+registration, socket endpoint and storage metadata before any write. It must
+refuse changed account identities, symlink/path aliases, unexpected owners or
+incompatible vault schema; never reset an existing key, rekey credentials,
+delete the database, or reuse a worker-owned directory as broker storage.
+**Uninstall** must stop and verify ownership of the exact installed service,
+release only its owned runtime socket and ephemeral worker resources, and
+retain protected key/database, legacy configuration and recovery metadata by
+default. Purging persistent credentials requires a separate explicit,
+authenticated destructive operation with independent recovery checks.
+
+For headless or no-admin hosts, present the missing administrative capability
+and the exact readiness blocker; do not request interactive elevation from a
+managed worker. The broker's status-only endpoint and storage verifier are
+diagnostic components, **not** an installer, proof of a privileged grant or
+authorization to launch protected workers. A developer may still run
+non-secret commands according to ordinary shell policy, without claiming that
+those processes are protected native workers.
+
 **Residual scope.** This design protects CodeMCP-managed secrets from the
 less-privileged native worker when OS permissions are configured and
 verified. It does not prevent the trusted operator, administrator/root,
@@ -311,6 +352,13 @@ Windows rejects remote pipe clients, and the server checks both the client's
 process SID and its impersonated token SID before replying. The controller
 checks the broker process SID. Named-pipe requests use bounded framed I/O
 and cancellation-aware overlapped operations. No same-SID fallback exists.
+The controller may invoke `credentialbroker --diagnose` with the same broker
+endpoint and principal flags as `--status`: its bounded JSON response reports
+`transport`, `blocker`, and explicit false values for protected-credentials
+and native-worker readiness. An inaccessible or spoofed endpoint produces a
+nonzero result with a sanitized diagnostic reason, not a disclosed private
+socket pathname or any fallback grant. Diagnostics perform no provisioning,
+storage mutation or privileged elevation.
 The Windows implementation is source-only until a real cross-account Windows
 service test verifies DACLs, peer tokens, impersonation and cancellation.
 The independent executable can also query its own authenticated status as the

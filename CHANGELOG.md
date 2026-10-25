@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The standalone `credentialbroker` now supports a nonsecret, machine-readable `--diagnose` probe for headless operators. It distinguishes authenticated status-only transport from unavailable, unsupported, protocol-rejected or identity-unverified endpoints, always reports protected credentials/native worker execution as not ready, and never includes private endpoint errors or key material in JSON. Diagnostic checks do not install identities or modify broker state.
+
+- Protected Unix worker-service preflight now requires real, distinct non-root broker/controller accounts with matching primary groups and restricted supplementary groups; Linux additionally rejects retained process capabilities and unsafe shared staging parents. macOS identity checks remain diagnostic-only, with protected resource provisioning disabled until independently verified OS isolation is available.
+
 - Caveman now includes locally embedded v4 `caveman`, `ultracave`, and `megacave` response guidance plus one-shot help, review, and commit instructions, preserving legacy intensity modes. Controller state is isolated by trusted session and workspace; status requests are read-only and diagnostics omit raw prompts and suggested commands. New opt-in `caveman_local_read` produces bounded previews of authorized workspace files with original-file recovery, while `caveman_local_suggest` recommends existing read-only tools without executing commands. No Caveman Cloud, external proxy, telemetry, or upstream executable is used.
 
 - Desktop managed agent tabs now share available width without horizontal scrolling, collapse to icon-only tabs when crowded, and expose an overflow menu when necessary. Tab tooltips show the full agent title and status, while status-colored icons and a top accent distinguish agent state from unread updates; previously read tabs become unread again on subsequent background activity. Overflow menus also remain visible above native WebView surfaces.

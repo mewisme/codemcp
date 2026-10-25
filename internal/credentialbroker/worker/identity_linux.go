@@ -3,15 +3,22 @@
 package worker
 
 import (
-	"os"
+	"golang.org/x/sys/unix"
 )
 
 func verifyServiceIdentity(cfg Config) error {
-	if cfg.BrokerUID == 0 || cfg.ControllerUID == 0 || cfg.BrokerGID == 0 || cfg.ControllerGID == 0 ||
-		cfg.BrokerUID == cfg.ControllerUID || cfg.BrokerGID == cfg.ControllerGID ||
-		uint32(os.Getuid()) != cfg.BrokerUID || uint32(os.Geteuid()) != cfg.BrokerUID ||
-		uint32(os.Getgid()) != cfg.BrokerGID || uint32(os.Getegid()) != cfg.BrokerGID {
+	if err := verifyUnixServiceIdentity(cfg); err != nil {
+		return err
+	}
+	header := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var capabilities [2]unix.CapUserData
+	if err := unix.Capget(&header, &capabilities[0]); err != nil {
 		return ErrIdentity
+	}
+	for _, capability := range capabilities {
+		if capability.Effective != 0 || capability.Permitted != 0 || capability.Inheritable != 0 {
+			return ErrIdentity
+		}
 	}
 	return nil
 }

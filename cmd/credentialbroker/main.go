@@ -33,6 +33,7 @@ func run(ctx context.Context, args []string) error {
 		flags.IntVar(&socketGID, "socket-gid", -1, "provisioned Unix socket access group GID (broker-owned setgid directory)")
 	}
 	status := flags.Bool("status", false, "query broker status as the trusted controller instead of serving")
+	diagnose := flags.Bool("diagnose", false, "report nonsecret broker transport and protected-worker readiness for headless diagnostics")
 	verifyStorage := flags.Bool("verify-storage", false, "inspect separately provisioned broker-owned storage without modifying it")
 	storageRoot := flags.String("storage-root", "", "absolute broker-owned vault storage root")
 	keyFile := flags.String("key-file", "", "absolute path to externally provisioned broker key")
@@ -50,8 +51,8 @@ func run(ctx context.Context, args []string) error {
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
 	}
-	if *status && *verifyStorage {
-		return errors.New("broker status and protected storage verification are separate operations")
+	if (*status && *verifyStorage) || (*diagnose && (*status || *verifyStorage)) {
+		return errors.New("broker status, diagnostics and protected storage verification are separate operations")
 	}
 	if *verifyStorage {
 		if *socket != "" || socketGID != -1 || pipeName != "" || brokerSID != "" || controllerSID != "" {
@@ -81,6 +82,9 @@ func run(ctx context.Context, args []string) error {
 		}
 		_, err = fmt.Fprintln(os.Stdout, result.State)
 		return err
+	}
+	if *diagnose {
+		return emitBrokerDiagnostic(ctx, os.Stdout, config, credentialbroker.QueryStatus)
 	}
 	return credentialbroker.ServeStatus(ctx, config)
 }

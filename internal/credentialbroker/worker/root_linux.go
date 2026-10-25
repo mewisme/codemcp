@@ -29,6 +29,12 @@ func safeAncestor(st *unix.Stat_t, cfg Config) bool {
 	return st.Uid == 0 && st.Mode&unix.S_ISVTX != 0
 }
 
+func safeStagingParent(st *unix.Stat_t, cfg Config) bool {
+	return st.Mode&unix.S_IFMT == unix.S_IFDIR &&
+		(st.Uid == 0 || st.Uid == cfg.BrokerUID || st.Uid == cfg.ControllerUID) &&
+		st.Mode&0022 == 0
+}
+
 func openStagingParent(cfg Config) (int, error) {
 	if !canonicalPath(cfg.StagingParent) || cfg.StagingParent == "/" {
 		return -1, ErrUnsafePath
@@ -58,10 +64,17 @@ func openStagingParent(cfg Config) (int, error) {
 			return -1, ErrUnsafePath
 		}
 	}
+	if !safeStagingParent(&st, cfg) {
+		unix.Close(fd)
+		return -1, ErrUnsafePath
+	}
 	return fd, nil
 }
 
 func inspectRoot(root string, cfg Config, uid, gid uint32) (FileIdentity, error) {
+	if !knownUnixPrincipal(uid, gid) {
+		return FileIdentity{}, ErrIdentity
+	}
 	if !canonicalPath(root) || filepath.Dir(root) != cfg.StagingParent {
 		return FileIdentity{}, ErrUnsafePath
 	}
