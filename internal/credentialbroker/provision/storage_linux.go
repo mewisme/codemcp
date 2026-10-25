@@ -151,7 +151,22 @@ func openStorageRoot(path string, brokerUID uint32) (int, error) {
 			return -1, ErrUnsafePath
 		}
 	}
+	var filesystem unix.Statfs_t
+	if err := unix.Fstatfs(fd, &filesystem); err != nil || !protectedStorageFilesystem(int64(filesystem.Type)) {
+		unix.Close(fd)
+		return -1, ErrUnsafePath
+	}
 	return fd, nil
+}
+
+func protectedStorageFilesystem(kind int64) bool {
+	// Network and Windows-backed mounts cannot establish broker-only access from Linux UID/mode checks.
+	switch uint32(kind) {
+	case 0x01021997, 0x65735546, 0x6969, 0xff534d42, 0x517b, 0x5346544e:
+		return false
+	default:
+		return true
+	}
 }
 
 func safeAncestor(st *unix.Stat_t, brokerUID uint32) bool {

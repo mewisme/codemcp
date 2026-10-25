@@ -113,9 +113,13 @@ Before **install**, require real, independent broker, controller and worker
 principals and an existing approved staging/storage layout. On Linux/WSL,
 validate dedicated non-root UIDs, primary and supplementary groups, private
 vault key/database ownership, group-scoped socket access and distinct worker
-UID/GID; do not infer WSL Windows-side isolation from Linux UID checks. On
-Windows, require independently provisioned broker and worker SIDs, explicit
-service-account logon rights, verified pipe DACLs and protected storage ACLs.
+UID/GID; do not infer WSL Windows-side isolation from Linux UID checks.
+Linux storage preflight rejects known network/Windows-backed filesystem types
+(9p/DrvFs, FUSE, NFS, SMB/CIFS, NTFS) through the opened directory descriptor.
+Unknown mount types are not proof of independent Windows-host protection;
+deployment still requires an OS-level access review. On Windows, require
+independently provisioned broker and worker SIDs, explicit service-account
+logon rights, verified pipe DACLs and protected storage ACLs.
 On macOS, require a separately provisioned launchd service/helper identity,
 authenticated Unix peer credentials and independently protected key custody.
 Unsupported host account/ACL checks must report `unsupported` rather than
