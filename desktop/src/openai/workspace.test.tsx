@@ -1782,7 +1782,9 @@ describe("Desktop native OpenAI child binding", () => {
     const tablist = screen.getByRole("tablist")
     expect(tablist.closest('[data-slot="scroll-area"]')).toBeNull()
     expect(tablist).toHaveClass("overflow-hidden")
-    expect(tablist.closest('[data-slot="managed-agent-tab-strip"]')).toHaveClass("min-w-0")
+    expect(
+      tablist.closest('[data-slot="managed-agent-tab-strip"]')
+    ).toHaveClass("min-w-0")
     expect(screen.getAllByRole("tab")).toHaveLength(9)
 
     await user.click(screen.getByRole("tab", { name: /Audit scope 9/ }))
@@ -2071,6 +2073,25 @@ describe("Desktop native OpenAI child binding", () => {
               state: terminalState,
             } as never
           }
+          if (operation === "managed-agent.reasoning") {
+            return {
+              entries: [
+                {
+                  agent_id: second.id,
+                  attempt_generation: 1,
+                  turn: 1,
+                  sequence: 1,
+                  source: "chatgpt-web",
+                  content: "Reasoning retained after WebView release",
+                  time: "2026-10-25T00:00:00Z",
+                },
+              ],
+              latest_sequence: 1,
+              oldest_sequence: 1,
+              history_complete: true,
+              terminal: true,
+            } as never
+          }
           return undefined as never
         }
       )
@@ -2163,6 +2184,42 @@ describe("Desktop native OpenAI child binding", () => {
         1,
         "run_release"
       )
+      expect(
+        vi
+          .mocked(invokeDesktopRuntimeOperation)
+          .mock.calls.some(
+            ([operation]) => operation === "managed-agent.reasoning"
+          )
+      ).toBe(false)
+      await user.click(screen.getByRole("tab", { name: "Reasoning" }))
+      expect(screen.getByRole("tab", { name: "Reasoning" })).toHaveAttribute(
+        "data-state",
+        "active"
+      )
+      await waitFor(() =>
+        expect(
+          vi
+            .mocked(invokeDesktopRuntimeOperation)
+            .mock.calls.some(
+              ([operation]) => operation === "managed-agent.reasoning"
+            )
+        ).toBe(true)
+      )
+      expect(
+        await screen.findByText("Reasoning retained after WebView release")
+      ).toBeInTheDocument()
+      expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
+        "managed-agent.reasoning",
+        { agent_id: second.id, after_sequence: 0, timeout_ms: 1500 },
+        false,
+        "target_release",
+        1,
+        "run_release"
+      )
+      await user.click(screen.getByRole("tab", { name: "Result" }))
+      expect(
+        await screen.findByRole("heading", { name: "Saved response" })
+      ).toBeInTheDocument()
       await user.click(screen.getByRole("tab", { name: /abcdef/ }))
       expect(
         await screen.findByLabelText(`Managed agent ${first.id} surface`)

@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { AgentResultInspect } from "@/components/display/agent-result-inspect"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { DesktopAgentSnapshot } from "@/native/operator"
+import { AgentReasoningInspect } from "@/operator/agents/agent-reasoning-inspect"
 import { assertMatchingAgentDetail, getOperatorAgent } from "@/operator/client"
 
 type ResultState = {
@@ -15,7 +18,10 @@ function describeError(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
-/** Selected released tabs fetch Go results on demand; no native tab is recreated. */
+/**
+ * Released native WebViews are never recreated for inspection. Fetch the
+ * selected agent's result or private reasoning history using bound Go reads.
+ */
 export function ReleasedAgentInspect({
   agent,
   targetId,
@@ -30,6 +36,7 @@ export function ReleasedAgentInspect({
   connected: boolean
 }) {
   const epoch = useRef(0)
+  const [view, setView] = useState<"result" | "reasoning">("result")
   const {
     id: agentId,
     workspace_id: workspaceId,
@@ -84,8 +91,9 @@ export function ReleasedAgentInspect({
     bindingKey,
   ])
   useEffect(() => {
-    // The fetch runs only while this result tab is selected. Runtime changes,
-    // tab dismissal and new attempts invalidate any outstanding response.
+    // Never load a result behind the Reasoning tab. Runtime changes,
+    // tab dismissal and agent selection invalidate outstanding responses.
+    if (view !== "result") return
     let disposed = false
     queueMicrotask(() => {
       if (!disposed) refresh()
@@ -94,7 +102,7 @@ export function ReleasedAgentInspect({
       disposed = true
       epoch.current += 1
     }
-  }, [refresh])
+  }, [refresh, view])
 
   const current = result.key === bindingKey
   return (
@@ -103,19 +111,61 @@ export function ReleasedAgentInspect({
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-border"
     >
       <div className="shrink-0 border-b border-border px-3 py-2 text-xs font-medium text-muted-foreground">
-        Agent result · native WebView released
+        Agent history · native WebView released
       </div>
-      <AgentResultInspect
-        details={current ? result.details : null}
-        loading={!current || result.busy}
-        error={current ? result.error : ""}
-        onRetry={
-          current &&
-          result.error.startsWith("Agent result is no longer available in this runtime.")
-            ? undefined
-            : refresh
-        }
-      />
+      <Tabs
+        value={view}
+        onValueChange={(next) => setView(next as "result" | "reasoning")}
+        className="flex min-h-0 min-w-0 flex-1 flex-col gap-0"
+      >
+        <TabsList
+          aria-label="Released agent views"
+          variant="line"
+          className="mx-3 mb-1 min-w-0 shrink-0 justify-start"
+        >
+          <TabsTrigger value="result" onClick={() => setView("result")}>
+            Result
+          </TabsTrigger>
+          <TabsTrigger value="reasoning" onClick={() => setView("reasoning")}>
+            Reasoning
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent
+          value="result"
+          className="m-0 flex min-h-0 min-w-0 flex-1 flex-col"
+        >
+          <AgentResultInspect
+            details={current ? result.details : null}
+            loading={!current || result.busy}
+            error={current ? result.error : ""}
+            onRetry={
+              current &&
+              result.error.startsWith(
+                "Agent result is no longer available in this runtime."
+              )
+                ? undefined
+                : refresh
+            }
+          />
+        </TabsContent>
+        <TabsContent
+          value="reasoning"
+          className="m-0 flex min-h-0 min-w-0 flex-1 flex-col"
+        >
+          {view === "reasoning" ? (
+            <ScrollArea className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]>div]:w-full!">
+              <AgentReasoningInspect
+                key={`${targetId}/${generation}/${runId}/${workspaceId}/${agentId}/${attemptGeneration ?? ""}`}
+                agentId={agentId}
+                targetId={targetId}
+                generation={generation}
+                runId={runId}
+                active={connected}
+              />
+            </ScrollArea>
+          ) : null}
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }
