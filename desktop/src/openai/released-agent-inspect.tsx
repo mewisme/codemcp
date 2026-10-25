@@ -91,8 +91,8 @@ export function ReleasedAgentInspect({
     bindingKey,
   ])
   useEffect(() => {
-    // Never load a result behind the Reasoning tab. Runtime changes,
-    // tab dismissal and agent selection invalidate outstanding responses.
+    // Do not fetch the result behind Reasoning. Switching tabs or executions
+    // invalidates any outstanding result response.
     if (view !== "result") return
     let disposed = false
     queueMicrotask(() => {
@@ -115,7 +115,9 @@ export function ReleasedAgentInspect({
       </div>
       <Tabs
         value={view}
-        onValueChange={(next) => setView(next as "result" | "reasoning")}
+        onValueChange={(next) => {
+          if (next === "result" || next === "reasoning") setView(next)
+        }}
         className="flex min-h-0 min-w-0 flex-1 flex-col gap-0"
       >
         <TabsList
