@@ -2,7 +2,6 @@ package windowsipc
 
 import (
 	"bytes"
-	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -16,6 +15,7 @@ import (
 
 const Version = 1
 const MaxFrameBytes = 4096
+const InspectOperation = "scope.inspect"
 
 var (
 	ErrDenied      = errors.New("windows broker IPC: authorization denied")
@@ -63,8 +63,6 @@ type Receipt struct {
 	ResponseDigest string `json:"response_digest"`
 	MAC            string `json:"mac"`
 }
-
-type Handler func(context.Context, Scope) error
 
 func validToken(value string, limit int) bool {
 	if len(value) == 0 || len(value) > limit {
@@ -129,7 +127,7 @@ func responseDigest(r Receipt) string {
 }
 
 func NewRequest(cfg Config, operation string) (Request, error) {
-	if len(cfg.Key) != 32 || !validToken(cfg.ServiceName, 96) || !validScope(cfg.Scope) || !validToken(operation, 32) || !validToken(cfg.WorkerSID, 128) || cfg.WorkerSID == cfg.BrokerSID || cfg.WorkerSID == cfg.ControllerSID || !validToken(cfg.BrokerSID, 128) || !validToken(cfg.ControllerSID, 128) || cfg.BrokerSID == cfg.ControllerSID {
+	if len(cfg.Key) != 32 || !validToken(cfg.ServiceName, 96) || !validScope(cfg.Scope) || operation != InspectOperation || !validToken(cfg.WorkerSID, 128) || cfg.WorkerSID == cfg.BrokerSID || cfg.WorkerSID == cfg.ControllerSID || !validToken(cfg.BrokerSID, 128) || !validToken(cfg.ControllerSID, 128) || cfg.BrokerSID == cfg.ControllerSID {
 		return Request{}, ErrInvalid
 	}
 	var nonce [16]byte
@@ -142,7 +140,7 @@ func NewRequest(cfg Config, operation string) (Request, error) {
 }
 
 func verifyRequest(r Request, cfg Config) error {
-	if r.Version != Version || !validToken(r.Operation, 32) || !validScope(r.Scope) || !validHex(r.Nonce, 16) || !validHex(r.MAC, 32) ||
+	if r.Version != Version || r.Operation != InspectOperation || !validScope(r.Scope) || !validHex(r.Nonce, 16) || !validHex(r.MAC, 32) ||
 		r.ServiceName != cfg.ServiceName || r.PipeName != cfg.PipeName || r.WorkerSID != cfg.WorkerSID || r.ControllerSID != cfg.ControllerSID || r.BrokerSID != cfg.BrokerSID || r.Scope != cfg.Scope || len(cfg.Key) != 32 {
 		return ErrDenied
 	}

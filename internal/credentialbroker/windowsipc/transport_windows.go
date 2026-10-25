@@ -5,7 +5,6 @@ package windowsipc
 import (
 	"context"
 	"errors"
-	"maps"
 	"time"
 	"unsafe"
 
@@ -15,14 +14,13 @@ import (
 const IOTimeout = 3 * time.Second
 
 type Server struct {
-	cfg      Config
-	p        principals
-	sd       *windows.SECURITY_DESCRIPTOR
-	journal  *journal
-	handlers map[string]Handler
+	cfg     Config
+	p       principals
+	sd      *windows.SECURITY_DESCRIPTOR
+	journal *journal
 }
 
-func NewServer(cfg Config, handlers map[string]Handler) (*Server, error) {
+func NewServer(cfg Config) (*Server, error) {
 	p, err := identities(cfg)
 	if err != nil {
 		return nil, err
@@ -33,14 +31,6 @@ func NewServer(cfg Config, handlers map[string]Handler) (*Server, error) {
 	if err := verifyBrokerService(cfg.ServiceName, p.broker, windows.GetCurrentProcessId()); err != nil {
 		return nil, err
 	}
-	if len(handlers) == 0 {
-		return nil, ErrDenied
-	}
-	for operation, handler := range handlers {
-		if !validToken(operation, 32) || handler == nil {
-			return nil, ErrDenied
-		}
-	}
 	sd, err := makeDescriptor(p, false)
 	if err != nil {
 		return nil, err
@@ -50,7 +40,7 @@ func NewServer(cfg Config, handlers map[string]Handler) (*Server, error) {
 		return nil, err
 	}
 	cfg.Key = append([]byte(nil), cfg.Key...)
-	return &Server{cfg: cfg, p: p, sd: sd, journal: j, handlers: maps.Clone(handlers)}, nil
+	return &Server{cfg: cfg, p: p, sd: sd, journal: j}, nil
 }
 
 func (s *Server) Serve(ctx context.Context) error {
@@ -114,11 +104,7 @@ func (s *Server) serveConnection(ctx context.Context, handle windows.Handle) {
 	if verifyBrokerService(s.cfg.ServiceName, s.p.broker, windows.GetCurrentProcessId()) != nil {
 		return
 	}
-	handler := s.handlers[req.Operation]
-	if handler == nil || s.journal.consume(req) != nil || connCtx.Err() != nil {
-		return
-	}
-	if handler(connCtx, req.Scope) != nil || connCtx.Err() != nil {
+	if req.Operation != InspectOperation || s.journal.consume(req) != nil || connCtx.Err() != nil {
 		return
 	}
 	receipt, err := newReceipt(req, s.cfg.Key)

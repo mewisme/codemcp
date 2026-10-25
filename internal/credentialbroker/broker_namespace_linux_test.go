@@ -254,6 +254,9 @@ func TestRootlessAccessProcessHelper(t *testing.T) {
 
 func TestRootlessBrokerPrivatePathKernelDAC(t *testing.T) {
 	if os.Getenv("CM_BROKER_ROOTLESS_E2E") != "1" {
+		if os.Getenv("CM_BROKER_ROOTLESS_REQUIRED") == "1" {
+			t.Fatal("ROOTLESS_E2E NOT_VERIFIED: CM_BROKER_ROOTLESS_E2E=1 is required for kernel DAC acceptance")
+		}
 		t.Skip("ROOTLESS_E2E NOT_VERIFIED: opt in with CM_BROKER_ROOTLESS_E2E=1 inside a preprovisioned rootless user namespace mapping UID/GID 0..4 to separate nonroot outside IDs")
 	}
 	requireRootlessBrokerNamespace(t, 0, 1, 2, 3, 4)

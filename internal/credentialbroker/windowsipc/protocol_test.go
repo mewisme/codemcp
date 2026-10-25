@@ -3,6 +3,7 @@ package windowsipc
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -171,5 +172,16 @@ func TestSigningNeedsExactKeyAndScope(t *testing.T) {
 	cfg = fixture()
 	if _, err := NewRequest(cfg, "a very bad operation"); !errors.Is(err, ErrInvalid) {
 		t.Fatal("invalid operation accepted")
+	}
+	for _, name := range []string{"scope.grant", "credential.read", "worker.authorize", "scope.revoke"} {
+		if _, err := NewRequest(cfg, name); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("unapproved operation %q could be signed", name)
+		}
+		req, _ := NewRequest(cfg, InspectOperation)
+		req.Operation = name
+		req.MAC = hex.EncodeToString(requestMAC(req, cfg.Key))
+		if !errors.Is(verifyRequest(req, cfg), ErrDenied) {
+			t.Fatalf("validly signed unapproved operation %q authorized", name)
+		}
 	}
 }

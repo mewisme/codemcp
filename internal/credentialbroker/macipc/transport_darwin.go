@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -118,7 +117,7 @@ func openPinnedRegular(p *pinnedPath, max int) ([]byte, error) {
 }
 
 func keyFor(path string, uid uint32) ([]byte, error) {
-	p, err := pinPath(path, uid, ^uint32(0), 0600, unix.S_IFREG, uid, 0700)
+	p, err := pinPath(path, uid, ^uint32(0), 0400, unix.S_IFREG, uid, 0700)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +171,28 @@ func endpoint(cfg Config) (*pinnedPath, error) {
 	if err != nil || allowed {
 		return nil, ErrIdentity
 	}
-	return pinPath(cfg.SocketPath, 0, cfg.SocketGID, 0660, unix.S_IFSOCK, 0, 0710)
+	p, err := pinPath(cfg.SocketPath, 0, cfg.SocketGID, 0660, unix.S_IFSOCK, 0, 0710)
+	if err != nil {
+		return nil, err
+	}
+	if p.parent.Gid != cfg.SocketGID {
+		p.Close()
+		return nil, ErrIdentity
+	}
+	return p, nil
+}
+
+func ReadInstalledPolicy() (Config, error) {
+	p, err := pinPath(InstalledPolicyPath, 0, 0, 0644, unix.S_IFREG, 0, 0755)
+	if err != nil {
+		return Config{}, ErrPolicy
+	}
+	defer p.Close()
+	data, err := openPinnedRegular(p, MaxFrameBytes)
+	if err != nil {
+		return Config{}, ErrPolicy
+	}
+	return decodeInstalledPolicy(data)
 }
 
 type plistNode struct {
@@ -218,8 +238,6 @@ func plistPolicy(data []byte, cfg Config) bool {
 		len(args.Nodes[0].Nodes) == 0 && strings.TrimSpace(args.Nodes[0].Text) == cfg.HelperPath
 }
 
-var launchdPID = regexp.MustCompile(`(?m)^\s*pid = ([0-9]+)\s*$`)
-
 func launchdProcess(ctx context.Context, label string) (int, error) {
 	if !token(label) || ctx == nil {
 		return 0, ErrPolicy
@@ -227,20 +245,25 @@ func launchdProcess(ctx context.Context, label string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, exchangeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/launchctl", "print", "system/"+label)
+	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=/var/root"}
 	var output bytes.Buffer
-	cmd.Stdout = &output
-	if cmd.Run() != nil || output.Len() > 128*1024 {
+	cmd.Stdout = &boundedWriter{buffer: &output, max: 128 * 1024}
+	if cmd.Run() != nil {
 		return 0, ErrPolicy
 	}
-	matches := launchdPID.FindAllSubmatch(output.Bytes(), -1)
-	if len(matches) != 1 {
+	return parseLaunchdPID(output.Bytes())
+}
+
+type boundedWriter struct {
+	buffer *bytes.Buffer
+	max    int
+}
+
+func (w *boundedWriter) Write(data []byte) (int, error) {
+	if len(data) > w.max-w.buffer.Len() {
 		return 0, ErrPolicy
 	}
-	pid, err := strconv.Atoi(string(matches[0][1]))
-	if err != nil || pid <= 1 {
-		return 0, ErrPolicy
-	}
-	return pid, nil
+	return w.buffer.Write(data)
 }
 
 // VerifyLaunchdPolicy is read-only. It does not install a service or grant worker readiness.
@@ -391,6 +414,10 @@ func Probe(ctx context.Context, cfg Config) (Response, error) {
 	if !validResponse(reply, req, key) {
 		return Response{}, ErrAuth
 	}
+	confirmedPID, err := launchdProcess(ctx, cfg.Label)
+	if err != nil || confirmedPID != helperPID || pin.verify() != nil || ctx.Err() != nil {
+		return Response{}, ErrPolicy
+	}
 	return reply, ErrNotReady
 }
 
@@ -518,6 +545,9 @@ func (s *Server) serveConnection(ctx context.Context, conn *net.UnixConn) error 
 	}
 	if s.replay == nil || s.replay.consume(req.Nonce) != nil {
 		return ErrAuth
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	if err := writeFrame(conn, newResponse(req, s.key)); err != nil {
 		return err

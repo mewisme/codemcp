@@ -17,3 +17,7 @@ func trustedReplayDirectory(uid uint32, mode uint32) bool {
 func trustedReplayFile(uid uint32, mode uint32, nlink uint64, size int64) bool {
 	return uid == 0 && mode&posixKindMask == posixFile && mode&07777 == 0600 && nlink == 1 && size == 0
 }
+
+func trustedSocketParent(uid, gid, mode, socketGID uint32) bool {
+	return uid == 0 && gid == socketGID && mode&posixKindMask == posixDir && mode&07777 == 0710
+}

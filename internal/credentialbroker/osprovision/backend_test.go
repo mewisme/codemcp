@@ -24,18 +24,51 @@ func (f *fakeAuthority) ConsumeApproval(context.Context, Receipt) error {
 }
 
 type fakeOS struct {
-	state   map[string]Observation
-	calls   []string
-	fail    string
-	reloads int
+	state     map[string]Observation
+	service   map[string]ServiceState
+	calls     []string
+	fail      string
+	reloads   int
+	onService func(ServiceAction)
 }
 
-func (f *fakeOS) Service(_ context.Context, action ServiceAction, r Resource) error {
+func (f *fakeOS) Service(ctx context.Context, action ServiceAction, r Resource) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.calls = append(f.calls, string(action)+":"+r.Name)
 	if f.fail == string(action)+":"+r.Name {
 		return errors.New("service failure")
 	}
+	current := f.service[r.Name]
+	switch action {
+	case EnableService:
+		current.Enabled = true
+	case DisableService:
+		current.Enabled = false
+	case StartService:
+		current.Active = true
+	case StopService:
+		current.Active = false
+	}
+	if f.service == nil {
+		f.service = map[string]ServiceState{}
+	}
+	f.service[r.Name] = current
+	if f.onService != nil {
+		f.onService(action)
+	}
 	return nil
+}
+
+func (f *fakeOS) InspectService(ctx context.Context, r Resource) (ServiceState, error) {
+	if err := ctx.Err(); err != nil {
+		return ServiceState{}, err
+	}
+	if !f.state[r.Name].Exists {
+		return ServiceState{}, ErrUnsafe
+	}
+	return f.service[r.Name], nil
 }
 
 func (f *fakeOS) Inspect(_ context.Context, r Resource) (Observation, error) {
@@ -210,6 +243,82 @@ func TestServiceLifecycleOrderAndFailClosedUninstall(t *testing.T) {
 		backend.calls[before+2] != "remove:"+unit.Name {
 		t.Fatalf("unit removed before service stop/disable: %+v", backend.calls[before:])
 	}
+}
+
+func TestServiceRollbackRestoresExistingStateOnFailedDisable(t *testing.T) {
+	p := sample()
+	receipt, authority, backend := setup(t, p)
+	if _, err := Execute(context.Background(), p, receipt, authority, backend); err != nil {
+		t.Fatal(err)
+	}
+	unit := p.Resources[1]
+	beforeCalls := len(backend.calls)
+	if _, err := Execute(context.Background(), p, receipt, authority, backend); err != nil || len(backend.calls) != beforeCalls {
+		t.Fatalf("idempotent service start changed state: %v, %+v", err, backend.calls[beforeCalls:])
+	}
+	p.Operation = Uninstall
+	receipt, _, _ = setup(t, p)
+	backend.fail = "disable:" + unit.Name
+	result, err := Execute(context.Background(), p, receipt, authority, backend)
+	if !errors.Is(err, ErrUnsafe) {
+		t.Fatalf("disable failure accepted: %+v, %v", result, err)
+	}
+	if backend.service[unit.Name] != (ServiceState{Enabled: true, Active: true}) || len(backend.state) != len(p.Resources) {
+		t.Fatalf("failed uninstall did not restore existing service: %+v, %+v", backend.service, backend.state)
+	}
+	if n := len(backend.calls); n < 3 || backend.calls[n-3] != "stop:"+unit.Name || backend.calls[n-2] != "disable:"+unit.Name || backend.calls[n-1] != "start:"+unit.Name {
+		t.Fatalf("unexpected service compensation order: %+v", backend.calls)
+	}
+}
+
+func TestCancelledProvisioningUsesBoundedIndependentRollbackContext(t *testing.T) {
+	p := sample()
+	receipt, authority, backend := setup(t, p)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	backend.onService = func(action ServiceAction) {
+		if action == EnableService {
+			cancel()
+		}
+	}
+	_, err := Execute(ctx, p, receipt, authority, backend)
+	if !errors.Is(err, context.Canceled) || len(backend.state) != 0 {
+		t.Fatalf("cancelled provision did not safely compensate: %v, %+v", err, backend.state)
+	}
+	if backend.service[p.Resources[1].Name] != (ServiceState{}) {
+		t.Fatalf("cancelled service retained enabled state: %+v", backend.service)
+	}
+}
+
+func TestNoServiceStatePreflightNeverMutates(t *testing.T) {
+	p := sample()
+	receipt, authority, _ := setup(t, p)
+	b := &serviceBlindBackend{backend: &fakeOS{state: map[string]Observation{}}}
+	_, err := Execute(context.Background(), p, receipt, authority, b)
+	if !errors.Is(err, ErrUnsupported) || len(b.backend.calls) != 0 {
+		t.Fatalf("missing service state accepted: %+v %v", b.backend.calls, err)
+	}
+}
+
+type serviceBlindBackend struct{ backend *fakeOS }
+
+func (b *serviceBlindBackend) Inspect(ctx context.Context, r Resource) (Observation, error) {
+	return b.backend.Inspect(ctx, r)
+}
+func (b *serviceBlindBackend) Create(ctx context.Context, r Resource) error {
+	return b.backend.Create(ctx, r)
+}
+func (b *serviceBlindBackend) Repair(ctx context.Context, r Resource) error {
+	return b.backend.Repair(ctx, r)
+}
+func (b *serviceBlindBackend) Remove(ctx context.Context, r Resource) error {
+	return b.backend.Remove(ctx, r)
+}
+func (b *serviceBlindBackend) ReloadUnits(ctx context.Context) error {
+	return b.backend.ReloadUnits(ctx)
+}
+func (b *serviceBlindBackend) Service(ctx context.Context, action ServiceAction, r Resource) error {
+	return b.backend.Service(ctx, action, r)
 }
 
 func TestRepairOwnedUnitOnlyAndRollbackFailure(t *testing.T) {

@@ -33,6 +33,11 @@ func (g *testGate) Authorize(_ context.Context, _ osprovision.Operation, _ *ospr
 type testExecutor struct {
 	calls   []ServiceOperation
 	actions []string
+	states  map[string]osprovision.ServiceState
+}
+
+func (e *testExecutor) InspectService(_ context.Context, name string) (osprovision.ServiceState, error) {
+	return e.states[name], nil
 }
 
 func (e *testExecutor) Execute(_ context.Context, op ServiceOperation) error {
@@ -42,6 +47,21 @@ func (e *testExecutor) Execute(_ context.Context, op ServiceOperation) error {
 
 func (e *testExecutor) ExecuteService(_ context.Context, action osprovision.ServiceAction, name string) error {
 	e.actions = append(e.actions, string(action)+":"+name)
+	state := e.states[name]
+	switch action {
+	case osprovision.EnableService:
+		state.Enabled = true
+	case osprovision.DisableService:
+		state.Enabled = false
+	case osprovision.StartService:
+		state.Active = true
+	case osprovision.StopService:
+		state.Active = false
+	}
+	if e.states == nil {
+		e.states = map[string]osprovision.ServiceState{}
+	}
+	e.states[name] = state
 	return nil
 }
 
@@ -177,7 +197,7 @@ func TestDirectoryMarkerTamperAndNonempty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := newWithRoot(fd, os.Geteuid(), os.Getegid(), os.Geteuid, Config{Operation: osprovision.Uninstall, Gate: &testGate{allow: true}})
+	u, err := newWithRoot(fd, os.Geteuid(), os.Getegid(), os.Geteuid, Config{Operation: osprovision.Uninstall, Gate: &testGate{allow: true}, Executor: &testExecutor{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +300,7 @@ func TestUninstallRejectsChangedUnitAndReloadIsBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := newWithRoot(fd, os.Geteuid(), os.Getegid(), os.Geteuid, Config{Operation: osprovision.Uninstall, Gate: &testGate{allow: true}})
+	u, err := newWithRoot(fd, os.Geteuid(), os.Getegid(), os.Geteuid, Config{Operation: osprovision.Uninstall, Gate: &testGate{allow: true}, Executor: &testExecutor{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,5 +493,231 @@ func TestLoadedSystemdUnitRefusesOverridesAndStaleState(t *testing.T) {
 		if verifiedLoadedUnit(bad, name) {
 			t.Fatalf("unsafe systemd view accepted: %q", bad)
 		}
+	}
+}
+
+func TestServiceStateRejectsAmbiguousSystemdTransitions(t *testing.T) {
+	name := "codemcp-credential-broker.service"
+	valid := "Id=" + name + "\nLoadState=loaded\nFragmentPath=/etc/systemd/system/" + name +
+		"\nDropInPaths=\nTransient=no\nNeedDaemonReload=no\nUnitFileState=enabled\nActiveState=active\n"
+	state, err := parseLoadedServiceState(valid, name)
+	if err != nil || !state.Enabled || !state.Active {
+		t.Fatalf("trusted state rejected: %+v %v", state, err)
+	}
+	for _, mutation := range []string{
+		strings.Replace(valid, "UnitFileState=enabled", "UnitFileState=indirect", 1),
+		strings.Replace(valid, "UnitFileState=enabled", "UnitFileState=masked", 1),
+		strings.Replace(valid, "ActiveState=active", "ActiveState=activating", 1),
+		strings.Replace(valid, "ActiveState=active", "ActiveState=failed", 1),
+		strings.Replace(valid, "NeedDaemonReload=no", "NeedDaemonReload=yes", 1),
+		strings.Replace(valid, "DropInPaths=", "DropInPaths=/tmp/override.conf", 1),
+		valid + "UnitFileState=enabled\n",
+		strings.TrimSuffix(valid, "\n"),
+	} {
+		if _, err := parseLoadedServiceState(mutation, name); !errors.Is(err, osprovision.ErrUnsafe) {
+			t.Fatalf("untrusted state accepted: %q", mutation)
+		}
+	}
+}
+
+func TestInterruptedProvisioningRequiresExplicitReplay(t *testing.T) {
+	b, root, _, _ := setupBackend(t, osprovision.Install)
+	r := directory()
+	ctx := context.Background()
+	parent, name, missing, err := b.intentParent(r, true)
+	if err != nil || missing {
+		t.Fatalf("intent parent: %v, %v", missing, err)
+	}
+	if err := b.beginIntent(parent, name, b.config.Operation, r); err != nil {
+		t.Fatal(err)
+	}
+	unix.Close(parent)
+	if _, err := b.Inspect(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Create(ctx, r); !errors.Is(err, osprovision.ErrUnsafe) {
+		t.Fatalf("stale pending intent silently replayed: %v", err)
+	}
+	if err := b.ReplayPending(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Create(ctx, r); err != nil {
+		t.Fatalf("fresh approved create after replay: %v", err)
+	}
+	seen, err := b.Inspect(ctx, r)
+	if err != nil || !seen.OperatorOwned {
+		t.Fatalf("resource not owned after replay: %+v %v", seen, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "var/lib/codemcp/.broker.codemcp-intent")); !os.IsNotExist(err) {
+		t.Fatalf("intent survived committed create: %v", err)
+	}
+}
+
+func TestInterruptedUnitCreationIsReplayedOnlyForExactExpectedInode(t *testing.T) {
+	b, root, _, _ := setupBackend(t, osprovision.Install)
+	data := unitContents()["/etc/systemd/system/codemcp-credential-broker.service"]
+	r := unitWith(data)
+	ctx := context.Background()
+	parent, name, _, err := b.intentParent(r, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.beginIntent(parent, name, b.config.Operation, r); err != nil {
+		t.Fatal(err)
+	}
+	unix.Close(parent)
+	path := filepath.Join(root, "etc/systemd/system/codemcp-credential-broker.service")
+	if err := os.WriteFile(path, []byte("foreign"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ReplayPending(ctx, r); !errors.Is(err, osprovision.ErrUnsafe) {
+		t.Fatalf("changed unit accepted for recovery: %v", err)
+	}
+	if contents, err := os.ReadFile(path); err != nil || string(contents) != "foreign" {
+		t.Fatalf("replay destroyed foreign unit: %q %v", contents, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ReplayPending(ctx, r); err != nil {
+		t.Fatalf("owned pending unit not safely cleared: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("orphaned unit after replay: %v", err)
+	}
+	if err := b.ReplayPending(ctx, r); err != nil {
+		t.Fatalf("replay not idempotent: %v", err)
+	}
+}
+
+func TestNoImplicitParentCreationDuringInspection(t *testing.T) {
+	b, root, _, _ := setupBackend(t, osprovision.Install)
+	r := directory()
+	if _, err := b.Inspect(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "var/lib/codemcp")); !os.IsNotExist(err) {
+		t.Fatalf("diagnostic inspection created parent: %v", err)
+	}
+}
+
+func TestRepairCrashReplayAroundAtomicExchange(t *testing.T) {
+	for _, phase := range []string{"before-stage", "staged", "exchanged", "sealed", "backup-removed"} {
+		t.Run(phase, func(t *testing.T) {
+			install, root, _, _ := setupBackend(t, osprovision.Install)
+			old := unitWith(unitContents()["/etc/systemd/system/codemcp-credential-broker.service"])
+			if err := install.Create(context.Background(), old); err != nil {
+				t.Fatal(err)
+			}
+			newData := []byte("[Unit]\nDescription=Updated fixture\n[Service]\nExecStart=/usr/bin/true\n")
+			next := unitWith(newData)
+			fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			repair, err := newWithRoot(fd, os.Geteuid(), os.Getegid(), os.Geteuid,
+				Config{Operation: osprovision.Repair, Gate: &testGate{allow: true}, Units: map[string][]byte{next.Name: newData}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer repair.Close()
+			parent, name, _, err := repair.parent(next.Name, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			previous, exists, err := repair.readStamp(parent, name)
+			if err != nil || !exists {
+				t.Fatalf("old ownership not sealed: %v", err)
+			}
+			if err := repair.beginRepairIntent(parent, name, next, previous); err != nil {
+				t.Fatal(err)
+			}
+			if phase != "before-stage" {
+				if err := repair.stageRepairUnit(parent, name, newData); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if phase == "exchanged" || phase == "sealed" || phase == "backup-removed" {
+				if err := unix.Renameat2(parent, repairStageName(name), parent, name, unix.RENAME_EXCHANGE); err != nil {
+					t.Fatal(err)
+				}
+				if err := unix.Fsync(parent); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if phase == "sealed" || phase == "backup-removed" {
+				currentFD, err := child(parent, name, unix.O_RDONLY)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stamp, err := repair.stampFor(next, currentFD)
+				unix.Close(currentFD)
+				if err != nil || repair.replaceStamp(parent, name, stamp) != nil || unix.Fsync(parent) != nil {
+					t.Fatalf("fixture stamp update failed: %v", err)
+				}
+			}
+			if phase == "backup-removed" {
+				if err := unix.Unlinkat(parent, repairStageName(name), 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			unix.Close(parent)
+			if err := repair.ReplayPending(context.Background(), next); err != nil {
+				t.Fatalf("replay refused approved partial repair: %v", err)
+			}
+			seen, err := repair.Inspect(context.Background(), next)
+			want := old.Digest
+			if phase == "exchanged" || phase == "sealed" || phase == "backup-removed" {
+				want = next.Digest
+			}
+			if err != nil || !seen.OperatorOwned || seen.Digest != want {
+				t.Fatalf("replayed unit not sealed: %+v, %v; want %s", seen, err, want)
+			}
+			for _, name := range []string{
+				".codemcp-credential-broker.service.codemcp-intent",
+				".codemcp-credential-broker.service.codemcp-repair-backup",
+			} {
+				if _, err := os.Stat(filepath.Join(root, "etc/systemd/system", name)); !os.IsNotExist(err) {
+					t.Fatalf("pending repair artifact survived: %s: %v", name, err)
+				}
+			}
+			if err := repair.ReplayPending(context.Background(), next); err != nil {
+				t.Fatalf("repeated repair replay mutated state: %v", err)
+			}
+		})
+	}
+}
+
+func TestRepairRejectsForeignBackupBeforeAnyMutation(t *testing.T) {
+	install, root, _, _ := setupBackend(t, osprovision.Install)
+	old := unitWith(unitContents()["/etc/systemd/system/codemcp-credential-broker.service"])
+	if err := install.Create(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	newData := []byte("[Service]\nExecStart=/usr/bin/false\n")
+	next := unitWith(newData)
+	fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repair, err := newWithRoot(fd, os.Geteuid(), os.Getegid(), os.Geteuid,
+		Config{Operation: osprovision.Repair, Gate: &testGate{allow: true}, Units: map[string][]byte{next.Name: newData}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repair.Close()
+	backup := filepath.Join(root, "etc/systemd/system/.codemcp-credential-broker.service.codemcp-repair-backup")
+	if err := os.WriteFile(backup, []byte("preexisting"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := repair.Repair(context.Background(), next); !errors.Is(err, osprovision.ErrUnsafe) {
+		t.Fatalf("preexisting repair backup accepted: %v", err)
+	}
+	seen, err := repair.Inspect(context.Background(), old)
+	if err != nil || !seen.OperatorOwned || seen.Digest != old.Digest {
+		t.Fatalf("preexisting resource changed: %+v %v", seen, err)
 	}
 }

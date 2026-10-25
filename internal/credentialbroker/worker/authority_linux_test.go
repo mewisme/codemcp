@@ -14,6 +14,29 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestLinuxPrivilegedHelperRejectsNestedUserNamespaceMaps(t *testing.T) {
+	for _, tc := range []struct {
+		mapping string
+		valid   bool
+	}{
+		{"0 0 4294967295\n", true},
+		{"0 1000 1\n1 100000 65536\n", false},
+		{"0 0 1\n", false},
+		{"0 0 4294967296\n", false},
+		{"0 0 4294967295\n1 1 1\n", false},
+		{"invalid\n", false},
+	} {
+		if actual := linuxFullIdentityMap(tc.mapping); actual != tc.valid {
+			t.Fatalf("namespace identity map accepted=%v want=%v: %q", actual, tc.valid, tc.mapping)
+		}
+	}
+	if os.Getuid() != 0 || os.Geteuid() != 0 {
+		if err := linuxHelperPrivileges(); !errors.Is(err, ErrUnprovisioned) {
+			t.Fatalf("unprivileged process given root-helper capabilities: %v", err)
+		}
+	}
+}
+
 func TestLinuxAuthorityRefusesUnprivilegedProcess(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg, req := syntheticWorkerConfig()

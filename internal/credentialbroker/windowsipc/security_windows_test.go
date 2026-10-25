@@ -4,7 +4,6 @@ package windowsipc
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -81,7 +80,7 @@ func TestWindowsPipeACLRejectsUnsafeDescriptors(t *testing.T) {
 
 func TestWindowsBrokerOnlyAndUnsupportedJournalFailClosed(t *testing.T) {
 	cfg := fixture()
-	if _, err := NewServer(cfg, map[string]Handler{"scope.inspect": func(context.Context, Scope) error { return nil }}); !errors.Is(err, ErrDenied) {
+	if _, err := NewServer(cfg); !errors.Is(err, ErrDenied) {
 		t.Fatalf("server started under non-broker principal: %v", err)
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
@@ -93,11 +92,11 @@ func TestWindowsBrokerOnlyAndUnsupportedJournalFailClosed(t *testing.T) {
 		cfg.ControllerSID = "S-1-5-19"
 	}
 	cfg.JournalDir = t.TempDir()
-	if _, err := NewServer(cfg, map[string]Handler{"scope.inspect": func(context.Context, Scope) error { return nil }}); !errors.Is(err, ErrDenied) {
+	if _, err := NewServer(cfg); !errors.Is(err, ErrDenied) {
 		t.Fatalf("unprovisioned journal was accepted: %v", err)
 	}
 	cfg.WorkerSID = cfg.BrokerSID
-	if _, err := NewServer(cfg, map[string]Handler{"scope.inspect": func(context.Context, Scope) error { return nil }}); !errors.Is(err, ErrDenied) {
+	if _, err := NewServer(cfg); !errors.Is(err, ErrDenied) {
 		t.Fatalf("same worker/broker SID was accepted: %v", err)
 	}
 }

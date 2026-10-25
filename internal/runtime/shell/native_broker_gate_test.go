@@ -173,3 +173,31 @@ func TestNativeAdmissionPreflightRejectsSameUIDAndNilContext(t *testing.T) {
 		t.Fatalf("same-UID worker admitted to native readiness: %v", err)
 	}
 }
+
+func TestForgedBrokerReadinessCannotFallBackToSameUserExecution(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	manager, workspaceID, _ := newShellTestManager(t)
+	uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
+	worker := NativeWorkerPrincipal{UserID: uid + 1, GroupID: gid + 1}
+	gate := &NativeBrokerGate{
+		config: credentialbroker.Config{BrokerUID: int(uid + 2), ControllerUID: int(uid + 3), SocketGID: int(gid + 4)},
+		probe: func(context.Context, credentialbroker.Config) (credentialbroker.Status, error) {
+			return credentialbroker.Status{Version: credentialbroker.ProtocolVersion, State: "READY"}, nil
+		},
+	}
+	if err := manager.SetNativeAgentLauncher(&osNativeWorkerLauncher{principal: worker, readiness: gate}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := agentTestContext("agent_ace01234babe5678", 1)
+	cleanupRejectedNativeAgentFixture(t, ctx)
+	if _, err := manager.Exec(ctx, workspaceID, "echo unauthorized"); !errors.Is(err, ErrProtectedBrokerNotReady) {
+		t.Fatalf("forged READY allowed foreground native worker or fallback: %v", err)
+	}
+	processes := NewProcessManager(manager.workspaces, manager)
+	if _, err := processes.Start(ctx, workspaceID, "echo unauthorized"); !errors.Is(err, ErrAgentProcessIsolationUnavailable) {
+		t.Fatalf("forged READY allowed background native worker or fallback: %v", err)
+	}
+	if state, err := processes.StatusContext(ctx, workspaceID, ""); err != nil || len(state) != 0 {
+		t.Fatalf("rejected background worker was registered: %v %#v", err, state)
+	}
+}

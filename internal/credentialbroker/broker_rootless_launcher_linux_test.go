@@ -116,7 +116,11 @@ func TestRootlessMultiUIDAcceptance(t *testing.T) {
 	defer cancel()
 	preflight := exec.CommandContext(ctx, unshare, append(append([]string{}, args...), "true")...)
 	if out, err := preflight.CombinedOutput(); err != nil {
-		unavailable(fmt.Sprintf("kernel or mapping helpers denied user namespace: %v (%s)", err, strings.TrimSpace(string(out))))
+		reason := fmt.Sprintf("multi-UID user namespace preflight failed: %v (%s)", err, strings.TrimSpace(string(out)))
+		if rootlessKernelUnavailable(string(out)) {
+			unavailable(reason)
+		}
+		t.Fatal("ROOTLESS_E2E NOT_VERIFIED: " + reason)
 	}
 	binary, err := os.Executable()
 	if err != nil {
@@ -132,6 +136,33 @@ func TestRootlessMultiUIDAcceptance(t *testing.T) {
 	t.Logf("rootless kernel acceptance:\n%s", output)
 	if err != nil {
 		t.Fatalf("ROOTLESS_E2E acceptance failed after namespace preflight: %v", err)
+	}
+}
+
+func rootlessKernelUnavailable(output string) bool {
+	output = strings.ToLower(output)
+	return strings.Contains(output, "unshare failed: operation not permitted") ||
+		strings.Contains(output, "unshare failed: permission denied") ||
+		strings.Contains(output, "unshare failed: function not implemented") ||
+		strings.Contains(output, "unshare failed: not supported")
+}
+
+func TestRootlessKernelPreflightClassification(t *testing.T) {
+	for _, tc := range []struct {
+		output  string
+		missing bool
+	}{
+		{"unshare: unshare failed: Operation not permitted", true},
+		{"unshare: unshare failed: Permission denied", true},
+		{"unshare: failed to execute newuidmap: No such file or directory", false},
+		{"newuidmap: uid range not allowed", false},
+		{"newgidmap: write to gid_map failed: Operation not permitted", false},
+		{"unshare: unrecognized option '--map-users'", false},
+		{"unshare: invalid mapping argument", false},
+	} {
+		if rootlessKernelUnavailable(tc.output) != tc.missing {
+			t.Fatalf("preflight misclassified %q", tc.output)
+		}
 	}
 }
 

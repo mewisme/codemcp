@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"context"
 	"errors"
 	"os"
 	"testing"
@@ -33,6 +34,32 @@ func TestBrokerBackedNativeWorkerIdentityMustDifferFromBrokerAndController(t *te
 	}
 	if err := validateBrokerWorkerSeparation(cfg, NativeWorkerPrincipal{UserID: worker, GroupID: 51020}); err != nil {
 		t.Fatalf("distinct worker principal was incorrectly denied: %v", err)
+	}
+}
+
+func TestBrokerReadinessCannotAuthorizeHostUIDOrGIDWorker(t *testing.T) {
+	uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
+	checks := 0
+	gate := &NativeBrokerGate{
+		config: credentialbroker.Config{BrokerUID: int(uid + 2), ControllerUID: int(uid + 3), SocketGID: int(gid + 4)},
+		probe: func(context.Context, credentialbroker.Config) (credentialbroker.Status, error) {
+			checks++
+			return credentialbroker.Status{Version: credentialbroker.ProtocolVersion, State: "READY"}, nil
+		},
+	}
+	for _, principal := range []NativeWorkerPrincipal{
+		{UserID: uid, GroupID: gid + 1},
+		{UserID: uid + 1, GroupID: gid},
+		{UserID: uid + 2, GroupID: gid + 1},
+		{UserID: uid + 3, GroupID: gid + 1},
+	} {
+		launcher := &osNativeWorkerLauncher{principal: principal, readiness: gate}
+		if err := launcher.CheckNativeAdmission(context.Background()); err == nil {
+			t.Fatalf("unsafe worker principal accepted forged broker readiness: %#v", principal)
+		}
+	}
+	if checks != 0 {
+		t.Fatalf("unsafe worker identity reached forged broker status: %d", checks)
 	}
 }
 

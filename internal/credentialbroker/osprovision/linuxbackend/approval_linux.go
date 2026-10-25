@@ -238,7 +238,7 @@ func (a *ApprovalAuthority) Issue(ctx context.Context, p osprovision.Proposal, c
 	var peer *unix.Ucred
 	if err := raw.Control(func(fd uintptr) {
 		peer, err = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
-	}); err != nil || peer == nil || peer.Uid != 0 || peer.Pid <= 0 {
+	}); err != nil || peer == nil || peer.Uid != 0 || peer.Pid <= 0 || int(peer.Pid) == os.Getpid() {
 		return osprovision.Receipt{}, osprovision.ErrAuthority
 	}
 	ns, err := os.Readlink("/proc/" + strconv.Itoa(int(peer.Pid)) + "/ns/user")
@@ -251,12 +251,40 @@ func (a *ApprovalAuthority) Issue(ctx context.Context, p osprovision.Proposal, c
 			return osprovision.Receipt{}, osprovision.ErrAuthority
 		}
 	}
-	return a.issueForOperator(ctx, p, "uid:0")
+	operator, err := verifiedLoginUID(int(peer.Pid))
+	if err != nil {
+		return osprovision.Receipt{}, osprovision.ErrAuthority
+	}
+	return a.issueForOperator(ctx, p, operator)
+}
+
+func verifiedLoginUID(pid int) (string, error) {
+	if pid <= 0 {
+		return "", osprovision.ErrAuthority
+	}
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/loginuid")
+	if err != nil || len(data) > 32 {
+		return "", osprovision.ErrAuthority
+	}
+	uid, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 32)
+	if err != nil || uid == 0 || uid == 4294967295 {
+		return "", osprovision.ErrAuthority
+	}
+	return "loginuid:" + strconv.FormatUint(uid, 10), nil
+}
+
+func validOperator(operator string) bool {
+	id, ok := strings.CutPrefix(operator, "loginuid:")
+	if !ok || id == "" || strings.TrimLeft(id, "0123456789") != "" {
+		return false
+	}
+	uid, err := strconv.ParseUint(id, 10, 32)
+	return err == nil && uid != 0 && uid != 4294967295 && strconv.FormatUint(uid, 10) == id
 }
 
 func (a *ApprovalAuthority) issueForOperator(ctx context.Context, p osprovision.Proposal, operator string) (osprovision.Receipt, error) {
 	digest, err := osprovision.Digest(p)
-	if err != nil || operator != "uid:0" {
+	if err != nil || !validOperator(operator) {
 		return osprovision.Receipt{}, osprovision.ErrAuthority
 	}
 	a.mu.Lock()
@@ -332,7 +360,7 @@ func (a *ApprovalAuthority) checkQuota() error {
 }
 
 func (a *ApprovalAuthority) consume(receipt osprovision.Receipt) error {
-	if len(receipt.Nonce) != 64 || len(receipt.ProposalDigest) != 64 || receipt.Operator != "uid:0" {
+	if len(receipt.Nonce) != 64 || len(receipt.ProposalDigest) != 64 || !validOperator(receipt.Operator) {
 		return osprovision.ErrAuthority
 	}
 	name := receiptName(receipt)

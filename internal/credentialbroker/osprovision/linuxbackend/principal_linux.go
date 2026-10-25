@@ -53,26 +53,29 @@ func (SystemPrincipals) Inspect(ctx context.Context, r osprovision.Resource) (Pr
 	if err != nil {
 		return state, err
 	}
-	if userExists != uidExists || groupExists != gidExists || userExists != groupExists {
+	if userExists != uidExists || groupExists != gidExists || (userExists && !groupExists) {
 		return state, osprovision.ErrUnsafe
 	}
-	if !userExists {
+	if !userExists && !groupExists {
 		return state, nil
 	}
-	u := strings.Split(strings.TrimSpace(userText), ":")
-	uByID := strings.Split(strings.TrimSpace(uidText), ":")
 	g := strings.Split(strings.TrimSpace(groupText), ":")
 	gByID := strings.Split(strings.TrimSpace(gidText), ":")
-	if len(u) != 7 || len(uByID) != 7 || len(g) != 4 || len(gByID) != 4 ||
-		userText != uidText || groupText != gidText ||
-		u[0] != r.Name || u[2] != strconv.Itoa(r.UID) || u[3] != strconv.Itoa(r.GID) ||
-		u[5] != "/nonexistent" || u[6] != "/usr/sbin/nologin" ||
-		g[0] != r.Name || g[2] != strconv.Itoa(r.GID) {
+	if len(g) != 4 || len(gByID) != 4 || groupText != gidText || g[0] != r.Name || g[2] != strconv.Itoa(r.GID) {
 		return state, osprovision.ErrUnsafe
 	}
-	state = PrincipalState{UserExists: true, GroupExists: true, UID: r.UID, GID: r.GID, GroupEmpty: g[3] == ""}
+	state = PrincipalState{UserExists: userExists, GroupExists: true, UID: r.UID, GID: r.GID, GroupEmpty: g[3] == ""}
 	if !state.GroupEmpty {
 		return state, osprovision.ErrUnsafe
+	}
+	if userExists {
+		u := strings.Split(strings.TrimSpace(userText), ":")
+		uByID := strings.Split(strings.TrimSpace(uidText), ":")
+		if len(u) != 7 || len(uByID) != 7 || userText != uidText || u[0] != r.Name ||
+			u[2] != strconv.Itoa(r.UID) || u[3] != strconv.Itoa(r.GID) ||
+			u[5] != "/nonexistent" || u[6] != "/usr/sbin/nologin" {
+			return PrincipalState{}, osprovision.ErrUnsafe
+		}
 	}
 	return state, nil
 }
@@ -181,7 +184,7 @@ func (b *Backend) inspectPrincipal(r osprovision.Resource) (osprovision.Observat
 	return o, nil
 }
 
-func (b *Backend) createPrincipal(ctx context.Context, r osprovision.Resource) error {
+func (b *Backend) createPrincipal(ctx context.Context, r osprovision.Resource) (err error) {
 	before, err := b.inspectPrincipal(r)
 	if err != nil {
 		return err
@@ -203,18 +206,48 @@ func (b *Backend) createPrincipal(ctx context.Context, r osprovision.Resource) e
 	if err := b.config.Principals.AddGroup(ctx, r); err != nil {
 		return err
 	}
-	if err := b.config.Principals.AddUser(ctx, r); err != nil {
-		if rollback := b.config.Principals.DeleteGroup(ctx, r); rollback != nil {
-			return errors.Join(err, fmt.Errorf("group rollback requires reconciliation: %w", rollback))
+	defer func() {
+		if err == nil {
+			return
 		}
+		if rollback := b.rollbackPrincipalCreation(ctx, r, parent, name); rollback != nil {
+			err = errors.Join(err, fmt.Errorf("principal creation requires reconciliation: %w", rollback))
+		}
+	}()
+	if err = b.config.Principals.AddUser(ctx, r); err != nil {
 		return err
 	}
-	state, err := b.config.Principals.Inspect(ctx, r)
-	if err != nil || !state.UserExists || !state.GroupExists || !state.GroupEmpty || state.UID != r.UID || state.GID != r.GID {
-		return osprovision.ErrUnsafe
+	state, inspectionErr := b.config.Principals.Inspect(ctx, r)
+	if inspectionErr != nil || !state.UserExists || !state.GroupExists || !state.GroupEmpty || state.UID != r.UID || state.GID != r.GID {
+		return errors.Join(osprovision.ErrUnsafe, inspectionErr)
 	}
 	stamp := ownership{Kind: osprovision.Principal, Name: r.Name, UID: r.UID, GID: r.GID}
 	return b.createStamp(parent, name, stamp)
+}
+
+func (b *Backend) rollbackPrincipalCreation(ctx context.Context, r osprovision.Resource, parent int, name string) error {
+	state, err := b.config.Principals.Inspect(ctx, r)
+	if err != nil || !state.GroupExists || !state.GroupEmpty || state.UID != r.UID || state.GID != r.GID {
+		return osprovision.ErrUnsafe
+	}
+	stamp, exists, err := b.readStamp(parent, name)
+	if err != nil || (exists && stamp != (ownership{Kind: osprovision.Principal, Name: r.Name, UID: r.UID, GID: r.GID})) {
+		return osprovision.ErrUnsafe
+	}
+	if state.UserExists {
+		if err := b.config.Principals.DeleteUser(ctx, r); err != nil {
+			return err
+		}
+	}
+	if err := b.config.Principals.DeleteGroup(ctx, r); err != nil {
+		return err
+	}
+	if exists {
+		if err := unix.Unlinkat(parent, "."+name+markerSuffix, 0); err != nil {
+			return err
+		}
+	}
+	return unix.Fsync(parent)
 }
 
 func (b *Backend) removePrincipal(ctx context.Context, r osprovision.Resource) error {

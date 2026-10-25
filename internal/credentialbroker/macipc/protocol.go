@@ -35,17 +35,17 @@ var (
 )
 
 type Config struct {
-	SocketPath        string
-	PlistPath         string
-	HelperPath        string
-	Label             string
-	ControllerKeyPath string
-	HelperKeyPath     string
-	ReplayDir         string
-	ControllerUID     uint32
-	WorkerUID         uint32
-	SocketGID         uint32
-	Scope             Scope
+	SocketPath        string `json:"socket_path"`
+	PlistPath         string `json:"plist_path"`
+	HelperPath        string `json:"helper_path"`
+	Label             string `json:"label"`
+	ControllerKeyPath string `json:"controller_key_path"`
+	HelperKeyPath     string `json:"helper_key_path"`
+	ReplayDir         string `json:"replay_dir"`
+	ControllerUID     uint32 `json:"controller_uid"`
+	WorkerUID         uint32 `json:"worker_uid"`
+	SocketGID         uint32 `json:"socket_gid"`
+	Scope             Scope  `json:"scope"`
 }
 
 type Scope struct {

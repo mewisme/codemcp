@@ -67,6 +67,62 @@ func (SystemctlExecutor) ExecuteService(ctx context.Context, action osprovision.
 	}
 }
 
+func (SystemctlExecutor) InspectService(ctx context.Context, name string) (osprovision.ServiceState, error) {
+	if name != "codemcp-credential-broker.service" && name != "codemcp-worker-helper.service" {
+		return osprovision.ServiceState{}, osprovision.ErrUnsafe
+	}
+	output, err := boundedPrincipalCommand(ctx, "/usr/bin/systemctl", "--system", "--no-pager", "show", name,
+		"--property=Id", "--property=LoadState", "--property=FragmentPath", "--property=DropInPaths",
+		"--property=Transient", "--property=NeedDaemonReload", "--property=UnitFileState", "--property=ActiveState")
+	if err != nil {
+		return osprovision.ServiceState{}, osprovision.ErrUnsafe
+	}
+	return parseLoadedServiceState(output, name)
+}
+
+func parseLoadedServiceState(output, name string) (osprovision.ServiceState, error) {
+	var state osprovision.ServiceState
+	if !strings.HasSuffix(output, "\n") || len(output) > 8192 {
+		return state, osprovision.ErrUnsafe
+	}
+	fields := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSuffix(output, "\n"), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || key == "" || strings.ContainsAny(key+value, "\r\n") {
+			return state, osprovision.ErrUnsafe
+		}
+		if _, exists := fields[key]; exists {
+			return state, osprovision.ErrUnsafe
+		}
+		fields[key] = value
+	}
+	if len(fields) != 8 {
+		return state, osprovision.ErrUnsafe
+	}
+	baseline := ""
+	for _, key := range []string{"Id", "LoadState", "FragmentPath", "DropInPaths", "Transient", "NeedDaemonReload"} {
+		baseline += key + "=" + fields[key] + "\n"
+	}
+	if !verifiedLoadedUnit(baseline, name) {
+		return state, osprovision.ErrUnsafe
+	}
+	switch fields["UnitFileState"] {
+	case "enabled":
+		state.Enabled = true
+	case "disabled":
+	default:
+		return state, osprovision.ErrUnsafe
+	}
+	switch fields["ActiveState"] {
+	case "active":
+		state.Active = true
+	case "inactive":
+	default:
+		return state, osprovision.ErrUnsafe
+	}
+	return state, nil
+}
+
 func verifiedLoadedUnit(output, name string) bool {
 	if !strings.HasSuffix(output, "\n") || len(output) > 8192 {
 		return false
@@ -89,6 +145,9 @@ func verifiedLoadedUnit(output, name string) bool {
 
 type ServiceExecutor interface {
 	ExecuteService(context.Context, osprovision.ServiceAction, string) error
+}
+type ServiceInspector interface {
+	InspectService(context.Context, string) (osprovision.ServiceState, error)
 }
 
 type Config struct {
@@ -459,6 +518,38 @@ func (b *Backend) Create(ctx context.Context, r osprovision.Resource) error {
 	if err := b.check(ctx, r, b.config.Operation); err != nil {
 		return err
 	}
+	before, err := b.inspect(r)
+	if err != nil {
+		return err
+	}
+	if before.Exists {
+		return osprovision.ErrUnsafe
+	}
+	parent, name, missing, err := b.intentParent(r, true)
+	if err != nil {
+		return err
+	}
+	if missing {
+		return osprovision.ErrUnsafe
+	}
+	defer unix.Close(parent)
+	if err := b.beginIntent(parent, name, b.config.Operation, r); err != nil {
+		return err
+	}
+	if err := b.createResource(ctx, r); err != nil {
+		if cleanup := b.replayIntent(ctx, parent, name, r); cleanup != nil {
+			return errors.Join(err, fmt.Errorf("provisioning recovery required: %w", cleanup))
+		}
+		return err
+	}
+	after, err := b.inspect(r)
+	if err != nil || !after.OperatorOwned || !matchesIntent(r, after, b.rootUID, b.rootGID) {
+		return osprovision.ErrUnsafe
+	}
+	return b.clearIntent(parent, name)
+}
+
+func (b *Backend) createResource(ctx context.Context, r osprovision.Resource) error {
 	if r.Kind == osprovision.Principal {
 		return b.createPrincipal(ctx, r)
 	}
@@ -607,54 +698,7 @@ func (b *Backend) Repair(ctx context.Context, r osprovision.Resource) error {
 	if err != nil {
 		return err
 	}
-	before, err := b.inspect(r)
-	if err != nil {
-		return err
-	}
-	if !before.Exists || !before.OperatorOwned {
-		return osprovision.ErrUnsafe
-	}
-	parent, name, _, err := b.parent(r.Name, false)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(parent)
-	original, err := child(parent, name, unix.O_RDONLY)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(original)
-	identity, err := b.ownedCurrent(parent, name, r, original)
-	if err != nil {
-		return err
-	}
-	stage, err := b.stageUnit(parent, data)
-	if err != nil {
-		return err
-	}
-	defer unix.Unlinkat(parent, stage, 0)
-	if err := b.verifyInode(parent, name, identity); err != nil {
-		return err
-	}
-	if err := unix.Renameat(parent, stage, parent, name); err != nil {
-		return err
-	}
-	fd, err := child(parent, name, unix.O_RDONLY)
-	if err != nil {
-		return err
-	}
-	newStamp, err := b.stampFor(r, fd)
-	unix.Close(fd)
-	if err != nil {
-		return err
-	}
-	if newStamp.Digest != r.Digest || newStamp.UID != b.rootUID || newStamp.GID != b.rootGID || newStamp.Mode != 0644 {
-		return osprovision.ErrUnsafe
-	}
-	if err := b.replaceStamp(parent, name, newStamp); err != nil {
-		return err
-	}
-	return unix.Fsync(parent)
+	return b.repairUnit(ctx, r, data)
 }
 
 func (b *Backend) replaceStamp(parent int, name string, stamp ownership) error {
@@ -759,7 +803,33 @@ func (b *Backend) Remove(ctx context.Context, r osprovision.Resource) error {
 	if err := b.check(ctx, r, osprovision.Uninstall); err != nil {
 		return err
 	}
-	return b.removeOwned(ctx, r)
+	before, err := b.inspect(r)
+	if err != nil {
+		return err
+	}
+	if !before.OperatorOwned || !matchesIntent(r, before, b.rootUID, b.rootGID) {
+		return osprovision.ErrUnsafe
+	}
+	if r.Kind == osprovision.Unit {
+		if err := b.unitInactive(ctx, r); err != nil {
+			return err
+		}
+	}
+	parent, name, missing, err := b.intentParent(r, false)
+	if err != nil {
+		return err
+	}
+	if missing {
+		return osprovision.ErrUnsafe
+	}
+	defer unix.Close(parent)
+	if err := b.beginIntent(parent, name, osprovision.Uninstall, r); err != nil {
+		return err
+	}
+	if err := b.removeOwned(ctx, r); err != nil {
+		return fmt.Errorf("uninstall replay required: %w", err)
+	}
+	return b.clearIntent(parent, name)
 }
 
 func (b *Backend) UndoCreated(ctx context.Context, r osprovision.Resource) error {
@@ -837,10 +907,13 @@ func (b *Backend) Service(ctx context.Context, action osprovision.ServiceAction,
 func (b *Backend) UndoService(ctx context.Context, action osprovision.ServiceAction, r osprovision.Resource) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.config.Operation != osprovision.Install && b.config.Operation != osprovision.Repair {
+	if !validOperation(b.config.Operation) {
 		return osprovision.ErrAuthority
 	}
-	if action != osprovision.StopService && action != osprovision.DisableService {
+	if b.config.Operation == osprovision.Uninstall && action != osprovision.StartService && action != osprovision.EnableService {
+		return osprovision.ErrAuthority
+	}
+	if b.config.Operation != osprovision.Uninstall && action != osprovision.StopService && action != osprovision.DisableService {
 		return osprovision.ErrAuthority
 	}
 	return b.service(ctx, action, r, true)
@@ -864,7 +937,11 @@ func (b *Backend) service(ctx context.Context, action osprovision.ServiceAction,
 	if !seen.Exists || !seen.OperatorOwned || seen.Digest != r.Digest {
 		return osprovision.ErrUnsafe
 	}
-	if b.config.Operation == osprovision.Uninstall {
+	if rollback {
+		if b.config.Operation == osprovision.Uninstall && action != osprovision.StartService && action != osprovision.EnableService {
+			return osprovision.ErrAuthority
+		}
+	} else if b.config.Operation == osprovision.Uninstall {
 		if action != osprovision.StopService && action != osprovision.DisableService {
 			return osprovision.ErrAuthority
 		}
@@ -872,4 +949,24 @@ func (b *Backend) service(ctx context.Context, action osprovision.ServiceAction,
 		return osprovision.ErrAuthority
 	}
 	return service.ExecuteService(ctx, action, path.Base(r.Name))
+}
+
+func (b *Backend) InspectService(ctx context.Context, r osprovision.Resource) (osprovision.ServiceState, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if r.Kind != osprovision.Unit || !allowed(r) {
+		return osprovision.ServiceState{}, osprovision.ErrUnsafe
+	}
+	if err := b.authorize(ctx, &r, b.config.Operation); err != nil {
+		return osprovision.ServiceState{}, err
+	}
+	inspector, ok := b.config.Executor.(ServiceInspector)
+	if !ok {
+		return osprovision.ServiceState{}, osprovision.ErrUnsupported
+	}
+	seen, err := b.inspect(r)
+	if err != nil || !seen.Exists || !seen.OperatorOwned || seen.Digest != r.Digest {
+		return osprovision.ServiceState{}, osprovision.ErrUnsafe
+	}
+	return inspector.InspectService(ctx, path.Base(r.Name))
 }

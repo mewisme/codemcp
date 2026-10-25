@@ -46,8 +46,9 @@ type launchdDict struct {
 	Items []launchdItem `xml:",any"`
 }
 type launchdItem struct {
-	XMLName xml.Name
-	Value   string `xml:",chardata"`
+	XMLName  xml.Name
+	Value    string        `xml:",chardata"`
+	Children []launchdItem `xml:",any"`
 }
 
 func plistProperties(data []byte) (map[string]string, error) {
@@ -56,14 +57,25 @@ func plistProperties(data []byte) (map[string]string, error) {
 		return nil, err
 	}
 	values := map[string]string{}
-	for i := 0; i+1 < len(p.Dict.Items); i++ {
-		if p.Dict.Items[i].XMLName.Local != "key" {
-			continue
+	seen := map[string]bool{}
+	for i := 0; i < len(p.Dict.Items); i += 2 {
+		if i+1 >= len(p.Dict.Items) || p.Dict.Items[i].XMLName.Local != "key" {
+			return nil, ErrUnprovisioned
 		}
 		key := strings.TrimSpace(p.Dict.Items[i].Value)
-		i++
-		if p.Dict.Items[i].XMLName.Local == "string" {
-			values[key] = strings.TrimSpace(p.Dict.Items[i].Value)
+		if key == "" || seen[key] {
+			return nil, ErrUnprovisioned
+		}
+		seen[key] = true
+		if p.Dict.Items[i+1].XMLName.Local == "string" {
+			values[key] = strings.TrimSpace(p.Dict.Items[i+1].Value)
+		} else if key == "ProgramArguments" && p.Dict.Items[i+1].XMLName.Local == "array" &&
+			len(p.Dict.Items[i+1].Children) == 1 &&
+			p.Dict.Items[i+1].Children[0].XMLName.Local == "string" &&
+			len(p.Dict.Items[i+1].Children[0].Children) == 0 {
+			values[key] = strings.TrimSpace(p.Dict.Items[i+1].Children[0].Value)
+		} else if key == "ProgramArguments" {
+			return nil, ErrUnprovisioned
 		}
 	}
 	return values, nil
@@ -130,10 +142,13 @@ func inspectDarwin(cfg Config, probe darwinProbe) (Report, error) {
 	if label == "" || strings.ContainsAny(label, "/\\ \t\r\n") || fields["UserName"] != cfg.Principals.Broker {
 		return report, ErrUnprovisioned
 	}
-	if program := fields["Program"]; program != "" && filepath.Clean(program) != filepath.Clean(cfg.HelperPath) {
-		return report, ErrUnprovisioned
-	}
-	if fields["Program"] == "" && !strings.Contains(string(data), "<string>"+cfg.HelperPath+"</string>") {
+	// A matching executable string elsewhere in a plist (e.g. a log path)
+	// does not establish execution. Either a Program or a single-element
+	// ProgramArguments must pin exactly the expected executable, without
+	// unreviewed argv flags or environment-dependent shell wrappers.
+	if (fields["Program"] == "" && fields["ProgramArguments"] == "") ||
+		(fields["Program"] != "" && fields["Program"] != cfg.HelperPath) ||
+		(fields["ProgramArguments"] != "" && fields["ProgramArguments"] != cfg.HelperPath) {
 		return report, ErrUnprovisioned
 	}
 	state, err := probe.launchctl(label)

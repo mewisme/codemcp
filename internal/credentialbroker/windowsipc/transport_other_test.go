@@ -10,7 +10,7 @@ import (
 
 func TestUnsupportedOutsideWindows(t *testing.T) {
 	cfg := fixture()
-	server, err := NewServer(cfg, map[string]Handler{"scope.inspect": func(context.Context, Scope) error { return nil }})
+	server, err := NewServer(cfg)
 	if server != nil || !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("non-Windows server supported: %v", err)
 	}

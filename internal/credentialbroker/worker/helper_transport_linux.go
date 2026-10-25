@@ -134,12 +134,6 @@ func (s *LinuxHelperServer) ServeListener(ctx context.Context, listener *net.Uni
 	}
 	defer func() {
 		_ = listener.Close()
-		current, err := helperSocketIdentity(path, s.config.BrokerGID, true)
-		if err == nil && sameHelperEndpoint(pinned, current) {
-			_ = os.Remove(path)
-		}
-	}()
-	defer func() {
 		current, checkErr := helperSocketIdentity(path, s.config.BrokerGID, true)
 		if checkErr == nil && sameHelperEndpoint(pinned, current) {
 			_ = os.Remove(path)

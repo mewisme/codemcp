@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -42,7 +43,7 @@ func NewLinuxPrivilegedAuthority(cfg Config) (*LinuxPrivilegedAuthority, error) 
 }
 
 func linuxHelperPrivileges() error {
-	if os.Getuid() != 0 || os.Geteuid() != 0 {
+	if os.Getuid() != 0 || os.Geteuid() != 0 || !linuxInitialNamespaceRoot() {
 		return ErrUnprovisioned
 	}
 	header := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
@@ -56,6 +57,42 @@ func linuxHelperPrivileges() error {
 		}
 	}
 	return nil
+}
+
+// Root inside a nested unprivileged user namespace is not an OS-level
+// privileged helper: CAP_SETUID and filesystem ownership are scoped to that
+// namespace. Never promote a rootless fixture's capabilities into authority
+// over the host's independently provisioned broker/worker identities.
+func linuxInitialNamespaceRoot() bool {
+	self, err := os.Readlink("/proc/self/ns/user")
+	if err != nil {
+		return false
+	}
+	init, err := os.Readlink("/proc/1/ns/user")
+	if err != nil || init != self {
+		return false
+	}
+	for _, path := range []string{"/proc/self/uid_map", "/proc/self/gid_map", "/proc/1/uid_map", "/proc/1/gid_map"} {
+		mapped, err := os.ReadFile(path)
+		if err != nil || !linuxFullIdentityMap(string(mapped)) {
+			return false
+		}
+	}
+	return true
+}
+
+func linuxFullIdentityMap(value string) bool {
+	parts := strings.Fields(value)
+	if len(parts) != 3 {
+		return false
+	}
+	for i, expected := range []uint64{0, 0, 4294967295} {
+		n, err := strconv.ParseUint(parts[i], 10, 64)
+		if err != nil || n != expected {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *LinuxPrivilegedAuthority) validateLease(lease RootLease) error {

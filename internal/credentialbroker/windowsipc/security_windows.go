@@ -228,9 +228,8 @@ type journal struct {
 }
 
 func newJournal(cfg Config, p principals) (*journal, error) {
-	dir := filepath.Clean(cfg.JournalDir)
-	volume := filepath.VolumeName(dir)
-	if len(volume) != 2 || volume[1] != ':' || !filepath.IsAbs(dir) || strings.HasPrefix(dir, `\\`) || dir == filepath.Clean(volume+`\`) {
+	dir, err := keyPath(cfg.JournalDir)
+	if err != nil || verifyLocalParents(dir) != nil {
 		return nil, ErrDenied
 	}
 	path, err := windows.UTF16PtrFromString(dir)

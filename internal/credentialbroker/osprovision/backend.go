@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"time"
 )
 
 var (
@@ -91,6 +92,13 @@ const (
 
 type ServiceBackend interface {
 	Service(context.Context, ServiceAction, Resource) error
+}
+type ServiceState struct {
+	Enabled bool
+	Active  bool
+}
+type ServiceStateBackend interface {
+	InspectService(context.Context, Resource) (ServiceState, error)
 }
 type RollbackBackend interface {
 	UndoCreated(context.Context, Resource) error
@@ -239,9 +247,11 @@ func Execute(ctx context.Context, p Proposal, receipt Receipt, a Authority, b Ba
 		if err == nil {
 			return
 		}
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
 		for i := len(created) - 1; i >= 0; i-- {
 			r := created[i]
-			o, e := b.Inspect(ctx, r)
+			o, e := b.Inspect(rollbackCtx, r)
 			if e != nil || !o.Exists || !o.SafeChain || !o.NoFollow || !o.OperatorOwned || !matches(r, o) {
 				result.Events = append(result.Events, Event{"rollback", r, "manual-reconciliation-required"})
 				continue
@@ -249,7 +259,7 @@ func Execute(ctx context.Context, p Proposal, receipt Receipt, a Authority, b Ba
 			if r.Kind == Unit {
 				if serviceRollback, ok := b.(ServiceRollbackBackend); ok {
 					for _, action := range []ServiceAction{StopService, DisableService} {
-						if e = serviceRollback.UndoService(ctx, action, r); e != nil {
+						if e = serviceRollback.UndoService(rollbackCtx, action, r); e != nil {
 							result.Events = append(result.Events, Event{"rollback", r, "service-reconciliation-required"})
 							break
 						}
@@ -260,9 +270,9 @@ func Execute(ctx context.Context, p Proposal, receipt Receipt, a Authority, b Ba
 				}
 			}
 			if undo, ok := b.(RollbackBackend); ok {
-				e = undo.UndoCreated(ctx, r)
+				e = undo.UndoCreated(rollbackCtx, r)
 			} else {
-				e = b.Remove(ctx, r)
+				e = b.Remove(rollbackCtx, r)
 			}
 			if e != nil {
 				result.Events = append(result.Events, Event{"rollback", r, "failed"})
@@ -273,10 +283,88 @@ func Execute(ctx context.Context, p Proposal, receipt Receipt, a Authority, b Ba
 	}()
 	unitsChanged := false
 	services, hasServices := b.(ServiceBackend)
+	states, hasStates := b.(ServiceStateBackend)
 	for _, r := range p.Resources {
-		if r.Kind == Unit && !hasServices {
+		if r.Kind == Unit && (!hasServices || !hasStates) {
 			return result, ErrUnsupported
 		}
+	}
+	type serviceChange struct {
+		resource Resource
+		before   ServiceState
+		after    ServiceState
+	}
+	serviceChanges := []serviceChange{}
+	defer func() {
+		if err == nil {
+			return
+		}
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		for i := len(serviceChanges) - 1; i >= 0; i-- {
+			change := serviceChanges[i]
+			current, e := states.InspectService(rollbackCtx, change.resource)
+			if e == nil && current == change.before {
+				continue
+			}
+			if e != nil || current != change.after {
+				result.Events = append(result.Events, Event{"service-rollback", change.resource, "manual-reconciliation-required"})
+				err = errors.Join(err, fmt.Errorf("%w: service state cannot be safely restored: %s", ErrUnsafe, change.resource.Name))
+				continue
+			}
+			var actions []ServiceAction
+			if change.before.Active && !current.Active {
+				actions = append(actions, StartService)
+			} else if !change.before.Active && current.Active {
+				actions = append(actions, StopService)
+			}
+			if change.before.Enabled && !current.Enabled {
+				actions = append(actions, EnableService)
+			} else if !change.before.Enabled && current.Enabled {
+				actions = append(actions, DisableService)
+			}
+			for _, action := range actions {
+				var rollback error
+				if inverse, ok := b.(ServiceRollbackBackend); ok {
+					rollback = inverse.UndoService(rollbackCtx, action, change.resource)
+				} else {
+					rollback = services.Service(rollbackCtx, action, change.resource)
+				}
+				if rollback != nil {
+					result.Events = append(result.Events, Event{"service-rollback", change.resource, "failed"})
+					err = errors.Join(err, fmt.Errorf("%w: service rollback failed: %v", ErrUnsafe, rollback))
+					break
+				}
+				result.Events = append(result.Events, Event{string(action), change.resource, "restored"})
+			}
+		}
+	}()
+	changeService := func(r Resource, action ServiceAction) error {
+		before, e := states.InspectService(ctx, r)
+		if e != nil {
+			return e
+		}
+		after := before
+		switch action {
+		case EnableService:
+			after.Enabled = true
+		case DisableService:
+			after.Enabled = false
+		case StartService:
+			after.Active = true
+		case StopService:
+			after.Active = false
+		}
+		if after == before {
+			return nil
+		}
+		serviceChanges = append(serviceChanges, serviceChange{r, before, after})
+		if e := services.Service(ctx, action, r); e != nil {
+			return e
+		}
+		result.Events = append(result.Events, Event{Action: string(action), Resource: r, Outcome: "ok"})
+		result.Changed = true
+		return nil
 	}
 	order := make([]int, 0, len(p.Resources))
 	for _, kind := range []Kind{Principal, Directory, Unit} {
@@ -296,10 +384,9 @@ func Execute(ctx context.Context, p Proposal, receipt Receipt, a Authority, b Ba
 				continue
 			}
 			for _, action := range []ServiceAction{StopService, DisableService} {
-				if e = services.Service(ctx, action, r); e != nil {
-					return result, fmt.Errorf("%w: %s %s: %v", ErrUnsafe, action, r.Name, e)
+				if e = changeService(r, action); e != nil {
+					return result, fmt.Errorf("%w: %s %s: %w", ErrUnsafe, action, r.Name, e)
 				}
-				result.Events = append(result.Events, Event{Action: string(action), Resource: r, Outcome: "ok"})
 			}
 		}
 	}
@@ -371,11 +458,10 @@ func Execute(ctx context.Context, p Proposal, receipt Receipt, a Authority, b Ba
 				continue
 			}
 			for _, action := range []ServiceAction{EnableService, StartService} {
-				if e = services.Service(ctx, action, r); e != nil {
-					err = fmt.Errorf("%w: %s %s: %v", ErrUnsafe, action, r.Name, e)
+				if e = changeService(r, action); e != nil {
+					err = fmt.Errorf("%w: %s %s: %w", ErrUnsafe, action, r.Name, e)
 					return
 				}
-				result.Events = append(result.Events, Event{Action: string(action), Resource: r, Outcome: "ok"})
 			}
 		}
 	}

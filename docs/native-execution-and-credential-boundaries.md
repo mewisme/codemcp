@@ -322,6 +322,20 @@ requests/responses. macOS has a separate `internal/credentialbroker/macipc`
 read-only `helper.probe` IPC using launchd evidence, kernel peer UID and
 scope-specific signed requests; the response is always `NOT_READY`.
 Neither is wired to a privileged worker grant or certified on native hosts.
+
+For repeatable Phase 4 source and host verification, create an isolated test
+directory under the project `.cm/tmp`, set `CM_CONFIG_DIR` to it, and run
+`bash scripts/ci/phase4-native-boundary.sh source`. This verifies Go tests,
+vet and Windows/macOS IPC compile-only checks; it explicitly returns
+`SOURCE_VERIFIED; NATIVE_NOT_READY; HOST_KERNEL_ACCEPTANCE_NOT_RUN`.
+When an unprivileged Linux account has subordinate IDs, the `newuidmap` and
+`newgidmap` helpers and private mount/PID namespace rights, run the same script
+with `acceptance`. That mode sets `CM_BROKER_ROOTLESS_REQUIRED=1` and
+`CGO_ENABLED=0`, and requires a successful multi-UID kernel DAC and authenticated
+IPC test. Missing prerequisites or a failed test must return nonzero; a
+regular Go test suite with a SKIP is never kernel acceptance. Even a positive
+Linux result cannot certify native Windows SCM or macOS launchd service grants.
+No test script changes host accounts or privileged services.
 To independently re-evaluate a saved `credentialbroker --preview-provisioning`
 JSON document, use the separate `go run ./cmd/brokerprovision` tool with
 `--review-file=<saved.json> --review-sha256=<externally-reviewed-os_review_sha256>
@@ -334,13 +348,17 @@ resources, sign or consume a privileged operator authorization receipt, or
 make worker execution READY.
 An optional Linux helper-side `LinuxPrivilegedAuthority` now requires root
 identity plus effective `CAP_CHOWN`, `CAP_FOWNER`, `CAP_SETUID`, and `CAP_SETGID`.
+It additionally requires the initial full-range Linux UID/GID identity maps
+and matches the host init process user namespace. UID 0 or capabilities
+obtained only inside a nested rootless test namespace cannot become a
+privileged helper for real broker-owned vault/key or worker-root authority.
 It pins worker-root device/inode descriptors across provision/release, rejects
 foreign ownership, special files and mount crossings, and probes worker
 read/write/traversal through a separate process after the kernel switches to
 the worker UID/GID with empty supplementary groups. This library is not
-reachable from the unprivileged broker today: an independently authorized
-privileged helper service and authenticated operation transport are still
-required. Privileged positive-path integration and broker-key access denial
+not an automatically installed or activated service: operator provisioning
+and live cross-UID helper transport attestations are still required.
+Privileged positive-path integration and broker-key access denial
 have not been certified on real separately provisioned principals.
 A further explicit opt-in Linux fixture (`CM_BROKER_ROOTLESS_E2E=1`,
 `go test -run TestRootlessBrokerPrivatePathKernelDAC -v

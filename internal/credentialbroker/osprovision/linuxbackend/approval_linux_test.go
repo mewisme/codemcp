@@ -47,7 +47,7 @@ func TestApprovalReceiptOneTimeDurableAndScoped(t *testing.T) {
 	a, dir := approvalFixture(t)
 	ctx := context.Background()
 	p := approvalProposal()
-	r, err := a.issueForOperator(ctx, p, "uid:0")
+	r, err := a.issueForOperator(ctx, p, "loginuid:1000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestApprovalReceiptTamperSymlinkExpiryAndConcurrentReplay(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a, dir := approvalFixture(t)
 			p := approvalProposal()
-			r, err := a.issueForOperator(context.Background(), p, "uid:0")
+			r, err := a.issueForOperator(context.Background(), p, "loginuid:1000")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -144,7 +144,7 @@ func TestApprovalReceiptTamperSymlinkExpiryAndConcurrentReplay(t *testing.T) {
 	}
 	a, _ := approvalFixture(t)
 	p := approvalProposal()
-	r, err := a.issueForOperator(context.Background(), p, "uid:0")
+	r, err := a.issueForOperator(context.Background(), p, "loginuid:1000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,6 +198,8 @@ func (f *fixturePrincipals) AddGroup(_ context.Context, r osprovision.Resource) 
 	}
 	f.state.GroupExists = true
 	f.state.GroupEmpty = true
+	f.state.UID = r.UID
+	f.state.GID = r.GID
 	return nil
 }
 func (f *fixturePrincipals) AddUser(_ context.Context, r osprovision.Resource) error {
@@ -275,5 +277,98 @@ func TestPrincipalsRollbackOnUseraddFailure(t *testing.T) {
 	}
 	if mock.state.GroupExists || mock.state.UserExists {
 		t.Fatal("orphaned group after failed useradd")
+	}
+}
+
+func TestPendingPrincipalGroupReplayWithFakeAccounts(t *testing.T) {
+	b, root, _, _ := setupBackend(t, osprovision.Install)
+	manager := &fixturePrincipals{}
+	b.config.Principals = manager
+	r := osprovision.Resource{Kind: osprovision.Principal, Name: "cm_worker", UID: 32555, GID: 32555}
+	parent, name, missing, err := b.intentParent(r, true)
+	if err != nil || missing {
+		t.Fatalf("principal intent parent: %v %v", missing, err)
+	}
+	if err := b.beginIntent(parent, name, osprovision.Install, r); err != nil {
+		t.Fatal(err)
+	}
+	unix.Close(parent)
+	if err := manager.AddGroup(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	before, err := b.Inspect(context.Background(), r)
+	if err != nil || !before.Exists || before.OperatorOwned {
+		t.Fatalf("partial account unexpectedly owned: %+v %v", before, err)
+	}
+	if err := b.ReplayPending(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if manager.state.GroupExists || manager.state.UserExists {
+		t.Fatalf("partial account persisted after explicit replay: %+v", manager.state)
+	}
+	if _, err := os.Stat(filepath.Join(root, "var/lib/codemcp/.cm_worker.principal.codemcp-intent")); !os.IsNotExist(err) {
+		t.Fatalf("pending principal intent persisted: %v", err)
+	}
+	if err := b.Create(context.Background(), r); err != nil {
+		t.Fatalf("recovered principal could not be installed: %v", err)
+	}
+}
+
+func TestApprovalOperatorRequiresAuditedNonRootLogin(t *testing.T) {
+	for _, operator := range []string{"uid:0", "loginuid:0", "loginuid:4294967295", "loginuid:0001", "loginuid:-1", "loginuid:root", "loginuid:4294967296", ""} {
+		if validOperator(operator) {
+			t.Fatalf("unsafe audit identity accepted: %q", operator)
+		}
+	}
+	for _, operator := range []string{"loginuid:1", "loginuid:1000", "loginuid:4294967294"} {
+		if !validOperator(operator) {
+			t.Fatalf("valid operator refused: %q", operator)
+		}
+	}
+	if _, err := verifiedLoginUID(-1); !errors.Is(err, osprovision.ErrAuthority) {
+		t.Fatalf("negative peer PID accepted: %v", err)
+	}
+}
+
+func TestInterruptedPrincipalUninstallFinishesOnlyExactOwnedIdentity(t *testing.T) {
+	install, root, _, _ := setupBackend(t, osprovision.Install)
+	manager := &fixturePrincipals{}
+	install.config.Principals = manager
+	r := osprovision.Resource{Kind: osprovision.Principal, Name: "cm_broker", UID: 32561, GID: 32561}
+	if err := install.Create(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uninstall, err := newWithRoot(fd, os.Geteuid(), os.Getegid(), os.Geteuid,
+		Config{Operation: osprovision.Uninstall, Gate: &testGate{allow: true}, Principals: manager})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uninstall.Close()
+	parent, name, missing, err := uninstall.intentParent(r, false)
+	if err != nil || missing {
+		t.Fatalf("principal journal unavailable: %v %v", missing, err)
+	}
+	if err := uninstall.beginIntent(parent, name, osprovision.Uninstall, r); err != nil {
+		t.Fatal(err)
+	}
+	unix.Close(parent)
+	if err := manager.DeleteUser(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if err := uninstall.ReplayPending(context.Background(), r); err != nil {
+		t.Fatalf("approved replay could not finish partial uninstall: %v", err)
+	}
+	if manager.state.UserExists || manager.state.GroupExists {
+		t.Fatalf("unfinished principal after root replay: %+v", manager.state)
+	}
+	if err := uninstall.ReplayPending(context.Background(), r); err != nil {
+		t.Fatalf("repeated replay was not harmless: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "var/lib/codemcp/.cm_broker.principal.codemcp-intent")); !os.IsNotExist(err) {
+		t.Fatalf("principal replay intent still present: %v", err)
 	}
 }

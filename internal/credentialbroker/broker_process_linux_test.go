@@ -22,11 +22,13 @@ import (
 )
 
 type scopedProcessMessage struct {
-	Config    Config
-	Authority OperationAuthority
-	StoreDir  string
-	Envelope  OperationEnvelope
-	Action    string
+	Config      Config
+	Authority   OperationAuthority
+	StoreDir    string
+	Envelope    OperationEnvelope
+	Action      string
+	ExpectedUID uint32
+	ExpectedGID uint32
 }
 
 func TestScopedBrokerProcessHelper(t *testing.T) {
@@ -45,6 +47,10 @@ func TestScopedBrokerProcessHelper(t *testing.T) {
 	if err := validateRootlessSupplementaryGroups(groups); err != nil {
 		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: %v", err)
 	}
+	if os.Getuid() != int(message.ExpectedUID) || os.Geteuid() != int(message.ExpectedUID) ||
+		os.Getgid() != int(message.ExpectedGID) || os.Getegid() != int(message.ExpectedGID) {
+		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: helper %s ran under %d/%d instead of distinct kernel identity %d/%d", role, os.Geteuid(), os.Getegid(), message.ExpectedUID, message.ExpectedGID)
+	}
 	switch role {
 	case "broker":
 		store, err := NewDurableOperationNonceStore(message.StoreDir, message.Config.BrokerUID)
@@ -62,6 +68,33 @@ func TestScopedBrokerProcessHelper(t *testing.T) {
 		if err := ServeStatus(ctx, message.Config); err != nil {
 			t.Fatal(err)
 		}
+	case "forged-ready":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: message.Config.SocketPath, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		if err := os.Chmod(message.Config.SocketPath, brokerSocketMode); err != nil {
+			t.Fatal(err)
+		}
+		closeOnCancel := context.AfterFunc(ctx, func() { _ = listener.Close() })
+		defer closeOnCancel()
+		for {
+			conn, err := listener.AcceptUnix()
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				t.Fatal(err)
+			}
+			_ = conn.SetDeadline(time.Now().Add(time.Second))
+			if _, err := readFramePayload(conn); err == nil {
+				_ = writeFrame(conn, response{Version: ProtocolVersion, State: "READY"})
+			}
+			_ = conn.Close()
+		}
 	case "controller":
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -70,6 +103,10 @@ func TestScopedBrokerProcessHelper(t *testing.T) {
 			status, err := QueryStatus(ctx, message.Config)
 			if err != nil || status != (Status{Version: ProtocolVersion, State: StatusNotReady}) {
 				t.Fatalf("native broker returned unexpected readiness or privilege: %v, %#v", err, status)
+			}
+		case "forged-ready-status":
+			if status, err := QueryStatus(ctx, message.Config); !errors.Is(err, ErrProtocol) {
+				t.Fatalf("kernel-authenticated forged READY status was accepted or rejected for the wrong reason: status=%#v err=%v", status, err)
 			}
 		case "inspect":
 			status, err := InspectScope(ctx, message.Config, message.Envelope)
@@ -151,6 +188,7 @@ func brokerProcessInput(t *testing.T, message scopedProcessMessage) *bytes.Reade
 
 func brokerProcessCommand(t *testing.T, binary, role string, message scopedProcessMessage, uid, gid uint32) *exec.Cmd {
 	t.Helper()
+	message.ExpectedUID, message.ExpectedGID = uid, gid
 	cmd := exec.Command(binary, "-test.run=^TestScopedBrokerProcessHelper$")
 	root := filepath.Dir(binary)
 	cmd.Env = []string{"_CM_BROKER_PROCESS_TEST_ROLE=" + role, "CM_CONFIG_DIR=" + filepath.Join(root, "test-config"), "HOME=" + root, "TMPDIR=" + root}
@@ -162,6 +200,9 @@ func brokerProcessCommand(t *testing.T, binary, role string, message scopedProce
 
 func TestScopedBrokerRealProcessAuthenticatedUnixIPC(t *testing.T) {
 	if os.Getenv("CM_BROKER_CROSS_UID_TEST") != "1" {
+		if os.Getenv("CM_BROKER_ROOTLESS_REQUIRED") == "1" {
+			t.Fatal("ROOTLESS_E2E NOT_VERIFIED: CM_BROKER_CROSS_UID_TEST=1 is required for authenticated cross-UID IPC acceptance")
+		}
 		t.Skip("ROOTLESS_E2E NOT_VERIFIED: opt in with CM_BROKER_CROSS_UID_TEST=1 inside a preprovisioned rootless namespace mapping UID/GID 0..3 to distinct nonroot outside IDs")
 	}
 	requireRootlessBrokerNamespace(t, 0, 1, 2, 3)
@@ -306,6 +347,15 @@ func TestScopedBrokerRealProcessAuthenticatedUnixIPC(t *testing.T) {
 	first := signed(strings.Repeat("a", 32))
 	controller("inspect", first)
 	controller("replay", first)
+	badMAC := signed(strings.Repeat("5", 32))
+	badMAC.MAC = strings.Repeat("0", len(badMAC.MAC))
+	controller("replay", badMAC)
+	controller("inspect", signed(badMAC.Nonce))
+	wrongScope := signed(strings.Repeat("6", 32))
+	wrongScope.Scope.Account = "other-account"
+	wrongScope.MAC = hex.EncodeToString(operationMAC(wrongScope, key))
+	controller("replay", wrongScope)
+	controller("inspect", signed(wrongScope.Nonce))
 	foreign := signed(strings.Repeat("b", 32))
 	foreignCmd := brokerProcessCommand(t, binary, "controller", scopedProcessMessage{Config: cfg, Action: "foreign", Envelope: foreign}, 3, 3)
 	if output, err := foreignCmd.CombinedOutput(); err != nil {
@@ -384,6 +434,11 @@ func TestScopedBrokerRealProcessAuthenticatedUnixIPC(t *testing.T) {
 		t.Fatalf("native broker exposed status to unauthorized kernel peer: %v: %s", err, output)
 	}
 	t.Log("ROOTLESS_E2E native_broker authorized_status=NOT_READY signed_scope=DENIED credential_export=DENIED worker_UID=3=DENIED")
+	stop()
+	brokerRole = "forged-ready"
+	start()
+	controller("forged-ready-status", OperationEnvelope{})
+	t.Log("ROOTLESS_E2E forged_broker_UID=1 valid_socket_metadata=YES READY_status=DENIED")
 	stop()
 }
 

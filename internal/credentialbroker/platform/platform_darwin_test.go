@@ -40,3 +40,33 @@ func TestLaunchdPlistMetadata(t *testing.T) {
 		t.Fatalf("%v: %v", fields, err)
 	}
 }
+
+func TestLaunchdPlistRefusesDuplicateAndAmbiguousKeys(t *testing.T) {
+	for _, content := range []string{
+		`<plist><dict><key>Label</key><string>org.example</string><key>Label</key><string>org.attacker</string></dict></plist>`,
+		`<plist><dict><key>Label</key></dict></plist>`,
+		`<plist><dict><string>org.attacker</string><key>Label</key></dict></plist>`,
+		`<plist><dict><key></key><string>value</string></dict></plist>`,
+	} {
+		if _, err := plistProperties([]byte(content)); err == nil {
+			t.Fatalf("ambiguous launchd policy accepted: %q", content)
+		}
+	}
+}
+
+func TestLaunchdPlistRequiresSinglePinnedExecutableArgument(t *testing.T) {
+	for _, tc := range []struct {
+		plist string
+		valid bool
+	}{
+		{`<plist><dict><key>ProgramArguments</key><array><string>/usr/local/libexec/codemcp</string></array></dict></plist>`, true},
+		{`<plist><dict><key>ProgramArguments</key><array><string>/usr/local/libexec/codemcp</string><string>--unsafe</string></array></dict></plist>`, false},
+		{`<plist><dict><key>ProgramArguments</key><array><string>/usr/local/libexec/codemcp</string><integer>0</integer></array></dict></plist>`, false},
+		{`<plist><dict><key>ProgramArguments</key><dict><key>0</key><string>/usr/local/libexec/codemcp</string></dict></dict></plist>`, false},
+	} {
+		fields, err := plistProperties([]byte(tc.plist))
+		if tc.valid != (err == nil && fields["ProgramArguments"] == "/usr/local/libexec/codemcp") {
+			t.Fatalf("launchd argument policy mismatch: valid=%v err=%v values=%v", tc.valid, err, fields)
+		}
+	}
+}
