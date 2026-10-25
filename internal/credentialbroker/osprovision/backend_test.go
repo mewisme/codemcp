@@ -30,6 +30,14 @@ type fakeOS struct {
 	reloads int
 }
 
+func (f *fakeOS) Service(_ context.Context, action ServiceAction, r Resource) error {
+	f.calls = append(f.calls, string(action)+":"+r.Name)
+	if f.fail == string(action)+":"+r.Name {
+		return errors.New("service failure")
+	}
+	return nil
+}
+
 func (f *fakeOS) Inspect(_ context.Context, r Resource) (Observation, error) {
 	o, ok := f.state[r.Name]
 	if !ok {
@@ -47,6 +55,10 @@ func (f *fakeOS) Create(_ context.Context, r Resource) error {
 }
 func (f *fakeOS) Repair(_ context.Context, r Resource) error {
 	f.calls = append(f.calls, "repair:"+r.Name)
+	if f.fail == "repair:"+r.Name {
+		return errors.New("repair failure")
+	}
+	f.state[r.Name] = Observation{Exists: true, OperatorOwned: true, SafeChain: true, NoFollow: true, UID: r.UID, GID: r.GID, Mode: r.Mode, Digest: r.Digest}
 	return nil
 }
 func (f *fakeOS) Remove(_ context.Context, r Resource) error {
@@ -166,5 +178,59 @@ func TestDistinctBrokerAndWorkerPrincipalsRequired(t *testing.T) {
 		if _, err := Digest(bad); !errors.Is(err, ErrUnsafe) {
 			t.Fatalf("cross-principal identity collision accepted: %+v, %v", bad.Resources, err)
 		}
+	}
+}
+
+func TestServiceLifecycleOrderAndFailClosedUninstall(t *testing.T) {
+	p := sample()
+	receipt, authority, backend := setup(t, p)
+	if _, err := Execute(context.Background(), p, receipt, authority, backend); err != nil {
+		t.Fatal(err)
+	}
+	unit := p.Resources[1]
+	if n := len(backend.calls); n < 2 || backend.calls[n-2] != "enable:"+unit.Name || backend.calls[n-1] != "start:"+unit.Name {
+		t.Fatalf("install did not enable and start unit: %+v", backend.calls)
+	}
+	p.Operation = Uninstall
+	receipt, _, _ = setup(t, p)
+	backend.fail = "stop:" + unit.Name
+	before := len(backend.calls)
+	if _, err := Execute(context.Background(), p, receipt, authority, backend); !errors.Is(err, ErrUnsafe) {
+		t.Fatalf("failed stop allowed uninstall: %v", err)
+	}
+	if len(backend.state) != 2 || len(backend.calls) != before+1 {
+		t.Fatalf("uninstall changed resources after failed stop: %+v", backend.calls)
+	}
+	backend.fail = ""
+	before = len(backend.calls)
+	if _, err := Execute(context.Background(), p, receipt, authority, backend); err != nil {
+		t.Fatal(err)
+	}
+	if backend.calls[before] != "stop:"+unit.Name || backend.calls[before+1] != "disable:"+unit.Name ||
+		backend.calls[before+2] != "remove:"+unit.Name {
+		t.Fatalf("unit removed before service stop/disable: %+v", backend.calls[before:])
+	}
+}
+
+func TestRepairOwnedUnitOnlyAndRollbackFailure(t *testing.T) {
+	p := sample()
+	p.Operation = Repair
+	receipt, authority, backend := setup(t, p)
+	unit := p.Resources[1]
+	backend.state[unit.Name] = Observation{Exists: true, OperatorOwned: true, SafeChain: true, NoFollow: true, Digest: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+	result, err := Execute(context.Background(), p, receipt, authority, backend)
+	if err != nil || !result.Changed || backend.state[unit.Name].Digest != unit.Digest {
+		t.Fatalf("owned service repair not invoked: %+v, %v, %+v", result, err, backend.state)
+	}
+	if backend.reloads != 1 {
+		t.Fatal("repaired service did not reload")
+	}
+	backend.state[unit.Name] = Observation{Exists: true, SafeChain: true, NoFollow: true, Digest: unit.Digest}
+	before := len(backend.calls)
+	if _, err := Execute(context.Background(), p, receipt, authority, backend); !errors.Is(err, ErrUnsafe) {
+		t.Fatalf("foreign service repair accepted: %v", err)
+	}
+	if len(backend.calls) != before {
+		t.Fatal("foreign service mutated")
 	}
 }

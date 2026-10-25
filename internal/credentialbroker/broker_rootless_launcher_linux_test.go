@@ -1,0 +1,217 @@
+//go:build linux
+
+package credentialbroker
+
+import (
+	"bytes"
+	"context"
+	"debug/elf"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func rootlessSubordinateStart(path, username string, owner, forbidden uint64) (uint64, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Split(strings.TrimSpace(line), ":")
+		if len(fields) != 3 || (fields[0] != username && fields[0] != strconv.FormatUint(owner, 10)) {
+			continue
+		}
+		start, startErr := strconv.ParseUint(fields[1], 10, 32)
+		count, countErr := strconv.ParseUint(fields[2], 10, 32)
+		if startErr != nil || countErr != nil || start == 0 || count < 4 || start+4 > 1<<32 || (forbidden >= start && forbidden < start+4) {
+			continue
+		}
+		return start, nil
+	}
+	return 0, fmt.Errorf("%s needs a subordinate range of at least four IDs for %s, excluding host ID %d", path, username, forbidden)
+}
+
+func TestRootlessSubordinateRangeValidation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "subuid")
+	for _, tc := range []struct {
+		name, data string
+		valid      bool
+	}{
+		{"valid", "someone:50000:100\nfixture:100000:65536\n", true},
+		{"numeric-user", "1000:200000:4\n", true},
+		{"other-user", "someone:100000:4\n", false},
+		{"short", "fixture:100000:3\n", false},
+		{"host-id-overlap", "fixture:1000:4\n", false},
+		{"host-root", "fixture:0:4\n", false},
+		{"overflow", "fixture:4294967294:4\n", false},
+		{"malformed", "fixture:abc:4\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := rootlessSubordinateStart(path, "fixture", 1000, 1000)
+			if (err == nil) != tc.valid {
+				t.Fatalf("unexpected subordinate mapping acceptance: %v", err)
+			}
+		})
+	}
+}
+
+func TestRootlessMultiUIDAcceptance(t *testing.T) {
+	if os.Getenv("_CM_BROKER_ROOTLESS_ENTRY") != "" {
+		t.Fatal("nested rootless test launcher")
+	}
+	strict := os.Getenv("CM_BROKER_ROOTLESS_REQUIRED") == "1"
+	unavailable := func(reason string) {
+		t.Helper()
+		message := "ROOTLESS_E2E NOT_VERIFIED: " + reason
+		if strict {
+			t.Fatal(message)
+		}
+		t.Skip(message + "; set CM_BROKER_ROOTLESS_REQUIRED=1 to require acceptance")
+	}
+	if os.Getuid() == 0 || os.Geteuid() == 0 || os.Getgid() == 0 || os.Getegid() == 0 {
+		unavailable("requires an unprivileged host UID/GID")
+	}
+	unshare, err := exec.LookPath("unshare")
+	if err != nil {
+		unavailable("install util-linux unshare")
+	}
+	for _, helper := range []string{"newuidmap", "newgidmap"} {
+		if _, err := exec.LookPath(helper); err != nil {
+			unavailable("install uidmap/shadow-utils " + helper)
+		}
+	}
+	if err := requireStaticRootlessTestBinary(os.Args[0]); err != nil {
+		unavailable(err.Error())
+	}
+	current, err := user.Current()
+	if err != nil || current.Username == "" {
+		unavailable(fmt.Sprintf("cannot resolve caller for /etc/subuid and /etc/subgid: %v", err))
+	}
+	uid, gid := uint64(os.Getuid()), uint64(os.Getgid())
+	subuid, err := rootlessSubordinateStart("/etc/subuid", current.Username, uid, uid)
+	if err != nil {
+		unavailable(err.Error())
+	}
+	subgid, err := rootlessSubordinateStart("/etc/subgid", current.Username, uid, gid)
+	if err != nil {
+		unavailable(err.Error())
+	}
+	args := []string{
+		"--user", "--mount", "--pid", "--fork", "--kill-child", "--propagation=private", "--setgroups=allow",
+		fmt.Sprintf("--map-users=0:%d:1", uid), fmt.Sprintf("--map-users=1:%d:4", subuid),
+		fmt.Sprintf("--map-groups=0:%d:1", gid), fmt.Sprintf("--map-groups=1:%d:4", subgid),
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	preflight := exec.CommandContext(ctx, unshare, append(append([]string{}, args...), "true")...)
+	if out, err := preflight.CombinedOutput(); err != nil {
+		unavailable(fmt.Sprintf("kernel or mapping helpers denied user namespace: %v (%s)", err, strings.TrimSpace(string(out))))
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configDir := t.TempDir()
+	cmd := exec.CommandContext(ctx, unshare, append(args, binary, "-test.run=^TestRootlessNamespaceEntry$", "-test.v")...)
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"), "HOME=" + configDir, "CM_CONFIG_DIR=" + configDir,
+		"_CM_BROKER_ROOTLESS_ENTRY=1", "CM_BROKER_ROOTLESS_E2E=1", "CM_BROKER_CROSS_UID_TEST=1",
+	}
+	output, err := cmd.CombinedOutput()
+	t.Logf("rootless kernel acceptance:\n%s", output)
+	if err != nil {
+		t.Fatalf("ROOTLESS_E2E acceptance failed after namespace preflight: %v", err)
+	}
+}
+
+func requireStaticRootlessTestBinary(path string) error {
+	binary, err := elf.Open(path)
+	if err != nil {
+		return err
+	}
+	defer binary.Close()
+	for _, segment := range binary.Progs {
+		if segment.Type == elf.PT_INTERP {
+			return fmt.Errorf("compile a static test binary with CGO_ENABLED=0 for the private rootless fixture")
+		}
+	}
+	return nil
+}
+
+func TestRootlessNamespaceEntry(t *testing.T) {
+	if os.Getenv("_CM_BROKER_ROOTLESS_ENTRY") != "1" {
+		t.Skip("only executed by the rootless namespace launcher")
+	}
+	if os.Getuid() != 0 || os.Getgid() != 0 {
+		t.Fatal("rootless namespace launcher did not map host user to namespace root")
+	}
+	for _, kind := range []string{"uid", "gid"} {
+		data, err := os.ReadFile("/proc/self/" + kind + "_map")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validateRootlessIDMap(string(data), []uint64{0, 1, 2, 3, 4}); err != nil {
+			t.Fatalf("unsafe %s map: %v", kind, err)
+		}
+	}
+	root := filepath.Join(t.TempDir(), "root")
+	for _, dir := range []string{root, filepath.Join(root, "tmp"), filepath.Join(root, "proc"), filepath.Join(root, "testbin")} {
+		if err := os.Mkdir(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := filepath.Join(root, "testbin", "credentialbroker.test")
+	source, err := os.Open(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	copyTarget, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, copyErr := io.Copy(copyTarget, source)
+	closeErr := copyTarget.Close()
+	if copyErr != nil || closeErr != nil {
+		t.Fatalf("cannot stage static test executable: %v / %v", copyErr, closeErr)
+	}
+	if err := os.Chmod(target, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mount("proc", filepath.Join(root, "proc"), "proc", 0, ""); err != nil {
+		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: cannot mount private procfs in test namespace: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := syscall.Unmount(filepath.Join(root, "proc"), syscall.MNT_DETACH); err != nil {
+			t.Errorf("cannot unmount private procfs: %v", err)
+		}
+	})
+	cmd := exec.Command("/testbin/credentialbroker.test", "-test.run=^(TestRootlessBrokerPrivatePathKernelDAC|TestScopedBrokerRealProcessAuthenticatedUnixIPC)$", "-test.v")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: root, Credential: &syscall.Credential{Uid: 0, Gid: 0, Groups: []uint32{}}}
+	cmd.Env = []string{"HOME=/tmp", "TMPDIR=/tmp", "CM_CONFIG_DIR=/tmp", "CM_BROKER_ROOTLESS_E2E=1", "CM_BROKER_CROSS_UID_TEST=1"}
+	cmd.Dir = "/"
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("ROOTLESS_E2E nested test failure: %v\n%s", err, output.String())
+	}
+	if !bytes.Contains(output.Bytes(), []byte("--- PASS: TestRootlessBrokerPrivatePathKernelDAC")) ||
+		!bytes.Contains(output.Bytes(), []byte("--- PASS: TestScopedBrokerRealProcessAuthenticatedUnixIPC")) {
+		t.Fatalf("ROOTLESS_E2E both kernel acceptance tests must pass, got:\n%s", output.String())
+	}
+	t.Logf("ROOTLESS_E2E verified distinct kernel identities, DAC and authenticated IPC:\n%s", output.String())
+}

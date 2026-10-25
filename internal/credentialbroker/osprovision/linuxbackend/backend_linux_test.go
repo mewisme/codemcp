@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -30,11 +31,17 @@ func (g *testGate) Authorize(_ context.Context, _ osprovision.Operation, _ *ospr
 }
 
 type testExecutor struct {
-	calls []ServiceOperation
+	calls   []ServiceOperation
+	actions []string
 }
 
 func (e *testExecutor) Execute(_ context.Context, op ServiceOperation) error {
 	e.calls = append(e.calls, op)
+	return nil
+}
+
+func (e *testExecutor) ExecuteService(_ context.Context, action osprovision.ServiceAction, name string) error {
+	e.actions = append(e.actions, string(action)+":"+name)
 	return nil
 }
 
@@ -385,5 +392,86 @@ func TestDigestIntentAndExecutorFailClosed(t *testing.T) {
 	defer withoutExecutor.Close()
 	if err := withoutExecutor.ReloadUnits(context.Background()); !errors.Is(err, osprovision.ErrUnsupported) {
 		t.Fatalf("missing executor not rejected: %v", err)
+	}
+}
+
+func TestServiceLifecycleAuthorizationAndRollback(t *testing.T) {
+	b, root, gate, runner := setupBackend(t, osprovision.Install)
+	r := unitWith(unitContents()["/etc/systemd/system/codemcp-credential-broker.service"])
+	ctx := context.Background()
+	if err := b.Service(ctx, osprovision.EnableService, r); !errors.Is(err, osprovision.ErrUnsafe) {
+		t.Fatalf("unowned unit activated: %v", err)
+	}
+	if err := b.Create(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []osprovision.ServiceAction{osprovision.EnableService, osprovision.StartService} {
+		if err := b.Service(ctx, action, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(runner.actions) != 2 {
+		t.Fatalf("missing lifecycle actions: %+v", runner.actions)
+	}
+	if err := b.Service(ctx, osprovision.StopService, r); !errors.Is(err, osprovision.ErrAuthority) {
+		t.Fatalf("wrong operation accepted: %v", err)
+	}
+	gate.allow = false
+	if err := b.UndoService(ctx, osprovision.StopService, r); !errors.Is(err, osprovision.ErrAuthority) {
+		t.Fatalf("unapproved rollback accepted: %v", err)
+	}
+	gate.allow = true
+	for _, action := range []osprovision.ServiceAction{osprovision.StopService, osprovision.DisableService} {
+		if err := b.UndoService(ctx, action, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.UndoCreated(ctx, r); err != nil {
+		t.Fatalf("owned unit rollback failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "etc/systemd/system/codemcp-credential-broker.service")); !os.IsNotExist(err) {
+		t.Fatalf("rollback retained unit: %v", err)
+	}
+	if err := b.UndoCreated(ctx, r); !errors.Is(err, osprovision.ErrUnsafe) {
+		t.Fatalf("second rollback accepted: %v", err)
+	}
+}
+
+func TestSystemctlExecutorRefusesUnknownUnitAndAction(t *testing.T) {
+	executor := SystemctlExecutor{}
+	for _, tc := range []struct {
+		action osprovision.ServiceAction
+		unit   string
+	}{
+		{osprovision.EnableService, "../../etc/passwd"},
+		{osprovision.ServiceAction("mask"), "codemcp-credential-broker.service"},
+		{osprovision.DisableService, "ssh.service"},
+	} {
+		if err := executor.ExecuteService(context.Background(), tc.action, tc.unit); !errors.Is(err, osprovision.ErrUnsafe) && !errors.Is(err, osprovision.ErrUnsupported) {
+			t.Fatalf("unsafe service execution accepted: %s %s, %v", tc.action, tc.unit, err)
+		}
+	}
+}
+
+func TestLoadedSystemdUnitRefusesOverridesAndStaleState(t *testing.T) {
+	name := "codemcp-credential-broker.service"
+	valid := "Id=" + name + "\nLoadState=loaded\nFragmentPath=/etc/systemd/system/" + name +
+		"\nDropInPaths=\nTransient=no\nNeedDaemonReload=no\n"
+	if !verifiedLoadedUnit(valid, name) {
+		t.Fatal("owned loaded unit rejected")
+	}
+	for _, bad := range []string{
+		strings.Replace(valid, "DropInPaths=", "DropInPaths=/etc/systemd/system/override.conf", 1),
+		strings.Replace(valid, "NeedDaemonReload=no", "NeedDaemonReload=yes", 1),
+		strings.Replace(valid, "Transient=no", "Transient=yes", 1),
+		strings.Replace(valid, "LoadState=loaded", "LoadState=masked", 1),
+		strings.Replace(valid, "FragmentPath=/etc/systemd/system/", "FragmentPath=/run/systemd/system/", 1),
+		valid + "Id=" + name + "\n",
+		strings.TrimSuffix(valid, "\n"),
+		strings.Replace(valid, "Id="+name, "Id=ssh.service", 1),
+	} {
+		if verifiedLoadedUnit(bad, name) {
+			t.Fatalf("unsafe systemd view accepted: %q", bad)
+		}
 	}
 }

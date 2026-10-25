@@ -56,10 +56,21 @@ func TestScopedBrokerProcessHelper(t *testing.T) {
 		if err := ServeScopedOperations(ctx, message.Config, message.Authority, store); err != nil {
 			t.Fatal(err)
 		}
+	case "native-broker":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := ServeStatus(ctx, message.Config); err != nil {
+			t.Fatal(err)
+		}
 	case "controller":
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		switch message.Action {
+		case "status":
+			status, err := QueryStatus(ctx, message.Config)
+			if err != nil || status != (Status{Version: ProtocolVersion, State: StatusNotReady}) {
+				t.Fatalf("native broker returned unexpected readiness or privilege: %v, %#v", err, status)
+			}
 		case "inspect":
 			status, err := InspectScope(ctx, message.Config, message.Envelope)
 			if err != nil || status != (Status{Version: ProtocolVersion, State: StatusNotReady}) {
@@ -69,7 +80,7 @@ func TestScopedBrokerProcessHelper(t *testing.T) {
 			if status, err := InspectScope(ctx, message.Config, message.Envelope); err == nil {
 				t.Fatalf("replayed inspection acknowledged: %#v", status)
 			}
-		case "unknown", "foreign":
+		case "unknown", "foreign", "foreign-status", "scope-on-native", "privileged":
 			conn, err := net.DialTimeout("unix", message.Config.SocketPath, time.Second)
 			if err != nil {
 				t.Fatal(err)
@@ -78,12 +89,18 @@ func TestScopedBrokerProcessHelper(t *testing.T) {
 			if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
 				t.Fatal(err)
 			}
-			if err := writeFrame(conn, message.Envelope); err != nil {
+			var frame any = message.Envelope
+			if message.Action == "privileged" {
+				frame = request{Version: ProtocolVersion, Operation: "credential.export"}
+			} else if message.Action == "foreign-status" {
+				frame = request{Version: ProtocolVersion, Operation: "status"}
+			}
+			if err := writeFrame(conn, frame); err != nil {
 				t.Fatal(err)
 			}
-			var reply scopeInspectionResponse
-			if err := readFrame(conn, &reply); err == nil {
-				t.Fatalf("unauthorized signed operation acknowledged: %#v", reply)
+			responseBytes, err := readFramePayload(conn)
+			if err == nil || (!errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET)) {
+				t.Fatalf("unauthorized native or signed operation returned %d bytes: %v", len(responseBytes), err)
 			}
 		case "peer-mismatch":
 			if status, err := InspectScope(ctx, message.Config, message.Envelope); !errors.Is(err, ErrIdentity) {
@@ -209,11 +226,12 @@ func TestScopedBrokerRealProcessAuthenticatedUnixIPC(t *testing.T) {
 	}
 	message := scopedProcessMessage{Config: cfg, Authority: authority, StoreDir: nonceDir}
 	var broker *exec.Cmd
+	brokerRole := "broker"
 	var brokerOutput bytes.Buffer
 	start := func() {
 		t.Helper()
 		brokerOutput.Reset()
-		broker = brokerProcessCommand(t, binary, "broker", message, 1, 1)
+		broker = brokerProcessCommand(t, binary, brokerRole, message, 1, 1)
 		broker.Stdout = &brokerOutput
 		broker.Stderr = &brokerOutput
 		if err := broker.Start(); err != nil {
@@ -293,6 +311,10 @@ func TestScopedBrokerRealProcessAuthenticatedUnixIPC(t *testing.T) {
 	if output, err := foreignCmd.CombinedOutput(); err != nil {
 		t.Fatalf("untrusted kernel UID probe failed: %v: %s", err, output)
 	}
+	foreignStatus := brokerProcessCommand(t, binary, "controller", scopedProcessMessage{Config: cfg, Action: "foreign-status"}, 3, 3)
+	if output, err := foreignStatus.CombinedOutput(); err != nil {
+		t.Fatalf("untrusted kernel UID queried scoped broker: %v: %s", err, output)
+	}
 	t.Log("ROOTLESS_E2E unix_socket group_member_UID=3 kernel_connect=ALLOWED broker_peer_auth=DENIED")
 	controller("inspect", foreign)
 	workerReplay := brokerProcessCommand(t, binary, "controller", scopedProcessMessage{Config: cfg, Action: "foreign", Envelope: first}, 3, 3)
@@ -310,6 +332,7 @@ func TestScopedBrokerRealProcessAuthenticatedUnixIPC(t *testing.T) {
 	unknown.Operation = "scope.erase"
 	unknown.MAC = hex.EncodeToString(operationMAC(unknown, key))
 	controller("unknown", unknown)
+	controller("privileged", OperationEnvelope{})
 	controller("inspect", signed(unknown.Nonce))
 	controller("disconnect", signed(strings.Repeat("d", 32)))
 	controller("inspect", signed(strings.Repeat("e", 32)))
@@ -346,6 +369,21 @@ func TestScopedBrokerRealProcessAuthenticatedUnixIPC(t *testing.T) {
 	start()
 	controller("replay", first)
 	controller("inspect", signed(strings.Repeat("g", 32)))
+	stop()
+	brokerRole = "native-broker"
+	start()
+	controller("status", OperationEnvelope{})
+	controller("scope-on-native", signed(strings.Repeat("9", 32)))
+	controller("privileged", OperationEnvelope{})
+	foreignNative := brokerProcessCommand(t, binary, "controller", scopedProcessMessage{Config: cfg, Action: "foreign", Envelope: signed(strings.Repeat("7", 32))}, 3, 3)
+	if output, err := foreignNative.CombinedOutput(); err != nil {
+		t.Fatalf("native broker accepted unauthorized kernel peer: %v: %s", err, output)
+	}
+	foreignNativeStatus := brokerProcessCommand(t, binary, "controller", scopedProcessMessage{Config: cfg, Action: "foreign-status"}, 3, 3)
+	if output, err := foreignNativeStatus.CombinedOutput(); err != nil {
+		t.Fatalf("native broker exposed status to unauthorized kernel peer: %v: %s", err, output)
+	}
+	t.Log("ROOTLESS_E2E native_broker authorized_status=NOT_READY signed_scope=DENIED credential_export=DENIED worker_UID=3=DENIED")
 	stop()
 }
 

@@ -67,12 +67,36 @@ type Authority interface {
 	AuthenticatedRoot(context.Context) (bool, error)
 	ConsumeApproval(context.Context, Receipt) error
 }
+type ScopedAuthority interface {
+	Approve(context.Context, Proposal, Receipt) (context.Context, error)
+}
+type ApprovalFinalizer interface {
+	FinishApproval(context.Context)
+}
 type Backend interface {
 	Inspect(context.Context, Resource) (Observation, error)
 	Create(context.Context, Resource) error
 	Repair(context.Context, Resource) error
 	Remove(context.Context, Resource) error
 	ReloadUnits(context.Context) error
+}
+type ServiceAction string
+
+const (
+	EnableService  ServiceAction = "enable"
+	StartService   ServiceAction = "start"
+	StopService    ServiceAction = "stop"
+	DisableService ServiceAction = "disable"
+)
+
+type ServiceBackend interface {
+	Service(context.Context, ServiceAction, Resource) error
+}
+type RollbackBackend interface {
+	UndoCreated(context.Context, Resource) error
+}
+type ServiceRollbackBackend interface {
+	UndoService(context.Context, ServiceAction, Resource) error
 }
 type Event struct {
 	Action   string
@@ -117,7 +141,7 @@ func validate(p Proposal) error {
 		seen[key] = true
 		switch r.Kind {
 		case Principal:
-			if r.Name != "cm_broker" && r.Name != "cm_worker" {
+			if (r.Name != "cm_broker" && r.Name != "cm_worker") || r.Mode != 0 || r.Digest != "" {
 				return ErrUnsafe
 			}
 			if r.UID <= 0 || r.GID <= 0 || (principalUIDs[r.UID] != "" && principalUIDs[r.UID] != r.Name) ||
@@ -130,14 +154,14 @@ func validate(p Proposal) error {
 			if r.Name != "/run/codemcp/broker" && r.Name != "/run/codemcp/worker" && r.Name != "/var/lib/codemcp/broker" && r.Name != "/var/lib/codemcp/worker" {
 				return ErrUnsafe
 			}
-			if r.UID <= 0 || r.GID <= 0 || (r.Mode != 0700 && r.Mode != 02710) {
+			if r.UID <= 0 || r.GID <= 0 || r.Digest != "" || (r.Mode != 0700 && r.Mode != 02710) {
 				return ErrUnsafe
 			}
 		case Unit:
 			if r.Name != "/etc/systemd/system/codemcp-credential-broker.service" && r.Name != "/etc/systemd/system/codemcp-worker-helper.service" {
 				return ErrUnsafe
 			}
-			if len(r.Digest) != 64 {
+			if r.UID != 0 || r.GID != 0 || r.Mode != 0 || len(r.Digest) != 64 {
 				return ErrUnsafe
 			}
 			for _, c := range r.Digest {
@@ -183,8 +207,16 @@ func Execute(ctx context.Context, p Proposal, receipt Receipt, a Authority, b Ba
 	if e != nil || !trusted {
 		return result, ErrAuthority
 	}
-	if e = a.ConsumeApproval(ctx, receipt); e != nil {
+	if scoped, ok := a.(ScopedAuthority); ok {
+		ctx, e = scoped.Approve(ctx, p, receipt)
+	} else {
+		e = a.ConsumeApproval(ctx, receipt)
+	}
+	if e != nil {
 		return result, fmt.Errorf("%w: %v", ErrAuthority, e)
+	}
+	if finalizer, ok := a.(ApprovalFinalizer); ok {
+		defer finalizer.FinishApproval(ctx)
 	}
 	// Inspect every resource before mutation; adapters must prove each ancestor via
 	// root-anchored O_NOFOLLOW descriptor traversal, and inspect the final inode.
@@ -197,7 +229,7 @@ func Execute(ctx context.Context, p Proposal, receipt Receipt, a Authority, b Ba
 		if !o.SafeChain || !o.NoFollow {
 			return result, ErrUnsafe
 		}
-		if o.Exists && (!o.OperatorOwned || !matches(r, o)) && (p.Operation == Uninstall || r.Kind == Principal || !o.OperatorOwned) {
+		if o.Exists && (!o.OperatorOwned || (r.Kind == Principal && !matches(r, o)) || (p.Operation == Uninstall && !matches(r, o))) {
 			return result, ErrUnsafe
 		}
 		observations[i] = o
@@ -214,7 +246,25 @@ func Execute(ctx context.Context, p Proposal, receipt Receipt, a Authority, b Ba
 				result.Events = append(result.Events, Event{"rollback", r, "manual-reconciliation-required"})
 				continue
 			}
-			if e = b.Remove(ctx, r); e != nil {
+			if r.Kind == Unit {
+				if serviceRollback, ok := b.(ServiceRollbackBackend); ok {
+					for _, action := range []ServiceAction{StopService, DisableService} {
+						if e = serviceRollback.UndoService(ctx, action, r); e != nil {
+							result.Events = append(result.Events, Event{"rollback", r, "service-reconciliation-required"})
+							break
+						}
+					}
+					if e != nil {
+						continue
+					}
+				}
+			}
+			if undo, ok := b.(RollbackBackend); ok {
+				e = undo.UndoCreated(ctx, r)
+			} else {
+				e = b.Remove(ctx, r)
+			}
+			if e != nil {
 				result.Events = append(result.Events, Event{"rollback", r, "failed"})
 			} else {
 				result.Events = append(result.Events, Event{"rollback", r, "removed"})
@@ -222,7 +272,39 @@ func Execute(ctx context.Context, p Proposal, receipt Receipt, a Authority, b Ba
 		}
 	}()
 	unitsChanged := false
-	for i, r := range p.Resources {
+	services, hasServices := b.(ServiceBackend)
+	for _, r := range p.Resources {
+		if r.Kind == Unit && !hasServices {
+			return result, ErrUnsupported
+		}
+	}
+	order := make([]int, 0, len(p.Resources))
+	for _, kind := range []Kind{Principal, Directory, Unit} {
+		for i, r := range p.Resources {
+			if r.Kind == kind {
+				order = append(order, i)
+			}
+		}
+	}
+	if p.Operation == Uninstall {
+		for i, j := 0, len(order)-1; i < j; i, j = i+1, j-1 {
+			order[i], order[j] = order[j], order[i]
+		}
+		for _, i := range order {
+			r := p.Resources[i]
+			if r.Kind != Unit || !observations[i].Exists {
+				continue
+			}
+			for _, action := range []ServiceAction{StopService, DisableService} {
+				if e = services.Service(ctx, action, r); e != nil {
+					return result, fmt.Errorf("%w: %s %s: %v", ErrUnsafe, action, r.Name, e)
+				}
+				result.Events = append(result.Events, Event{Action: string(action), Resource: r, Outcome: "ok"})
+			}
+		}
+	}
+	for _, i := range order {
+		r := p.Resources[i]
 		o := observations[i]
 		switch p.Operation {
 		case Install, Repair:
@@ -242,8 +324,19 @@ func Execute(ctx context.Context, p Proposal, receipt Receipt, a Authority, b Ba
 					err = ErrUnsafe
 					return
 				}
-				err = ErrUnsafe
-				return
+				if p.Operation != Repair {
+					err = ErrUnsafe
+					return
+				}
+				if e = b.Repair(ctx, r); e != nil {
+					err = e
+					return
+				}
+				result.Events = append(result.Events, Event{"repair", r, "ok"})
+				result.Changed = true
+				if r.Kind == Unit {
+					unitsChanged = true
+				}
 			}
 		case Uninstall:
 			if !o.Exists {
@@ -252,11 +345,6 @@ func Execute(ctx context.Context, p Proposal, receipt Receipt, a Authority, b Ba
 			if !o.OperatorOwned || !matches(r, o) {
 				err = ErrUnsafe
 				return
-			}
-			// Principal deletion is prohibited: uid reuse, shared ownership and
-			// dependent services cannot be proven absent by this bounded backend.
-			if r.Kind == Principal {
-				continue
 			}
 			if e = b.Remove(ctx, r); e != nil {
 				err = e
@@ -275,6 +363,21 @@ func Execute(ctx context.Context, p Proposal, receipt Receipt, a Authority, b Ba
 			return
 		}
 		result.Events = append(result.Events, Event{Action: "reload-systemd", Outcome: "ok"})
+	}
+	if p.Operation != Uninstall {
+		for _, i := range order {
+			r := p.Resources[i]
+			if r.Kind != Unit {
+				continue
+			}
+			for _, action := range []ServiceAction{EnableService, StartService} {
+				if e = services.Service(ctx, action, r); e != nil {
+					err = fmt.Errorf("%w: %s %s: %v", ErrUnsafe, action, r.Name, e)
+					return
+				}
+				result.Events = append(result.Events, Event{Action: string(action), Resource: r, Outcome: "ok"})
+			}
+		}
 	}
 	return
 }

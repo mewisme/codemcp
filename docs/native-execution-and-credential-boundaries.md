@@ -305,6 +305,33 @@ atomic unit staging and systemd reload hooks. Creation or deletion of OS
 principals and real root-authorized account/group/service management are not
 connected; arbitrary existing files and protected credentials are preserved.
 An operator acknowledgement or review SHA-256 alone cannot authorize OS writes.
+Linux/WSL prototype privileged provisioning additionally requires independent
+UID-0 authority in the initial user namespace, preinstalled root-only durable
+one-time approval receipts and an exact bounded approval scope. Approved
+principal operations use fixed native account-management commands with no
+shell expansion and resource-owner checks. Systemd reload and resource repair
+require separate explicit authority; the default developer and diagnostic
+commands never invoke this execution path. Ownership marker checks include the
+opened object's change timestamp as well as its device, inode, owner and
+mode, refusing recycled-inode replacements even if their bytes match.
+
+Windows now has a separate `internal/credentialbroker/windowsipc` local
+named-pipe implementation with kernel process-token SID checks, explicit
+worker-SID denial, protected broker-only replay storage and bounded signed
+requests/responses. macOS has a separate `internal/credentialbroker/macipc`
+read-only `helper.probe` IPC using launchd evidence, kernel peer UID and
+scope-specific signed requests; the response is always `NOT_READY`.
+Neither is wired to a privileged worker grant or certified on native hosts.
+To independently re-evaluate a saved `credentialbroker --preview-provisioning`
+JSON document, use the separate `go run ./cmd/brokerprovision` tool with
+`--review-file=<saved.json> --review-sha256=<externally-reviewed-os_review_sha256>
+--operation=install|repair|uninstall --operator-reviewed --dry-run`.
+The tool rejects unknown/duplicate keys in the bounded JSON, nonregular and
+symlinked review files, unrecognized operation/plan combinations and all
+calls without `--dry-run`. Output describes the steps and confirms
+`executed=false` and `admin_required=true`. This does not provision any OS
+resources, sign or consume a privileged operator authorization receipt, or
+make worker execution READY.
 An optional Linux helper-side `LinuxPrivilegedAuthority` now requires root
 identity plus effective `CAP_CHOWN`, `CAP_FOWNER`, `CAP_SETUID`, and `CAP_SETGID`.
 It pins worker-root device/inode descriptors across provision/release, rejects

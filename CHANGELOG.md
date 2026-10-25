@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Windows protected-broker IPC now has a dedicated SID-checked local named-pipe protocol, explicit worker SID denial in pipe security, bounded per-operation HMAC frames, process token/impersonation verification, and broker-owned durable one-time replay markers. A macOS launchd/Unix-socket helper probe uses kernel peer credentials, strict scope-bound HMAC frames, and returns only `NOT_READY`. Both require external operator provisioning; host runtime acceptance and native-worker activation remain blocked.
+
+- Linux/WSL operator provisioning now has an explicit root-namespace authorization gate, an operator-receipt/replay journal foundation, and bounded native OS principal management with ownership attestation. Resource ownership markers bind inode change timestamps so a freshly recreated file cannot masquerade as an authorized file by reusing its device/inode and contents. Cross-principal kernel proof remains opt-in and requires actual subordinate UID/GID mappings and `newuidmap`/`newgidmap`.
+
+- New `cmd/brokerprovision` offline operator dry-run accepts a saved broker provisioning preview only when the expected operation, separately supplied SHA-256, read-only plan contents and explicit review acknowledgment agree. It rejects symlinked or nonregular review files, ambiguous JSON, digest drift and any non-dry-run invocation. It never changes system users, groups, service units or protected data.
+
 - Protected broker Phase 4 now includes source-level cross-platform OS principal preflight and an explicitly approval-bound Linux/WSL provisioning orchestration prototype. The Linux adapter uses root-anchored `openat2` file descriptors, ownership markers and atomic unit staging, with separately injected approval and systemd hooks; ambiguous resources and account mutation without a trusted authority fail closed. No privileged host installation has been executed, and no platform currently advertises a native-worker READY grant.
 
 - `workerhelper --diagnose` provides read-only, non-secret Linux helper policy/socket-parent/replay metadata without administrator privileges, without reading keys or asserting native-worker readiness. The provisioning preview includes a SHA-256 digest of the reviewed OS plan to detect drift; it is not an authorization credential.

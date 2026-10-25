@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -323,6 +324,51 @@ func TestBrokerHandlerUnblocksWhenServerStops(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("broker handler remained blocked after shutdown")
 	}
+}
+
+func TestNativeBrokerStatusOnlyRejectsPrivilegedIPC(t *testing.T) {
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: shortTestSocketPath(t), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	probe := func(value any, expectedReply bool) {
+		t.Helper()
+		client, err := net.Dial("unix", listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		server, err := listener.AcceptUnix()
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { serveConnScoped(context.Background(), server, os.Getuid(), nil); close(done) }()
+		defer func() { <-done }()
+		if err := client.SetDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeFrame(client, value); err != nil {
+			t.Fatal(err)
+		}
+		if expectedReply {
+			var reply response
+			err = readFrame(client, &reply)
+			if err != nil || reply != (response{Version: ProtocolVersion, State: StatusNotReady}) {
+				t.Fatalf("native broker returned unexpected reply: %#v, %v", reply, err)
+			}
+		} else {
+			frame, err := readFramePayload(client)
+			if err == nil || (!errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET)) {
+				t.Fatalf("privileged IPC request received %d broker bytes: %v", len(frame), err)
+			}
+		}
+	}
+	probe(request{Version: ProtocolVersion, Operation: "status"}, true)
+	probe(request{Version: ProtocolVersion, Operation: "credential.export"}, false)
+	probe(request{Version: ProtocolVersion, Operation: "worker.admit"}, false)
+	probe(signedScopedEnvelope(testScopedAuthority(), strings.Repeat("a", 32)), false)
 }
 
 type testScopedNonceStore struct {

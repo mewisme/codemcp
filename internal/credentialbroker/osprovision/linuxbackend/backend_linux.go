@@ -49,27 +49,78 @@ func (SystemctlExecutor) Execute(ctx context.Context, operation ServiceOperation
 	return exec.CommandContext(ctx, "/usr/bin/systemctl", "daemon-reload").Run()
 }
 
+func (SystemctlExecutor) ExecuteService(ctx context.Context, action osprovision.ServiceAction, name string) error {
+	if name != "codemcp-credential-broker.service" && name != "codemcp-worker-helper.service" {
+		return osprovision.ErrUnsafe
+	}
+	switch action {
+	case osprovision.EnableService, osprovision.StartService, osprovision.StopService, osprovision.DisableService:
+		output, err := boundedPrincipalCommand(ctx, "/usr/bin/systemctl", "--system", "--no-pager", "show", name,
+			"--property=Id", "--property=LoadState", "--property=FragmentPath",
+			"--property=DropInPaths", "--property=Transient", "--property=NeedDaemonReload")
+		if err != nil || !verifiedLoadedUnit(output, name) {
+			return osprovision.ErrUnsafe
+		}
+		return exec.CommandContext(ctx, "/usr/bin/systemctl", "--system", string(action), name).Run()
+	default:
+		return osprovision.ErrUnsupported
+	}
+}
+
+func verifiedLoadedUnit(output, name string) bool {
+	if !strings.HasSuffix(output, "\n") || len(output) > 8192 {
+		return false
+	}
+	fields := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSuffix(output, "\n"), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || key == "" || strings.ContainsAny(key, "\r\n") {
+			return false
+		}
+		if _, duplicate := fields[key]; duplicate {
+			return false
+		}
+		fields[key] = value
+	}
+	return len(fields) == 6 && fields["Id"] == name && fields["LoadState"] == "loaded" &&
+		fields["FragmentPath"] == "/etc/systemd/system/"+name && fields["DropInPaths"] == "" &&
+		fields["Transient"] == "no" && fields["NeedDaemonReload"] == "no"
+}
+
+type ServiceExecutor interface {
+	ExecuteService(context.Context, osprovision.ServiceAction, string) error
+}
+
 type Config struct {
-	Operation osprovision.Operation
-	Gate      Gate
-	Executor  Executor
-	Units     map[string][]byte
+	Operation  osprovision.Operation
+	Gate       Gate
+	Executor   Executor
+	Units      map[string][]byte
+	Principals PrincipalManager
 }
 
 type Backend struct {
-	root    int
-	rootUID int
-	rootGID int
-	uid     func() int
-	config  Config
-	mu      sync.Mutex
+	root               int
+	rootUID            int
+	rootGID            int
+	uid                func() int
+	config             Config
+	mu                 sync.Mutex
+	requireInitialRoot bool
 }
 
 var _ osprovision.Backend = (*Backend)(nil)
 
 func New(config Config) (*Backend, error) {
-	if !validOperation(config.Operation) || config.Gate == nil {
+	if !validOperation(config.Operation) || config.Gate == nil || !initialNamespaceRoot() {
 		return nil, osprovision.ErrAuthority
+	}
+	gate, ok := config.Gate.(*ApprovalAuthority)
+	if !ok || !gate.ready() {
+		return nil, osprovision.ErrAuthority
+	}
+	if config.Principals == nil {
+		config.Principals = SystemPrincipals{}
 	}
 	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
@@ -80,6 +131,7 @@ func New(config Config) (*Backend, error) {
 		unix.Close(fd)
 		return nil, err
 	}
+	b.requireInitialRoot = true
 	return b, nil
 }
 
@@ -146,7 +198,7 @@ func allowed(r osprovision.Resource) bool {
 }
 
 func (b *Backend) authorize(ctx context.Context, r *osprovision.Resource, operation osprovision.Operation) error {
-	if b.root < 0 || b.uid() != b.rootUID || b.config.Gate == nil || b.config.Operation != operation {
+	if b.root < 0 || b.uid() != b.rootUID || b.config.Gate == nil || b.config.Operation != operation || (b.requireInitialRoot && !initialNamespaceRoot()) {
 		return osprovision.ErrAuthority
 	}
 	if err := ctx.Err(); err != nil {
@@ -162,7 +214,7 @@ func (b *Backend) check(ctx context.Context, r osprovision.Resource, operation o
 	if !allowed(r) {
 		return osprovision.ErrUnsafe
 	}
-	if r.Kind == osprovision.Principal {
+	if r.Kind == osprovision.Principal && b.config.Principals == nil {
 		return osprovision.ErrUnsupported
 	}
 	if err := b.authorize(ctx, &r, operation); err != nil {
@@ -181,6 +233,9 @@ func (b *Backend) Inspect(ctx context.Context, r osprovision.Resource) (osprovis
 }
 
 func (b *Backend) inspect(r osprovision.Resource) (osprovision.Observation, error) {
+	if r.Kind == osprovision.Principal {
+		return b.inspectPrincipal(r)
+	}
 	o := osprovision.Observation{SafeChain: true, NoFollow: true}
 	parent, name, missing, err := b.parent(r.Name, false)
 	if err != nil {
@@ -227,6 +282,7 @@ func (b *Backend) inspect(r osprovision.Resource) (osprovision.Observation, erro
 		return osprovision.Observation{}, err
 	}
 	if ok && stamp.Kind == r.Kind && stamp.Name == r.Name && stamp.Dev == uint64(s.Dev) && stamp.Ino == s.Ino &&
+		stamp.CTimeSec == s.Ctim.Sec && stamp.CTimeNSec == s.Ctim.Nsec &&
 		stamp.UID == o.UID && stamp.GID == o.GID && stamp.Mode == o.Mode && stamp.Digest == digest {
 		o.OperatorOwned = true
 	}
@@ -237,14 +293,16 @@ func (b *Backend) inspect(r osprovision.Resource) (osprovision.Observation, erro
 }
 
 type ownership struct {
-	Kind   osprovision.Kind `json:"kind"`
-	Name   string           `json:"name"`
-	Dev    uint64           `json:"dev"`
-	Ino    uint64           `json:"ino"`
-	UID    int              `json:"uid"`
-	GID    int              `json:"gid"`
-	Mode   uint32           `json:"mode"`
-	Digest string           `json:"digest,omitempty"`
+	Kind      osprovision.Kind `json:"kind"`
+	Name      string           `json:"name"`
+	Dev       uint64           `json:"dev"`
+	Ino       uint64           `json:"ino"`
+	CTimeSec  int64            `json:"ctime_sec"`
+	CTimeNSec int64            `json:"ctime_nsec"`
+	UID       int              `json:"uid"`
+	GID       int              `json:"gid"`
+	Mode      uint32           `json:"mode"`
+	Digest    string           `json:"digest,omitempty"`
 }
 
 func (b *Backend) readStamp(parent int, name string) (ownership, bool, error) {
@@ -379,7 +437,9 @@ func (b *Backend) stampFor(r osprovision.Resource, fd int) (ownership, error) {
 	if err := unix.Fstat(fd, &s); err != nil {
 		return ownership{}, err
 	}
-	stamp := ownership{Kind: r.Kind, Name: r.Name, Dev: uint64(s.Dev), Ino: s.Ino, UID: int(s.Uid), GID: int(s.Gid), Mode: uint32(s.Mode & 07777)}
+	stamp := ownership{Kind: r.Kind, Name: r.Name, Dev: uint64(s.Dev), Ino: s.Ino,
+		CTimeSec: s.Ctim.Sec, CTimeNSec: s.Ctim.Nsec,
+		UID: int(s.Uid), GID: int(s.Gid), Mode: uint32(s.Mode & 07777)}
 	if r.Kind == osprovision.Unit {
 		digest, err := hashFD(fd)
 		if err != nil {
@@ -398,6 +458,9 @@ func (b *Backend) Create(ctx context.Context, r osprovision.Resource) error {
 	}
 	if err := b.check(ctx, r, b.config.Operation); err != nil {
 		return err
+	}
+	if r.Kind == osprovision.Principal {
+		return b.createPrincipal(ctx, r)
 	}
 	if r.Kind == osprovision.Unit {
 		return b.createUnit(r)
@@ -696,6 +759,25 @@ func (b *Backend) Remove(ctx context.Context, r osprovision.Resource) error {
 	if err := b.check(ctx, r, osprovision.Uninstall); err != nil {
 		return err
 	}
+	return b.removeOwned(ctx, r)
+}
+
+func (b *Backend) UndoCreated(ctx context.Context, r osprovision.Resource) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.config.Operation != osprovision.Install && b.config.Operation != osprovision.Repair {
+		return osprovision.ErrAuthority
+	}
+	if err := b.check(ctx, r, b.config.Operation); err != nil {
+		return err
+	}
+	return b.removeOwned(ctx, r)
+}
+
+func (b *Backend) removeOwned(ctx context.Context, r osprovision.Resource) error {
+	if r.Kind == osprovision.Principal {
+		return b.removePrincipal(ctx, r)
+	}
 	before, err := b.inspect(r)
 	if err != nil {
 		return err
@@ -744,4 +826,50 @@ func (b *Backend) ReloadUnits(ctx context.Context) error {
 		return osprovision.ErrUnsupported
 	}
 	return b.config.Executor.Execute(ctx, DaemonReload)
+}
+
+func (b *Backend) Service(ctx context.Context, action osprovision.ServiceAction, r osprovision.Resource) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.service(ctx, action, r, false)
+}
+
+func (b *Backend) UndoService(ctx context.Context, action osprovision.ServiceAction, r osprovision.Resource) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.config.Operation != osprovision.Install && b.config.Operation != osprovision.Repair {
+		return osprovision.ErrAuthority
+	}
+	if action != osprovision.StopService && action != osprovision.DisableService {
+		return osprovision.ErrAuthority
+	}
+	return b.service(ctx, action, r, true)
+}
+
+func (b *Backend) service(ctx context.Context, action osprovision.ServiceAction, r osprovision.Resource, rollback bool) error {
+	if r.Kind != osprovision.Unit || !allowed(r) {
+		return osprovision.ErrUnsafe
+	}
+	if err := b.authorize(ctx, &r, b.config.Operation); err != nil {
+		return err
+	}
+	service, ok := b.config.Executor.(ServiceExecutor)
+	if !ok {
+		return osprovision.ErrUnsupported
+	}
+	seen, err := b.inspect(r)
+	if err != nil {
+		return err
+	}
+	if !seen.Exists || !seen.OperatorOwned || seen.Digest != r.Digest {
+		return osprovision.ErrUnsafe
+	}
+	if b.config.Operation == osprovision.Uninstall {
+		if action != osprovision.StopService && action != osprovision.DisableService {
+			return osprovision.ErrAuthority
+		}
+	} else if !rollback && action != osprovision.EnableService && action != osprovision.StartService {
+		return osprovision.ErrAuthority
+	}
+	return service.ExecuteService(ctx, action, path.Base(r.Name))
 }
