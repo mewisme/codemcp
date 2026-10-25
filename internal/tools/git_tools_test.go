@@ -325,3 +325,59 @@ func TestGitToolCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestGitCommitTypedOptions(t *testing.T) {
+	runtime, workspaceID, root := newGitToolTestRuntime(t)
+	file := filepath.Join(root, "tracked.txt")
+	if err := os.WriteFile(file, []byte("content\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	add := map[string]any{"workspace_id": workspaceID, "all": false, "files": []any{"tracked.txt"}}
+	if result := gitToolCall(t, runtime, "git_add", add); result.IsError {
+		t.Fatalf("git_add failed: %#v", result)
+	}
+	hooks := filepath.Join(root, ".git", "hooks")
+	for _, hook := range []string{"pre-commit", "commit-msg"} {
+		if err := os.WriteFile(filepath.Join(hooks, hook), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit := map[string]any{"workspace_id": workspaceID, "message": "hooks remain disabled", "stage_all": false}
+	if result := gitToolCall(t, runtime, "git_commit", commit); result.IsError {
+		t.Fatalf("managed Git unexpectedly ran repository hooks: %#v", result)
+	}
+	commit["message"] = "empty commit"
+	commit["allow_empty"] = true
+	commit["signoff"] = true
+	if result := gitToolCall(t, runtime, "git_commit", commit); result.IsError {
+		t.Fatalf("allow_empty failed: %#v", result)
+	}
+	signed := exec.Command("git", "log", "-1", "--format=%B")
+	signed.Dir = root
+	message, err := signed.Output()
+	if err != nil || !strings.Contains(string(message), "Signed-off-by: Test User <test@example.com>") {
+		t.Fatalf("signoff missing from commit: %q err=%v", message, err)
+	}
+	cmd := exec.Command("git", "rev-list", "--count", "HEAD")
+	cmd.Dir = root
+	count, err := cmd.Output()
+	if err != nil || strings.TrimSpace(string(count)) != "2" {
+		t.Fatalf("commit count=%q err=%v", count, err)
+	}
+}
+
+func TestGitCommitRejectsInvalidTypedOptions(t *testing.T) {
+	runtime, workspaceID, _ := newGitToolTestRuntime(t)
+	for _, option := range []string{"signoff", "allow_empty"} {
+		t.Run(option, func(t *testing.T) {
+			result := gitToolCall(t, runtime, "git_commit", map[string]any{"workspace_id": workspaceID, "message": "test", "stage_all": false, option: "--no-verify"})
+			if !result.IsError {
+				t.Fatalf("accepted untyped option: %#v", result)
+			}
+		})
+	}
+	result := gitToolCall(t, runtime, "git_commit", map[string]any{"workspace_id": workspaceID, "message": "test", "stage_all": false, "no_verify": true})
+	if !result.IsError {
+		t.Fatalf("obsolete no_verify option was accepted: %#v", result)
+	}
+}

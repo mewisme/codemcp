@@ -110,6 +110,16 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		if name != "git_status" && name != "git_diff" && name != "git_log" {
 			handler = mutationCoordinator.wrap(workspaces, name, handler)
 		}
+		previous := handler
+		handler = func(ctx context.Context, args map[string]any) (Result, error) {
+			result, err := previous(ctx, args)
+			if err != nil {
+				if diagnostic, ok := gitProcessErrorResult(err); ok {
+					return diagnostic, nil
+				}
+			}
+			return result, err
+		}
 		schema := Schema{
 			Name: name, Title: title, Description: description,
 			InputSchema: json.RawMessage(input), OutputSchema: json.RawMessage(output), Annotations: annotations, Capability: toolCapability(CapabilityDomainGit),
@@ -132,12 +142,30 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		registerAnnotatedApproval(name, title, description, input, output, ToolAnnotations(risk), handler)
 	}
 
-	register("git_status", "Git Status", "Show git working tree status.", gitLocationSchema(``), `{"type":"object","properties":{"path":{"type":"string"},"output":{"type":"string"}},"required":["path","output"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
+	register("git_status", "Git Status", "Show Git status with optional ignored or untracked paths.", gitLocationSchema(`"include_untracked":{"type":"boolean","default":true},"include_ignored":{"type":"boolean","default":false},`), `{"type":"object","properties":{"path":{"type":"string"},"output":{"type":"string"}},"required":["path","output"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
 		location, err := resolveGitLocation(ctx, workspaces, args)
 		if err != nil {
 			return Result{}, err
 		}
-		result, err := runGit(ctx, location.CWD, "status", "--short", "--branch")
+		includeUntracked, err := optionalBool(args, "include_untracked", true)
+		if err != nil {
+			return Result{}, err
+		}
+		includeIgnored, err := optionalBool(args, "include_ignored", false)
+		if err != nil {
+			return Result{}, err
+		}
+		if includeIgnored && !includeUntracked {
+			return Result{}, errors.New("include_ignored requires include_untracked=true")
+		}
+		gitArgs := []string{"status", "--short", "--branch"}
+		if !includeUntracked {
+			gitArgs = append(gitArgs, "--untracked-files=no")
+		}
+		if includeIgnored {
+			gitArgs = append(gitArgs, "--ignored")
+		}
+		result, err := runGit(ctx, location.CWD, gitArgs...)
 		if err != nil {
 			return Result{}, err
 		}
@@ -148,7 +176,7 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		return JSONResult(GitStatusResult{Path: location.CWD, Output: output}), nil
 	})
 
-	register("git_diff", "Git Diff", "Show unstaged or staged changes.", gitLocationSchema(`"staged":{"type":"boolean","default":false},"file":{"type":"string"},`), `{"type":"object","properties":{"path":{"type":"string"},"staged":{"type":"boolean"},"file":{"type":["string","null"]},"output":{"type":"string"}},"required":["path","staged","file","output"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
+	register("git_diff", "Git Diff", "Show bounded staged or unstaged changes, optionally as names or statistics.", gitLocationSchema(`"staged":{"type":"boolean","default":false},"file":{"type":"string"},"context_lines":{"type":"integer","minimum":0,"maximum":1000},"name_only":{"type":"boolean","default":false},"stat":{"type":"boolean","default":false},`), `{"type":"object","properties":{"path":{"type":"string"},"staged":{"type":"boolean"},"file":{"type":["string","null"]},"output":{"type":"string"}},"required":["path","staged","file","output"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
 		location, err := resolveGitLocation(ctx, workspaces, args)
 		if err != nil {
 			return Result{}, err
@@ -162,6 +190,27 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 			return Result{}, err
 		}
 		gitArgs := []string{"diff", "--no-ext-diff", "--no-textconv"}
+		contextLines, err := optionalInt(args, "context_lines", 3, 0, 1000)
+		if err != nil {
+			return Result{}, err
+		}
+		nameOnly, err := optionalBool(args, "name_only", false)
+		if err != nil {
+			return Result{}, err
+		}
+		stat, err := optionalBool(args, "stat", false)
+		if err != nil {
+			return Result{}, err
+		}
+		if nameOnly && stat {
+			return Result{}, errors.New("name_only and stat are mutually exclusive")
+		}
+		gitArgs = append(gitArgs, fmt.Sprintf("--unified=%d", contextLines))
+		if nameOnly {
+			gitArgs = append(gitArgs, "--name-only")
+		} else if stat {
+			gitArgs = append(gitArgs, "--stat")
+		}
 		if staged {
 			gitArgs = append(gitArgs, "--staged")
 		}
@@ -185,7 +234,7 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		return JSONResult(GitDiffResult{Path: location.CWD, Staged: staged, File: filePtr, Output: output}), nil
 	})
 
-	register("git_log", "Git Log", "Show recent commit history.", gitLocationSchema(`"count":{"type":"integer","minimum":1,"maximum":10000,"default":10},`), `{"type":"object","properties":{"path":{"type":"string"},"count":{"type":"integer"},"commits":{"type":"array","items":{"type":"string"}}},"required":["path","count","commits"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
+	register("git_log", "Git Log", "Show recent commit history, optionally limited to a revision, date or file.", gitLocationSchema(`"count":{"type":"integer","minimum":1,"maximum":10000,"default":10},"ref":{"type":"string"},"since":{"type":"string"},"file":{"type":"string"},`), `{"type":"object","properties":{"path":{"type":"string"},"count":{"type":"integer"},"commits":{"type":"array","items":{"type":"string"}}},"required":["path","count","commits"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
 		location, err := resolveGitLocation(ctx, workspaces, args)
 		if err != nil {
 			return Result{}, err
@@ -194,7 +243,39 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		if err != nil {
 			return Result{}, err
 		}
-		result, err := runGit(ctx, location.CWD, "log", "--oneline", "-n", fmt.Sprintf("%d", count))
+		ref, err := optionalString(args, "ref")
+		if err != nil {
+			return Result{}, err
+		}
+		since, err := optionalString(args, "since")
+		if err != nil {
+			return Result{}, err
+		}
+		file, err := optionalString(args, "file")
+		if err != nil {
+			return Result{}, err
+		}
+		gitArgs := []string{"log", "--oneline", "-n", fmt.Sprintf("%d", count)}
+		if strings.TrimSpace(since) != "" {
+			if err := validateGitScalar("since", since); err != nil {
+				return Result{}, err
+			}
+			gitArgs = append(gitArgs, "--since="+since)
+		}
+		if strings.TrimSpace(ref) != "" {
+			if err := validateGitScalar("ref", ref); err != nil {
+				return Result{}, err
+			}
+			gitArgs = append(gitArgs, ref)
+		}
+		if strings.TrimSpace(file) != "" {
+			pathspec, err := gitPathspec(workspaces, location, file, false)
+			if err != nil {
+				return Result{}, err
+			}
+			gitArgs = append(gitArgs, "--", pathspec)
+		}
+		result, err := runGit(ctx, location.CWD, gitArgs...)
 		if err != nil {
 			return Result{}, err
 		}
@@ -209,7 +290,7 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		return JSONResult(GitLogResult{Path: location.CWD, Count: count, Commits: commits}), nil
 	})
 
-	register("git_add", "Git Add", "Stage files for commit.", gitLocationSchema(`"files":{"type":"array","items":{"type":"string"}},"all":{"type":"boolean","default":true},`), `{"type":"object","properties":{"path":{"type":"string"},"files":{"type":"array","items":{"type":"string"}},"output":{"type":"string"}},"required":["path","files","output"],"additionalProperties":false}`, RiskEdit, func(ctx context.Context, args map[string]any) (Result, error) {
+	register("git_add", "Git Add", "Stage validated files for commit. dry_run previews selection without changing the index.", gitLocationSchema(`"files":{"type":"array","items":{"type":"string"}},"all":{"type":"boolean","default":true},"dry_run":{"type":"boolean","default":false},`), `{"type":"object","properties":{"path":{"type":"string"},"files":{"type":"array","items":{"type":"string"}},"output":{"type":"string"}},"required":["path","files","output"],"additionalProperties":false}`, RiskEdit, func(ctx context.Context, args map[string]any) (Result, error) {
 		location, err := resolveGitLocation(ctx, workspaces, args)
 		if err != nil {
 			return Result{}, err
@@ -219,6 +300,10 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 			return Result{}, err
 		}
 		all, err := optionalBool(args, "all", true)
+		if err != nil {
+			return Result{}, err
+		}
+		dryRun, err := optionalBool(args, "dry_run", false)
 		if err != nil {
 			return Result{}, err
 		}
@@ -232,6 +317,9 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		if err != nil {
 			return Result{}, err
 		}
+		if dryRun {
+			return JSONResult(GitAddResult{Path: location.CWD, Files: selected, Output: fmt.Sprintf("Would stage %d validated files", len(selected))}), nil
+		}
 		if err := mutationCoordinator.staged(ctx, location, gitMutationOwner(ctx), func() (*gitIndexChange, error) {
 			return gitStageValidated(ctx, workspaces, location, selected)
 		}); err != nil {
@@ -240,7 +328,7 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		return JSONResult(GitAddResult{Path: location.CWD, Files: selected, Output: fmt.Sprintf("Staged %d validated files", len(selected))}), nil
 	})
 
-	register("git_commit", "Git Commit", "Create a commit; stages all first unless stage_all=false.", gitLocationSchema(`"message":{"type":"string"},"stage_all":{"type":"boolean","default":true},`), `{"type":"object","properties":{"path":{"type":"string"},"message":{"type":"string"},"output":{"type":"string"}},"required":["path","message","output"],"additionalProperties":false}`, RiskEdit, func(ctx context.Context, args map[string]any) (Result, error) {
+	register("git_commit", "Git Commit", "Create a commit; stages all unless stage_all=false. Managed Git always disables repository hooks.", gitLocationSchema(`"message":{"type":"string"},"stage_all":{"type":"boolean","default":true},"allow_empty":{"type":"boolean","default":false},"signoff":{"type":"boolean","default":false},`), `{"type":"object","properties":{"path":{"type":"string"},"message":{"type":"string"},"output":{"type":"string"}},"required":["path","message","output"],"additionalProperties":false}`, RiskEdit, func(ctx context.Context, args map[string]any) (Result, error) {
 		location, err := resolveGitLocation(ctx, workspaces, args)
 		if err != nil {
 			return Result{}, err
@@ -250,6 +338,14 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 			return Result{}, err
 		}
 		stageAll, err := optionalBool(args, "stage_all", true)
+		if err != nil {
+			return Result{}, err
+		}
+		allowEmpty, err := optionalBool(args, "allow_empty", false)
+		if err != nil {
+			return Result{}, err
+		}
+		signoff, err := optionalBool(args, "signoff", false)
 		if err != nil {
 			return Result{}, err
 		}
@@ -307,7 +403,15 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 			}
 			return Result{}, err
 		}
-		result, err := runGit(ctx, location.CWD, "commit", "-m", message)
+		commitArgs := []string{"commit"}
+		if allowEmpty {
+			commitArgs = append(commitArgs, "--allow-empty")
+		}
+		if signoff {
+			commitArgs = append(commitArgs, "--signoff")
+		}
+		commitArgs = append(commitArgs, "-m", message)
+		result, err := runGit(ctx, location.CWD, commitArgs...)
 		if err != nil {
 			if staged != nil {
 				rollbackErr := staged.rollback()
@@ -322,7 +426,7 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		return JSONResult(GitCommitResult{Path: location.CWD, Message: message, Output: result.Stdout}), nil
 	})
 
-	register("git_branch", "Git Branch", "List/create/switch branches.", gitLocationSchema(`"action":{"type":"string","enum":["list","create","switch","create-and-switch"],"default":"list"},"name":{"type":"string"},`), `{"type":"object","properties":{"path":{"type":"string"},"action":{"type":"string"},"name":{"type":["string","null"]},"output":{"type":"string"}},"required":["path","action","name","output"],"additionalProperties":false}`, RiskEdit, func(ctx context.Context, args map[string]any) (Result, error) {
+	register("git_branch", "Git Branch", "List/create/switch branches; new branches may use an explicit start point.", gitLocationSchema(`"action":{"type":"string","enum":["list","create","switch","create-and-switch"],"default":"list"},"name":{"type":"string"},"start_point":{"type":"string"},`), `{"type":"object","properties":{"path":{"type":"string"},"action":{"type":"string"},"name":{"type":["string","null"]},"output":{"type":"string"}},"required":["path","action","name","output"],"additionalProperties":false}`, RiskEdit, func(ctx context.Context, args map[string]any) (Result, error) {
 		location, err := resolveGitLocation(ctx, workspaces, args)
 		if err != nil {
 			return Result{}, err
@@ -334,6 +438,18 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		name, err := optionalString(args, "name")
 		if err != nil {
 			return Result{}, err
+		}
+		startPoint, err := optionalString(args, "start_point")
+		if err != nil {
+			return Result{}, err
+		}
+		if strings.TrimSpace(startPoint) != "" {
+			if action != "create" && action != "create-and-switch" {
+				return Result{}, errors.New("start_point requires action=create or action=create-and-switch")
+			}
+			if err := validateGitScalar("start_point", startPoint); err != nil {
+				return Result{}, err
+			}
 		}
 		var namePtr *string
 		var gitArgs []string
@@ -359,6 +475,9 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 				gitArgs = []string{"switch", name}
 			case "create-and-switch":
 				gitArgs = []string{"switch", "-c", name}
+			}
+			if strings.TrimSpace(startPoint) != "" {
+				gitArgs = append(gitArgs, startPoint)
 			}
 		}
 		result, err := runGit(ctx, location.CWD, gitArgs...)
@@ -420,7 +539,7 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		if len(pathspecs) == 0 {
 			return Result{}, errors.New("no tracked files match the restore request")
 		}
-		if err := gitRejectExternalFilters(ctx, location.RepoRoot); err != nil {
+		if err := gitRejectExternalFilters(ctx, location.RepoRoot, pathspecs); err != nil {
 			return Result{}, err
 		}
 		result, err := runGitOptions(ctx, location.RepoRoot, gitexec.Options{Input: gitLiteralPathspecInput(pathspecs)},
@@ -441,7 +560,7 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		}), nil
 	})
 
-	registerAnnotatedApproval("git_push", "Sync Commits to Remote", "Upload local commits to the configured remote. Normal pushes run without local approval; force push requires destructive approval.", gitLocationSchema(`"remote":{"type":"string","default":"origin"},"branch":{"type":"string"},"set_upstream":{"type":"boolean","default":false},"force":{"type":"boolean","default":false},`), `{"type":"object","properties":{"path":{"type":"string"},"remote":{"type":"string"},"branch":{"type":["string","null"]},"force":{"type":"boolean"},"output":{"type":"string"},"run_command_fallback":{"type":"string"}},"required":["path","remote","branch","force","output","run_command_fallback"],"additionalProperties":false}`, ToolAnnotationsOpenWorld(RiskDestructive), func(ctx context.Context, args map[string]any) (Result, error) {
+	registerAnnotatedApproval("git_push", "Sync Commits to Remote", "Push commits, optionally using dry_run or force_with_lease. Forced updates require local approval.", gitLocationSchema(`"remote":{"type":"string","default":"origin"},"branch":{"type":"string"},"set_upstream":{"type":"boolean","default":false},"force":{"type":"boolean","default":false},"force_with_lease":{"type":"boolean","default":false},"dry_run":{"type":"boolean","default":false},"tags":{"type":"boolean","default":false},`), `{"type":"object","properties":{"path":{"type":"string"},"remote":{"type":"string"},"branch":{"type":["string","null"]},"force":{"type":"boolean"},"output":{"type":"string"},"run_command_fallback":{"type":"string"}},"required":["path","remote","branch","force","output","run_command_fallback"],"additionalProperties":false}`, ToolAnnotationsOpenWorld(RiskDestructive), func(ctx context.Context, args map[string]any) (Result, error) {
 		location, err := resolveGitLocation(ctx, workspaces, args)
 		if err != nil {
 			return Result{}, err
@@ -472,9 +591,33 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		if err != nil {
 			return Result{}, err
 		}
+		forceWithLease, err := optionalBool(args, "force_with_lease", false)
+		if err != nil {
+			return Result{}, err
+		}
+		if force && forceWithLease {
+			return Result{}, errors.New("force and force_with_lease are mutually exclusive")
+		}
+		dryRun, err := optionalBool(args, "dry_run", false)
+		if err != nil {
+			return Result{}, err
+		}
+		tags, err := optionalBool(args, "tags", false)
+		if err != nil {
+			return Result{}, err
+		}
 		gitArgs := []string{"push"}
+		if dryRun {
+			gitArgs = append(gitArgs, "--dry-run")
+		}
 		if force {
 			gitArgs = append(gitArgs, "--force")
+		}
+		if forceWithLease {
+			gitArgs = append(gitArgs, "--force-with-lease")
+		}
+		if tags {
+			gitArgs = append(gitArgs, "--tags")
 		}
 		if setUpstream {
 			gitArgs = append(gitArgs, "-u")
@@ -495,8 +638,17 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 			output = result.Stderr
 		}
 		fallback := []string{"git push"}
+		if dryRun {
+			fallback = append(fallback, "--dry-run")
+		}
 		if force {
 			fallback = append(fallback, "--force")
+		}
+		if forceWithLease {
+			fallback = append(fallback, "--force-with-lease")
+		}
+		if tags {
+			fallback = append(fallback, "--tags")
 		}
 		if setUpstream {
 			fallback = append(fallback, "-u")
@@ -506,12 +658,12 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 			fallback = append(fallback, quoteFallback(branch))
 		}
 		return JSONResult(GitPushResult{
-			Path: location.CWD, Remote: remote, Branch: branchPtr, Force: force, Output: output,
+			Path: location.CWD, Remote: remote, Branch: branchPtr, Force: force || forceWithLease, Output: output,
 			RunCommandFallback: strings.Join(fallback, " "),
 		}), nil
 	})
 
-	registerAnnotated("git_pull", "Sync from Remote", "Download updates from the configured remote into the local working copy.", gitLocationSchema(`"remote":{"type":"string","default":"origin"},"branch":{"type":"string"},`), `{"type":"object","properties":{"path":{"type":"string"},"remote":{"type":"string"},"branch":{"type":["string","null"]},"output":{"type":"string"}},"required":["path","remote","branch","output"],"additionalProperties":false}`, ToolAnnotationsOpenWorld(RiskEdit), func(ctx context.Context, args map[string]any) (Result, error) {
+	registerAnnotated("git_pull", "Sync from Remote", "Pull updates using an explicit integration policy; repository-root mutations only.", gitLocationSchema(`"remote":{"type":"string","default":"origin"},"branch":{"type":"string"},"strategy":{"type":"string","enum":["default","ff_only","rebase","merge"],"default":"default"},`), `{"type":"object","properties":{"path":{"type":"string"},"remote":{"type":"string"},"branch":{"type":["string","null"]},"output":{"type":"string"}},"required":["path","remote","branch","output"],"additionalProperties":false}`, ToolAnnotationsOpenWorld(RiskEdit), func(ctx context.Context, args map[string]any) (Result, error) {
 		location, err := resolveGitLocation(ctx, workspaces, args)
 		if err != nil {
 			return Result{}, err
@@ -527,8 +679,24 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		if err != nil {
 			return Result{}, err
 		}
+		strategy, err := optionalEnum(args, "strategy", "default", "default", "ff_only", "rebase", "merge")
+		if err != nil {
+			return Result{}, err
+		}
+		if err := gitValidateRepositoryMutation(ctx, workspaces, location, ""); err != nil {
+			return Result{}, err
+		}
 		var branchPtr *string
-		gitArgs := []string{"pull", remote}
+		gitArgs := []string{"pull"}
+		switch strategy {
+		case "ff_only":
+			gitArgs = append(gitArgs, "--ff-only")
+		case "rebase":
+			gitArgs = append(gitArgs, "--rebase")
+		case "merge":
+			gitArgs = append(gitArgs, "--no-rebase")
+		}
+		gitArgs = append(gitArgs, remote)
 		if strings.TrimSpace(branch) != "" {
 			if err := validateGitScalar("branch", branch); err != nil {
 				return Result{}, err
@@ -547,7 +715,7 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		return JSONResult(GitPullResult{Path: location.CWD, Remote: remote, Branch: branchPtr, Output: output}), nil
 	})
 
-	register("git_stash", "Git Stash", "Stash list/push/pop/apply.", gitLocationSchema(`"action":{"type":"string","enum":["list","push","pop","apply"],"default":"list"},"message":{"type":"string"},`), `{"type":"object","properties":{"path":{"type":"string"},"action":{"type":"string"},"output":{"type":"string"}},"required":["path","action","output"],"additionalProperties":false}`, RiskEdit, func(ctx context.Context, args map[string]any) (Result, error) {
+	register("git_stash", "Git Stash", "Stash list/push/pop/apply with optional untracked files or a specific stash reference.", gitLocationSchema(`"action":{"type":"string","enum":["list","push","pop","apply"],"default":"list"},"message":{"type":"string"},"include_untracked":{"type":"boolean","default":false},"stash_ref":{"type":"string"},`), `{"type":"object","properties":{"path":{"type":"string"},"action":{"type":"string"},"output":{"type":"string"}},"required":["path","action","output"],"additionalProperties":false}`, RiskEdit, func(ctx context.Context, args map[string]any) (Result, error) {
 		location, err := resolveGitLocation(ctx, workspaces, args)
 		if err != nil {
 			return Result{}, err
@@ -560,6 +728,25 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 		if err != nil {
 			return Result{}, err
 		}
+		includeUntracked, err := optionalBool(args, "include_untracked", false)
+		if err != nil {
+			return Result{}, err
+		}
+		stashRef, err := optionalString(args, "stash_ref")
+		if err != nil {
+			return Result{}, err
+		}
+		if includeUntracked && action != "push" {
+			return Result{}, errors.New("include_untracked requires action=push")
+		}
+		if strings.TrimSpace(stashRef) != "" {
+			if action != "pop" && action != "apply" {
+				return Result{}, errors.New("stash_ref requires action=pop or action=apply")
+			}
+			if err := validateGitScalar("stash_ref", stashRef); err != nil {
+				return Result{}, err
+			}
+		}
 		gitArgs := []string{"stash"}
 		if action == "list" {
 			gitArgs = append(gitArgs, "list")
@@ -568,6 +755,9 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 				return Result{}, err
 			}
 			gitArgs = append(gitArgs, "push")
+			if includeUntracked {
+				gitArgs = append(gitArgs, "--include-untracked")
+			}
 			if strings.TrimSpace(message) != "" {
 				gitArgs = append(gitArgs, "-m", message)
 			}
@@ -576,6 +766,9 @@ func RegisterGitTools(registry *Registry, workspaces *workspace.Manager) {
 				return Result{}, err
 			}
 			gitArgs = append(gitArgs, action)
+			if strings.TrimSpace(stashRef) != "" {
+				gitArgs = append(gitArgs, stashRef)
+			}
 		}
 		result, err := runGit(ctx, location.CWD, gitArgs...)
 		if err != nil {

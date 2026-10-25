@@ -2,12 +2,56 @@ package git
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestProcessErrorPreservesExitCodeAndOutput(t *testing.T) {
+	root := t.TempDir()
+	if _, err := OrThrow(context.Background(), root, "init", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Run(context.Background(), root, "rev-parse", "--verify", "missing-ref")
+	if err != nil || result.ExitCode == 0 || result.Stderr == "" {
+		t.Fatalf("expected failed git result, got %#v, %v", result, err)
+	}
+	for _, invoke := range []func() (Result, error){
+		func() (Result, error) {
+			return OrThrow(context.Background(), root, "rev-parse", "--verify", "missing-ref")
+		},
+		func() (Result, error) {
+			return OrThrowWithOptions(context.Background(), root, Options{}, "rev-parse", "--verify", "missing-ref")
+		},
+	} {
+		returned, err := invoke()
+		var processErr *ProcessError
+		if !errors.As(err, &processErr) {
+			t.Fatalf("expected structured process error, got %T: %v", err, err)
+		}
+		if returned != (Result{}) || processErr.Result != result || err.Error() != result.Stderr {
+			t.Fatalf("incompatible failure: returned=%#v process=%#v err=%v", returned, processErr, err)
+		}
+	}
+}
+
+func TestProcessErrorMessageFallback(t *testing.T) {
+	for _, tc := range []struct {
+		result  Result
+		message string
+	}{
+		{Result{ExitCode: 1, Stdout: "stdout", Stderr: "stderr"}, "stderr"},
+		{Result{ExitCode: 1, Stdout: "stdout"}, "stdout"},
+		{Result{ExitCode: 17}, "git exited with code 17"},
+	} {
+		if got := (&ProcessError{Result: tc.result}).Error(); got != tc.message {
+			t.Fatalf("Error() = %q, want %q", got, tc.message)
+		}
+	}
+}
 
 func TestRunAndOrThrow(t *testing.T) {
 	dir := t.TempDir()

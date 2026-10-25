@@ -41,6 +41,20 @@ type Result struct {
 	ExitCode int    `json:"exit_code"`
 }
 
+type ProcessError struct {
+	Result Result
+}
+
+func (e *ProcessError) Error() string {
+	if e.Result.Stderr != "" {
+		return e.Result.Stderr
+	}
+	if e.Result.Stdout != "" {
+		return e.Result.Stdout
+	}
+	return fmt.Sprintf("git exited with code %d", e.Result.ExitCode)
+}
+
 func Run(ctx context.Context, cwd string, args ...string) (Result, error) {
 	return RunWithOptions(ctx, cwd, Options{}, args...)
 }
@@ -115,34 +129,13 @@ func OrThrowWithOptions(ctx context.Context, cwd string, opts Options, args ...s
 		return Result{}, err
 	}
 	if result.ExitCode != 0 {
-		detail := result.Stderr
-		if detail == "" {
-			detail = result.Stdout
-		}
-		if detail == "" {
-			detail = fmt.Sprintf("git exited with code %d", result.ExitCode)
-		}
-		return Result{}, errors.New(detail)
+		return Result{}, &ProcessError{Result: result}
 	}
 	return result, nil
 }
 
 func OrThrow(ctx context.Context, cwd string, args ...string) (Result, error) {
-	result, err := Run(ctx, cwd, args...)
-	if err != nil {
-		return Result{}, err
-	}
-	if result.ExitCode != 0 {
-		detail := result.Stderr
-		if detail == "" {
-			detail = result.Stdout
-		}
-		if detail == "" {
-			detail = fmt.Sprintf("git exited with code %d", result.ExitCode)
-		}
-		return Result{}, errors.New(detail)
-	}
-	return result, nil
+	return OrThrowWithOptions(ctx, cwd, Options{}, args...)
 }
 
 func environment() []string {

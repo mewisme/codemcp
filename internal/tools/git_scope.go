@@ -271,7 +271,7 @@ func gitStageValidated(ctx context.Context, workspaces *workspace.Manager, loc g
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	if err := gitRejectExternalFilters(ctx, loc.RepoRoot); err != nil {
+	if err := gitRejectExternalFilters(ctx, loc.RepoRoot, paths); err != nil {
 		return nil, err
 	}
 	index, err := gitIndexPath(ctx, loc)
@@ -344,10 +344,12 @@ func gitValidateStaged(ctx context.Context, workspaces *workspace.Manager, loc g
 	return nil
 }
 
-// A repository may configure filter drivers that execute shell commands when
-// Git adds or restores files. Refuse managed mutations rather than silently
-// running these commands or disabling a deliberate Git LFS/filter workflow.
-func gitRejectExternalFilters(ctx context.Context, repoRoot string) error {
+// A configured filter is executable only when a selected path activates it.
+// Check the selected paths instead of rejecting unrelated system-wide Git LFS.
+func gitRejectExternalFilters(ctx context.Context, repoRoot string, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
 	r, err := runGitRaw(ctx, repoRoot, "config", "--name-only", "--get-regexp", `^filter\..*\.(clean|smudge|process)$`)
 	if err != nil {
 		return err
@@ -358,8 +360,33 @@ func gitRejectExternalFilters(ctx context.Context, repoRoot string) error {
 	if r.ExitCode != 0 {
 		return fmt.Errorf("inspect Git filter configuration: %s", r.Stderr)
 	}
-	if strings.TrimSpace(r.Stdout) != "" {
-		return errors.New("managed Git add/restore refuses external filter commands; use an explicitly approved shell workflow for configured filters")
+	if strings.TrimSpace(r.Stdout) == "" {
+		return nil
+	}
+	var input []byte
+	for _, path := range paths {
+		input = append(input, path...)
+		input = append(input, 0)
+	}
+	attributes, err := runGitOptions(ctx, repoRoot, gitexec.Options{Input: input}, "check-attr", "-z", "--stdin", "filter")
+	if err != nil {
+		return fmt.Errorf("inspect Git filter attributes: %w", err)
+	}
+	values := strings.Split(attributes.Stdout, "\x00")
+	if len(values) == 0 || values[len(values)-1] != "" || (len(values)-1)%3 != 0 {
+		return errors.New("Git filter attribute listing is incomplete")
+	}
+	if (len(values)-1)/3 != len(paths) {
+		return errors.New("Git filter attribute listing does not match selected paths")
+	}
+	for index := 0; index < len(paths); index++ {
+		if values[index*3] != paths[index] || values[index*3+1] != "filter" {
+			return errors.New("Git filter attribute listing does not match selected paths")
+		}
+		filter := values[index*3+2]
+		if filter != "" && filter != "unspecified" && filter != "unset" {
+			return fmt.Errorf("managed Git add/restore refuses configured external filter for %q; use an explicitly approved shell workflow", paths[index])
+		}
 	}
 	return nil
 }
@@ -371,8 +398,9 @@ func gitValidateRepositoryMutation(ctx context.Context, workspaces *workspace.Ma
 	if filepath.Clean(loc.CWD) != filepath.Clean(loc.RepoRoot) {
 		return errors.New("repository-wide Git mutation requires selecting the repository root")
 	}
-	if _, err := gitMutationPaths(ctx, workspaces, loc, nil, true, revision); err != nil {
+	paths, err := gitMutationPaths(ctx, workspaces, loc, nil, true, revision)
+	if err != nil {
 		return err
 	}
-	return gitRejectExternalFilters(ctx, loc.RepoRoot)
+	return gitRejectExternalFilters(ctx, loc.RepoRoot, paths)
 }

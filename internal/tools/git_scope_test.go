@@ -317,6 +317,29 @@ func TestGitToolsRefuseConfiguredExternalFilters(t *testing.T) {
 	}
 }
 
+func TestGitToolsIgnoreConfiguredFiltersForUnrelatedPaths(t *testing.T) {
+	app, id, root := newGitToolTestRuntime(t)
+	marker := filepath.Join(root, "filter-executed")
+	gitFixtureRun(t, root, "config", "filter.untrusted.clean", "sh -c 'echo unexpected > "+marker+"'")
+	if err := os.WriteFile(filepath.Join(root, ".gitattributes"), []byte("*.bin filter=untrusted\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "safe.txt"), []byte("safe"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	result := gitToolCall(t, app, "git_add", map[string]any{"workspace_id": id, "files": []any{"safe.txt"}, "all": false})
+	if result.IsError {
+		t.Fatalf("unrelated filter blocked safe staging: %#v", result)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("external filter unexpectedly executed: %v", err)
+	}
+	staged := gitFixtureRun(t, root, "diff", "--cached", "--name-only")
+	if !strings.Contains(staged, "safe.txt") {
+		t.Fatalf("selected file was not staged: %q", staged)
+	}
+}
+
 func TestGitBroadMutationsRequireRepositoryRoot(t *testing.T) {
 	app, id, root := newGitToolTestRuntime(t)
 	child := filepath.Join(root, "child")
