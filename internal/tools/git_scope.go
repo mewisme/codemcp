@@ -374,14 +374,14 @@ func gitRejectExternalFilters(ctx context.Context, repoRoot string, paths []stri
 	}
 	values := strings.Split(attributes.Stdout, "\x00")
 	if len(values) == 0 || values[len(values)-1] != "" || (len(values)-1)%3 != 0 {
-		return errors.New("Git filter attribute listing is incomplete")
+		return errors.New("git filter attribute listing is incomplete")
 	}
 	if (len(values)-1)/3 != len(paths) {
-		return errors.New("Git filter attribute listing does not match selected paths")
+		return errors.New("git filter attribute listing does not match selected paths")
 	}
 	for index := 0; index < len(paths); index++ {
 		if values[index*3] != paths[index] || values[index*3+1] != "filter" {
-			return errors.New("Git filter attribute listing does not match selected paths")
+			return errors.New("git filter attribute listing does not match selected paths")
 		}
 		filter := values[index*3+2]
 		if filter != "" && filter != "unspecified" && filter != "unset" {

@@ -9,16 +9,16 @@ import (
 
 func TestReadinessSyntheticPrincipals(t *testing.T) {
 	cfg, _ := brokerFixture(t)
-	lookup := func(uid int) (string, error) {
+	lookup := func(uid int) (principalGroups, error) {
 		switch uid {
 		case cfg.BrokerUID:
-			return "1001", nil
+			return principalGroups{primary: 1001, members: []int{1001}}, nil
 		case cfg.ControllerUID:
-			return "1002", nil
+			return principalGroups{primary: 1002, members: []int{1002}}, nil
 		case cfg.WorkerUID:
-			return "1003", nil
+			return principalGroups{primary: 1003, members: []int{1003, 2200}}, nil
 		default:
-			return "", ErrIdentity
+			return principalGroups{}, ErrIdentity
 		}
 	}
 	for _, op := range []Operation{Install, Repair, Uninstall} {
@@ -50,11 +50,11 @@ func TestReadinessSyntheticPrincipals(t *testing.T) {
 			}
 		})
 	}
-	_, err := verifyReadinessWithPrincipal(ReadinessRequest{Operation: Install, InspectionAcknowledged: true, Storage: cfg}, func(uid int) (string, error) {
+	_, err := verifyReadinessWithPrincipal(ReadinessRequest{Operation: Install, InspectionAcknowledged: true, Storage: cfg}, func(uid int) (principalGroups, error) {
 		if uid == cfg.WorkerUID {
-			return "", errors.New("worker unavailable")
+			return principalGroups{}, errors.New("worker unavailable")
 		}
-		return "1001", nil
+		return principalGroups{primary: 1001}, nil
 	})
 	if !errors.Is(err, ErrIdentity) {
 		t.Fatalf("missing worker: %v", err)
@@ -64,13 +64,49 @@ func TestReadinessSyntheticPrincipals(t *testing.T) {
 func TestReadinessRejectsSharedPrincipalGroups(t *testing.T) {
 	cfg, _ := brokerFixture(t)
 	req := ReadinessRequest{Operation: Install, InspectionAcknowledged: true, Storage: cfg}
-	report, err := verifyReadinessWithPrincipal(req, func(uid int) (string, error) {
+	report, err := verifyReadinessWithPrincipal(req, func(uid int) (principalGroups, error) {
 		if uid == cfg.WorkerUID {
-			return "1003", nil
+			return principalGroups{primary: 1003}, nil
 		}
-		return "1001", nil
+		return principalGroups{primary: 1001}, nil
 	})
 	if !errors.Is(err, ErrIdentity) || report.PrerequisitesVerified || report.NativeWorkerReady {
 		t.Fatalf("shared broker/controller group accepted: report=%+v err=%v", report, err)
+	}
+}
+
+func TestReadinessRejectsCrossPrincipalSupplementaryGroups(t *testing.T) {
+	cfg, _ := brokerFixture(t)
+	req := ReadinessRequest{Operation: Install, InspectionAcknowledged: true, Storage: cfg}
+	for _, tc := range []struct {
+		name string
+		uid  int
+		gid  int
+	}{
+		{"worker_in_broker_group", cfg.WorkerUID, 1001},
+		{"worker_in_controller_group", cfg.WorkerUID, 1002},
+		{"controller_in_broker_group", cfg.ControllerUID, 1001},
+		{"broker_in_worker_group", cfg.BrokerUID, 1003},
+		{"worker_in_root_group", cfg.WorkerUID, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, err := verifyReadinessWithPrincipal(req, func(uid int) (principalGroups, error) {
+				gid := 1001
+				switch uid {
+				case cfg.ControllerUID:
+					gid = 1002
+				case cfg.WorkerUID:
+					gid = 1003
+				}
+				principal := principalGroups{primary: gid, members: []int{gid}}
+				if uid == tc.uid {
+					principal.members = append(principal.members, tc.gid)
+				}
+				return principal, nil
+			})
+			if !errors.Is(err, ErrIdentity) || report.IdentityVerified || report.PrerequisitesVerified || report.NativeWorkerReady {
+				t.Fatalf("cross-principal group accepted: report=%+v err=%v", report, err)
+			}
+		})
 	}
 }
