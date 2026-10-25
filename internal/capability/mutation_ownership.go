@@ -18,6 +18,7 @@ const (
 	MutationOwnerApplicationIntegrations MutationOwner = "application.integrations"
 	MutationOwnerApplicationInstructions MutationOwner = "application.instructions"
 	MutationOwnerApplicationProcesses    MutationOwner = "application.process-service"
+	MutationOwnerToolCalls               MutationOwner = "runtime.tool-calls"
 	MutationOwnerApplicationLogs         MutationOwner = "application.logs"
 	MutationOwnerApplicationLLM          MutationOwner = "application.llm-service"
 	MutationOwnerApproval                MutationOwner = "approval"
@@ -106,6 +107,7 @@ func buildMutationOwners() map[ID]MutationOwner {
 		IntegrationChatGPTWebLogin, IntegrationChatGPTWebLogout,
 	)
 	add(MutationOwnerApplicationProcesses, ProcessClear)
+	add(MutationOwnerToolCalls, ActivityCancel)
 	add(MutationOwnerApplicationLogs, LogsClear)
 	add(MutationOwnerApplicationLLM,
 		LLMProviderAdd, LLMProviderConfigure, LLMProviderRemove, LLMProviderSelect,

@@ -151,7 +151,12 @@ func (a *App) Bootstrap() error {
 			a.Notifications.Register(notification.NewShellProviderWithPolicy(a.shellNotificationAllowed))
 		}
 		if err := application.BindRemoteOperatorOperations(a.Operations, application.RemoteOperatorServices{
-			Activity:  a.Activity,
+			Activity: a.Activity,
+			ActiveToolCall: a.Tools.ActiveToolCall,
+			CancelToolCall: func(workspaceID, callID string) (application.ToolCallCancelResult, error) {
+				result, err := a.Tools.CancelToolCall(workspaceID, callID)
+				return application.ToolCallCancelResult{CallID: result.CallID, State: result.State, Accepted: result.Accepted}, err
+			},
 			Processes: a.Tools.Processes, Executions: a.Tools.Executions, Completions: a.Tools.Completions,
 			Notifications: a.Notifications, NotificationConfig: a.Config,
 			OAuth: a.OAuth, OAuthFlows: a.OAuthFlows, Upstream: a.Tools.Upstream,

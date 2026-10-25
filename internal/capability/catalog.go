@@ -151,6 +151,7 @@ const (
 	TunnelConfigRead                  ID = "tunnel.config.read"
 	ActivityStream                    ID = "activity.stream"
 	ActivityView                      ID = "activity.view"
+	ActivityCancel                    ID = "activity.cancel"
 	IntegrationRTKStatus              ID = "integration.rtk.status"
 	IntegrationRTKEnable              ID = "integration.rtk.enable"
 	IntegrationRTKDisable             ID = "integration.rtk.disable"

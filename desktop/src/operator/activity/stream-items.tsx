@@ -12,6 +12,8 @@ export function StreamItems({
   selectedKey,
   onSelect,
   readCallDetail,
+  cancelCall,
+  runtimeBindingKey,
   linkedToolCall,
 }: {
   stream?: DesktopOperatorStream
@@ -21,6 +23,8 @@ export function StreamItems({
   selectedKey: string | null
   onSelect: (key: string | null) => void
   readCallDetail: (callId: string, workspaceId: string) => Promise<unknown>
+  cancelCall?: (callId: string, workspaceId: string) => Promise<unknown>
+  runtimeBindingKey?: string
   linkedToolCall?: { callId: string; tool: string; workspaceId: string }
 }) {
   const events = (stream?.events ?? []).filter(
@@ -95,6 +99,8 @@ export function StreamItems({
       onSelect={onSelect}
       surface={surface}
       readCallDetail={readCallDetail}
+      cancelCall={cancelCall}
+      runtimeBindingKey={runtimeBindingKey}
     />
   )
 }

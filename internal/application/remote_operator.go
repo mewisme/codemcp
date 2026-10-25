@@ -102,11 +102,13 @@ type UpstreamOAuthCompleteInput struct {
 }
 
 type RemoteOperatorServices struct {
-	Activity      *activity.Stream
-	Processes     *shellruntime.ProcessManager
-	Executions    *shellruntime.ExecutionHub
-	Completions   *agentcompletion.Service
-	Notifications *notification.Coordinator
+	Activity       *activity.Stream
+	ActiveToolCall func(workspaceID, callID string) bool
+	CancelToolCall func(workspaceID, callID string) (ToolCallCancelResult, error)
+	Processes      *shellruntime.ProcessManager
+	Executions     *shellruntime.ExecutionHub
+	Completions    *agentcompletion.Service
+	Notifications  *notification.Coordinator
 	// NotificationConfig is the live config store used by the notification bridges.
 	// When unavailable, notification.status falls back to persisted configuration.
 	NotificationConfig *config.RuntimeStore
@@ -118,6 +120,12 @@ type RemoteOperatorServices struct {
 type ActivityViewInput struct {
 	CallID      string `json:"call_id"`
 	WorkspaceID string `json:"workspace_id"`
+}
+
+type ToolCallCancelResult struct {
+	CallID   string `json:"call_id"`
+	State    string `json:"state"`
+	Accepted bool   `json:"accepted"`
 }
 
 func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperatorServices) error {
@@ -227,7 +235,33 @@ func BindRemoteOperatorOperations(dispatcher *Dispatcher, services RemoteOperato
 			if !ok {
 				return nil, operationError(capability.ActivityView, ErrorNotFound, errors.New("tool call not found"))
 			}
-			return activity.PublicToolCallDetail(detail), nil
+			eligible := services.ActiveToolCall != nil && services.ActiveToolCall(workspaceID, id) && detail.Phase != "finish"
+			return struct {
+				activity.ToolCallDetail
+				CancelEligible bool `json:"cancel_eligible"`
+			}{ToolCallDetail: activity.PublicToolCallDetail(detail), CancelEligible: eligible}, nil
+		})},
+		{capability.ActivityCancel, typedOperation[ActivityViewInput](capability.ActivityCancel, func(ctx context.Context, input ActivityViewInput) (any, error) {
+			workspaceID := strings.TrimSpace(input.WorkspaceID)
+			callID := strings.TrimSpace(input.CallID)
+			if workspaceID == "" || callID == "" {
+				return nil, operationError(capability.ActivityCancel, ErrorInvalidArgument, errors.New("call_id and workspace_id are required"))
+			}
+			if OperationInterfaceFromContext(ctx) != OperationInterfaceDesktop {
+				return nil, operationError(capability.ActivityCancel, ErrorUnsupported, errors.New("tool call cancellation requires authenticated Desktop operator transport"))
+			}
+			if services.CancelToolCall == nil {
+				return nil, operationError(capability.ActivityCancel, ErrorUnavailable, errors.New("tool call cancellation is unavailable"))
+			}
+			result, err := services.CancelToolCall(workspaceID, callID)
+			if err != nil {
+				return nil, operationError(capability.ActivityCancel, ErrorNotFound, errors.New("active tool call not found in workspace"))
+			}
+			if !result.Accepted || result.CallID != callID || result.State != "cancelling" && result.State != "cancellation_requested" {
+				return nil, operationError(capability.ActivityCancel, ErrorUnavailable, errors.New("tool call cancellation was not accepted"))
+			}
+			result.State = "cancellation_requested"
+			return result, nil
 		})},
 		{capability.CompletionCurrent, typedOperation[CompletionWorkspaceInput](capability.CompletionCurrent, func(ctx context.Context, input CompletionWorkspaceInput) (any, error) {
 			if services.Completions != nil {

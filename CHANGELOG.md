@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Developer Makefile and PowerShell workflows now run Go without rebuilding embedded frontend assets by default. Set `EMBED=1` to rebuild them for runtime, build, test, and local-install commands.
+
 ### Added
 
 - MCP Git tools now support bounded, validated options for staging previews, signed-off and empty commits, filtered diff/log/status, branch starting points, force-with-lease or dry-run pushes, pull strategies, and stash restore/untracked selection. Git command failures retain exit status and output in structured diagnostics; Git pulls now enforce repository-root mutation checks. Managed Git continues to suppress repository hooks rather than executing project scripts without an explicit host authorization boundary.
+
+- Desktop Activity Detail now offers a confirmed, operator-only Cancel action for live tool calls. The Go runtime scopes cancellation to one active call and workspace, requests process-context termination without cancelling sibling calls or the agent, and exposes live eligibility so stale or completed activity cannot be cancelled. Cancellation requests are distinct from confirmed terminal execution results.
 
 - Protected broker hardening now includes an operator-review-only Linux/WSL provisioning manifest describing distinct broker/controller/worker principals, private runtime directories and key/SQLite/WAL/SHM retention across install, repair and uninstall. A separate, currently unconnected IPC envelope foundation validates strict versioned operation/scope/identity JSON and HMAC; Linux can persist broker-owned one-use nonce markers atomically across restarts, while unsupported platforms fail closed. This does not expose secrets or grant protected native worker execution.
 

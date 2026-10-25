@@ -202,6 +202,22 @@ export function DesktopActivityPage({
             ),
     [injectedReadDetail, bound, targetId, switchGeneration, connection.run_id]
   )
+  const cancelCall = useCallback(
+    (callId: string, eventWorkspaceId: string) =>
+      !bound || !eventWorkspaceId
+        ? Promise.reject(
+            new Error("Activity event workspace or runtime is unavailable")
+          )
+        : invokeDesktopRuntimeOperation<unknown>(
+            "activity.cancel",
+            { call_id: callId, workspace_id: eventWorkspaceId },
+            true,
+            targetId,
+            switchGeneration,
+            connection.run_id ?? undefined
+          ),
+    [bound, targetId, switchGeneration, connection.run_id]
+  )
   function changeWorkspace(next: string) {
     selectEvent(null)
     if (onWorkspaceChange) onWorkspaceChange(next)
@@ -528,6 +544,8 @@ export function DesktopActivityPage({
               selectedKey={selectedKey}
               onSelect={selectEvent}
               readCallDetail={readCallDetail}
+              cancelCall={cancelCall}
+              runtimeBindingKey={binding}
             />
           </TabsContent>
         ))}

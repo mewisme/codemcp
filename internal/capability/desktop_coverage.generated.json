@@ -4,6 +4,50 @@
   "desktop_active": false,
   "operations": [
     {
+      "operation": "activity.cancel",
+      "resource_kind": "activity",
+      "canonical_owner": "runtime.tool-calls",
+      "kind": "mutation",
+      "audience": "operator",
+      "authorization": "operator",
+      "risk": "sensitive",
+      "confirmation": {
+        "mode": "required",
+        "control_approval": true
+      },
+      "effects": {
+        "key": "activity.cancel",
+        "read_only": false,
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "planned"
+      },
+      "state": "live",
+      "mode": "normal",
+      "route": "/activity",
+      "resource_scope": "Authenticated Desktop target/run/session and exact active tool call in the selected workspace",
+      "availability": "Go runtime active-tool-call registry authorizes cancellation; missing, finished and foreign-workspace calls fail closed",
+      "typed_input": "activity.cancel {call_id:string,workspace_id:string} with confirmed:true from the Activity detail confirmation",
+      "typed_output": "Go cancellation receipt {call_id,state:cancellation_requested,accepted:true}, not terminal completion",
+      "preconditions": "Live Desktop target generation, explicit operator confirmation and Go workspace/call identity match; eligibility comes from activity.view",
+      "progress": "Accepted cancellation request followed by refreshed canonical Activity detail and eventual tool finish; no agent cancellation",
+      "test_evidence": [
+        "internal/runtime/desktoptransport/activity_cancel_socket_test.go#TestDesktopActivityCancelAuthenticatedSocketFencesWorkspaceAndGeneration",
+        "internal/runtime/desktoptransport/activity_cancel_contract_test.go#TestDesktopActivityCancelRequiresConfirmationAndScopedRuntimeResult",
+        "internal/application/activity_cancel_test.go#TestActivityViewExposesOnlyActiveWorkspaceCancellationEligibility",
+        "desktop/src/operator/activity/activity-cancel.test.tsx#requires explicit backend eligibility and an operator confirmation",
+        "desktop/src/operator/activity/activity-cancel.test.tsx#binds activity.cancel to the selected target, generation, run and event workspace"
+      ],
+      "source_evidence": "internal/application/remote_operator.go; internal/app/bootstrap.go; internal/runtime/desktoptransport/operations.go; desktop/src/operator/activity/index.tsx; desktop/src/operator/activity/event-detail.tsx",
+      "reason": "Go runtime cancellation and authenticated Desktop invoke are workspace and generation fenced, user-confirmed, and expose a nonterminal receipt with matching UI binding checks."
+    },
+    {
       "operation": "activity.stream",
       "resource_kind": "activity",
       "canonical_owner": "application.execution",

@@ -201,6 +201,25 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 			Reason:         reason,
 		}
 		switch spec.ID {
+		case ActivityCancel:
+			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
+				row.State = DesktopCoverageLive
+				row.ResourceScope = "Authenticated Desktop target/run/session and exact active tool call in the selected workspace"
+				row.Availability = "Go runtime active-tool-call registry authorizes cancellation; missing, finished and foreign-workspace calls fail closed"
+				row.TypedInput = "activity.cancel {call_id:string,workspace_id:string} with confirmed:true from the Activity detail confirmation"
+				row.TypedOutput = "Go cancellation receipt {call_id,state:cancellation_requested,accepted:true}, not terminal completion"
+				row.Preconditions = "Live Desktop target generation, explicit operator confirmation and Go workspace/call identity match; eligibility comes from activity.view"
+				row.Progress = "Accepted cancellation request followed by refreshed canonical Activity detail and eventual tool finish; no agent cancellation"
+				row.SourceEvidence = "internal/application/remote_operator.go; internal/app/bootstrap.go; internal/runtime/desktoptransport/operations.go; desktop/src/operator/activity/index.tsx; desktop/src/operator/activity/event-detail.tsx"
+				row.TestEvidence = []string{
+					"internal/runtime/desktoptransport/activity_cancel_socket_test.go#TestDesktopActivityCancelAuthenticatedSocketFencesWorkspaceAndGeneration",
+					"internal/runtime/desktoptransport/activity_cancel_contract_test.go#TestDesktopActivityCancelRequiresConfirmationAndScopedRuntimeResult",
+					"internal/application/activity_cancel_test.go#TestActivityViewExposesOnlyActiveWorkspaceCancellationEligibility",
+					"desktop/src/operator/activity/activity-cancel.test.tsx#requires explicit backend eligibility and an operator confirmation",
+					"desktop/src/operator/activity/activity-cancel.test.tsx#binds activity.cancel to the selected target, generation, run and event workspace",
+				}
+				row.Reason = "Go runtime cancellation and authenticated Desktop invoke are workspace and generation fenced, user-confirmed, and expose a nonterminal receipt with matching UI binding checks."
+			}
 		case ActivityView:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
 				row.State = DesktopCoverageLive

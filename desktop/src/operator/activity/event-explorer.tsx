@@ -96,6 +96,8 @@ export function ActivityEventExplorer({
   onSelect,
   surface = "runtime",
   readCallDetail,
+  cancelCall,
+  runtimeBindingKey,
 }: {
   events: ActivityEvent[]
   visibleLimit: number
@@ -106,6 +108,8 @@ export function ActivityEventExplorer({
   onSelect: (key: string | null) => void
   surface?: ActivitySurface
   readCallDetail?: (callId: string, workspaceId: string) => Promise<unknown>
+  cancelCall?: (callId: string, workspaceId: string) => Promise<unknown>
+  runtimeBindingKey?: string
 }) {
   const [search, setSearch] = useState("")
   const [filter, setFilter] = useState("all")
@@ -339,13 +343,18 @@ export function ActivityEventExplorer({
       </Card>
       {selectedKey ? (
         <ActivityEventDetail
-          key={selectedKey}
+          key={JSON.stringify([selectedKey, runtimeBindingKey])}
           record={selected}
           surface={surface}
           onClose={() => onSelect(null)}
           readCallDetail={
             surface === "tools" || surface === "activity"
               ? readCallDetail
+              : undefined
+          }
+          cancelCall={
+            surface === "tools" || surface === "activity"
+              ? cancelCall
               : undefined
           }
         />

@@ -28,6 +28,7 @@ import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { formatUserTime } from "@/lib/user-time"
+import { DesktopConfirmation } from "@/shell/desktop-confirmation"
 
 import {
   type CanonicalCallDetail,
@@ -66,6 +67,7 @@ interface DetailReadState {
   status: DetailStatus
   detail?: CanonicalCallDetail
   terminal?: boolean
+  cancelEligible?: boolean
 }
 
 const detailMessages: Record<
@@ -122,14 +124,19 @@ function parseCallDetail(
   value: unknown,
   callId: string,
   workspaceId: string
-): { detail: CanonicalCallDetail; terminal: boolean } | null {
+): {
+  detail: CanonicalCallDetail
+  terminal: boolean
+  cancelEligible: boolean
+} | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null
   const item = value as Record<string, unknown>
   if (
     (item.call_id != null && item.call_id !== callId) ||
     (item.workspace_id != null && item.workspace_id !== workspaceId) ||
     (item.phase != null && typeof item.phase !== "string") ||
-    (item.status != null && typeof item.status !== "string")
+    (item.status != null && typeof item.status !== "string") ||
+    (item.cancel_eligible != null && typeof item.cancel_eligible !== "boolean")
   )
     return null
   const metadata = item.diagnostic
@@ -156,6 +163,7 @@ function parseCallDetail(
       "workspace_id",
       "phase",
       "status",
+      "cancel_eligible",
     ].some((key) => Object.hasOwn(item, key))
   )
     return null
@@ -179,6 +187,7 @@ function parseCallDetail(
       ].includes(String(item.status ?? "")) ||
       item.response != null ||
       item.error != null,
+    cancelEligible: item.cancel_eligible === true,
   }
 }
 
@@ -187,17 +196,25 @@ export function ActivityEventDetail({
   surface,
   onClose,
   readCallDetail,
+  cancelCall,
 }: {
   record?: ActivityRecord
   surface: ActivitySurface
   onClose: () => void
   readCallDetail?: (callId: string, workspaceId: string) => Promise<unknown>
+  cancelCall?: (callId: string, workspaceId: string) => Promise<unknown>
 }) {
   const event = record?.latest
   const [tab, setTab] = useState("overview")
   const [jsonSection, setJsonSection] = useState("payload")
   const [detailState, setDetailState] = useState<DetailReadState>()
   const [retry, setRetry] = useState(0)
+  const [confirmCancel, setConfirmCancel] = useState(false)
+  const [cancelState, setCancelState] = useState<{
+    scopeKey: string
+    state: "pending" | "accepted" | "rejected" | "error"
+    message?: string
+  }>()
 
   const callId =
     surface === "tools" ||
@@ -220,9 +237,18 @@ export function ActivityEventDetail({
   const callRunning = Boolean(
     callId &&
     event &&
+    event.phase !== "finish" &&
+    ![
+      "ok",
+      "success",
+      "completed",
+      "failed",
+      "error",
+      "cancelled",
+      "timeout",
+    ].includes(activityStatus(event)) &&
     (event.phase === "start" ||
-      (event.phase !== "finish" &&
-        ["running", "active"].includes(activityStatus(event))))
+      ["running", "active"].includes(activityStatus(event)))
   )
   const currentState =
     detailState?.key === detailKey && detailState.retry === retry
@@ -239,6 +265,18 @@ export function ActivityEventDetail({
   const storedDetail =
     detailState?.scopeKey === scopeKey ? detailState.detail : undefined
   const diagnostic = storedDetail
+  const cancellation =
+    cancelState?.scopeKey === scopeKey ? cancelState : undefined
+  const canCancel = Boolean(
+    callRunning &&
+    workspaceId &&
+    readCallDetail &&
+    cancelCall &&
+    currentState?.cancelEligible === true &&
+    !currentState.terminal &&
+    cancellation?.state !== "pending" &&
+    cancellation?.state !== "accepted"
+  )
   const responsePending = Boolean(
     callRunning &&
     workspaceId &&
@@ -266,6 +304,8 @@ export function ActivityEventDetail({
         status: "loading",
         detail: previous?.scopeKey === scopeKey ? previous.detail : undefined,
         terminal: previous?.scopeKey === scopeKey ? previous.terminal : false,
+        cancelEligible:
+          previous?.scopeKey === scopeKey ? previous.cancelEligible : false,
       }))
       let pollAgain = callRunning
       try {
@@ -302,6 +342,7 @@ export function ActivityEventDetail({
             terminal:
               parsed?.terminal ||
               (previous?.scopeKey === scopeKey && previous.terminal),
+            cancelEligible: parsed?.cancelEligible === true,
           }
         })
       } catch (error: unknown) {
@@ -315,6 +356,7 @@ export function ActivityEventDetail({
           status,
           detail: previous?.scopeKey === scopeKey ? previous.detail : undefined,
           terminal: previous?.scopeKey === scopeKey ? previous.terminal : false,
+          cancelEligible: false,
         }))
       }
       if (pollAgain && !cancelled) timer = setTimeout(() => void load(), 3000)
@@ -335,6 +377,41 @@ export function ActivityEventDetail({
     readCallDetail,
     callRunning,
   ])
+
+  const confirmCancellation = async () => {
+    if (!canCancel || !callId || !workspaceId || !cancelCall) return
+    setConfirmCancel(false)
+    setCancelState({ scopeKey, state: "pending" })
+    try {
+      const value = await cancelCall(callId, workspaceId)
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        throw new Error("Invalid cancellation response from the runtime.")
+      }
+      const result = value as Record<string, unknown>
+      if (
+        result.call_id !== callId ||
+        typeof result.accepted !== "boolean" ||
+        typeof result.state !== "string"
+      ) {
+        throw new Error("Invalid cancellation response from the runtime.")
+      }
+      setCancelState({
+        scopeKey,
+        state: result.accepted ? "accepted" : "rejected",
+        message: result.accepted
+          ? "Cancellation requested. Waiting for runtime state confirmation."
+          : `Cancellation not accepted (runtime state: ${result.state}).`,
+      })
+    } catch (cause) {
+      setCancelState({
+        scopeKey,
+        state: "error",
+        message: cause instanceof Error ? cause.message : String(cause),
+      })
+    } finally {
+      setRetry((value) => value + 1)
+    }
+  }
 
   const eventJson = useMemo(
     () => (record ? publicInspectorJson(record, diagnostic) : {}),
@@ -402,6 +479,16 @@ export function ActivityEventDetail({
               }
             />
           ) : null}
+          {canCancel ? (
+            <Button
+              variant="destructive"
+              size="sm"
+              aria-label="Cancel tool call"
+              onClick={() => setConfirmCancel(true)}
+            >
+              Cancel call
+            </Button>
+          ) : null}
           <Button
             variant="ghost"
             size="icon-sm"
@@ -413,6 +500,17 @@ export function ActivityEventDetail({
           </Button>
         </div>
       </CardHeader>
+      {event && cancellation ? (
+        <p
+          role={cancellation.state === "error" ? "alert" : "status"}
+          data-activity-cancel-state={cancellation.state}
+          className="shrink-0 border-b px-4 py-3 text-xs break-words"
+        >
+          {cancellation.state === "pending"
+            ? "Requesting cancellation…"
+            : cancellation.message}
+        </p>
+      ) : null}
       {event ? (
         <Tabs
           value={tab}
@@ -763,6 +861,16 @@ export function ActivityEventDetail({
           </EmptyHeader>
         </Empty>
       )}
+      <DesktopConfirmation
+        open={confirmCancel && canCancel}
+        onOpenChange={setConfirmCancel}
+        title="Cancel running tool call?"
+        description={`Request cancellation of ${event?.tool || "this tool"} (${callId || ""}) in workspace ${workspaceId}. Cancellation may not complete immediately.`}
+        confirmLabel="Cancel tool call"
+        destructive
+        disabled={!canCancel}
+        onConfirm={() => void confirmCancellation()}
+      />
     </Card>
   )
 }

@@ -47,6 +47,7 @@ type Runtime struct {
 	Checkpoints                    *checkpoint.Store
 	Upstream                       *upstream.Manager
 	CallObserver                   CallObserver
+	activeToolCalls                activeToolCallRegistry
 	SessionAccess                  *SessionWorkspaceAccessManager
 	Agents                         *managedagent.Manager
 	SessionReasoning               *SessionReasoningStore
@@ -285,7 +286,7 @@ func cleanupBootstrapRuntime(runtime *Runtime) error {
 }
 
 func (r *Runtime) cleanupManagedAttempt(identity shellruntime.AgentIdentity) {
-	if r == nil {
+	if r == nil || identity.ID == "" || identity.Session != "" || identity.Generation == 0 {
 		return
 	}
 	if r.Processes != nil {
@@ -478,7 +479,8 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 	source := CallSource(ctx)
 	callCtx, cancelCall := toolCallContext(ctx, source, started)
 	defer cancelCall()
-	ctx = callCtx
+	ctx, cancelManual := context.WithCancel(callCtx)
+	defer cancelManual()
 	receivedBy := ReceivedByInstanceID(ctx)
 	if receivedBy == "" {
 		receivedBy = r.runtimeInstanceID()
@@ -631,6 +633,10 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 	if sessionHash != "" {
 		raw["session"] = map[string]any{"hash": sessionHash, "access": sessionAccess, "workspace_count": sessionWorkspaceCount}
 	}
+	if workspaceID != "" {
+		r.registerActiveToolCall(callID, workspaceID, ctx, cancelManual)
+		defer r.unregisterActiveToolCall(callID)
+	}
 	r.observeCall(CallObservation{CallID: callID, Phase: "start", Source: source, Tool: name, WorkspaceID: workspaceID, Raw: raw, SessionHash: sessionHash, SessionAccess: sessionAccess, SessionWorkspaceCount: sessionWorkspaceCount, ReceivedByInstanceID: receivedBy})
 	// One metadata-only entry per admitted call shares the private reasoning
 	// sequence. Activity remains the authority for call request/response detail.
@@ -685,6 +691,9 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 		}
 	}
 	finishRaw := cloneMap(raw)
+	if r.toolCallCancelRequested(callID) {
+		finishRaw["cancellation"] = map[string]any{"source": "operator"}
+	}
 	if admissionWaitMS > 0 {
 		finishRaw["admission_wait_ms"] = admissionWaitMS
 	}
@@ -709,7 +718,8 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 		finishRaw["claim_diagnostic"] = claim
 	}
 	if err == nil {
-		if name == AgentCompleteToolName && !result.IsError && (trackedCall || shellOwner.Session != "") && !canonicalCompletionRetry {
+		// A completion record does not close the primary MCP session; fence only managed attempts here.
+		if name == AgentCompleteToolName && !result.IsError && trackedCall && !canonicalCompletionRetry {
 			go r.cleanupManagedAttempt(shellOwner)
 		}
 		if loopClass == toolLoopClassMutation && !result.IsError && forcedResult == nil && strings.TrimSpace(stateIdentity) != "" {
@@ -747,6 +757,9 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 		message = err.Error()
 	} else if ctx != nil && ctx.Err() != nil {
 		status, message = "cancelled", ctx.Err().Error()
+		if r.toolCallCancelRequested(callID) {
+			message = "Tool call cancelled by operator"
+		}
 	}
 	finishRaw["status"] = status
 	finishRaw["error"] = message

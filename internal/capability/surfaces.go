@@ -20,6 +20,7 @@ var remoteBootstrapOperationIDs = idSet(
 )
 
 var remoteHostLocalOperationIDs = idSet(
+	ActivityCancel,
 	ServerForeground,
 	RuntimeServiceList,
 	RuntimeServiceRestart,
@@ -47,6 +48,7 @@ var remoteHostLocalOperationIDs = idSet(
 )
 
 var tuiHostLocalOperationIDs = idSet(
+	ActivityCancel,
 	IntegrationBrowserStatus,
 	IntegrationBrowserDoctor,
 	IntegrationChatGPTWebStatus,
@@ -102,6 +104,16 @@ func productSurfaceExemption(spec Spec, surface Surface) (SurfaceContract, bool)
 			ExemptionOwner:  productSurfacePolicyOwner,
 			Guard:           SurfaceGuardProtocolAudience,
 			SafeAlternative: protocolSafeAlternative(spec),
+		}, true
+	}
+	if spec.ID == ActivityCancel && surface != SurfaceDesktop {
+		return SurfaceContract{
+			Surface: surface, State: SurfaceExempt,
+			Exemption:       SurfaceExemptionHostLocalPrimitive,
+			Reason:          "cancellation requires a current authenticated Desktop runtime session bound to the active tool call",
+			ExemptionOwner:  productSurfacePolicyOwner,
+			Guard:           SurfaceGuardHostLocalOperation,
+			SafeAlternative: "Authenticated CodeMCP Desktop Activity inspector",
 		}, true
 	}
 	if (surface == SurfaceTelegram && remoteBootstrapOperationIDs[spec.ID]) ||
@@ -215,7 +227,8 @@ func exemptionGuardMatches(spec Spec, contract SurfaceContract) bool {
 		return (contract.Surface == SurfaceTelegram && remoteBootstrapOperationIDs[spec.ID]) ||
 			(contract.Surface == SurfaceTelegram && telegramBootstrapOperationIDs[spec.ID])
 	case SurfaceGuardHostLocalOperation:
-		return (contract.Surface == SurfaceTelegram && remoteHostLocalOperationIDs[spec.ID]) ||
+		return (spec.ID == ActivityCancel && contract.Surface != SurfaceDesktop) ||
+			(contract.Surface == SurfaceTelegram && remoteHostLocalOperationIDs[spec.ID]) ||
 			(contract.Surface == SurfaceTUI && tuiHostLocalOperationIDs[spec.ID])
 	case SurfaceGuardRemovedArchitecture:
 		return removedArchitectureOperationIDs[spec.ID]

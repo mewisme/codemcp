@@ -293,6 +293,7 @@ func TestDesktopCoverageCertifiesOnlyReviewedDesktopOperations(t *testing.T) {
 		ProcessList:                         "/activity",
 		LogsRead:                            "/activity",
 		ActivityView:                        "/activity",
+		ActivityCancel:                      "/activity",
 		TelemetryEnable:                     "/runtime",
 		TelemetryDisable:                    "/runtime",
 		ProcessView:                         "/activity",

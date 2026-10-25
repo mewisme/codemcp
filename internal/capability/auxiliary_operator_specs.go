@@ -26,7 +26,14 @@ func auxiliaryOperatorSpecs() []Spec {
 		auxiliaryCLIQuerySpec(TunnelConfigRead, false, "tunnel config"),
 		auxiliaryCLIStreamSpec(ActivityStream, "activity stream"),
 		auxiliaryCLIQuerySpec(ActivityView, false, "activity view"),
+		activityCancelSpec(),
 	}
+}
+
+func activityCancelSpec() Spec {
+	spec := auxiliaryMutationSpec(ActivityCancel, RiskSensitive, false)
+	spec.Confirmation = ConfirmationPolicy{Mode: ConfirmationRequired, ControlApproval: true}
+	return spec
 }
 
 func auxiliaryQuerySpec(id ID, openWorld bool) Spec {
