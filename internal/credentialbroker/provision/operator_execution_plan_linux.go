@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"syscall"
 )
@@ -53,14 +54,16 @@ func buildLinuxPlanWithProbe(req OperatorPreviewRequest, probe linuxProvisionPro
 		Operation: req.Operation, Platform: req.Platform, ReadOnly: true,
 		OperatorApprovalRequired: true, ExecutionSupported: false,
 		Unit:  LinuxServiceUnit{Path: linuxBrokerServiceUnit},
-		Steps: make([]LinuxProvisioningStep, 0, 13),
+		Steps: make([]LinuxProvisioningStep, 0, 16),
 	}
 	principals := []ExpectedPrincipal{req.Principals.Broker, req.Principals.Controller, req.Principals.Worker}
+	principalPresent := make([]bool, len(principals))
+	principalGroups := make([][]int, len(principals))
 	ownedGroups := map[int]bool{}
 	for _, principal := range principals {
 		ownedGroups[principal.GID] = true
 	}
-	for _, principal := range principals {
+	for i, principal := range principals {
 		present, groups, err := inspectLinuxPrincipal(principal, probe)
 		if err != nil {
 			return LinuxProvisioningPlan{}, err
@@ -70,6 +73,7 @@ func buildLinuxPlanWithProbe(req OperatorPreviewRequest, probe linuxProvisionPro
 				return LinuxProvisioningPlan{}, ErrIdentity
 			}
 		}
+		principalPresent[i], principalGroups[i] = present, groups
 		kind := StepCreatePrincipal
 		if present {
 			kind = StepVerifyPrincipal
@@ -77,6 +81,19 @@ func buildLinuxPlanWithProbe(req OperatorPreviewRequest, probe linuxProvisionPro
 		if req.Operation != Uninstall {
 			plan.Steps = append(plan.Steps, LinuxProvisioningStep{
 				Kind: kind, Target: principal.Account, Principal: principal,
+			})
+		}
+	}
+	if req.SocketAccess != nil {
+		inspection, err := inspectLinuxSocketAccess(req, probe, principalPresent, principalGroups)
+		if err != nil {
+			return LinuxProvisioningPlan{}, err
+		}
+		plan.SocketAccess = &inspection
+		if req.Operation != Uninstall {
+			plan.Steps = append(plan.Steps, LinuxProvisioningStep{
+				Kind: StepReviewSocketGroup, Target: req.SocketAccess.Group,
+				Group: req.SocketAccess.Group, GroupGID: req.SocketAccess.GID,
 			})
 		}
 	}
@@ -98,6 +115,20 @@ func buildLinuxPlanWithProbe(req OperatorPreviewRequest, probe linuxProvisionPro
 			}
 			plan.Steps = append(plan.Steps, LinuxProvisioningStep{
 				Kind: kind, Target: dir.Path, Principal: dir.Owner, Mode: dir.Mode,
+			})
+		}
+		if access := req.SocketAccess; access != nil {
+			kind := StepCreateDirectory
+			if plan.SocketAccess.DirectoryPresent {
+				kind = StepVerifyDirectory
+			}
+			plan.Steps = append(plan.Steps, LinuxProvisioningStep{
+				Kind: kind, Target: filepath.Dir(access.Path),
+				Principal: req.Principals.Broker, Mode: "02710",
+				Group: access.Group, GroupGID: access.GID,
+			})
+			plan.Steps = append(plan.Steps, LinuxProvisioningStep{
+				Kind: StepReviewSocket, Target: access.Path, Mode: "0660",
 			})
 		}
 	}

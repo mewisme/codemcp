@@ -36,6 +36,13 @@ func run(ctx context.Context, args []string) error {
 	diagnose := flags.Bool("diagnose", false, "report nonsecret broker transport and protected-worker readiness for headless diagnostics")
 	inspectProvisioning := flags.Bool("inspect-provisioning", false, "read-only check of existing broker provisioning prerequisites (does not install, repair, or uninstall)")
 	previewProvisioning := flags.Bool("preview-provisioning", false, "JSON operator review manifest for proposed provisioning; never performs OS changes")
+	serveScoped := flags.Bool("serve-scoped-inspection", false, "serve authenticated Linux scope.inspect requests as the independently provisioned broker principal; always NOT_READY")
+	inspectScope := flags.Bool("inspect-scope", false, "query the independently provisioned scoped broker as a trusted controller; always NOT_READY")
+	scopeKey := flags.String("scope-auth-key-file", "", "broker-owned private 32-byte HMAC key file for scoped inspection")
+	scopeNonce := flags.String("scope-nonce-dir", "", "preprovisioned broker-owned private durable nonce directory")
+	scopeDomain := flags.String("scope-domain", "", "trusted scoped-inspection domain")
+	scopeAccount := flags.String("scope-account", "", "trusted scoped-inspection account")
+	scopeName := flags.String("scope-name", "", "trusted scoped-inspection name")
 	provisionOperation := flags.String("provision-operation", "", "proposed install, repair or uninstall intention for read-only inspection")
 	provisionPlatform := flags.String("provision-platform", "", "target Linux or WSL platform for provisioning preview")
 	inspectionAcknowledged := flags.Bool("inspection-acknowledged", false, "acknowledge read-only inspection; not operator authorization")
@@ -50,6 +57,9 @@ func run(ctx context.Context, args []string) error {
 	runtimeBroker := flags.String("runtime-broker", "", "broker runtime directory for provisioning preview")
 	runtimeController := flags.String("runtime-controller", "", "controller runtime directory for provisioning preview")
 	runtimeWorker := flags.String("runtime-worker", "", "worker runtime directory for provisioning preview")
+	provisionSocketPath := flags.String("provision-socket-path", "", "proposed broker Unix socket endpoint for read-only OS access review")
+	provisionSocketGroup := flags.String("provision-socket-group", "", "separate controller socket-access group for read-only provisioning review")
+	provisionSocketGID := flags.Int("provision-socket-gid", -1, "dedicated Unix socket-access group GID for read-only provisioning review")
 	var operatorConfigRoots []string
 	flags.Func("operator-config-root", "operator configuration root to preserve, repeatable for provisioning preview", func(value string) error {
 		operatorConfigRoots = append(operatorConfigRoots, value)
@@ -72,6 +82,48 @@ func run(ctx context.Context, args []string) error {
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
 	}
+	if !*serveScoped && !*inspectScope && (*scopeKey != "" || *scopeNonce != "" || *scopeDomain != "" || *scopeAccount != "" || *scopeName != "") {
+		return errors.New("scoped inspection configuration requires --serve-scoped-inspection or --inspect-scope")
+	}
+	if *inspectScope {
+		if *serveScoped || *status || *diagnose || *inspectProvisioning || *previewProvisioning || *verifyStorage ||
+			*scopeNonce != "" || *storageRoot != "" || *keyFile != "" || *databaseFile != "" || *workerUID != -1 ||
+			*provisionOperation != "" || *provisionPlatform != "" || *inspectionAcknowledged ||
+			*brokerAccount != "" || *controllerAccount != "" || *workerAccount != "" ||
+			*brokerServiceExecutable != "" || *brokerServiceSHA256 != "" ||
+			*brokerGID != -1 || *controllerGID != -1 || *workerGID != -1 ||
+			*runtimeBroker != "" || *runtimeController != "" || *runtimeWorker != "" ||
+			*provisionSocketPath != "" || *provisionSocketGroup != "" || *provisionSocketGID != -1 ||
+			len(operatorConfigRoots) != 0 || pipeName != "" || brokerSID != "" || controllerSID != "" {
+			return errors.New("scoped inspection query cannot be combined with server, diagnostics, provisioning or storage operations")
+		}
+		status, err := queryScopedInspection(ctx, credentialbroker.Config{
+			SocketPath: *socket, BrokerUID: *brokerUID, ControllerUID: *controllerUID, SocketGID: socketGID,
+		}, scopedServerOptions{KeyPath: *scopeKey,
+			Scope: credentialbroker.OperationScope{Domain: *scopeDomain, Account: *scopeAccount, Name: *scopeName}})
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(os.Stdout, status.State)
+		return err
+	}
+	if *serveScoped {
+		if *status || *diagnose || *inspectProvisioning || *previewProvisioning || *verifyStorage ||
+			*storageRoot != "" || *keyFile != "" || *databaseFile != "" || *workerUID != -1 ||
+			*provisionOperation != "" || *provisionPlatform != "" || *inspectionAcknowledged ||
+			*brokerAccount != "" || *controllerAccount != "" || *workerAccount != "" ||
+			*brokerServiceExecutable != "" || *brokerServiceSHA256 != "" ||
+			*brokerGID != -1 || *controllerGID != -1 || *workerGID != -1 ||
+			*runtimeBroker != "" || *runtimeController != "" || *runtimeWorker != "" ||
+			*provisionSocketPath != "" || *provisionSocketGroup != "" || *provisionSocketGID != -1 ||
+			len(operatorConfigRoots) != 0 || pipeName != "" || brokerSID != "" || controllerSID != "" {
+			return errors.New("scoped inspection service cannot be combined with diagnostic, provisioning or storage operations")
+		}
+		return serveScopedInspection(ctx, credentialbroker.Config{
+			SocketPath: *socket, BrokerUID: *brokerUID, ControllerUID: *controllerUID, SocketGID: socketGID,
+		}, scopedServerOptions{KeyPath: *scopeKey, NonceDir: *scopeNonce,
+			Scope: credentialbroker.OperationScope{Domain: *scopeDomain, Account: *scopeAccount, Name: *scopeName}})
+	}
 	if (*status && (*verifyStorage || *inspectProvisioning || *previewProvisioning)) ||
 		(*diagnose && (*status || *verifyStorage || *inspectProvisioning || *previewProvisioning)) ||
 		(*verifyStorage && (*inspectProvisioning || *previewProvisioning)) ||
@@ -84,10 +136,19 @@ func run(ctx context.Context, args []string) error {
 	if !*previewProvisioning && (*provisionPlatform != "" || *brokerAccount != "" || *controllerAccount != "" || *workerAccount != "" ||
 		*brokerServiceExecutable != "" || *brokerServiceSHA256 != "" ||
 		*brokerGID != -1 || *controllerGID != -1 || *workerGID != -1 || *runtimeBroker != "" ||
-		*runtimeController != "" || *runtimeWorker != "" || len(operatorConfigRoots) != 0) {
+		*runtimeController != "" || *runtimeWorker != "" || *provisionSocketPath != "" ||
+		*provisionSocketGroup != "" || *provisionSocketGID != -1 || len(operatorConfigRoots) != 0) {
 		return errors.New("provisioning preview flags require --preview-provisioning")
 	}
 	if *previewProvisioning {
+		var socketReview *provision.OperatorSocketAccess
+		if *provisionSocketPath != "" || *provisionSocketGroup != "" || *provisionSocketGID != -1 {
+			if *provisionSocketPath == "" || *provisionSocketGroup == "" || *provisionSocketGID <= 0 {
+				return errors.New("provisioning socket review requires endpoint, dedicated group name and positive GID together")
+			}
+			socketReview = &provision.OperatorSocketAccess{Path: *provisionSocketPath,
+				Group: *provisionSocketGroup, GID: *provisionSocketGID}
+		}
 		if (*brokerServiceExecutable == "") != (*brokerServiceSHA256 == "") {
 			return errors.New("broker service executable and digest must be supplied together for static inspection")
 		}
@@ -102,7 +163,8 @@ func run(ctx context.Context, args []string) error {
 				Controller: provision.ExpectedPrincipal{Account: *controllerAccount, UID: *controllerUID, GID: *controllerGID},
 				Worker:     provision.ExpectedPrincipal{Account: *workerAccount, UID: *workerUID, GID: *workerGID},
 			},
-			Runtime: provision.OperatorRuntimePaths{Broker: *runtimeBroker, Controller: *runtimeController, Worker: *runtimeWorker},
+			Runtime:      provision.OperatorRuntimePaths{Broker: *runtimeBroker, Controller: *runtimeController, Worker: *runtimeWorker},
+			SocketAccess: socketReview,
 			Storage: provision.Config{StorageRoot: *storageRoot, KeyPath: *keyFile, DatabasePath: *databaseFile,
 				BrokerUID: *brokerUID, ControllerUID: *controllerUID, WorkerUID: *workerUID},
 			OperatorConfigRoots: operatorConfigRoots,

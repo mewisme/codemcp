@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -83,6 +82,14 @@ func TestScopedBrokerProcessHelper(t *testing.T) {
 			if status, err := InspectScope(ctx, message.Config, message.Envelope); !errors.Is(err, ErrIdentity) {
 				t.Fatalf("replaced socket accepted: status=%#v err=%v", status, err)
 			}
+		case "kernel-permission-denied":
+			conn, err := net.DialTimeout("unix", message.Config.SocketPath, time.Second)
+			if err == nil {
+				conn.Close()
+			}
+			if !errors.Is(err, syscall.EACCES) && !errors.Is(err, syscall.EPERM) {
+				t.Fatalf("kernel allowed unauthorized Unix socket access: %v", err)
+			}
 		case "disconnect":
 			conn, err := net.DialTimeout("unix", message.Config.SocketPath, time.Second)
 			if err != nil {
@@ -103,29 +110,6 @@ func TestScopedBrokerProcessHelper(t *testing.T) {
 	}
 }
 
-func namespaceIDMapped(t *testing.T, path string, id uint64) (bool, bool) {
-	t.Helper()
-	contents, err := os.ReadFile(path)
-	if err != nil {
-		t.Skipf("cannot inspect namespace mappings: %v", err)
-	}
-	rootless := false
-	mapped := false
-	for _, line := range strings.Split(strings.TrimSpace(string(contents)), "\n") {
-		var inside, outside, count uint64
-		if _, err := fmt.Sscan(line, &inside, &outside, &count); err != nil {
-			t.Skipf("unparseable namespace mapping %q: %v", line, err)
-		}
-		if inside == 0 && outside != 0 {
-			rootless = true
-		}
-		if id >= inside && id-inside < count {
-			mapped = true
-		}
-	}
-	return mapped, rootless
-}
-
 func brokerProcessCredential(uid, gid uint32) *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Credential: &syscall.Credential{
 		Uid: uid, Gid: gid, NoSetGroups: true,
@@ -144,7 +128,9 @@ func brokerProcessInput(t *testing.T, message scopedProcessMessage) *bytes.Reade
 func brokerProcessCommand(t *testing.T, binary, role string, message scopedProcessMessage, uid, gid uint32) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(binary, "-test.run=^TestScopedBrokerProcessHelper$")
-	cmd.Env = append(os.Environ(), "_CM_BROKER_PROCESS_TEST_ROLE="+role)
+	root := filepath.Dir(binary)
+	cmd.Env = []string{"_CM_BROKER_PROCESS_TEST_ROLE=" + role, "CM_CONFIG_DIR=" + filepath.Join(root, "test-config"), "HOME=" + root, "TMPDIR=" + root}
+	cmd.Dir = "/"
 	cmd.SysProcAttr = brokerProcessCredential(uid, gid)
 	cmd.Stdin = brokerProcessInput(t, message)
 	return cmd
@@ -152,33 +138,14 @@ func brokerProcessCommand(t *testing.T, binary, role string, message scopedProce
 
 func TestScopedBrokerRealProcessAuthenticatedUnixIPC(t *testing.T) {
 	if os.Getenv("CM_BROKER_CROSS_UID_TEST") != "1" {
-		t.Skip("opt in with CM_BROKER_CROSS_UID_TEST=1 in an isolated rootless user namespace with mapped UIDs 0,1,2 and GIDs 0,1,3")
+		t.Skip("ROOTLESS_E2E NOT_VERIFIED: opt in with CM_BROKER_CROSS_UID_TEST=1 inside a preprovisioned rootless namespace mapping UID/GID 0..3 to distinct nonroot outside IDs")
 	}
-	if os.Getuid() != 0 || os.Geteuid() != 0 {
-		t.Skip("fixture requires namespace-local root for disposable UID/GID transitions; never elevates the host process")
-	}
-	for _, entry := range []struct {
-		path string
-		id   uint64
-	}{
-		{"/proc/self/uid_map", 0}, {"/proc/self/uid_map", 1}, {"/proc/self/uid_map", 2},
-		{"/proc/self/gid_map", 0}, {"/proc/self/gid_map", 1}, {"/proc/self/gid_map", 3},
-	} {
-		mapped, rootless := namespaceIDMapped(t, entry.path, entry.id)
-		if !mapped || !rootless {
-			t.Skipf("rootless UID/GID mapping does not cover %s id %d", entry.path, entry.id)
-		}
-	}
+	requireRootlessBrokerNamespace(t, 0, 1, 2, 3)
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
-	base, err := filepath.Abs("../../.cm")
-	if err != nil {
+	root := t.TempDir()
+	if err := os.Chmod(filepath.Dir(root), 0711); err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.MkdirTemp(base, "broker-process-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	if err := os.Chmod(root, 0711); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +173,7 @@ func TestScopedBrokerRealProcessAuthenticatedUnixIPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Chown(socketDir, 1, 3); err != nil {
-		t.Skipf("namespace lacks disposable broker directory ownership: %v", err)
+		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: cannot provision broker directory: %v", err)
 	}
 	if err := os.Chmod(socketDir, os.ModeSetgid|0710); err != nil {
 		t.Fatal(err)
@@ -215,14 +182,14 @@ func TestScopedBrokerRealProcessAuthenticatedUnixIPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Chown(nonceDir, 1, 1); err != nil {
-		t.Skipf("namespace lacks disposable nonce-store ownership: %v", err)
+		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: cannot provision nonce directory: %v", err)
 	}
 	cfg := Config{SocketPath: filepath.Join(socketDir, "broker.sock"), BrokerUID: 1, ControllerUID: 2, SocketGID: 3}
 	if len(cfg.SocketPath) > 100 {
-		t.Skip("Unix socket path too long in this checkout")
+		t.Fatal("ROOTLESS_E2E NOT_VERIFIED: Unix socket path too long in this checkout")
 	}
 	if err := verifySocketDirectory(cfg); err != nil {
-		t.Skipf("rootless namespace cannot attest socket ancestors: %v", err)
+		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: cannot attest socket ancestors: %v", err)
 	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
@@ -243,7 +210,7 @@ func TestScopedBrokerRealProcessAuthenticatedUnixIPC(t *testing.T) {
 		broker.Stdout = &brokerOutput
 		broker.Stderr = &brokerOutput
 		if err := broker.Start(); err != nil {
-			t.Skipf("cannot launch distinct kernel UID in rootless namespace: %v", err)
+			t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: cannot launch distinct kernel UID in rootless namespace: %v", err)
 		}
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
@@ -306,14 +273,20 @@ func TestScopedBrokerRealProcessAuthenticatedUnixIPC(t *testing.T) {
 		return e
 	}
 	start()
+	deniedCmd := brokerProcessCommand(t, binary, "controller", scopedProcessMessage{Config: cfg, Action: "kernel-permission-denied"}, 2, 2)
+	if output, err := deniedCmd.CombinedOutput(); err != nil {
+		t.Fatalf("kernel socket DAC probe failed: %v: %s", err, output)
+	}
+	t.Log("ROOTLESS_E2E unix_socket UID=2 GID=2 kernel_connect=EACCES")
 	first := signed(strings.Repeat("a", 32))
 	controller("inspect", first)
 	controller("replay", first)
 	foreign := signed(strings.Repeat("b", 32))
-	foreignCmd := brokerProcessCommand(t, binary, "controller", scopedProcessMessage{Config: cfg, Action: "foreign", Envelope: foreign}, 0, 0)
+	foreignCmd := brokerProcessCommand(t, binary, "controller", scopedProcessMessage{Config: cfg, Action: "foreign", Envelope: foreign}, 3, 3)
 	if output, err := foreignCmd.CombinedOutput(); err != nil {
 		t.Fatalf("untrusted kernel UID probe failed: %v: %s", err, output)
 	}
+	t.Log("ROOTLESS_E2E unix_socket group_member_UID=3 kernel_connect=ALLOWED broker_peer_auth=DENIED")
 	controller("inspect", foreign)
 	unknown := signed(strings.Repeat("c", 32))
 	unknown.Operation = "scope.erase"

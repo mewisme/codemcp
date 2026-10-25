@@ -183,7 +183,12 @@ The existing private broker runtime directory (`0700`) is not itself a
 controller-reachable Unix socket directory. A separate broker-owned setgid
 socket directory with an explicitly provisioned, restricted socket-access
 GID and group-traverse rights is still required before authenticated live IPC
-can be deployed. This distinction is not yet provisioned by the preview.
+can be deployed. The read-only provisioning preview now optionally accepts
+`--provision-socket-path`, `--provision-socket-group`, and
+`--provision-socket-gid` together. It checks the dedicated socket group,
+controller membership, worker exclusion, socket-parent owner/mode `02710`,
+and existing endpoint owner/mode `0660`, without changing host permissions.
+Absence or ambiguous evidence remains a blocker, not proof of deployment.
 For static executable provenance review, the CLI also accepts paired
 `--broker-service-executable` and `--broker-service-sha256`. Verification needs
 an independently root-owned `/etc/codemcp/credential-broker.policy` matching
@@ -197,8 +202,26 @@ separate from the status-only command entrypoint. It requires a real broker UID,
 kernel-verified controller peer UID, independently configured HMAC authority
 and a broker-owned durable one-use nonce store. It acknowledges a valid scoped
 request with `NOT_READY`, never credentials or native-worker authorization.
-The CLI does not activate this transport; a protected OS-managed broker and
-trusted operation dispatcher are still prerequisites.
+The Linux CLI offers an explicit `--serve-scoped-inspection` mode with
+`--scope-auth-key-file`, `--scope-nonce-dir`, `--scope-domain`,
+`--scope-account`, and `--scope-name` as independently provisioned inputs.
+It must run under the broker's non-root UID with no extra supplementary groups
+or retained effective/permitted/inheritable capabilities. The key file must be
+broker-owned, exactly 32 bytes, mode `0400`, on a trusted local filesystem under
+a broker-owned private `0700` directory; the key is read only from a protected
+file, never from a command-line value or environment variable. The controller
+must receive any corresponding signing authority through a separate protected
+operator-approved channel, not by relaxing the broker file's permissions.
+The nonce directory must already be private and broker-owned; the Unix endpoint
+must already have an independently provisioned socket group/setgid directory.
+The controller can query the same endpoint with `--inspect-scope`,
+`--scope-auth-key-file` pointing to a separately operator-provisioned
+controller-owned private `0400` signing key, and matching scope flags. The
+controller creates a fresh signed nonce and verifies the broker peer UID and
+endpoint inode; the response remains `NOT_READY`. The CLI never exposes key
+material in its output. The transport *only* accepts `scope.inspect`.
+A protected OS-managed broker, worker grant dispatcher and privileged helper
+remain prerequisites for native execution, and this command is not their installer.
 
 Linux worker-service resource handoffs now require a separately provisioned
 broker-owned private lease directory. The durable journal binds each attempt,
@@ -217,6 +240,14 @@ reachable from the unprivileged broker today: an independently authorized
 privileged helper service and authenticated operation transport are still
 required. Privileged positive-path integration and broker-key access denial
 have not been certified on real separately provisioned principals.
+A further explicit opt-in Linux fixture (`CM_BROKER_ROOTLESS_E2E=1`,
+`go test -run TestRootlessBrokerPrivatePathKernelDAC -v
+./internal/credentialbroker`) performs kernel read/write/traverse probes for
+synthetic broker vault/key, nonce, worker root and operator configuration.
+It requires a *preprovisioned* rootless user namespace mapping namespace UID/GID
+0..4 to distinct non-root outer identities; initial host mappings are rejected.
+It does not create namespace mappings or modify real accounts, and a skipped
+fixture is not a passed OS separation proof.
 
 **Residual scope.** This design protects CodeMCP-managed secrets from the
 less-privileged native worker when OS permissions are configured and

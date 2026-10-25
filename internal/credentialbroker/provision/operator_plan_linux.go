@@ -23,8 +23,8 @@ func operatorHostPlatform() OperatorPlatform {
 	return PlatformLinux
 }
 
-func inspectOperatorPathAliases(paths, operatorRoots []string) error {
-	all := append(append([]string{}, paths...), operatorRoots...)
+func inspectOperatorPathAliases(paths, operatorRoots []string, socketPaths ...string) error {
+	all := append(append(append([]string{}, paths...), socketPaths...), operatorRoots...)
 	existing := make(map[string]os.FileInfo, len(all))
 	for i, path := range all {
 		parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
@@ -47,10 +47,12 @@ func inspectOperatorPathAliases(paths, operatorRoots []string) error {
 			}
 			if last {
 				isArtifact := i >= 4 && i < len(paths)
-				if (isArtifact && !info.Mode().IsRegular()) || (!isArtifact && !info.IsDir()) {
+				isSocket := len(socketPaths) == 2 && i == len(paths)+1
+				if (isArtifact && !info.Mode().IsRegular()) || (isSocket && info.Mode()&os.ModeSocket == 0) ||
+					(!isArtifact && !isSocket && !info.IsDir()) {
 					return fmt.Errorf("%w: %w at %q", ErrUnsafePath, errOperatorAlias, parent)
 				}
-				if isArtifact {
+				if isArtifact || isSocket {
 					stat, ok := info.Sys().(*syscall.Stat_t)
 					if !ok || stat.Nlink != 1 {
 						return fmt.Errorf("%w: %w at %q", ErrUnsafePath, errOperatorAlias, parent)

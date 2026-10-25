@@ -109,6 +109,12 @@ func TestProvisioningPreviewFlagsAreIsolated(t *testing.T) {
 		{"--broker-service-sha256", strings.Repeat("a", 64)},
 		{"--preview-provisioning", "--broker-service-executable", "/usr/local/libexec/codemcp/credentialbroker"},
 		{"--preview-provisioning", "--broker-service-sha256", strings.Repeat("a", 64)},
+		{"--provision-socket-path", "/run/codemcp/endpoint/broker.sock"},
+		{"--provision-socket-group", "cm_ipc"},
+		{"--provision-socket-gid", "6000"},
+		{"--preview-provisioning", "--provision-socket-path", "/run/codemcp/endpoint/broker.sock"},
+		{"--preview-provisioning", "--provision-socket-group", "cm_ipc"},
+		{"--preview-provisioning", "--provision-socket-gid", "6000"},
 	} {
 		if err := run(context.Background(), args); err == nil {
 			t.Fatalf("mixed or unrequested provisioning preview flags accepted: %v", args)

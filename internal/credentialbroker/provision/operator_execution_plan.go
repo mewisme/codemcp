@@ -3,13 +3,15 @@ package provision
 type LinuxProvisioningStepKind string
 
 const (
-	StepCreatePrincipal  LinuxProvisioningStepKind = "create_dedicated_principal"
-	StepVerifyPrincipal  LinuxProvisioningStepKind = "verify_dedicated_principal"
-	StepCreateDirectory  LinuxProvisioningStepKind = "create_private_directory"
-	StepVerifyDirectory  LinuxProvisioningStepKind = "verify_private_directory"
-	StepReviewUnit       LinuxProvisioningStepKind = "review_root_owned_service_unit"
-	StepReviewShutdown   LinuxProvisioningStepKind = "review_service_shutdown"
-	StepPreserveArtifact LinuxProvisioningStepKind = "preserve_existing_artifact"
+	StepCreatePrincipal   LinuxProvisioningStepKind = "create_dedicated_principal"
+	StepVerifyPrincipal   LinuxProvisioningStepKind = "verify_dedicated_principal"
+	StepCreateDirectory   LinuxProvisioningStepKind = "create_private_directory"
+	StepVerifyDirectory   LinuxProvisioningStepKind = "verify_private_directory"
+	StepReviewUnit        LinuxProvisioningStepKind = "review_root_owned_service_unit"
+	StepReviewShutdown    LinuxProvisioningStepKind = "review_service_shutdown"
+	StepPreserveArtifact  LinuxProvisioningStepKind = "preserve_existing_artifact"
+	StepReviewSocketGroup LinuxProvisioningStepKind = "review_socket_access_group"
+	StepReviewSocket      LinuxProvisioningStepKind = "review_unix_socket_endpoint"
 )
 
 type LinuxProvisioningStep struct {
@@ -17,6 +19,8 @@ type LinuxProvisioningStep struct {
 	Target    string                    `json:"target"`
 	Principal ExpectedPrincipal         `json:"principal,omitempty"`
 	Mode      string                    `json:"mode,omitempty"`
+	Group     string                    `json:"group,omitempty"`
+	GroupGID  int                       `json:"group_gid,omitempty"`
 }
 
 type LinuxServiceUnit struct {
@@ -31,6 +35,17 @@ type LinuxServiceUnit struct {
 	VerificationBlocker  string            `json:"verification_blocker"`
 	RequiredDirectives   map[string]string `json:"required_directives"`
 	ExpectedBinarySHA256 string            `json:"expected_binary_sha256,omitempty"`
+}
+
+type LinuxSocketInspection struct {
+	GroupPresent                 bool   `json:"group_present"`
+	ControllerMembershipVerified bool   `json:"controller_membership_verified"`
+	WorkerExclusionVerified      bool   `json:"worker_exclusion_verified"`
+	DirectoryPresent             bool   `json:"directory_present"`
+	DirectoryVerified            bool   `json:"directory_verified"`
+	EndpointPresent              bool   `json:"endpoint_present"`
+	EndpointVerified             bool   `json:"endpoint_verified"`
+	VerificationBlocker          string `json:"verification_blocker"`
 }
 
 // LinuxBrokerServicePolicy is an expected executable identity supplied by a
@@ -49,6 +64,7 @@ type LinuxProvisioningPlan struct {
 	OperatorApprovalRequired bool                    `json:"operator_approval_required"`
 	ExecutionSupported       bool                    `json:"execution_supported"`
 	Unit                     LinuxServiceUnit        `json:"unit"`
+	SocketAccess             *LinuxSocketInspection  `json:"socket_access,omitempty"`
 	Steps                    []LinuxProvisioningStep `json:"steps"`
 }
 

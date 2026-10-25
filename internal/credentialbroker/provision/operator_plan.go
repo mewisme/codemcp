@@ -34,6 +34,21 @@ type OperatorRuntimePaths struct {
 	Worker     string `json:"worker"`
 }
 
+type OperatorSocketAccess struct {
+	Path  string `json:"path"`
+	Group string `json:"group"`
+	GID   int    `json:"gid"`
+}
+
+type OperatorSocketReview struct {
+	Path          string `json:"path"`
+	Directory     string `json:"directory"`
+	Group         string `json:"group"`
+	GID           int    `json:"gid"`
+	DirectoryMode string `json:"directory_mode"`
+	EndpointMode  string `json:"endpoint_mode"`
+}
+
 // OperatorPreviewRequest is a proposal from trusted configuration, not an
 // authority to create accounts, modify permissions, or access credentials.
 type OperatorPreviewRequest struct {
@@ -42,6 +57,7 @@ type OperatorPreviewRequest struct {
 	InspectionAcknowledged bool
 	Principals             OperatorPrincipals
 	Runtime                OperatorRuntimePaths
+	SocketAccess           *OperatorSocketAccess
 	Storage                Config
 	OperatorConfigRoots    []string
 	BrokerService          LinuxBrokerServicePolicy
@@ -57,9 +73,11 @@ const (
 )
 
 type OperatorDirectory struct {
-	Path  string            `json:"path"`
-	Owner ExpectedPrincipal `json:"owner"`
-	Mode  string            `json:"mode"`
+	Path     string            `json:"path"`
+	Owner    ExpectedPrincipal `json:"owner"`
+	Mode     string            `json:"mode"`
+	Group    string            `json:"group,omitempty"`
+	GroupGID int               `json:"group_gid,omitempty"`
 }
 
 type OperatorArtifact struct {
@@ -80,14 +98,15 @@ type OperatorAction struct {
 // OperatorPreview describes expected resources, not their observed state.
 // Even a successful preview cannot establish broker or worker readiness.
 type OperatorPreview struct {
-	Operation              Operation           `json:"operation"`
-	Platform               OperatorPlatform    `json:"platform"`
-	ReadOnly               bool                `json:"read_only"`
-	OperatorReviewRequired bool                `json:"operator_review_required"`
-	Principals             OperatorPrincipals  `json:"expected_principals"`
-	OwnedDirectories       []OperatorDirectory `json:"owned_directories"`
-	ProtectedArtifacts     []OperatorArtifact  `json:"protected_artifacts"`
-	Actions                []OperatorAction    `json:"review_actions"`
+	Operation              Operation             `json:"operation"`
+	Platform               OperatorPlatform      `json:"platform"`
+	ReadOnly               bool                  `json:"read_only"`
+	OperatorReviewRequired bool                  `json:"operator_review_required"`
+	Principals             OperatorPrincipals    `json:"expected_principals"`
+	SocketAccess           *OperatorSocketReview `json:"socket_access,omitempty"`
+	OwnedDirectories       []OperatorDirectory   `json:"owned_directories"`
+	ProtectedArtifacts     []OperatorArtifact    `json:"protected_artifacts"`
+	Actions                []OperatorAction      `json:"review_actions"`
 }
 
 // PreviewOperatorProvisioning performs no privileged action, filesystem
@@ -130,6 +149,23 @@ func planOperatorProvisioning(req OperatorPreviewRequest) (OperatorPreview, erro
 		{Path: req.Runtime.Worker, Owner: p.Worker, Mode: "0700"},
 		{Path: cfg.StorageRoot, Owner: p.Broker, Mode: "0700"},
 	}
+	var socket *OperatorSocketReview
+	if access := req.SocketAccess; access != nil {
+		if !validServiceAccount(access.Group) || access.Group == p.Broker.Account ||
+			access.Group == p.Controller.Account || access.Group == p.Worker.Account ||
+			access.GID <= 0 || uint64(access.GID) >= uint64(^uint32(0)) || gids[access.GID] {
+			return OperatorPreview{}, ErrIdentity
+		}
+		if !canonicalOperatorPath(access.Path) || len(access.Path) > 100 ||
+			!strings.HasPrefix(access.Path, "/run/codemcp/") ||
+			filepath.Base(access.Path) == "." || filepath.Dir(access.Path) == "/run/codemcp" {
+			return OperatorPreview{}, ErrUnsafePath
+		}
+		socket = &OperatorSocketReview{
+			Path: access.Path, Directory: filepath.Dir(access.Path), Group: access.Group,
+			GID: access.GID, DirectoryMode: "02710", EndpointMode: "0660",
+		}
+	}
 	for i, dir := range dirs {
 		base := "/run/codemcp/"
 		if i == len(dirs)-1 {
@@ -150,6 +186,18 @@ func planOperatorProvisioning(req OperatorPreviewRequest) (OperatorPreview, erro
 		return OperatorPreview{}, ErrUnsafePath
 	}
 	ownedPaths := []string{dirs[0].Path, dirs[1].Path, dirs[2].Path, dirs[3].Path}
+	if socket != nil {
+		ownedPaths = append(ownedPaths, socket.Directory)
+		for _, dir := range dirs {
+			if pathsOverlap(socket.Path, dir.Path) {
+				return OperatorPreview{}, ErrUnsafePath
+			}
+		}
+		dirs = append(dirs, OperatorDirectory{
+			Path: socket.Directory, Owner: p.Broker, Mode: socket.DirectoryMode,
+			Group: socket.Group, GroupGID: socket.GID,
+		})
+	}
 	for i, path := range ownedPaths {
 		for _, other := range ownedPaths[i+1:] {
 			if pathsOverlap(path, other) {
@@ -157,8 +205,12 @@ func planOperatorProvisioning(req OperatorPreviewRequest) (OperatorPreview, erro
 			}
 		}
 	}
-	checked := append([]string{}, ownedPaths...)
-	checked = append(checked, cfg.KeyPath, cfg.DatabasePath, cfg.DatabasePath+"-wal", cfg.DatabasePath+"-shm")
+	legacyChecked := []string{dirs[0].Path, dirs[1].Path, dirs[2].Path, dirs[3].Path,
+		cfg.KeyPath, cfg.DatabasePath, cfg.DatabasePath + "-wal", cfg.DatabasePath + "-shm"}
+	checked := append([]string{}, legacyChecked...)
+	if socket != nil {
+		checked = append(checked, socket.Directory, socket.Path)
+	}
 	for _, protected := range req.OperatorConfigRoots {
 		if !canonicalOperatorPath(protected) {
 			return OperatorPreview{}, ErrUnsafePath
@@ -169,7 +221,11 @@ func planOperatorProvisioning(req OperatorPreviewRequest) (OperatorPreview, erro
 			}
 		}
 	}
-	if err := inspectOperatorPathAliases(checked, req.OperatorConfigRoots); err != nil {
+	var socketPaths []string
+	if socket != nil {
+		socketPaths = []string{socket.Directory, socket.Path}
+	}
+	if err := inspectOperatorPathAliases(legacyChecked, req.OperatorConfigRoots, socketPaths...); err != nil {
 		return OperatorPreview{}, err
 	}
 	artifacts := []OperatorArtifact{
@@ -190,14 +246,22 @@ func planOperatorProvisioning(req OperatorPreviewRequest) (OperatorPreview, erro
 		actions = append(actions, OperatorAction{Kind: ActionReviewPrincipal, Target: principal.Account, Review: "verify_exclusive_os_identity_no_same_user_fallback"})
 	}
 	for _, dir := range dirs {
-		actions = append(actions, OperatorAction{Kind: ActionReviewDirectory, Target: dir.Path, Review: "verify_dedicated_owner_private_mode_no_recursive_repair"})
+		review := "verify_dedicated_owner_private_mode_no_recursive_repair"
+		if dir.Group != "" {
+			review = "verify_broker_owned_setgid_group_traverse_only_controller_membership_worker_exclusion_no_recursive_repair"
+		}
+		actions = append(actions, OperatorAction{Kind: ActionReviewDirectory, Target: dir.Path, Review: review})
+	}
+	if socket != nil {
+		actions = append(actions, OperatorAction{Kind: ActionReviewPrincipal, Target: socket.Group, Review: "verify_non_primary_socket_group_controller_only_worker_excluded"})
+		actions = append(actions, OperatorAction{Kind: ActionReviewDirectory, Target: socket.Path, Review: "verify_existing_broker_owned_unix_socket_0660_no_replace"})
 	}
 	for _, artifact := range artifacts {
 		actions = append(actions, OperatorAction{Kind: ActionPreserveArtifact, Target: artifact.Path, Review: artifact.Retention})
 	}
 	return OperatorPreview{
 		Operation: req.Operation, Platform: req.Platform, ReadOnly: true, OperatorReviewRequired: true,
-		Principals: p, OwnedDirectories: dirs, ProtectedArtifacts: artifacts, Actions: actions,
+		Principals: p, SocketAccess: socket, OwnedDirectories: dirs, ProtectedArtifacts: artifacts, Actions: actions,
 	}, nil
 }
 

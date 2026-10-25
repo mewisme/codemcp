@@ -110,6 +110,10 @@ func linuxOwnedPathOfType(path string, lstat func(string) (os.FileInfo, error), 
 }
 
 func linuxUnitRequirements(req OperatorPreviewRequest) map[string]string {
+	readWritePaths := req.Runtime.Broker + " " + req.Storage.StorageRoot
+	if req.SocketAccess != nil {
+		readWritePaths += " " + filepath.Dir(req.SocketAccess.Path)
+	}
 	return map[string]string{
 		"Type":                    "exec",
 		"User":                    req.Principals.Broker.Account,
@@ -128,7 +132,7 @@ func linuxUnitRequirements(req OperatorPreviewRequest) map[string]string {
 		"CapabilityBoundingSet":   "",
 		"AmbientCapabilities":     "",
 		"UMask":                   "0077",
-		"ReadWritePaths":          req.Runtime.Broker + " " + req.Storage.StorageRoot,
+		"ReadWritePaths":          readWritePaths,
 		"RestrictAddressFamilies": "AF_UNIX",
 		"SystemCallArchitectures": "native",
 		"RestrictRealtime":        "yes",
@@ -203,6 +207,9 @@ func inspectLinuxBrokerUnitSources(req OperatorPreviewRequest, probe linuxProvis
 	if !safeSystemdPath(req.Runtime.Broker) || !safeSystemdPath(req.Storage.StorageRoot) {
 		return LinuxServiceUnit{}, ErrUnsafePath
 	}
+	if req.SocketAccess != nil && !safeSystemdPath(req.SocketAccess.Path) {
+		return LinuxServiceUnit{}, ErrUnsafePath
+	}
 	policy := req.BrokerService
 	if policy != (LinuxBrokerServicePolicy{}) {
 		if !safeSystemdPath(policy.ExecStart) || policy.ExecStart == "/" ||
@@ -210,6 +217,9 @@ func inspectLinuxBrokerUnitSources(req OperatorPreviewRequest, probe linuxProvis
 			pathsOverlap(policy.ExecStart, req.Runtime.Broker) ||
 			pathsOverlap(policy.ExecStart, req.Runtime.Controller) ||
 			pathsOverlap(policy.ExecStart, req.Runtime.Worker) || len(policy.SHA256) != 64 {
+			return LinuxServiceUnit{}, ErrUnsafePath
+		}
+		if req.SocketAccess != nil && pathsOverlap(policy.ExecStart, filepath.Dir(req.SocketAccess.Path)) {
 			return LinuxServiceUnit{}, ErrUnsafePath
 		}
 		for _, root := range req.OperatorConfigRoots {
