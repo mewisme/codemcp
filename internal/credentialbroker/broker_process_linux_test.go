@@ -295,6 +295,17 @@ func TestScopedBrokerRealProcessAuthenticatedUnixIPC(t *testing.T) {
 	}
 	t.Log("ROOTLESS_E2E unix_socket group_member_UID=3 kernel_connect=ALLOWED broker_peer_auth=DENIED")
 	controller("inspect", foreign)
+	workerReplay := brokerProcessCommand(t, binary, "controller", scopedProcessMessage{Config: cfg, Action: "foreign", Envelope: first}, 3, 3)
+	if output, err := workerReplay.CombinedOutput(); err != nil {
+		t.Fatalf("worker signed replay probe failed: %v: %s", err, output)
+	}
+	brokerPeer := signed(strings.Repeat("8", 32))
+	brokerPeerCmd := brokerProcessCommand(t, binary, "controller", scopedProcessMessage{Config: cfg, Action: "foreign", Envelope: brokerPeer}, 1, 1)
+	if output, err := brokerPeerCmd.CombinedOutput(); err != nil {
+		t.Fatalf("broker same-UID peer probe failed: %v: %s", err, output)
+	}
+	controller("inspect", brokerPeer)
+	t.Log("ROOTLESS_E2E worker_signed_replay=DENIED same_broker_UID_signed_operation=DENIED nonce_unconsumed=VERIFIED")
 	unknown := signed(strings.Repeat("c", 32))
 	unknown.Operation = "scope.erase"
 	unknown.MAC = hex.EncodeToString(operationMAC(unknown, key))

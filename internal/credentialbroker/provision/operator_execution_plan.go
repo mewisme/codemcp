@@ -48,6 +48,28 @@ type LinuxSocketInspection struct {
 	VerificationBlocker          string `json:"verification_blocker"`
 }
 
+type LinuxWorkerHelperPolicy struct {
+	ExecStart       string `json:"exec_start"`
+	SHA256          string `json:"sha256"`
+	ConfigSHA256    string `json:"config_sha256"`
+	SocketPath      string `json:"socket_path"`
+	ReplayDirectory string `json:"replay_directory"`
+}
+
+type LinuxWorkerHelperReview struct {
+	Unit                    LinuxServiceUnit `json:"unit"`
+	ExpectedConfigSHA256    string           `json:"expected_config_sha256"`
+	SocketDirectory         string           `json:"socket_directory"`
+	SocketDirectoryVerified bool             `json:"socket_directory_verified"`
+	SocketPath              string           `json:"socket_path"`
+	SocketVerified          bool             `json:"socket_verified"`
+	ReplayDirectory         string           `json:"replay_directory"`
+	ReplayDirectoryVerified bool             `json:"replay_directory_verified"`
+	ConfigVerified          bool             `json:"config_verified"`
+	EffectiveVerified       bool             `json:"effective_verified"`
+	VerificationBlocker     string           `json:"verification_blocker"`
+}
+
 // LinuxBrokerServicePolicy is an expected executable identity supplied by a
 // trusted operator. Caller-supplied policy alone never attests its own origin.
 type LinuxBrokerServicePolicy struct {
@@ -58,14 +80,15 @@ type LinuxBrokerServicePolicy struct {
 // LinuxProvisioningPlan is an operator-reviewed specification, not an executable
 // script or a grant to change host identities, systemd units, or protected files.
 type LinuxProvisioningPlan struct {
-	Operation                Operation               `json:"operation"`
-	Platform                 OperatorPlatform        `json:"platform"`
-	ReadOnly                 bool                    `json:"read_only"`
-	OperatorApprovalRequired bool                    `json:"operator_approval_required"`
-	ExecutionSupported       bool                    `json:"execution_supported"`
-	Unit                     LinuxServiceUnit        `json:"unit"`
-	SocketAccess             *LinuxSocketInspection  `json:"socket_access,omitempty"`
-	Steps                    []LinuxProvisioningStep `json:"steps"`
+	Operation                Operation                `json:"operation"`
+	Platform                 OperatorPlatform         `json:"platform"`
+	ReadOnly                 bool                     `json:"read_only"`
+	OperatorApprovalRequired bool                     `json:"operator_approval_required"`
+	ExecutionSupported       bool                     `json:"execution_supported"`
+	Unit                     LinuxServiceUnit         `json:"unit"`
+	SocketAccess             *LinuxSocketInspection   `json:"socket_access,omitempty"`
+	WorkerHelper             *LinuxWorkerHelperReview `json:"worker_helper,omitempty"`
+	Steps                    []LinuxProvisioningStep  `json:"steps"`
 }
 
 // BuildLinuxOperatorProvisioningPlan inspects the OS without mutating it. The

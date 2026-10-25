@@ -61,6 +61,7 @@ type OperatorPreviewRequest struct {
 	Storage                Config
 	OperatorConfigRoots    []string
 	BrokerService          LinuxBrokerServicePolicy
+	WorkerHelper           *LinuxWorkerHelperPolicy
 }
 
 type OperatorActionKind string

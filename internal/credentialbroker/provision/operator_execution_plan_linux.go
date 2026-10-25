@@ -15,28 +15,30 @@ import (
 const linuxBrokerServiceUnit = "/etc/systemd/system/codemcp-credential-broker.service"
 
 type linuxProvisionProbe struct {
-	userByName    func(string) (*user.User, error)
-	userByID      func(string) (*user.User, error)
-	groupByName   func(string) (*user.Group, error)
-	groupByID     func(string) (*user.Group, error)
-	groupIDs      func(*user.User) ([]string, error)
-	lstat         func(string) (os.FileInfo, error)
-	readFile      func(string, int64) ([]byte, error)
-	readDir       func(string) ([]os.DirEntry, error)
-	systemdShow   func() ([]byte, error)
-	processStatus func(int) ([]byte, error)
+	userByName        func(string) (*user.User, error)
+	userByID          func(string) (*user.User, error)
+	groupByName       func(string) (*user.Group, error)
+	groupByID         func(string) (*user.Group, error)
+	groupIDs          func(*user.User) ([]string, error)
+	lstat             func(string) (os.FileInfo, error)
+	readFile          func(string, int64) ([]byte, error)
+	readDir           func(string) ([]os.DirEntry, error)
+	systemdShow       func() ([]byte, error)
+	processStatus     func(int) ([]byte, error)
+	helperSystemdShow func() ([]byte, error)
 }
 
 func buildLinuxOperatorProvisioningPlan(req OperatorPreviewRequest) (LinuxProvisioningPlan, error) {
 	return buildLinuxPlanWithProbe(req, linuxProvisionProbe{
 		userByName: user.Lookup, userByID: user.LookupId,
 		groupByName: user.LookupGroup, groupByID: user.LookupGroupId,
-		groupIDs:      func(u *user.User) ([]string, error) { return u.GroupIds() },
-		lstat:         os.Lstat,
-		readFile:      linuxReadProtectedFile,
-		readDir:       os.ReadDir,
-		systemdShow:   linuxSystemdShow,
-		processStatus: linuxProcessStatus,
+		groupIDs:          func(u *user.User) ([]string, error) { return u.GroupIds() },
+		lstat:             os.Lstat,
+		readFile:          linuxReadProtectedFile,
+		readDir:           os.ReadDir,
+		systemdShow:       linuxSystemdShow,
+		processStatus:     linuxProcessStatus,
+		helperSystemdShow: linuxWorkerHelperSystemdShow,
 	})
 }
 
@@ -141,6 +143,33 @@ func buildLinuxPlanWithProbe(req OperatorPreviewRequest, probe linuxProvisionPro
 		return LinuxProvisioningPlan{}, err
 	}
 	plan.Unit = unit
+	if req.WorkerHelper != nil {
+		helper, err := inspectLinuxWorkerHelper(*req.WorkerHelper, req, probe)
+		if err != nil {
+			return LinuxProvisioningPlan{}, err
+		}
+		plan.WorkerHelper = &helper
+		kind := StepReviewUnit
+		if req.Operation == Uninstall {
+			kind = StepReviewShutdown
+		} else {
+			for _, directory := range []struct {
+				path     string
+				verified bool
+			}{
+				{helper.SocketDirectory, helper.SocketDirectoryVerified},
+				{helper.ReplayDirectory, helper.ReplayDirectoryVerified},
+			} {
+				dirKind := StepCreateDirectory
+				if directory.verified {
+					dirKind = StepVerifyDirectory
+				}
+				plan.Steps = append(plan.Steps, LinuxProvisioningStep{Kind: dirKind, Target: directory.path, Mode: "0700"})
+			}
+			plan.Steps = append(plan.Steps, LinuxProvisioningStep{Kind: StepReviewSocket, Target: req.WorkerHelper.SocketPath, Mode: "0600"})
+		}
+		plan.Steps = append(plan.Steps, LinuxProvisioningStep{Kind: kind, Target: linuxWorkerHelperUnit, Mode: "0644"})
+	}
 	if unit.BinaryVerified && unit.ContentVerified && unit.PolicyOriginVerified {
 		plan.Unit = attestLinuxEffectiveUnit(req, probe, unit, principalPresent[0], principalGroups[0])
 	}

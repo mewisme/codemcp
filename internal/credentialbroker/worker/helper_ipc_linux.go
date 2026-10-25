@@ -76,6 +76,18 @@ func (s *LinuxHelperServer) ServeConnection(ctx context.Context, conn *net.UnixC
 		return ErrAccess
 	}
 	defer conn.Close()
+	if ctx == nil || ctx.Err() != nil {
+		return ErrGrant
+	}
+	closed := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			conn.Close()
+		case <-closed:
+		}
+	}()
+	defer close(closed)
 	if s == nil || s.authority == nil || s.grants == nil {
 		return ErrUnprovisioned
 	}

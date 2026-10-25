@@ -115,6 +115,16 @@ func TestProvisioningPreviewFlagsAreIsolated(t *testing.T) {
 		{"--preview-provisioning", "--provision-socket-path", "/run/codemcp/endpoint/broker.sock"},
 		{"--preview-provisioning", "--provision-socket-group", "cm_ipc"},
 		{"--preview-provisioning", "--provision-socket-gid", "6000"},
+		{"--helper-executable", "/usr/local/bin/codemcp-worker-helper"},
+		{"--helper-sha256", strings.Repeat("a", 64)},
+		{"--helper-config-sha256", strings.Repeat("b", 64)},
+		{"--helper-socket", "/run/codemcp/worker-helper/verify.sock"},
+		{"--helper-replay-dir", "/var/lib/codemcp/worker-helper-replay"},
+		{"--preview-provisioning", "--helper-executable", "/usr/local/bin/codemcp-worker-helper"},
+		{"--preview-provisioning", "--helper-sha256", strings.Repeat("a", 64)},
+		{"--preview-provisioning", "--helper-config-sha256", strings.Repeat("b", 64)},
+		{"--preview-provisioning", "--helper-socket", "/run/codemcp/worker-helper/verify.sock"},
+		{"--preview-provisioning", "--helper-replay-dir", "/var/lib/codemcp/worker-helper-replay"},
 	} {
 		if err := run(context.Background(), args); err == nil {
 			t.Fatalf("mixed or unrequested provisioning preview flags accepted: %v", args)

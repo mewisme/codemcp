@@ -51,6 +51,11 @@ func run(ctx context.Context, args []string) error {
 	workerAccount := flags.String("worker-account", "", "dedicated worker account for provisioning preview")
 	brokerServiceExecutable := flags.String("broker-service-executable", "", "operator-expected absolute broker service executable for read-only provenance inspection")
 	brokerServiceSHA256 := flags.String("broker-service-sha256", "", "operator-expected lowercase SHA-256 digest for broker service executable inspection")
+	helperExecutable := flags.String("helper-executable", "", "operator-pinned absolute root helper executable for read-only provisioning review")
+	helperSHA256 := flags.String("helper-sha256", "", "operator-pinned root helper executable SHA-256")
+	helperConfigSHA256 := flags.String("helper-config-sha256", "", "operator-pinned root helper private runtime policy SHA-256")
+	helperSocket := flags.String("helper-socket", "", "expected read-only root helper Unix socket endpoint")
+	helperReplayDir := flags.String("helper-replay-dir", "", "expected independent root-owned helper replay directory")
 	brokerGID := flags.Int("broker-gid", -1, "broker primary GID for provisioning preview")
 	controllerGID := flags.Int("controller-gid", -1, "controller primary GID for provisioning preview")
 	workerGID := flags.Int("worker-gid", -1, "worker primary GID for provisioning preview")
@@ -91,6 +96,7 @@ func run(ctx context.Context, args []string) error {
 			*provisionOperation != "" || *provisionPlatform != "" || *inspectionAcknowledged ||
 			*brokerAccount != "" || *controllerAccount != "" || *workerAccount != "" ||
 			*brokerServiceExecutable != "" || *brokerServiceSHA256 != "" ||
+			*helperExecutable != "" || *helperSHA256 != "" || *helperConfigSHA256 != "" || *helperSocket != "" || *helperReplayDir != "" ||
 			*brokerGID != -1 || *controllerGID != -1 || *workerGID != -1 ||
 			*runtimeBroker != "" || *runtimeController != "" || *runtimeWorker != "" ||
 			*provisionSocketPath != "" || *provisionSocketGroup != "" || *provisionSocketGID != -1 ||
@@ -113,6 +119,7 @@ func run(ctx context.Context, args []string) error {
 			*provisionOperation != "" || *provisionPlatform != "" || *inspectionAcknowledged ||
 			*brokerAccount != "" || *controllerAccount != "" || *workerAccount != "" ||
 			*brokerServiceExecutable != "" || *brokerServiceSHA256 != "" ||
+			*helperExecutable != "" || *helperSHA256 != "" || *helperConfigSHA256 != "" || *helperSocket != "" || *helperReplayDir != "" ||
 			*brokerGID != -1 || *controllerGID != -1 || *workerGID != -1 ||
 			*runtimeBroker != "" || *runtimeController != "" || *runtimeWorker != "" ||
 			*provisionSocketPath != "" || *provisionSocketGroup != "" || *provisionSocketGID != -1 ||
@@ -135,12 +142,23 @@ func run(ctx context.Context, args []string) error {
 	}
 	if !*previewProvisioning && (*provisionPlatform != "" || *brokerAccount != "" || *controllerAccount != "" || *workerAccount != "" ||
 		*brokerServiceExecutable != "" || *brokerServiceSHA256 != "" ||
+		*helperExecutable != "" || *helperSHA256 != "" || *helperConfigSHA256 != "" || *helperSocket != "" || *helperReplayDir != "" ||
 		*brokerGID != -1 || *controllerGID != -1 || *workerGID != -1 || *runtimeBroker != "" ||
 		*runtimeController != "" || *runtimeWorker != "" || *provisionSocketPath != "" ||
 		*provisionSocketGroup != "" || *provisionSocketGID != -1 || len(operatorConfigRoots) != 0) {
 		return errors.New("provisioning preview flags require --preview-provisioning")
 	}
 	if *previewProvisioning {
+		var helperReview *provision.LinuxWorkerHelperPolicy
+		if *helperExecutable != "" || *helperSHA256 != "" || *helperConfigSHA256 != "" || *helperSocket != "" || *helperReplayDir != "" {
+			if *helperExecutable == "" || *helperSHA256 == "" || *helperConfigSHA256 == "" || *helperSocket == "" || *helperReplayDir == "" {
+				return errors.New("root helper provisioning preview requires executable, executable digest, private policy digest, socket and replay directory together")
+			}
+			helperReview = &provision.LinuxWorkerHelperPolicy{
+				ExecStart: *helperExecutable, SHA256: *helperSHA256, ConfigSHA256: *helperConfigSHA256,
+				SocketPath: *helperSocket, ReplayDirectory: *helperReplayDir,
+			}
+		}
 		var socketReview *provision.OperatorSocketAccess
 		if *provisionSocketPath != "" || *provisionSocketGroup != "" || *provisionSocketGID != -1 {
 			if *provisionSocketPath == "" || *provisionSocketGroup == "" || *provisionSocketGID <= 0 {
@@ -171,6 +189,7 @@ func run(ctx context.Context, args []string) error {
 			BrokerService: provision.LinuxBrokerServicePolicy{
 				ExecStart: *brokerServiceExecutable, SHA256: *brokerServiceSHA256,
 			},
+			WorkerHelper: helperReview,
 		}, provision.PreviewOperatorProvisioning, provision.BuildLinuxOperatorProvisioningPlan)
 	}
 	if *inspectProvisioning {

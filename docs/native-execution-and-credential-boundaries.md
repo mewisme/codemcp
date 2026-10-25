@@ -254,12 +254,34 @@ root helper capabilities, strict versioned bounded JSON, exact signed grant
 scope, lease inode and independent kernel worker-access evidence. It refuses
 mutating provision/release requests. The helper uses a **separate root-owned**
 private `0700` durable nonce store with root-only filesystem checks; reusing
-the broker UID-owned replay directory is explicitly rejected. The response
-carries the consumed grant nonce, but a production client, root-owned socket
-lifecycle, externally trusted operation issuance and positive rootless
-cross-UID deployment proof are still missing. None of this establishes a
-working privilege-grant path or native readiness. Worker readiness remains
-disabled.
+the broker UID-owned replay directory is explicitly rejected. The response carries the consumed grant nonce. A Linux client now verifies the
+privileged root peer via `SO_PEERCRED`, strict response nonce, timeouts, and the
+pre/post socket and parent inode identity. The helper listener requires an
+operator-provisioned root-owned `0710` directory in the broker's primary GID,
+with root-owned `0660` endpoint; replay markers remain under an unrelated,
+root-owned, private `0700` directory. Neither the broker nor a worker can
+install or repair these resources through the helper.
+
+The separate `workerhelper` CLI accepts `--policy=/etc/codemcp/worker-helper/service.json`
+with exactly one of `--inspect` or `--serve`. The policy and signing key are
+read from independent immutable, no-symlink, root-owned `0400` regular files
+under root-only `0700` parents on trusted local filesystems, not from argv or
+environment values. Live service entry requires exact four kernel capabilities
+(`CAP_CHOWN`, `CAP_FOWNER`, `CAP_SETUID`, `CAP_SETGID`), no extra effective,
+permitted, inheritable, ambient or bounding capabilities, no unrelated groups,
+and `NoNewPrivs=1`. No privileged source writes, service installation or
+READY flag are performed automatically.
+
+Read-only provisioning preview accepts a coordinated helper executable,
+executable SHA-256, private policy SHA-256, socket path and replay directory.
+The root-owned service provenance file must bind both digests, and the systemd
+unit's `ExecStart` must include the explicit `--policy` and `--serve` flags.
+The helper source policy file and runtime PID/permissions must be independently
+verified before even the limited effective helper-service claim can be made.
+Actual operator installation, independently authorized grant issuance, true
+cross-UID live acceptance and positive rootless deployment proof remain absent.
+This is a transport foundation, not an activated native execution path; worker
+readiness remains disabled.
 An optional Linux helper-side `LinuxPrivilegedAuthority` now requires root
 identity plus effective `CAP_CHOWN`, `CAP_FOWNER`, `CAP_SETUID`, and `CAP_SETGID`.
 It pins worker-root device/inode descriptors across provision/release, rejects

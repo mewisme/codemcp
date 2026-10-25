@@ -56,5 +56,18 @@ func emitProvisioningPreview(ctx context.Context, out io.Writer, req provision.O
 		osReview.Operation != req.Operation || osReview.Platform != req.Platform || len(osReview.Steps) == 0 {
 		return errProvisioningPreviewUntrusted
 	}
+	if req.WorkerHelper != nil {
+		if osReview.WorkerHelper == nil ||
+			osReview.WorkerHelper.SocketPath != req.WorkerHelper.SocketPath ||
+			osReview.WorkerHelper.ReplayDirectory != req.WorkerHelper.ReplayDirectory ||
+			osReview.WorkerHelper.Unit.ExpectedBinarySHA256 != req.WorkerHelper.SHA256 ||
+			osReview.WorkerHelper.ExpectedConfigSHA256 != req.WorkerHelper.ConfigSHA256 ||
+			osReview.WorkerHelper.Unit.RequiredDirectives["ExecStart"] !=
+				req.WorkerHelper.ExecStart+" --policy=/etc/codemcp/worker-helper/service.json --serve" {
+			return errProvisioningPreviewUntrusted
+		}
+	} else if osReview.WorkerHelper != nil {
+		return errProvisioningPreviewUntrusted
+	}
 	return json.NewEncoder(out).Encode(provisioningPreview{OperatorPreview: result, OSReview: osReview})
 }
