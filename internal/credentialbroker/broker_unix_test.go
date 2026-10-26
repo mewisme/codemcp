@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"go.mewis.me/codemcp/internal/testutil"
 )
 
 func brokerSocketFixture(t *testing.T) Config {
@@ -189,12 +191,16 @@ func TestChmodOwnedSocketAppliesModeToBoundPath(t *testing.T) {
 
 func shortTestSocketPath(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "cm-broker-sock-")
+	dir, err := testutil.MkdirTemp("cm-broker-sock-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return filepath.Join(dir, "broker.sock")
+	t.Cleanup(func() { _ = testutil.RemoveAll(dir) })
+	path := filepath.Join(dir, "broker.sock")
+	if len(path) > 100 {
+		t.Skip("project temporary directory exceeds portable Unix socket length")
+	}
+	return path
 }
 
 func TestBrokerRefusesActiveAndStaleSocketWithoutDeleting(t *testing.T) {

@@ -7,12 +7,12 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"go.mewis.me/codemcp/internal/credentialbroker"
+	"go.mewis.me/codemcp/internal/testutil"
 )
 
 func workerGrantFixture(t *testing.T) (*HMACGrantAuthority, GrantScope, []byte, string) {
@@ -20,18 +20,11 @@ func workerGrantFixture(t *testing.T) (*HMACGrantAuthority, GrantScope, []byte, 
 	if os.Getuid() == 0 {
 		t.Skip("requires an existing non-root broker UID; does not create host principals")
 	}
-	base, err := filepath.Abs("../../../.cm")
+	dir, err := testutil.MkdirTemp("worker-grant-nonce-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(base, 0700); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(base, "worker-grant-nonce-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Cleanup(func() { _ = testutil.RemoveAll(dir) })
 	store, err := credentialbroker.NewDurableOperationNonceStore(dir, os.Getuid())
 	if err != nil {
 		t.Fatal(err)

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"go.mewis.me/codemcp/internal/testutil"
 )
 
 func TestDurableNonceStoreRejectsSharedFilesystemTypes(t *testing.T) {
@@ -26,18 +28,11 @@ func TestDurableNonceStoreRejectsSharedFilesystemTypes(t *testing.T) {
 
 func testNonceDirectory(t *testing.T) string {
 	t.Helper()
-	base, err := filepath.Abs("../../.cm")
+	root, err := testutil.MkdirTemp("nonce-store-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(base, 0700); err != nil {
-		t.Fatal(err)
-	}
-	root, err := os.MkdirTemp(base, "nonce-store-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(root) })
+	t.Cleanup(func() { _ = testutil.RemoveAll(root) })
 	return root
 }
 

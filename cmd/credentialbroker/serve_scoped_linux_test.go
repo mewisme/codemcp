@@ -8,19 +8,17 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"go.mewis.me/codemcp/internal/testutil"
 )
 
 func scopedKeyFixture(t *testing.T) (string, string) {
 	t.Helper()
-	base, err := filepath.Abs("../../.cm")
+	root, err := testutil.MkdirTemp("scope-key-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.MkdirTemp(base, "scope-key-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	t.Cleanup(func() { _ = testutil.RemoveAll(root) })
 	path := filepath.Join(root, "operation.key")
 	if err := os.WriteFile(path, bytes.Repeat([]byte{0x91}, 32), 0400); err != nil {
 		t.Fatal(err)

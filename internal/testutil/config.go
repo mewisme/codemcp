@@ -9,7 +9,7 @@ import (
 )
 
 func IsolateConfigHome() (string, func(), error) {
-	home, err := os.MkdirTemp("", "cm-test-home-")
+	home, err := MkdirTemp("cm-test-home-")
 	if err != nil {
 		return "", nil, err
 	}
@@ -23,16 +23,16 @@ func IsolateConfigHome() (string, func(), error) {
 		}
 	}
 	if err := os.Setenv("HOME", home); err != nil {
-		_ = os.RemoveAll(home)
+		_ = RemoveAll(home)
 		return "", nil, err
 	}
 	if err := os.Setenv("USERPROFILE", home); err != nil {
-		_ = os.RemoveAll(home)
+		_ = RemoveAll(home)
 		return "", nil, err
 	}
 	configRoot := filepath.Join(home, "config")
 	if err := os.Setenv(configformat.EnvConfigDir, configRoot); err != nil {
-		_ = os.RemoveAll(home)
+		_ = RemoveAll(home)
 		return "", nil, err
 	}
 	_ = configformat.SetRootPath("")
@@ -47,7 +47,7 @@ func IsolateConfigHome() (string, func(), error) {
 				_ = os.Setenv(key, *value)
 			}
 		}
-		_ = os.RemoveAll(home)
+		_ = RemoveAll(home)
 	}
 	return configRoot, cleanup, nil
 }
