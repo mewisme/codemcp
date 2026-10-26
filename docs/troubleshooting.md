@@ -11,6 +11,37 @@ cm transport openai status
 cm logs -f
 ```
 
+## Codex reports `codemcp: failed (0 tools)` for local HTTP
+
+`codex mcp list` only confirms that an MCP URL is configured; it does not
+confirm that the MCP `initialize` handshake succeeded. Codex's standard
+Streamable HTTP client sends `POST /mcp` with JSON-RPC method `initialize`
+before requesting `tools/list`. CodeMCP's managed HTTP listener must route
+these standard requests to the Go MCP SDK while retaining its extended
+`server/discover` protocol for callers using the `Mcp-Method` header.
+
+Verify that Codex is using the intended local server and an up-to-date
+CodeMCP runtime:
+
+```bash
+codex mcp list
+codex mcp get codemcp --json
+cm transport http status
+```
+
+For a loopback HTTP listener with authentication intentionally disabled,
+Codex's URL should be `http://127.0.0.1:37421/mcp` when that is the active
+port; no bearer-token environment variable is required. For authenticated
+HTTP, configure Codex's `--bearer-token-env-var` using a securely provisioned
+loopback credential. Do not use the Cloudflare or OpenAI tunnel credential.
+
+Opening `/mcp` in a browser may return HTTP 405 for `GET`; this alone is not
+an error. A `POST initialize` response of `404` with JSON-RPC `-32601 method
+not found` indicates an older HTTP runtime that did not mount the standard MCP
+handler. Rebuild/restart CodeMCP before retrying in a new Codex session.
+`codex_apps.wsl` and the locally configured `codemcp` are separate tool
+namespaces; a working connected app does not establish loopback MCP health.
+
 ## Broken historical managed service keeps restarting
 
 An old user-service definition may still reference an executable or launcher

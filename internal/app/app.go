@@ -257,6 +257,12 @@ func (a *App) mcpHandler(cloudflare bool) http.Handler {
 	if runtime == nil {
 		return http.NotFoundHandler()
 	}
+	compatibleHandler, err := runtime.CompatibleHandler()
+	if err != nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "MCP transport is unavailable", http.StatusServiceUnavailable)
+		})
+	}
 	mux := http.NewServeMux()
 	mcpHandler := auth.DynamicHashedMiddleware(func() (bool, string) {
 		cfg := a.Config.Snapshot()
@@ -264,7 +270,7 @@ func (a *App) mcpHandler(cloudflare bool) http.Handler {
 			return cfg.Integrations.Cloudflare.Auth.Enabled, cfg.Integrations.Cloudflare.Auth.TokenHash
 		}
 		return cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.MCP.Auth.TokenHash
-	}, runtime.Handler())
+	}, compatibleHandler)
 	mux.Handle("/mcp", mcpHandler)
 	mux.Handle("/mcp/", mcpHandler)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
