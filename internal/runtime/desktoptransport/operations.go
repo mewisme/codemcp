@@ -162,6 +162,9 @@ func desktopOperationReadiness(dispatcher OperationDispatcher, spec capability.S
 	if spec.ID == capability.AuthMCPRotate {
 		return OperationReadiness{UnavailableReason: "MCP token rotation requires a trusted one-time credential delivery path"}
 	}
+	if legacyCloudflareAssetAction(spec.ID) {
+		return OperationReadiness{UnavailableReason: "Cloudflare is a linked transport; standalone asset installation and removal are unavailable"}
+	}
 	if contract.State == capability.SurfaceExempt {
 		reason := strings.TrimSpace(contract.Reason)
 		if reason == "" {
@@ -177,7 +180,7 @@ func desktopOperationReadiness(dispatcher OperationDispatcher, spec capability.S
 
 func dispatchDesktopOperation(ctx context.Context, dispatcher OperationDispatcher, name string, raw json.RawMessage) (any, error) {
 	operation := capability.ID(strings.TrimSpace(name))
-	if operation == capability.AuthMCPRotate {
+	if operation == capability.AuthMCPRotate || legacyCloudflareAssetAction(operation) {
 		return nil, applicationOperationError(application.ErrorUnsupported)
 	}
 	spec, ok := capability.Lookup(operation)
@@ -229,6 +232,10 @@ func dispatchDesktopOperation(ctx context.Context, dispatcher OperationDispatche
 		}, nil
 	}
 	return result.Value, nil
+}
+
+func legacyCloudflareAssetAction(id capability.ID) bool {
+	return id == capability.IntegrationCFInstall || id == capability.IntegrationCFUpdate || id == capability.IntegrationCFRemove
 }
 
 type desktopVersionAbout struct {
@@ -303,7 +310,7 @@ func requiresDesktopConfirmation(spec capability.Spec) bool {
 		spec.ID == capability.TunnelConfigure || spec.ID == capability.TunnelUse ||
 		spec.ID == capability.TunnelUpdate || spec.ID == capability.TunnelAdminKeyVerify ||
 		spec.ID == capability.AuthMCPEnable || spec.ID == capability.AuthMCPDisable ||
-		spec.ID == capability.ConfigSet || spec.ID == capability.ConfigExport ||
+		spec.ID == capability.ConfigSet ||
 		spec.ID == capability.IntegrationCodeGraphWorkspaceInit ||
 		spec.ID == capability.IntegrationCodeGraphWorkspaceSync ||
 		spec.ID == capability.ManagedAgentCancel ||

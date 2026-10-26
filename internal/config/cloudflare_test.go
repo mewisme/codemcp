@@ -80,7 +80,7 @@ func TestCloudflareManagedInMemoryAndEnvironmentReference(t *testing.T) {
 	}
 }
 
-func TestCloudflareSerializedOnlyUnderIntegrations(t *testing.T) {
+func TestCloudflareSerializedOnlyUnderTransports(t *testing.T) {
 	cfg := Default()
 	data, err := json.Marshal(cfg)
 	if err != nil {
@@ -97,11 +97,15 @@ func TestCloudflareSerializedOnlyUnderIntegrations(t *testing.T) {
 	if err := json.Unmarshal(decoded["integrations"], &nested); err != nil {
 		t.Fatal(err)
 	}
-	if len(nested["cloudflare"]) == 0 || len(nested["ponytail"]) == 0 {
+	if len(nested["cloudflare"]) != 0 || len(nested["ponytail"]) == 0 {
 		t.Fatalf("integration schema incomplete: %s", decoded["integrations"])
 	}
-	if !strings.Contains(string(nested["cloudflare"]), "CF_TUNNEL_TOKEN") {
-		t.Fatalf("missing default environment reference: %s", nested["cloudflare"])
+	var transports map[string]json.RawMessage
+	if err := json.Unmarshal(decoded["transports"], &transports); err != nil {
+		t.Fatal(err)
+	}
+	if len(transports["http"]) == 0 || len(transports["openai"]) == 0 || len(transports["cloudflare"]) == 0 || !strings.Contains(string(transports["cloudflare"]), "CF_TUNNEL_TOKEN") {
+		t.Fatalf("transport schema incomplete: %s", decoded["transports"])
 	}
 }
 
@@ -151,7 +155,7 @@ func TestCloudflareLegacyConfigMigrationPreservesSettings(t *testing.T) {
 	if _, exists := saved["cloudflare"]; exists {
 		t.Fatalf("legacy root persisted after migration: %s", data)
 	}
-	if !strings.Contains(string(saved["integrations"]), "CF_LEGACY_MANAGED_TOKEN") || !strings.Contains(string(saved["user_extension"]), "keep") || !strings.Contains(string(saved["http"]), legacyHash) {
+	if !strings.Contains(string(saved["transports"]), "CF_LEGACY_MANAGED_TOKEN") || !strings.Contains(string(saved["user_extension"]), "keep") || !strings.Contains(string(saved["transports"]), legacyHash) {
 		t.Fatalf("migrating cloudflare changed unrelated settings: %s", data)
 	}
 	if token, err := auth.LoadToken(root, "cloudflare"); err != nil || token != legacyToken {

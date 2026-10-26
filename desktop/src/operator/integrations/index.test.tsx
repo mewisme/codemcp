@@ -76,6 +76,7 @@ describe("Desktop integrations", () => {
 
   it("fails closed offline and never launches probes/installations", () => {
     renderPage(false)
+    expect(screen.queryByText("Cloudflare Tunnel")).not.toBeInTheDocument()
     expect(screen.getByText(/Connect to a Go runtime/)).toBeInTheDocument()
     expect(
       screen.getByRole("button", { name: "Refresh integration" })

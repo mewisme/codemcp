@@ -1,4 +1,4 @@
-# Cross-client management source inventory — Phase 1 baseline (2026-10-16)
+# Cross-client management source inventory (2026-10-16 baseline)
 
 This is a **source and ownership inventory**, not an assertion of Desktop parity. `source-audit-hardening-2026-10` (17/17) and `runtime-status-lifecycle-foundation` (14/14) are both in `.cm/plans/done`. `cross-client-management-parity` must not mark a row live solely because a Go operation, CLI command, generic Advanced JSON form or an MCP tool exists. A live row in the later coverage gate needs a typed Desktop adapter, discoverable normal/developer-scoped route, authorized action, input/response schema and tests. Current uncovered rows remain **gaps**.
 
@@ -39,7 +39,7 @@ This is a **source and ownership inventory**, not an assertion of Desktop parity
 | 14 | Managed integrations: RTK/CodeGraph/TypeSafe/CF | configure/install/remove/probe/status, enable/disable where supported | Integrations; normal | GAP; new packaged assets distribution |
 | 15 | Prompts/skills: prompts service, skill inventory/install | global and workspace list/get/CRUD, overrides and trusted install/update/remove | Workspace/Tools; normal, scoped | GAP |
 | 16 | Rules/memory/plans: Go authoring and instruction context | scoped inspect/authoring, provenance, authorized edit/delete/recovery | Workspace resources; normal | GAP; managed-agent internal tools exempt |
-| 17 | Config: FieldSpec registry and typed application settings | get/list/set, import/export, verify, migration, masked secrets and validation | `/runtime` configuration; normal | GAP; excludes Desktop-local Settings |
+| 17 | Config: FieldSpec registry and typed application settings | get/list/set, snapshot/diff/patch, verify, migration, masked secrets and validation | `/runtime` configuration; normal | GAP; excludes Desktop-local Settings |
 | 18 | Security: auth/permissions/token and scope | enable/disable/rotate, grants, protected approvals, redacted audit | `/runtime` security; normal/reviewer by policy | GAP |
 | 19 | Notifications: delivery status and configured channels | status, on/off channel settings, diagnosis | `/runtime` notifications; normal | GAP |
 | 20 | Telegram: Go Telegram health/setup/pairing | setup/config/logout/diagnostics; topic and Mini App as supported | `/runtime` integrations; normal | GAP |

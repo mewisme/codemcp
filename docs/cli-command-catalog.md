@@ -184,11 +184,10 @@ and redact sensitive flag defaults and example flag values, including
 hyphenated credentials such as `--api-key`.
 
 `commandcatalog.CoverageOf` reports **structural** classification separately
-from **semantic** certainty. The current frozen CLI baseline contains
-331/331 classified public paths, 256 runnable paths, 245 opaque Args
-callbacks, five reviewed static arity contracts and four commands with
-recorded declarative constraints. These figures do not mean that all 256
-runnable commands have statically verified application semantics: unresolved
+from **semantic** certainty. Public command counts and callback/constraint
+coverage must come from the freshly generated manifest for the current Cobra
+tree. Even a fully classified catalog does not mean that all runnable
+commands have statically verified application semantics: unresolved
 runtime and custom validation remains explicitly reported. Neither an
 unchanged fingerprint nor a complete tree proves arbitrary opaque handler
 behavior.
@@ -252,8 +251,8 @@ canonical/aliased `namespace`, optional `category` (all, namespace,
 operation, presentation), `limit` (1–25, default 15) and opaque `cursor`.
 Pages are sorted by canonical CLI path and include public-only summaries.
 The cursor is bound to the catalog digest and filters; stale or reused
-cursors are rejected. All 331 visible paths, including the root namespace,
-are navigable through pages.
+cursors are rejected. All visible paths in the generated catalog, including
+the root namespace, are navigable through pages.
 
 `inspect` accepts `command` (a command path, optionally prefixed with
 `cm`), resolves registered aliases at every path segment, and returns the

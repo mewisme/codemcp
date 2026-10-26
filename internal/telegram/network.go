@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,8 +40,24 @@ func (ui *Interface) handleNetwork(ctx context.Context, update Update) {
 	_ = ui.runtime.SendScreen(ctx, owner.ChatID, screen)
 }
 
-func (ui *Interface) networkScreen(owner ViewOwner) (Screen, error) {
+func (ui *Interface) networkScreen(ctx context.Context, owner ViewOwner) (Screen, error) {
 	tunnelButton, err := ui.stateButton(owner, "Secure MCP Tunnel", CallbackOpen, ActionState{Route: RouteTunnel, Back: RouteNetwork, Operation: capability.TunnelStatus})
+	if err != nil {
+		return Screen{}, err
+	}
+	cloudflare, err := ui.stateButton(owner, "Cloudflare Quick / Managed", CallbackOpen, ActionState{Route: RouteIntegration, Back: RouteNetwork, ResourceID: "cf"})
+	if err != nil {
+		return Screen{}, err
+	}
+	httpSettings, err := ui.stateButton(owner, "HTTP MCP settings", CallbackOpen, ActionState{Route: RouteSettings, Back: RouteNetwork, ResourceID: "transports.http"})
+	if err != nil {
+		return Screen{}, err
+	}
+	cfSettings, err := ui.stateButton(owner, "Cloudflare MCP settings", CallbackOpen, ActionState{Route: RouteSettings, Back: RouteNetwork, ResourceID: "transports.cloudflare"})
+	if err != nil {
+		return Screen{}, err
+	}
+	openaiSettings, err := ui.stateButton(owner, "OpenAI MCP settings", CallbackOpen, ActionState{Route: RouteSettings, Back: RouteNetwork, ResourceID: "transports.openai"})
 	if err != nil {
 		return Screen{}, err
 	}
@@ -57,10 +74,51 @@ func (ui *Interface) networkScreen(owner ViewOwner) (Screen, error) {
 		return Screen{}, err
 	}
 	rich := BuildRichPresentation(
-		RichBlock{Kind: RichHeading, Title: "Network", Text: "Tunnels, upstream servers, and network interfaces"},
-		RichBlock{Kind: RichDetails, Title: "OpenAI connectivity", Text: "Secure MCP Tunnel is a single configured OpenAI-profile connection, not a collection of local tunnel instances."},
+		RichBlock{Kind: RichHeading, Title: "MCP transports", Text: "Independent HTTP loopback, Cloudflare Quick / Managed and OpenAI Secure Tunnel endpoints"},
+		RichBlock{Kind: RichDetails, Title: "Authentication", Text: "HTTP loopback and Cloudflare MCP ingress have independent authentication policies. A configured transport is not necessarily connected. Only URLs reported by the running Go runtime are displayed."},
 	)
-	return Screen{Rich: rich, Keyboard: BoundedActionGroups(ActionGroups{Primary: []Button{tunnelButton, upstreamButton}, Secondary: []Button{interfaces}, Navigation: []Button{back}})}, nil
+	if ui.runtimeStatus != nil {
+		status, running, statusErr := ui.runtimeStatus(ctx)
+		switch {
+		case statusErr != nil:
+			rich.Blocks = append(rich.Blocks, NoticeBlock(ToneWarning, "Live status unavailable", "Go runtime transport status could not be read."))
+		case !running:
+			rich.Blocks = append(rich.Blocks, NoticeBlock(ToneWarning, "Runtime offline", "No live MCP endpoints are available."))
+		default:
+			http := "Disabled"
+			if status.ServerEnabled && status.ServerPort > 0 {
+				http = fmt.Sprintf("Enabled on port %d (%s exposure)", status.ServerPort, status.Exposure)
+			}
+			openai := "Disabled"
+			if status.TunnelEnabled {
+				openai = "Enabled"
+				if status.TunnelReady {
+					openai = "Connected"
+				} else if status.TunnelRestarting {
+					openai = "Reconnecting"
+				} else if status.TunnelRunning {
+					openai = "Connecting"
+				}
+			}
+			rows := [][]string{{"HTTP MCP", http}, {"Cloudflare Quick", liveCloudflareURL(status.CloudflareQuickURL)}, {"Cloudflare Managed", liveCloudflareURL(status.CloudflareManagedURL)}, {"OpenAI Secure Tunnel", openai}}
+			rich.Blocks = append(rich.Blocks, RichBlock{Kind: RichFields, Title: "Live Go runtime", Rows: rows})
+		}
+	}
+	return Screen{Rich: rich, Keyboard: BoundedActionGroups(ActionGroups{Primary: []Button{tunnelButton, cloudflare, upstreamButton}, Secondary: []Button{httpSettings, cfSettings, openaiSettings, interfaces}, Navigation: []Button{back}})}, nil
+}
+
+func liveCloudflareURL(raw string) string {
+	if len(raw) == 0 {
+		return "No live URL"
+	}
+	if len(raw) > 2048 {
+		return "Invalid endpoint"
+	}
+	endpoint, err := url.Parse(raw)
+	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.Port() != "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {
+		return "Invalid endpoint"
+	}
+	return endpoint.String()
 }
 
 func (ui *Interface) tunnelScreen(ctx context.Context, owner ViewOwner) (Screen, error) {

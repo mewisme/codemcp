@@ -74,6 +74,9 @@ func managedAgentActions() []action.Action {
 		managed("agent.list", "List managed agents", "Inspect managed agents in the running runtime.", capability.ManagedAgentList, []string{"agent", "list"}, nil, func(action.Context) Route { return Route{Kind: RouteAgents} }),
 		managed("agent.spawn", "Spawn managed agent", "Delegate a meaningful independent task.", capability.ManagedAgentSpawn, []string{"agent", "spawn"}, nil, func(action.Context) Route { return Route{Kind: RouteAgents, Action: "spawn"} }),
 		managed("agent.get", "View managed agent", "Inspect the selected managed agent.", capability.ManagedAgentGet, []string{"agent", "get"}, onAgent, func(ctx action.Context) Route { return Route{Kind: RouteAgents, ResourceID: ctx.ResourceID} }),
+		managed("agent.reasoning", "View agent reasoning", "Explicitly read the selected managed agent's private reasoning history.", capability.ManagedAgentReasoning, []string{"agent", "reasoning"}, onAgent, func(ctx action.Context) Route {
+			return Route{Kind: RouteAgents, ResourceID: ctx.ResourceID, Action: "reasoning"}
+		}),
 		managed("agent.send", "Send managed agent follow-up", "Send a follow-up to the selected idle agent.", capability.ManagedAgentSend, []string{"agent", "send"}, onAgent, func(ctx action.Context) Route {
 			return Route{Kind: RouteAgents, ResourceID: ctx.ResourceID, Action: "send"}
 		}),
@@ -176,7 +179,7 @@ func systemActions() []action.Action {
 		systemAction("mcp.stdio.foreground", "Run MCP stdio server", "Show the MCP stdio command to run after leaving the TUI", []string{"mcp", "stdio", "cursor", "terminal", "transport"}, []string{"mcp", "stdio"}, tuipage.MCPStdioForeground, false),
 		systemAction("mcp.http.foreground", "Run standalone MCP HTTP server", "Show the Streamable HTTP/SSE command to run after leaving the TUI", []string{"mcp", "http", "sse", "oauth", "transport", "terminal"}, []string{"mcp", "http"}, tuipage.MCPHTTPForeground, false),
 		systemAction("transport.mcp-http.enable", "Enable MCP HTTP server", "Enable the local MCP HTTP transport and reload the running runtime", []string{"mcp", "http", "server", "transport", "enable", "listener"}, []string{"config", "set"}, tuipage.MCPHTTPEnable, false),
-		systemAction("transport.mcp-http.disable", "Disable MCP HTTP server", "Disable the local MCP HTTP transport and close its listener; the Secure MCP Tunnel must remain enabled", []string{"mcp", "http", "server", "transport", "disable", "listener", "port"}, []string{"config", "set"}, tuipage.MCPHTTPDisable, false),
+		systemAction("transport.mcp-http.disable", "Disable MCP HTTP server", "Disable the local MCP HTTP transport and close its listener without changing Cloudflare or OpenAI transports", []string{"mcp", "http", "server", "transport", "disable", "listener", "port"}, []string{"config", "set"}, tuipage.MCPHTTPDisable, false),
 		systemAction("config.initialize", "Initialize configuration", "Create configuration and reveal the generated MCP/admin credentials once", []string{"config", "init", "initialize", "token"}, []string{"init"}, tuipage.ConfigInitialize, false),
 		systemAction("config.uninitialize", "Uninitialize configuration", "Remove local configuration, managed secrets, and local state after confirmation", []string{"config", "uninit", "uninitialize", "remove", "state"}, []string{"uninit"}, tuipage.ConfigUninitialize, false),
 		systemAction("auth.mcp.enable", "Enable MCP authentication", "Enable MCP token authentication", []string{"auth", "mcp", "enable"}, []string{"auth", "mcp", "enable"}, tuipage.AuthMCPEnable, false),
@@ -238,8 +241,6 @@ func configActions() []action.Action {
 			return func() tea.Msg { return navigateMsg{route: Route{Kind: RouteConfig, Action: "patch"}} }
 		}},
 		editorNavigationAction("telegram.setup", "Setup Telegram", "Config", "Configure the Telegram bot token and initial authorized user using protected input", []string{"telegram", "setup", "bot", "token", "user"}, []string{"telegram", "setup"}, func(ctx action.Context) bool { return ctx.Route == string(RouteConfig) }, func(action.Context) Route { return Route{Kind: RouteConfig, Action: "telegram-setup"} }),
-		editorNavigationAction("config.export", "Export config envelope", "Config", "Export portable non-secret configuration and state as JSON", []string{"config", "export", "envelope", "backup"}, []string{"config", "export"}, func(ctx action.Context) bool { return ctx.Route == string(RouteConfig) }, func(action.Context) Route { return Route{Kind: RouteConfig, Section: "storage", Action: "export"} }),
-		editorNavigationAction("config.import", "Import config envelope", "Config", "Import a portable JSON configuration envelope while preserving target secrets", []string{"config", "import", "envelope", "restore"}, []string{"config", "import"}, func(ctx action.Context) bool { return ctx.Route == string(RouteConfig) }, func(action.Context) Route { return Route{Kind: RouteConfig, Section: "storage", Action: "import"} }),
 	}
 }
 

@@ -31,7 +31,7 @@ func TestCapabilitySmokeWriteThroughActionPageAndApplication(t *testing.T) {
 	if _, err := application.Initialize(application.InitOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := application.SetConfigField(t.Context(), "http.security.allow_unauthenticated_loopback", "true"); err != nil {
+	if _, err := application.SetConfigField(t.Context(), "transports.http.security.allow_unauthenticated_loopback", "true"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := application.SetAuthEnabled(t.Context(), "mcp", false); err != nil {

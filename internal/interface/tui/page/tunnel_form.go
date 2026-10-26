@@ -44,19 +44,7 @@ type managedConfigureFormData struct {
 
 func newTunnelRuntimeEditor(dashboard application.TunnelDashboard) (component.Editor, *tunnelRuntimeFormData) {
 	data := &tunnelRuntimeFormData{Enabled: dashboard.Config.Enabled, ID: dashboard.Config.ID, ControlPlane: dashboard.Config.ControlPlaneBaseURL, OrganizationID: dashboard.Config.OrganizationID}
-	enabledTitle := "Enabled (at least one MCP transport must remain enabled)"
-	if !dashboard.MCPHTTPEnabled {
-		enabledTitle = "Enabled (required while MCP HTTP is disabled)"
-	}
-	enabled := component.Switch(enabledTitle, &data.Enabled, "ENABLED", "DISABLED")
-	if !dashboard.MCPHTTPEnabled {
-		enabled.Validate(func(value bool) error {
-			if !value {
-				return fmt.Errorf("tunnel must remain enabled while MCP HTTP is disabled")
-			}
-			return nil
-		})
-	}
+	enabled := component.Switch("Enabled (IPC and stdio remain available when disabled)", &data.Enabled, "ENABLED", "DISABLED")
 	editor := component.NewEditor("save", component.EditorSection{
 		ID: "runtime", Title: "Runtime", Description: "Configure the selected runtime tunnel. Blank runtime API key keeps the current secret.",
 		Form: component.NewEditorForm(component.Group(

@@ -1442,50 +1442,6 @@
       "reason": "Real authenticated Go Unix Desktop transport and first-class typed Agents completion viewer prove all five reads, bounded history, workspace isolation, stale bindings and denied results without phantom success."
     },
     {
-      "operation": "config.export",
-      "resource_kind": "config",
-      "canonical_owner": "application.lifecycle",
-      "kind": "mutation",
-      "audience": "operator",
-      "authorization": "operator",
-      "risk": "state",
-      "confirmation": {
-        "mode": "none",
-        "control_approval": true
-      },
-      "effects": {
-        "key": "config.export",
-        "read_only": false,
-        "destructive": false,
-        "idempotent": false,
-        "open_world": false
-      },
-      "cli_binding": {
-        "canonical_path": "config export"
-      },
-      "mcp_tools": [],
-      "desktop_contract": {
-        "surface": "desktop",
-        "state": "planned"
-      },
-      "state": "live",
-      "mode": "normal",
-      "route": "/runtime",
-      "resource_scope": "Current authenticated Desktop target/run/generation and canonical Go configuration owner",
-      "availability": "Go-owned current runtime configuration; malformed/unbound requests fail closed and missing settings or invalid verification return errors",
-      "typed_input": "config.export {}, confirmed=true, bound to current authenticated operator run",
-      "typed_output": "ConfigExportDocument with Go-authored portable bundle policy secret_policy=excluded and no managed credential data",
-      "preconditions": "Authenticated current Desktop operator session, presentation-safe read results; safe export additionally requires explicit native confirmation",
-      "progress": "Typed Go setting, verify result or excluded-secret export receipt; no raw credentials or client-created status",
-      "test_evidence": [
-        "desktop/src/operator/runtime-config-contract.test.ts#requires explicit true native confirmation for the visible safe-export handler and rejects unsafe bundles",
-        "internal/runtime/desktoptransport/config_security_contract_test.go#TestDesktopConfigurationExportConfirmedSecretExcludedGoOwner",
-        "internal/application/settings_operations_test.go#TestConfigExportOperationExcludesManagedSecrets"
-      ],
-      "source_evidence": "desktop/src/operator/runtime-security-model.ts; desktop/src/operator/runtime-security.tsx; desktop/src/operator/integrations/model.ts; internal/application/settings_operations.go; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go",
-      "reason": "Explicit confirmed Desktop safe export and authenticated Go owner portable document excluding managed secrets are verified; raw export authority remains Go-only."
-    },
-    {
       "operation": "config.get",
       "resource_kind": "config",
       "canonical_owner": "application.setting-service",
@@ -1524,8 +1480,8 @@
       "availability": "Go-owned current runtime configuration; malformed/unbound requests fail closed and missing settings or invalid verification return errors",
       "typed_input": "config.get {key:integrations.codegraph.enabled,Reveal:false} scoped to current Go owner",
       "typed_output": "SettingResult {spec.key,value} with presentation-safe Go-owned CodeGraph boolean",
-      "preconditions": "Authenticated current Desktop operator session, presentation-safe read results; safe export additionally requires explicit native confirmation",
-      "progress": "Typed Go setting, verify result or excluded-secret export receipt; no raw credentials or client-created status",
+      "preconditions": "Authenticated current Desktop operator session and presentation-safe read results",
+      "progress": "Typed Go setting or verify result, without raw credentials or client-created status",
       "test_evidence": [
         "desktop/src/operator/integrations/model.test.ts#uses Go config compare-and-set to toggle global CodeGraph configuration",
         "internal/runtime/desktoptransport/config_get_contract_test.go#TestDesktopCodeGraphConfigGetAuthenticatedPresentation",
@@ -1533,45 +1489,6 @@
       ],
       "source_evidence": "desktop/src/operator/runtime-security-model.ts; desktop/src/operator/runtime-security.tsx; desktop/src/operator/integrations/model.ts; internal/application/settings_operations.go; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go",
       "reason": "Read-only canonical CodeGraph setting presentation is authenticated, run-bound and typed; generic Desktop reveal is denied independently of CLI secret tools."
-    },
-    {
-      "operation": "config.import",
-      "resource_kind": "config",
-      "canonical_owner": "application.lifecycle",
-      "kind": "mutation",
-      "audience": "operator",
-      "authorization": "operator",
-      "risk": "sensitive",
-      "confirmation": {
-        "mode": "none",
-        "control_approval": true
-      },
-      "effects": {
-        "key": "config.import",
-        "read_only": false,
-        "destructive": false,
-        "idempotent": false,
-        "open_world": false
-      },
-      "cli_binding": {
-        "canonical_path": "config import"
-      },
-      "mcp_tools": [],
-      "desktop_contract": {
-        "surface": "desktop",
-        "state": "planned"
-      },
-      "state": "gap",
-      "mode": "normal",
-      "route": "/runtime",
-      "resource_scope": "unverified; canonical Go/native owner must define binding",
-      "availability": "unverified; online/offline/unsupported owner evidence required",
-      "typed_input": "unverified; no typed Desktop action proof",
-      "typed_output": "unverified; no terminal result proof",
-      "preconditions": "unverified; owner authorization and state guards required",
-      "progress": "unverified; owner operation receipt required",
-      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
-      "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
     },
     {
       "operation": "config.init",
@@ -1646,8 +1563,8 @@
       "availability": "Go-owned current runtime configuration; malformed/unbound requests fail closed and missing settings or invalid verification return errors",
       "typed_input": "config.list {Prefix?:string,Query?:string,IncludeCatalog:boolean,Offset:int,Limit:1..8} paginated under bound Desktop run",
       "typed_output": "Go SettingResult[] up to eight FieldSpecs per response, with secrets reduced to configured metadata and filtered canonical keys",
-      "preconditions": "Authenticated current Desktop operator session, presentation-safe read results; safe export additionally requires explicit native confirmation",
-      "progress": "Typed Go setting, verify result or excluded-secret export receipt; no raw credentials or client-created status",
+      "preconditions": "Authenticated current Desktop operator session and presentation-safe read results",
+      "progress": "Typed Go setting or verify result, without raw credentials or client-created status",
       "test_evidence": [
         "internal/runtime/desktoptransport/config_inventory_contract_test.go#TestDesktopConfigListAuthenticatedSetupCatalogRedactsSecrets",
         "desktop/src/setup/config-pagination-contract.test.ts#loads a full catalog using bound, 8-item Go pages rather than a single oversized frame",
@@ -2044,8 +1961,8 @@
       "availability": "Go-owned current runtime configuration; malformed/unbound requests fail closed and missing settings or invalid verification return errors",
       "typed_input": "config.verify {} with authenticated current Desktop session",
       "typed_output": "Go VerifyResult with bounded format and verified files or a coded invalid configuration error",
-      "preconditions": "Authenticated current Desktop operator session, presentation-safe read results; safe export additionally requires explicit native confirmation",
-      "progress": "Typed Go setting, verify result or excluded-secret export receipt; no raw credentials or client-created status",
+      "preconditions": "Authenticated current Desktop operator session and presentation-safe read results",
+      "progress": "Typed Go setting or verify result, without raw credentials or client-created status",
       "test_evidence": [
         "desktop/src/operator/runtime-config-contract.test.ts#routes the visible verify action to Go without confirmation and exposes only bounded metadata",
         "desktop/src/operator/runtime-config-contract.test.ts#rejects disconnected and unbound config/overview calls before invoking the native operator",
@@ -3795,6 +3712,92 @@
       "progress": "unverified; owner operation receipt required",
       "source_evidence": "internal/capability (canonical Go operation and surface registries)",
       "reason": "Typed Desktop resource/action/screen/test proof is not yet certified."
+    },
+    {
+      "operation": "integration.caveman.local.read",
+      "resource_kind": "integration",
+      "canonical_owner": "application.integrations",
+      "kind": "query",
+      "audience": "agent",
+      "authorization": "agent",
+      "risk": "none",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "integration.caveman.local.read",
+        "read_only": true,
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [
+        "caveman_local_read"
+      ],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "protocol-only",
+        "reason": "operation belongs to the agent or protocol projection rather than an operator/reviewer product workflow",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "protocol-audience",
+        "safe_alternative": "MCP tool caveman_local_read"
+      },
+      "state": "exempt",
+      "mode": "internal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
+    },
+    {
+      "operation": "integration.caveman.local.suggest",
+      "resource_kind": "integration",
+      "canonical_owner": "application.integrations",
+      "kind": "query",
+      "audience": "agent",
+      "authorization": "agent",
+      "risk": "none",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "integration.caveman.local.suggest",
+        "read_only": true,
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [
+        "caveman_local_suggest"
+      ],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "protocol-only",
+        "reason": "operation belongs to the agent or protocol projection rather than an operator/reviewer product workflow",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "protocol-audience",
+        "safe_alternative": "MCP tool caveman_local_suggest"
+      },
+      "state": "exempt",
+      "mode": "internal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
     },
     {
       "operation": "integration.caveman.turn",

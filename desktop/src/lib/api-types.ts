@@ -756,11 +756,6 @@ export type SettingResult = {
   RuntimeReloaded: boolean
 }
 
-export type ConfigExportDocument = {
-  FileName: string
-  Data: string
-}
-
 export type TelegramSetupResult = {
   token: SettingResult
   enabled: boolean

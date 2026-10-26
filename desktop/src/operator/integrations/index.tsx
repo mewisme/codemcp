@@ -58,6 +58,9 @@ import {
 
 type Action = ReturnType<typeof allowedActions>[number]
 type Pending = { id: IntegrationId; action: Action } | null
+const displayedIntegrations = integrationDefinitions.filter(
+  (entry) => entry.id !== "cf-tunnel"
+)
 const labels: Record<Action, string> = {
   probe: "Run probe",
   install: "Install",
@@ -105,7 +108,7 @@ export function DesktopIntegrationsPage({
   const [revision, setRevision] = useState(0)
   const [tab, setTab] = useState("overview")
   const epoch = useRef(0)
-  const selected = integrationDefinitions.find(
+  const selected = displayedIntegrations.find(
     (entry) => entry.id === selectedId
   )!
   const configuredDefaults =
@@ -118,7 +121,7 @@ export function DesktopIntegrationsPage({
     selectedId,
     fresh ? snapshot.targets[integrationTargetID(selectedId)] : undefined
   )
-  const results = integrationDefinitions.filter((entry) =>
+  const results = displayedIntegrations.filter((entry) =>
     (entry.name + " " + entry.owner + " " + entry.description)
       .toLowerCase()
       .includes(search.toLowerCase().trim())
@@ -243,7 +246,7 @@ export function DesktopIntegrationsPage({
           <CardHeader className="shrink-0 border-b">
             <CardTitle>
               Managed integrations{" "}
-              <Badge variant="outline">{integrationDefinitions.length}</Badge>
+              <Badge variant="outline">{displayedIntegrations.length}</Badge>
             </CardTitle>
             <CardDescription>
               Go-owned state, explicit diagnostics and supported actions
@@ -429,19 +432,30 @@ export function DesktopIntegrationsPage({
                           {detail.version && (
                             <Evidence label="Version" value={detail.version} />
                           )}
-                          {selectedId === "cf-tunnel" && fresh && detail.cloudflare && (
-                            <>
-                              {detail.cloudflare.quickURL && (
-                                <Evidence label="Quick public URL" value={detail.cloudflare.quickURL} />
-                              )}
-                              {detail.cloudflare.managedID && (
-                                <Evidence label="Managed tunnel ID" value={detail.cloudflare.managedID} />
-                              )}
-                              {detail.cloudflare.managedHost && (
-                                <Evidence label="Managed hostname" value={detail.cloudflare.managedHost} />
-                              )}
-                            </>
-                          )}
+                          {selectedId === "cf-tunnel" &&
+                            fresh &&
+                            detail.cloudflare && (
+                              <>
+                                {detail.cloudflare.quickURL && (
+                                  <Evidence
+                                    label="Quick public URL"
+                                    value={detail.cloudflare.quickURL}
+                                  />
+                                )}
+                                {detail.cloudflare.managedID && (
+                                  <Evidence
+                                    label="Managed tunnel ID"
+                                    value={detail.cloudflare.managedID}
+                                  />
+                                )}
+                                {detail.cloudflare.managedHost && (
+                                  <Evidence
+                                    label="Managed hostname"
+                                    value={detail.cloudflare.managedHost}
+                                  />
+                                )}
+                              </>
+                            )}
                           {detail.model && (
                             <Evidence label="Model" value={detail.model} />
                           )}
@@ -464,15 +478,9 @@ export function DesktopIntegrationsPage({
                     {selectedId === "cf-tunnel" && (
                       <Alert>
                         <AlertDescription>
-                          Cloudflare Quick ingress serves authenticated MCP
-                          in memory. Dashboard-managed ingress uses a connector
-                          token from a process environment variable. Quick and
-                          Managed can be enabled independently under
-                          <code> integrations.cloudflare.quick.enabled</code> and
-                          <code> integrations.cloudflare.managed.enabled</code>.
-                          A linked module does not prove either tunnel is
-                          connected; inspect the running ingress status to
-                          confirm availability. No binary installation is needed.
+                          Cloudflare ingress is managed under Runtime → MCP
+                          transports. Its authentication is separate from HTTP
+                          loopback.
                         </AlertDescription>
                       </Alert>
                     )}

@@ -18,7 +18,7 @@ FRONTEND_BUILD = $(PNPM) --dir desktop build:embedded
 EMBED ?= 0
 CM_OPTIONAL_FRONTEND = $(if $(filter 1 true yes,$(EMBED)),$(FRONTEND_BUILD),@:)
 
-CM_COMMANDS = install upgrade init uninit down logs request llm tui config auth tools execution process workspace skills prompt upstream mcp tunnel http permissions shell notification telemetry telegram integration status health network activity doctor agent completion version service
+CM_COMMANDS = install upgrade init uninit down logs request llm tui config auth tools execution process workspace skills prompt upstream mcp tunnel http permissions shell notification telemetry telegram integration status health network activity doctor agent completion version service runtime transport find
 CM_FRONTEND_COMMANDS = up restart serve
 CM_PASSTHROUGH_TARGETS = run $(CM_COMMANDS) $(CM_FRONTEND_COMMANDS)
 CM_DEVELOPER_TARGETS = help bootstrap frontend-build check test test-race test-installer build frontend-dev generate check-generated check-cli-catalog install-local release-smoke release-smoke-runtime security-gosec security-baseline
@@ -64,6 +64,7 @@ help:
 		'                  tools execution process workspace skills prompt upstream mcp tunnel' \
 		'                  http permissions shell notification telemetry telegram integration' \
 		'                  status health network activity doctor agent completion version' \
+		'                  runtime transport find' \
 		'  frontend-dev   Run the Telegram Mini App Vite development server'
 
 bootstrap:

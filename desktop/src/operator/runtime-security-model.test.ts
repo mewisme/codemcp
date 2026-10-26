@@ -4,7 +4,6 @@ import { callIntegration } from "@/operator/integrations/model"
 
 import {
   changeMCPAuth,
-  exportConfiguration,
   migrateSecrets,
   readNotifications,
   readSecurity,
@@ -92,19 +91,6 @@ describe("Runtime security operations", () => {
       {},
       true
     )
-  })
-  it("rejects exports which cannot prove managed secrets excluded", async () => {
-    const content = JSON.stringify({ secret_policy: "excluded", files: [] })
-    dispatch.mockResolvedValueOnce({ Data: btoa(content), FileName: "ignored" })
-    expect(await exportConfiguration(binding)).toEqual(content)
-    dispatch.mockResolvedValueOnce({
-      Data: btoa(JSON.stringify({ files: [] })),
-    })
-    await expect(exportConfiguration(binding)).rejects.toThrow(
-      /secret exclusion/
-    )
-    dispatch.mockResolvedValueOnce({ Data: "invalid###" })
-    await expect(exportConfiguration(binding)).rejects.toThrow(/bundle/)
   })
   it("verifies via Go without guessing readiness from a config flag", async () => {
     dispatch.mockResolvedValueOnce({ Format: "json", Files: 3 })

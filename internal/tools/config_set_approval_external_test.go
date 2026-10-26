@@ -142,7 +142,7 @@ func TestConfigSetInlineApprovalExecutesAndKeepsPrivateBindingPrivate(t *testing
 	organizationID := "inline-private-organization"
 	privateValue := t.TempDir()
 	args := configSetArgs(harness.workspaceID,
-		mcpconfigwire.Change{Key: "tunnel.organization_id", Value: organizationID},
+		mcpconfigwire.Change{Key: "transports.openai.organization_id", Value: organizationID},
 		mcpconfigwire.Change{Key: "permissions.allow_dirs", Value: privateValue},
 	)
 	first, err := harness.runtime.Call(configApprovalContext("caller-inline", "transport-a"), mcpconfigwire.SetToolName, args)
@@ -212,7 +212,7 @@ func TestConfigSetApprovalExactRetryIsPrivateAndOneShot(t *testing.T) {
 	firstValue := "token-like-private-value"
 	secondValue := t.TempDir()
 	args := configSetArgs(harness.workspaceID,
-		mcpconfigwire.Change{Key: "tunnel.organization_id", Value: firstValue},
+		mcpconfigwire.Change{Key: "transports.openai.organization_id", Value: firstValue},
 		mcpconfigwire.Change{Key: "permissions.allow_dirs", Value: secondValue},
 	)
 	observed := make([]tools.CallObservation, 0, 4)
@@ -288,8 +288,8 @@ func TestConfigSetApprovalRejectsChangedOrderAndStaleConfig(t *testing.T) {
 	t.Run("changed value and order", func(t *testing.T) {
 		harness := newConfigApprovalHarness(t)
 		base := configSetArgs(harness.workspaceID,
-			mcpconfigwire.Change{Key: "http.mcp.port", Value: "41001"},
-			mcpconfigwire.Change{Key: "http.mcp.enabled", Value: "true"},
+			mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "41001"},
+			mcpconfigwire.Change{Key: "transports.http.mcp.enabled", Value: "true"},
 		)
 		first, _ := harness.runtime.Call(configApprovalContext("caller-a", "request-a"), mcpconfigwire.SetToolName, base)
 		request, _, err := harness.runtime.Approvals.CreateRequestWithTitle(challengeID(t, first), "caller-a", harness.workspaceID, "Update settings")
@@ -301,12 +301,12 @@ func TestConfigSetApprovalRejectsChangedOrderAndStaleConfig(t *testing.T) {
 		}
 		for _, args := range []map[string]any{
 			configSetArgs(harness.workspaceID,
-				mcpconfigwire.Change{Key: "http.mcp.port", Value: "41002"},
-				mcpconfigwire.Change{Key: "http.mcp.enabled", Value: "true"},
+				mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "41002"},
+				mcpconfigwire.Change{Key: "transports.http.mcp.enabled", Value: "true"},
 			),
 			configSetArgs(harness.workspaceID,
-				mcpconfigwire.Change{Key: "http.mcp.enabled", Value: "true"},
-				mcpconfigwire.Change{Key: "http.mcp.port", Value: "41001"},
+				mcpconfigwire.Change{Key: "transports.http.mcp.enabled", Value: "true"},
+				mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "41001"},
 			),
 		} {
 			result, err := harness.runtime.Call(configApprovalContext("caller-a", "request-mismatch"), mcpconfigwire.SetToolName, args)
@@ -332,7 +332,7 @@ func TestConfigSetApprovalRejectsChangedOrderAndStaleConfig(t *testing.T) {
 
 	t.Run("stale fingerprint", func(t *testing.T) {
 		harness := newConfigApprovalHarness(t)
-		args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "http.mcp.port", Value: "41001"})
+		args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "41001"})
 		first, _ := harness.runtime.Call(configApprovalContext("caller-a", "request-a"), mcpconfigwire.SetToolName, args)
 		request, _, err := harness.runtime.Approvals.CreateRequestWithTitle(challengeID(t, first), "caller-a", harness.workspaceID, "Update port")
 		if err != nil {
@@ -357,7 +357,7 @@ func TestConfigSetApprovalRejectsChangedOrderAndStaleConfig(t *testing.T) {
 
 	t.Run("stale config root", func(t *testing.T) {
 		harness := newConfigApprovalHarness(t)
-		args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "http.mcp.port", Value: "41001"})
+		args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "41001"})
 		first, _ := harness.runtime.Call(configApprovalContext("caller-a", "request-a"), mcpconfigwire.SetToolName, args)
 		request, _, err := harness.runtime.Approvals.CreateRequestWithTitle(challengeID(t, first), "caller-a", harness.workspaceID, "Update port")
 		if err != nil {
@@ -407,7 +407,7 @@ func TestConfigSetApprovalRejectsSecretsMissingScopeDenialAndUnavailableReviewer
 		harness := newConfigApprovalHarness(t)
 		secret := "must-never-enter-approval"
 		result, err := harness.runtime.Call(configApprovalContext("caller-a", "request-a"), mcpconfigwire.SetToolName,
-			configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "tunnel.api_key", Value: secret}))
+			configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "transports.openai.api_key", Value: secret}))
 		if err != nil || !result.IsError || harness.applied.Load() != 0 {
 			t.Fatalf("secret result=%#v err=%v applied=%d", result, err, harness.applied.Load())
 		}
@@ -422,7 +422,7 @@ func TestConfigSetApprovalRejectsSecretsMissingScopeDenialAndUnavailableReviewer
 
 	t.Run("missing caller", func(t *testing.T) {
 		harness := newConfigApprovalHarness(t)
-		args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "http.mcp.port", Value: "41001"})
+		args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "41001"})
 		result, err := harness.runtime.Call(tools.WithCallSource(context.Background(), "tunnel"), mcpconfigwire.SetToolName, args)
 		if err != nil || !result.IsError || harness.applied.Load() != 0 {
 			t.Fatalf("missing caller=%#v err=%v applied=%d", result, err, harness.applied.Load())
@@ -434,7 +434,7 @@ func TestConfigSetApprovalRejectsSecretsMissingScopeDenialAndUnavailableReviewer
 
 	t.Run("missing request correlation", func(t *testing.T) {
 		harness := newConfigApprovalHarness(t)
-		args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "http.mcp.port", Value: "41001"})
+		args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "41001"})
 		ctx := tools.WithCallSource(context.Background(), "tunnel")
 		ctx = tools.WithApprovalCorrelation(ctx, "caller-a", "")
 		result, err := harness.runtime.Call(ctx, mcpconfigwire.SetToolName, args)
@@ -448,7 +448,7 @@ func TestConfigSetApprovalRejectsSecretsMissingScopeDenialAndUnavailableReviewer
 
 	t.Run("deny", func(t *testing.T) {
 		harness := newConfigApprovalHarness(t)
-		args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "http.mcp.port", Value: "41001"})
+		args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "41001"})
 		first, _ := harness.runtime.Call(configApprovalContext("caller-a", "request-a"), mcpconfigwire.SetToolName, args)
 		request, _, err := harness.runtime.Approvals.CreateRequestWithTitle(challengeID(t, first), "caller-a", harness.workspaceID, "Update port")
 		if err != nil {
@@ -465,7 +465,7 @@ func TestConfigSetApprovalRejectsSecretsMissingScopeDenialAndUnavailableReviewer
 
 	t.Run("pending reviewer and disconnected waiter", func(t *testing.T) {
 		harness := newConfigApprovalHarness(t)
-		args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "http.mcp.port", Value: "41001"})
+		args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "41001"})
 		first, _ := harness.runtime.Call(configApprovalContext("caller-a", "request-a"), mcpconfigwire.SetToolName, args)
 		request, _, err := harness.runtime.Approvals.CreateRequestWithTitle(challengeID(t, first), "caller-a", harness.workspaceID, "Update port")
 		if err != nil {
@@ -489,7 +489,7 @@ func TestConfigSetApprovalRejectsSecretsMissingScopeDenialAndUnavailableReviewer
 
 	t.Run("parallel review does not dispatch", func(t *testing.T) {
 		harness := newConfigApprovalHarness(t)
-		args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "http.mcp.port", Value: "41001"})
+		args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "41001"})
 		first, _ := harness.runtime.Call(configApprovalContext("caller-a", "request-a"), mcpconfigwire.SetToolName, args)
 		request, _, err := harness.runtime.Approvals.CreateRequestWithTitle(challengeID(t, first), "caller-a", harness.workspaceID, "Update port")
 		if err != nil {
@@ -525,7 +525,7 @@ func TestConfigSetApprovalRejectsSecretsMissingScopeDenialAndUnavailableReviewer
 		harness := newConfigApprovalHarness(t)
 		harness.runtime.Approvals = nil
 		result, err := harness.runtime.Call(configApprovalContext("caller-a", "request-a"), mcpconfigwire.SetToolName,
-			configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "http.mcp.port", Value: "41001"}))
+			configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "41001"}))
 		if err != nil || !result.IsError || harness.applied.Load() != 0 {
 			t.Fatalf("unavailable reviewer=%#v err=%v applied=%d", result, err, harness.applied.Load())
 		}
@@ -539,7 +539,7 @@ func TestConfigSetMalformedNestedValueNeverLeaksThroughActivityOrRequestEnvelope
 		"workspace_id": harness.workspaceID,
 		"changes": []any{
 			map[string]any{
-				"key": "http.mcp.port",
+				"key": "transports.http.mcp.port",
 				"value": map[string]any{
 					"authorization": "Bearer " + secret,
 					"nested":        []any{map[string]any{"password": secret}},
@@ -580,7 +580,7 @@ func TestConfigSetMalformedNestedValueNeverLeaksThroughActivityOrRequestEnvelope
 	if strings.Contains(string(observedJSON), secret) || strings.Contains(string(observedJSON), "Bearer "+secret) {
 		t.Fatalf("nested malformed value leaked through activity/request envelope: %s", observedJSON)
 	}
-	if !strings.Contains(string(observedJSON), "http.mcp.port") || !strings.Contains(string(observedJSON), "change_count") {
+	if !strings.Contains(string(observedJSON), "transports.http.mcp.port") || !strings.Contains(string(observedJSON), "change_count") {
 		t.Fatalf("activity lost safe config summary: %s", observedJSON)
 	}
 }
@@ -592,7 +592,7 @@ func assertConfigApprovalPublicValueFree(t *testing.T, text, root string, values
 			t.Fatalf("public config approval surface leaked %q: %s", forbidden, text)
 		}
 	}
-	for _, required := range []string{"tunnel.organization_id", "permissions.allow_dirs", "change_count"} {
+	for _, required := range []string{"transports.openai.organization_id", "permissions.allow_dirs", "change_count"} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("public config approval surface lost summary %q: %s", required, text)
 		}

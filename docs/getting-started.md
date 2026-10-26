@@ -57,6 +57,8 @@ cm config verify
 
 For a temporary foreground run, use `cm serve`. For normal operation, keep the managed runtime.
 
+`cm up`, `cm down`, and `cm restart` are official equivalents of `cm runtime up`, `cm runtime down`, and `cm runtime restart`. Inspect individual transports with `cm transport list`; see [Configuration](configuration.md#transport-owned-config-schema).
+
 ## Connect ChatGPT
 
 In ChatGPT developer mode, open the developer app/plugin creation flow, choose **Tunnel**, select or enter the same tunnel, scan tools, review the discovered tools, and enable the app/plugin.

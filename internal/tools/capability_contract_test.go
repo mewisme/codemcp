@@ -36,3 +36,20 @@ func TestBuiltInToolsHaveCanonicalOperationIDs(t *testing.T) {
 		t.Fatalf("canonical MCP tool bindings missing from built-in runtime:\n  %s", strings.Join(stale, "\n  "))
 	}
 }
+
+func TestCavemanLocalCapabilitiesAreReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		tool string
+		id   capability.ID
+	}{
+		{"caveman_local_read", capability.IntegrationCavemanLocalRead},
+		{"caveman_local_suggest", capability.IntegrationCavemanLocalSuggest},
+	} {
+		spec, ok := capability.Lookup(tc.id)
+		if !ok || spec.Kind != capability.KindQuery || !spec.Effects.ReadOnly || !spec.Effects.Idempotent ||
+			spec.Effects.OpenWorld || spec.Authorization != capability.AuthorizationAgent || spec.Risk != capability.RiskNone ||
+			len(spec.MCPTools) != 1 || spec.MCPTools[0] != tc.tool {
+			t.Errorf("local Caveman capability %s must be agent-only and read-only: %+v", tc.tool, spec)
+		}
+	}
+}

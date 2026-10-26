@@ -13,6 +13,7 @@ import (
 var publicCapabilityExemptions = map[string]string{
 	"tui":        "TUI entrypoint; it is the surface being checked",
 	"completion": "local shell integration; it does not access runtime capabilities",
+	"find":       "read-only CLI command search; no application operation",
 	"config":     "configuration namespace entrypoint only renders help and rejects positional fallbacks",
 }
 

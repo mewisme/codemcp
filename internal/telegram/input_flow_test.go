@@ -171,11 +171,11 @@ func TestSettingInputFlowUsesFieldMetadata(t *testing.T) {
 }
 
 func TestParseSettingFlowChangesUsesReadableLineSyntax(t *testing.T) {
-	changes, err := parseSettingFlowChanges("http.mcp.port=4000\n!optional.key\ntelegram.enabled=true")
+	changes, err := parseSettingFlowChanges("transports.http.mcp.port=4000\n!optional.key\ntelegram.enabled=true")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(changes) != 3 || changes[0].Key != "http.mcp.port" || changes[0].Value != "4000" || changes[1].Key != "optional.key" || !changes[1].Unset || changes[2].Value != "true" {
+	if len(changes) != 3 || changes[0].Key != "transports.http.mcp.port" || changes[0].Value != "4000" || changes[1].Key != "optional.key" || !changes[1].Unset || changes[2].Value != "true" {
 		t.Fatalf("changes=%#v", changes)
 	}
 }

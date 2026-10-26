@@ -1,4 +1,4 @@
-import { ClipboardCopy, RefreshCw } from "lucide-react"
+import { RefreshCw } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -26,7 +26,6 @@ import { Skeleton } from "@/components/ui/skeleton"
 
 import {
   changeMCPAuth,
-  exportConfiguration,
   type MCPAuthStatus,
   migrateSecrets,
   type NotificationEvidence,
@@ -120,7 +119,7 @@ export function RuntimeSecurityPanel({
     void run(async () => {
       if (action === "auth.enable" || action === "auth.disable") {
         await changeMCPAuth(bound, action === "auth.enable")
-        return "MCP authentication policy updated by Go"
+        return "HTTP MCP authentication policy updated by Go"
       }
       return migrateSecrets(
         bound,
@@ -153,10 +152,10 @@ export function RuntimeSecurityPanel({
       )}
       <Card size="sm">
         <CardHeader>
-          <CardTitle>MCP authentication</CardTitle>
+          <CardTitle>HTTP MCP authentication</CardTitle>
           <CardDescription>
-            Read-only policy evidence from Go. Raw tokens and token hashes never
-            enter this screen.
+            Loopback HTTP policy evidence from Go, independent of Cloudflare MCP
+            authentication. Raw tokens and token hashes never enter this screen.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
@@ -203,7 +202,7 @@ export function RuntimeSecurityPanel({
               disabled={!ready || busy || !auth || auth.enabled}
               onClick={() => setConfirmation("auth.enable")}
             >
-              Enable MCP authentication
+              Enable HTTP MCP authentication
             </Button>
             <Button
               size="sm"
@@ -211,7 +210,7 @@ export function RuntimeSecurityPanel({
               disabled={!ready || busy || !auth || !auth.enabled}
               onClick={() => setConfirmation("auth.disable")}
             >
-              Disable MCP authentication
+              Disable HTTP MCP authentication
             </Button>
             <Button
               size="sm"
@@ -269,8 +268,7 @@ export function RuntimeSecurityPanel({
         <CardHeader>
           <CardTitle>Configuration maintenance</CardTitle>
           <CardDescription>
-            Go verification, portable secret-excluded export and released
-            credential migrations.
+            Go verification and released credential migrations.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
@@ -298,21 +296,6 @@ export function RuntimeSecurityPanel({
               size="sm"
               variant="outline"
               disabled={!ready || busy}
-              onClick={() =>
-                void run(async () => {
-                  const content = await exportConfiguration(bound)
-                  await navigator.clipboard.writeText(content)
-                  return "Secret-excluded configuration bundle copied"
-                })
-              }
-            >
-              <ClipboardCopy data-icon="inline-start" />
-              Copy safe export
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!ready || busy}
               onClick={() => setConfirmation("migrate.legacy")}
             >
               Migrate legacy credentials
@@ -331,11 +314,6 @@ export function RuntimeSecurityPanel({
             FieldSpec configuration editing and patching are provided by the
             canonical Runtime Configuration dashboard, including notification
             provider settings.
-          </p>
-          <p className="text-xs text-muted-foreground">
-            Config import remains offline CLI-only: the Go owner refuses imports
-            while the runtime is active and Desktop has no trusted
-            stopped-target file import channel.
           </p>
         </CardContent>
       </Card>

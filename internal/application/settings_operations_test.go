@@ -14,7 +14,7 @@ func TestSettingOperationsUseCanonicalMetadataSearchAndAtomicApply(t *testing.T)
 	if err := BindSettingOperations(dispatcher, NewSettingService()); err != nil {
 		t.Fatal(err)
 	}
-	for _, operation := range []capability.ID{capability.ConfigExport, capability.ConfigList, capability.ConfigGet, capability.ConfigSet, capability.ConfigMigrate, capability.ConfigMigrateSecrets} {
+	for _, operation := range []capability.ID{capability.ConfigList, capability.ConfigGet, capability.ConfigSet, capability.ConfigMigrate, capability.ConfigMigrateSecrets} {
 		if _, ok := dispatcher.handlers[operation]; !ok {
 			t.Fatalf("missing canonical setting binding %s", operation)
 		}
@@ -33,7 +33,7 @@ func TestSettingOperationsUseCanonicalMetadataSearchAndAtomicApply(t *testing.T)
 	}
 	found := false
 	for _, item := range items {
-		if item.Spec.Key == "http.mcp.port" {
+		if item.Spec.Key == "transports.http.mcp.port" {
 			found = true
 		}
 	}
@@ -135,30 +135,6 @@ func TestConfigListCatalogCoversEveryUserFacingCanonicalSettingAndWizardScope(t 
 	}
 }
 
-func TestConfigExportOperationExcludesManagedSecrets(t *testing.T) {
-	isolateSettingServiceConfig(t)
-	service := NewSettingService()
-	const secret = "telegram-export-secret-sentinel"
-	if _, err := service.Set(t.Context(), "telegram.token", secret); err != nil {
-		t.Fatal(err)
-	}
-	dispatcher := NewDispatcher()
-	if err := BindSettingOperations(dispatcher, service); err != nil {
-		t.Fatal(err)
-	}
-	result, err := dispatcher.Dispatch(t.Context(), DispatchRequest{Operation: capability.ConfigExport})
-	if err != nil {
-		t.Fatal(err)
-	}
-	document := result.Value.(ConfigExportDocument)
-	if len(document.Data) == 0 || !strings.HasSuffix(document.FileName, ".json") {
-		t.Fatalf("export document=%#v", document)
-	}
-	if strings.Contains(string(document.Data), secret) {
-		t.Fatalf("managed secret leaked into portable export: %s", document.Data)
-	}
-}
-
 func TestSettingSemanticStateSeparatesConfiguredGeneratedAndDerivedValues(t *testing.T) {
 	isolateSettingServiceConfig(t)
 	service := NewSettingService()
@@ -186,8 +162,8 @@ func TestSettingSemanticStateSeparatesConfiguredGeneratedAndDerivedValues(t *tes
 		derived  bool
 	}{
 		{key: "telegram.token", role: config.SettingValueConfigured, writable: true},
-		{key: "http.mcp.auth.token", role: config.SettingValueGenerated, writable: false},
-		{key: "tunnel.admin.verified", role: config.SettingValueDerived, writable: false, derived: true},
+		{key: "transports.http.mcp.auth.token", role: config.SettingValueGenerated, writable: false},
+		{key: "transports.openai.admin.verified", role: config.SettingValueDerived, writable: false, derived: true},
 	} {
 		spec, ok := config.SettingByKey(check.key)
 		if !ok || spec.ValueRole != check.role || spec.Writable != check.writable || spec.Derived != check.derived {

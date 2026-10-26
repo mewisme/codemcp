@@ -27,6 +27,11 @@ type CFTunnelService struct {
 	LoadConfig func() (config.Config, error)
 }
 
+type cfTunnelStatusDetail struct {
+	cftunnel.Status
+	CloudflareManagedURL string `json:"cloudflare_managed_url,omitempty"`
+}
+
 func NewCFTunnelService() *CFTunnelService {
 	return NewCFTunnelServiceWithManager(cftunnel.New(cftunnel.Options{}))
 }
@@ -36,21 +41,36 @@ func NewCFTunnelServiceWithManager(manager CFTunnelAssetManager) *CFTunnelServic
 }
 
 func (service *CFTunnelService) Status(ctx context.Context) (cftunnel.Status, error) {
+	detail, err := service.statusDetail(ctx)
+	return detail.Status, err
+}
+
+func (service *CFTunnelService) statusDetail(ctx context.Context) (cfTunnelStatusDetail, error) {
 	if service == nil || service.manager == nil {
-		return cftunnel.Status{}, errors.New("cf-tunnel service is unavailable")
+		return cfTunnelStatusDetail{}, errors.New("cf-tunnel service is unavailable")
 	}
 	status, err := service.manager.Status()
 	if err != nil {
-		return status, err
+		return cfTunnelRuntimeStatus(status, nil), err
 	}
 	runtime, err := runtimecontrol.RequestStatusAt(ctx, config.RootPath())
-	if err != nil || runtime.Starting || runtime.Lifecycle != "ready" || runtime.RunID == "" {
-		return status, nil
+	if err != nil {
+		return cfTunnelRuntimeStatus(status, nil), nil
 	}
-	status.CloudflareQuickURL = cfHTTPSURL(runtime.CloudflareQuickURL)
-	status.CloudflareManagedID = strings.TrimSpace(runtime.CloudflareManagedID)
-	status.CloudflareManagedHost = cfHTTPSHost(runtime.CloudflareManagedHost)
-	return status, nil
+	return cfTunnelRuntimeStatus(status, &runtime), nil
+}
+
+func cfTunnelRuntimeStatus(status cftunnel.Status, runtime *runtimecontrol.RuntimeStatus) cfTunnelStatusDetail {
+	status.CloudflareQuickURL, status.CloudflareManagedID, status.CloudflareManagedHost = "", "", ""
+	detail := cfTunnelStatusDetail{Status: status}
+	if runtime == nil || runtime.Starting || runtime.Lifecycle != "ready" || runtime.RunID == "" {
+		return detail
+	}
+	detail.CloudflareQuickURL = cfHTTPSURL(runtime.CloudflareQuickURL)
+	detail.CloudflareManagedID = strings.TrimSpace(runtime.CloudflareManagedID)
+	detail.CloudflareManagedHost = cfHTTPSHost(runtime.CloudflareManagedHost)
+	detail.CloudflareManagedURL = cfHTTPSURL(runtime.CloudflareManagedURL)
+	return detail
 }
 
 func cfHTTPSURL(raw string) string {
@@ -147,7 +167,7 @@ func BindCFTunnelOperations(dispatcher *Dispatcher, service *CFTunnelService) er
 		id      capability.ID
 		handler OperationHandler
 	}{
-		{capability.IntegrationCFStatus, func(ctx context.Context, _ any) (any, error) { return service.Status(ctx) }},
+		{capability.IntegrationCFStatus, func(ctx context.Context, _ any) (any, error) { return service.statusDetail(ctx) }},
 		{capability.IntegrationCFProbe, func(ctx context.Context, _ any) (any, error) { return service.Probe(ctx) }},
 		{capability.IntegrationCFInstall, func(ctx context.Context, _ any) (any, error) { return service.Install(ctx) }},
 		{capability.IntegrationCFUpdate, func(ctx context.Context, _ any) (any, error) { return service.Update(ctx) }},

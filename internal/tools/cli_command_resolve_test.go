@@ -144,10 +144,10 @@ func TestCLICommandResolverListsAllVisiblePathsWithBoundedCursor(t *testing.T) {
 			break
 		}
 	}
-	if total < 328 || len(seen) != total {
+	if total < 427 || len(seen) != total {
 		t.Fatalf("pagination did not cover entire public CLI: total=%d unique=%d", total, len(seen))
 	}
-	for _, path := range []string{"<root>", "upstream server add", "agent spawn", "config set", "workspace show", "tunnel create"} {
+	for _, path := range []string{"<root>", "upstream server add", "agent spawn", "config set", "workspace show", "tunnel create", "find"} {
 		if !seen[path] {
 			t.Fatalf("catalog omitted %q", path)
 		}
@@ -162,11 +162,13 @@ func TestCLICommandResolverListsAllVisiblePathsWithBoundedCursor(t *testing.T) {
 		}
 	}
 	response = callCLIResolver(t, r, map[string]any{"mode": "list", "category": "presentation"})
-	if response.Total != 3 || len(response.Commands) != 3 {
+	if response.Total != 4 || len(response.Commands) != 4 {
 		t.Fatalf("presentation count mismatch: %+v", response)
 	}
-	if !slices.ContainsFunc(response.Commands, func(x cliResolveSummary) bool { return x.Path == "tui" }) {
-		t.Fatalf("presentation lacks tui: %+v", response)
+	for _, path := range []string{"tui", "find"} {
+		if !slices.ContainsFunc(response.Commands, func(x cliResolveSummary) bool { return x.Path == path }) {
+			t.Fatalf("presentation lacks %q: %+v", path, response)
+		}
 	}
 }
 

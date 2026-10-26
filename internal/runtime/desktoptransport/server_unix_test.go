@@ -888,11 +888,10 @@ func TestUnauthenticatedConnectionIsRejected(t *testing.T) {
 func TestUnixSocketStaleRecoveryAndActiveProtection(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("CM_CONFIG_DIR", root)
-	dir := filepath.Join(root, "state", "desktop")
+	dir, path := unixSocketLocation(root)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "runtime.sock")
 	address := &net.UnixAddr{Name: path, Net: "unix"}
 
 	stale, err := net.ListenUnix("unix", address)

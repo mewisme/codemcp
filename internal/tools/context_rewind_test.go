@@ -265,10 +265,14 @@ func TestProjectContextCapabilityGuidanceSurfacesRepresentativeFullRuntimeTools(
 		t.Fatalf("project_context=%#v err=%v", result, err)
 	}
 	project := result.StructuredContent.(ProjectContextResult)
-	for _, expected := range []string{"## Tool capabilities", "glob", "git_push", "run_command", "remember", "create_plan", "agent_spawn", "fanout_turn"} {
+	for _, expected := range []string{"## Tool capabilities", "glob", "git_push", "run_command", "remember", "create_plan", "fanout_turn"} {
 		if !strings.Contains(project.InstructionContext.InstructionsText, expected) {
 			t.Fatalf("full runtime capability guidance missing %q:\n%s", expected, project.InstructionContext.InstructionsText)
 		}
+	}
+	if !instructionCapabilityContains(project.InstructionContext.ToolCapabilities, CapabilityDomainAgents, "agent_spawn") ||
+		!strings.Contains(project.InstructionContext.InstructionsText, "- truncated: true") {
+		t.Fatalf("bounded capability guidance did not retain agent_spawn in the full inventory: %+v", project.InstructionContext.ToolCapabilities)
 	}
 }
 

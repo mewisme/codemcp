@@ -24,7 +24,7 @@ var commandRegistry = []Command{
 	{Name: "workspaces", Description: "Manage registered workspaces", Route: RouteWorkspaces},
 	{Name: "requests", Description: "Review pending approval requests", Route: RouteRequests},
 	{Name: "completions", Description: "Browse recent agent completions", Route: RouteCompletions},
-	{Name: "network", Description: "Manage tunnel and Upstream servers", Route: RouteNetwork},
+	{Name: "network", Description: "Inspect MCP transports and manage upstream servers", Route: RouteNetwork},
 	{Name: "integrations", Description: "Manage integrations", Route: RouteIntegrations},
 	{Name: "llm", Description: "Manage LLM providers and models", Route: RouteLLM},
 	{Name: "settings", Description: "Browse and edit settings", Route: RouteSettings},

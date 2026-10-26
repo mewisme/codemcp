@@ -40,7 +40,7 @@ func tunnelRuntimeKeyCommand() *cobra.Command {
 			return err
 		}
 		defer zeroProtectedString(&secret)
-		if _, err := settingService().Set(cmd.Context(), "tunnel.api_key", secret); err != nil {
+		if _, err := settingService().Set(cmd.Context(), "transports.openai.api_key", secret); err != nil {
 			return err
 		}
 		renderMutationSuccess(cmd, "Runtime API key saved")
@@ -48,13 +48,13 @@ func tunnelRuntimeKeyCommand() *cobra.Command {
 	}}
 	set.Flags().StringVar(&fromEnv, "from-env", "", "Read the runtime API key from this environment variable")
 	remove := &cobra.Command{Use: "remove", Short: "Remove the stored OpenAI tunnel runtime API key", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		if _, err := settingService().Unset(cmd.Context(), "tunnel.api_key"); err != nil {
+		if _, err := settingService().Unset(cmd.Context(), "transports.openai.api_key"); err != nil {
 			return err
 		}
 		renderMutationSuccess(cmd, "Runtime API key removed")
 		return nil
 	}}
-	cmd.AddCommand(markScopedSettings(set, "tunnel.api_key"), markScopedSettings(remove, "tunnel.api_key"))
+	cmd.AddCommand(markScopedSettings(set, "transports.openai.api_key"), markScopedSettings(remove, "transports.openai.api_key"))
 	return cmd
 }
 

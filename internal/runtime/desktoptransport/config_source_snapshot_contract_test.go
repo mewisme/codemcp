@@ -136,7 +136,7 @@ func TestDesktopConfigurationPathAndSnapshotAuthenticatedOwner(t *testing.T) {
 				if strings.Contains(row.Value, initialized.MCPToken) && initialized.MCPToken != "" {
 					t.Fatal("snapshot returned raw credential")
 				}
-				if row.Key == "http.mcp.auth.token" {
+				if row.Key == "transports.http.mcp.auth.token" {
 					foundSecret = true
 					if !row.Secret || !row.Configured || row.Value == initialized.MCPToken {
 						t.Fatalf("unsafe credential presentation: %+v", row)

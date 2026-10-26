@@ -70,7 +70,11 @@ func TestReleasedV033AdminConfigPreservesSurvivingSettings(t *testing.T) {
 						t.Fatalf("%s: retired legacy root %q still persisted", stage, retired)
 					}
 				}
-				httpTree, ok := tree["http"].(map[string]any)
+				transports, ok := tree["transports"].(map[string]any)
+				if !ok {
+					t.Fatalf("%s: missing canonical transports scope", stage)
+				}
+				httpTree, ok := transports["http"].(map[string]any)
 				if !ok {
 					t.Fatalf("%s: missing canonical HTTP scope", stage)
 				}

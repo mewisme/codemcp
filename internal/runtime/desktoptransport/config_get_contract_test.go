@@ -10,6 +10,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
+	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
 )
@@ -21,6 +22,9 @@ func TestDesktopCodeGraphConfigGetAuthenticatedPresentation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = configformat.SetRootPath("") })
+	if err := config.Save(config.Default()); err != nil {
+		t.Fatal(err)
+	}
 	dispatcher := application.NewDispatcher()
 	if err := application.BindSettingOperations(dispatcher, application.NewSettingService()); err != nil {
 		t.Fatal(err)

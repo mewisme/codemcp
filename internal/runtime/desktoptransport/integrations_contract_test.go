@@ -209,11 +209,14 @@ func TestDesktopIntegrationsAuthenticatedOfflineGoOwner(t *testing.T) {
 	if cfStatus.Source != cftunnel.SourceUnavailable || cfStatus.Verified || cfStatus.ManagedInstalled {
 		t.Fatalf("Cloudflare offline asset falsely available: %+v", cfStatus)
 	}
-	reject(capability.IntegrationCFRemove, map[string]any{}, false, desktopprotocol.ErrorInvalidArgument)
-	var removed cftunnel.RemoveResult
-	ok(capability.IntegrationCFRemove, map[string]any{}, true, &removed)
-	if removed.Removed || cfManager.calls[len(cfManager.calls)-1] != "remove" {
-		t.Fatalf("Cloudflare removed non-existent asset: %+v calls=%v", removed, cfManager.calls)
+	for _, action := range []capability.ID{capability.IntegrationCFInstall, capability.IntegrationCFUpdate, capability.IntegrationCFRemove} {
+		spec, _ := capability.Lookup(action)
+		contract, _ := spec.Surface(capability.SurfaceDesktop)
+		if desktopOperationReadiness(dispatcher, spec, contract).Ready {
+			t.Fatalf("obsolete Cloudflare asset action %s advertised Desktop readiness", action)
+		}
+		reject(action, map[string]any{}, false, desktopprotocol.ErrorUnsupported)
+		reject(action, map[string]any{}, true, desktopprotocol.ErrorUnsupported)
 	}
 	for _, operation := range operations {
 		if _, err := dispatchDesktopOperation(t.Context(), application.NewDispatcher(), string(operation), mustJSON(t, InvokePayload{Confirmed: true})); application.ErrorCodeOf(err) != application.ErrorUnsupported {

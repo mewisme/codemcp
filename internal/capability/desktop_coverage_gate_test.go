@@ -288,7 +288,6 @@ func TestDesktopCoverageCertifiesOnlyReviewedDesktopOperations(t *testing.T) {
 		ConfigPath:                          "/runtime",
 		ConfigSnapshotRead:                  "/runtime",
 		ConfigVerify:                        "/runtime",
-		ConfigExport:                        "/runtime",
 		StatusOverview:                      "/runtime",
 		ProcessList:                         "/activity",
 		LogsRead:                            "/activity",

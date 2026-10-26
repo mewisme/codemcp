@@ -28,6 +28,9 @@ func (s *MCPConfigReadService) List(ctx context.Context, prefix string) ([]mcpco
 		return nil, mcpconfig.ErrorAccessDenied
 	}
 	prefix = strings.TrimSpace(prefix)
+	if unsafeMCPTransportSetting(prefix) {
+		return nil, mcpconfig.ErrorUnsupportedSetting
+	}
 	if _, exists := config.SettingByKey(prefix); exists && prefix != "" {
 		if _, safe := mcpconfig.ResolveSetting(prefix, mcpconfig.AccessRead); !safe {
 			return nil, mcpconfig.ErrorUnsupportedSetting
@@ -51,7 +54,7 @@ func (s *MCPConfigReadService) List(ctx context.Context, prefix string) ([]mcpco
 
 	result := make([]mcpconfig.Setting, 0)
 	for _, spec := range mcpconfig.SupportedSettings(mcpconfig.AccessRead) {
-		if spec.Selector != nil || !mcpConfigSettingMatchesPrefix(spec.Key, prefix) {
+		if spec.Selector != nil || unsafeMCPTransportSetting(spec.Key) || !mcpConfigSettingMatchesPrefix(spec.Key, prefix) {
 			continue
 		}
 		value, err := s.settings.Present(ctx, spec.Key)
@@ -71,6 +74,9 @@ func (s *MCPConfigReadService) Get(ctx context.Context, key string) (mcpconfig.S
 		return mcpconfig.Setting{}, mcpconfig.ErrorAccessDenied
 	}
 	key = strings.TrimSpace(key)
+	if unsafeMCPTransportSetting(key) {
+		return mcpconfig.Setting{}, mcpconfig.ErrorUnsupportedSetting
+	}
 	spec, ok := mcpconfig.ResolveSetting(key, mcpconfig.AccessRead)
 	if !ok {
 		return mcpconfig.Setting{}, mcpconfig.ErrorUnsupportedSetting
@@ -198,8 +204,12 @@ func (s *MCPConfigReadService) validateSetChanges(ctx context.Context, arguments
 		return nil, mcpconfig.ErrorInvalidRequest
 	}
 	canonical := make([]mcpconfigwire.Change, 0, len(changes))
+	seen := make(map[string]bool, len(changes))
 	for _, change := range changes {
 		key := strings.TrimSpace(change.Key)
+		if unsafeMCPTransportSetting(key) {
+			return nil, mcpconfig.ErrorUnsupportedSetting
+		}
 		if mcpConfigSecretSetting(key) {
 			return nil, mcpconfig.ErrorSecretWriteForbidden
 		}
@@ -215,7 +225,12 @@ func (s *MCPConfigReadService) validateSetChanges(ctx context.Context, arguments
 				return nil, mcpconfig.ErrorUnsupportedSetting
 			}
 		}
-		canonical = append(canonical, mcpconfigwire.Change{Key: spec.Key, Value: change.Value})
+		canonicalKey := config.CanonicalFieldKey(spec.Key)
+		if seen[canonicalKey] {
+			return nil, mcpconfig.ErrorInvalidRequest
+		}
+		seen[canonicalKey] = true
+		canonical = append(canonical, mcpconfigwire.Change{Key: canonicalKey, Value: change.Value})
 	}
 	settingChanges := make([]SettingChange, len(canonical))
 	for index, change := range canonical {
@@ -273,6 +288,10 @@ func mcpConfigSecretSetting(key string) bool {
 		return match.Spec.Secret
 	}
 	return false
+}
+
+func unsafeMCPTransportSetting(key string) bool {
+	return config.CanonicalFieldKey(key) == "transports.openai.control_plane_base_url"
 }
 
 func mcpConfigApprovalFingerprint(root string) (string, error) {

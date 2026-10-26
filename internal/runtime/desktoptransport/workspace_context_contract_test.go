@@ -25,6 +25,9 @@ import (
 func TestDesktopProjectContextAndWorkspaceCodeGraphAuthenticatedLifecycle(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("CM_CONFIG_DIR", root)
+	if err := config.Save(config.Default()); err != nil {
+		t.Fatal(err)
+	}
 	manager := workspace.NewManager(filepath.Join(root, "workspaces.json"))
 	workspaceRoot := t.TempDir()
 	item, err := manager.Register(workspaceRoot)

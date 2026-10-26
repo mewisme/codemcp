@@ -64,7 +64,7 @@ export const pageDescriptions: Record<DesktopRoutePath, string> = {
   "/llm": "Conventional LLM providers, models and managed credentials",
   "/upstream": "Go-managed upstream MCP servers, tools and OAuth authorization",
   "/integrations":
-    "RTK, CodeGraph, TypeSafe, Cloudflare binaries and Go integration diagnostics",
+    "RTK, CodeGraph, TypeSafe and Go integration diagnostics",
   "/openai-admin":
     "Browser and ChatGPT Web integration, OpenAI tunnel and managed resources",
   "/approvals": "Permission requests and grants reviewed through Go",

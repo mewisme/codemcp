@@ -52,6 +52,7 @@ func newRootCommand() *cobra.Command {
 		upCommand(),
 		downCommand(),
 		restartCommand(),
+		runtimeCommand(),
 		serviceCommand(),
 		logsCommand(),
 		requestCommand(),
@@ -69,6 +70,8 @@ func newRootCommand() *cobra.Command {
 		promptCommand(),
 		upstreamCommand(),
 		mcpCommand(),
+		transportCommand(),
+		findCommand(),
 		tunnelCommand(),
 		httpSettingsCommand(),
 		permissionsSettingsCommand(),
@@ -100,6 +103,7 @@ func newRootCommand() *cobra.Command {
 	bindAliasHelpCompletion(cmd)
 	bindCanonicalCommandOperations(cmd)
 	bindCommandPresentation(cmd)
+	groupRootCommands(cmd)
 	if commandPresentationTitle(cmd) == "" {
 		setCommandPresentationTitle(cmd, defaultCommandPresentationTitle(cmd))
 	}
@@ -170,8 +174,8 @@ func authKindCommand(kind string) *cobra.Command {
 		legacy := &cobra.Command{Use: "legacy", Short: "Manage legacy MCP compatibility"}
 		bearer := &cobra.Command{Use: "bearer", Short: "Manage legacy MCP bearer compatibility"}
 		bearer.AddCommand(
-			scopedToggleCommand("enable", "Enable legacy MCP bearer compatibility", "Legacy MCP bearer compatibility enabled", "http.mcp.auth.legacy_bearer", true),
-			scopedToggleCommand("disable", "Disable legacy MCP bearer compatibility", "Legacy MCP bearer compatibility disabled", "http.mcp.auth.legacy_bearer", false),
+			scopedToggleCommand("enable", "Enable legacy MCP bearer compatibility", "Legacy MCP bearer compatibility enabled", "transports.http.mcp.auth.legacy_bearer", true),
+			scopedToggleCommand("disable", "Disable legacy MCP bearer compatibility", "Legacy MCP bearer compatibility disabled", "transports.http.mcp.auth.legacy_bearer", false),
 		)
 		legacy.AddCommand(bearer)
 		cmd.AddCommand(legacy)
@@ -187,9 +191,9 @@ func authCreateCommand(kind string) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logCommandVerbose(cmd, "AUTH", "auth.token.rotating", "Creating or rotating authentication token", logger.WithVerbose("type", kind))
-			key := "http.mcp.auth.token"
+			key := "transports.http.mcp.auth.token"
 			if kind == "cloudflare" {
-				key = "integrations.cloudflare.auth.token"
+				key = "transports.cloudflare.auth.token"
 			}
 			rotate := settingService().Rotate
 			if recoverCredential {
@@ -205,9 +209,9 @@ func authCreateCommand(kind string) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&recoverCredential, "recover", false, "explicitly replace an absent, mismatched or orphaned stored credential")
 	if kind == "cloudflare" {
-		return markScopedSettings(cmd, "integrations.cloudflare.auth.token")
+		return markScopedSettings(cmd, "transports.cloudflare.auth.token")
 	}
-	return markScopedSettings(cmd, "http.mcp.auth.token")
+	return markScopedSettings(cmd, "transports.http.mcp.auth.token")
 }
 
 func renderAuthTokenRotation(cmd *cobra.Command, kind string, result application.SettingResult) {
@@ -233,9 +237,9 @@ func authToggleCommand(kind string, enabled bool) *cobra.Command {
 		Short: action + " " + kind + " authentication",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logCommandVerbose(cmd, "AUTH", "auth.state.updating", "Updating authentication state", logger.WithVerbose("type", kind), logger.WithVerbose("enabled", enabled))
-			key := "http.mcp.auth.enabled"
+			key := "transports.http.mcp.auth.enabled"
 			if kind == "cloudflare" {
-				key = "integrations.cloudflare.auth.enabled"
+				key = "transports.cloudflare.auth.enabled"
 			}
 			if err := scopedSettingSet(cmd, key, strconv.FormatBool(enabled)); err != nil {
 				return err
@@ -249,9 +253,9 @@ func authToggleCommand(kind string, enabled bool) *cobra.Command {
 		},
 	}
 	if kind == "cloudflare" {
-		return markScopedSettings(cmd, "integrations.cloudflare.auth.enabled")
+		return markScopedSettings(cmd, "transports.cloudflare.auth.enabled")
 	}
-	return markScopedSettings(cmd, "http.mcp.auth.enabled")
+	return markScopedSettings(cmd, "transports.http.mcp.auth.enabled")
 }
 
 func authKindStatusCommand(kind string) *cobra.Command {

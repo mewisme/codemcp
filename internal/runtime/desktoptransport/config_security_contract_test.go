@@ -3,19 +3,16 @@
 package desktoptransport
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/config"
-	"go.mewis.me/codemcp/internal/configbundle"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
 )
 
@@ -55,61 +52,6 @@ func TestDesktopConfigurationVerifyAuthenticatedGoOwner(t *testing.T) {
 	reply = call(capability.ConfigVerify, false)
 	if reply.Error == nil || len(reply.Payload) != 0 {
 		t.Fatalf("invalid configuration was verified or returned sensitive payload: %+v", reply)
-	}
-}
-
-func TestDesktopConfigurationExportConfirmedSecretExcludedGoOwner(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("CM_CONFIG_DIR", root)
-	if err := config.Save(config.Default()); err != nil {
-		t.Fatal(err)
-	}
-	const secret = "desktop-configuration-export-sentinel"
-	if _, err := application.NewSettingService().Set(t.Context(), "telegram.token", secret); err != nil {
-		t.Fatal(err)
-	}
-	dispatcher := application.NewDispatcher()
-	if err := application.BindSettingOperations(dispatcher, application.NewSettingService()); err != nil {
-		t.Fatal(err)
-	}
-	spec, exists := capability.Lookup(capability.ConfigExport)
-	if !exists || !dispatcher.Bound(capability.ConfigExport) ||
-		spec.Audience != capability.AudienceOperator || spec.Authorization != capability.AuthorizationOperator {
-		t.Fatalf("config.export missing authorized Go owner: %+v", spec)
-	}
-	call := desktopConfigurationControl(t, root, dispatcher)
-	unconfirmed := call(capability.ConfigExport, false)
-	if requiresDesktopConfirmation(spec) {
-		if unconfirmed.Error == nil || unconfirmed.Error.Code != desktopprotocol.ErrorInvalidArgument || len(unconfirmed.Payload) != 0 {
-			t.Fatalf("unconfirmed export bypassed mandatory confirmation: %+v", unconfirmed)
-		}
-	} else if unconfirmed.Error != nil {
-		t.Fatalf("unconfirmed export rejected despite canonical optional policy: %+v", unconfirmed.Error)
-	}
-	reply := call(capability.ConfigExport, true)
-	if reply.Error != nil {
-		t.Fatalf("confirmed export failed: %+v", reply.Error)
-	}
-	var document application.ConfigExportDocument
-	if err := json.Unmarshal(reply.Payload, &document); err != nil {
-		t.Fatal(err)
-	}
-	var bundle configbundle.Envelope
-	if err := json.Unmarshal(document.Data, &bundle); err != nil {
-		t.Fatal(err)
-	}
-	if bundle.SecretPolicy != configbundle.SecretPolicyExcluded || len(bundle.Files) == 0 ||
-		filepath.Ext(document.FileName) != ".json" {
-		t.Fatalf("invalid safe export metadata: filename=%q policy=%q files=%d", document.FileName, bundle.SecretPolicy, len(bundle.Files))
-	}
-	if bytes.Contains(reply.Payload, []byte(secret)) || bytes.Contains(document.Data, []byte(secret)) ||
-		bytes.Contains(reply.Payload, []byte("token_hash")) {
-		t.Fatal("configuration export leaked managed secret material")
-	}
-	for _, file := range bundle.Files {
-		if bytes.Contains(file.Data, []byte(secret)) {
-			t.Fatalf("configuration export leaked managed credential in %q", file.Path)
-		}
 	}
 }
 

@@ -17,19 +17,19 @@ var cloudflareTokenEnvPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 func ValidateCloudflare(cfg Config) error {
 	cloudflare := cfg.Integrations.Cloudflare
 	if cloudflare.Managed.TokenEnv != "" && !cloudflareTokenEnvPattern.MatchString(cloudflare.Managed.TokenEnv) {
-		return errors.New("integrations.cloudflare.managed.token_env must be a valid environment variable name, not a token")
+		return errors.New("transports.cloudflare.managed.token_env must be a valid environment variable name, not a token")
 	}
 	if !cloudflare.Quick.Enabled && !cloudflare.Managed.Enabled {
 		return nil
 	}
 	if !cloudflare.Auth.Enabled {
-		return errors.New("Cloudflare MCP ingress requires integrations.cloudflare.auth.enabled=true")
+		return errors.New("Cloudflare MCP ingress requires transports.cloudflare.auth.enabled=true")
 	}
 	if cloudflare.Auth.TokenHash == "" {
 		return errors.New("Cloudflare MCP ingress requires its own bearer credential; create a Cloudflare auth token before enabling public ingress")
 	}
 	if cloudflare.Managed.Enabled && cloudflare.Managed.TokenEnv == "" {
-		return errors.New("integrations.cloudflare.managed.token_env must name a token-bearing environment variable")
+		return errors.New("transports.cloudflare.managed.token_env must name a token-bearing environment variable")
 	}
 	return nil
 }
@@ -42,6 +42,12 @@ func migrateLegacyCloudflareAuth(data []byte, configPath string, cfg *Config, al
 	root, ok := decoded.(map[string]any)
 	if !ok {
 		return false, errors.New("configuration must be an object")
+	}
+	if transports, ok := root["transports"].(map[string]any); ok {
+		cloudflare, _ := transports["cloudflare"].(map[string]any)
+		if _, exists := cloudflare["auth"]; exists {
+			return false, nil
+		}
 	}
 	cloudflare := cfg.Integrations.Cloudflare
 	if !cloudflare.Quick.Enabled && !cloudflare.Managed.Enabled {

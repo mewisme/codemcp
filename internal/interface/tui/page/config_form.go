@@ -3,7 +3,6 @@ package page
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -20,11 +19,6 @@ type configFieldFormData struct {
 	Enum string
 	Key  string
 	Kind config.FieldKind
-}
-
-type configBundleFormData struct {
-	Path  string
-	Force bool
 }
 
 type configPatchFormData struct {
@@ -90,39 +84,8 @@ func configFieldFormValue(data *configFieldFormData) string {
 	}
 }
 
-func newConfigBundleEditor(export bool) (component.Editor, *configBundleFormData) {
-	data := &configBundleFormData{Path: "codemcp-config.json"}
-	var pathField huh.Field
-	primary, description := "import", "Import a versioned JSON configuration envelope. Managed secrets are excluded."
-	if export {
-		primary, description = "export", "Export portable non-secret configuration/state to a JSON envelope. The destination may not exist yet."
-		pathField = component.Input("Envelope file", &data.Path).Validate(validateConfigBundlePath)
-	} else {
-		pathField = component.NewPathField("Envelope file", &data.Path, component.PathFieldOptions{Kind: component.PathKindFile, Validate: validateConfigBundlePath})
-	}
-	forceLabel := "Overwrite destination if it exists"
-	if !export {
-		forceLabel = "Replace existing configuration/state"
-	}
-	editor := component.NewEditor(primary, component.EditorSection{ID: "bundle", Title: "JSON envelope", Description: description, Form: component.NewEditorForm(component.Group(
-		pathField,
-		component.Switch(forceLabel, &data.Force, "YES", "NO"),
-	))})
-	return editor, data
-}
-
-func validateConfigBundlePath(value string) error {
-	if strings.TrimSpace(value) == "" {
-		return fmt.Errorf("envelope file is required")
-	}
-	if filepath.Clean(value) == "." {
-		return fmt.Errorf("envelope file must name a file")
-	}
-	return nil
-}
-
 func newConfigPatchEditor() (component.Editor, *configPatchFormData) {
-	data := &configPatchFormData{Changes: "[\n  {\"Key\": \"http.mcp.enabled\", \"Value\": \"true\"}\n]"}
+	data := &configPatchFormData{Changes: "[\n  {\"Key\": \"transports.http.mcp.enabled\", \"Value\": \"true\"}\n]"}
 	field := component.Text("Setting changes JSON", &data.Changes).Description("Array of canonical setting changes. Use Unset=true to clear a setting.").Validate(func(value string) error {
 		_, err := parseConfigPatchChanges(value)
 		return err

@@ -119,7 +119,7 @@ func TestConfigSetApprovedStaticBatchAppliesOnceAndReloadsOnce(t *testing.T) {
 	})
 
 	args := configSetArgs(harness.workspaceID,
-		mcpconfigwire.Change{Key: "http.mcp.port", Value: "40123"},
+		mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "40123"},
 		mcpconfigwire.Change{Key: "agent.max_parallel", Value: "6"},
 	)
 	before, err := config.Load()
@@ -156,7 +156,7 @@ func TestConfigSetApprovedStaticBatchAppliesOnceAndReloadsOnce(t *testing.T) {
 		result.RuntimeSync != mcpconfigwire.RuntimeSyncCurrent || !result.RuntimeReloaded || !result.Changed || result.ChangeCount != 2 {
 		t.Fatalf("result=%#v applies=%d reloads=%d", result, harness.provider.applies.Load(), reloads.Load())
 	}
-	if !reflect.DeepEqual(result.Keys, []string{"http.mcp.port", "agent.max_parallel"}) ||
+	if !reflect.DeepEqual(result.Keys, []string{"transports.http.mcp.port", "agent.max_parallel"}) ||
 		len(result.Outcomes) != 2 || !result.Outcomes[0].Changed || !result.Outcomes[1].Changed {
 		t.Fatalf("safe outcomes=%#v", result)
 	}
@@ -202,7 +202,7 @@ func TestConfigSetNoOpStillRequiresApprovalAndDoesNotReload(t *testing.T) {
 func TestConfigSetStoppedRuntimePersistsWithoutReload(t *testing.T) {
 	harness := newRealConfigSetHarness(t)
 	args := configSetArgs(harness.workspaceID,
-		mcpconfigwire.Change{Key: "http.mcp.port", Value: "40123"},
+		mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "40123"},
 		mcpconfigwire.Change{Key: "agent.max_parallel", Value: "6"},
 	)
 	result := approveAndRetryConfigSet(t, harness, "stopped", args)
@@ -230,10 +230,10 @@ func TestConfigSetInvalidBatchIsRejectedBeforeApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range []map[string]any{
-		configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "http.mcp.port", Value: "not-a-port"}),
+		configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "not-a-port"}),
 		configSetArgs(harness.workspaceID,
-			mcpconfigwire.Change{Key: "http.mcp.port", Value: "40124"},
-			mcpconfigwire.Change{Key: "http.mcp.enabled", Value: "false"},
+			mcpconfigwire.Change{Key: "transports.http.mcp.enabled", Value: "true"},
+			mcpconfigwire.Change{Key: "transports.http.mcp.auth.enabled", Value: "false"},
 		),
 	} {
 		result, err := harness.runtime.Call(configApprovalContext("invalid", "invalid-request"), mcpconfigwire.SetToolName, args)
@@ -264,8 +264,8 @@ func TestConfigSetDefaultEligibilityCannotBypassProtectedSettings(t *testing.T) 
 		key  string
 		code mcpconfigwire.ErrorCode
 	}{
-		{name: "managed-secret", key: "tunnel.api_key", code: mcpconfigwire.ErrorSecretWriteForbidden},
-		{name: "generated-secret", key: "http.mcp.auth.token", code: mcpconfigwire.ErrorSecretWriteForbidden},
+		{name: "managed-secret", key: "transports.openai.api_key", code: mcpconfigwire.ErrorSecretWriteForbidden},
+		{name: "generated-secret", key: "transports.http.mcp.auth.token", code: mcpconfigwire.ErrorSecretWriteForbidden},
 		{name: "authorization-derived", key: "telegram.allowed_user_ids", code: mcpconfigwire.ErrorUnsupportedSetting},
 		{name: "privacy-control", key: "telemetry.enabled", code: mcpconfigwire.ErrorUnsupportedSetting},
 	} {
@@ -298,6 +298,7 @@ func TestConfigSetClaimedApprovalSurvivesDisablingHTTPListener(t *testing.T) {
 	cfg.Tunnel.Enabled = true
 	cfg.Tunnel.ID = "tunnel_test"
 	cfg.Tunnel.APIKey = "runtime-secret"
+	cfg.HTTP.MCP.Enabled = true
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +311,7 @@ func TestConfigSetClaimedApprovalSurvivesDisablingHTTPListener(t *testing.T) {
 	writeConfigSetRuntimeState(t, harness.root, runtimecontrol.State{
 		PID: os.Getpid(), Address: strings.TrimPrefix(server.URL, "http://"), Token: "token", ConfigRoot: harness.root,
 	})
-	args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "http.mcp.enabled", Value: "false"})
+	args := configSetArgs(harness.workspaceID, mcpconfigwire.Change{Key: "transports.http.mcp.enabled", Value: "false"})
 	result := approveAndRetryConfigSet(t, harness, "disable-listener", args)
 	if result.IsError {
 		t.Fatalf("disable listener result=%#v", result)
@@ -345,7 +346,7 @@ func TestConfigSetReloadFailureRequiresReconciliationWithoutLosingPersistedConfi
 		PID: os.Getpid(), Address: strings.TrimPrefix(server.URL, "http://"), Token: "token", ConfigRoot: harness.root,
 	})
 	args := configSetArgs(harness.workspaceID,
-		mcpconfigwire.Change{Key: "http.mcp.port", Value: "40123"},
+		mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "40123"},
 		mcpconfigwire.Change{Key: "agent.max_parallel", Value: "6"},
 	)
 	result := approveAndRetryConfigSet(t, harness, "rollback", args)
@@ -398,7 +399,7 @@ func TestConfigSetFailedReloadPreservesConcurrentConfigWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := approveAndRetryConfigSet(t, harness, "concurrent-reload", configSetArgs(harness.workspaceID,
-		mcpconfigwire.Change{Key: "http.mcp.port", Value: "40123"},
+		mcpconfigwire.Change{Key: "transports.http.mcp.port", Value: "40123"},
 		mcpconfigwire.Change{Key: "agent.max_parallel", Value: "6"},
 	))
 	if !result.IsError {

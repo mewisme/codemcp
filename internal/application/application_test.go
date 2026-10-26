@@ -394,46 +394,6 @@ func applicationTraceContains(events []tracepkg.Event, name string) bool {
 	return false
 }
 
-func TestConfigExportImportPreservesSafetyAndState(t *testing.T) {
-	defer configformat.SetRootPath("")
-	base := t.TempDir()
-	root := filepath.Join(base, "config")
-	if err := configformat.SetRootPath(root); err != nil {
-		t.Fatal(err)
-	}
-	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.TokenHash = "mcp-hash"
-	cfg.HTTP.MCP.Port = 40123
-	if err := config.Save(cfg); err != nil {
-		t.Fatal(err)
-	}
-	bundle := filepath.Join(base, "backup.json")
-	if _, err := ExportConfig(bundle, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ExportConfig(bundle, false); err == nil || !strings.Contains(err.Error(), "already exists") {
-		t.Fatalf("export overwrite safety err=%v", err)
-	}
-	cfg.HTTP.MCP.Port = 40234
-	cfg.HTTP.MCP.Auth.TokenHash = "target-mcp-hash"
-	if err := config.Save(cfg); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ImportConfig(context.Background(), bundle, false); err == nil || !strings.Contains(err.Error(), "already exists") {
-		t.Fatalf("import replacement safety err=%v", err)
-	}
-	if _, err := ImportConfig(context.Background(), bundle, true); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := config.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if loaded.HTTP.MCP.Port != 40123 || loaded.HTTP.MCP.Auth.TokenHash != "target-mcp-hash" {
-		t.Fatalf("import did not restore original config: %#v", loaded)
-	}
-}
-
 func TestRuntimeRunningWithoutControlState(t *testing.T) {
 	defer configformat.SetRootPath("")
 	if err := configformat.SetRootPath(filepath.Join(t.TempDir(), "config")); err != nil {

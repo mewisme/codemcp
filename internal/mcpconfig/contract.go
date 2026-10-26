@@ -165,7 +165,7 @@ func ValidateWriteSpec(spec config.FieldSpec) error {
 
 func unsafeValueBearingKey(key string) bool {
 	key = strings.TrimSpace(key)
-	if key == "tunnel.control_plane_base_url" {
+	if config.CanonicalFieldKey(key) == "transports.openai.control_plane_base_url" {
 		return true
 	}
 	if strings.HasPrefix(key, "upstream.servers[") {

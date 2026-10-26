@@ -731,6 +731,7 @@ func TestDriverStreamsChangedVisibleReasoningWithoutFinalizingIt(t *testing.T) {
 	final.LatestAssistantText = "Final answer"
 	final.CompletionActionVisible = true
 	tab.setSurfaces(fresh, fresh, working, updated, tool, final)
+	tab.attachText = "public task"
 	driver := testDriver(t, tab)
 	var observed []string
 	driver.SetReasoningObserver(func(text string) { observed = append(observed, text) })

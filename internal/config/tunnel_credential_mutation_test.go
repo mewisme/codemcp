@@ -573,7 +573,7 @@ func TestTunnelAdminProofIsNotRetainedInMainConfig(t *testing.T) {
 	if err := json.Unmarshal(currentData, &values); err != nil {
 		t.Fatal(err)
 	}
-	entry := values["tunnel"].(map[string]any)
+	entry := values["transports"].(map[string]any)["openai"].(map[string]any)
 	admin := entry["admin"].(map[string]any)
 	admin["key"] = "admin-secret"
 	admin["organization_id"] = "org-one"
@@ -604,7 +604,7 @@ func TestTunnelAdminProofIsNotRetainedInMainConfig(t *testing.T) {
 	if err := json.Unmarshal(clean, &values); err != nil {
 		t.Fatal(err)
 	}
-	admin = values["tunnel"].(map[string]any)["admin"].(map[string]any)
+	admin = values["transports"].(map[string]any)["openai"].(map[string]any)["admin"].(map[string]any)
 	for _, field := range []string{"key", "organization_id", "workspace_id", "tenant_id", "verified", "read_access", "manage_access"} {
 		if _, exists := admin[field]; exists {
 			t.Fatalf("main config retained admin secret metadata field %q", field)

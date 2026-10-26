@@ -88,41 +88,41 @@ var virtualSettingSpecs = []FieldSpec{
 		ScopedExemption: "dedicated LLM provider administration is exposed through the LLM application owner",
 	},
 	{
-		Key: "http.mcp.auth.token", Label: "MCP token", Section: FieldSectionAccess, Kind: FieldString,
-		Virtual: true, Secret: true, Rotatable: true, ConfiguredStateKey: "http.mcp.auth.token_configured",
+		Key: "transports.http.mcp.auth.token", Label: "MCP token", Section: FieldSectionAccess, Kind: FieldString,
+		Virtual: true, Secret: true, Rotatable: true, ConfiguredStateKey: "transports.http.mcp.auth.token_configured",
 		Presentation: SettingPresentationMaskedPreview, ApplicationOwner: "auth.credentials",
 		ValueRole:      SettingValueGenerated,
 		ScopedCommands: []string{"auth mcp create", "auth status"},
 	},
 	{
-		Key: "http.mcp.auth.token_configured", Label: "MCP token configured", Section: FieldSectionAccess, Kind: FieldBool,
+		Key: "transports.http.mcp.auth.token_configured", Label: "MCP token configured", Section: FieldSectionAccess, Kind: FieldBool,
 		Virtual: true, Derived: true, Readable: true, ApplicationOwner: "auth.credentials",
 		ScopedCommands: []string{"auth status"},
 	},
 	{
-		Key: "integrations.cloudflare.auth.token", Label: "Cloudflare MCP bearer token", Section: FieldSectionAccess, Kind: FieldString,
-		Virtual: true, Secret: true, Rotatable: true, ConfiguredStateKey: "integrations.cloudflare.auth.token_configured",
+		Key: "transports.cloudflare.auth.token", Label: "Cloudflare MCP bearer token", Section: FieldSectionAccess, Kind: FieldString,
+		Virtual: true, Secret: true, Rotatable: true, ConfiguredStateKey: "transports.cloudflare.auth.token_configured",
 		Presentation: SettingPresentationMaskedPreview, ApplicationOwner: "auth.credentials", ValueRole: SettingValueGenerated,
 		ScopedExemption: "Cloudflare bearer token rotation and recovery are owned by the authentication application service",
 	},
 	{
-		Key: "integrations.cloudflare.auth.token_configured", Label: "Cloudflare MCP bearer configured", Section: FieldSectionAccess, Kind: FieldBool,
+		Key: "transports.cloudflare.auth.token_configured", Label: "Cloudflare MCP bearer configured", Section: FieldSectionAccess, Kind: FieldBool,
 		Virtual: true, Derived: true, Readable: true, ApplicationOwner: "auth.credentials",
 		ScopedExemption: "dedicated Cloudflare authentication status is owned by the authentication application service",
 	},
 	{
-		Key: "tunnel.api_key_configured", Label: "Tunnel runtime key configured", Section: FieldSectionTunnel, Kind: FieldBool,
-		Virtual: true, Derived: true, Readable: true, ApplicationOwner: "tunnel.credentials",
+		Key: "transports.openai.api_key_configured", Label: "Tunnel runtime key configured", Section: FieldSectionTunnel, Kind: FieldBool,
+		Virtual: true, Derived: true, Readable: true, ApplicationOwner: "transports.openai.credentials",
 		ScopedCommands: []string{"tunnel status"},
 	},
 	{
-		Key: "tunnel.admin.key_configured", Label: "Tunnel admin key configured", Section: FieldSectionTunnel, Kind: FieldBool,
-		Virtual: true, Derived: true, Readable: true, ApplicationOwner: "tunnel.credentials",
+		Key: "transports.openai.admin.key_configured", Label: "Tunnel admin key configured", Section: FieldSectionTunnel, Kind: FieldBool,
+		Virtual: true, Derived: true, Readable: true, ApplicationOwner: "transports.openai.credentials",
 		ScopedCommands: []string{"tunnel admin key status"},
 	},
 	{
-		Key: "tunnel.admin.configured", Label: "Tunnel admin configured", Section: FieldSectionTunnel, Kind: FieldBool,
-		Virtual: true, Derived: true, Readable: true, ApplicationOwner: "tunnel.credentials",
+		Key: "transports.openai.admin.configured", Label: "Tunnel admin configured", Section: FieldSectionTunnel, Kind: FieldBool,
+		Virtual: true, Derived: true, Readable: true, ApplicationOwner: "transports.openai.credentials",
 		ScopedCommands: []string{"tunnel admin key status"},
 	},
 
@@ -153,11 +153,11 @@ var virtualSettingSpecs = []FieldSpec{
 	{Key: "llm.providers[<id>].discovery", Label: "LLM provider discovery", Section: FieldSectionIntegrations, Kind: FieldEnum, Options: []string{"none", "openai-models", "ollama-tags"}, Virtual: true, Readable: true, Writable: true, ApplicationOwner: "llm.providers", ScopedCommands: []string{"llm provider configure", "llm ollama mode"}, Selector: llmProviderSelector("llm.providers[<id>].discovery")},
 	{Key: "llm.providers[<id>].core", Label: "LLM core provider", Section: FieldSectionIntegrations, Kind: FieldBool, Virtual: true, Derived: true, Readable: true, ApplicationOwner: "llm.providers", ScopedExemption: "derived LLM provider identity is exposed through the LLM application owner", Selector: llmProviderSelector("llm.providers[<id>].core")},
 
-	{Key: "tunnel.managed[<id>].name", Label: "Managed tunnel name", Section: FieldSectionTunnel, Kind: FieldString, Virtual: true, Readable: true, Writable: true, ApplicationOwner: "tunnel.managed", ScopedCommands: []string{"tunnel update"}, Selector: managedTunnelSelector("tunnel.managed[<id>].name")},
-	{Key: "tunnel.managed[<id>].description", Label: "Managed tunnel description", Section: FieldSectionTunnel, Kind: FieldString, Virtual: true, Readable: true, Writable: true, Clearable: true, ApplicationOwner: "tunnel.managed", ScopedCommands: []string{"tunnel update"}, Selector: managedTunnelSelector("tunnel.managed[<id>].description")},
-	{Key: "tunnel.managed[<id>].tenant_ids", Label: "Managed tunnel tenants", Section: FieldSectionTunnel, Kind: FieldList, Virtual: true, Readable: true, Writable: true, Clearable: true, ApplicationOwner: "tunnel.managed", ScopedCommands: []string{"tunnel update"}, Selector: managedTunnelSelector("tunnel.managed[<id>].tenant_ids")},
-	{Key: "tunnel.managed[<id>].workspace_ids", Label: "Managed tunnel workspaces", Section: FieldSectionTunnel, Kind: FieldList, Virtual: true, Readable: true, Writable: true, Clearable: true, ApplicationOwner: "tunnel.managed", ScopedCommands: []string{"tunnel update"}, Selector: managedTunnelSelector("tunnel.managed[<id>].workspace_ids")},
-	{Key: "tunnel.managed[<id>].organization_ids", Label: "Managed tunnel organizations", Section: FieldSectionTunnel, Kind: FieldList, Virtual: true, Readable: true, Writable: true, Clearable: true, ApplicationOwner: "tunnel.managed", ScopedCommands: []string{"tunnel update"}, Selector: managedTunnelSelector("tunnel.managed[<id>].organization_ids")},
+	{Key: "transports.openai.managed[<id>].name", Label: "Managed tunnel name", Section: FieldSectionTunnel, Kind: FieldString, Virtual: true, Readable: true, Writable: true, ApplicationOwner: "transports.openai.managed", ScopedCommands: []string{"tunnel update"}, Selector: managedTunnelSelector("transports.openai.managed[<id>].name")},
+	{Key: "transports.openai.managed[<id>].description", Label: "Managed tunnel description", Section: FieldSectionTunnel, Kind: FieldString, Virtual: true, Readable: true, Writable: true, Clearable: true, ApplicationOwner: "transports.openai.managed", ScopedCommands: []string{"tunnel update"}, Selector: managedTunnelSelector("transports.openai.managed[<id>].description")},
+	{Key: "transports.openai.managed[<id>].tenant_ids", Label: "Managed tunnel tenants", Section: FieldSectionTunnel, Kind: FieldList, Virtual: true, Readable: true, Writable: true, Clearable: true, ApplicationOwner: "transports.openai.managed", ScopedCommands: []string{"tunnel update"}, Selector: managedTunnelSelector("transports.openai.managed[<id>].tenant_ids")},
+	{Key: "transports.openai.managed[<id>].workspace_ids", Label: "Managed tunnel workspaces", Section: FieldSectionTunnel, Kind: FieldList, Virtual: true, Readable: true, Writable: true, Clearable: true, ApplicationOwner: "transports.openai.managed", ScopedCommands: []string{"tunnel update"}, Selector: managedTunnelSelector("transports.openai.managed[<id>].workspace_ids")},
+	{Key: "transports.openai.managed[<id>].organization_ids", Label: "Managed tunnel organizations", Section: FieldSectionTunnel, Kind: FieldList, Virtual: true, Readable: true, Writable: true, Clearable: true, ApplicationOwner: "transports.openai.managed", ScopedCommands: []string{"tunnel update"}, Selector: managedTunnelSelector("transports.openai.managed[<id>].organization_ids")},
 }
 
 func Settings() []FieldSpec {
@@ -182,7 +182,7 @@ func SettingByKey(key string) (FieldSpec, bool) {
 }
 
 func SettingsByPrefix(prefix string) []FieldSpec {
-	prefix = strings.TrimSpace(prefix)
+	prefix = canonicalFieldKey(prefix)
 	result := make([]FieldSpec, 0)
 	for _, spec := range Settings() {
 		if spec.InternalOnly || !spec.Readable {
@@ -196,7 +196,7 @@ func SettingsByPrefix(prefix string) []FieldSpec {
 }
 
 func MatchSettingSelector(key string) (FieldSelectorMatch, bool) {
-	key = strings.TrimSpace(key)
+	key = canonicalFieldKey(key)
 	for _, raw := range virtualSettingSpecs {
 		if raw.Selector == nil {
 			continue
@@ -248,31 +248,31 @@ func normalizeSettingSpec(spec FieldSpec) FieldSpec {
 	case "agent.max_parallel":
 		spec.ApplicationOwner = "agent.runtime"
 		spec.ScopedCommands = []string{"agent config parallel"}
-	case "http.mcp.enabled":
+	case "transports.http.mcp.enabled":
 		spec.ScopedCommands = []string{"http mcp enable", "http mcp disable"}
-	case "http.exposure.mode":
+	case "transports.http.exposure.mode":
 		spec.ScopedCommands = []string{"http exposure mode"}
-	case "http.exposure.interfaces":
+	case "transports.http.exposure.interfaces":
 		spec.ScopedCommands = []string{"http exposure interface add", "http exposure interface remove"}
-	case "http.mcp.port":
+	case "transports.http.mcp.port":
 		spec.ScopedCommands = []string{"http mcp port"}
-	case "http.security.allow_insecure":
+	case "transports.http.security.allow_insecure":
 		spec.ScopedCommands = []string{"http security insecure allow", "http security insecure deny"}
-	case "http.security.allow_unauthenticated_loopback":
+	case "transports.http.security.allow_unauthenticated_loopback":
 		spec.ScopedCommands = []string{"http security loopback auth allow", "http security loopback auth require"}
-	case "http.mcp.auth.enabled":
+	case "transports.http.mcp.auth.enabled":
 		spec.ApplicationOwner = "auth"
 		spec.ScopedCommands = []string{"auth mcp enable", "auth mcp disable"}
-	case "integrations.cloudflare.auth.enabled":
+	case "transports.cloudflare.auth.enabled":
 		spec.ApplicationOwner = "auth"
 		spec.ScopedExemption = "dedicated Cloudflare authentication enable/disable is owned by the auth application service"
-	case "integrations.cloudflare.auth.legacy_bearer":
+	case "transports.cloudflare.auth.legacy_bearer":
 		spec.ApplicationOwner = "auth"
 		spec.ScopedExemption = "Cloudflare bearer acceptance is configured independently through config set"
-	case "http.mcp.auth.legacy_bearer":
+	case "transports.http.mcp.auth.legacy_bearer":
 		spec.ApplicationOwner = "auth"
 		spec.ScopedCommands = []string{"auth mcp legacy bearer enable", "auth mcp legacy bearer disable"}
-	case "http.mcp.auth.token_hash", "integrations.cloudflare.auth.token_hash":
+	case "transports.http.mcp.auth.token_hash", "transports.cloudflare.auth.token_hash":
 		spec.InternalOnly = true
 		spec.Readable, spec.Writable, spec.DefaultReset = false, false, false
 		spec.ReadKey, spec.WriteKey = "", ""
@@ -376,45 +376,45 @@ func normalizeSettingSpec(spec FieldSpec) FieldSpec {
 	case "integrations.typesafe.timeout_ms":
 		spec.ApplicationOwner = "integration:typesafe"
 		spec.ScopedCommands = []string{"integration typesafe timeout"}
-	case "tunnel.enabled":
-		spec.ApplicationOwner = "tunnel.runtime"
+	case "transports.openai.enabled":
+		spec.ApplicationOwner = "transports.openai.runtime"
 		spec.ScopedCommands = []string{"tunnel configure", "tunnel enable", "tunnel disable"}
-	case "tunnel.id", "tunnel.control_plane_base_url", "tunnel.organization_id":
-		spec.ApplicationOwner = "tunnel.runtime"
+	case "transports.openai.id", "transports.openai.control_plane_base_url", "transports.openai.organization_id":
+		spec.ApplicationOwner = "transports.openai.runtime"
 		spec.ScopedCommands = []string{"tunnel configure"}
-	case "tunnel.api_key":
+	case "transports.openai.api_key":
 		spec.Kind = FieldString
 		spec.Readable, spec.Writable, spec.Secret, spec.Clearable, spec.DefaultReset = false, true, true, true, false
 		spec.ReadKey, spec.WriteKey = "", spec.Key
-		spec.ConfiguredStateKey = "tunnel.api_key_configured"
+		spec.ConfiguredStateKey = "transports.openai.api_key_configured"
 		spec.Presentation = SettingPresentationMaskedPreview
-		spec.ApplicationOwner = "tunnel.credentials"
+		spec.ApplicationOwner = "transports.openai.credentials"
 		spec.ScopedCommands = []string{"tunnel key set", "tunnel key remove", "tunnel configure", "tunnel use"}
-	case "tunnel.admin.key":
+	case "transports.openai.admin.key":
 		spec.Kind = FieldString
 		spec.Readable, spec.Writable, spec.Secret, spec.Clearable, spec.Verifiable, spec.DefaultReset = false, true, true, true, true, false
 		spec.ReadKey, spec.WriteKey = "", spec.Key
-		spec.ConfiguredStateKey = "tunnel.admin.key_configured"
+		spec.ConfiguredStateKey = "transports.openai.admin.key_configured"
 		spec.Presentation = SettingPresentationMaskedPreview
-		spec.ApplicationOwner = "tunnel.credentials"
+		spec.ApplicationOwner = "transports.openai.credentials"
 		spec.ScopedCommands = []string{"tunnel admin key set", "tunnel admin key remove", "tunnel admin verify", "tunnel admin key verify", "tunnel admin key status"}
-	case "tunnel.admin.enabled":
-		spec.ApplicationOwner = "tunnel.credentials"
+	case "transports.openai.admin.enabled":
+		spec.ApplicationOwner = "transports.openai.credentials"
 		spec.ScopedCommands = []string{"tunnel admin enable", "tunnel admin disable"}
-	case "tunnel.admin.organization_id", "tunnel.admin.workspace_id", "tunnel.admin.tenant_id":
+	case "transports.openai.admin.organization_id", "transports.openai.admin.workspace_id", "transports.openai.admin.tenant_id":
 		spec.Derived = false
 		spec.Kind = FieldString
 		spec.Readable, spec.Writable, spec.DefaultReset = true, true, false
 		spec.ReadKey = spec.Key
 		spec.WriteKey = spec.Key
-		spec.ApplicationOwner = "tunnel.credentials"
-		scopeName := strings.TrimSuffix(strings.TrimPrefix(spec.Key, "tunnel.admin."), "_id")
+		spec.ApplicationOwner = "transports.openai.credentials"
+		scopeName := strings.TrimSuffix(strings.TrimPrefix(spec.Key, "transports.openai.admin."), "_id")
 		spec.ScopedCommands = []string{"tunnel admin " + scopeName + " set", "tunnel admin key set", "tunnel admin key status", "tunnel admin verify", "tunnel admin key verify"}
-	case "tunnel.admin.verified", "tunnel.admin.read_access", "tunnel.admin.manage_access":
+	case "transports.openai.admin.verified", "transports.openai.admin.read_access", "transports.openai.admin.manage_access":
 		spec.Derived = true
 		spec.Readable, spec.Writable, spec.DefaultReset = true, false, false
 		spec.ReadKey, spec.WriteKey = spec.Key, ""
-		spec.ApplicationOwner = "tunnel.credentials"
+		spec.ApplicationOwner = "transports.openai.credentials"
 		spec.ScopedCommands = []string{"tunnel admin key status", "tunnel admin verify", "tunnel admin key verify"}
 	}
 
@@ -457,7 +457,7 @@ func llmProviderSelector(template string) *FieldSelectorSpec {
 
 func managedTunnelSelector(template string) *FieldSelectorSpec {
 	return &FieldSelectorSpec{
-		Template: template, Resource: "tunnel.managed", InventoryOwner: "OpenAI managed tunnel inventory",
+		Template: template, Resource: "transports.openai.managed", InventoryOwner: "OpenAI managed tunnel inventory",
 		CompletionOwner: "managed tunnel inventory", IDValidator: "non-empty OpenAI tunnel identity",
 		IDEncoding: "bracket segment with RFC3986 percent-decoding",
 	}

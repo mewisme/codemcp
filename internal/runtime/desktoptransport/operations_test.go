@@ -454,6 +454,10 @@ func TestOperationCatalogCoversDesktopHumanCapabilityContract(t *testing.T) {
 			if operation.Readiness.Ready || operation.Readiness.UnavailableReason == "" {
 				t.Fatalf("generic Desktop must not expose a raw-token rotation operation: %#v", operation.Readiness)
 			}
+		} else if legacyCloudflareAssetAction(operation.ID) {
+			if operation.Readiness.Ready || operation.Readiness.UnavailableReason == "" {
+				t.Fatalf("retired Cloudflare asset action %s advertised Desktop readiness: %#v", operation.ID, operation.Readiness)
+			}
 		} else if !operation.Readiness.Ready {
 			t.Fatalf("%s bound Desktop operation unexpectedly unavailable: %#v", operation.ID, operation.Readiness)
 		}

@@ -5,58 +5,33 @@ CodeMCP's public CLI is defined by the Cobra tree assembled in
 tools, and canonical operations are different concepts: many commands can
 target the same operation, and a command need not correspond to an MCP tool.
 
-## Current baseline
+## Current command tree and inventory generation
 
-The command inventory is frozen in `internal/cli/canonical_tree_test.go`.
-The source-driven inventory starts at `newRootCommand()`, walks every visible
+The command inventory is checked in `internal/cli/canonical_tree_test.go`.
+The source-driven catalog starts at `newRootCommand()`, walks each visible
 command recursively, includes the root entry, and excludes any command marked
-`Hidden` or descending from a hidden parent. Its current baseline is:
+`Hidden` or descending from a hidden parent. The full inventory and counts
+must be read from a **freshly regenerated**
+`internal/commandcatalog/manifest.gen.json.gz` after changes to the CLI tree;
+earlier count snapshots are not authoritative for the redesigned commands.
 
-| Classification | Visible command paths |
-| --- | ---: |
-| Canonical operation or accepted operation path | 253 |
-| Namespace, including the root | 75 |
-| Explicit presentation command | 3 |
-| **Total** | **331** |
+Both `cm up`/`down`/`restart` and `cm runtime up`/`down`/`restart` are official
+paths to the same runtime operations. The `cm transport` namespace groups
+`http`, `cloudflare`, and `openai` management; older `cm http`, `cm auth`,
+`cm mcp`, and `cm tunnel` paths remain available. These are separately visible
+CLI paths, not evidence of distinct underlying operation IDs.
 
-There are **38 public top-level entries**. Their names are:
-
-`activity`, `agent`, `auth`, `completion`, `config`, `doctor`,
-`down`, `execution`, `health`, `http`, `init`, `install`,
-`integration`, `llm`, `logs`, `mcp`, `network`, `notification`,
-`permissions`, `process`, `prompt`, `request`, `restart`,
-`serve`, `shell`, `skills`, `status`, `telegram`,
-`telemetry`, `tools`, `tui`, `tunnel`, `uninit`, `up`,
-`upgrade`, `upstream`, `version`, and `workspace`.
-
-The side-effect-free command metadata census also reports:
-
-| Metadata dimension | Current count |
-| --- | ---: |
-| Declared alias tokens | 68 |
-| Locally declared, nonpersistent flag entries | 386 |
-| Root persistent flag definitions | 6 |
-| Inherited flag appearances across visible descendants | 1,980 |
-| `Use` strings with positional placeholders | 113 |
-| Commands with an `Args` validation callback | 245 |
-| Commands with a positional completion callback | 100 |
-| Deprecated visible command nodes | 0 |
-
-These are different counting units, not distinct command totals. Inherited
-flags intentionally appear once per consumer; 245 `Args` callbacks are
-opaque Go functions, not 245 automatically serialized validation contracts.
-The `Use` positional-hint count detects angle or square bracket syntax and
-does not imply that every argument contract is statically complete.
-
-The three explicitly classified presentation commands are `completion`
+The explicitly classified presentation commands include `completion`
 (shell completion), `config` (help/presentation), and `tui` (alternate UI).
-All other visible runnable command paths resolve through
-`cm.operation_id` to `internal/capability`. The 253 operation paths are **not**
-253 distinct operation IDs; accepted paths can intentionally share an owner.
-The frozen inventory test already rejects unclassified visible runnable
-commands, and alias tests already reject sibling ambiguity and wrong ownership.
-The new CLI inventory baseline tests also check the public population,
-classification, representative constraints, and hidden boundaries.
+Runnable operation paths resolve through `cm.operation_id` to
+`internal/capability`. Accepted alternate paths may share an operation ID.
+Inventory tests reject unclassified runnable commands and sibling alias
+ambiguity and verify classification, constraints, and hidden boundaries.
+
+Alias counts, local and inherited flag occurrences, positional placeholders,
+`Args` callbacks, and completion callbacks count different things. Inherited
+flags appear once per consumer; an opaque Go `Args` callback does not supply
+a statically serializable argument-validation contract.
 
 ## Sources of truth
 
@@ -107,7 +82,7 @@ constraints requiring a reviewed specification or runtime evaluation.
 | Conflicting flags | `logs --all` vs. `--session` | Cobra mutually exclusive group annotation | Contextual session/workspace existence and default selection |
 | Dynamic completions | `logs --session`, `workspace show`, `upstream server configure` | Completion callback registration | Calling completion may inspect mutable workspace/runtime state; never invoke for catalog generation |
 | Enum-like flags | LLM provider protocol/auth and model filters | Description and some static completion suggestions | Completion values are not a complete validation contract; live provider availability is dynamic |
-| Scoped settings | `http mcp enable`, `agent config backend` | `cm.scoped_settings`, `config.Settings()` | Effective resolved config/default depends on environment and scope; secrets cannot be previewed |
+| Scoped settings | `transport http enable`, `agent config backend` | `cm.scoped_settings`, `config.Settings()` | Effective resolved config/default depends on environment and scope; secrets cannot be previewed |
 | Runtime and security | `cm up`, `agent spawn`, `request approve` | Operation kind, owner, risk, authorization and confirmation metadata | `RunE`, application and approval checks can depend on host/runtime/session state |
 | Host integration | `install`, `upgrade`, `tunnel` | Static syntax and semantic owner | Platform availability, installer state, network health, runtime readiness |
 
@@ -138,6 +113,7 @@ The focused tests are:
 - `TestPublicCLIInventoryBaseline`, `TestPublicCLIConstraintBaseline`,
   and `TestPublicCLICommandMetadataCensusBaseline`.
 
-Run them using an isolated `CM_CONFIG_DIR`. The counts describe the current
-tree and are expected to change deliberately when public commands evolve.
-Semantic constraint coverage is tracked separately from structural coverage.
+Regenerate the manifest and run the focused tests using an isolated
+`CM_CONFIG_DIR` before publishing new numeric totals. The command tree can
+change while other workers edit the CLI. Semantic constraint coverage is
+tracked separately from structural coverage.

@@ -89,6 +89,8 @@ const (
 	UpstreamCall                    ID = "upstream.call"
 	IntegrationPonytailTurn         ID = "integration.ponytail.turn"
 	IntegrationCavemanTurn          ID = "integration.caveman.turn"
+	IntegrationCavemanLocalRead     ID = "integration.caveman.local.read"
+	IntegrationCavemanLocalSuggest  ID = "integration.caveman.local.suggest"
 	IntegrationFanoutTurn           ID = "integration.fanout.turn"
 	IntegrationCodeGraphExplore     ID = "integration.codegraph.explore"
 	AgentConfigList                 ID = "agent.config.list"
@@ -196,6 +198,8 @@ var mcpToolBindings = map[ID][]string{
 	UpstreamCall:                    {"upstream_call"},
 	IntegrationPonytailTurn:         {"ponytail_turn"},
 	IntegrationCavemanTurn:          {"caveman_turn"},
+	IntegrationCavemanLocalRead:     {"caveman_local_read"},
+	IntegrationCavemanLocalSuggest:  {"caveman_local_suggest"},
 	IntegrationFanoutTurn:           {"fanout_turn"},
 	IntegrationCodeGraphExplore:     {"codegraph_explore"},
 	AgentConfigList:                 {"config_list"},
@@ -297,6 +301,8 @@ func agentOnlySpecs() []Spec {
 		agentMutationSpec(UpstreamCall, RiskSensitive, true),
 		agentMutationSpec(IntegrationPonytailTurn, RiskState, false),
 		agentMutationSpec(IntegrationCavemanTurn, RiskState, false),
+		agentQuerySpec(IntegrationCavemanLocalRead, false),
+		agentQuerySpec(IntegrationCavemanLocalSuggest, false),
 		agentMutationSpec(IntegrationFanoutTurn, RiskState, false),
 		agentQuerySpec(IntegrationCodeGraphExplore, false),
 		agentQuerySpec(AgentConfigList, false),

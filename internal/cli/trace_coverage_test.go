@@ -36,7 +36,7 @@ func commandTraceContracts() map[string]commandTraceContract {
 	add(commandTraceTrivial, nil,
 		"tools list",
 		"execution list", "execution view", "process list", "process view", "process clear", "workspace context", "workspace container membership list",
-		"agent spawn", "agent list", "agent get", "agent send", "agent wait", "agent cancel",
+		"agent spawn", "agent list", "agent get", "agent reasoning", "agent send", "agent wait", "agent cancel",
 	)
 	add(commandTraceTrivial, nil, "prompt list", "prompt get", "prompt run", "prompt create", "prompt update", "prompt delete")
 	add(commandTraceTrivial, nil, "skills list", "skills info")
@@ -120,8 +120,6 @@ func commandTraceContracts() map[string]commandTraceContract {
 	add(commandTraceInstrumented, []string{"setting.reveal.completed"}, "config reveal")
 	add(commandTraceInstrumented, []string{"config.secrets.migrate.completed"}, "config migrate")
 	add(commandTraceInstrumented, []string{"config.secrets.envelope.migrate.completed"}, "config migrate secrets")
-	add(commandTraceInstrumented, []string{"config.export.completed"}, "config export")
-	add(commandTraceInstrumented, []string{"config.import.completed"}, "config import")
 	add(commandTraceInstrumented, []string{"config.verify.completed"}, "config verify")
 	add(commandTraceInstrumented, []string{"logs.clear.completed"}, "logs clear")
 	add(commandTraceInstrumented, []string{"upstream.store.load.completed"}, "upstream server list", "upstream server show")
@@ -181,6 +179,35 @@ func commandTraceContracts() map[string]commandTraceContract {
 	add(commandTraceInstrumented, []string{"workspace.container.rename.completed"}, "workspace container rename")
 	add(commandTraceInstrumented, []string{"workspace.container.delete.completed"}, "workspace container delete")
 	add(commandTraceInstrumented, []string{"workspace.container.membership.completed"}, "workspace container add", "workspace container remove")
+	add(commandTraceTrivial, nil, "find", "transport list", "transport http status", "transport cloudflare status", "transport endpoints", "transport http endpoints", "transport cloudflare endpoints")
+	add(commandTraceInstrumented, []string{"setting.set.completed"},
+		"transport cloudflare quick enable", "transport cloudflare quick disable", "transport cloudflare managed enable", "transport cloudflare managed disable", "transport cloudflare managed token env",
+		"transport http enable", "transport http disable", "transport http port",
+	)
+	for _, pair := range [][2]string{
+		{"runtime doctor", "doctor"}, {"runtime down", "down"}, {"runtime logs", "logs"},
+		{"runtime logs clear", "logs clear"}, {"runtime logs follow", "logs follow"}, {"runtime logs path", "logs path"},
+		{"runtime restart", "restart"}, {"runtime status", "status"}, {"runtime up", "up"},
+		{"transport http auth rotate", "auth mcp create"}, {"transport http auth enable", "auth mcp enable"},
+		{"transport http auth disable", "auth mcp disable"}, {"transport http auth status", "auth mcp status"},
+		{"transport http auth legacy bearer enable", "auth mcp legacy bearer enable"},
+		{"transport http auth legacy bearer disable", "auth mcp legacy bearer disable"},
+		{"transport cloudflare auth rotate", "auth cloudflare create"},
+		{"transport cloudflare auth enable", "auth cloudflare enable"},
+		{"transport cloudflare auth disable", "auth cloudflare disable"},
+		{"transport cloudflare auth status", "auth cloudflare status"},
+		{"transport http serve", "mcp http"},
+	} {
+		contracts[pair[0]] = contracts[pair[1]]
+	}
+	for path, contract := range contracts {
+		switch {
+		case strings.HasPrefix(path, "tunnel "):
+			contracts["transport openai "+strings.TrimPrefix(path, "tunnel ")] = contract
+		case strings.HasPrefix(path, "http exposure "), strings.HasPrefix(path, "http security "):
+			contracts["transport "+path] = contract
+		}
+	}
 	return contracts
 }
 

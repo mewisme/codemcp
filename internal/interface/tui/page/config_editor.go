@@ -32,12 +32,6 @@ func (page *ConfigPage) initConfigEditor() error {
 			return err
 		}
 		page.command, page.targetKey, page.editor, page.fieldForm = ConfigEdit, spec.Key, &editor, data
-	case page.section == "storage" && page.action == "export":
-		editor, data := newConfigBundleEditor(true)
-		page.command, page.editor, page.bundleForm = ConfigExport, &editor, data
-	case page.section == "storage" && page.action == "import":
-		editor, data := newConfigBundleEditor(false)
-		page.command, page.editor, page.bundleForm = ConfigImport, &editor, data
 	case page.action == "patch" && page.resourceID == "":
 		editor, data := newConfigPatchEditor()
 		page.command, page.editor, page.patchForm = ConfigPatch, &editor, data
@@ -67,20 +61,6 @@ func (page *ConfigPage) submitConfigEditor() tea.Cmd {
 			result, err := application.SetConfigField(ctx, key, raw)
 			return configOperationMsg{command: ConfigEdit, mutation: result, err: err}
 		})
-	case ConfigExport:
-		if page.bundleForm == nil {
-			return nil
-		}
-		data := *page.bundleForm
-		page.editor.SetSubmitting(true)
-		return page.startOperation(ConfigExport, "Exporting configuration envelope", func(context.Context) configOperationMsg {
-			result, err := application.ExportConfig(data.Path, data.Force)
-			return configOperationMsg{command: ConfigExport, path: result.Path, files: result.Files, err: err}
-		})
-	case ConfigImport:
-		page.confirm = component.NewConfirmButtons("Import", "Cancel", false)
-		page.overlay = configOverlayConfirm
-		return nil
 	case ConfigPatch:
 		if page.patchForm == nil {
 			return nil
@@ -116,37 +96,6 @@ func (page *ConfigPage) submitConfigEditor() tea.Cmd {
 	}
 }
 
-func (page *ConfigPage) updateConfigImportConfirm(msg tea.KeyPressMsg) tea.Cmd {
-	if page == nil || page.overlay != configOverlayConfirm || page.command != ConfigImport {
-		return nil
-	}
-	switch msg.String() {
-	case "esc":
-		page.overlay = configOverlayNone
-		page.confirm = component.ConfirmButtons{}
-		return nil
-	case "enter":
-		if !page.confirm.AffirmativeSelected() {
-			page.overlay = configOverlayNone
-			page.confirm = component.ConfirmButtons{}
-			return nil
-		}
-		if page.bundleForm == nil || page.editor == nil {
-			page.overlay = configOverlayNone
-			return nil
-		}
-		data := *page.bundleForm
-		page.confirm = component.ConfirmButtons{}
-		page.editor.SetSubmitting(true)
-		return page.startOperation(ConfigImport, "Importing configuration envelope", func(ctx context.Context) configOperationMsg {
-			result, err := application.ImportConfig(ctx, data.Path, data.Force)
-			return configOperationMsg{command: ConfigImport, files: result.Files, err: err}
-		})
-	default:
-		return page.confirm.Update(msg)
-	}
-}
-
 func (page *ConfigPage) configEditorParentNavigation() tea.Cmd {
 	if page == nil {
 		return nil
@@ -154,8 +103,6 @@ func (page *ConfigPage) configEditorParentNavigation() tea.Cmd {
 	path := []string{"config"}
 	if page.command == ConfigEdit && page.targetKey != "" {
 		path = []string{"config", page.targetKey}
-	} else if page.command == ConfigExport || page.command == ConfigImport {
-		path = []string{"config", "storage"}
 	}
 	return func() tea.Msg { return NavigateMsg{Path: path, Replace: true} }
 }
@@ -181,13 +128,4 @@ func (page *ConfigPage) configEditorMouseTargets(originX, originY, z int) []comp
 		return nil
 	}
 	return page.editor.MouseTargets(originX, originY, z)
-}
-
-func (page *ConfigPage) configImportConfirmBody(width int) string {
-	bodyWidth := component.ModalContentWidth(width)
-	return strings.Join([]string{
-		component.WrapContent(component.Title("Import configuration envelope?"), bodyWidth), "",
-		component.WrapContent(component.Muted("Current configuration/state may be replaced. Managed secrets are not imported and existing target secrets are preserved."), bodyWidth), "",
-		page.confirm.View(), component.WrapContent(component.Muted("Enter confirm · Esc keep editing"), bodyWidth),
-	}, "\n")
 }

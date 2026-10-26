@@ -99,27 +99,6 @@ export async function verifyConfiguration(binding: RuntimeSecurityBinding) {
           : null,
   }
 }
-export async function exportConfiguration(binding: RuntimeSecurityBinding) {
-  const value = record(
-    await callIntegration(binding, "config.export", {}, true)
-  )
-  const data = value.Data
-  if (
-    typeof data !== "string" ||
-    data.length > 12_000_000 ||
-    !/^[A-Za-z0-9+/]*={0,2}$/.test(data)
-  ) {
-    throw new Error("Invalid Go configuration bundle")
-  }
-  const content = atob(data)
-  const parsed = record(JSON.parse(content))
-  if (parsed.secret_policy !== "excluded" || !Array.isArray(parsed.files)) {
-    throw new Error(
-      "Configuration export does not declare managed secret exclusion"
-    )
-  }
-  return content
-}
 export async function migrateSecrets(
   binding: RuntimeSecurityBinding,
   mode: "legacy" | "envelopes"

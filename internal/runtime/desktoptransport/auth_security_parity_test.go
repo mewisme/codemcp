@@ -116,15 +116,21 @@ func TestDesktopAuthStatusAndPolicyAuthenticatedGoOwnerParity(t *testing.T) {
 	if !success(capability.AuthStatus, map[string]any{}, false).MCPEnabled {
 		t.Fatal("unconfirmed disable mutated Go authorization")
 	}
+	if _, err := application.SetConfigField(t.Context(), "transports.http.mcp.enabled", "true"); err != nil {
+		t.Fatalf("enable local HTTP MCP endpoint for auth policy test: %v", err)
+	}
 	if denied := call(capability.AuthMCPDisable, map[string]any{}, true); denied.Error == nil || len(denied.Payload) != 0 {
 		t.Fatalf("Go accepted disabling MCP authentication without a safe loopback policy: %+v", denied.Error)
 	}
-	if _, err := application.SetConfigField(t.Context(), "http.security.allow_unauthenticated_loopback", "true"); err != nil {
+	if _, err := application.SetConfigField(t.Context(), "transports.http.security.allow_unauthenticated_loopback", "true"); err != nil {
 		t.Fatalf("safe local test policy setup: %v", err)
 	}
 	disabled := success(capability.AuthMCPDisable, map[string]any{}, true)
 	if disabled.MCPEnabled || !disabled.MCPConfigured {
 		t.Fatalf("Go status incorrect after policy disable: %+v", disabled)
+	}
+	if disabled.CloudflareEnabled != initial.CloudflareEnabled || disabled.CloudflareConfigured != initial.CloudflareConfigured {
+		t.Fatalf("HTTP MCP auth disable changed independent Cloudflare authentication: before=%+v after=%+v", initial, disabled)
 	}
 	if status := success(capability.AuthStatus, map[string]any{}, false); status.MCPEnabled || !status.MCPConfigured {
 		t.Fatalf("Go owner failed to persist disabled policy: %+v", status)
@@ -133,6 +139,9 @@ func TestDesktopAuthStatusAndPolicyAuthenticatedGoOwnerParity(t *testing.T) {
 	enabled := success(capability.AuthMCPEnable, map[string]any{}, true)
 	if !enabled.MCPEnabled || !enabled.MCPConfigured {
 		t.Fatalf("Go status incorrect after policy enable: %+v", enabled)
+	}
+	if enabled.CloudflareEnabled != initial.CloudflareEnabled || enabled.CloudflareConfigured != initial.CloudflareConfigured {
+		t.Fatalf("HTTP MCP auth enable changed independent Cloudflare authentication: before=%+v after=%+v", initial, enabled)
 	}
 	if status := success(capability.AuthStatus, map[string]any{}, false); !status.MCPEnabled || !status.MCPConfigured {
 		t.Fatalf("Go owner failed to persist enabled policy: %+v", status)

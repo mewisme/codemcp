@@ -27,6 +27,7 @@ agent config parallel | operation:config.set:accepted-path
 agent config | namespace
 agent get | operation:managed-agent.get
 agent list | operation:managed-agent.list
+agent reasoning | operation:managed-agent.reasoning
 agent send | operation:managed-agent.send
 agent spawn | operation:managed-agent.spawn
 agent wait | operation:managed-agent.wait
@@ -49,9 +50,7 @@ auth status | operation:auth.status
 auth | namespace
 completion | presentation:shell-completion
 config diff | operation:config.get:accepted-path
-config export | operation:config.export
 config get | operation:config.get
-config import | operation:config.import
 config list | operation:config.list
 config migrate secrets | operation:config.migrate.secrets
 config migrate | operation:config.migrate
@@ -72,6 +71,7 @@ execution list | operation:execution.list
 execution stream | operation:execution.stream
 execution view | operation:execution.view
 execution | namespace
+find | presentation:command-search
 health | operation:health.read
 http exposure interface add | operation:config.set:accepted-path
 http exposure interface remove | operation:config.set:accepted-path
@@ -241,6 +241,16 @@ request stream | operation:request.stream
 request view | operation:request.view
 request | namespace
 restart | operation:runtime.restart
+runtime doctor | operation:doctor.read:accepted-path
+runtime down | operation:runtime.down:accepted-path
+runtime logs clear | operation:logs.clear:accepted-path
+runtime logs follow | operation:logs.follow:accepted-path
+runtime logs path | operation:logs.path:accepted-path
+runtime logs | operation:logs.read:accepted-path
+runtime restart | operation:runtime.restart:accepted-path
+runtime status | operation:status.overview:accepted-path
+runtime up | operation:runtime.up:accepted-path
+runtime | namespace
 serve | operation:server.foreground
 service list | operation:runtime.service.list
 service reconnect | operation:runtime.service.restart:accepted-path
@@ -270,6 +280,86 @@ telemetry status | operation:telemetry.status
 telemetry | namespace
 tools list | operation:tools.inventory.read
 tools | namespace
+transport cloudflare auth disable | operation:config.set:accepted-path
+transport cloudflare auth enable | operation:config.set:accepted-path
+transport cloudflare auth rotate | operation:config.set:accepted-path
+transport cloudflare auth status | operation:auth.status:accepted-path
+transport cloudflare auth | namespace
+transport cloudflare endpoints | operation:status.overview:accepted-path
+transport cloudflare managed disable | operation:config.set:accepted-path
+transport cloudflare managed enable | operation:config.set:accepted-path
+transport cloudflare managed token env | operation:config.set:accepted-path
+transport cloudflare managed token | namespace
+transport cloudflare managed | namespace
+transport cloudflare quick disable | operation:config.set:accepted-path
+transport cloudflare quick enable | operation:config.set:accepted-path
+transport cloudflare quick | namespace
+transport cloudflare status | operation:status.overview:accepted-path
+transport cloudflare | namespace
+transport endpoints | operation:status.overview:accepted-path
+transport http auth disable | operation:auth.mcp.disable:accepted-path
+transport http auth enable | operation:auth.mcp.enable:accepted-path
+transport http auth legacy bearer disable | operation:config.set:accepted-path
+transport http auth legacy bearer enable | operation:config.set:accepted-path
+transport http auth legacy bearer | namespace
+transport http auth legacy | namespace
+transport http auth rotate | operation:auth.mcp.rotate:accepted-path
+transport http auth status | operation:auth.status:accepted-path
+transport http auth | namespace
+transport http disable | operation:config.set:accepted-path
+transport http enable | operation:config.set:accepted-path
+transport http endpoints | operation:status.overview:accepted-path
+transport http exposure interface add | operation:config.set:accepted-path
+transport http exposure interface remove | operation:config.set:accepted-path
+transport http exposure interface | namespace
+transport http exposure mode | operation:config.set:accepted-path
+transport http exposure | namespace
+transport http port | operation:config.set:accepted-path
+transport http security insecure allow | operation:config.set:accepted-path
+transport http security insecure deny | operation:config.set:accepted-path
+transport http security insecure | namespace
+transport http security loopback auth allow | operation:config.set:accepted-path
+transport http security loopback auth require | operation:config.set:accepted-path
+transport http security loopback auth | namespace
+transport http security loopback | namespace
+transport http security | namespace
+transport http serve | operation:mcp.http:accepted-path
+transport http status | operation:status.overview:accepted-path
+transport http | namespace
+transport list | operation:status.overview:accepted-path
+transport openai admin disable | operation:config.set:accepted-path
+transport openai admin enable | operation:config.set:accepted-path
+transport openai admin key remove | operation:tunnel.admin.key.remove:accepted-path
+transport openai admin key set | operation:tunnel.admin.key.set:accepted-path
+transport openai admin key status | operation:tunnel.admin.key.status:accepted-path
+transport openai admin key verify | operation:tunnel.admin.key.verify:accepted-path
+transport openai admin key | namespace
+transport openai admin organization set | operation:config.set:accepted-path
+transport openai admin organization | namespace
+transport openai admin tenant set | operation:config.set:accepted-path
+transport openai admin tenant | namespace
+transport openai admin verify | operation:tunnel.admin.key.verify:accepted-path
+transport openai admin workspace set | operation:config.set:accepted-path
+transport openai admin workspace | namespace
+transport openai admin | namespace
+transport openai config | operation:tunnel.config.read:accepted-path
+transport openai configure | operation:tunnel.configure:accepted-path
+transport openai create | operation:tunnel.create:accepted-path
+transport openai delete | operation:tunnel.delete:accepted-path
+transport openai disable | operation:tunnel.disable:accepted-path
+transport openai enable | operation:tunnel.enable:accepted-path
+transport openai get | operation:tunnel.get:accepted-path
+transport openai key remove | operation:tunnel.configure:accepted-path
+transport openai key set | operation:tunnel.configure:accepted-path
+transport openai key | namespace
+transport openai list | operation:tunnel.list:accepted-path
+transport openai run | operation:tunnel.foreground:accepted-path
+transport openai status | operation:tunnel.status:accepted-path
+transport openai sync | operation:tunnel.sync:accepted-path
+transport openai update | operation:tunnel.update:accepted-path
+transport openai use | operation:tunnel.use:accepted-path
+transport openai | namespace
+transport | namespace
 tui | presentation:alternate-ui
 tunnel admin disable | operation:config.set:accepted-path
 tunnel admin enable | operation:config.set:accepted-path

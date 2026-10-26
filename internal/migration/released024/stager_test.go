@@ -379,11 +379,48 @@ func TestStageAllowsMissingDestinationAncestors(t *testing.T) {
 	}
 }
 
-func TestStageWithoutReleasedConfigFailsClosedAndRetainsSource(t *testing.T) {
+func TestStageWithoutReleasedConfigGeneratesDisabledHTTPDefaults(t *testing.T) {
 	fixture := newStageFixture(t, false)
 	if err := os.Remove(filepath.Join(fixture.sourceRoot, "config.json")); err != nil {
 		t.Fatal(err)
 	}
+	sourceBefore := treeSnapshot(t, fixture.sourceRoot)
+	manifest, err := fixture.refresh(t.Context(), fixture.manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := Stage(t.Context(), StageOptions{
+		Manifest: manifest, TargetRoot: fixture.targetRoot,
+		RefreshManifest: fixture.refresh, ServiceControl: fixture.controller,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadAt(result.StageRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTP.MCP.Enabled {
+		t.Fatal("missing released config generated an enabled HTTP MCP endpoint")
+	}
+	journal, ok := loadStageJournal(result.JournalPath)
+	if !ok || journal.Phase != stagePhaseStaged {
+		t.Fatalf("staged journal=%#v ok=%t", journal, ok)
+	}
+	if outcome, found := stageDomain(journal.Domains, "config"); !found || outcome.State != "generated-default" {
+		t.Fatalf("missing config stage outcome=%#v found=%t", outcome, found)
+	}
+	if after := treeSnapshot(t, fixture.sourceRoot); !equalStringMaps(sourceBefore, after) {
+		t.Fatal("released source changed after staging missing config")
+	}
+}
+
+func TestStageWithInvalidReleasedMCPAuthFailsClosedAndRetainsSource(t *testing.T) {
+	fixture := newStageFixture(t, false)
+	writeJSONFixture(t, filepath.Join(fixture.sourceRoot, "config.json"), map[string]any{
+		"server": map[string]any{"enabled": true},
+		"auth":   map[string]any{"mcp_enabled": true},
+	})
 	sourceBefore := treeSnapshot(t, fixture.sourceRoot)
 	manifest, err := fixture.refresh(t.Context(), fixture.manifest)
 	if err != nil {
@@ -394,7 +431,7 @@ func TestStageWithoutReleasedConfigFailsClosedAndRetainsSource(t *testing.T) {
 		RefreshManifest: fixture.refresh, ServiceControl: fixture.controller,
 	})
 	if err == nil || !strings.Contains(err.Error(), "MCP auth is enabled but no token is configured") {
-		t.Fatalf("unconfigured released source was not rejected: %v", err)
+		t.Fatalf("released MCP auth without a token was not rejected: %v", err)
 	}
 	stageRoot, journalPath, _ := stagePaths(fixture.targetRoot, manifest.SourceSHA256)
 	journal, ok := loadStageJournal(journalPath)

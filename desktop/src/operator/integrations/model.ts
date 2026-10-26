@@ -216,6 +216,7 @@ export type IntegrationDetail = {
   extra: string[]
   cloudflare?: {
     quickURL: string
+    managedURL: string
     managedID: string
     managedHost: string
   }
@@ -247,7 +248,12 @@ function safeHTTPSURL(value: unknown): string {
   if (typeof value !== "string" || value.length > 2048) return ""
   try {
     const url = new URL(value)
-    return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash && !url.port
+    return url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      !url.port
       ? url.href
       : ""
   } catch {
@@ -316,8 +322,12 @@ export function validateIntegrationDetail(
     const host = textField(raw, "cloudflare_managed_host")
     result.cloudflare = {
       quickURL: safeHTTPSURL(raw.cloudflare_quick_url),
+      managedURL: safeHTTPSURL(raw.cloudflare_managed_url),
       managedID: textField(raw, "cloudflare_managed_id"),
-      managedHost: host && !/[/:@?#\\\s]/.test(host) && safeHTTPSURL(`https://${host}`) ? host : "",
+      managedHost:
+        host && !/[/:@?#\\\s]/.test(host) && safeHTTPSURL(`https://${host}`)
+          ? host
+          : "",
     }
   } else if (id === "rtk" || id === "codegraph") {
     if (

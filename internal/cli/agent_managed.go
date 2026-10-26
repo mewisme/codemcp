@@ -24,6 +24,7 @@ func managedAgentCommands() []*cobra.Command {
 		managedAgentSpawnCommand(),
 		managedAgentListCommand(),
 		managedAgentGetCommand(),
+		managedAgentReasoningCommand(),
 		managedAgentSendCommand(),
 		managedAgentWaitCommand(),
 		managedAgentCancelCommand(),
@@ -115,6 +116,57 @@ func managedAgentGetCommand() *cobra.Command {
 			return outputManagedAgentSnapshot(cmd, asJSON, snapshot, "Managed agent")
 		},
 	}
+	addJSONResultFlag(cmd, &asJSON)
+	return cmd
+}
+
+func managedAgentReasoningCommand() *cobra.Command {
+	var afterSequence uint64
+	var timeoutMS int
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "reasoning <agent_id>",
+		Short: "Read private managed-agent reasoning as the local operator",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if timeoutMS < 0 || timeoutMS > int(managedagent.MaxWaitDuration/time.Millisecond) {
+				return fmt.Errorf("timeout-ms must be between 0 and %d", managedagent.MaxWaitDuration/time.Millisecond)
+			}
+			query := url.Values{
+				"id":             {args[0]},
+				"after_sequence": {fmt.Sprint(afterSequence)},
+				"timeout_ms":     {fmt.Sprint(timeoutMS)},
+			}
+			var page managedagent.ReasoningPage
+			if err := managedAgentRuntimeRequest(cmd.Context(), http.MethodGet, "/agents/reasoning?"+query.Encode(), nil, &page); err != nil {
+				return err
+			}
+			if asJSON {
+				return writeResultJSON(cmd, page)
+			}
+			presenter := commandPresenter(cmd)
+			presenter.Section("Managed agent reasoning")
+			presenter.Fields(
+				presentation.Field{Label: "agent", Value: args[0]},
+				presentation.Field{Label: "latest sequence", Value: page.LatestSequence},
+				presentation.Field{Label: "oldest sequence", Value: page.OldestSequence},
+				presentation.Field{Label: "history complete", Value: page.HistoryComplete},
+				presentation.Field{Label: "terminal", Value: page.Terminal},
+			)
+			for _, entry := range page.Entries {
+				presenter.Subsection(fmt.Sprintf("%d · %s", entry.Sequence, entry.Source))
+				if entry.Tool != "" {
+					presenter.NestedFields(presentation.Field{Label: "tool", Value: entry.Tool}, presentation.Field{Label: "call", Value: entry.CallID})
+				}
+				if entry.Content != "" {
+					presenter.List(entry.Content)
+				}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().Uint64Var(&afterSequence, "after-sequence", 0, "return entries after this sequence")
+	cmd.Flags().IntVar(&timeoutMS, "timeout-ms", 0, "wait for new reasoning (0–10000 milliseconds)")
 	addJSONResultFlag(cmd, &asJSON)
 	return cmd
 }

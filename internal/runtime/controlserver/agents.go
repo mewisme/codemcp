@@ -1,7 +1,9 @@
 package controlserver
 
 import (
+	"fmt"
 	"net/http"
+	"strconv"
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
@@ -31,6 +33,29 @@ func registerRuntimeManagedAgentRoutes(mux *http.ServeMux, token string, operati
 	}))
 	mux.HandleFunc("/agents/get", authenticatedControl(token, http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		value, err := dispatchRuntimeOperation(r.Context(), operations, capability.ManagedAgentGet, application.ManagedAgentIDInput{AgentID: r.URL.Query().Get("id")})
+		writeControlJSON(w, value, err)
+	}))
+	mux.HandleFunc("/agents/reasoning", authenticatedControl(token, http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		query := r.URL.Query()
+		input := application.ManagedAgentReasoningInput{AgentID: query.Get("id")}
+		if raw := query.Get("after_sequence"); raw != "" {
+			value, err := strconv.ParseUint(raw, 10, 64)
+			if err != nil {
+				writeControlJSON(w, nil, fmt.Errorf("invalid after_sequence: %w", err))
+				return
+			}
+			input.AfterSequence = value
+		}
+		if raw := query.Get("timeout_ms"); raw != "" {
+			value, err := strconv.Atoi(raw)
+			if err != nil {
+				writeControlJSON(w, nil, fmt.Errorf("invalid timeout_ms: %w", err))
+				return
+			}
+			input.TimeoutMS = value
+		}
+		value, err := dispatchRuntimeOperation(r.Context(), operations, capability.ManagedAgentReasoning, input)
 		writeControlJSON(w, value, err)
 	}))
 	mux.HandleFunc("/agents/wait", authenticatedControl(token, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {

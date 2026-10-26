@@ -227,7 +227,7 @@ func TestConfigListDoesNotHTMLEscapeRedactionMarker(t *testing.T) {
 	if strings.Contains(text, `\u003c`) || strings.Contains(text, `\u003e`) {
 		t.Fatalf("redaction marker was HTML-escaped: %s", text)
 	}
-	if !strings.Contains(text, `http.mcp.auth.token_hash = "<redacted>"`) || !strings.Contains(text, `tunnel.api_key = "<redacted>"`) {
+	if !strings.Contains(text, `transports.http.mcp.auth.token_hash = "<redacted>"`) || !strings.Contains(text, `transports.openai.api_key = "<redacted>"`) {
 		t.Fatalf("redaction marker missing: %s", text)
 	}
 }
@@ -281,8 +281,8 @@ func TestConfigJSONOutputAndRedaction(t *testing.T) {
 			t.Fatalf("JSON output missing %q:\n%s", want, text)
 		}
 	}
-	if strings.Count(text, `"token_hash": "<redacted>"`) != 1 {
-		t.Fatalf("JSON output should redact the MCP HTTP token hash: %s", text)
+	if strings.Count(text, `"token_hash": "<redacted>"`) != 2 {
+		t.Fatalf("JSON output should redact separate Cloudflare and HTTP token hashes: %s", text)
 	}
 }
 
@@ -329,10 +329,10 @@ func TestConfigJSONResultStaysCleanUnderVerboseAndDebug(t *testing.T) {
 				value     string
 				isDefault bool
 			}{
-				"http.mcp.enabled":    {value: "false", isDefault: true},
-				"http.mcp.port":       {value: "42517", isDefault: false},
-				"http.mcp.auth.token": {value: "mcp_********legacy", isDefault: false},
-				"tunnel.api_key":      {value: "not configured", isDefault: true},
+				"transports.http.mcp.enabled":    {value: "false", isDefault: true},
+				"transports.http.mcp.port":       {value: "42517", isDefault: false},
+				"transports.http.mcp.auth.token": {value: "mcp_********legacy", isDefault: false},
+				"transports.openai.api_key":      {value: "not configured", isDefault: true},
 			} {
 				entry, ok := result[key]
 				if !ok || entry.Value != want.value || entry.IsDefault == nil || *entry.IsDefault != want.isDefault {
@@ -386,7 +386,7 @@ func TestUniversalConfigHumanListGroupsSettingsByFirstChildKey(t *testing.T) {
 
 	var output bytes.Buffer
 	cmd := &cobra.Command{}
-	cmd.SetOut(presentation.WrapWriter(&output, presentation.Capabilities{Width: 100, Unicode: true, Interactive: true}))
+	cmd.SetOut(presentation.WrapWriter(&output, presentation.Capabilities{Width: 180, Unicode: true, Interactive: true}))
 	setCommandPresentationTitle(cmd, "Configuration")
 	if err := printSettingSelection(cmd, application.NewSettingService(), "", true, configOutputOptions{}); err != nil {
 		t.Fatal(err)
@@ -396,32 +396,30 @@ func TestUniversalConfigHumanListGroupsSettingsByFirstChildKey(t *testing.T) {
 	text := output.String()
 	for _, expected := range []string{
 		"┌  Configuration",
-		"│  ▸ http",
+		"│  ▸ transports",
 		"Key",
 		"Value",
 		"Accepts",
-		"http.mcp.enabled",
+		"transports.http.mcp.enabled",
 		"true | false",
-		"http.mcp.port",
+		"transports.http.mcp.port",
 		"integer 1..65535",
 		"│  ▸ approval",
 		"approval.semantic.enabled",
 		"│  ▸ integrations",
 		"integrations.codegraph.enabled",
-		"│  ▸ tunnel",
-		"tunnel.admin.enabled",
+		"transports.openai.admin.enabled",
 		"└  Done",
 	} {
 		if !strings.Contains(text, expected) {
 			t.Fatalf("grouped config list missing %q: %q", expected, text)
 		}
 	}
-	if !(strings.Index(text, "│  ▸ approval") < strings.Index(text, "│  ▸ http") &&
-		strings.Index(text, "│  ▸ http") < strings.Index(text, "│  ▸ integrations") &&
-		strings.Index(text, "│  ▸ integrations") < strings.Index(text, "│  ▸ tunnel")) {
+	if !(strings.Index(text, "│  ▸ approval") < strings.Index(text, "│  ▸ integrations") &&
+		strings.Index(text, "│  ▸ integrations") < strings.Index(text, "│  ▸ transports")) {
 		t.Fatalf("config scopes are not sorted: %q", text)
 	}
-	if strings.Contains(text, "\n▸  http") || strings.Contains(text, "\n▸  approval") {
+	if strings.Contains(text, "\n▸  transports") || strings.Contains(text, "\n▸  approval") {
 		t.Fatalf("config scopes escaped nested list level: %q", text)
 	}
 
@@ -439,12 +437,12 @@ func TestUniversalConfigHumanListGroupsSettingsByFirstChildKey(t *testing.T) {
 			t.Fatalf("scoped table columns do not share global widths:\nfirst=%q\nother=%q", headerLines[0], line)
 		}
 	}
-	mcpLine := configListLineContaining(text, "http.mcp.enabled")
+	mcpLine := configListLineContaining(text, "transports.http.mcp.enabled")
 	llmLine := configListLineContaining(text, "llm.provider")
 	if mcpLine == "" || llmLine == "" {
 		t.Fatalf("missing cross-scope rows: %q", text)
 	}
-	if strings.Index(mcpLine, "http.mcp.enabled") != strings.Index(llmLine, "llm.provider") ||
+	if strings.Index(mcpLine, "transports.http.mcp.enabled") != strings.Index(llmLine, "llm.provider") ||
 		strings.Index(mcpLine, "true | false") != strings.Index(llmLine, "<provider-id>") {
 		t.Fatalf("cross-scope Key/Accepts columns are not globally aligned:\nmcp=%q\nllm=%q", mcpLine, llmLine)
 	}
@@ -509,7 +507,7 @@ func TestConfigListNoAcceptsUsesCanonicalAliasAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := output.String()
-	for _, want := range []string{"│  ▸ http", "http.mcp.enabled", "http.mcp.port"} {
+	for _, want := range []string{"│  ▸ transports", "transports.http.mcp.enabled", "transports.http.mcp.port"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("config ls --no-accepts missing %q: %q", want, text)
 		}
@@ -626,7 +624,7 @@ func TestUniversalConfigHumanListDistinguishesDefaultAndCustomValues(t *testing.
 	if err := printSettingSelection(plainCmd, service, "http.mcp", true, configOutputOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(plain.String(), "http.mcp.port = 42517") || strings.Contains(plain.String(), "(default)") || strings.Contains(plain.String(), "(custom)") {
+	if !strings.Contains(plain.String(), "transports.http.mcp.port = 42517") || strings.Contains(plain.String(), "(default)") || strings.Contains(plain.String(), "(custom)") {
 		t.Fatalf("default labels changed the plain projection: %q", plain.String())
 	}
 	var jsonOutput bytes.Buffer
@@ -642,10 +640,10 @@ func TestUniversalConfigHumanListDistinguishesDefaultAndCustomValues(t *testing.
 	if err := json.Unmarshal(jsonOutput.Bytes(), &entries); err != nil {
 		t.Fatal(err)
 	}
-	if port := entries["http.mcp.port"]; port.Value != "42517" || port.IsDefault == nil || *port.IsDefault {
+	if port := entries["transports.http.mcp.port"]; port.Value != "42517" || port.IsDefault == nil || *port.IsDefault {
 		t.Fatalf("custom JSON entry = %#v", port)
 	}
-	if enabled := entries["http.mcp.enabled"]; enabled.IsDefault == nil || !*enabled.IsDefault {
+	if enabled := entries["transports.http.mcp.enabled"]; enabled.IsDefault == nil || !*enabled.IsDefault {
 		t.Fatalf("default JSON entry = %#v", enabled)
 	}
 }
@@ -689,7 +687,7 @@ func TestUniversalConfigHumanListStylesSecretConfigurationWithoutExposure(t *tes
 	if err := json.Unmarshal(jsonOutput.Bytes(), &entries); err != nil {
 		t.Fatal(err)
 	}
-	secret := entries["http.mcp.auth.token"]
+	secret := entries["transports.http.mcp.auth.token"]
 	if secret.IsDefault == nil || *secret.IsDefault || secret.Value != tracepkg.MaskSecret(universalConfigMCPToken, true) || strings.Contains(jsonOutput.String(), universalConfigMCPToken) {
 		t.Fatalf("secret JSON projection invalid: %#v", secret)
 	}
@@ -861,7 +859,7 @@ func TestCurrentConfigCommandsAdvertiseJSONOnly(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"path", "get", "list", "why", "diff", "set", "unset", "rotate", "reveal", "verify", "export", "import"} {
+	for _, name := range []string{"path", "get", "list", "why", "diff", "set", "unset", "rotate", "reveal", "verify"} {
 		found, _, err := configCmd.Find([]string{name})
 		if err != nil || found == nil || found.Name() != name {
 			t.Fatalf("config %s missing: found=%v err=%v", name, found, err)
@@ -899,17 +897,6 @@ func TestCurrentConfigCommandsAdvertiseJSONOnly(t *testing.T) {
 	}
 	if reveal.Flags().Lookup("json") != nil {
 		t.Fatal("config reveal unexpectedly exposes structured JSON output")
-	}
-	for _, path := range [][]string{{"config", "export"}, {"config", "import"}} {
-		cmd, _, err := root.Find(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, name := range []string{"format", "yaml", "toml"} {
-			if cmd.Flags().Lookup(name) != nil {
-				t.Fatalf("%s unexpectedly exposes --%s", strings.Join(path, " "), name)
-			}
-		}
 	}
 }
 
@@ -1045,9 +1032,9 @@ func TestConfigListUsesMaskedPreviewForEveryManagedSecret(t *testing.T) {
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	values["http.mcp.auth.token"] = mcpToken
-	values["tunnel.api_key"] = cfg.Tunnel.APIKey
-	values["tunnel.admin.key"] = cfg.Tunnel.Admin.Key
+	values["transports.http.mcp.auth.token"] = mcpToken
+	values["transports.openai.api_key"] = cfg.Tunnel.APIKey
+	values["transports.openai.admin.key"] = cfg.Tunnel.Admin.Key
 
 	output, err := executeRequestCommandError(root, []string{"config", "list"})
 	if err != nil {
@@ -1156,7 +1143,7 @@ func TestUniversalConfigCLIRegistryCoverage(t *testing.T) {
 			assertConfigOperationCompletionContains(t, configVerifyCommand(), spec, completeConfigVerify)
 		}
 	}
-	for _, name := range []string{"path", "get", "list", "why", "diff", "set", "unset", "rotate", "reveal", "verify", "export", "import"} {
+	for _, name := range []string{"path", "get", "list", "why", "diff", "set", "unset", "rotate", "reveal", "verify"} {
 		found, _, err := cmd.Find([]string{name})
 		if err != nil || found == nil || found.Name() != name {
 			t.Fatalf("config operation %s missing", name)
@@ -1200,25 +1187,12 @@ func isolateUniversalConfigCLI(t *testing.T) string {
 	return root
 }
 
-func TestConfigEnvelopeCommandsUseOptionalDefaultFile(t *testing.T) {
-	if defaultConfigBundleFile != "codemcp-config.json" {
-		t.Fatalf("default envelope identity = %q", defaultConfigBundleFile)
-	}
-	if got := configBundleFile(nil); got != defaultConfigBundleFile {
-		t.Fatalf("default envelope file = %q", got)
-	}
-	if got := configBundleFile([]string{"custom.json"}); got != "custom.json" {
-		t.Fatalf("custom envelope file = %q", got)
-	}
-	for _, command := range []*cobra.Command{configExportCommand(), configImportCommand()} {
-		if err := command.Args(command, nil); err != nil {
-			t.Fatalf("%s rejected default file: %v", command.Name(), err)
-		}
-		if err := command.Args(command, []string{"custom.json"}); err != nil {
-			t.Fatalf("%s rejected custom file: %v", command.Name(), err)
-		}
-		if err := command.Args(command, []string{"one.json", "two.json"}); err == nil {
-			t.Fatalf("%s accepted multiple files", command.Name())
+func TestConfigDoesNotExposePortableTransferCommands(t *testing.T) {
+	for _, command := range configCommand().Commands() {
+		for _, name := range append([]string{command.Name()}, command.Aliases...) {
+			if name == "export" || name == "import" {
+				t.Fatalf("retired config command %q remains registered", name)
+			}
 		}
 	}
 }

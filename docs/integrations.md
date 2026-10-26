@@ -140,25 +140,26 @@ The Telegram Activity Mini App uses an independent Cloudflare Quick Tunnel conne
 
 The default `cm serve` configuration does not open a direct HTTP MCP listener or publish a public Quick Tunnel. Native Desktop/control IPC, MCP stdio and the existing OpenAI Secure MCP Tunnel are separate and unaffected.
 
-To expose CodeMCP MCP through an in-memory Cloudflare Quick Tunnel, first create an independent Cloudflare authentication credential with `cm auth cloudflare create`, then enable the ingress:
+To expose CodeMCP MCP through an in-memory Cloudflare Quick Tunnel, first create an independent Cloudflare authentication credential with `cm transport cloudflare auth create`, then enable the ingress:
 
 ```bash
-cm config set integrations.cloudflare.quick.enabled true
+cm transport cloudflare quick enable
 # Optional: enable the separate local loopback MCP listener
-cm config set http.mcp.enabled true
+cm transport http auth create
+cm transport http enable
 ```
 
-Restart `cm serve` to activate or change the Cloudflare ingress. The ephemeral public URL is reported by `cm status`, `cm network endpoints`, and the Desktop Integrations view when a runtime is connected. The local listener can be enabled or disabled independently with `cm config set http.mcp.enabled true|false`. Cloudflare `/mcp` authentication uses its own hashed credential, independent from `cm auth mcp` loopback authentication. Use `cm auth cloudflare status` to inspect enabled/configured state without revealing secrets; `cm auth cloudflare create --recover` explicitly replaces an inconsistent or orphaned credential. Cloudflare public ingress must never serve unauthenticated MCP traffic. Do not distribute its public URL together with the credential.
+Restart the managed runtime with `cm restart` (or `cm runtime restart`) to activate the Cloudflare ingress. The ephemeral public URL is reported by `cm status`, `cm network endpoints`, and the Desktop Integrations view when a runtime is connected. The local listener can be enabled or disabled independently with `cm transport http enable|disable`. Cloudflare `/mcp` authentication uses its own hashed credential, independent from `cm transport http auth` loopback authentication. Use `cm transport cloudflare auth status` to inspect enabled/configured state without revealing secrets; `cm transport cloudflare auth create --recover` explicitly replaces an inconsistent or orphaned credential. Cloudflare public ingress must never serve unauthenticated MCP traffic. Do not distribute its public URL together with the credential.
 
 ### Dashboard-managed tunnel
 
 To use an existing Cloudflare Dashboard-managed connector, configure the public hostname and HTTP service in Cloudflare Zero Trust, and supply its connector token through an environment variable in the `cm serve` process. The default variable name is `CF_TUNNEL_TOKEN`; the variable name, not the token value, is stored in CodeMCP configuration.
 
 ```bash
-cm auth cloudflare create
-cm config set integrations.cloudflare.managed.enabled true
+cm transport cloudflare auth create
+cm transport cloudflare managed enable
 ```
 
 The managed connector and Quick Tunnel have independent `enabled` settings and may both run when configured. CodeMCP uses the embedded library for in-memory MCP ingress, without opening a loopback listener. Configure the managed public hostname in Cloudflare Zero Trust; the managed tunnel ID is reported as soon as its connector is ready. If the library cannot report the Dashboard hostname, CodeMCP does not fabricate a URL. The Quick URL is ephemeral and only shown while connected. Keep Cloudflare MCP authentication enabled; loopback authentication can be configured separately.
 
-Managed connector tokens are bearer secrets. Inject `CF_TUNNEL_TOKEN` with your process manager or a protected environment; do not put its contents in `config.json`, command arguments or logs. `integrations.cloudflare.managed.token_env` selects an alternative variable name. A connector token is not a Cloudflare management API token and does not configure DNS, public hostnames or access policies. The native IPC/control endpoints must never be made public. The existing OpenAI Secure MCP Tunnel remains an independent MCP transport.
+Managed connector tokens are bearer secrets. Inject `CF_TUNNEL_TOKEN` with your process manager or a protected environment; do not put its contents in `config.json`, command arguments or logs. `transports.cloudflare.managed.token_env` selects an alternative variable name; use `cm transport cloudflare managed token-env <ENV_NAME>` to change the name, not to enter a token. A connector token is not a Cloudflare management API token and does not configure DNS, public hostnames or access policies. The native IPC/control endpoints must never be made public. The existing OpenAI Secure MCP Tunnel remains an independent MCP transport.

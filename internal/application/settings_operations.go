@@ -3,7 +3,6 @@ package application
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -33,11 +32,6 @@ type ConfigSetInput struct {
 	SecretSource  string
 	ExpectedValue string
 	CheckExpected bool
-}
-
-type ConfigExportDocument struct {
-	FileName string
-	Data     []byte
 }
 
 type desktopConfigSourceView struct {
@@ -104,26 +98,6 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 		id      capability.ID
 		handler OperationHandler
 	}{
-		{capability.ConfigExport, func(ctx context.Context, _ any) (any, error) {
-			file, err := os.CreateTemp("", "codemcp-config-*.json")
-			if err != nil {
-				return nil, err
-			}
-			path := file.Name()
-			if err := file.Close(); err != nil {
-				_ = os.Remove(path)
-				return nil, err
-			}
-			defer os.Remove(path)
-			if _, err := ExportConfigContext(ctx, path, true); err != nil {
-				return nil, err
-			}
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return nil, err
-			}
-			return ConfigExportDocument{FileName: filepath.Base(path), Data: data}, nil
-		}},
 		{capability.ConfigMigrate, func(ctx context.Context, _ any) (any, error) {
 			if err := MigrateLegacySecretsContext(ctx); err != nil {
 				return nil, err

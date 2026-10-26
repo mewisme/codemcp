@@ -499,7 +499,7 @@ func (ui *Interface) renderStateContent(ctx context.Context, owner ViewOwner, st
 	case RouteCodeGraphWS:
 		return ui.codeGraphWorkspaceScreen(ctx, owner, state)
 	case RouteNetwork:
-		return ui.networkScreen(owner)
+		return ui.networkScreen(ctx, owner)
 	case RouteTunnel:
 		return ui.tunnelScreen(ctx, owner)
 	case RouteManagedTunnels:

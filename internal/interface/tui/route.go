@@ -132,7 +132,7 @@ func parseManagedAgentRoute(parts []string) (Route, error) {
 		return route, nil
 	}
 	switch parts[2] {
-	case "send", "wait", "cancel":
+	case "send", "wait", "cancel", "reasoning":
 		route.Action = parts[2]
 		return route, nil
 	default:
@@ -423,13 +423,7 @@ func parseConfigRoute(parts []string) (Route, error) {
 		return route, nil
 	}
 	if len(parts) == 3 && parts[1] == "storage" {
-		switch parts[2] {
-		case "convert", "export", "import":
-			route.Section, route.Action = "storage", parts[2]
-			return route, nil
-		default:
-			return Route{}, fmt.Errorf("unsupported config storage action %q", parts[2])
-		}
+		return Route{}, fmt.Errorf("unsupported config storage action %q", parts[2])
 	}
 	route.ResourceID = parts[1]
 	if len(parts) == 2 {

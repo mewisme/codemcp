@@ -223,7 +223,7 @@ func TestCloudflareIngressAuthenticationIsIndependentOfLoopback(t *testing.T) {
 			if status, err := SetAuthEnabled(t.Context(), "mcp", false); err != nil || status.MCPEnabled || !status.CloudflareEnabled {
 				t.Fatalf("loopback auth was not independent: status=%#v err=%v", status, err)
 			}
-			if _, err := SetAuthEnabled(t.Context(), "cloudflare", false); err == nil || !strings.Contains(err.Error(), "integrations.cloudflare.auth.enabled") {
+			if _, err := SetAuthEnabled(t.Context(), "cloudflare", false); err == nil || !strings.Contains(err.Error(), "transports.cloudflare.auth.enabled") {
 				t.Fatalf("public Cloudflare ingress accepted disabled auth: %v", err)
 			}
 			persisted, err := config.Load()

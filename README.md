@@ -172,6 +172,8 @@ Profiles do not bypass CodeMCP authentication, workspace scope, control guards, 
 
 ## Operate CodeMCP
 
+Runtime lifecycle commands support two equivalent official forms: `cm up` / `cm runtime up`, `cm down` / `cm runtime down`, and `cm restart` / `cm runtime restart`.
+
 ```bash
 cm status
 cm logs -f
@@ -179,6 +181,8 @@ cm config verify
 cm workspace list
 cm tui
 ```
+
+Use `cm transport list` to inspect independent MCP transport configuration and `cm transport --help` to manage local HTTP, Cloudflare, and OpenAI tunnel connections. See [Operations](docs/operations.md) and [Configuration](docs/configuration.md).
 
 Use `cm <command> --help` for the installed binary's exact command and flag surface.
 

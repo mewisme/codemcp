@@ -58,7 +58,6 @@ func TestRunnableCommandsDeclarePresentationBehavior(t *testing.T) {
 		"upstream server auth login": "Authorize Upstream server",
 		"workspace container create": "Workspace container",
 		"workspace access add":       "Workspace access",
-		"config export":              "Export configuration",
 		"config migrate secrets":     "Migrate secret files",
 	} {
 		cmd := commandByRelativePath(root, path)

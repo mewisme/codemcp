@@ -159,7 +159,7 @@ func TestRecoverLegacyCloudflareBearerWithMissingStoredToken(t *testing.T) {
 			if err := json.Unmarshal(data, &raw); err != nil {
 				t.Fatal(err)
 			}
-			cf := raw["integrations"].(map[string]any)["cloudflare"].(map[string]any)
+			cf := raw["transports"].(map[string]any)["cloudflare"].(map[string]any)
 			delete(cf, "auth")
 			cf["quick"].(map[string]any)["enabled"] = true
 			data, err = json.Marshal(raw)

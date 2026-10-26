@@ -532,6 +532,15 @@ func TestRuntimeInlineApprovalWaitCancellationDoesNotExecute(t *testing.T) {
 	if _, err := runtime.Approvals.Approve(request.ID, "reviewer", "reviewed after waiter detached"); err != nil {
 		t.Fatal(err)
 	}
+	cancelledRetry, cancelRetry := context.WithCancel(base)
+	cancelRetry()
+	cancelledResult, err := runtime.Call(cancelledRetry, "guarded_action", args)
+	if err != nil || !cancelledResult.IsError || !strings.Contains(cancelledResult.Content[0].Text, "context canceled") {
+		t.Fatalf("cancelled exact retry = %#v err=%v", cancelledResult, err)
+	}
+	if current, ok := runtime.Approvals.Get(request.ID); !ok || current.Status != approval.StatusApproved {
+		t.Fatalf("cancelled exact retry consumed approval: %#v ok=%t", current, ok)
+	}
 	retry, err := runtime.Call(base, "guarded_action", args)
 	if err != nil || retry.IsError {
 		t.Fatalf("exact recovery after cancelled inline wait = %#v err=%v", retry, err)

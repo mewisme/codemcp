@@ -5,8 +5,9 @@ catalog; it is not an alternate CLI implementation.
 
 ## Verified contracts
 
-- 331 public paths: 253 canonical/accepted operation paths, 75 namespaces
-  including root, 3 presentation nodes, with 38 public top-level commands.
+- Public Cobra paths are classified as canonical/accepted operation paths,
+  namespaces (including root), or presentation nodes. Current totals must be
+  taken from a newly regenerated manifest after any CLI redesign.
 - Aliases and inherited flag metadata compared against Cobra; generator
   output is byte-stable and checked by `make check-cli-catalog`.
 - All six `cli_command_resolve` modes are available within one MCP schema.
@@ -19,9 +20,10 @@ catalog; it is not an alternate CLI implementation.
 - Opaque Args and runtime-only validations are reported as unknown or
   requiring runtime validation, never as universally supported.
 
-## Terminal regression results
+## Previous acceptance regression results
 
-The repository's test-config-isolation rule was applied via
+These results describe the earlier resolver acceptance run, not the current
+CLI redesign. The repository's test-config-isolation rule was applied via
 `CM_CONFIG_DIR` in a temporary `.cm/tmp` directory.
 
 | Gate | Result |
@@ -43,10 +45,9 @@ or end-to-end browser-account compatibility.
 
 ## Known limitations
 
-- The catalog describes all public command syntax, but not all runtime Go
-  validators can be statically analyzed. Of 256 runnable paths, 245 contain
-  opaque Args validators and only five have reviewed static positional
-  arity contracts.
+- The catalog describes public command syntax, but not all runtime Go
+  validators can be statically analyzed. Opaque Args validators and
+  unreviewed positional contracts remain explicitly runtime-dependent.
 - Semantic search is evidence-based lexical matching, not general NLP.
   Vietnamese support is limited to a conservative term glossary.
 - Third-party CLI translation does not certify provider equivalence.

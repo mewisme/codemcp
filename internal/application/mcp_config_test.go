@@ -44,16 +44,16 @@ func TestMCPConfigReadServiceRequiresOptInAndSanitizesCanonicalSettings(t *testi
 		key   string
 		value string
 	}{
-		{"tunnel.api_key", shortSecret},
-		{"tunnel.admin.key", longSecret},
-		{"tunnel.control_plane_base_url", unsafeURL},
+		{"transports.openai.api_key", shortSecret},
+		{"transports.openai.admin.key", longSecret},
+		{"transports.openai.control_plane_base_url", unsafeURL},
 	} {
 		if _, err := settings.Set(t.Context(), change.key, change.value); err != nil {
 			t.Fatalf("set %s: %v", change.key, err)
 		}
 	}
 
-	for _, key := range []string{"tunnel.api_key", "tunnel.admin.key"} {
+	for _, key := range []string{"transports.openai.api_key", "transports.openai.admin.key"} {
 		setting, code := provider.Get(t.Context(), key)
 		if code != "" {
 			t.Fatalf("get %s code=%q", key, code)
@@ -63,9 +63,9 @@ func TestMCPConfigReadServiceRequiresOptInAndSanitizesCanonicalSettings(t *testi
 		}
 	}
 
-	listed, code := provider.List(t.Context(), "tunnel")
-	if code != "" {
-		t.Fatalf("list code=%q", code)
+	listed, code := provider.List(t.Context(), "transports.openai")
+	if code != "" || len(listed) == 0 {
+		t.Fatalf("list code=%q entries=%d", code, len(listed))
 	}
 	data, err := json.Marshal(listed)
 	if err != nil {
@@ -77,7 +77,7 @@ func TestMCPConfigReadServiceRequiresOptInAndSanitizesCanonicalSettings(t *testi
 			t.Fatalf("safe list leaked %q: %s", forbidden, text)
 		}
 	}
-	if strings.Contains(text, "tunnel.control_plane_base_url") {
+	if strings.Contains(text, "transports.openai.control_plane_base_url") {
 		t.Fatalf("unsafe URL setting appeared in safe list: %s", text)
 	}
 
@@ -92,9 +92,9 @@ func TestMCPConfigReadServiceRequiresOptInAndSanitizesCanonicalSettings(t *testi
 		t.Fatal(err)
 	}
 	for _, key := range []string{
-		"http.mcp.auth.token_hash",
+		"transports.http.mcp.auth.token_hash",
 		"telemetry.enabled",
-		"tunnel.control_plane_base_url",
+		"transports.openai.control_plane_base_url",
 		"upstream.servers[remote].url",
 		"upstream.servers[remote].command",
 		"upstream.servers[remote].args",
@@ -149,7 +149,7 @@ func TestMCPConfigSetApprovalBindingIsPrivateCanonicalAndStateBound(t *testing.T
 	if code != "" {
 		t.Fatalf("binding code=%q", code)
 	}
-	want := []mcpconfigwire.Change{{Key: "http.mcp.port", Value: "41001"}, {Key: "http.mcp.enabled", Value: "true"}}
+	want := []mcpconfigwire.Change{{Key: "transports.http.mcp.port", Value: "41001"}, {Key: "transports.http.mcp.enabled", Value: "true"}}
 	if len(binding.Changes) != len(want) {
 		t.Fatalf("changes=%#v", binding.Changes)
 	}
@@ -255,7 +255,7 @@ func TestMCPConfigSetTraceContainsKeysButNeverUserValues(t *testing.T) {
 	if strings.Contains(text, privateValue) {
 		t.Fatalf("config_set trace leaked user value: %s", text)
 	}
-	if !strings.Contains(text, "tunnel.organization_id") || !strings.Contains(text, "setting.apply") {
+	if !strings.Contains(text, "transports.openai.organization_id") || !strings.Contains(text, "setting.apply") {
 		t.Fatalf("config_set trace lost safe operation metadata: %s", text)
 	}
 	resultJSON, err := json.Marshal(result)

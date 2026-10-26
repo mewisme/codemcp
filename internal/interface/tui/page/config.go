@@ -32,8 +32,6 @@ const (
 	ConfigVerify           ConfigCommand = "config.verify"
 	ConfigMigrate          ConfigCommand = "config.migrate"
 	ConfigMigrateSecrets   ConfigCommand = "config.migrate.secrets"
-	ConfigExport           ConfigCommand = "config.export"
-	ConfigImport           ConfigCommand = "config.import"
 	ConfigPatch            ConfigCommand = "config.patch"
 	ConfigTelegramSetup    ConfigCommand = "telegram.setup"
 )
@@ -47,7 +45,6 @@ type configOverlay uint8
 
 const (
 	configOverlayNone configOverlay = iota
-	configOverlayConfirm
 	configOverlayOperation
 )
 
@@ -67,9 +64,7 @@ type configOperationMsg struct {
 	telemetryStatus application.TelemetryStatus
 	apply           application.SettingApplyResult
 	telegram        application.TelegramSetupResult
-	files           int
 	migrated        int
-	path            string
 	err             error
 }
 
@@ -85,11 +80,9 @@ type ConfigPage struct {
 	loading         bool
 	overlay         configOverlay
 	editor          *component.Editor
-	confirm         component.ConfirmButtons
 	command         ConfigCommand
 	targetKey       string
 	fieldForm       *configFieldFormData
-	bundleForm      *configBundleFormData
 	patchForm       *configPatchFormData
 	telegramForm    *telegramSetupFormData
 	operationCancel context.CancelFunc
@@ -109,12 +102,13 @@ type configDomain struct {
 }
 
 var configDomains = []configDomain{
-	{ID: "runtime", Title: "Runtime & Network", Description: "MCP HTTP and admin server configuration"},
-	{ID: "access", Title: "Access & Security", Description: "Authentication and filesystem access"},
+	{ID: "runtime", Title: "Runtime & Network", Description: "Local MCP HTTP and admin server configuration"},
+	{ID: "access", Title: "Access & Security", Description: "Local HTTP authentication and filesystem access"},
+	{ID: "cloudflare", Title: "Cloudflare Transport", Description: "Quick and managed ingress with independent MCP bearer authentication"},
 	{ID: "shell", Title: "Shell & Execution", Description: "Approval, sandbox, environment, and network policy"},
 	{ID: "integrations", Title: "Integrations", Description: "Ponytail, Caveman, Fanout, RTK, CodeGraph, and TypeSafe"},
-	{ID: "tunnel", Title: "Tunnel", Description: "OpenAI Secure MCP Tunnel configuration"},
-	{ID: "storage", Title: "Storage & Maintenance", Description: "Storage, verification, import, export, and migration"},
+	{ID: "tunnel", Title: "Tunnel", Description: "OpenAI Secure MCP Tunnel transport configuration"},
+	{ID: "storage", Title: "Storage & Maintenance", Description: "Storage, verification, and migration"},
 }
 
 func NewConfig(ctx context.Context) (*ConfigPage, error) {
@@ -213,12 +207,6 @@ func (page *ConfigPage) Update(message tea.Msg) (Model, tea.Cmd) {
 		return page, page.submitConfigEditor()
 	case component.EditorCancelMsg:
 		return page, page.configEditorParentNavigation()
-	case component.ConfirmChoiceMsg:
-		if page.overlay == configOverlayConfirm {
-			page.confirm.Select(msg.Affirmative)
-			return page, page.updateConfigImportConfirm(tea.KeyPressMsg{Code: tea.KeyEnter})
-		}
-		return page, nil
 	case ConfigCommandMsg:
 		cmd, err := page.openCommand(msg.Command, msg.ResourceID)
 		if err != nil {
@@ -260,9 +248,6 @@ func (page *ConfigPage) Update(message tea.Msg) (Model, tea.Cmd) {
 				return page, cmd
 			}
 			return page, nil
-		}
-		if page.overlay == configOverlayConfirm {
-			return page, page.updateConfigImportConfirm(msg)
 		}
 		if page.editor != nil {
 			updated, cmd := page.editor.Update(msg)
@@ -322,9 +307,6 @@ func (page *ConfigPage) View(width, height int) string {
 		content = header + "\n" + prependPageFeedback(feedback, page.browser.Content())
 	}
 	switch page.overlay {
-	case configOverlayConfirm:
-		modalWidth := overlayWidth(width, 76)
-		content = component.CenterOverlay(content, component.Modal(page.configImportConfirmBody(modalWidth), modalWidth), width, height)
 	case configOverlayOperation:
 		body := ""
 		if page.progress != nil {
@@ -341,15 +323,6 @@ func (page *ConfigPage) MouseTargets(originX, originY, z int) []component.MouseT
 		return nil
 	}
 	switch page.overlay {
-	case configOverlayConfirm:
-		modalWidth := overlayWidth(page.width, 76)
-		body := page.configImportConfirmBody(modalWidth)
-		foreground := component.Modal(body, modalWidth)
-		targets, x, y := component.CenteredOverlayTargets(foreground, page.width, page.height, originX, originY, z+20, tea.KeyPressMsg{Code: tea.KeyEscape})
-		if rect, ok := component.FindRenderedRect(foreground, page.confirm.View()); ok {
-			targets = append(targets, page.confirm.MouseTargets(x+rect.X, y+rect.Y, z+22)...)
-		}
-		return targets
 	case configOverlayOperation:
 		return []component.MouseTarget{mouseBlocker(originX, originY, page.width, page.height, z+20)}
 	default:
@@ -493,10 +466,6 @@ func (page *ConfigPage) openCommand(command ConfigCommand, resourceID string) (t
 			migrated, err := application.MigrateSecretEnvelopes()
 			return configOperationMsg{command: command, migrated: migrated, err: err}
 		}), nil
-	case ConfigExport:
-		return func() tea.Msg { return NavigateMsg{Path: []string{"config", "storage", "export"}} }, nil
-	case ConfigImport:
-		return func() tea.Msg { return NavigateMsg{Path: []string{"config", "storage", "import"}} }, nil
 	default:
 		return nil, fmt.Errorf("unsupported config action: %s", command)
 	}
@@ -575,10 +544,6 @@ func (page *ConfigPage) finishOperation(msg configOperationMsg) tea.Cmd {
 		page.notice = "Legacy credentials migrated to the secret store"
 	case ConfigMigrateSecrets:
 		page.notice = fmt.Sprintf("Secret files migrated to encrypted JSON envelopes · %d migrated", msg.migrated)
-	case ConfigExport:
-		page.notice = fmt.Sprintf("Configuration exported · %d files · secrets excluded · %s", msg.files, msg.path)
-	case ConfigImport:
-		page.notice = fmt.Sprintf("Configuration imported · %d files · target secrets preserved", msg.files)
 	case ConfigPatch:
 		page.overview.Config = msg.apply.Config
 		page.notice = fmt.Sprintf("Configuration patch applied · %d setting(s)", len(msg.apply.Results))
@@ -677,19 +642,22 @@ func (page *ConfigPage) searchRows() []component.Row {
 				state = current
 			}
 		}
-		rows = append(rows, component.Row{ID: spec.Key, Title: spec.Label, Description: page.sectionLabel(spec.Section) + " · " + spec.Description, Meta: value + " · " + string(state), Search: strings.Join(append([]string{spec.Label, spec.Key, spec.Description, value, string(state), string(spec.Section)}, spec.Options...), " ")})
+		rows = append(rows, component.Row{ID: spec.Key, Title: spec.Label, Description: page.sectionLabel(spec) + " · " + spec.Description, Meta: value + " · " + string(state), Search: strings.Join(append([]string{spec.Label, spec.Key, spec.Description, value, string(state), string(spec.Section)}, spec.Options...), " ")})
 	}
 	return rows
 }
 
-func (page *ConfigPage) sectionLabel(section config.FieldSection) string {
+func (page *ConfigPage) sectionLabel(spec config.FieldSpec) string {
+	if strings.HasPrefix(spec.Key, "transports.cloudflare.") {
+		return "Cloudflare Transport"
+	}
 	for _, domain := range configDomains {
 		candidate, ok := configSectionForRoute(domain.ID)
-		if ok && candidate == section {
+		if ok && candidate == spec.Section {
 			return domain.Title
 		}
 	}
-	return string(section)
+	return string(spec.Section)
 }
 
 func (page *ConfigPage) resizeBrowser() tea.Cmd {
@@ -758,8 +726,6 @@ func (page *ConfigPage) storageRows() []component.Row {
 		{ID: "verify", Title: "Verify configuration", Description: "Validate stored configuration and structured files", Meta: string(page.overview.Source.Format)},
 		{ID: "migrate", Title: "Migrate legacy credentials", Description: "Move legacy credentials into secret store", Meta: "credential maintenance"},
 		{ID: "migrate-secrets", Title: "Migrate secret files", Description: "Convert legacy secret files to encrypted JSON envelopes", Meta: "JSON envelope"},
-		{ID: "export", Title: "Export configuration envelope", Description: "Export portable non-secret configuration/state as JSON", Meta: "JSON"},
-		{ID: "import", Title: "Import configuration envelope", Description: "Import JSON configuration/state while preserving target secrets", Meta: "JSON"},
 	}
 }
 
@@ -771,10 +737,6 @@ func configMaintenanceCommand(id string) (ConfigCommand, bool) {
 		return ConfigMigrate, true
 	case "migrate-secrets":
 		return ConfigMigrateSecrets, true
-	case "export":
-		return ConfigExport, true
-	case "import":
-		return ConfigImport, true
 	default:
 		return "", false
 	}
@@ -782,12 +744,14 @@ func configMaintenanceCommand(id string) (ConfigCommand, bool) {
 
 func (page *ConfigPage) domainRows() []component.Row {
 	section, ok := configSectionForRoute(page.resourceID)
-	if !ok {
+	cloudflare := page.resourceID == "cloudflare"
+	if !ok && !cloudflare {
 		return nil
 	}
 	rows := make([]component.Row, 0)
 	for _, spec := range config.Fields() {
-		if spec.Section != section {
+		isCloudflareField := strings.HasPrefix(spec.Key, "transports.cloudflare.")
+		if cloudflare != isCloudflareField || !cloudflare && spec.Section != section {
 			continue
 		}
 		value := "loading"
@@ -859,6 +823,9 @@ func (page *ConfigPage) isBrowserRoute() bool {
 }
 
 func (page *ConfigPage) isDomainRoute() bool {
+	if page.resourceID == "cloudflare" {
+		return true
+	}
 	_, ok := configSectionForRoute(page.resourceID)
 	return ok
 }
@@ -972,11 +939,14 @@ func (page *ConfigPage) domainSummary(domain string) string {
 		}
 		return summary
 	case "access":
-		summary := fmt.Sprintf("MCP auth %s · %d extra filesystem roots", configOnOff(cfg.HTTP.MCP.Auth.Enabled), len(cfg.Permissions.AllowDirs))
+		summary := fmt.Sprintf("HTTP MCP auth %s · %d extra filesystem roots", configOnOff(cfg.HTTP.MCP.Auth.Enabled), len(cfg.Permissions.AllowDirs))
 		if config.UnauthenticatedLoopbackActive(cfg) {
 			summary += " · UNAUTHENTICATED LOOPBACK"
 		}
 		return summary
+	case "cloudflare":
+		cf := cfg.Integrations.Cloudflare
+		return fmt.Sprintf("Quick %s · Managed %s · MCP auth %s · bearer %s", configOnOff(cf.Quick.Enabled), configOnOff(cf.Managed.Enabled), configOnOff(cf.Auth.Enabled), configuredState(cf.Auth.TokenHash))
 	case "shell":
 		if len(cfg.Shell.Path) == 0 {
 			return "inherits runtime PATH · risk-based mutation approvals"
@@ -987,7 +957,7 @@ func (page *ConfigPage) domainSummary(domain string) string {
 	case "tunnel":
 		return fmt.Sprintf("%s · runtime key %s · admin key %s", configOnOff(cfg.Tunnel.Enabled), configuredState(cfg.Tunnel.APIKey), configuredState(cfg.Tunnel.Admin.Key))
 	case "storage":
-		return fmt.Sprintf("%s · verify / convert / import / export", page.overview.Source.Format)
+		return fmt.Sprintf("%s · verify / migrate", page.overview.Source.Format)
 	default:
 		return ""
 	}

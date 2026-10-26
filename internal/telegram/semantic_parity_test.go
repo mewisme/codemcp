@@ -126,7 +126,7 @@ func TestTelegramNavigationKeepsRequiredActionsInsideButtonBudgets(t *testing.T)
 		t.Fatal(err)
 	}
 	assertTelegramScreenOperations(t, ui, owner, configTools,
-		capability.ConfigPatch, capability.ConfigExport, capability.ConfigSnapshotRead,
+		capability.ConfigPatch, capability.ConfigSnapshotRead,
 		capability.ConfigVerify, capability.ConfigPath, capability.NotificationStatus,
 	)
 }

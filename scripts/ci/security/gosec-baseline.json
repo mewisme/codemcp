@@ -35,14 +35,6 @@
     "rule_id": "G101",
     "severity": "HIGH",
     "confidence": "LOW",
-    "file": "internal/interface/tui/page/config.go",
-    "details": "Potential hardcoded credentials",
-    "code": "ConfigMigrate          ConfigCommand = \"config.migrate\"\n\tConfigMigrateSecrets   ConfigCommand = \"config.migrate.secrets\"\n\tConfigExport           ConfigCommand = \"config.export\""
-  },
-  {
-    "rule_id": "G101",
-    "severity": "HIGH",
-    "confidence": "LOW",
     "file": "internal/interface/tui/page/llm.go",
     "details": "Potential hardcoded credentials",
     "code": "LLMCredential      LLMCommand = \"llm.credential\"\n\tLLMCredentialClear LLMCommand = \"llm.credential.clear\"\n\tLLMRemove          LLMCommand = \"llm.remove\""

@@ -19,7 +19,7 @@ func TestRootCommandWithoutArgumentsPrintsHelp(t *testing.T) {
 	for _, required := range []string{
 		"CodeMCP is a workspace-aware execution, context, and agent orchestration server for AI clients.",
 		"Usage:\n  cm [command]",
-		"Available Commands:",
+		"Everyday commands:",
 		"serve",
 	} {
 		if !strings.Contains(help, required) {

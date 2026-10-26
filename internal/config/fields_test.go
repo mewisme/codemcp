@@ -181,7 +181,7 @@ func TestExplainResolvesLeafBranchAndRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !root.Branch || !hasExplanationChild(root, "shell") || !hasExplanationChild(root, "http") {
+	if !root.Branch || !hasExplanationChild(root, "shell") || !hasExplanationChild(root, "transports") {
 		t.Fatalf("root=%#v", root)
 	}
 	if _, err := Explain("integrations.ponytail.enabled"); err == nil || !strings.Contains(err.Error(), "unsupported config key") {
@@ -194,7 +194,7 @@ func TestExplainResolvesLeafBranchAndRoot(t *testing.T) {
 
 func TestExplainSchemaKeysIncludeBranchesAndLeaves(t *testing.T) {
 	keys := SchemaKeys()
-	for _, want := range []string{"http", "http.exposure", "http.exposure.mode", "http.mcp", "http.mcp.port", "shell", "shell.path"} {
+	for _, want := range []string{"transports", "transports.http", "transports.http.exposure", "transports.http.exposure.mode", "transports.http.mcp", "transports.http.mcp.port", "shell", "shell.path"} {
 		if !slices.Contains(keys, want) {
 			t.Fatalf("schema keys missing %q: %#v", want, keys)
 		}
@@ -203,12 +203,12 @@ func TestExplainSchemaKeysIncludeBranchesAndLeaves(t *testing.T) {
 
 func TestLegacyHTTPSettingKeysCanonicalizeWithoutEnteringInventory(t *testing.T) {
 	tests := map[string]string{
-		"server.enabled":         "http.mcp.enabled",
-		"server.port":            "http.mcp.port",
-		"server.expose.mode":     "http.exposure.mode",
-		"auth.mcp_enabled":       "http.mcp.auth.enabled",
-		"auth.mcp_legacy_bearer": "http.mcp.auth.legacy_bearer",
-		"auth.mcp_token":         "http.mcp.auth.token",
+		"server.enabled":         "transports.http.mcp.enabled",
+		"server.port":            "transports.http.mcp.port",
+		"server.expose.mode":     "transports.http.exposure.mode",
+		"auth.mcp_enabled":       "transports.http.mcp.auth.enabled",
+		"auth.mcp_legacy_bearer": "transports.http.mcp.auth.legacy_bearer",
+		"auth.mcp_token":         "transports.http.mcp.auth.token",
 	}
 	for legacy, canonical := range tests {
 		if got := canonicalFieldKey(legacy); got != canonical {
@@ -284,6 +284,7 @@ func TestTypedIntegerBoundsDriveBothHintsAndSetValidation(t *testing.T) {
 func TestFieldRegistryCoversConfigSchema(t *testing.T) {
 	leaves := map[string]bool{}
 	collectConfigSchemaLeaves(reflect.TypeOf(Config{}), "", leaves)
+	collectConfigSchemaLeaves(reflect.TypeOf(TransportConfigs{}), "transports", leaves)
 	for key := range leaves {
 		if _, ok := FieldByKey(key); !ok {
 			t.Fatalf("config schema leaf %q has no FieldSpec", key)

@@ -52,7 +52,7 @@ func TestSettingServiceReadListDiffWhyAndDefaultReset(t *testing.T) {
 		if item.Spec.InternalOnly || item.Spec.Key == "http.mcp.auth.token_hash" {
 			t.Fatalf("internal setting leaked into list: %#v", item)
 		}
-		if item.Spec.Key == "http.mcp.port" {
+		if item.Spec.Key == "transports.http.mcp.port" {
 			foundPort = item.Value == "40123"
 		}
 	}
@@ -66,7 +66,7 @@ func TestSettingServiceReadListDiffWhyAndDefaultReset(t *testing.T) {
 	}
 	foundDiff := false
 	for _, item := range diff {
-		if item.Spec.Key == "http.mcp.port" {
+		if item.Spec.Key == "transports.http.mcp.port" {
 			foundDiff = item.Value == "40123" && item.Baseline == "37421"
 		}
 	}
@@ -78,7 +78,7 @@ func TestSettingServiceReadListDiffWhyAndDefaultReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if why.Spec.Key != "http.mcp.port" || !why.HasBaseline || why.Baseline != "37421" {
+	if why.Spec.Key != "transports.http.mcp.port" || !why.HasBaseline || why.Baseline != "37421" {
 		t.Fatalf("why=%#v", why)
 	}
 	if _, err := service.Why(t.Context(), "http.mcp.auth.token_hash"); err == nil {
@@ -153,19 +153,19 @@ func TestEveryWritableStaticSettingMutatesFromFreshConfig(t *testing.T) {
 			switch spec.Key {
 			case "telegram.token":
 				raw = "123456:telegram-fresh-setting"
-			case "tunnel.api_key":
+			case "transports.openai.api_key":
 				raw = "sk-runtime-fresh-setting"
-			case "tunnel.admin.key":
+			case "transports.openai.admin.key":
 				raw = "sk-admin-fresh-setting"
 			case "integrations.typesafe.api_key":
 				raw = "ts-fresh-setting"
 			case "llm.api_key":
 				raw = "sk-llm-fresh-setting"
-			case "tunnel.admin.organization_id":
+			case "transports.openai.admin.organization_id":
 				raw = "org_fresh"
-			case "tunnel.admin.workspace_id":
+			case "transports.openai.admin.workspace_id":
 				raw = "ws_fresh"
-			case "tunnel.admin.tenant_id":
+			case "transports.openai.admin.tenant_id":
 				raw = "tenant_fresh"
 			case "shell.environment.set":
 				raw = `{"SHELL_RUNTIME_SETTING":"fixture"}`

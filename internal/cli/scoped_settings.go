@@ -191,31 +191,31 @@ func httpSettingsCommand() *cobra.Command {
 
 	mcp := &cobra.Command{Use: "mcp", Short: "Manage the MCP HTTP endpoint"}
 	mcp.AddCommand(
-		scopedToggleCommand("enable", "Enable MCP HTTP server", "MCP HTTP server enabled", "http.mcp.enabled", true),
-		scopedToggleCommand("disable", "Disable MCP HTTP server", "MCP HTTP server disabled", "http.mcp.enabled", false),
-		scopedValueCommand("port", "Set MCP HTTP port", "MCP HTTP port updated", "http.mcp.port"),
+		scopedToggleCommand("enable", "Enable MCP HTTP server", "MCP HTTP server enabled", "transports.http.mcp.enabled", true),
+		scopedToggleCommand("disable", "Disable MCP HTTP server", "MCP HTTP server disabled", "transports.http.mcp.enabled", false),
+		scopedValueCommand("port", "Set MCP HTTP port", "MCP HTTP port updated", "transports.http.mcp.port"),
 	)
 
 	exposure := &cobra.Command{Use: "exposure", Short: "Manage shared HTTP network exposure"}
-	exposure.AddCommand(scopedValueCommand("mode", "Set HTTP exposure mode", "Exposure mode updated", "http.exposure.mode"))
+	exposure.AddCommand(scopedValueCommand("mode", "Set HTTP exposure mode", "Exposure mode updated", "transports.http.exposure.mode"))
 	interfaces := &cobra.Command{Use: "interface", Short: "Manage exposed network interfaces"}
 	interfaces.AddCommand(
-		scopedListAddRemoveCommand("interface", "Add exposed network interface", "Network interface added", "http.exposure.interfaces", true),
-		scopedListAddRemoveCommand("interface", "Remove exposed network interface", "Network interface removed", "http.exposure.interfaces", false),
+		scopedListAddRemoveCommand("interface", "Add exposed network interface", "Network interface added", "transports.http.exposure.interfaces", true),
+		scopedListAddRemoveCommand("interface", "Remove exposed network interface", "Network interface removed", "transports.http.exposure.interfaces", false),
 	)
 	exposure.AddCommand(interfaces)
 
 	security := &cobra.Command{Use: "security", Short: "Manage shared HTTP security policy"}
 	insecure := &cobra.Command{Use: "insecure", Short: "Manage insecure HTTP policy"}
 	insecure.AddCommand(
-		scopedToggleCommand("allow", "Allow authenticated insecure HTTP", "Insecure HTTP allowed", "http.security.allow_insecure", true),
-		scopedToggleCommand("deny", "Disallow insecure HTTP", "Insecure HTTP disallowed", "http.security.allow_insecure", false),
+		scopedToggleCommand("allow", "Allow authenticated insecure HTTP", "Insecure HTTP allowed", "transports.http.security.allow_insecure", true),
+		scopedToggleCommand("deny", "Disallow insecure HTTP", "Insecure HTTP disallowed", "transports.http.security.allow_insecure", false),
 	)
 	loopback := &cobra.Command{Use: "loopback", Short: "Manage loopback authentication policy"}
 	auth := &cobra.Command{Use: "auth", Short: "Manage loopback authentication requirement"}
 	auth.AddCommand(
-		scopedToggleCommand("allow", "Allow unauthenticated loopback", "Unauthenticated loopback allowed", "http.security.allow_unauthenticated_loopback", true),
-		scopedToggleCommand("require", "Require loopback authentication", "Loopback authentication required", "http.security.allow_unauthenticated_loopback", false),
+		scopedToggleCommand("allow", "Allow unauthenticated loopback", "Unauthenticated loopback allowed", "transports.http.security.allow_unauthenticated_loopback", true),
+		scopedToggleCommand("require", "Require loopback authentication", "Loopback authentication required", "transports.http.security.allow_unauthenticated_loopback", false),
 	)
 	loopback.AddCommand(auth)
 	security.AddCommand(insecure, loopback)

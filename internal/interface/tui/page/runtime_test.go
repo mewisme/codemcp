@@ -113,7 +113,7 @@ func TestRuntimeMCPHTTPRowDistinguishesConfigFromLiveListener(t *testing.T) {
 	page.runtime = application.RuntimeOverview{Running: true, MCPHTTPEnabled: false, MCPHTTPPort: 37421, TunnelEnabled: true, Status: runtimecontrol.RuntimeStatus{ServerEnabled: true, ServerPort: 37421}}
 	item := page.mcpHTTPItem()
 	row := item.row
-	if !strings.Contains(row.Description, "disabled · listening · reload required") || !strings.Contains(item.detail, "http://127.0.0.1:37421/mcp") || !strings.Contains(item.detail, "Tunnel") {
+	if !strings.Contains(row.Description, "disabled · listening · reload required") || !strings.Contains(item.detail, "http://127.0.0.1:37421/mcp") || !strings.Contains(item.detail, "OpenAI tunnel") || !strings.Contains(item.detail, "independent") || strings.Contains(item.detail, "must remain enabled") {
 		t.Fatalf("MCP HTTP mismatch item=%#v", item)
 	}
 	page.runtime.Status.ServerEnabled = false
@@ -210,13 +210,14 @@ func TestRuntimeUnknownResourceRendersUnavailableChild(t *testing.T) {
 	}
 }
 
-func TestRuntimeMCPHTTPStoppedTogglePersistsAndRespectsTransportInvariant(t *testing.T) {
+func TestRuntimeMCPHTTPStoppedTogglePersistsWithOnlyIPCAndStdio(t *testing.T) {
 	previous := configformat.RootPath()
 	t.Cleanup(func() { _ = configformat.SetRootPath(previous) })
 	if err := configformat.SetRootPath(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.Default()
+	cfg.HTTP.MCP.Enabled = true
 	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.Enabled, cfg.Tunnel.ID, cfg.Tunnel.APIKey = true, "tunnel_test", "tunnel-key"
@@ -276,8 +277,12 @@ func TestRuntimeMCPHTTPStoppedTogglePersistsAndRespectsTransportInvariant(t *tes
 			break
 		}
 	}
-	if result.err == nil || !strings.Contains(result.err.Error(), "at least one MCP transport") {
-		t.Fatalf("invariant result=%#v", result)
+	if result.err != nil || !strings.Contains(result.notice, "disabled") {
+		t.Fatalf("offline transport disable result=%#v", result)
+	}
+	loaded, err = config.Load()
+	if err != nil || loaded.HTTP.MCP.Enabled || loaded.Tunnel.Enabled {
+		t.Fatalf("network transports not disabled: http=%t tunnel=%t err=%v", loaded.HTTP.MCP.Enabled, loaded.Tunnel.Enabled, err)
 	}
 }
 
@@ -451,6 +456,7 @@ func TestRuntimeMCPForegroundCommandsUseExplicitExternalWorkflow(t *testing.T) {
 }
 
 func TestRuntimeInstallAndUpdateUseRoutedEditorsAndFailureKeepsDraft(t *testing.T) {
+	prepareConfigPageRoot(t)
 	page, _ := NewRuntime(t.Context())
 	for command, want := range map[SystemCommand]string{InstallRun: "runtime/install", UpdateApply: "runtime/update"} {
 		cmd, err := page.openCommand(command)
@@ -469,7 +475,7 @@ func TestRuntimeInstallAndUpdateUseRoutedEditorsAndFailureKeepsDraft(t *testing.
 	updated, initEditor := update.Update(update.Init()())
 	update = updated.(*RuntimePage)
 	if update.editor == nil || update.updateForm == nil || initEditor == nil || update.OverlayActive() {
-		t.Fatalf("editor=%v data=%v init=%v overlay=%t", update.editor != nil, update.updateForm != nil, initEditor != nil, update.OverlayActive())
+		t.Fatalf("editor=%v data=%v init=%v overlay=%t err=%v", update.editor != nil, update.updateForm != nil, initEditor != nil, update.OverlayActive(), update.err)
 	}
 	update.updateForm.TargetVersion = "v-draft"
 	update.editor.SetSubmitting(true)

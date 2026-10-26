@@ -2,6 +2,31 @@
 
 CodeMCP has one canonical runtime authority. A profile only changes the client-facing MCP projection; it does not change tool effects, schemas, authentication requirements, workspace scope, control guards, or approval authority.
 
+## Independent MCP transports
+
+Use `cm transport` for transport-specific configuration, status, and authentication without changing unrelated ingress:
+
+```bash
+cm transport list
+cm transport http status
+cm transport http auth create
+cm transport http enable
+cm transport http disable
+cm transport http auth status
+cm transport cloudflare status
+cm transport cloudflare auth create
+cm transport cloudflare quick enable
+cm transport cloudflare managed enable
+cm transport cloudflare auth status
+cm transport openai status
+```
+
+Create a transport's own MCP credential before enabling its authenticated listener. These commands manage distinct endpoints and do not display the generated secret in documentation.
+
+Local HTTP, Cloudflare Quick, Cloudflare Dashboard-managed, and OpenAI Secure MCP Tunnel can be configured independently. HTTP loopback and Cloudflare ingress have **different MCP credentials**; neither changes the other's authentication. Cloudflare Quick and managed connectors also have independent enable flags. Transport configuration is stored under `transports.http`, `transports.cloudflare`, and `transports.openai` in schema v1; see [Configuration](configuration.md#transport-owned-config-schema). `cm http`, `cm auth`, `cm mcp`, and `cm tunnel` remain supported command paths.
+
+The lifecycle spelling `cm up`, `cm down`, or `cm restart` is interchangeable with `cm runtime up`, `cm runtime down`, or `cm runtime restart`. These control the complete runtime, not an individual transport.
+
 ## OpenAI profile
 
 The OpenAI profile comes first because it is the normal ChatGPT path.
@@ -72,7 +97,7 @@ Base is the default profile. Legacy SSE is optional compatibility.
 ## Authentication
 
 - stdio uses the local child-process boundary.
-- protected HTTP uses CodeMCP MCP authentication.
+- protected HTTP uses CodeMCP's HTTP MCP authentication; Cloudflare ingress uses its separate MCP credential.
 - the OpenAI tunnel runtime key authenticates tunnel transport to OpenAI; it does not replace CodeMCP authorization.
 - authentication/linking never bypasses workspace scope, control guards, or approvals.
 

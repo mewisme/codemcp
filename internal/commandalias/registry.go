@@ -71,6 +71,10 @@ var registry = map[string][]Definition{
 	"request grant": {
 		{Command: "list", Aliases: []string{"ls"}},
 	},
+	"runtime": {
+		{Command: "logs", Aliases: []string{"log"}},
+		{Command: "status", Aliases: []string{"st"}},
+	},
 	"skills": {
 		{Command: "list", Aliases: []string{"ls"}},
 		{Command: "remove", Aliases: []string{"rm"}},
@@ -96,6 +100,25 @@ var registry = map[string][]Definition{
 		{Command: "status", Aliases: []string{"st"}},
 	},
 	"tunnel key": {
+		{Command: "remove", Aliases: []string{"rm"}},
+	},
+	"transport http auth": {
+		{Command: "rotate", Aliases: []string{"create"}},
+	},
+	"transport cloudflare auth": {
+		{Command: "rotate", Aliases: []string{"create"}},
+	},
+	"transport openai": {
+		{Command: "get", Aliases: []string{"info"}},
+		{Command: "list", Aliases: []string{"ls"}},
+		{Command: "status", Aliases: []string{"st"}},
+		{Command: "use", Aliases: []string{"select", "switch"}},
+	},
+	"transport openai admin key": {
+		{Command: "remove", Aliases: []string{"rm"}},
+		{Command: "status", Aliases: []string{"st"}},
+	},
+	"transport openai key": {
 		{Command: "remove", Aliases: []string{"rm"}},
 	},
 	"upstream server": {

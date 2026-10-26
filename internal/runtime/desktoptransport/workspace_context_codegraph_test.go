@@ -16,6 +16,9 @@ import (
 func TestDesktopProjectContextAndCodeGraphStayWorkspaceBound(t *testing.T) {
 	configRoot := t.TempDir()
 	t.Setenv("CM_CONFIG_DIR", configRoot)
+	if err := config.Save(config.Default()); err != nil {
+		t.Fatal(err)
+	}
 	manager := workspace.NewManager(filepath.Join(configRoot, "workspaces.json"))
 	item, err := manager.Register(t.TempDir())
 	if err != nil {

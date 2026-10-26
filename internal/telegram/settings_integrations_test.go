@@ -37,6 +37,18 @@ func (api *settingsTestAPI) DeleteMessage(_ context.Context, _ int64, messageID 
 	return nil
 }
 
+func TestConfigToolsDoNotExposeRemovedImportExport(t *testing.T) {
+	ui, owner := newDomainTestInterface(t, &domainTestDispatcher{})
+	screen, err := ui.configToolsScreen(owner, ActionState{Route: RouteSettings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := RichFallback(screen.Rich).Text + keyboardLabels(screen.Keyboard)
+	if strings.Contains(strings.ToLower(text), "export") || strings.Contains(strings.ToLower(text), "import") {
+		t.Fatalf("removed config transfer action is still displayed: %s", text)
+	}
+}
+
 func TestSettingDetailUsesCanonicalCapabilityMetadata(t *testing.T) {
 	writable := config.FieldSpec{
 		Key: "example.value", Label: "Example", Description: "Canonical example",
@@ -132,8 +144,8 @@ func TestIntegrationsScreenKeepsEveryIntegrationReachable(t *testing.T) {
 	}
 	wantRows := [][]string{
 		{"Ponytail", "Caveman", "Fanout"},
-		{"RTK", "CodeGraph", "Cloudflare Quick Tunnel"},
-		{"TypeSafe", "Telemetry"},
+		{"RTK", "CodeGraph", "TypeSafe"},
+		{"Telemetry"},
 		{"« Back", "⌂ Home"},
 	}
 	if len(screen.Keyboard) != len(wantRows) {
@@ -320,7 +332,7 @@ func TestWritableManagedSecretInventoryUsesProtectedTelegramInputState(t *testin
 		t.Fatal("writable managed-secret inventory unexpectedly empty")
 	}
 
-	for _, key := range []string{"http.mcp.auth.token"} {
+	for _, key := range []string{"transports.http.mcp.auth.token"} {
 		spec, ok := config.SettingByKey(key)
 		if !ok || spec.Writable || !spec.Rotatable || spec.ValueRole != config.SettingValueGenerated {
 			t.Fatalf("generated credential metadata drift for %s: %#v", key, spec)

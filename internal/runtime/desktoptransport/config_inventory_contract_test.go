@@ -97,9 +97,9 @@ func TestDesktopConfigListAuthenticatedSetupCatalogRedactsSecrets(t *testing.T) 
 	}
 	foundSecret, foundCodeGraph := false, false
 	for _, row := range all {
-		if row.Spec.Key == "http.mcp.auth.token" {
+		if row.Spec.Key == "transports.http.mcp.auth.token" {
 			foundSecret = true
-			if !row.Spec.Secret || row.Value == initialized.MCPToken {
+			if !row.Spec.Secret || row.Configured == nil || !*row.Configured || row.Value == initialized.MCPToken {
 				t.Fatalf("Go inventory leaked credential: %+v", row.Spec)
 			}
 		}

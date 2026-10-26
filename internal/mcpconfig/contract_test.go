@@ -54,7 +54,7 @@ func TestAgentConfigEligibilityFollowsExplicitPermissionFlags(t *testing.T) {
 }
 
 func TestSecretProjectionNeverContainsSecretOrMaskedPreview(t *testing.T) {
-	for _, key := range []string{"http.mcp.auth.token", "tunnel.api_key", "tunnel.admin.key", "llm.api_key"} {
+	for _, key := range []string{"transports.http.mcp.auth.token", "transports.cloudflare.auth.token", "transports.openai.api_key", "transports.openai.admin.key", "llm.api_key"} {
 		spec, ok := config.SettingByKey(key)
 		if !ok {
 			t.Fatalf("setting %q missing", key)
@@ -93,7 +93,7 @@ func TestLLMProviderCredentialRemainsAgentWriteForbidden(t *testing.T) {
 
 func TestUnsafeCredentialBearingConfiguredValuesAreExcluded(t *testing.T) {
 	for _, key := range []string{
-		"tunnel.control_plane_base_url",
+		"transports.openai.control_plane_base_url",
 		"upstream.servers[<id>].url",
 		"upstream.servers[<id>].command",
 		"upstream.servers[<id>].args",
@@ -140,7 +140,7 @@ func TestSupportedSettingScopeExcludesInternalAndUnsafeFields(t *testing.T) {
 			if spec.InternalOnly || spec.ValueRole == config.SettingValueInternal {
 				t.Fatalf("internal setting leaked into agent scope: %#v", spec)
 			}
-			if strings.Contains(spec.Key, "token_hash") || spec.Key == "tunnel.control_plane_base_url" {
+			if strings.Contains(spec.Key, "token_hash") || spec.Key == "transports.openai.control_plane_base_url" {
 				t.Fatalf("unsafe setting leaked into agent scope: %s", spec.Key)
 			}
 		}
@@ -154,7 +154,7 @@ func TestSupportedSettingScopeExcludesInternalAndUnsafeFields(t *testing.T) {
 
 func TestBatchSummaryAndMutationResultAreValueFree(t *testing.T) {
 	changes := []mcpconfig.Change{
-		{Key: "http.mcp.port", Value: "4000"},
+		{Key: "transports.http.mcp.port", Value: "4000"},
 		{Key: "permissions.allow_dirs", Value: "/secret/path"},
 	}
 	if err := mcpconfig.ValidateChanges(changes); err != nil {
@@ -168,13 +168,13 @@ func TestBatchSummaryAndMutationResultAreValueFree(t *testing.T) {
 	if strings.Contains(string(data), "4000") || strings.Contains(string(data), "/secret/path") {
 		t.Fatalf("batch summary leaked values: %s", data)
 	}
-	if summary.ChangeCount != 2 || len(summary.Keys) != 2 || summary.Keys[0] != "http.mcp.port" {
+	if summary.ChangeCount != 2 || len(summary.Keys) != 2 || summary.Keys[0] != "transports.http.mcp.port" {
 		t.Fatalf("summary=%#v", summary)
 	}
 
 	result := mcpconfig.MutationResult{
 		State: mcpconfig.MutationRuntimeSynced, Keys: summary.Keys, ChangeCount: summary.ChangeCount,
-		Outcomes: []mcpconfig.MutationOutcome{{Key: "http.mcp.port", Changed: true}, {Key: "permissions.allow_dirs", Changed: true}},
+		Outcomes: []mcpconfig.MutationOutcome{{Key: "transports.http.mcp.port", Changed: true}, {Key: "permissions.allow_dirs", Changed: true}},
 		Changed:  true, RuntimeReloaded: true, RuntimeSync: mcpconfig.RuntimeSyncCurrent,
 	}
 	data, err = json.Marshal(result)
@@ -188,8 +188,8 @@ func TestBatchSummaryAndMutationResultAreValueFree(t *testing.T) {
 
 func TestValidateChangesRejectsDuplicateKeys(t *testing.T) {
 	err := mcpconfig.ValidateChanges([]mcpconfig.Change{
-		{Key: "http.mcp.port", Value: "4000"},
-		{Key: " http.mcp.port ", Value: "5000"},
+		{Key: "transports.http.mcp.port", Value: "4000"},
+		{Key: " transports.http.mcp.port ", Value: "5000"},
 	})
 	if err == nil {
 		t.Fatal("duplicate setting keys unexpectedly accepted")
@@ -297,7 +297,7 @@ func TestSupportedSettingsStayDerivedFromCanonicalSettingDomain(t *testing.T) {
 }
 
 func TestPublicProjectionRejectsOversizedNonSecretValues(t *testing.T) {
-	spec, ok := config.SettingByKey("tunnel.organization_id")
+	spec, ok := config.SettingByKey("transports.openai.organization_id")
 	if !ok || !mcpconfig.AgentReadable(spec) {
 		t.Fatalf("safe string setting unavailable: %#v ok=%t", spec, ok)
 	}

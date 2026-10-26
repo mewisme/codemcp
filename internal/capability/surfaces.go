@@ -14,7 +14,6 @@ const (
 var remoteBootstrapOperationIDs = idSet(
 	ConfigInit,
 	ConfigUninit,
-	ConfigImport,
 	ConfigMigrate,
 	ConfigMigrateSecrets,
 )

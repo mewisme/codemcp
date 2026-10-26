@@ -31,7 +31,6 @@ var canonicalTopLevelScopes = map[string]string{
 	"commandcatalog":         "domain",
 	"commandpattern":         "domain",
 	"config":                 "domain",
-	"configbundle":           "persistence",
 	"configformat":           "persistence",
 	"controlguard":           "domain",
 	"controlplane":           "runtime",
@@ -97,6 +96,13 @@ func TestCanonicalInternalPackageMapCoversTopLevelRoots(t *testing.T) {
 	actual := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		if entry.IsDir() {
+			files, err := os.ReadDir(filepath.Join(root, "internal", entry.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(files) == 0 {
+				continue
+			}
 			actual = append(actual, entry.Name())
 		}
 	}

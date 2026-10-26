@@ -20,6 +20,7 @@ import (
 var canonicalNonOperationCommandRoles = map[string]string{
 	"completion": "shell-completion",
 	"config":     "help",
+	"find":       "command-search",
 	"tui":        "alternate-ui",
 }
 

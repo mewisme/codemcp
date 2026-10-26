@@ -95,8 +95,6 @@ var commandPresentationTitleOverrides = map[string]string{
 	"telegram setup":                         "Telegram setup",
 	"telemetry status":                       "Product telemetry",
 
-	"config export":          "Export configuration",
-	"config import":          "Import configuration",
 	"config unset":           "Clear configuration setting",
 	"config migrate":         "Migrate credentials",
 	"config migrate secrets": "Migrate secret files",

@@ -389,7 +389,7 @@ func TestManagedTunnelSelectionOnlyRotatesExplicitRuntimeKey(t *testing.T) {
 	}
 }
 
-func TestTunnelOnlyConfigCannotDisableTunnel(t *testing.T) {
+func TestTunnelOnlyConfigCanDisableWithoutEnablingHTTP(t *testing.T) {
 	setupTunnelApplicationRoot(t, tunnel.Config{Enabled: true, ID: "tunnel_only", APIKey: "runtime-secret"})
 	cfg, err := config.Load()
 	if err != nil {
@@ -401,15 +401,15 @@ func TestTunnelOnlyConfigCannotDisableTunnel(t *testing.T) {
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SetTunnelEnabled(t.Context(), false); err == nil || !strings.Contains(err.Error(), "at least one MCP transport") {
-		t.Fatalf("disable sole tunnel err=%v", err)
+	if _, err := SetTunnelEnabled(t.Context(), false); err != nil {
+		t.Fatalf("disable OpenAI tunnel without HTTP listener: %v", err)
 	}
 	loaded, err := config.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !loaded.Tunnel.Enabled || loaded.HTTP.MCP.Enabled {
-		t.Fatalf("invalid transport mutation persisted: http=%#v tunnel=%#v", loaded.HTTP, loaded.Tunnel)
+	if loaded.Tunnel.Enabled || loaded.HTTP.MCP.Enabled || loaded.HTTP.MCP.Auth != cfg.HTTP.MCP.Auth || loaded.Integrations.Cloudflare != cfg.Integrations.Cloudflare || loaded.Tunnel.ID != "tunnel_only" || loaded.Tunnel.APIKey != "runtime-secret" {
+		t.Fatalf("transport-only disable altered unrelated state: http=%#v tunnel=%#v", loaded.HTTP, loaded.Tunnel)
 	}
 }
 

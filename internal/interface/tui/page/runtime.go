@@ -543,7 +543,7 @@ func (page *RuntimePage) startOperation(command SystemCommand) tea.Cmd {
 			}
 		case MCPHTTPEnable, MCPHTTPDisable:
 			enabled := command == MCPHTTPEnable
-			result, err := application.SetConfigField(ctx, "http.mcp.enabled", fmt.Sprint(enabled))
+			result, err := application.SetConfigField(ctx, "transports.http.mcp.enabled", fmt.Sprint(enabled))
 			msg.err = err
 			if msg.err == nil {
 				state := "disabled"
@@ -906,7 +906,7 @@ func (page *RuntimePage) mcpHTTPItem() runtimeItem {
 	if page.runtime.TunnelEnabled {
 		fallback = "on"
 	}
-	fields := [][2]string{{"Configured", configured}, {"Runtime", runtimeState}, {"Port", fmt.Sprint(page.runtime.MCPHTTPPort)}, {"Endpoint", endpointValue}, {"Tunnel", fallback}, {"Invariant", "MCP HTTP or OpenAI Secure MCP Tunnel must remain enabled."}}
+	fields := [][2]string{{"Configured", configured}, {"Runtime", runtimeState}, {"Port", fmt.Sprint(page.runtime.MCPHTTPPort)}, {"Endpoint", endpointValue}, {"OpenAI tunnel", fallback}, {"Independence", "HTTP listener, Cloudflare ingress, and OpenAI tunnel are independent; IPC and stdio remain available."}}
 	return runtimeItem{row: component.Row{ID: "transport.mcp-http", Title: "MCP HTTP server", Description: description, Search: "mcp http server transport listener port enable disable"}, detailTitle: "MCP HTTP server", detail: detailFields(fields...)}
 }
 

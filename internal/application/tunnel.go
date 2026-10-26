@@ -653,9 +653,6 @@ func DeleteManagedTunnel(ctx context.Context, id string, clearConfig bool) (Mana
 	}
 	id = strings.TrimSpace(id)
 	configuredTunnel := id != "" && id == strings.TrimSpace(cfg.Tunnel.ID)
-	if configuredTunnel && !cfg.HTTP.MCP.Enabled {
-		return ManagedTunnelResult{}, errors.New("cannot delete the configured OpenAI tunnel while MCP HTTP is disabled")
-	}
 	clearConfigured := clearConfig && configuredTunnel
 	if clearConfigured {
 		preflight := cfg
@@ -681,9 +678,6 @@ func DeleteManagedTunnel(ctx context.Context, id string, clearConfig bool) (Mana
 			}
 			if current.Tunnel != cfg.Tunnel {
 				return ErrTunnelConfigurationChanged
-			}
-			if !current.HTTP.MCP.Enabled {
-				return errors.New("cannot delete the configured OpenAI tunnel while MCP HTTP is disabled")
 			}
 			next := current
 			next.Tunnel = tunnel.ClearRuntimeConfig(current.Tunnel)

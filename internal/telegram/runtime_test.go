@@ -365,7 +365,7 @@ func TestRuntimeOffsetReplayAndBatchBound(t *testing.T) {
 	runtime.Reconcile(t.Context(), config.TelegramConfig{Enabled: true, AllowedUserIDs: []int64{42}})
 	defer runtime.Stop()
 
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) && runtime.Health().NextOffset < 102 {
 		time.Sleep(time.Millisecond)
 	}

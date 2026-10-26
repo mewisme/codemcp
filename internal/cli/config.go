@@ -1,11 +1,9 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -14,8 +12,6 @@ import (
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/logger"
 )
-
-const defaultConfigBundleFile = "codemcp-config.json"
 
 func configCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "config", Short: "Read and update validated runtime configuration", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }}
@@ -32,8 +28,6 @@ func configCommand() *cobra.Command {
 		configRotateCommand(),
 		configRevealCommand(),
 		configMigrateCommand(),
-		configExportCommand(),
-		configImportCommand(),
 		configVerifyCommand(),
 	)
 	return cmd
@@ -69,73 +63,6 @@ func configPathCommand() *cobra.Command {
 	}
 	addJSONResultFlag(cmd, &jsonOutput)
 	return cmd
-}
-
-func configExportCommand() *cobra.Command {
-	var force bool
-	cmd := &cobra.Command{
-		Use:   "export [file]",
-		Short: "Export portable non-secret configuration and state as JSON",
-		Long:  "Export portable non-secret configuration and state as a versioned JSON envelope. Managed secrets are excluded. The default file is " + defaultConfigBundleFile + " in the current directory.",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			file := configBundleFile(args)
-			logCommandVerbose(cmd, "CONFIG", "config.export.preparing", "Exporting configuration envelope", logger.WithVerbose("file", file))
-			result, err := application.ExportConfigContext(cmd.Context(), file, force)
-			if err != nil {
-				return fmt.Errorf("export configuration envelope: %w", err)
-			}
-			fields := []presentation.Field{{Label: "file", Value: result.Path}, {Label: "files", Value: result.Files}, {Label: "source", Value: result.Source.OS + "/" + result.Source.Arch}}
-			if result.SkippedFiles > 0 {
-				fields = append(fields, presentation.Field{Label: "non-portable/runtime files skipped", Value: result.SkippedFiles})
-			}
-			renderMutationSuccess(cmd, "Configuration exported", fields...)
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&force, "force", false, "overwrite an existing export file")
-	return cmd
-}
-
-func configImportCommand() *cobra.Command {
-	var force bool
-	cmd := &cobra.Command{
-		Use:   "import [file]",
-		Short: "Import a portable JSON configuration envelope",
-		Long:  "Import a versioned JSON configuration envelope. The envelope never carries managed secrets; existing target secrets are preserved on forced imports. The default file is " + defaultConfigBundleFile + " in the current directory.",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			file := configBundleFile(args)
-			logCommandVerbose(cmd, "CONFIG", "config.import.preparing", "Importing configuration envelope", logger.WithVerbose("file", file))
-			ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
-			defer cancel()
-			result, err := application.ImportConfig(ctx, file, force)
-			if err != nil {
-				return fmt.Errorf("import configuration envelope: %w", err)
-			}
-			fields := []presentation.Field{{Label: "files", Value: result.Files}, {Label: "source", Value: result.Source.OS + "/" + result.Source.Arch}, {Label: "target", Value: result.Target.OS + "/" + result.Target.Arch}}
-			if result.SkippedPaths > 0 {
-				fields = append(fields, presentation.Field{Label: "unavailable platform paths skipped", Value: result.SkippedPaths})
-			}
-			if result.SkippedFiles > 0 {
-				fields = append(fields, presentation.Field{Label: "orphaned workspace state skipped", Value: result.SkippedFiles})
-			}
-			if result.BackupPath != "" {
-				fields = append(fields, presentation.Field{Label: "previous config backup retained", Value: result.BackupPath})
-			}
-			renderMutationSuccess(cmd, "Configuration imported", fields...)
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&force, "force", false, "replace existing configuration/state")
-	return cmd
-}
-
-func configBundleFile(args []string) string {
-	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
-		return args[0]
-	}
-	return defaultConfigBundleFile
 }
 
 func configGetCommand() *cobra.Command {

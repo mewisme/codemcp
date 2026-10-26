@@ -250,7 +250,7 @@ func (s *SettingService) SetWithOptions(ctx context.Context, key, raw string, op
 		return SettingResult{}, err
 	}
 	changes := []SettingChange{{Key: key, Value: raw}}
-	if selector == nil && spec.Key == "tunnel.admin.key" && options.TunnelAdminScope != nil {
+	if selector == nil && spec.Key == "transports.openai.admin.key" && options.TunnelAdminScope != nil {
 		scopeChange, err := settingChangeForAdminScope(*options.TunnelAdminScope)
 		if err != nil {
 			return SettingResult{}, err
@@ -308,9 +308,9 @@ func (s *SettingService) rotate(ctx context.Context, key string, recoverCredenti
 	}
 	kind := ""
 	switch spec.Key {
-	case "http.mcp.auth.token":
+	case "transports.http.mcp.auth.token":
 		kind = "mcp"
-	case "integrations.cloudflare.auth.token":
+	case "transports.cloudflare.auth.token":
 		kind = "cloudflare"
 	default:
 		return SettingResult{}, fmt.Errorf("setting %q is not rotatable", key)
@@ -343,12 +343,12 @@ func (s *SettingService) Reveal(ctx context.Context, key string) (result Setting
 		return SettingResult{}, err
 	}
 	switch spec.Key {
-	case "tunnel.api_key":
+	case "transports.openai.api_key":
 		if strings.TrimSpace(cfg.Tunnel.APIKey) == "" {
 			return SettingResult{}, fmt.Errorf("setting %q is not configured", key)
 		}
 		return SettingResult{Spec: spec, Value: cfg.Tunnel.APIKey, Configured: boolPointer(true)}, nil
-	case "tunnel.admin.key":
+	case "transports.openai.admin.key":
 		if strings.TrimSpace(cfg.Tunnel.Admin.Key) == "" {
 			return SettingResult{}, fmt.Errorf("setting %q is not configured", key)
 		}
@@ -367,7 +367,7 @@ func (s *SettingService) Verify(ctx context.Context, key string) (result Setting
 	if err != nil {
 		return SettingResult{}, err
 	}
-	if selector != nil || !spec.Verifiable || spec.Key != "tunnel.admin.key" {
+	if selector != nil || !spec.Verifiable || spec.Key != "transports.openai.admin.key" {
 		return SettingResult{}, fmt.Errorf("setting %q is not verifiable", key)
 	}
 	if _, _, err := VerifyTunnelAdminKey(ctx); err != nil {
@@ -398,10 +398,10 @@ func (s *SettingService) presentSecret(ctx context.Context, spec config.FieldSpe
 		return SettingResult{}, fmt.Errorf("managed secret %q must use masked-preview presentation", spec.Key)
 	}
 	switch spec.Key {
-	case "http.mcp.auth.token":
+	case "transports.http.mcp.auth.token":
 		value, err := authSecretPreview(config.RootPath(), "mcp", true)
 		return SettingResult{Value: value, Configured: boolPointer(true)}, err
-	case "integrations.cloudflare.auth.token":
+	case "transports.cloudflare.auth.token":
 		value, err := authSecretPreview(config.RootPath(), "cloudflare", true)
 		return SettingResult{Value: value, Configured: boolPointer(true)}, err
 	case "telegram.token":
@@ -416,13 +416,13 @@ func (s *SettingService) presentSecret(ctx context.Context, spec config.FieldSpe
 			return SettingResult{}, err
 		}
 		return SettingResult{Value: tracepkg.MaskSecret(raw, true), Configured: boolPointer(true)}, nil
-	case "tunnel.api_key", "tunnel.admin.key":
+	case "transports.openai.api_key", "transports.openai.admin.key":
 		cfg, err := LoadConfig(ctx)
 		if err != nil {
 			return SettingResult{}, err
 		}
 		raw := cfg.Tunnel.APIKey
-		if spec.Key == "tunnel.admin.key" {
+		if spec.Key == "transports.openai.admin.key" {
 			raw = cfg.Tunnel.Admin.Key
 		}
 		return SettingResult{Value: tracepkg.MaskSecret(raw, true), Configured: boolPointer(true)}, nil
@@ -459,7 +459,7 @@ func (s *SettingService) resolveAndCheckDynamic(ctx context.Context, key string,
 		if _, err := service.Get(ctx, match.ResourceID); err != nil {
 			return config.FieldSpec{}, nil, err
 		}
-	case "tunnel.managed":
+	case "transports.openai.managed":
 		if _, err := GetManagedTunnel(ctx, match.ResourceID, ManagedTunnelOptions{}); err != nil {
 			return config.FieldSpec{}, nil, err
 		}
@@ -475,31 +475,31 @@ func (s *SettingService) resolveAndCheckDynamic(ctx context.Context, key string,
 
 func readConfiguredSetting(ctx context.Context, key string) (bool, bool, error) {
 	switch key {
-	case "http.mcp.auth.token_configured":
+	case "transports.http.mcp.auth.token_configured":
 		status, err := GetAuthStatusContext(ctx)
 		return status.MCPConfigured, true, err
-	case "integrations.cloudflare.auth.token_configured":
+	case "transports.cloudflare.auth.token_configured":
 		status, err := GetAuthStatusContext(ctx)
 		return status.CloudflareConfigured, true, err
-	case "tunnel.api_key_configured":
+	case "transports.openai.api_key_configured":
 		dashboard, err := TunnelStatus()
 		if err != nil {
 			return false, true, err
 		}
 		return strings.TrimSpace(dashboard.Config.APIKey) != "", true, nil
-	case "tunnel.admin.key_configured":
+	case "transports.openai.admin.key_configured":
 		cfg, err := LoadConfig(ctx)
 		return strings.TrimSpace(cfg.Tunnel.Admin.Key) != "", true, err
-	case "tunnel.admin.configured":
+	case "transports.openai.admin.configured":
 		status, err := TunnelAdminKeyStatusContext(ctx)
 		return status.Configured, true, err
-	case "tunnel.admin.verified":
+	case "transports.openai.admin.verified":
 		status, err := TunnelAdminKeyStatusContext(ctx)
 		return status.Verified, true, err
-	case "tunnel.admin.read_access":
+	case "transports.openai.admin.read_access":
 		status, err := TunnelAdminKeyStatusContext(ctx)
 		return status.Access.Read, true, err
-	case "tunnel.admin.manage_access":
+	case "transports.openai.admin.manage_access":
 		status, err := TunnelAdminKeyStatusContext(ctx)
 		return status.Access.Manage, true, err
 	case "integrations.typesafe.api_key_configured":
@@ -526,7 +526,7 @@ func (s *SettingService) readDynamicSetting(ctx context.Context, match config.Fi
 			return "", nil, err
 		}
 		return upstreamSettingValue(result.Value, suffix)
-	case "tunnel.managed":
+	case "transports.openai.managed":
 		result, err := GetManagedTunnel(ctx, match.ResourceID, ManagedTunnelOptions{})
 		if err != nil {
 			return "", nil, err
@@ -557,7 +557,7 @@ func (s *SettingService) setDynamicSetting(ctx context.Context, match config.Fie
 		}
 		_, err = service.Update(ctx, match.ResourceID, server)
 		return err
-	case "tunnel.managed":
+	case "transports.openai.managed":
 		if _, err := GetManagedTunnel(ctx, match.ResourceID, ManagedTunnelOptions{}); err != nil {
 			return err
 		}
@@ -715,7 +715,7 @@ func managedTunnelUpdateRequest(suffix, raw string) (tunnel.UpdateRequest, error
 }
 
 func presentationSettingSpecs(prefix string) []config.FieldSpec {
-	prefix = strings.TrimSpace(prefix)
+	prefix = config.CanonicalFieldKey(prefix)
 	configuredKeys := map[string]struct{}{}
 	for _, spec := range config.Settings() {
 		if spec.Secret && spec.ConfiguredStateKey != "" {
@@ -742,7 +742,7 @@ func presentationSettingSpecs(prefix string) []config.FieldSpec {
 }
 
 func catalogSettingSpecs(prefix string) []config.FieldSpec {
-	prefix = strings.TrimSpace(prefix)
+	prefix = config.CanonicalFieldKey(prefix)
 	configuredKeys := map[string]struct{}{}
 	for _, spec := range config.Settings() {
 		if spec.Secret && spec.ConfiguredStateKey != "" {

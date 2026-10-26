@@ -53,7 +53,7 @@ func NewManagedAgentsRoute(ctx context.Context, resourceID, action string) (*Man
 		}
 		editor, data := newManagedAgentSendEditor(page.resourceID)
 		page.editor, page.send = &editor, data
-	case "wait", "cancel":
+	case "wait", "cancel", "reasoning":
 		if page.resourceID == "" {
 			return nil, fmt.Errorf("managed agent id is required for %s", page.action)
 		}
@@ -162,6 +162,10 @@ func (page *ManagedAgentPage) loadCmd() tea.Cmd {
 		var value any
 		var err error
 		switch {
+		case action == "reasoning":
+			var page managedagent.ReasoningPage
+			err = managedAgentPageRequest(ctx, http.MethodGet, "/agents/reasoning?id="+url.QueryEscape(resourceID), nil, &page)
+			value = page
 		case action == "wait":
 			var snapshot managedagent.Snapshot
 			err = managedAgentPageRequest(ctx, http.MethodPost, "/agents/wait", application.ManagedAgentWaitInput{

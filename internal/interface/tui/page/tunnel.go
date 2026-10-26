@@ -458,10 +458,6 @@ func (page *TunnelPage) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			if !page.dashboard.Config.Enabled && !tunnel.Configured(page.dashboard.Config) {
 				return nil, true
 			}
-			if page.dashboard.Config.Enabled && !page.dashboard.MCPHTTPEnabled {
-				page.err = fmt.Errorf("tunnel must remain enabled while MCP HTTP is disabled")
-				return nil, true
-			}
 			command := TunnelEnable
 			if page.dashboard.Config.Enabled {
 				command = TunnelDisable
@@ -536,6 +532,26 @@ func (page *TunnelPage) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 }
 
 func (page *TunnelPage) openCommand(command TunnelCommand, resourceID string) (tea.Cmd, error) {
+	if page.kind == tunnelPageManaged {
+		id := strings.TrimSpace(resourceID)
+		switch command {
+		case TunnelManagedCreate, TunnelManagedUpdate, TunnelManagedDelete:
+			if !page.adminStatus.Access.Manage {
+				return nil, fmt.Errorf("tunnel admin key does not have verified Manage access")
+			}
+		case TunnelManagedRefresh:
+			if id == "" && !page.adminStatus.Access.Manage {
+				return nil, fmt.Errorf("tunnel admin key does not have verified Manage access")
+			}
+			if id != "" && !page.adminStatus.Access.Read && !page.adminStatus.Access.Manage {
+				return nil, fmt.Errorf("tunnel admin key does not have verified Read access")
+			}
+		case TunnelManagedConfigure:
+			if !page.adminStatus.Access.Read && !page.adminStatus.Access.Manage {
+				return nil, fmt.Errorf("tunnel admin key does not have verified Read access")
+			}
+		}
+	}
 	page.err, page.notice = nil, ""
 	page.command, page.targetID = command, strings.TrimSpace(resourceID)
 	switch command {
@@ -601,9 +617,6 @@ func (page *TunnelPage) openCommand(command TunnelCommand, resourceID string) (t
 		if dashboard, err := application.TunnelStatus(); err == nil {
 			page.dashboard = dashboard
 			page.deleteClear = dashboard.Config.ID == page.targetID
-		}
-		if page.deleteClear && !page.dashboard.MCPHTTPEnabled {
-			return nil, fmt.Errorf("cannot delete the configured tunnel while MCP HTTP is disabled")
 		}
 		if page.deleteClear {
 			page.deleteOptions = true
@@ -926,7 +939,7 @@ func (page *TunnelPage) runtimeViewWithFeedback(width int, feedback string) stri
 		"",
 		tunnelSectionPair(adminSection, metadataSection, width),
 		"",
-		component.Muted("At least one MCP transport must remain enabled. Live process state is handled by Runtime."),
+		component.Muted("MCP IPC and stdio remain available when network transports are disabled. Live process state is handled by Runtime."),
 	}
 	return component.BottomHelp(prependPageFeedback(feedback, strings.Join(lines, "\n")), actions, width, page.height)
 }
@@ -935,7 +948,7 @@ func (page *TunnelPage) runtimeHelpBindings() []key.Binding {
 	cfg := page.dashboard.Config
 	configured := tunnel.Configured(cfg)
 	bindings := []key.Binding{component.Binding([]string{"e"}, "e", "configure")}
-	if !cfg.Enabled && configured || cfg.Enabled && page.dashboard.MCPHTTPEnabled {
+	if configured {
 		bindings = append(bindings, component.Binding([]string{"space"}, "space", "toggle"))
 	}
 	if configured {

@@ -152,11 +152,11 @@ func (s *SettingService) compareAndSet(ctx context.Context, key, expected, value
 }
 
 var staticSettingMutationHandlers = map[string]settingMutationHandler{
-	"tunnel.id":                     mutateTrimmedConfigSetting,
-	"tunnel.api_key":                mutateTrimmedConfigSetting,
-	"tunnel.control_plane_base_url": mutateTrimmedConfigSetting,
-	"tunnel.organization_id":        mutateTrimmedConfigSetting,
-	"tunnel.admin.key":              mutateTunnelAdminKey,
+	"transports.openai.id":                     mutateTrimmedConfigSetting,
+	"transports.openai.api_key":                mutateTrimmedConfigSetting,
+	"transports.openai.control_plane_base_url": mutateTrimmedConfigSetting,
+	"transports.openai.organization_id":        mutateTrimmedConfigSetting,
+	"transports.openai.admin.key":              mutateTunnelAdminKey,
 }
 
 func (s *SettingService) ValidateApply(ctx context.Context, changes []SettingChange) error {
@@ -197,7 +197,7 @@ func (s *SettingService) ValidateApply(ctx context.Context, changes []SettingCha
 			}
 			_, err = upstream.NormalizeServer(staged)
 			return err
-		case "tunnel.managed":
+		case "transports.openai.managed":
 			if len(resolved) != 1 {
 				return errors.New("managed tunnel settings are remote mutations and cannot be combined in a multi-setting transaction")
 			}
@@ -234,9 +234,9 @@ func (s *SettingService) ValidateApply(ctx context.Context, changes []SettingCha
 	replaceRuntimeKey, replaceAdminKey := false, false
 	for _, item := range resolved {
 		switch item.spec.Key {
-		case "tunnel.api_key":
+		case "transports.openai.api_key":
 			replaceRuntimeKey = true
-		case "tunnel.admin.key":
+		case "transports.openai.admin.key":
 			replaceAdminKey = true
 		}
 	}
@@ -302,7 +302,7 @@ func (s *SettingService) Apply(ctx context.Context, changes []SettingChange) (re
 		switch dynamicResource {
 		case "upstream.server":
 			return s.applyDynamicUpstreamSettingChanges(ctx, dynamicID, resolved)
-		case "tunnel.managed":
+		case "transports.openai.managed":
 			if len(resolved) != 1 {
 				return SettingApplyResult{}, errors.New("managed tunnel settings are remote mutations and cannot be combined in a multi-setting transaction")
 			}
@@ -384,10 +384,10 @@ func validateSecretSettingConfiguration() error {
 
 func validateMCPAuthEnable(previous, next config.Config, changes []resolvedSettingChange) error {
 	for _, item := range changes {
-		if item.spec.Key == "http.mcp.auth.enabled" && !previous.HTTP.MCP.Auth.Enabled && next.HTTP.MCP.Auth.Enabled {
+		if item.spec.Key == "transports.http.mcp.auth.enabled" && !previous.HTTP.MCP.Auth.Enabled && next.HTTP.MCP.Auth.Enabled {
 			return validateStoredMCPToken(config.RootPath(), next.HTTP.MCP.Auth.TokenHash)
 		}
-		if item.spec.Key == "integrations.cloudflare.auth.enabled" && !previous.Integrations.Cloudflare.Auth.Enabled && next.Integrations.Cloudflare.Auth.Enabled {
+		if item.spec.Key == "transports.cloudflare.auth.enabled" && !previous.Integrations.Cloudflare.Auth.Enabled && next.Integrations.Cloudflare.Auth.Enabled {
 			return validateStoredAuthToken(config.RootPath(), "cloudflare", next.Integrations.Cloudflare.Auth.TokenHash)
 		}
 	}
@@ -399,9 +399,9 @@ func (s *SettingService) applyStaticSettingChanges(ctx context.Context, resolved
 	replaceRuntimeKey, replaceAdminKey := false, false
 	for _, item := range resolved {
 		switch item.spec.Key {
-		case "tunnel.api_key":
+		case "transports.openai.api_key":
 			replaceRuntimeKey = true
-		case "tunnel.admin.key":
+		case "transports.openai.admin.key":
 			replaceAdminKey = true
 		}
 	}
@@ -433,7 +433,7 @@ func (s *SettingService) applyStaticSettingChanges(ctx context.Context, resolved
 		return SettingApplyResult{}, err
 	}
 	if err := validateMCPAuthEnable(previous, next, resolved); err != nil {
-		validateSpan.FailMessage("Canonical setting mutation validation failed", err, tracepkg.String("key", "http.mcp.auth.enabled"))
+		validateSpan.FailMessage("Canonical setting mutation validation failed", err, tracepkg.String("key", "transports.http.mcp.auth.enabled"))
 		return SettingApplyResult{}, err
 	}
 	if err := s.validateApprovalExplainEnable(ctx, previous, next, resolved); err != nil {
@@ -457,12 +457,12 @@ func (s *SettingService) applyStaticSettingChanges(ctx context.Context, resolved
 				mutation.Operation = config.TunnelCredentialClear
 			}
 			switch item.spec.Key {
-			case "tunnel.api_key":
+			case "transports.openai.api_key":
 				if !item.change.Unset {
 					mutation.Value = next.Tunnel.APIKey
 				}
 				mutations.RuntimeKey = mutation
-			case "tunnel.admin.key":
+			case "transports.openai.admin.key":
 				if !item.change.Unset {
 					mutation.Value = next.Tunnel.Admin.Key
 				}
@@ -648,7 +648,7 @@ func resolveSettingChanges(changes []SettingChange) ([]resolvedSettingChange, er
 	seen := make(map[string]struct{}, len(changes))
 	adminScopes := 0
 	for _, change := range changes {
-		change.Key = strings.TrimSpace(change.Key)
+		change.Key = config.CanonicalFieldKey(change.Key)
 		if change.Key == "" {
 			return nil, errors.New("setting key is required")
 		}
@@ -662,7 +662,7 @@ func resolveSettingChanges(changes []SettingChange) ([]resolvedSettingChange, er
 		if change.Unset && !spec.Clearable && !spec.DefaultReset {
 			return nil, fmt.Errorf("setting %q cannot be cleared or reset", change.Key)
 		}
-		if (spec.Key == "tunnel.api_key" || spec.Key == "tunnel.admin.key") && !change.Unset && strings.TrimSpace(change.Value) == "" {
+		if (spec.Key == "transports.openai.api_key" || spec.Key == "transports.openai.admin.key") && !change.Unset && strings.TrimSpace(change.Value) == "" {
 			return nil, fmt.Errorf("setting %q requires a nonempty credential; unset it explicitly to clear", change.Key)
 		}
 		identity := spec.Key
@@ -673,7 +673,7 @@ func resolveSettingChanges(changes []SettingChange) ([]resolvedSettingChange, er
 			return nil, fmt.Errorf("duplicate setting mutation: %s", identity)
 		}
 		switch spec.Key {
-		case "tunnel.admin.organization_id", "tunnel.admin.workspace_id", "tunnel.admin.tenant_id":
+		case "transports.openai.admin.organization_id", "transports.openai.admin.workspace_id", "transports.openai.admin.tenant_id":
 			adminScopes++
 			if adminScopes > 1 {
 				return nil, errors.New("tunnel admin mutation must configure exactly one organization, workspace, or tenant scope")
@@ -898,10 +898,10 @@ func settingChangeForAdminScope(scope tunnel.AdminScope) (SettingChange, error) 
 	}
 	switch {
 	case scope.OrganizationID != "":
-		return SettingChange{Key: "tunnel.admin.organization_id", Value: scope.OrganizationID}, nil
+		return SettingChange{Key: "transports.openai.admin.organization_id", Value: scope.OrganizationID}, nil
 	case scope.WorkspaceID != "":
-		return SettingChange{Key: "tunnel.admin.workspace_id", Value: scope.WorkspaceID}, nil
+		return SettingChange{Key: "transports.openai.admin.workspace_id", Value: scope.WorkspaceID}, nil
 	default:
-		return SettingChange{Key: "tunnel.admin.tenant_id", Value: scope.TenantID}, nil
+		return SettingChange{Key: "transports.openai.admin.tenant_id", Value: scope.TenantID}, nil
 	}
 }

@@ -54,11 +54,11 @@ func tunnelAdminCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "admin", Short: "Manage OpenAI tunnel administration"}
 	cmd.AddCommand(
 		tunnelAdminKeyCommand(),
-		tunnelAdminScopeCommand("organization", "tunnel.admin.organization_id"),
-		tunnelAdminScopeCommand("workspace", "tunnel.admin.workspace_id"),
-		tunnelAdminScopeCommand("tenant", "tunnel.admin.tenant_id"),
-		scopedToggleCommand("enable", "Enable OpenAI tunnel administration", "Tunnel administration enabled", "tunnel.admin.enabled", true),
-		scopedToggleCommand("disable", "Disable OpenAI tunnel administration", "Tunnel administration disabled", "tunnel.admin.enabled", false),
+		tunnelAdminScopeCommand("organization", "transports.openai.admin.organization_id"),
+		tunnelAdminScopeCommand("workspace", "transports.openai.admin.workspace_id"),
+		tunnelAdminScopeCommand("tenant", "transports.openai.admin.tenant_id"),
+		scopedToggleCommand("enable", "Enable OpenAI tunnel administration", "Tunnel administration enabled", "transports.openai.admin.enabled", true),
+		scopedToggleCommand("disable", "Disable OpenAI tunnel administration", "Tunnel administration disabled", "transports.openai.admin.enabled", false),
 		tunnelAdminVerifyCommand(),
 	)
 	return cmd
@@ -131,7 +131,7 @@ func tunnelAdminKeySetCommand() *cobra.Command {
 				value := scopeFlags.scope()
 				scope = &value
 			}
-			if _, err := settingService().SetWithOptions(cmd.Context(), "tunnel.admin.key", key, application.SettingSetOptions{TunnelAdminScope: scope, SecretSource: keySource}); err != nil {
+			if _, err := settingService().SetWithOptions(cmd.Context(), "transports.openai.admin.key", key, application.SettingSetOptions{TunnelAdminScope: scope, SecretSource: keySource}); err != nil {
 				return err
 			}
 			status, err := application.TunnelAdminKeyStatusContext(cmd.Context())
@@ -152,7 +152,7 @@ func tunnelAdminKeySetCommand() *cobra.Command {
 	cmd.Flags().StringVar(&adminKey, "admin-key", "", "OpenAI admin API key (compatibility; may be retained by process listings)")
 	cmd.Flags().StringVar(&fromEnv, "from-env", "", "Read the admin API key from this environment variable")
 	scopeFlags.add(cmd)
-	return markScopedSettings(cmd, "tunnel.admin.key", "tunnel.admin.organization_id", "tunnel.admin.workspace_id", "tunnel.admin.tenant_id")
+	return markScopedSettings(cmd, "transports.openai.admin.key", "transports.openai.admin.organization_id", "transports.openai.admin.workspace_id", "transports.openai.admin.tenant_id")
 }
 
 func tunnelAdminKeyStatusCommand() *cobra.Command {
@@ -179,13 +179,13 @@ func tunnelAdminVerifyCommand() *cobra.Command {
 
 func markTunnelAdminVerifySettings(cmd *cobra.Command) *cobra.Command {
 	return markScopedSettings(cmd,
-		"tunnel.admin.key",
-		"tunnel.admin.organization_id",
-		"tunnel.admin.workspace_id",
-		"tunnel.admin.tenant_id",
-		"tunnel.admin.verified",
-		"tunnel.admin.read_access",
-		"tunnel.admin.manage_access",
+		"transports.openai.admin.key",
+		"transports.openai.admin.organization_id",
+		"transports.openai.admin.workspace_id",
+		"transports.openai.admin.tenant_id",
+		"transports.openai.admin.verified",
+		"transports.openai.admin.read_access",
+		"transports.openai.admin.manage_access",
 	)
 }
 
@@ -193,7 +193,7 @@ func runTunnelAdminVerify(cmd *cobra.Command, _ []string) error {
 	logCommandVerbose(cmd, "TUNNEL", "tunnel.admin.key.verifying", "Preparing stored tunnel admin key verification")
 	ctx, cancel := context.WithTimeout(cmd.Context(), tunnelAdminTimeout)
 	defer cancel()
-	if _, err := settingService().Verify(ctx, "tunnel.admin.key"); err != nil {
+	if _, err := settingService().Verify(ctx, "transports.openai.admin.key"); err != nil {
 		return err
 	}
 	status, err := application.TunnelAdminKeyStatusContext(ctx)
@@ -211,7 +211,7 @@ func runTunnelAdminVerify(cmd *cobra.Command, _ []string) error {
 func tunnelAdminKeyRemoveCommand() *cobra.Command {
 	return &cobra.Command{Use: "remove", Short: "Remove the stored tunnel admin key and verification scope", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
 		logCommandVerbose(cmd, "TUNNEL", "tunnel.admin.key.removing", "Removing stored tunnel admin key")
-		if _, err := settingService().Unset(cmd.Context(), "tunnel.admin.key"); err != nil {
+		if _, err := settingService().Unset(cmd.Context(), "transports.openai.admin.key"); err != nil {
 			return err
 		}
 		renderMutationSuccess(cmd, "Admin key removed")

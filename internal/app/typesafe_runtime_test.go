@@ -234,7 +234,8 @@ func TestTypeSafeRuntimeWiresMemorySearchAndApprovalRiskThroughOneSystemOneClien
 				t.Fatalf("%s-risk review result=%#v stat=%v", class, result, statErr)
 			}
 		case "critical":
-			if !result.IsError || result.StructuredContent != nil || !os.IsNotExist(statErr) {
+			if !result.IsError || result.StructuredContent == nil || !os.IsNotExist(statErr) || len(result.Content) == 0 ||
+				!strings.Contains(result.Content[0].Text, "semantic risk critical") || !strings.Contains(result.Content[0].Text, ": deny") {
 				t.Fatalf("critical-risk deny result=%#v stat=%v", result, statErr)
 			}
 		}

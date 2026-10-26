@@ -53,6 +53,7 @@ func TestParseRoute(t *testing.T) {
 		{[]string{"agent", "spawn"}, Route{Kind: RouteAgents, Action: "spawn"}},
 		{[]string{"agents", "agent_0123456789abcdef"}, Route{Kind: RouteAgents, ResourceID: "agent_0123456789abcdef"}},
 		{[]string{"agents", "agent_0123456789abcdef", "send"}, Route{Kind: RouteAgents, ResourceID: "agent_0123456789abcdef", Action: "send"}},
+		{[]string{"agents", "agent_0123456789abcdef", "reasoning"}, Route{Kind: RouteAgents, ResourceID: "agent_0123456789abcdef", Action: "reasoning"}},
 		{[]string{"completions"}, Route{Kind: RouteCompletions}},
 		{[]string{"completion", "completion_abc"}, Route{Kind: RouteCompletions, ResourceID: "completion_abc"}},
 		{[]string{"config", "runtime.port"}, Route{Kind: RouteConfig, ResourceID: "runtime.port"}},
@@ -92,9 +93,6 @@ func TestParseEditorRoutes(t *testing.T) {
 		{[]string{"tunnel", "edit"}, Route{Kind: RouteTunnel, Action: "edit"}},
 		{[]string{"tunnel", "admin-key", "edit"}, Route{Kind: RouteTunnel, Section: "admin-key", Action: "edit"}},
 		{[]string{"config", "runtime.port", "edit"}, Route{Kind: RouteConfig, ResourceID: "runtime.port", Action: "edit"}},
-		{[]string{"config", "storage", "convert"}, Route{Kind: RouteConfig, Section: "storage", Action: "convert"}},
-		{[]string{"config", "storage", "export"}, Route{Kind: RouteConfig, Section: "storage", Action: "export"}},
-		{[]string{"config", "storage", "import"}, Route{Kind: RouteConfig, Section: "storage", Action: "import"}},
 		{[]string{"runtime", "install"}, Route{Kind: RouteRuntime, Action: "install"}},
 		{[]string{"runtime", "update"}, Route{Kind: RouteRuntime, Action: "update"}},
 		{[]string{"requests", "create-test"}, Route{Kind: RouteRequests, Action: "create-test"}},
@@ -124,6 +122,9 @@ func TestParseEditorRoutesRejectsMalformedPaths(t *testing.T) {
 		{"tunnel", "admin-key"},
 		{"tunnels", "tun_1", "create"},
 		{"config", "storage", "edit"},
+		{"config", "storage", "convert"},
+		{"config", "storage", "export"},
+		{"config", "storage", "import"},
 		{"runtime", "install", "extra"},
 		{"requests", "req_1", "approve"},
 		{"llm", "create", "extra"},
@@ -154,10 +155,6 @@ func TestEditorRouteStacksFollowSemanticAncestry(t *testing.T) {
 		{
 			Route{Kind: RouteWorkspaces, ResourceID: "ws_1", Section: "access", Action: "add"},
 			[]Route{{Kind: RouteWorkspaces}, {Kind: RouteWorkspaces, ResourceID: "ws_1"}, {Kind: RouteWorkspaces, ResourceID: "ws_1", Section: "access"}, {Kind: RouteWorkspaces, ResourceID: "ws_1", Section: "access", Action: "add"}},
-		},
-		{
-			Route{Kind: RouteConfig, Section: "storage", Action: "export"},
-			[]Route{{Kind: RouteConfig}, {Kind: RouteConfig, ResourceID: "storage"}, {Kind: RouteConfig, Section: "storage", Action: "export"}},
 		},
 		{
 			Route{Kind: RouteTunnel, Section: "admin-key", Action: "edit"},
@@ -216,7 +213,6 @@ func TestRouteBreadcrumbLabelsUseNavigableAncestry(t *testing.T) {
 		{Route{Kind: RouteLogsExec, ResourceID: "exec_demo"}, []string{"Command Execution", "exec_demo"}},
 		{Route{Kind: RouteLogsTools}, []string{"Tool Calls"}},
 		{Route{Kind: RouteLogsTools, ResourceID: "call_demo"}, []string{"Tool Calls", "call_demo"}},
-		{Route{Kind: RouteConfig, Section: "storage", Action: "export"}, []string{"Config", "Storage", "Export"}},
 	}
 	for _, test := range tests {
 		_, labels := routeBreadcrumb(test.route)
@@ -266,8 +262,7 @@ func TestRouteBreadcrumbInventoryCoversAllChildFamilies(t *testing.T) {
 		{Kind: RouteLogsTools},
 		{Kind: RouteLogsTools, ResourceID: "call_a"},
 		{Kind: RouteConfig, ResourceID: "shell"},
-		{Kind: RouteConfig, ResourceID: "http.mcp.port", Action: "edit"},
-		{Kind: RouteConfig, Section: "storage", Action: "export"},
+		{Kind: RouteConfig, ResourceID: "transports.http.mcp.port", Action: "edit"},
 		{Kind: RouteRuntime, ResourceID: "service"},
 		{Kind: RouteRuntime, Action: "install"},
 	}

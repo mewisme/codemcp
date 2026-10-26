@@ -186,8 +186,6 @@ func classifyCommandFailure(cmd *cobra.Command, err error) commandFailure {
 		return commandFailure{Title: "Clearing runtime logs requires confirmation", Actions: []commandFailureAction{{Title: "Confirm log deletion", Command: "cm logs clear --force"}}}
 	case errors.Is(err, application.ErrConfigurationExists):
 		return commandFailure{Title: "Configuration already exists", Actions: []commandFailureAction{{Title: "Reinitialize and rotate tokens", Command: "cm init --force"}}}
-	case errors.Is(err, application.ErrRuntimeImportActive):
-		return commandFailure{Title: "Running runtime blocks configuration import", Actions: []commandFailureAction{{Title: "Stop the managed runtime", Command: "cm down"}}}
 	case errors.Is(err, workspace.ErrNotFound):
 		return commandFailure{Title: "Workspace not found", Actions: []commandFailureAction{{Title: "List registered workspaces", Command: "cm workspace list"}}}
 	case errors.Is(err, workspace.ErrUnavailable):

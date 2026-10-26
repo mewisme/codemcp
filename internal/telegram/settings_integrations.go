@@ -111,7 +111,6 @@ func (ui *Interface) settingListScreen(owner ViewOwner, state ActionState, items
 	rich := BuildRichPresentation(
 		RichBlock{Kind: RichHeading, Title: title, Text: subtitle},
 		RichBlock{Kind: RichList, Items: list},
-		RichBlock{Kind: RichDetails, Title: "Config import/export", Text: "Portable exports exclude managed secrets. Import requires the managed runtime to be stopped."},
 	)
 	return Screen{Rich: rich, Keyboard: BoundedActionGroups(ActionGroups{
 		Primary:    []Button{search, batch, tools},
@@ -122,10 +121,6 @@ func (ui *Interface) settingListScreen(owner ViewOwner, state ActionState, items
 
 func (ui *Interface) configToolsScreen(owner ViewOwner, state ActionState) (Screen, error) {
 	patch, err := ui.stateButton(owner, "Patch", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteSettings, Operation: capability.ConfigPatch, InputKind: inputConfigPatch, SecretInput: true})
-	if err != nil {
-		return Screen{}, err
-	}
-	export, err := ui.stateButton(owner, "Export config", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteSettings, Operation: capability.ConfigExport})
 	if err != nil {
 		return Screen{}, err
 	}
@@ -155,10 +150,9 @@ func (ui *Interface) configToolsScreen(owner ViewOwner, state ActionState) (Scre
 		return Screen{}, err
 	}
 	return Screen{Rich: BuildRichPresentation(
-		RichBlock{Kind: RichHeading, Title: "Config tools", Text: "Configuration, validation, export, and notification tools"},
-		RichBlock{Kind: RichDetails, Title: "Import", Text: "Import is unavailable while the managed runtime is active. Stop the runtime before importing configuration locally."},
+		RichBlock{Kind: RichHeading, Title: "Config tools", Text: "Configuration, validation, and notification tools"},
 	), Keyboard: BoundedActionGroups(ActionGroups{
-		Primary:    []Button{patch, export, snapshot},
+		Primary:    []Button{patch, snapshot},
 		Secondary:  []Button{verify, path, notifications},
 		Navigation: []Button{back, home},
 	})}, nil
@@ -274,7 +268,7 @@ func (ui *Interface) integrationsScreen(ctx context.Context, owner ViewOwner) (S
 		label string
 	}{
 		{"ponytail", "Ponytail"}, {"caveman", "Caveman"}, {"fanout", "Fanout"}, {"rtk", "RTK"},
-		{"codegraph", "CodeGraph"}, {"cf", "Cloudflare Quick Tunnel"}, {"typesafe", "TypeSafe"}, {"telemetry", "Telemetry"},
+		{"codegraph", "CodeGraph"}, {"typesafe", "TypeSafe"}, {"telemetry", "Telemetry"},
 	}
 	items := make([]string, 0, len(entries))
 	buttons := make([]Button, 0, len(entries))
@@ -586,12 +580,12 @@ func (ui *Interface) codeGraphScreen(owner ViewOwner, status codegraph.Status) (
 }
 
 func (ui *Interface) cfTunnelIntegrationScreen(owner ViewOwner, status cftunnel.Status) (Screen, error) {
-	probe, err := ui.stateButton(owner, "Probe", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteIntegrations, Operation: capability.IntegrationCFProbe})
+	probe, err := ui.stateButton(owner, "Probe", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteNetwork, Operation: capability.IntegrationCFProbe})
 	if err != nil {
 		return Screen{}, err
 	}
 	primary := []Button{probe}
-	back, _ := ui.backButton(owner, RouteIntegrations)
+	back, _ := ui.backButton(owner, RouteNetwork)
 	home, _ := ui.homeButton(owner)
 	return Screen{Rich: BuildRichPresentation(cfTunnelStatusBlocks(status, "")...), Keyboard: BoundedActionGroups(ActionGroups{
 		Primary: primary, Navigation: []Button{back, home},
@@ -621,7 +615,7 @@ func cfTunnelStatusBlocks(status cftunnel.Status, reportedVersion string) []Rich
 		{Kind: RichHeading, Title: "Cloudflare Tunnel"},
 		StateBlock(statusTone(state), displayState(state), ""),
 		{Kind: RichFields, Title: "Embedded module", Rows: rows},
-		{Kind: RichDetails, Title: "Quick / Managed ingress", Text: "Quick serves authenticated MCP entirely in memory. Managed uses a Cloudflare Dashboard connector token from a named environment variable. Configure integrations.cloudflare.quick.enabled and integrations.cloudflare.managed.enabled independently. Module linkage is not live connection status. OpenAI Secure MCP Tunnel remains separate."},
+		{Kind: RichDetails, Title: "Quick / Managed ingress", Text: "Quick serves authenticated MCP entirely in memory. Managed uses a Cloudflare Dashboard connector token from a named environment variable. Configure transports.cloudflare.quick.enabled and transports.cloudflare.managed.enabled independently. Cloudflare MCP authentication is separate from HTTP loopback authentication. Module linkage is not live connection status. OpenAI Secure MCP Tunnel remains separate."},
 	}
 	if status.Source == cftunnel.SourceUnavailable {
 		blocks = append(blocks, NoticeBlock(ToneWarning, "Unavailable", "Rebuild CodeMCP with go.mewis.me/cf-tunnel linked."))
@@ -906,7 +900,7 @@ func (ui *Interface) settingsInputFlow(ctx context.Context, state ActionState) (
 			Key: "changes", Label: "Setting changes",
 			Description: "Enter one change per line as key=value. Prefix a key with ! to unset it. The reply is protected because a batch may contain secret values.",
 			Kind:        inputFlowMultiline, Required: true, Secret: true, Placeholder: "key=value",
-			Example: "http.mcp.port=4000\nintegrations.ponytail.mode=full\n!optional.key",
+			Example: "transports.http.mcp.port=4000\nintegrations.ponytail.mode=full\n!optional.key",
 			Validate: func(value string) error {
 				_, err := parseSettingFlowChanges(value)
 				return err
@@ -1120,23 +1114,6 @@ func (ui *Interface) settingsOperationResultScreen(ctx context.Context, owner Vi
 		return Screen{Rich: BuildRichPresentation(
 			RichBlock{Kind: RichHeading, Title: "Credential rotated", Text: "Sensitive credential sent separately"},
 			RichBlock{Kind: RichDetails, Title: "History policy", Text: "The generated value was sent using Telegram protected-content handling and is omitted from this ordinary administration message."},
-		), Keyboard: BoundedActionGroups(ActionGroups{Navigation: []Button{back, home}})}, true, nil
-	case application.ConfigExportDocument:
-		if err := ui.runtime.SendDocument(ctx, owner.ChatID, DocumentUpload{
-			FileName: result.FileName, ContentType: "application/json", Data: result.Data,
-			Caption: "Portable CodeMCP configuration export · managed secrets excluded", ProtectContent: true,
-		}); err != nil {
-			return Screen{}, true, err
-		}
-		back, err := ui.backButton(owner, RouteSettings)
-		if err != nil {
-			return Screen{}, true, err
-		}
-		home, _ := ui.homeButton(owner)
-		return Screen{Rich: BuildRichPresentation(
-			RichBlock{Kind: RichHeading, Title: "Configuration exported"},
-			StateBlock(ToneSuccess, "Export sent", "The portable configuration was sent as a protected document."),
-			RichBlock{Kind: RichDetails, Title: "Secret policy", Text: "Managed secrets and runtime-only state are excluded from portable exports."},
 		), Keyboard: BoundedActionGroups(ActionGroups{Navigation: []Button{back, home}})}, true, nil
 	case application.TelemetryStatus:
 		screen, err := ui.telemetryScreen(owner, result)

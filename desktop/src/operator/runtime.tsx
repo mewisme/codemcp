@@ -62,6 +62,7 @@ import { RuntimeDiagnosticsPanel } from "./runtime-diagnostics"
 import { RuntimeObservabilityPanel } from "./runtime-observability"
 import { RuntimeReadiness } from "./runtime-readiness"
 import { RuntimeSecurityPanel } from "./runtime-security"
+import { RuntimeTransportsPanel } from "./runtime-transports"
 import { RuntimeUpdateInspector } from "./runtime-update-inspection"
 
 const DesktopSetupDashboard = lazy(() =>
@@ -203,7 +204,9 @@ export function DesktopRuntimeOperatorPage({
     const requested = initialSection
     return requested === "developer" && developerModeEnabled
       ? "developer"
-      : requested === "diagnostics" || requested === "configuration"
+      : requested === "diagnostics" ||
+          requested === "configuration" ||
+          requested === "transports"
         ? requested
         : "components"
   })
@@ -212,7 +215,9 @@ export function DesktopRuntimeOperatorPage({
     const requested =
       initialSection === "developer" && developerModeEnabled
         ? "developer"
-        : initialSection === "diagnostics" || initialSection === "configuration"
+        : initialSection === "diagnostics" ||
+            initialSection === "configuration" ||
+            initialSection === "transports"
           ? initialSection
           : "components"
     queueMicrotask(() => setActiveSection(requested))
@@ -268,6 +273,7 @@ export function DesktopRuntimeOperatorPage({
       >
         <TabsTrigger value="components">Components</TabsTrigger>
         <TabsTrigger value="configuration">Configuration</TabsTrigger>
+        <TabsTrigger value="transports">MCP transports</TabsTrigger>
         <TabsTrigger value="observability">
           Telemetry & notifications
         </TabsTrigger>
@@ -552,6 +558,19 @@ export function DesktopRuntimeOperatorPage({
               </p>
             )}
           </div>
+        </ScrollArea>
+      </TabsContent>
+      <TabsContent value="transports" className="m-0 min-h-0 flex-1">
+        <ScrollArea className="h-full">
+          <RuntimeTransportsPanel
+            key={`${target?.target_id}:${generation}:${runId}`}
+            binding={{
+              targetId: session?.targetId ?? "",
+              generation: session?.generation,
+              runId: session?.runId,
+              connected: phase === "connected",
+            }}
+          />
         </ScrollArea>
       </TabsContent>
       <TabsContent value="security" className="m-0 min-h-0 flex-1">

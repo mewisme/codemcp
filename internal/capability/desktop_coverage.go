@@ -843,13 +843,13 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 					row.Reason = "First-class Runtime Configuration inspector renders verified owner settings under bounded scroll; Go and UI reject secret leakage and old-run replies."
 				}
 			}
-		case ConfigList, ConfigGet, ConfigVerify, ConfigExport:
+		case ConfigList, ConfigGet, ConfigVerify:
 			if row.State == DesktopCoverageGap && row.Mode == DesktopModeNormal {
 				row.State = DesktopCoverageLive
 				row.ResourceScope = "Current authenticated Desktop target/run/generation and canonical Go configuration owner"
 				row.Availability = "Go-owned current runtime configuration; malformed/unbound requests fail closed and missing settings or invalid verification return errors"
-				row.Preconditions = "Authenticated current Desktop operator session, presentation-safe read results; safe export additionally requires explicit native confirmation"
-				row.Progress = "Typed Go setting, verify result or excluded-secret export receipt; no raw credentials or client-created status"
+				row.Preconditions = "Authenticated current Desktop operator session and presentation-safe read results"
+				row.Progress = "Typed Go setting or verify result, without raw credentials or client-created status"
 				row.SourceEvidence = "desktop/src/operator/runtime-security-model.ts; desktop/src/operator/runtime-security.tsx; desktop/src/operator/integrations/model.ts; internal/application/settings_operations.go; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go"
 				switch spec.ID {
 				case ConfigList:
@@ -881,15 +881,6 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 						"internal/runtime/desktoptransport/config_security_contract_test.go#TestDesktopConfigurationVerifyAuthenticatedGoOwner",
 					}
 					row.Reason = "Dedicated Runtime Security Verify action, bounded output and Go config validation are proven against valid/invalid offline fixtures."
-				case ConfigExport:
-					row.TypedInput = "config.export {}, confirmed=true, bound to current authenticated operator run"
-					row.TypedOutput = "ConfigExportDocument with Go-authored portable bundle policy secret_policy=excluded and no managed credential data"
-					row.TestEvidence = []string{
-						"desktop/src/operator/runtime-config-contract.test.ts#requires explicit true native confirmation for the visible safe-export handler and rejects unsafe bundles",
-						"internal/runtime/desktoptransport/config_security_contract_test.go#TestDesktopConfigurationExportConfirmedSecretExcludedGoOwner",
-						"internal/application/settings_operations_test.go#TestConfigExportOperationExcludesManagedSecrets",
-					}
-					row.Reason = "Explicit confirmed Desktop safe export and authenticated Go owner portable document excluding managed secrets are verified; raw export authority remains Go-only."
 				}
 			}
 		case AuthStatus, AuthMCPEnable, AuthMCPDisable:

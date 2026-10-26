@@ -1,15 +1,64 @@
 package telegram
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/integrations/cftunnel"
+	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
 	"go.mewis.me/codemcp/internal/tunnel"
 	"go.mewis.me/codemcp/internal/upstream"
 )
+
+func TestNetworkScreenPresentsIndependentLiveTransportStatus(t *testing.T) {
+	ui, owner := newDomainTestInterface(t, &domainTestDispatcher{})
+	ui.runtimeStatus = func(context.Context) (runtimecontrol.RuntimeStatus, bool, error) {
+		return runtimecontrol.RuntimeStatus{
+			ServerEnabled: true, ServerPort: 37421,
+			CloudflareQuickURL:   "https://quick.example.com/mcp",
+			CloudflareManagedURL: "https://managed.example.com/mcp",
+			TunnelEnabled:        true, TunnelReady: true,
+		}, true, nil
+	}
+	screen, err := ui.networkScreen(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := RichFallback(screen.Rich).Text
+	for _, part := range []string{"MCP transports", "Enabled on port 37421", "https://quick.example.com/mcp", "https://managed.example.com/mcp", "Connected"} {
+		if !strings.Contains(text, part) {
+			t.Fatalf("live network status missing %q: %s", part, text)
+		}
+	}
+	if strings.Contains(text, "Listening on port") {
+		t.Fatal("configuration alone must not claim an HTTP listener")
+	}
+	buttons := keyboardLabels(screen.Keyboard)
+	for _, name := range []string{"HTTP MCP settings", "Cloudflare MCP settings", "OpenAI MCP settings", "Cloudflare Quick / Managed", "Secure MCP Tunnel"} {
+		if !strings.Contains(buttons, name) {
+			t.Fatalf("network navigation missing %q: %s", name, buttons)
+		}
+	}
+	if got := liveCloudflareURL("https://public.example.com/mcp?token=private"); got != "Invalid endpoint" {
+		t.Fatalf("unsafe public URL displayed: %s", got)
+	}
+	if got := liveCloudflareURL("https://public.example.com:8443/mcp"); got != "Invalid endpoint" {
+		t.Fatalf("nonstandard public URL port displayed: %s", got)
+	}
+	ui.runtimeStatus = func(context.Context) (runtimecontrol.RuntimeStatus, bool, error) {
+		return runtimecontrol.RuntimeStatus{}, false, nil
+	}
+	offline, err := ui.networkScreen(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(RichFallback(offline.Rich).Text, "https://quick.example.com") {
+		t.Fatal("stale URL leaked while runtime was offline")
+	}
+}
 
 func TestCFTunnelScreenExposesLinkedModuleWithoutSecondTunnelAuthority(t *testing.T) {
 	status := cftunnel.Status{
@@ -23,7 +72,7 @@ func TestCFTunnelScreenExposesLinkedModuleWithoutSecondTunnelAuthority(t *testin
 		t.Fatal(err)
 	}
 	text := RichFallback(screen.Rich).Text
-	for _, want := range []string{"Cloudflare Tunnel", "v0.1.1", "Telegram Logs Mini App", "Secure MCP Tunnel remains separate", "integrations.cloudflare.quick.enabled", "integrations.cloudflare.managed.enabled"} {
+	for _, want := range []string{"Cloudflare Tunnel", "v0.1.1", "Telegram Logs Mini App", "Secure MCP Tunnel remains separate", "transports.cloudflare.quick.enabled", "transports.cloudflare.managed.enabled"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("cf-tunnel screen missing %q: %q", want, text)
 		}

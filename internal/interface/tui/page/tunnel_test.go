@@ -178,7 +178,7 @@ func TestTunnelRuntimeConfigureEditorSwitchValidationAndCancel(t *testing.T) {
 	}
 	_ = page.Init()
 	plain := ansi.Strip(page.View(100, 28))
-	if !strings.Contains(plain, "Enabled (at least one MCP transport must remain enabled) [ ENABLED ]") || strings.Contains(plain, "runtime-secret") {
+	if !strings.Contains(plain, "Enabled (IPC and stdio remain available when disabled) [ ENABLED ]") || strings.Contains(plain, "runtime-secret") {
 		t.Fatalf("configure editor view=%q", plain)
 	}
 	updated, _ := page.Update(tea.KeyPressMsg{Code: tea.KeySpace})
@@ -203,6 +203,30 @@ func TestTunnelRuntimeConfigureEditorSwitchValidationAndCancel(t *testing.T) {
 	navigate, ok := cancel().(NavigateMsg)
 	if !ok || strings.Join(navigate.Path, "/") != "tunnel" {
 		t.Fatalf("cancel navigation=%#v", navigate)
+	}
+}
+
+func TestTunnelRuntimeCanDisableNetworkIngressWithoutHTTPListener(t *testing.T) {
+	setupTunnelPageConfig(t, tunnel.Config{Enabled: true, ID: "tunnel_demo", APIKey: "runtime-secret"})
+	page, err := NewTunnelDashboard(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.dashboard.MCPHTTPEnabled {
+		t.Fatal("fixture unexpectedly enabled MCP HTTP")
+	}
+	_, cmd := page.Update(tea.KeyPressMsg{Code: tea.KeySpace})
+	if cmd == nil || page.overlay != tunnelOverlayOperation {
+		t.Fatalf("tunnel disable cmd=%t overlay=%d", cmd != nil, page.overlay)
+	}
+	result, ok := cmd().(tunnelOperationMsg)
+	if !ok || result.err != nil {
+		t.Fatalf("tunnel disable result=%#v", result)
+	}
+	page.Update(result)
+	loaded, err := config.Load()
+	if err != nil || loaded.Tunnel.Enabled || loaded.HTTP.MCP.Enabled {
+		t.Fatalf("network transports http=%t tunnel=%t err=%v", loaded.HTTP.MCP.Enabled, loaded.Tunnel.Enabled, err)
 	}
 }
 
@@ -361,7 +385,7 @@ func TestManagedTunnelRefreshPersistsCacheAndUpdatePrefetchesRemoteState(t *test
 		}
 	}))
 	defer server.Close()
-	setupTunnelPageConfig(t, tunnel.Config{Admin: tunnel.AdminConfig{Key: "admin-secret", WorkspaceID: "ws_admin"}, ControlPlaneBaseURL: server.URL})
+	setupTunnelPageConfig(t, tunnel.Config{Admin: tunnel.AdminConfig{Key: "admin-secret", WorkspaceID: "ws_admin", ReadAccess: true, ManageAccess: true}, ControlPlaneBaseURL: server.URL})
 	if _, err := config.SaveTunnelMetadata(tunnel.Metadata{ID: "stale", Name: "Stale"}); err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +446,7 @@ func TestManagedTunnelEditPrefetchEscapeReturnsToDetail(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	defer server.Close()
-	setupTunnelPageConfig(t, tunnel.Config{Admin: tunnel.AdminConfig{Key: "admin-secret", WorkspaceID: "ws_admin"}, ControlPlaneBaseURL: server.URL})
+	setupTunnelPageConfig(t, tunnel.Config{Admin: tunnel.AdminConfig{Key: "admin-secret", WorkspaceID: "ws_admin", ReadAccess: true, ManageAccess: true}, ControlPlaneBaseURL: server.URL})
 	page, err := NewManagedTunnelsRouteAction(t.Context(), "tunnel_one", "", "edit")
 	if err != nil {
 		t.Fatal(err)
@@ -467,7 +491,7 @@ func TestManagedTunnelEditPrefetchFailureShowsExplicitWrappedErrorState(t *testi
 		http.Error(w, "remote tunnel unavailable", http.StatusBadGateway)
 	}))
 	defer server.Close()
-	setupTunnelPageConfig(t, tunnel.Config{Admin: tunnel.AdminConfig{Key: "admin-secret", WorkspaceID: "ws_admin"}, ControlPlaneBaseURL: server.URL})
+	setupTunnelPageConfig(t, tunnel.Config{Admin: tunnel.AdminConfig{Key: "admin-secret", WorkspaceID: "ws_admin", ReadAccess: true, ManageAccess: true}, ControlPlaneBaseURL: server.URL})
 	page, err := NewManagedTunnelsRouteAction(t.Context(), "tunnel_one", "", "edit")
 	if err != nil {
 		t.Fatal(err)
@@ -507,7 +531,7 @@ func TestManagedTunnelRefreshCancellationIgnoresLateResult(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	defer server.Close()
-	setupTunnelPageConfig(t, tunnel.Config{Admin: tunnel.AdminConfig{Key: "admin-secret", WorkspaceID: "ws_admin"}, ControlPlaneBaseURL: server.URL})
+	setupTunnelPageConfig(t, tunnel.Config{Admin: tunnel.AdminConfig{Key: "admin-secret", WorkspaceID: "ws_admin", ReadAccess: true, ManageAccess: true}, ControlPlaneBaseURL: server.URL})
 	page, err := NewManagedTunnels(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -541,7 +565,7 @@ func TestManagedTunnelRefreshCancellationIgnoresLateResult(t *testing.T) {
 }
 
 func TestManagedTunnelDeleteSelectedRuntimeOffersClearConfigChoice(t *testing.T) {
-	setupTunnelPageConfig(t, tunnel.Config{Enabled: true, ID: "tunnel_selected", APIKey: "runtime-secret", Admin: tunnel.AdminConfig{Key: "admin-secret", WorkspaceID: "ws_admin"}})
+	setupTunnelPageConfig(t, tunnel.Config{Enabled: true, ID: "tunnel_selected", APIKey: "runtime-secret", Admin: tunnel.AdminConfig{Key: "admin-secret", WorkspaceID: "ws_admin", ReadAccess: true, ManageAccess: true}})
 	if _, err := config.SaveTunnelMetadata(tunnel.Metadata{ID: "tunnel_selected", Name: "Selected"}); err != nil {
 		t.Fatal(err)
 	}
@@ -602,7 +626,7 @@ func TestManagedTunnelUpdateAndConfigureFailuresKeepDraft(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"tunnel_one","name":"Remote","description":"fresh","workspace_ids":["ws_admin"]}`))
 	}))
 	defer server.Close()
-	setupTunnelPageConfig(t, tunnel.Config{Admin: tunnel.AdminConfig{Key: "admin-secret", WorkspaceID: "ws_admin"}, ControlPlaneBaseURL: server.URL})
+	setupTunnelPageConfig(t, tunnel.Config{Admin: tunnel.AdminConfig{Key: "admin-secret", WorkspaceID: "ws_admin", ReadAccess: true, ManageAccess: true}, ControlPlaneBaseURL: server.URL})
 	edit, err := NewManagedTunnelsRouteAction(t.Context(), "tunnel_one", "", "edit")
 	if err != nil {
 		t.Fatal(err)
@@ -656,12 +680,27 @@ func setupTunnelPageConfig(t *testing.T, value tunnel.Config) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
-	if value.Admin.Key != "" && !value.Admin.ReadAccess && !value.Admin.ManageAccess {
-		value.Admin.ReadAccess, value.Admin.ManageAccess = true, true
-	}
 	cfg.Tunnel = value
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
+	}
+	if !value.Admin.ReadAccess && !value.Admin.ManageAccess {
+		return
+	}
+	loaded, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Tunnel.Admin.ReadAccess || loaded.Tunnel.Admin.ManageAccess {
+		t.Fatal("initial credential persistence unexpectedly granted unverified admin access")
+	}
+	cfg.Tunnel.Admin.Verified = true
+	if err := config.SaveWithTunnelAdminVerification(cfg); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = config.Load()
+	if err != nil || loaded.Tunnel.Admin.ReadAccess != value.Admin.ReadAccess || loaded.Tunnel.Admin.ManageAccess != value.Admin.ManageAccess {
+		t.Fatalf("verified admin permission fixture mismatch: read=%t manage=%t err=%v", loaded.Tunnel.Admin.ReadAccess, loaded.Tunnel.Admin.ManageAccess, err)
 	}
 }
 
@@ -688,5 +727,28 @@ func TestManagedTunnelReadOnlyAccessHidesManagementActions(t *testing.T) {
 	view = ansi.Strip(detail.View(100, 26))
 	if !strings.Contains(view, "r refresh") || !strings.Contains(view, "u use") || strings.Contains(view, "update") || strings.Contains(view, "delete") {
 		t.Fatalf("read-only detail actions=%q", view)
+	}
+}
+
+func TestManagedTunnelCommandsRequireVerifiedAccess(t *testing.T) {
+	setupTunnelPageConfig(t, tunnel.Config{Admin: tunnel.AdminConfig{Key: "unverified-key", WorkspaceID: "ws_admin"}})
+	page, err := NewManagedTunnels(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		command TunnelCommand
+		id      string
+	}{
+		{TunnelManagedCreate, ""},
+		{TunnelManagedUpdate, "tunnel_one"},
+		{TunnelManagedDelete, "tunnel_one"},
+		{TunnelManagedRefresh, ""},
+		{TunnelManagedRefresh, "tunnel_one"},
+		{TunnelManagedConfigure, "tunnel_one"},
+	} {
+		if cmd, err := page.openCommand(test.command, test.id); err == nil || cmd != nil {
+			t.Fatalf("unverified action %s cmd=%t err=%v", test.command, cmd != nil, err)
+		}
 	}
 }

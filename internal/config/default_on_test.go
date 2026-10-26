@@ -64,7 +64,7 @@ func TestDefaultOnFreshPersistenceWritesTrue(t *testing.T) {
 	}
 	document := raw.(map[string]any)
 	for _, contract := range DefaultOnCapabilityContracts() {
-		parts := strings.Split(contract.Key, ".")
+		parts := strings.Split(CanonicalFieldKey(contract.Key), ".")
 		parent := genericParent(t, document, parts[:len(parts)-1])
 		value, ok := parent[parts[len(parts)-1]].(bool)
 		if !ok || !value {
@@ -168,14 +168,14 @@ func assertDefaultOnValues(t *testing.T, cfg Config, want string) {
 
 func deleteDefaultOnGenericPath(t *testing.T, root map[string]any, key string) {
 	t.Helper()
-	parts := strings.Split(key, ".")
+	parts := strings.Split(CanonicalFieldKey(key), ".")
 	parent := genericParent(t, root, parts[:len(parts)-1])
 	delete(parent, parts[len(parts)-1])
 }
 
 func setGenericPath(t *testing.T, root map[string]any, key string, value any) {
 	t.Helper()
-	parts := strings.Split(key, ".")
+	parts := strings.Split(CanonicalFieldKey(key), ".")
 	parent := genericParent(t, root, parts[:len(parts)-1])
 	parent[parts[len(parts)-1]] = value
 }

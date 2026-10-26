@@ -37,7 +37,7 @@ describe("Runtime security panel", () => {
       screen.getByText(/Connect the current Go runtime/)
     ).toBeInTheDocument()
     expect(
-      screen.getByRole("button", { name: "Disable MCP authentication" })
+      screen.getByRole("button", { name: "Disable HTTP MCP authentication" })
     ).toBeDisabled()
     expect(gateway).not.toHaveBeenCalled()
   })
@@ -50,7 +50,7 @@ describe("Runtime security panel", () => {
       "notification.status",
     ])
     await user.click(
-      screen.getByRole("button", { name: "Disable MCP authentication" })
+      screen.getByRole("button", { name: "Disable HTTP MCP authentication" })
     )
     const dialog = screen.getByRole("alertdialog")
     expect(

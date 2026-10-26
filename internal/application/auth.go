@@ -227,9 +227,9 @@ func SetAuthEnabled(ctx context.Context, kind string, enabled bool) (AuthStatus,
 			return AuthStatus{}, err
 		}
 	}
-	key := "http.mcp.auth.enabled"
+	key := "transports.http.mcp.auth.enabled"
 	if kind == "cloudflare" {
-		key = "integrations.cloudflare.auth.enabled"
+		key = "transports.cloudflare.auth.enabled"
 	}
 	applied, err := NewSettingService().Apply(ctx, []SettingChange{{Key: key, Value: fmt.Sprint(enabled)}})
 	if err != nil {

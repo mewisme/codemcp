@@ -104,23 +104,23 @@ const (
 )
 
 var fieldSpecs = []FieldSpec{
-	{Key: "integrations.cloudflare.quick.enabled", Label: "Cloudflare Quick MCP ingress", Section: FieldSectionIntegrations, Description: "publishes the authenticated MCP handler through an in-process Quick Tunnel", Details: "Disabled by default. Requires a configured Cloudflare MCP bearer credential, independently of loopback HTTP authentication.", Kind: FieldBool, Editable: true, Related: []string{"integrations.cloudflare.auth.enabled", "integrations.cloudflare.managed.enabled"}, ScopedExemption: "Cloudflare ingress is configured through the universal config set command"},
-	{Key: "integrations.cloudflare.managed.enabled", Label: "Cloudflare Dashboard-managed MCP ingress", Section: FieldSectionIntegrations, Description: "connects a Cloudflare Dashboard-managed tunnel", Details: "The connector token is read from the named environment variable; Cloudflare MCP bearer authentication is configured separately under integrations.cloudflare.auth.", Kind: FieldBool, Editable: true, Related: []string{"integrations.cloudflare.managed.token_env", "integrations.cloudflare.auth.enabled"}, ScopedExemption: "Cloudflare ingress is configured through the universal config set command"},
-	{Key: "integrations.cloudflare.managed.token_env", Label: "Cloudflare managed token environment variable", Section: FieldSectionIntegrations, Description: "names the process environment variable containing the managed tunnel connector token", Details: "Only the environment variable name is stored in config.json; never enter a token here.", Kind: FieldString, Editable: true, Related: []string{"integrations.cloudflare.managed.enabled"}, ScopedExemption: "Cloudflare ingress is configured through the universal config set command"},
-	{Key: "integrations.cloudflare.auth.enabled", Label: "Cloudflare MCP authentication", Section: FieldSectionAccess, Description: "controls independent Cloudflare ingress MCP bearer authentication", Details: "Public Quick and managed Cloudflare ingress require this to stay enabled with a configured Cloudflare credential. It never changes loopback HTTP auth.", Kind: FieldBool, Editable: true, Related: []string{"integrations.cloudflare.auth.token_hash", "integrations.cloudflare.quick.enabled", "integrations.cloudflare.managed.enabled"}},
-	{Key: "integrations.cloudflare.auth.legacy_bearer", Label: "Cloudflare legacy MCP bearer", Section: FieldSectionAccess, Description: "allows Cloudflare's dedicated static bearer token", Details: "Cloudflare's bearer credential is independent of HTTP loopback MCP and of the Dashboard connector environment token.", Kind: FieldBool, Editable: true, Related: []string{"integrations.cloudflare.auth.enabled", "integrations.cloudflare.auth.token_hash"}},
-	{Key: "integrations.cloudflare.auth.token_hash", Label: "Cloudflare MCP credential", Section: FieldSectionAccess, Description: "stores Cloudflare ingress MCP credential hash", Details: "The raw Cloudflare MCP token is managed separately and never shown in config views.", Kind: FieldReadOnly, Sensitive: true, Guidance: "Rotate or recover the dedicated Cloudflare MCP bearer token.", Related: []string{"integrations.cloudflare.auth.enabled"}},
+	{Key: "transports.cloudflare.quick.enabled", Label: "Cloudflare Quick MCP ingress", Section: FieldSectionIntegrations, Description: "publishes the authenticated MCP handler through an in-process Quick Tunnel", Details: "Disabled by default. Requires a configured Cloudflare MCP bearer credential, independently of loopback HTTP authentication.", Kind: FieldBool, Editable: true, Related: []string{"transports.cloudflare.auth.enabled", "transports.cloudflare.managed.enabled"}, ScopedExemption: "Cloudflare ingress is configured through the universal config set command"},
+	{Key: "transports.cloudflare.managed.enabled", Label: "Cloudflare Dashboard-managed MCP ingress", Section: FieldSectionIntegrations, Description: "connects a Cloudflare Dashboard-managed tunnel", Details: "The connector token is read from the named environment variable; Cloudflare MCP bearer authentication is configured separately under transports.cloudflare.auth.", Kind: FieldBool, Editable: true, Related: []string{"transports.cloudflare.managed.token_env", "transports.cloudflare.auth.enabled"}, ScopedExemption: "Cloudflare ingress is configured through the universal config set command"},
+	{Key: "transports.cloudflare.managed.token_env", Label: "Cloudflare managed token environment variable", Section: FieldSectionIntegrations, Description: "names the process environment variable containing the managed tunnel connector token", Details: "Only the environment variable name is stored in config.json; never enter a token here.", Kind: FieldString, Editable: true, Related: []string{"transports.cloudflare.managed.enabled"}, ScopedExemption: "Cloudflare ingress is configured through the universal config set command"},
+	{Key: "transports.cloudflare.auth.enabled", Label: "Cloudflare MCP authentication", Section: FieldSectionAccess, Description: "controls independent Cloudflare ingress MCP bearer authentication", Details: "Public Quick and managed Cloudflare ingress require this to stay enabled with a configured Cloudflare credential. It never changes loopback HTTP auth.", Kind: FieldBool, Editable: true, Related: []string{"transports.cloudflare.auth.token_hash", "transports.cloudflare.quick.enabled", "transports.cloudflare.managed.enabled"}},
+	{Key: "transports.cloudflare.auth.legacy_bearer", Label: "Cloudflare legacy MCP bearer", Section: FieldSectionAccess, Description: "allows Cloudflare's dedicated static bearer token", Details: "Cloudflare's bearer credential is independent of HTTP loopback MCP and of the Dashboard connector environment token.", Kind: FieldBool, Editable: true, Related: []string{"transports.cloudflare.auth.enabled", "transports.cloudflare.auth.token_hash"}},
+	{Key: "transports.cloudflare.auth.token_hash", Label: "Cloudflare MCP credential", Section: FieldSectionAccess, Description: "stores Cloudflare ingress MCP credential hash", Details: "The raw Cloudflare MCP token is managed separately and never shown in config views.", Kind: FieldReadOnly, Sensitive: true, Guidance: "Rotate or recover the dedicated Cloudflare MCP bearer token.", Related: []string{"transports.cloudflare.auth.enabled"}},
 	{Key: "agent.default_backend", Label: "Default agent backend", Section: FieldSectionRuntime, Description: "sets the backend used when managed agent spawn omits an explicit backend", Details: "Defaults to chatgpt-web. Backend selection remains readiness-gated; CodeMCP never silently falls back when the selected backend is unavailable.", Kind: FieldString, Editable: true, Related: []string{"agent.max_parallel", "integrations.chatgpt_web.enabled"}},
 	{Key: "agent.max_parallel", Label: "Maximum parallel agents", Section: FieldSectionRuntime, Description: "sets the global concurrent managed-agent limit", Details: "This limit applies to all managed-agent backends.", Kind: FieldInt, Editable: true, Input: boundedIntInput(1, 128), Related: []string{"agent.default_backend"}},
-	{Key: "http.mcp.enabled", Label: "MCP HTTP server", Section: FieldSectionRuntime, Description: "controls whether the MCP HTTP transport is enabled", Details: "Disabled by default. Local IPC and stdio remain available, and Cloudflare Quick ingress can reuse the authenticated in-memory MCP handler without opening this listener.", Kind: FieldBool, Editable: true, Related: []string{"http.mcp.port", "http.exposure.mode", "http.mcp.auth.enabled", "tunnel.enabled"}},
-	{Key: "http.exposure.mode", Label: "Exposure", Section: FieldSectionRuntime, Description: "controls which local network addresses expose the MCP HTTP server", Details: "Loopback access is always retained. Any non-loopback exposure requires http.security.allow_insecure=true and valid authentication for the enabled MCP HTTP endpoint.", Kind: FieldEnum, Options: []string{"none", "all", "0.0.0.0", "interfaces"}, Values: []FieldValueSpec{{Value: "none", Description: "Bind only to loopback."}, {Value: "all", Description: "Bind loopback plus every eligible address discovered on all interfaces."}, {Value: "0.0.0.0", Description: "Bind one IPv4 wildcard listener and expose eligible IPv4 addresses."}, {Value: "interfaces", Description: "Bind loopback plus addresses from http.exposure.interfaces."}}, Editable: true, Related: []string{"http.exposure.interfaces", "http.security.allow_insecure", "http.mcp.auth.enabled"}},
-	{Key: "http.exposure.interfaces", Label: "Exposure interfaces", Section: FieldSectionRuntime, Description: "lists network interfaces used when exposure mode is interfaces", Details: "Each name must resolve to an available interface with at least one eligible IP address at runtime. Duplicate names are removed and values are normalized before persistence.", Kind: FieldList, Editable: true, Input: FieldInputSpec{ItemShape: "interface"}, Guidance: "Set http.exposure.mode=interfaces before relying on this list.", Related: []string{"http.exposure.mode", "http.security.allow_insecure"}},
-	{Key: "http.mcp.port", Label: "MCP HTTP port", Section: FieldSectionRuntime, Description: "sets the TCP port for the MCP HTTP server", Details: "Valid range is 1-65535.", Kind: FieldInt, Editable: true, Input: boundedIntInput(1, 65535), Related: []string{"http.mcp.enabled"}},
-	{Key: "http.security.allow_insecure", Label: "Allow insecure HTTP", Section: FieldSectionRuntime, Description: "allows authenticated plain HTTP endpoints beyond loopback", Details: "This opt-in is required for non-loopback exposure. It does not disable authentication requirements; exposed enabled endpoints still require configured credentials. Prefer the Secure MCP Tunnel or a TLS reverse proxy when possible.", Kind: FieldBool, Editable: true, Related: []string{"http.exposure.mode", "http.mcp.auth.enabled", "tunnel.enabled"}},
-	{Key: "http.security.allow_unauthenticated_loopback", Label: "Allow unauthenticated loopback", Section: FieldSectionRuntime, Description: "WARNING: acknowledges intentionally disabling MCP HTTP authentication on loopback", Details: "Required before http.mcp.auth.enabled can be turned off while the MCP HTTP server remains enabled. Valid only with http.exposure.mode=none. Unauthenticated listeners accept any local process as a client; prefer keeping authentication enabled.", Kind: FieldBool, Editable: true, Guidance: "Set this only for trusted local development, then re-enable authentication promptly.", Related: []string{"http.mcp.auth.enabled", "http.exposure.mode", "http.mcp.enabled"}},
-	{Key: "http.mcp.auth.enabled", Label: "MCP authentication", Section: FieldSectionAccess, Description: "controls token authentication for the MCP HTTP endpoint", Details: "When the MCP HTTP server is enabled and this setting is true, an MCP credential must be configured. Disabling authentication while the MCP HTTP server remains enabled requires http.security.allow_unauthenticated_loopback=true and http.exposure.mode=none. Non-loopback HTTP exposure always requires MCP authentication with a configured credential.", Kind: FieldBool, Editable: true, Related: []string{"http.mcp.auth.token_hash", "http.mcp.enabled", "http.exposure.mode", "http.security.allow_unauthenticated_loopback"}},
-	{Key: "http.mcp.auth.legacy_bearer", Label: "Legacy MCP bearer", Section: FieldSectionAccess, Description: "allows the existing static MCP token as a compatibility bearer credential", Details: "OAuth is canonical for protected HTTP/SSE MCP transports. Keep this enabled during migration for clients that still send the managed MCP token directly, then disable it once all clients use OAuth.", Kind: FieldBool, Editable: true, Related: []string{"http.mcp.auth.enabled", "http.mcp.auth.token_hash"}},
-	{Key: "http.mcp.auth.token_hash", Label: "MCP credential", Section: FieldSectionAccess, Description: "stores the managed credential hash used by MCP HTTP authentication", Details: "The raw token is never exposed through config views. This field is managed by the MCP authentication workflow and is not directly editable through config set.", Kind: FieldReadOnly, Sensitive: true, Guidance: "Manage this credential with the MCP auth token workflow.", Related: []string{"http.mcp.auth.enabled", "http.mcp.enabled"}},
+	{Key: "transports.http.mcp.enabled", Label: "MCP HTTP server", Section: FieldSectionRuntime, Description: "controls whether the MCP HTTP transport is enabled", Details: "Disabled by default. Local IPC and stdio remain available, and Cloudflare Quick ingress can reuse the authenticated in-memory MCP handler without opening this listener.", Kind: FieldBool, Editable: true, Related: []string{"transports.http.mcp.port", "transports.http.exposure.mode", "transports.http.mcp.auth.enabled", "transports.openai.enabled"}},
+	{Key: "transports.http.exposure.mode", Label: "Exposure", Section: FieldSectionRuntime, Description: "controls which local network addresses expose the MCP HTTP server", Details: "Loopback access is always retained. Any non-loopback exposure requires transports.http.security.allow_insecure=true and valid authentication for the enabled MCP HTTP endpoint.", Kind: FieldEnum, Options: []string{"none", "all", "0.0.0.0", "interfaces"}, Values: []FieldValueSpec{{Value: "none", Description: "Bind only to loopback."}, {Value: "all", Description: "Bind loopback plus every eligible address discovered on all interfaces."}, {Value: "0.0.0.0", Description: "Bind one IPv4 wildcard listener and expose eligible IPv4 addresses."}, {Value: "interfaces", Description: "Bind loopback plus addresses from transports.http.exposure.interfaces."}}, Editable: true, Related: []string{"transports.http.exposure.interfaces", "transports.http.security.allow_insecure", "transports.http.mcp.auth.enabled"}},
+	{Key: "transports.http.exposure.interfaces", Label: "Exposure interfaces", Section: FieldSectionRuntime, Description: "lists network interfaces used when exposure mode is interfaces", Details: "Each name must resolve to an available interface with at least one eligible IP address at runtime. Duplicate names are removed and values are normalized before persistence.", Kind: FieldList, Editable: true, Input: FieldInputSpec{ItemShape: "interface"}, Guidance: "Set transports.http.exposure.mode=interfaces before relying on this list.", Related: []string{"transports.http.exposure.mode", "transports.http.security.allow_insecure"}},
+	{Key: "transports.http.mcp.port", Label: "MCP HTTP port", Section: FieldSectionRuntime, Description: "sets the TCP port for the MCP HTTP server", Details: "Valid range is 1-65535.", Kind: FieldInt, Editable: true, Input: boundedIntInput(1, 65535), Related: []string{"transports.http.mcp.enabled"}},
+	{Key: "transports.http.security.allow_insecure", Label: "Allow insecure HTTP", Section: FieldSectionRuntime, Description: "allows authenticated plain HTTP endpoints beyond loopback", Details: "This opt-in is required for non-loopback exposure. It does not disable authentication requirements; exposed enabled endpoints still require configured credentials. Prefer the Secure MCP Tunnel or a TLS reverse proxy when possible.", Kind: FieldBool, Editable: true, Related: []string{"transports.http.exposure.mode", "transports.http.mcp.auth.enabled", "transports.openai.enabled"}},
+	{Key: "transports.http.security.allow_unauthenticated_loopback", Label: "Allow unauthenticated loopback", Section: FieldSectionRuntime, Description: "WARNING: acknowledges intentionally disabling MCP HTTP authentication on loopback", Details: "Required before transports.http.mcp.auth.enabled can be turned off while the MCP HTTP server remains enabled. Valid only with transports.http.exposure.mode=none. Unauthenticated listeners accept any local process as a client; prefer keeping authentication enabled.", Kind: FieldBool, Editable: true, Guidance: "Set this only for trusted local development, then re-enable authentication promptly.", Related: []string{"transports.http.mcp.auth.enabled", "transports.http.exposure.mode", "transports.http.mcp.enabled"}},
+	{Key: "transports.http.mcp.auth.enabled", Label: "MCP authentication", Section: FieldSectionAccess, Description: "controls token authentication for the MCP HTTP endpoint", Details: "When the MCP HTTP server is enabled and this setting is true, an MCP credential must be configured. Disabling authentication while the MCP HTTP server remains enabled requires transports.http.security.allow_unauthenticated_loopback=true and transports.http.exposure.mode=none. Non-loopback HTTP exposure always requires MCP authentication with a configured credential.", Kind: FieldBool, Editable: true, Related: []string{"transports.http.mcp.auth.token_hash", "transports.http.mcp.enabled", "transports.http.exposure.mode", "transports.http.security.allow_unauthenticated_loopback"}},
+	{Key: "transports.http.mcp.auth.legacy_bearer", Label: "Legacy MCP bearer", Section: FieldSectionAccess, Description: "allows the existing static MCP token as a compatibility bearer credential", Details: "OAuth is canonical for protected HTTP/SSE MCP transports. Keep this enabled during migration for clients that still send the managed MCP token directly, then disable it once all clients use OAuth.", Kind: FieldBool, Editable: true, Related: []string{"transports.http.mcp.auth.enabled", "transports.http.mcp.auth.token_hash"}},
+	{Key: "transports.http.mcp.auth.token_hash", Label: "MCP credential", Section: FieldSectionAccess, Description: "stores the managed credential hash used by MCP HTTP authentication", Details: "The raw token is never exposed through config views. This field is managed by the MCP authentication workflow and is not directly editable through config set.", Kind: FieldReadOnly, Sensitive: true, Guidance: "Manage this credential with the MCP auth token workflow.", Related: []string{"transports.http.mcp.auth.enabled", "transports.http.mcp.enabled"}},
 	{Key: "permissions.allow_dirs", Label: "Allowed directories", Section: FieldSectionAccess, Description: "adds global filesystem roots that registered workspaces may access", Details: "These roots extend workspace-local access for filesystem and shell operations. Paths must be absolute, are normalized, and apply globally in addition to per-workspace allowed directories.", Kind: FieldList, Editable: true, Input: FieldInputSpec{ItemShape: "absolute-path"}},
 	{Key: "permissions.mcp_config_read", Label: "MCP agent config reads", Section: FieldSectionAccess, Description: "allows agent-facing MCP configuration read tools to access the global CodeMCP setting projection", Details: "Enabled by default. This exposes only the bounded non-secret global setting projection; MCP transport authentication and workspace access do not broaden that projection.", Kind: FieldBool, Editable: true},
 	{Key: "permissions.mcp_config_write", Label: "MCP agent config writes", Section: FieldSectionAccess, Description: "allows the guarded agent-facing MCP configuration mutation workflow to target eligible global settings", Details: "Enabled by default. This grants eligibility only; config_set still requires mandatory local approval and cannot write managed secrets.", Kind: FieldBool, Editable: true, Related: []string{"permissions.mcp_config_read"}},
@@ -179,19 +179,19 @@ var fieldSpecs = []FieldSpec{
 	{Key: "integrations.typesafe.enabled", Label: "TypeSafe enabled", Section: FieldSectionIntegrations, Description: "controls whether the optional TypeSafe semantic provider may be used", Details: "Enabled by default. Enabling does not contact TypeSafe; remote requests occur only when a semantic consumer or explicit probe uses the configured provider.", Kind: FieldBool, Editable: true, Related: []string{"integrations.typesafe.model", "integrations.typesafe.timeout_ms", "integrations.typesafe.api_key"}},
 	{Key: "integrations.typesafe.model", Label: "TypeSafe model", Section: FieldSectionIntegrations, Description: "sets the TypeSafe System One model or alias", Details: "The provider currently documents jev-latest as the stable alias. Versioned model IDs may be used when a consumer needs a pinned calibration target.", Kind: FieldString, Editable: true, Related: []string{"integrations.typesafe.enabled"}},
 	{Key: "integrations.typesafe.timeout_ms", Label: "TypeSafe timeout", Section: FieldSectionIntegrations, Description: "sets the local deadline budget in milliseconds for TypeSafe provider operations", Details: "The timeout is locally enforced and remains bounded even if the provider SDK supports a larger/default timeout.", Kind: FieldInt, Editable: true, Input: boundedIntInput(100, 30000), Related: []string{"integrations.typesafe.enabled"}},
-	{Key: "tunnel.enabled", Label: "Tunnel", Section: FieldSectionTunnel, Description: "controls whether the OpenAI Secure MCP Tunnel transport is enabled", Details: "Enabled by default. Runtime activation requires both tunnel.id and a configured runtime API key. The tunnel can satisfy the requirement that at least one MCP transport remains enabled when the local MCP HTTP server is disabled.", Kind: FieldBool, Editable: true, Related: []string{"tunnel.id", "tunnel.api_key", "http.mcp.enabled"}},
-	{Key: "tunnel.id", Label: "Tunnel ID", Section: FieldSectionTunnel, Description: "identifies the OpenAI Secure MCP Tunnel used by this runtime", Details: "The ID is required when the tunnel transport is enabled and is used together with the runtime API key to connect to the configured tunnel.", Kind: FieldString, Editable: true, Related: []string{"tunnel.enabled", "tunnel.api_key"}},
-	{Key: "tunnel.api_key", Label: "Runtime API key", Section: FieldSectionTunnel, Description: "stores the managed runtime credential used to connect to the Secure MCP Tunnel", Details: "The raw runtime key is stored through the secret workflow and is redacted from config views. A configured runtime key is required when the tunnel transport is enabled.", Kind: FieldReadOnly, Sensitive: true, Guidance: "Manage the runtime key from the Tunnel page.", Related: []string{"tunnel.enabled", "tunnel.id"}},
-	{Key: "tunnel.admin.enabled", Label: "Tunnel administration", Section: FieldSectionTunnel, Description: "controls whether configured tunnel admin credentials may be used for management operations", Details: "Disabling tunnel administration preserves the configured admin key and scope while blocking normal managed-tunnel operations. Explicit verification and diagnostics remain available.", Kind: FieldBool, Editable: true, Related: []string{"tunnel.admin.key", "tunnel.admin.verified"}},
-	{Key: "tunnel.admin.key", Label: "Admin key", Section: FieldSectionTunnel, Description: "stores the configured admin credential used for tunnel control-plane operations", Details: "The admin key is separate from the runtime tunnel key. Saving it does not contact the control plane; verification is an explicit operation. The raw key is stored in the secret store and redacted from normal config views.", Kind: FieldReadOnly, Sensitive: true, Guidance: "Configure the key and exactly one admin scope, then verify explicitly.", Related: []string{"tunnel.admin.organization_id", "tunnel.admin.workspace_id", "tunnel.admin.tenant_id", "tunnel.admin.verified"}},
-	{Key: "tunnel.admin.organization_id", Label: "Admin organization scope", Section: FieldSectionTunnel, Description: "configures the organization scope for tunnel administration", Details: "Exactly one organization, workspace, or tenant scope is active at a time. Setting this value clears the configured workspace and tenant scopes and invalidates any previous verification result.", Kind: FieldString, Editable: true, Guidance: "Configure exactly one admin scope before verification.", Related: []string{"tunnel.admin.key", "tunnel.admin.workspace_id", "tunnel.admin.tenant_id", "tunnel.admin.verified"}},
-	{Key: "tunnel.admin.workspace_id", Label: "Admin workspace scope", Section: FieldSectionTunnel, Description: "configures the workspace scope for tunnel administration", Details: "Exactly one organization, workspace, or tenant scope is active at a time. Setting this value clears the configured organization and tenant scopes and invalidates any previous verification result.", Kind: FieldString, Editable: true, Guidance: "Configure exactly one admin scope before verification.", Related: []string{"tunnel.admin.key", "tunnel.admin.organization_id", "tunnel.admin.tenant_id", "tunnel.admin.verified"}},
-	{Key: "tunnel.admin.tenant_id", Label: "Admin tenant scope", Section: FieldSectionTunnel, Description: "configures the tenant scope for tunnel administration", Details: "Exactly one organization, workspace, or tenant scope is active at a time. Setting this value clears the configured organization and workspace scopes and invalidates any previous verification result.", Kind: FieldString, Editable: true, Guidance: "Configure exactly one admin scope before verification.", Related: []string{"tunnel.admin.key", "tunnel.admin.organization_id", "tunnel.admin.workspace_id", "tunnel.admin.verified"}},
-	{Key: "tunnel.admin.verified", Label: "Tunnel admin verified", Section: FieldSectionTunnel, Description: "reports whether the configured admin key and scope were explicitly verified", Details: "This derived state is set only by the explicit verification operation and is invalidated whenever the configured admin key or scope changes.", Kind: FieldBool},
-	{Key: "tunnel.admin.read_access", Label: "Tunnel admin Read access", Section: FieldSectionTunnel, Description: "reports verified tunnel admin read access", Details: "This read-only derived state reflects the last successful explicit verification and is cleared when the configured key or scope changes.", Kind: FieldBool},
-	{Key: "tunnel.admin.manage_access", Label: "Tunnel admin Manage access", Section: FieldSectionTunnel, Description: "reports verified tunnel admin manage access", Details: "This read-only derived state reflects the last successful explicit verification and is cleared when the configured key or scope changes.", Kind: FieldBool},
-	{Key: "tunnel.control_plane_base_url", Label: "Control-plane URL", Section: FieldSectionTunnel, Description: "overrides the OpenAI tunnel control-plane base URL", Details: "When empty, the tunnel client uses its default control-plane endpoint. A custom value must be an absolute HTTP or HTTPS URL with a host.", Kind: FieldString, Editable: true, Input: FieldInputSpec{Shape: "url"}, Guidance: "Leave empty unless a different control-plane endpoint is explicitly required.", Related: []string{"tunnel.enabled", "tunnel.id"}},
-	{Key: "tunnel.organization_id", Label: "Organization ID", Section: FieldSectionTunnel, Description: "sets the OpenAI organization context associated with tunnel runtime operations", Details: "This optional organization identifier is carried in tunnel runtime configuration and is distinct from the verified admin-key organization scope.", Kind: FieldString, Editable: true, Related: []string{"tunnel.admin.organization_id", "tunnel.enabled"}},
+	{Key: "transports.openai.enabled", Label: "Tunnel", Section: FieldSectionTunnel, Description: "controls whether the OpenAI Secure MCP Tunnel transport is enabled", Details: "Enabled by default. Runtime activation requires both tunnel.id and a configured runtime API key. The tunnel can satisfy the requirement that at least one MCP transport remains enabled when the local MCP HTTP server is disabled.", Kind: FieldBool, Editable: true, Related: []string{"transports.openai.id", "transports.openai.api_key", "transports.http.mcp.enabled"}},
+	{Key: "transports.openai.id", Label: "Tunnel ID", Section: FieldSectionTunnel, Description: "identifies the OpenAI Secure MCP Tunnel used by this runtime", Details: "The ID is required when the tunnel transport is enabled and is used together with the runtime API key to connect to the configured tunnel.", Kind: FieldString, Editable: true, Related: []string{"transports.openai.enabled", "transports.openai.api_key"}},
+	{Key: "transports.openai.api_key", Label: "Runtime API key", Section: FieldSectionTunnel, Description: "stores the managed runtime credential used to connect to the Secure MCP Tunnel", Details: "The raw runtime key is stored through the secret workflow and is redacted from config views. A configured runtime key is required when the tunnel transport is enabled.", Kind: FieldReadOnly, Sensitive: true, Guidance: "Manage the runtime key from the Tunnel page.", Related: []string{"transports.openai.enabled", "transports.openai.id"}},
+	{Key: "transports.openai.admin.enabled", Label: "Tunnel administration", Section: FieldSectionTunnel, Description: "controls whether configured tunnel admin credentials may be used for management operations", Details: "Disabling tunnel administration preserves the configured admin key and scope while blocking normal managed-tunnel operations. Explicit verification and diagnostics remain available.", Kind: FieldBool, Editable: true, Related: []string{"transports.openai.admin.key", "transports.openai.admin.verified"}},
+	{Key: "transports.openai.admin.key", Label: "Admin key", Section: FieldSectionTunnel, Description: "stores the configured admin credential used for tunnel control-plane operations", Details: "The admin key is separate from the runtime tunnel key. Saving it does not contact the control plane; verification is an explicit operation. The raw key is stored in the secret store and redacted from normal config views.", Kind: FieldReadOnly, Sensitive: true, Guidance: "Configure the key and exactly one admin scope, then verify explicitly.", Related: []string{"transports.openai.admin.organization_id", "transports.openai.admin.workspace_id", "transports.openai.admin.tenant_id", "transports.openai.admin.verified"}},
+	{Key: "transports.openai.admin.organization_id", Label: "Admin organization scope", Section: FieldSectionTunnel, Description: "configures the organization scope for tunnel administration", Details: "Exactly one organization, workspace, or tenant scope is active at a time. Setting this value clears the configured workspace and tenant scopes and invalidates any previous verification result.", Kind: FieldString, Editable: true, Guidance: "Configure exactly one admin scope before verification.", Related: []string{"transports.openai.admin.key", "transports.openai.admin.workspace_id", "transports.openai.admin.tenant_id", "transports.openai.admin.verified"}},
+	{Key: "transports.openai.admin.workspace_id", Label: "Admin workspace scope", Section: FieldSectionTunnel, Description: "configures the workspace scope for tunnel administration", Details: "Exactly one organization, workspace, or tenant scope is active at a time. Setting this value clears the configured organization and tenant scopes and invalidates any previous verification result.", Kind: FieldString, Editable: true, Guidance: "Configure exactly one admin scope before verification.", Related: []string{"transports.openai.admin.key", "transports.openai.admin.organization_id", "transports.openai.admin.tenant_id", "transports.openai.admin.verified"}},
+	{Key: "transports.openai.admin.tenant_id", Label: "Admin tenant scope", Section: FieldSectionTunnel, Description: "configures the tenant scope for tunnel administration", Details: "Exactly one organization, workspace, or tenant scope is active at a time. Setting this value clears the configured organization and workspace scopes and invalidates any previous verification result.", Kind: FieldString, Editable: true, Guidance: "Configure exactly one admin scope before verification.", Related: []string{"transports.openai.admin.key", "transports.openai.admin.organization_id", "transports.openai.admin.workspace_id", "transports.openai.admin.verified"}},
+	{Key: "transports.openai.admin.verified", Label: "Tunnel admin verified", Section: FieldSectionTunnel, Description: "reports whether the configured admin key and scope were explicitly verified", Details: "This derived state is set only by the explicit verification operation and is invalidated whenever the configured admin key or scope changes.", Kind: FieldBool},
+	{Key: "transports.openai.admin.read_access", Label: "Tunnel admin Read access", Section: FieldSectionTunnel, Description: "reports verified tunnel admin read access", Details: "This read-only derived state reflects the last successful explicit verification and is cleared when the configured key or scope changes.", Kind: FieldBool},
+	{Key: "transports.openai.admin.manage_access", Label: "Tunnel admin Manage access", Section: FieldSectionTunnel, Description: "reports verified tunnel admin manage access", Details: "This read-only derived state reflects the last successful explicit verification and is cleared when the configured key or scope changes.", Kind: FieldBool},
+	{Key: "transports.openai.control_plane_base_url", Label: "Control-plane URL", Section: FieldSectionTunnel, Description: "overrides the OpenAI tunnel control-plane base URL", Details: "When empty, the tunnel client uses its default control-plane endpoint. A custom value must be an absolute HTTP or HTTPS URL with a host.", Kind: FieldString, Editable: true, Input: FieldInputSpec{Shape: "url"}, Guidance: "Leave empty unless a different control-plane endpoint is explicitly required.", Related: []string{"transports.openai.enabled", "transports.openai.id"}},
+	{Key: "transports.openai.organization_id", Label: "Organization ID", Section: FieldSectionTunnel, Description: "sets the OpenAI organization context associated with tunnel runtime operations", Details: "This optional organization identifier is carried in tunnel runtime configuration and is distinct from the verified admin-key organization scope.", Kind: FieldString, Editable: true, Related: []string{"transports.openai.admin.organization_id", "transports.openai.enabled"}},
 }
 
 func boundedIntInput(minimum, maximum int) FieldInputSpec {
@@ -314,83 +314,83 @@ func SetValue(cfg *Config, key, raw string) error {
 	case "agent.max_parallel":
 		value, _ := strconv.Atoi(strings.TrimSpace(raw))
 		cfg.Agent.MaxParallel = value
-	case "http.mcp.enabled":
+	case "transports.http.mcp.enabled":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
 		cfg.HTTP.MCP.Enabled = value
-	case "integrations.cloudflare.quick.enabled":
+	case "transports.cloudflare.quick.enabled":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
 		cfg.Integrations.Cloudflare.Quick.Enabled = value
-	case "integrations.cloudflare.managed.enabled":
+	case "transports.cloudflare.managed.enabled":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
 		cfg.Integrations.Cloudflare.Managed.Enabled = value
-	case "integrations.cloudflare.managed.token_env":
+	case "transports.cloudflare.managed.token_env":
 		cfg.Integrations.Cloudflare.Managed.TokenEnv = strings.TrimSpace(raw)
-	case "integrations.cloudflare.auth.enabled":
+	case "transports.cloudflare.auth.enabled":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
 		cfg.Integrations.Cloudflare.Auth.Enabled = value
-	case "integrations.cloudflare.auth.legacy_bearer":
+	case "transports.cloudflare.auth.legacy_bearer":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
 		cfg.Integrations.Cloudflare.Auth.LegacyBearer = value
-	case "http.exposure":
+	case "transports.http.exposure":
 		value, err := ParseExposure(raw)
 		if err != nil {
 			return err
 		}
 		cfg.HTTP.Exposure = value
-	case "http.exposure.mode":
+	case "transports.http.exposure.mode":
 		mode := ExposureMode(strings.ToLower(strings.TrimSpace(raw)))
 		if mode != ExposureNone && mode != ExposureAll && mode != ExposureWildcard && mode != ExposureInterfaces {
-			return errors.New("http.exposure.mode must be none, all, 0.0.0.0, or interfaces")
+			return errors.New("transports.http.exposure.mode must be none, all, 0.0.0.0, or interfaces")
 		}
 		cfg.HTTP.Exposure.Mode = mode
 		cfg.HTTP.Exposure = NormalizeExposure(cfg.HTTP.Exposure)
-	case "http.exposure.interfaces":
+	case "transports.http.exposure.interfaces":
 		interfaces := splitFieldList(raw)
 		if len(interfaces) == 0 {
 			cfg.HTTP.Exposure = ExposureConfig{Mode: ExposureNone, Interfaces: []string{}}
 		} else {
 			cfg.HTTP.Exposure = NormalizeExposure(ExposureConfig{Mode: ExposureInterfaces, Interfaces: interfaces})
 		}
-	case "http.mcp.port":
+	case "transports.http.mcp.port":
 		value, err := parseIntField(raw, key)
 		if err != nil {
 			return err
 		}
 		cfg.HTTP.MCP.Port = value
-	case "http.security.allow_insecure":
+	case "transports.http.security.allow_insecure":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
 		cfg.HTTP.Security.AllowInsecure = value
-	case "http.security.allow_unauthenticated_loopback":
+	case "transports.http.security.allow_unauthenticated_loopback":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
 		cfg.HTTP.Security.AllowUnauthenticatedLoopback = value
-	case "http.mcp.auth.enabled":
+	case "transports.http.mcp.auth.enabled":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
 		cfg.HTTP.MCP.Auth.Enabled = value
-	case "http.mcp.auth.legacy_bearer":
+	case "transports.http.mcp.auth.legacy_bearer":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
@@ -707,35 +707,35 @@ func SetValue(cfg *Config, key, raw string) error {
 	case "integrations.typesafe.timeout_ms":
 		value, _ := strconv.Atoi(strings.TrimSpace(raw))
 		cfg.Integrations.TypeSafe.TimeoutMS = value
-	case "tunnel.enabled":
+	case "transports.openai.enabled":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
 		cfg.Tunnel.Enabled = value
-	case "tunnel.id":
+	case "transports.openai.id":
 		cfg.Tunnel.ID = raw
-	case "tunnel.api_key":
+	case "transports.openai.api_key":
 		cfg.Tunnel.APIKey = raw
-	case "tunnel.admin.enabled":
+	case "transports.openai.admin.enabled":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
 			return err
 		}
 		tunnel.SetAdminEnabled(&cfg.Tunnel, value)
-	case "tunnel.admin.key":
+	case "transports.openai.admin.key":
 		return errors.New("tunnel admin key must be set through the canonical secret setting service")
-	case "tunnel.admin.organization_id":
+	case "transports.openai.admin.organization_id":
 		return tunnel.SetAdminScope(&cfg.Tunnel, tunnel.AdminScope{OrganizationID: strings.TrimSpace(raw)})
-	case "tunnel.admin.workspace_id":
+	case "transports.openai.admin.workspace_id":
 		return tunnel.SetAdminScope(&cfg.Tunnel, tunnel.AdminScope{WorkspaceID: strings.TrimSpace(raw)})
-	case "tunnel.admin.tenant_id":
+	case "transports.openai.admin.tenant_id":
 		return tunnel.SetAdminScope(&cfg.Tunnel, tunnel.AdminScope{TenantID: strings.TrimSpace(raw)})
-	case "tunnel.control_plane_base_url":
+	case "transports.openai.control_plane_base_url":
 		cfg.Tunnel.ControlPlaneBaseURL = raw
-	case "tunnel.organization_id":
+	case "transports.openai.organization_id":
 		cfg.Tunnel.OrganizationID = raw
-	case "http.mcp.auth.token_hash":
+	case "transports.http.mcp.auth.token_hash":
 		return errors.New("token hashes cannot be set through config; use cm auth mcp create")
 	default:
 		return fmt.Errorf("unsupported config key: %s", key)
@@ -785,41 +785,41 @@ func RawValue(cfg Config, key string) (string, error) {
 		return cfg.Agent.DefaultBackend, nil
 	case "agent.max_parallel":
 		return strconv.Itoa(cfg.Agent.MaxParallel), nil
-	case "http.mcp.enabled":
+	case "transports.http.mcp.enabled":
 		return strconv.FormatBool(cfg.HTTP.MCP.Enabled), nil
-	case "integrations.cloudflare.quick.enabled":
+	case "transports.cloudflare.quick.enabled":
 		return strconv.FormatBool(cfg.Integrations.Cloudflare.Quick.Enabled), nil
-	case "integrations.cloudflare.managed.enabled":
+	case "transports.cloudflare.managed.enabled":
 		return strconv.FormatBool(cfg.Integrations.Cloudflare.Managed.Enabled), nil
-	case "integrations.cloudflare.managed.token_env":
+	case "transports.cloudflare.managed.token_env":
 		return cfg.Integrations.Cloudflare.Managed.TokenEnv, nil
-	case "integrations.cloudflare.auth.enabled":
+	case "transports.cloudflare.auth.enabled":
 		return strconv.FormatBool(cfg.Integrations.Cloudflare.Auth.Enabled), nil
-	case "integrations.cloudflare.auth.legacy_bearer":
+	case "transports.cloudflare.auth.legacy_bearer":
 		return strconv.FormatBool(cfg.Integrations.Cloudflare.Auth.LegacyBearer), nil
-	case "integrations.cloudflare.auth.token_hash":
+	case "transports.cloudflare.auth.token_hash":
 		return cfg.Integrations.Cloudflare.Auth.TokenHash, nil
-	case "http.exposure":
+	case "transports.http.exposure":
 		exposure := NormalizeExposure(cfg.HTTP.Exposure)
 		if exposure.Mode == ExposureInterfaces {
 			return strings.Join(exposure.Interfaces, ","), nil
 		}
 		return string(exposure.Mode), nil
-	case "http.exposure.mode":
+	case "transports.http.exposure.mode":
 		return string(NormalizeExposure(cfg.HTTP.Exposure).Mode), nil
-	case "http.exposure.interfaces":
+	case "transports.http.exposure.interfaces":
 		return strings.Join(NormalizeExposure(cfg.HTTP.Exposure).Interfaces, ","), nil
-	case "http.mcp.port":
+	case "transports.http.mcp.port":
 		return strconv.Itoa(cfg.HTTP.MCP.Port), nil
-	case "http.security.allow_insecure":
+	case "transports.http.security.allow_insecure":
 		return strconv.FormatBool(cfg.HTTP.Security.AllowInsecure), nil
-	case "http.security.allow_unauthenticated_loopback":
+	case "transports.http.security.allow_unauthenticated_loopback":
 		return strconv.FormatBool(cfg.HTTP.Security.AllowUnauthenticatedLoopback), nil
-	case "http.mcp.auth.enabled":
+	case "transports.http.mcp.auth.enabled":
 		return strconv.FormatBool(cfg.HTTP.MCP.Auth.Enabled), nil
-	case "http.mcp.auth.legacy_bearer":
+	case "transports.http.mcp.auth.legacy_bearer":
 		return strconv.FormatBool(cfg.HTTP.MCP.Auth.LegacyBearer), nil
-	case "http.mcp.auth.token_hash":
+	case "transports.http.mcp.auth.token_hash":
 		return cfg.HTTP.MCP.Auth.TokenHash, nil
 	case "permissions.allow_dirs":
 		return strings.Join(cfg.Permissions.AllowDirs, ","), nil
@@ -950,31 +950,31 @@ func RawValue(cfg Config, key string) (string, error) {
 		return cfg.Integrations.TypeSafe.Model, nil
 	case "integrations.typesafe.timeout_ms":
 		return strconv.Itoa(cfg.Integrations.TypeSafe.TimeoutMS), nil
-	case "tunnel.enabled":
+	case "transports.openai.enabled":
 		return strconv.FormatBool(cfg.Tunnel.Enabled), nil
-	case "tunnel.id":
+	case "transports.openai.id":
 		return cfg.Tunnel.ID, nil
-	case "tunnel.api_key":
+	case "transports.openai.api_key":
 		return cfg.Tunnel.APIKey, nil
-	case "tunnel.admin.enabled":
+	case "transports.openai.admin.enabled":
 		return strconv.FormatBool(tunnel.AdminEnabled(cfg.Tunnel)), nil
-	case "tunnel.admin.key":
+	case "transports.openai.admin.key":
 		return cfg.Tunnel.Admin.Key, nil
-	case "tunnel.admin.organization_id":
+	case "transports.openai.admin.organization_id":
 		return cfg.Tunnel.Admin.OrganizationID, nil
-	case "tunnel.admin.workspace_id":
+	case "transports.openai.admin.workspace_id":
 		return cfg.Tunnel.Admin.WorkspaceID, nil
-	case "tunnel.admin.tenant_id":
+	case "transports.openai.admin.tenant_id":
 		return cfg.Tunnel.Admin.TenantID, nil
-	case "tunnel.admin.verified":
+	case "transports.openai.admin.verified":
 		return strconv.FormatBool(tunnel.AdminVerified(cfg.Tunnel)), nil
-	case "tunnel.admin.read_access":
+	case "transports.openai.admin.read_access":
 		return strconv.FormatBool(cfg.Tunnel.Admin.ReadAccess), nil
-	case "tunnel.admin.manage_access":
+	case "transports.openai.admin.manage_access":
 		return strconv.FormatBool(cfg.Tunnel.Admin.ManageAccess), nil
-	case "tunnel.control_plane_base_url":
+	case "transports.openai.control_plane_base_url":
 		return cfg.Tunnel.ControlPlaneBaseURL, nil
-	case "tunnel.organization_id":
+	case "transports.openai.organization_id":
 		return cfg.Tunnel.OrganizationID, nil
 	default:
 		return "", fmt.Errorf("unsupported config key: %s", key)
@@ -1055,9 +1055,10 @@ func RedactedTree(cfg Config) (map[string]any, error) {
 	if !ok {
 		return nil, errors.New("config view is not an object")
 	}
-	setTreeValue(tree, "http.mcp.auth.token_hash", RedactedValue)
-	setTreeValue(tree, "tunnel.api_key", RedactedValue)
-	setTreeValue(tree, "tunnel.admin.key", RedactedValue)
+	setTreeValue(tree, "transports.http.mcp.auth.token_hash", RedactedValue)
+	setTreeValue(tree, "transports.cloudflare.auth.token_hash", RedactedValue)
+	setTreeValue(tree, "transports.openai.api_key", RedactedValue)
+	setTreeValue(tree, "transports.openai.admin.key", RedactedValue)
 	if shell, ok := tree["shell"].(map[string]any); ok {
 		redactShellEnvironmentAssignments(shell)
 	}
@@ -1107,19 +1108,28 @@ func RedactedValueAt(cfg Config, key string) (any, error) {
 
 func canonicalFieldKey(key string) string {
 	key = strings.TrimSpace(key)
+	for _, alias := range []struct{ old, current string }{
+		{"integrations.cloudflare", "transports.cloudflare"},
+		{"http", "transports.http"},
+		{"tunnel", "transports.openai"},
+	} {
+		if key == alias.old || strings.HasPrefix(key, alias.old+".") || strings.HasPrefix(key, alias.old+"[") {
+			return alias.current + strings.TrimPrefix(key, alias.old)
+		}
+	}
 	aliases := map[string]string{
-		"server.enabled":                        "http.mcp.enabled",
-		"server.port":                           "http.mcp.port",
-		"server.expose":                         "http.exposure",
-		"server.expose.mode":                    "http.exposure.mode",
-		"server.expose.interfaces":              "http.exposure.interfaces",
-		"server.allow_insecure_http":            "http.security.allow_insecure",
-		"server.allow_unauthenticated_loopback": "http.security.allow_unauthenticated_loopback",
-		"auth.mcp_enabled":                      "http.mcp.auth.enabled",
-		"auth.mcp_legacy_bearer":                "http.mcp.auth.legacy_bearer",
-		"auth.mcp_token_hash":                   "http.mcp.auth.token_hash",
-		"auth.mcp_token":                        "http.mcp.auth.token",
-		"auth.mcp_token_configured":             "http.mcp.auth.token_configured",
+		"server.enabled":                        "transports.http.mcp.enabled",
+		"server.port":                           "transports.http.mcp.port",
+		"server.expose":                         "transports.http.exposure",
+		"server.expose.mode":                    "transports.http.exposure.mode",
+		"server.expose.interfaces":              "transports.http.exposure.interfaces",
+		"server.allow_insecure_http":            "transports.http.security.allow_insecure",
+		"server.allow_unauthenticated_loopback": "transports.http.security.allow_unauthenticated_loopback",
+		"auth.mcp_enabled":                      "transports.http.mcp.auth.enabled",
+		"auth.mcp_legacy_bearer":                "transports.http.mcp.auth.legacy_bearer",
+		"auth.mcp_token_hash":                   "transports.http.mcp.auth.token_hash",
+		"auth.mcp_token":                        "transports.http.mcp.auth.token",
+		"auth.mcp_token_configured":             "transports.http.mcp.auth.token_configured",
 		"approval.explain.mode":                 "explain.mode",
 	}
 	if canonical, ok := aliases[key]; ok {
@@ -1127,6 +1137,8 @@ func canonicalFieldKey(key string) string {
 	}
 	return key
 }
+
+func CanonicalFieldKey(key string) string { return canonicalFieldKey(key) }
 
 func setTreeValue(tree map[string]any, path string, value any) {
 	parts := strings.Split(path, ".")

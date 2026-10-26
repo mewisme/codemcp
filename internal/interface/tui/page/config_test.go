@@ -3,7 +3,6 @@ package page
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,7 +14,6 @@ import (
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/interface/tui/component"
-	"go.mewis.me/codemcp/internal/interface/tui/testutil"
 )
 
 func TestConfigPageLoadsAndNeverRendersSecrets(t *testing.T) {
@@ -49,25 +47,80 @@ func TestConfigPageLoadsAndNeverRendersSecrets(t *testing.T) {
 			t.Fatalf("config page leaked %s", secret)
 		}
 	}
-	for _, want := range []string{"Runtime & Network", "Access & Security", "Shell & Execution", "Integrations", "Tunnel", "Storage & Maintenance", "configured"} {
+	for _, want := range []string{"Runtime & Network", "Access & Security", "Cloudflare Transport", "Shell & Execution", "Integrations", "Tunnel", "Storage & Maintenance", "configured"} {
 		if !strings.Contains(model, want) {
 			t.Fatalf("config rows missing %q: %q", want, model)
 		}
 	}
 }
 
-func TestConfigDashboardContainsExactlySixDomains(t *testing.T) {
+func TestConfigDashboardContainsExactlySevenDomains(t *testing.T) {
 	prepareConfigPageRoot(t)
 	page, _ := NewConfig(t.Context())
 	updated, _ := page.Update(page.Init()())
 	page = updated.(*ConfigPage)
 	rows := page.configRows()
-	if len(rows) != 6 {
+	if len(rows) != 7 {
 		t.Fatalf("domains=%d rows=%#v", len(rows), rows)
 	}
 	for _, row := range rows {
 		if strings.Contains(row.ID, ".") {
 			t.Fatalf("flat config field leaked into dashboard: %#v", row)
+		}
+	}
+}
+
+func TestConfigCloudflareTransportFieldsAndAuthRemainIndependent(t *testing.T) {
+	prepareConfigPageRoot(t)
+	root, err := NewConfig(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, _ := root.Update(root.Init()())
+	root = updated.(*ConfigPage)
+	root.overview.Config.HTTP.MCP.Auth.Enabled = false
+	root.overview.Config.Integrations.Cloudflare.Auth.Enabled = true
+	root.overview.Config.Integrations.Cloudflare.Auth.TokenHash = "CLOUDFLARE_HASH_SECRET"
+	root.rebuildBrowser("")
+	for _, tc := range []struct {
+		section string
+		want    string
+	}{
+		{section: "access", want: "HTTP MCP auth off"},
+		{section: "cloudflare", want: "MCP auth on · bearer configured"},
+	} {
+		if got := root.domainSummary(tc.section); !strings.Contains(got, tc.want) || strings.Contains(got, "CLOUDFLARE_HASH_SECRET") {
+			t.Fatalf("%s summary=%q", tc.section, got)
+		}
+	}
+	for _, section := range []string{"access", "integrations", "cloudflare"} {
+		page, err := NewConfigRoute(t.Context(), section)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page.overview, page.loaded = root.overview, true
+		rows := page.domainRows()
+		found := 0
+		for _, row := range rows {
+			isCloudflare := strings.HasPrefix(row.ID, "transports.cloudflare.")
+			if section == "cloudflare" != isCloudflare {
+				t.Fatalf("%s field assigned to wrong section: %s", section, row.ID)
+			}
+			if isCloudflare {
+				found++
+			}
+			if strings.Contains(row.Meta, "CLOUDFLARE_HASH_SECRET") || strings.Contains(row.Search, "CLOUDFLARE_HASH_SECRET") {
+				t.Fatalf("%s exposed credential in %s", section, row.ID)
+			}
+		}
+		if section == "cloudflare" && found != 6 {
+			t.Fatalf("cloudflare fields=%d want=6", found)
+		}
+	}
+	search := root.searchRows()
+	for _, row := range search {
+		if strings.HasPrefix(row.ID, "transports.cloudflare.") && (!strings.Contains(row.Description, "Cloudflare Transport") || strings.Contains(row.Search, "CLOUDFLARE_HASH_SECRET")) {
+			t.Fatalf("cloudflare global search classification/credential disclosure: %#v", row)
 		}
 	}
 }
@@ -82,7 +135,14 @@ func TestConfigIntegrationsDomainCoversAllFirstPartyIntegrations(t *testing.T) {
 	page = updated.(*ConfigPage)
 	view := ansi.Strip(page.View(110, 38))
 	for _, want := range []string{"Ponytail active", "Caveman active", "Fanout active", "Fanout mode", "RTK enabled", "RTK executable", "CodeGraph enabled", "CodeGraph executable"} {
-		if !strings.Contains(view, want) {
+		found := false
+		for _, row := range page.domainRows() {
+			if strings.Contains(row.Title, want) {
+				found = true
+				break
+			}
+		}
+		if !found {
 			t.Fatalf("integrations domain missing %q: %q", want, view)
 		}
 	}
@@ -101,7 +161,7 @@ func TestConfigPageTitleStartsAtWorkspaceTitlePosition(t *testing.T) {
 
 func TestConfigResourceUsesFullChildDetailPage(t *testing.T) {
 	prepareConfigPageRoot(t)
-	page, err := NewConfigRoute(t.Context(), "http.mcp.port")
+	page, err := NewConfigRoute(t.Context(), "transports.http.mcp.port")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +171,7 @@ func TestConfigResourceUsesFullChildDetailPage(t *testing.T) {
 		t.Fatal("config detail incorrectly reports overlay active")
 	}
 	view := ansi.Strip(page.View(100, 28))
-	for _, want := range []string{"http.mcp.port", "Value", "Default", "State", "default", "sets the TCP port for the MCP HTTP server", "e edit", "r refresh"} {
+	for _, want := range []string{"transports.http.mcp.port", "Value", "Default", "State", "default", "sets the TCP port for the MCP HTTP server", "e edit", "r refresh"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("config detail missing %q: %q", want, view)
 		}
@@ -127,14 +187,14 @@ func TestConfigResourceUsesFullChildDetailPage(t *testing.T) {
 		t.Fatal("config edit detail action returned no command")
 	}
 	message, ok := cmd().(ConfigCommandMsg)
-	if !ok || message.Command != ConfigEdit || message.ResourceID != "http.mcp.port" {
+	if !ok || message.Command != ConfigEdit || message.ResourceID != "transports.http.mcp.port" {
 		t.Fatalf("config edit action=%#v", message)
 	}
 }
 
 func TestConfigReadOnlyResourceHidesEditAction(t *testing.T) {
 	prepareConfigPageRoot(t)
-	page, err := NewConfigRoute(t.Context(), "http.mcp.auth.token_hash")
+	page, err := NewConfigRoute(t.Context(), "transports.http.mcp.auth.token_hash")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +208,7 @@ func TestConfigReadOnlyResourceHidesEditAction(t *testing.T) {
 
 func TestConfigFieldDetailNeverRendersSecretOrHash(t *testing.T) {
 	prepareConfigPageRoot(t)
-	page, _ := NewConfigRoute(t.Context(), "http.mcp.auth.token_hash")
+	page, _ := NewConfigRoute(t.Context(), "transports.http.mcp.auth.token_hash")
 	updated, _ := page.Update(page.Init()())
 	page = updated.(*ConfigPage)
 	page.overview.Config.HTTP.MCP.Auth.TokenHash = "FIELD_DETAIL_SECRET"
@@ -228,17 +288,17 @@ func TestConfigAccessDomainNeverRendersCredentialSecrets(t *testing.T) {
 	}
 }
 
-func TestConfigDomainOpenNavigatesToLegacyCompatibleFieldRoute(t *testing.T) {
+func TestConfigDomainOpenNavigatesToCanonicalTransportFieldRoute(t *testing.T) {
 	prepareConfigPageRoot(t)
 	page, _ := NewConfigRoute(t.Context(), "runtime")
 	updated, _ := page.Update(page.Init()())
 	page = updated.(*ConfigPage)
-	_, cmd := page.Update(component.BrowserOpenMsg{Row: component.Row{ID: "http.mcp.port"}})
+	_, cmd := page.Update(component.BrowserOpenMsg{Row: component.Row{ID: "transports.http.mcp.port"}})
 	if cmd == nil {
 		t.Fatal("domain field open returned no navigation")
 	}
 	message, ok := cmd().(NavigateMsg)
-	if !ok || strings.Join(message.Path, "/") != "config/http.mcp.port" {
+	if !ok || strings.Join(message.Path, "/") != "config/transports.http.mcp.port" {
 		t.Fatalf("field navigation=%#v", message)
 	}
 }
@@ -249,10 +309,10 @@ func TestConfigStoragePageCentralizesMaintenanceActions(t *testing.T) {
 	updated, _ := page.Update(page.Init()())
 	page = updated.(*ConfigPage)
 	rows := page.configRows()
-	if len(rows) != 5 {
+	if len(rows) != 3 {
 		t.Fatalf("maintenance actions=%d rows=%#v", len(rows), rows)
 	}
-	wantIDs := []string{"verify", "migrate", "migrate-secrets", "export", "import"}
+	wantIDs := []string{"verify", "migrate", "migrate-secrets"}
 	for index, want := range wantIDs {
 		if rows[index].ID != want {
 			t.Fatalf("maintenance row %d=%q want=%q", index, rows[index].ID, want)
@@ -307,13 +367,25 @@ func TestConfigStorageOpenRunsMaintenanceAction(t *testing.T) {
 	page, _ := NewConfigRoute(t.Context(), "storage")
 	updated, _ := page.Update(page.Init()())
 	page = updated.(*ConfigPage)
-	_, cmd := page.Update(component.BrowserOpenMsg{Row: component.Row{ID: "export"}})
-	if cmd == nil || page.overlay != configOverlayNone {
-		t.Fatalf("export cmd=%v overlay=%d", cmd != nil, page.overlay)
+	_, cmd := page.Update(component.BrowserOpenMsg{Row: component.Row{ID: "verify"}})
+	if cmd == nil || page.overlay != configOverlayOperation {
+		t.Fatalf("verify cmd=%v overlay=%d", cmd != nil, page.overlay)
 	}
-	navigate, ok := cmd().(NavigateMsg)
-	if !ok || strings.Join(navigate.Path, "/") != "config/storage/export" {
-		t.Fatalf("export navigation=%#v", navigate)
+}
+
+func TestConfigStorageRejectsRemovedBundleActions(t *testing.T) {
+	prepareConfigPageRoot(t)
+	page, _ := NewConfigRoute(t.Context(), "storage")
+	updated, _ := page.Update(page.Init()())
+	page = updated.(*ConfigPage)
+	for _, action := range []string{"export", "import"} {
+		if command, ok := configMaintenanceCommand(action); ok || command != "" {
+			t.Fatalf("removed maintenance action %q remains available", action)
+		}
+		_, cmd := page.Update(component.BrowserOpenMsg{Row: component.Row{ID: action}})
+		if cmd != nil {
+			t.Fatalf("removed maintenance action %q dispatched", action)
+		}
 	}
 }
 
@@ -380,7 +452,7 @@ func TestConfigPageReadOnlyGuidance(t *testing.T) {
 	page, _ := NewConfig(t.Context())
 	updated, _ := page.Update(page.Init()())
 	page = updated.(*ConfigPage)
-	if cmd, err := page.openCommand(ConfigEdit, "http.mcp.auth.token_hash"); err != nil || cmd != nil {
+	if cmd, err := page.openCommand(ConfigEdit, "transports.http.mcp.auth.token_hash"); err != nil || cmd != nil {
 		t.Fatalf("read-only edit cmd=%v err=%v", cmd != nil, err)
 	}
 	if page.overlay != configOverlayNone || !strings.Contains(page.notice, "auth token") {
@@ -393,15 +465,15 @@ func TestConfigPageEditIsRoutedAndOperationFailureKeepsEditor(t *testing.T) {
 	page, _ := NewConfig(t.Context())
 	updated, _ := page.Update(page.Init()())
 	page = updated.(*ConfigPage)
-	cmd, err := page.openCommand(ConfigEdit, "http.mcp.port")
+	cmd, err := page.openCommand(ConfigEdit, "transports.http.mcp.port")
 	if err != nil || cmd == nil {
 		t.Fatal(err)
 	}
 	navigate, ok := cmd().(NavigateMsg)
-	if !ok || strings.Join(navigate.Path, "/") != "config/http.mcp.port/edit" {
+	if !ok || strings.Join(navigate.Path, "/") != "config/transports.http.mcp.port/edit" {
 		t.Fatalf("edit navigation=%#v", navigate)
 	}
-	edit, err := NewConfigRouteAction(t.Context(), "http.mcp.port", "", "edit")
+	edit, err := NewConfigRouteAction(t.Context(), "transports.http.mcp.port", "", "edit")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,37 +554,6 @@ func TestConfigPageOldOperationCannotOverwriteNewOperation(t *testing.T) {
 	}
 }
 
-func TestConfigEditorsUseExplicitActionsPickerAndImportConfirmation(t *testing.T) {
-	importEditor, importData := newConfigBundleEditor(false)
-	if importData.Force || importData.Path != "codemcp-config.json" || importEditor.Init() == nil {
-		t.Fatalf("import defaults=%#v init=%v", importData, importEditor.Init() != nil)
-	}
-	_, exportData := newConfigBundleEditor(true)
-	if exportData.Force || exportData.Path != "codemcp-config.json" {
-		t.Fatalf("export defaults=%#v", exportData)
-	}
-	prepareConfigPageRoot(t)
-	page, err := NewConfigRouteAction(t.Context(), "", "storage", "import")
-	if err != nil {
-		t.Fatal(err)
-	}
-	updated, _ := page.Update(page.Init()())
-	page = updated.(*ConfigPage)
-	if page.editor == nil || page.bundleForm == nil {
-		t.Fatalf("import editor=%v data=%v", page.editor != nil, page.bundleForm != nil)
-	}
-	bundle := filepath.Join(t.TempDir(), "settings.json")
-	if err := os.WriteFile(bundle, []byte("bundle"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	page.bundleForm.Path = bundle
-	_, cmd := page.Update(component.EditorSubmitMsg{})
-	if cmd != nil || page.overlay != configOverlayConfirm || page.editor == nil {
-		t.Fatalf("import submit cmd=%v overlay=%d editor=%v", cmd != nil, page.overlay, page.editor != nil)
-	}
-	testutil.AssertLinesFit(t, page.View(40, 16), 40)
-}
-
 func TestConfigPatchAndTelegramSetupUseNativeProtectedEditors(t *testing.T) {
 	prepareConfigPageRoot(t)
 	patchPage, err := NewConfigRouteAction(t.Context(), "", "", "patch")
@@ -524,7 +565,7 @@ func TestConfigPatchAndTelegramSetupUseNativeProtectedEditors(t *testing.T) {
 	if patchPage.editor == nil || patchPage.patchForm == nil {
 		t.Fatalf("patch editor=%v form=%v", patchPage.editor != nil, patchPage.patchForm != nil)
 	}
-	patchPage.patchForm.Changes = `[{"Key":"http.mcp.enabled","Value":"false"}]`
+	patchPage.patchForm.Changes = `[{"Key":"transports.http.mcp.enabled","Value":"false"}]`
 	cmd := patchPage.submitConfigEditor()
 	if cmd == nil || patchPage.overlay != configOverlayOperation || !patchPage.editor.Submitting() {
 		t.Fatalf("patch command=%v overlay=%d submitting=%t", cmd != nil, patchPage.overlay, patchPage.editor.Submitting())

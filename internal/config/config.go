@@ -18,7 +18,7 @@ import (
 )
 
 type Config struct {
-	HTTP          HTTPConfig          `json:"http"`
+	HTTP          HTTPConfig          `json:"-"`
 	Agent         AgentConfig         `json:"agent"`
 	Permissions   PermissionsConfig   `json:"permissions"`
 	Shell         ShellConfig         `json:"shell"`
@@ -29,7 +29,7 @@ type Config struct {
 	Attribution   AttributionConfig   `json:"attribution"`
 	Telegram      TelegramConfig      `json:"telegram"`
 	Integrations  IntegrationsConfig  `json:"integrations"`
-	Tunnel        tunnel.Config       `json:"tunnel"`
+	Tunnel        tunnel.Config       `json:"-"`
 }
 
 const configRecoveryMarker = ".cm-config-recovery-required"
@@ -262,7 +262,7 @@ type IntegrationsConfig struct {
 	TypeSafe   integrations.TypeSafe   `json:"typesafe"`
 	Browser    integrations.Browser    `json:"browser"`
 	ChatGPTWeb integrations.ChatGPTWeb `json:"chatgpt_web"`
-	Cloudflare CloudflareConfig        `json:"cloudflare"`
+	Cloudflare CloudflareConfig        `json:"-"`
 }
 
 func (value IntegrationsConfig) Runtime() integrations.Config {
@@ -510,6 +510,15 @@ func loadAtWithRecoveryPolicy(configPath, secretPath string, policy tunnelSecret
 	if err != nil {
 		return cfg, err
 	}
+	legacySchema, err := legacyTransportSchema(data)
+	if err != nil {
+		return cfg, err
+	}
+	if legacySchema && !recoverCloudflareAuth {
+		if err := backupTransportMigration(configPath, data); err != nil {
+			return cfg, fmt.Errorf("back up released configuration before migration: %w", err)
+		}
+	}
 	legacyCloudflareAuth, err := migrateLegacyCloudflareAuth(data, configPath, &cfg, recoverCloudflareAuth)
 	if err != nil {
 		return cfg, err
@@ -528,7 +537,7 @@ func loadAtWithRecoveryPolicy(configPath, secretPath string, policy tunnelSecret
 	if err != nil {
 		return cfg, err
 	}
-	if (retiredAdmin || legacyNotifications || legacyHTTP || legacyExplain || legacyCloudflare || legacyCloudflareAuth || migrateSecrets || legacyRuntime != "" || legacyAdmin != "") && !recoverCloudflareAuth {
+	if (legacySchema || retiredAdmin || legacyNotifications || legacyHTTP || legacyExplain || legacyCloudflare || legacyCloudflareAuth || migrateSecrets || legacyRuntime != "" || legacyAdmin != "") && !recoverCloudflareAuth {
 		if err := saveAt(configPath, secretPath, cfg); err != nil {
 			return cfg, fmt.Errorf("migrate configuration: %w", err)
 		}
@@ -887,6 +896,17 @@ func saveAtWithSecretSaver(configPath, secretPath string, cfg Config, saveSecret
 	if err := configformat.EnsureRootDirectory(root); err != nil {
 		return err
 	}
+	if configSnapshot.exists {
+		legacy, err := legacyTransportSchema(configSnapshot.data)
+		if err != nil {
+			return err
+		}
+		if legacy {
+			if err := backupTransportMigration(configPath, configSnapshot.data); err != nil {
+				return fmt.Errorf("back up released configuration before writing: %w", err)
+			}
+		}
+	}
 	if err := writeConfigFile(configPath, data, 0600); err != nil {
 		return err
 	}
@@ -1135,7 +1155,7 @@ func validatePersistedConfigState(path string, data []byte) error {
 }
 
 func orphanedConfigPaths(root, secretPath string) []string {
-	paths := []string{filepath.Join(root, ".cm-root"), secretPath}
+	paths := []string{filepath.Join(root, ".cm-root"), filepath.Join(root, "config.json.pre-transports-v1.bak"), secretPath}
 	for _, name := range []string{
 		"config.yaml", "config.yml", "config.toml", "tunnel.yaml", "tunnel.yml", "tunnel.toml",
 		"oauth.json", "upstream.json", "upstreams.json", "workspaces.json", "tui-state.json",
@@ -1163,7 +1183,7 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 	if !ok {
 		return nil, errors.New("configuration must encode as an object")
 	}
-	tunnelOverlay := ensureGenericObject(overlayRoot, "tunnel")
+	tunnelOverlay := ensureGenericObject(ensureGenericObject(overlayRoot, "transports"), "openai")
 	tunnelOverlay["id"] = persisted.Tunnel.ID
 	tunnelOverlay["control_plane_base_url"] = persisted.Tunnel.ControlPlaneBaseURL
 	tunnelOverlay["organization_id"] = persisted.Tunnel.OrganizationID
@@ -1182,6 +1202,7 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 	if !ok {
 		return nil, errors.New("configuration must be an object")
 	}
+	mergedTransports := ensureGenericObject(merged, "transports")
 	if shellOverlay, ok := overlayRoot["shell"].(map[string]any); ok {
 		shell := ensureGenericObject(merged, "shell")
 		shell["execution"] = shellOverlay["execution"]
@@ -1209,13 +1230,27 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 				}
 			}
 		}
+		if legacyHTTP, ok := existingRoot["http"]; ok {
+			mergedTransports["http"] = configformat.MergeGeneric(legacyHTTP, mergedTransports["http"])
+		}
+		if legacyTunnel, ok := existingRoot["tunnel"]; ok {
+			mergedTransports["openai"] = configformat.MergeGeneric(legacyTunnel, mergedTransports["openai"])
+		}
+		integrations, _ := existingRoot["integrations"].(map[string]any)
+		if legacyCloudflare, ok := integrations["cloudflare"]; ok {
+			mergedTransports["cloudflare"] = configformat.MergeGeneric(legacyCloudflare, mergedTransports["cloudflare"])
+		}
+		if legacyCloudflare, ok := existingRoot["cloudflare"]; ok {
+			mergedTransports["cloudflare"] = configformat.MergeGeneric(legacyCloudflare, mergedTransports["cloudflare"])
+		}
 		existingTunnel, _ := existingRoot["tunnel"].(map[string]any)
-		mergedTunnel := ensureGenericObject(merged, "tunnel")
+		mergedTunnel := ensureGenericObject(mergedTransports, "openai")
 		if _, exists := existingTunnel["api_key"]; exists {
-			mergedTunnel["api_key"] = secretMarkerValue(runtime.Tunnel.APIKey)
+			delete(mergedTunnel, "api_key")
 		}
 	}
-	if tunnelRoot, ok := merged["tunnel"].(map[string]any); ok {
+	if tunnelRoot, ok := mergedTransports["openai"].(map[string]any); ok {
+		delete(tunnelRoot, "api_key")
 		if admin, ok := tunnelRoot["admin"].(map[string]any); ok {
 			delete(admin, "key")
 			for _, field := range []string{"organization_id", "workspace_id", "tenant_id", "verified", "read_access", "manage_access"} {
@@ -1227,9 +1262,14 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 	delete(merged, "admin")
 	delete(merged, "auth")
 	delete(merged, "cloudflare")
+	delete(merged, "http")
+	delete(merged, "tunnel")
+	if integrations, ok := merged["integrations"].(map[string]any); ok {
+		delete(integrations, "cloudflare")
+	}
 	// MergeGeneric preserves unknown fields from pre-retirement releases.
 	// Remove only this retired HTTP namespace; tunnel.admin is independent.
-	if http, ok := merged["http"].(map[string]any); ok {
+	if http, ok := mergedTransports["http"].(map[string]any); ok {
 		delete(http, "admin")
 	}
 	if approvalObject, ok := merged["approval"].(map[string]any); ok {

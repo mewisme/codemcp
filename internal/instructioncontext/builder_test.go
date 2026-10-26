@@ -109,13 +109,26 @@ func TestBuildSkipsOptionalCollectors(t *testing.T) {
 func TestBuildLimitsFinalInstructions(t *testing.T) {
 	root := t.TempDir()
 	writeInstructionFile(t, filepath.Join(root, "AGENTS.md"), strings.Repeat("instruction ", 500))
-	value, err := Build(context.Background(), BuildOptions{
-		Root: root, WorkspaceID: "ws_test", WorkspaceRoot: root, CWD: root, WorkspaceRoots: []string{root}, MemoryStore: memory.NewStore(t.TempDir()), MaxInstructionBytes: 6656,
-	})
+	opts := BuildOptions{
+		Root: root, WorkspaceID: "ws_test", WorkspaceRoot: root, CWD: root, WorkspaceRoots: []string{root}, MemoryStore: memory.NewStore(t.TempDir()),
+	}
+	baseline, err := Build(context.Background(), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !value.InstructionTruncated || value.InstructionBytes > 6656 || value.InstructionBytes != len([]byte(value.InstructionsText)) {
+	var required []instructionBlock
+	for _, block := range instructionBlocks(baseline) {
+		if block.required {
+			required = append(required, block)
+		}
+	}
+	_, minimum := renderInstructionBlocks(required)
+	opts.MaxInstructionBytes = minimum + 128
+	value, err := Build(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !value.InstructionTruncated || value.InstructionBytes > opts.MaxInstructionBytes || value.InstructionBytes != len([]byte(value.InstructionsText)) {
 		t.Fatalf("value = %#v", value)
 	}
 	for _, required := range []string{"## Agent workflow", "## Tool profile", "## Environment", "## Quick pointers"} {

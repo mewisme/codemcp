@@ -72,7 +72,7 @@ func printConfigSelection(cmd *cobra.Command, cfg config.Config, key string, lis
 	if err != nil {
 		return err
 	}
-	value, err := getConfigTreeValue(tree, key)
+	value, err := getConfigTreeValue(tree, config.CanonicalFieldKey(key))
 	if err != nil {
 		return err
 	}
@@ -163,7 +163,7 @@ func compactConfigValue(value any) (string, error) {
 }
 
 func printSettingSelection(cmd *cobra.Command, service *application.SettingService, key string, listMode bool, options configOutputOptions) error {
-	key = strings.TrimSpace(key)
+	key = config.CanonicalFieldKey(key)
 	if !listMode && key != "" {
 		result, err := service.Read(cmd.Context(), key)
 		if err == nil {

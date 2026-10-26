@@ -318,8 +318,8 @@ func TestLegacyTunnelAPIKeyMigratesOnSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(configData), "legacy-secret") || !strings.Contains(string(configData), `"api_key": "<secret-file>"`) {
-		t.Fatalf("legacy secret was not replaced by a safe marker in config.json: %s", configData)
+	if strings.Contains(string(configData), "legacy-secret") || strings.Contains(string(configData), `"api_key"`) {
+		t.Fatalf("legacy secret was not removed from config.json: %s", configData)
 	}
 	secret, err := loadTunnelSecretAt(secretPath)
 	if err != nil {
@@ -405,7 +405,8 @@ func TestLegacyHTTPRootsMigrateOnceAndRewriteCanonicalTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	rootValue := decoded.(map[string]any)
-	if _, ok := rootValue["http"]; !ok {
+	transports, _ := rootValue["transports"].(map[string]any)
+	if _, ok := transports["http"]; !ok {
 		t.Fatalf("canonical HTTP root missing after migration: %s", saved)
 	}
 	for _, legacyRoot := range []string{"server", "admin", "auth"} {
@@ -909,7 +910,7 @@ func TestConfigJSONSaveDeepMergesUnknownKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	rootValue := raw.(map[string]any)
-	httpValue := rootValue["http"].(map[string]any)
+	httpValue := rootValue["transports"].(map[string]any)["http"].(map[string]any)
 	mcp := httpValue["mcp"].(map[string]any)
 	httpCustom := httpValue["custom"].(map[string]any)
 	shell := rootValue["shell"].(map[string]any)
@@ -1219,7 +1220,7 @@ func TestLegacyTunnelAdminKeyMigrationScrubsPlaintext(t *testing.T) {
 				if err := json.Unmarshal(saved, &document); err != nil {
 					t.Fatal(err)
 				}
-				tunnelData := document["tunnel"].(map[string]any)
+				tunnelData := document["transports"].(map[string]any)["openai"].(map[string]any)
 				adminData := tunnelData["admin"].(map[string]any)
 				if _, exists := adminData["key"]; exists {
 					t.Fatal("legacy admin key field remained in config.json")

@@ -8,10 +8,7 @@ import { invokeDesktopRuntimeOperation } from "@/native/operator"
 import { RuntimeObservabilityPanel } from "./runtime-observability"
 import { readObservability } from "./runtime-observability-model"
 import { RuntimeSecurityPanel } from "./runtime-security"
-import {
-  exportConfiguration,
-  verifyConfiguration,
-} from "./runtime-security-model"
+import { verifyConfiguration } from "./runtime-security-model"
 
 vi.mock("@/native/operator", () => ({ invokeDesktopRuntimeOperation: vi.fn() }))
 
@@ -126,46 +123,24 @@ describe("Go runtime configuration and overview UI parity", () => {
     expect(JSON.stringify(verified)).not.toContain("LEAK")
   })
 
-  it("requires explicit true native confirmation for the visible safe-export handler and rejects unsafe bundles", async () => {
-    const safe = JSON.stringify({ secret_policy: "excluded", files: [] })
+  it("does not expose removed config transfer operations", async () => {
     native.mockImplementation(async (operation) => {
-      if (operation === "config.export")
-        return { Data: btoa(safe), sensitive_path: "/private/config" }
       if (operation === "auth.status") return auth
       if (operation === "notification.status")
         return { stopped: false, providers: [] }
       throw new Error("Unexpected native operation")
     })
-    const clipboard = vi
-      .spyOn(navigator.clipboard, "writeText")
-      .mockResolvedValue(undefined)
-    try {
-      const user = userEvent.setup()
-      render(createElement(RuntimeSecurityPanel, { binding }))
-      await user.click(screen.getByRole("button", { name: "Copy safe export" }))
-      await waitFor(() =>
-        expect(native).toHaveBeenCalledWith(
-          "config.export",
-          {},
-          true,
-          "runtime-a",
-          12,
-          "run-a"
-        )
+    render(createElement(RuntimeSecurityPanel, { binding }))
+    await screen.findByText("Configuration maintenance")
+    expect(
+      screen.queryByRole("button", { name: /export|import/i })
+    ).not.toBeInTheDocument()
+    expect(
+      native.mock.calls.every(
+        ([operation]) =>
+          operation !== "config.export" && operation !== "config.import"
       )
-      await waitFor(() => expect(clipboard).toHaveBeenCalledWith(safe))
-      expect(document.body.textContent).not.toContain("/private/config")
-      expect(await exportConfiguration(binding)).toBe(safe)
-      native.mockResolvedValueOnce({
-        Data: btoa(JSON.stringify({ secret_policy: "included", files: [] })),
-      })
-      await expect(exportConfiguration(binding)).rejects.toThrow(
-        /secret exclusion/
-      )
-      expect(clipboard).toHaveBeenCalledTimes(1)
-    } finally {
-      clipboard.mockRestore()
-    }
+    ).toBe(true)
   })
 
   it("rejects disconnected and unbound config/overview calls before invoking the native operator", async () => {
@@ -176,7 +151,6 @@ describe("Go runtime configuration and overview UI parity", () => {
       { ...binding, generation: undefined },
     ]) {
       await expect(verifyConfiguration(invalid)).rejects.toThrow(/binding/)
-      await expect(exportConfiguration(invalid)).rejects.toThrow(/binding/)
       await expect(readObservability(invalid)).rejects.toThrow(/binding/)
     }
     expect(native).not.toHaveBeenCalled()
@@ -243,13 +217,12 @@ describe("Go runtime configuration and overview UI parity", () => {
       screen.getByRole("button", { name: "Verify configuration" })
     ).toBeDisabled()
     expect(
-      screen.getByRole("button", { name: "Copy safe export" })
-    ).toBeDisabled()
+      screen.queryByRole("button", { name: /export|import/i })
+    ).not.toBeInTheDocument()
     const prior = native.mock.calls.length
     await user.click(
       screen.getByRole("button", { name: "Verify configuration" })
     )
-    await user.click(screen.getByRole("button", { name: "Copy safe export" }))
     expect(native).toHaveBeenCalledTimes(prior)
     panel.unmount()
 

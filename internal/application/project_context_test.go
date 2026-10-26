@@ -62,9 +62,22 @@ func TestApplicationProjectContextUsesLiveRuntimeInventoryWhenAvailable(t *testi
 	if context.ToolCapabilities == nil || context.ToolProfile.Count != len(runtime.ListTools()) || context.ToolCapabilities.TotalTools != len(runtime.ListTools()) {
 		t.Fatalf("runtime inventory=%#v/%#v tools=%d", context.ToolProfile, context.ToolCapabilities, len(runtime.ListTools()))
 	}
-	for _, expected := range []string{"## Tool capabilities", "git_push", "run_command", "agent_spawn", "fanout_turn"} {
+	for _, expected := range []string{"## Tool capabilities", "git_push", "run_command"} {
 		if !strings.Contains(context.InstructionsText, expected) {
 			t.Fatalf("application project context missing capability %q:\n%s", expected, context.InstructionsText)
+		}
+	}
+	for _, expected := range []string{"agent_spawn", "fanout_turn"} {
+		found := false
+		for _, group := range context.ToolCapabilities.Groups {
+			for _, name := range group.Tools {
+				if name == expected {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("runtime inventory missing %q", expected)
 		}
 	}
 	if strings.Contains(context.InstructionsText, "request_control_approval") {

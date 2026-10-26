@@ -60,6 +60,10 @@ type cliManagedAgentHandle struct {
 
 type cliManagedAgentBackend struct{ prompts chan<- string }
 
+type cliManagedAgentReasoningBackend struct{ cliManagedAgentBackend }
+
+func (cliManagedAgentReasoningBackend) ID() managedagent.BackendID { return "chatgpt-web" }
+
 func (cliManagedAgentBackend) ID() managedagent.BackendID { return "cli-agent-test" }
 func (cliManagedAgentBackend) Ready(context.Context) (managedagent.Readiness, error) {
 	return managedagent.Readiness{Available: true, Capacity: managedagent.Capacity{MaxParallel: 5}}, nil
@@ -146,6 +150,31 @@ func TestManagedAgentCLIControlsCanonicalRuntimeManager(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(getJSON)), &got); err != nil || got.ID != mcpOwned.ID || got.State != managedagent.StateIdle {
 		t.Fatalf("agent get=%q value=%#v err=%v", getJSON, got, err)
 	}
+	if err := toolRuntime.Agents.RegisterBackend(cliManagedAgentReasoningBackend{}); err != nil {
+		t.Fatal(err)
+	}
+	reasoningAgent, err := toolRuntime.Agents.Spawn(t.Context(), mcpOwner, managedagent.ManagedSpawnRequest{Input: managedagent.SpawnInput{
+		WorkspaceID: workspace.ID, Prompt: "private reasoning", Backend: "chatgpt-web",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !toolRuntime.Agents.ObserveBackendReasoning(reasoningAgent.ID, reasoningAgent.AttemptGeneration, "operator-only reasoning") {
+		t.Fatal("failed to publish backend reasoning")
+	}
+	reasoningJSON := executeRequestCommand(t, root, []string{"agent", "reasoning", string(reasoningAgent.ID), "--after-sequence", "0", "--timeout-ms", "0", "--json"})
+	var reasoning managedagent.ReasoningPage
+	if err := json.Unmarshal([]byte(strings.TrimSpace(reasoningJSON)), &reasoning); err != nil || len(reasoning.Entries) != 1 ||
+		reasoning.Entries[0].Content != "operator-only reasoning" || reasoning.LatestSequence != 1 {
+		t.Fatalf("agent reasoning=%q page=%+v err=%v", reasoningJSON, reasoning, err)
+	}
+	if output := executeRequestCommand(t, root, []string{"agent", "reasoning", string(reasoningAgent.ID)}); !strings.Contains(output, "operator-only reasoning") {
+		t.Fatalf("human reasoning output missing content: %q", output)
+	}
+	reasoningJSON = executeRequestCommand(t, root, []string{"agent", "reasoning", string(reasoningAgent.ID), "--after-sequence", "1", "--json"})
+	if err := json.Unmarshal([]byte(strings.TrimSpace(reasoningJSON)), &reasoning); err != nil || len(reasoning.Entries) != 0 || reasoning.LatestSequence != 1 {
+		t.Fatalf("incremental reasoning=%q page=%+v err=%v", reasoningJSON, reasoning, err)
+	}
 	sentJSON := executeRequestCommand(t, root, []string{"agent", "send", string(mcpOwned.ID), "operator follow-up", "--json"})
 	var sent managedagent.Snapshot
 	if err := json.Unmarshal([]byte(strings.TrimSpace(sentJSON)), &sent); err != nil || sent.ID != mcpOwned.ID || sent.Turn != 2 {
@@ -219,6 +248,14 @@ func TestManagedAgentCLIRejectsUnboundedWaitAndDoesNotStartRuntime(t *testing.T)
 	output, err := executeRequestCommandError(root, []string{"agent", "wait", "agent_0123456789abcdef", "--timeout", "11s"})
 	if err == nil || !strings.Contains(err.Error(), "timeout must be between 0 and 10s") {
 		t.Fatalf("unbounded wait output=%q err=%v", output, err)
+	}
+	for _, flags := range [][]string{
+		{"--timeout-ms", "10001"}, {"--timeout-ms", "-1"}, {"--after-sequence", "-1"},
+	} {
+		output, err = executeRequestCommandError(root, append([]string{"agent", "reasoning", "agent_0123456789abcdef"}, flags...))
+		if err == nil {
+			t.Fatalf("invalid reasoning flags %v accepted: %q", flags, output)
+		}
 	}
 
 	output, err = executeRequestCommandError(root, []string{"agent", "list"})

@@ -26,8 +26,8 @@ func TestConfigCompletionIncludesKeysAndTypedValues(t *testing.T) {
 	if len(dirs) != 0 || directive != cobra.ShellCompDirectiveFilterDirs {
 		t.Fatalf("directory completion = %#v directive=%v", dirs, directive)
 	}
-	selection, _ := completeConfigSelection(nil, nil, "tunnel")
-	if !hasCompletion(selection, "tunnel") || !hasCompletion(selection, "tunnel.enabled") || !hasCompletion(selection, "tunnel.organization_id") {
+	selection, _ := completeConfigSelection(nil, nil, "transports.openai")
+	if !hasCompletion(selection, "transports.openai") || !hasCompletion(selection, "transports.openai.enabled") || !hasCompletion(selection, "transports.openai.organization_id") {
 		t.Fatalf("selection completions = %#v", selection)
 	}
 }

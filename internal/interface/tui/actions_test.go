@@ -100,8 +100,7 @@ func TestEditorActionsNavigateToEditorRoutes(t *testing.T) {
 		{"workspace.executions", action.Context{Route: string(RouteWorkspaces), ResourceID: "ws_demo"}, Route{Kind: RouteExecutions, Mode: "ws_demo"}},
 		{"workspace.processes", action.Context{Route: string(RouteWorkspaces), ResourceID: "ws_demo"}, Route{Kind: RouteProcesses, Mode: "ws_demo"}},
 		{"workspace.codegraph.status", action.Context{Route: string(RouteWorkspaces), ResourceID: "ws_demo"}, Route{Kind: RouteIntegrations, ResourceID: "codegraph", Mode: "ws_demo"}},
-		{"config.export", action.Context{Route: string(RouteConfig)}, Route{Kind: RouteConfig, Section: "storage", Action: "export"}},
-		{"config.import", action.Context{Route: string(RouteConfig)}, Route{Kind: RouteConfig, Section: "storage", Action: "import"}},
+		{"agent.reasoning", action.Context{Route: string(RouteAgents), ResourceID: "agent_0123456789abcdef"}, Route{Kind: RouteAgents, ResourceID: "agent_0123456789abcdef", Action: "reasoning"}},
 		{"logs.filter", action.Context{Route: string(RouteLogs)}, Route{Kind: RouteLogs, Action: "filter"}},
 		{"request.create.test", action.Context{Route: string(RouteRequests)}, Route{Kind: RouteRequests, Action: "create-test"}},
 		{"install.run", action.Context{Route: string(RouteRuntime)}, Route{Kind: RouteRuntime, Action: "install"}},
@@ -115,6 +114,19 @@ func TestEditorActionsNavigateToEditorRoutes(t *testing.T) {
 		message, ok := cmd().(navigateMsg)
 		if !ok || message.route != test.want || message.sibling {
 			t.Fatalf("%s navigation=%#v want=%#v", test.id, message, test.want)
+		}
+	}
+}
+
+func TestManagedAgentReasoningActionRequiresSelectedAgent(t *testing.T) {
+	registry := defaultActionRegistry()
+	item, ok := registry.Get("agent.reasoning")
+	if !ok || item.Operation != capability.ManagedAgentReasoning || !item.IsAvailable(action.Context{Route: string(RouteAgents), ResourceID: "agent_0123456789abcdef"}) {
+		t.Fatalf("managed reasoning action=%#v available=%t", item, ok)
+	}
+	for _, ctx := range []action.Context{{Route: string(RouteAgents)}, {Route: string(RouteHome), ResourceID: "agent_0123456789abcdef"}} {
+		if item.IsAvailable(ctx) {
+			t.Fatalf("private reasoning action available outside selected agent: %#v", ctx)
 		}
 	}
 }
@@ -320,9 +332,14 @@ func TestConfigActionAvailabilityFollowsRouteContext(t *testing.T) {
 		return false
 	}
 	ctx := action.Context{Route: string(RouteConfig)}
-	for _, id := range []string{"config.refresh", "config.edit", "config.verify", "config.migrate", "config.migrate.secrets", "config.export", "config.import"} {
+	for _, id := range []string{"config.refresh", "config.edit", "config.verify", "config.migrate", "config.migrate.secrets"} {
 		if !has(ctx, id) {
 			t.Fatalf("config action missing: %s", id)
+		}
+	}
+	for _, id := range []string{"config.export", "config.import"} {
+		if has(ctx, id) {
+			t.Fatalf("removed config action still available: %s", id)
 		}
 	}
 	if has(action.Context{Route: string(RouteHome)}, "config.verify") {

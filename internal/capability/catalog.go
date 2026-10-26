@@ -43,8 +43,6 @@ const (
 	ManagedAgentCancel         ID = "managed-agent.cancel"
 	NotificationStatus         ID = "notification.status"
 	ConfigPath                 ID = "config.path"
-	ConfigExport               ID = "config.export"
-	ConfigImport               ID = "config.import"
 	ConfigGet                  ID = "config.get"
 	ConfigList                 ID = "config.list"
 	ConfigSet                  ID = "config.set"
@@ -228,8 +226,6 @@ func buildSpecs() []Spec {
 		operatorMutation(ManagedAgentCancel, "agent cancel", RiskState, false),
 		operatorQuery(DoctorRead, "doctor"),
 		operatorQuery(ConfigPath, "config path"),
-		operatorMutation(ConfigExport, "config export", RiskState, false),
-		operatorSensitive(ConfigImport, "config import", false),
 		operatorQuery(ConfigGet, "config get", "config why", "config diff", "telegram token status"),
 		operatorQuery(ConfigList, "config list"),
 		operatorMutation(ConfigSet, "config set", RiskState, false,
@@ -454,7 +450,7 @@ func Lookup(id ID) (Spec, bool) {
 }
 
 func ForPath(path string) (ID, bool) {
-	path = NormalizePath(path)
+	path = equivalentCLIPath(path)
 	for _, spec := range specs {
 		for _, candidate := range spec.CLIPaths() {
 			if NormalizePath(candidate) == path {
